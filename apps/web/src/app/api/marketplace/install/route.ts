@@ -60,6 +60,7 @@ function isInstallInput(value: unknown): value is {
   pluginId: string
   releaseId: string
   requestedHarness: string
+  installationInstanceId?: string
   workspaceIdentity: { userId: string; workspaceId: string }
 } {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
@@ -74,7 +75,11 @@ function isInstallInput(value: unknown): value is {
     /^sha256:[a-f0-9]{64}$/u.test(input.canonicalContentDigest) &&
     typeof input.requestedHarness === 'string' &&
     input.requestedHarness.length > 0 &&
-    input.requestedHarness.length < 64 &&
+    input.requestedHarness.length < 128 &&
+    (input.installationInstanceId === undefined ||
+      (typeof input.installationInstanceId === 'string' &&
+        input.installationInstanceId.length > 0 &&
+        input.installationInstanceId.length <= 256)) &&
     typeof input.idempotencyKey === 'string' &&
     input.idempotencyKey.length >= 16 &&
     input.idempotencyKey.length < 128 &&
