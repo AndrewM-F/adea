@@ -10,6 +10,7 @@ import {
   desktopPrincipalMapping,
 } from '../../../../../server/desktop-auth'
 import {
+  canonicalDesktopAuthorizationUrl,
   createDesktopCompletionUrl,
   createDesktopErrorCompletionUrl,
   createDesktopSignInUrl,
@@ -18,6 +19,19 @@ import { resolveOrProvisionDesktopPrincipal } from '../../../../../server/deskto
 async function get(request: Request) {
   try {
     const authorization = parseDesktopAuthorizationRequest(request)
+    // An installed build that predates the product's move still opens the old
+    // host in the browser. Continue on the canonical origin, where the sign-in
+    // and completion pages live; the shell's later API calls stay on the old host.
+    const canonical = canonicalDesktopAuthorizationUrl(
+      new URL(request.url),
+      process.env.AUTH_BASE_URL
+    )
+    if (canonical) {
+      return new Response(null, {
+        status: 303,
+        headers: { 'cache-control': 'no-store', location: canonical.toString() },
+      })
+    }
     const authentication = await createAuthServerAdapter(createStartRequestContext, undefined, {
       registerCleanup: registerRequestCleanup,
       databaseConnectionString: authDatabaseConnectionForRequest(),

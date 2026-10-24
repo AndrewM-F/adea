@@ -44,6 +44,7 @@ import {
   CANONICAL_RUNTIME_ROLE,
   containerRemovalCommand,
   disposableStartScript,
+  failureEvidence,
   PROOF_AUTH_SCHEMA,
   PROOF_DATABASE,
 } from './disposable-postgres-ci'
@@ -218,7 +219,14 @@ function createContainer(input: {
     }
   })
   if (result.error || result.status !== 0) {
-    throw new Error('creating the disposable PostgreSQL instance failed')
+    // Keep the daemon's own reason (for example a registry quota); the password is redacted
+    // before the text is truncated.
+    const reason = result.error?.message ?? failureEvidence(result.stderr, [input.password])
+    throw new Error(
+      reason
+        ? `creating the disposable PostgreSQL instance failed: ${reason}`
+        : 'creating the disposable PostgreSQL instance failed'
+    )
   }
 }
 

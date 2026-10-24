@@ -43,12 +43,22 @@ export const PREVIEW_SELECTION = {
 // make a complete existing selection partial.
 export const PREVIEW_AUTH_DATABASE_SECRET = 'ADEA_PREVIEW_AUTH_DATABASE_URL'
 
+// The two origin-bearing records have a second, separately named pair for the octy.ink product
+// Worker. The first pair stays in the store unchanged for the previous `adea-web` deployments, so a
+// rollback keeps the bindings it was deployed with. Both pairs are production records.
+export const PRODUCT_ORIGIN_SECRETS = {
+  authBaseUrl: 'ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL',
+  authTrustedOrigins: 'ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS',
+} as const
+
 const productionSecretNames = [
   'ADEA_RAILWAY_PRODUCTION_DATABASE_URL',
   'ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL',
   'ADEA_RAILWAY_PRODUCTION_AUTH_DATABASE_URL',
   'ADEA_RAILWAY_PRODUCTION_AUTH_SECRET',
   'ADEA_RAILWAY_PRODUCTION_AUTH_TRUSTED_ORIGINS',
+  PRODUCT_ORIGIN_SECRETS.authBaseUrl,
+  PRODUCT_ORIGIN_SECRETS.authTrustedOrigins,
   'ADEA_CONTROL_PLANE_SIGNING_KEY',
 ]
 
@@ -138,10 +148,11 @@ export function productionEnv() {
     // names. `AUTH_BASE_URL` is the public app origin that serves the
     // same-origin `/api/auth/*` proxy, so Better Auth scopes its cookies to the
     // app host; it is kept in the store so the value can follow the origin
-    // without a code change.
+    // without a code change. The product origin is octy.ink and is bound from
+    // its own record, `ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL` stays as it was.
     AUTH_BASE_URL: bindings.secretsStoreSecret({
       storeId: controlPlaneStore,
-      secretName: 'ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL',
+      secretName: PRODUCT_ORIGIN_SECRETS.authBaseUrl,
     }),
     // Rotating the auth secret invalidates every Worker session.
     AUTH_SECRET: bindings.secretsStoreSecret({
@@ -154,10 +165,11 @@ export function productionEnv() {
       storeId: controlPlaneStore,
       secretName: 'ADEA_RAILWAY_PRODUCTION_AUTH_DATABASE_URL',
     }),
-    // Public origins allowed to talk to the auth endpoints.
+    // Browser-auth trusted origins (Better Auth and the same-origin check on browser routes). The
+    // desktop lane is separate: `DESKTOP_AUTH_TRUSTED_ORIGINS`, or its fixed loopback shell origin.
     AUTH_TRUSTED_ORIGINS: bindings.secretsStoreSecret({
       storeId: controlPlaneStore,
-      secretName: 'ADEA_RAILWAY_PRODUCTION_AUTH_TRUSTED_ORIGINS',
+      secretName: PRODUCT_ORIGIN_SECRETS.authTrustedOrigins,
     }),
   }
 }
@@ -165,11 +177,14 @@ export function productionEnv() {
 export default defineConfig(({ isPreview, mode }) => ({
   accountId: ACCOUNT_ID,
   worker: {
-    name: 'adea-web',
+    name: 'octy-web',
     compatibilityDate: '2026-08-01',
     compatibilityFlags: ['nodejs_compat', 'global_fetch_strictly_public', 'enable_request_signal'],
     entrypoint: 'dist/server/index.js',
-    workersDev: true,
+    // No workers.dev hostname: the account Access application covers preview URLs only, so a
+    // workers.dev route would publish the Worker with its production bindings unprotected. The
+    // product is reached through its Custom Domain.
+    workersDev: false,
     observability: {
       enabled: true,
       headSamplingRate: 1,

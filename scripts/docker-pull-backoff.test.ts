@@ -30,6 +30,14 @@ const ecrDataLimit = {
   stdout: '',
   stderr: 'postgres Error toomanyrequests: Data limit exceeded',
 }
+// Verbatim from failed hosted runs (adea-ai/adea run 40136568265, Integration, E2E and Host jobs):
+// the daemon prints the ECR Public quota without `toomanyrequests` or an HTTP status.
+const ecrDataLimitLive = {
+  status: 1,
+  stdout: '',
+  stderr:
+    ' Image public.ecr.aws/docker/library/postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2 Error error from registry: Data limit exceeded\nError response from daemon: error from registry: Data limit exceeded',
+}
 const canonicalImage =
   'public.ecr.aws/docker/library/postgres:18-alpine@sha256:d3e1620b530c944afa6e887d22eb899824da68e19c52024bf98f5220c88a65b2'
 const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -136,6 +144,19 @@ test('recognizes only the registry rate-limit signature', () => {
   assert.equal(isRegistryRateLimit('429 Too Many Requests'), true)
   assert.equal(isRegistryRateLimit('manifest unknown'), false)
   assert.equal(isRegistryRateLimit(''), false)
+})
+
+test('recognizes the live ECR Public quota text that has no toomanyrequests marker', () => {
+  assert.equal(isRegistryRateLimit(ecrDataLimitLive.stderr), true)
+  assert.equal(
+    isRegistryRateLimit(
+      'docker: Error response from daemon: error from registry: Data limit exceeded'
+    ),
+    true
+  )
+  // Only the registry's own quota message counts; an unrelated "limit" failure stays permanent.
+  assert.equal(isRegistryRateLimit('no space left on device: data limit'), false)
+  assert.equal(isRegistryRateLimit('toomanyrequests: Data limit exceeded'), true)
 })
 
 test('captures a real child output and exit status', async () => {
@@ -659,6 +680,14 @@ test('returns a permanent canonical failure without trying a fallback', async ()
 
 test('falls over to the mirror registry on a rate limit, without backing off', async () => {
   const harness = fallbackHarness({ canonical: [ecrDataLimit], [mirror]: [succeeded] })
+  assert.equal(await harness.run(), succeeded)
+  assert.deepEqual(harness.attempted, [undefined, mirror])
+  assert.deepEqual(harness.pulled, [mirror])
+  assert.deepEqual(harness.delays, [])
+})
+
+test('falls over on the live ECR quota text, which carries no toomanyrequests marker', async () => {
+  const harness = fallbackHarness({ canonical: [ecrDataLimitLive], [mirror]: [succeeded] })
   assert.equal(await harness.run(), succeeded)
   assert.deepEqual(harness.attempted, [undefined, mirror])
   assert.deepEqual(harness.pulled, [mirror])

@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 
 import config, { previewEnv, productionEnv } from '../cloudflare.config'
 
@@ -7,6 +9,8 @@ type Resolved = {
   worker: {
     env: Record<string, { type: string; [key: string]: unknown }>
     compatibilityFlags: string[]
+    name: string
+    workersDev: boolean
   }
 }
 const evaluate = (context: { isPreview: boolean; mode: string | undefined }) =>
@@ -69,7 +73,7 @@ describe('cloudflare.config.ts preview isolation', () => {
     // closed.
     expect(production.AUTH_BASE_URL).toMatchObject({
       type: 'secrets-store-secret',
-      secretName: 'ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL',
+      secretName: 'ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL',
     })
     expect(production.AUTH_SECRET).toMatchObject({
       type: 'secrets-store-secret',
@@ -79,6 +83,37 @@ describe('cloudflare.config.ts preview isolation', () => {
       type: 'secrets-store-secret',
       secretName: 'ADEA_RAILWAY_PRODUCTION_AUTH_DATABASE_URL',
     })
+  })
+
+  test('the product Worker binds its own origin records and leaves the old pair to old deployments', () => {
+    const { worker } = evaluate({ isPreview: false, mode: undefined })
+    expect(worker.name).toBe('octy-web')
+    expect(worker.env.AUTH_TRUSTED_ORIGINS).toMatchObject({
+      type: 'secrets-store-secret',
+      secretName: 'ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS',
+    })
+    // The records `adea-web` was deployed with are not referenced any more, and never edited here.
+    const bound = JSON.stringify(worker.env)
+    expect(bound).not.toContain('ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL')
+    expect(bound).not.toContain('ADEA_RAILWAY_PRODUCTION_AUTH_TRUSTED_ORIGINS')
+  })
+
+  test('wrangler.jsonc binds the same records and publishes no workers.dev hostname', async () => {
+    const text = await readFile(join(import.meta.dir, '../wrangler.jsonc'), 'utf8')
+    const wrangler = JSON.parse(
+      text.replace(/^\s*\/\/.*$/gmu, '').replace(/,(\s*[}\]])/gu, '$1')
+    ) as {
+      name: string
+      workers_dev: boolean
+      secrets_store_secrets: { binding: string; secret_name: string }[]
+    }
+    expect(wrangler.name).toBe('octy-web')
+    expect(wrangler.workers_dev).toBe(false)
+    const record = (binding: string) =>
+      wrangler.secrets_store_secrets.find((entry) => entry.binding === binding)?.secret_name
+    expect(record('AUTH_BASE_URL')).toBe('ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL')
+    expect(record('AUTH_TRUSTED_ORIGINS')).toBe('ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS')
+    expect(evaluate({ isPreview: false, mode: undefined }).worker.workersDev).toBe(false)
   })
 
   test('no production binding names the retired provider', () => {
@@ -172,6 +207,9 @@ describe('cloudflare.config.ts preview isolation', () => {
       for (const name of [
         'ADEA_RAILWAY_PRODUCTION_DATABASE_URL',
         'ADEA_RAILWAY_PRODUCTION_AUTH_SECRET',
+        'ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL',
+        'ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL',
+        'ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS',
         'ADEA_CONTROL_PLANE_SIGNING_KEY',
         'SOME_OTHER_SECRET',
       ]) {

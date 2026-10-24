@@ -7,7 +7,11 @@ import { join } from 'node:path'
 // Every other failure, and every success, returns from the first attempt unchanged
 // so real errors are neither delayed nor hidden. Image references stay digest-pinned
 // by the caller; this helper never changes which image is pulled.
-export const registryRateLimitPattern = /toomanyrequests|429 Too Many Requests|pull rate limit/i
+// AWS ECR Public reports its anonymous quota as `error from registry: Data limit exceeded`
+// (Docker 29 on hosted runners), with no `toomanyrequests` or 429 text, so that phrase is
+// part of the signature; without it the quota rejection looked like a permanent failure.
+export const registryRateLimitPattern =
+  /toomanyrequests|429 Too Many Requests|pull rate limit|error from registry: Data limit exceeded/i
 
 export const defaultPullBackoffMs = [15_000, 45_000, 90_000]
 

@@ -949,6 +949,9 @@ describe.skipIf(!connectionUrl)('portable export bounds channel materialization'
     // A leftover that some earlier or other run owns: planted outside the helper, with its own key.
     await db.insert(channels).values(seedRow(leftoverId, 'leftover-original'))
     const events: string[] = []
+    // Run B is started from inside run A's body, so the scenario keeps its promise here and awaits
+    // it below: that promise settles only after B has removed its rows and released the lock.
+    let runB: Promise<void> | undefined
     await runWithSettledCallers(
       async (start) => {
         const runA = start(
@@ -961,7 +964,7 @@ describe.skipIf(!connectionUrl)('portable export bounds channel materialization'
               // While A holds the seed, a second connection cannot take the lock.
               await expect(assertAdvisoryLockFree(client, lockName)).rejects.toThrow(/still held/)
               // Run B starts now and has to wait; A keeps working on its rows meanwhile.
-              start(
+              runB = start(
                 withLegacyChannelSeed(
                   { client, database: db, lockName, rows, waitMs: 10_000 },
                   async (seed) => {
@@ -983,10 +986,11 @@ describe.skipIf(!connectionUrl)('portable export bounds channel materialization'
           )
         )
         await runA
-        // B was started inside A and is awaited only by the harness; wait for it here as well so the
-        // assertions below see the finished sequence.
-        for (let waited = 0; !events.includes('b:leave') && waited < 10_000; waited += 50)
-          await new Promise((resolve) => setTimeout(resolve, 50))
+        // B was started inside A. Its body pushes 'b:leave' before the helper removes B's planted row
+        // and releases the lock, so the event is not the end of B: wait for B's own promise, which
+        // settles after the removal, so the assertions below see the finished sequence.
+        expect(runB).toBeDefined()
+        await runB
         expect(events).toEqual(['a:enter', 'a:leave', 'b:enter', 'b:leave'])
         // Both runs removed what they planted and neither removed the leftover.
         expect(await present()).toEqual([leftoverId])

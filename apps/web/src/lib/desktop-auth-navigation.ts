@@ -1,6 +1,38 @@
 const DESKTOP_AUTHORIZATION_PATH = '/api/auth/desktop/authorize'
 const DESKTOP_CALLBACK_TARGET = 'adea://auth/callback'
 
+/**
+ * Product origins that installed desktop builds still call. Release builds bake
+ * the cloud origin in at build time, so a build shipped before the product moved
+ * keeps sending its API calls, and opening the system browser, to the old host.
+ */
+export const LEGACY_DESKTOP_CLOUD_ORIGINS: readonly string[] = ['https://adea.dev']
+
+/**
+ * Where a desktop authorization request that arrived on a legacy origin must
+ * continue. The browser leg needs the sign-in page, the completion page and
+ * their assets, which only the canonical product origin serves; the API calls
+ * the shell proxies afterwards (exchange, refresh, logout, revoke) stay on the
+ * legacy origin. Returns `null` when the request is already on the canonical
+ * origin, is not on a legacy origin, or the canonical origin is unusable. The
+ * target origin always comes from server configuration, never from the request.
+ */
+export function canonicalDesktopAuthorizationUrl(
+  requestUrl: URL,
+  canonicalBaseUrl: string | undefined,
+  legacyOrigins: readonly string[] = LEGACY_DESKTOP_CLOUD_ORIGINS
+) {
+  if (!canonicalBaseUrl || !legacyOrigins.includes(requestUrl.origin)) return null
+  let canonical: URL
+  try {
+    canonical = new URL(canonicalBaseUrl)
+  } catch {
+    return null
+  }
+  if (canonical.protocol !== 'https:' || canonical.origin === requestUrl.origin) return null
+  return new URL(`${requestUrl.pathname}${requestUrl.search}`, canonical.origin)
+}
+
 export function createDesktopCompletionUrl(authorizationUrl: URL, callback: string) {
   const completionUrl = new URL('/auth/desktop/complete', authorizationUrl.origin)
   completionUrl.hash = new URLSearchParams({ callback }).toString()

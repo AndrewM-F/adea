@@ -1,14 +1,15 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  // Must match the Worker name in the Cloudflare dashboard (repo is already
-  // connected to GitHub there). Rename here or in the dashboard so they agree.
+  // Must match the Worker name in the Cloudflare dashboard. This is the product
+  // app (octy.ink); the company site at adea.dev is a separate static Worker
+  // named adea-web, deployed from the adea-ai/site repository.
   //
   // Deployment config for the TanStack Start host. `main` is the source entry
   // the Cloudflare Vite plugin bundles; the plugin writes the deploy-time
   // manifest to `dist/server/wrangler.json` (worker entry `index.js`, assets
   // `../client`) plus a `.wrangler/deploy/config.json` redirect, so `wrangler
   // deploy` / `versions upload` from this directory use the built output.
-  "name": "adea-web",
+  "name": "octy-web",
   "account_id": "aa2dc82d7e02aff12b77800a8201df3f",
   "main": "src/start/worker.ts",
   "compatibility_date": "2026-08-01",
@@ -79,7 +80,7 @@
     {
       "binding": "AUTH_BASE_URL",
       "store_id": "b3a1b4e8427a4d23ac7925cc18a7a2ac",
-      "secret_name": "ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL",
+      "secret_name": "ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL",
     },
     {
       "binding": "AUTH_SECRET",
@@ -94,12 +95,13 @@
     {
       "binding": "AUTH_TRUSTED_ORIGINS",
       "store_id": "b3a1b4e8427a4d23ac7925cc18a7a2ac",
-      "secret_name": "ADEA_RAILWAY_PRODUCTION_AUTH_TRUSTED_ORIGINS",
+      "secret_name": "ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS",
     },
   ],
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
   },
-  "workers_dev": true,
+  // No workers.dev hostname: Access covers preview URLs only (see CLOUDFLARE.md).
+  "workers_dev": false,
 }

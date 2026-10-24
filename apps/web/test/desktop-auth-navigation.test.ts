@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  canonicalDesktopAuthorizationUrl,
   createDesktopCompletionUrl,
   createDesktopSignInUrl,
   normalizeDesktopAuthorizationReturnTo,
@@ -47,5 +48,46 @@ describe('desktop browser authentication navigation', () => {
         '#callback=agent-hq%3A%2F%2Fauth%2Fcallback%3Fcode%3Done-time-code%26nonce%3Dnonce-value-12345%26state%3Dstate-value-12345&callback=duplicate'
       )
     ).toBeNull()
+  })
+
+  describe('requests that arrive on a legacy desktop origin', () => {
+    // Every parameter an installed build sends; the route-level proof is in
+    // test/integration/desktop-auth-legacy-origin.test.ts.
+    const query =
+      '?client=desktop&code_challenge=Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4Zm9vYmFyYmF6cXV4&code_challenge_method=S256&nonce=nonce-value-abcdefgh&redirect_uri=adea%3A%2F%2Fauth%2Fcallback&response_type=code&state=state-value-abcdefgh'
+
+    test('continue on the configured canonical origin with the same path and query', () => {
+      const target = canonicalDesktopAuthorizationUrl(
+        new URL(`https://adea.dev/api/auth/desktop/authorize${query}`),
+        'https://octy.ink'
+      )
+      expect(target?.toString()).toBe(`https://octy.ink/api/auth/desktop/authorize${query}`)
+    })
+
+    test('stay put before the product moves, on the canonical origin, and elsewhere', () => {
+      const legacy = new URL(`https://adea.dev/api/auth/desktop/authorize${query}`)
+      expect(canonicalDesktopAuthorizationUrl(legacy, 'https://adea.dev')).toBeNull()
+      expect(canonicalDesktopAuthorizationUrl(legacy, 'https://adea.dev/')).toBeNull()
+      expect(
+        canonicalDesktopAuthorizationUrl(
+          new URL(`https://octy.ink/api/auth/desktop/authorize${query}`),
+          'https://octy.ink'
+        )
+      ).toBeNull()
+      expect(
+        canonicalDesktopAuthorizationUrl(
+          new URL(`https://evil.example/api/auth/desktop/authorize${query}`),
+          'https://octy.ink'
+        )
+      ).toBeNull()
+    })
+
+    test('never follow a missing, malformed or non-HTTPS canonical origin', () => {
+      const legacy = new URL(`https://adea.dev/api/auth/desktop/authorize${query}`)
+      expect(canonicalDesktopAuthorizationUrl(legacy, undefined)).toBeNull()
+      expect(canonicalDesktopAuthorizationUrl(legacy, '')).toBeNull()
+      expect(canonicalDesktopAuthorizationUrl(legacy, 'not a url')).toBeNull()
+      expect(canonicalDesktopAuthorizationUrl(legacy, 'http://octy.ink')).toBeNull()
+    })
   })
 })

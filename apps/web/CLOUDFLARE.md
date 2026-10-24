@@ -79,9 +79,13 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
 
 ## One-time setup (Worker + GitHub Actions)
 
-1. **Worker name.** `wrangler.jsonc` uses `adea-web` (renamed from
-   `agent-hq-web`). Keep dashboard and config in agreement, otherwise CLI
-   deploys miss the Git-connected Worker.
+1. **Worker name.** `cloudflare.config.ts` sets `octy-web` (renamed from
+   `adea-web`, which was renamed from `agent-hq-web`); `wrangler.jsonc` carries
+   the same name for the legacy wrangler path. `cf deploy --prebuilt` takes its
+   name and bindings from `cloudflare.config.ts`, not from `wrangler.jsonc`.
+   Keep dashboard and config in agreement, otherwise CLI deploys miss the
+   Worker. The name
+   `adea-web` now belongs to the static company site in `adea-ai/site`.
 2. **GitHub Actions deployment.** The repository-owned
    `.github/workflows/cloudflare-preview.yml` and
    `.github/workflows/cloudflare-production.yml` call the shared Code Foundry
@@ -89,7 +93,7 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
    Output before the prebuilt upload; `v1.36.4` omitted that step and failed
    with "no root config found" despite a successful Vite build. Configure these
    repository secrets:
-   - `CLOUDFLARE_API_TOKEN`: scoped to deploy the `adea-web` Worker
+   - `CLOUDFLARE_API_TOKEN`: scoped to deploy the `octy-web` Worker
    - `CLOUDFLARE_ACCOUNT_ID`: `aa2dc82d7e02aff12b77800a8201df3f`
      The workflows pass `deploy-tool: cf`: production runs
      `cf-wrangler build` + `cf deploy --prebuilt`, previews run
@@ -139,7 +143,7 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
      onto `process.env` before any handler runs
      (`src/server/worker-bindings.ts`).
    - `wrangler.jsonc` carries the same set for the legacy wrangler deploy
-     path; keep the two files in sync.
+     path only; `cf deploy --prebuilt` ignores it. Keep the two files in sync.
      The Worker signs a five-minute Control Plane credential per request,
      scoped to the active workspace, with the Ed25519 key in the store record
      `ADEA_CONTROL_PLANE_SIGNING_KEY` (key id `adea-web-signer-2026-10`,
@@ -237,12 +241,175 @@ subscribes to the router history in `src/start/router.tsx`.
   ownership and break later migrator runs on `ALTER`). New branches need
   `GRANT CREATE ON DATABASE` for their migration role.
 
+## Product origin move (adea.dev to octy.ink)
+
+The product is served from `octy.ink`; `adea.dev` is the company site (a static
+Worker named `adea-web`, built from `adea-ai/site`). This section is the
+runbook and the acceptance plan. Every live step needs its own approval.
+**Merging the rename pull request is itself a production deploy:** the
+production workflow runs on every push to `main`, so the merge deploys
+`octy-web` with the bindings in this change. That is why the records had to
+exist first, and why `octy-web` publishes no `workers.dev` hostname.
+
+### Configuration keys
+
+| Binding                        | Service (reads it)                                                  | Store record, before                           | Store record, after                                 | Value, before        | Value, after                              |
+| ------------------------------ | ------------------------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------- | -------------------- | ----------------------------------------- |
+| `AUTH_BASE_URL`                | `octy-web` auth service (cookie scope, auth mail links)             | `ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL`        | `ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL`        | `https://adea.dev`   | `https://octy.ink`                        |
+| `AUTH_TRUSTED_ORIGINS`         | `octy-web` browser auth and the same-origin check on browser routes | `ADEA_RAILWAY_PRODUCTION_AUTH_TRUSTED_ORIGINS` | `ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS` | not readable (store) | `https://octy.ink,https://adea.dev`       |
+| `DESKTOP_AUTH_TRUSTED_ORIGINS` | desktop lane (optional variable, not bound in either config)        | none                                           | none                                                | unset                | unset                                     |
+| `DEFAULT_CLOUD_ORIGIN`         | desktop release builds (`apps/desktop/scripts/cloud-config.mjs`)    | build constant                                 | build constant                                      | `https://adea.dev`   | `https://octy.ink`, in a later release PR |
+
+`AUTH_TRUSTED_ORIGINS` is the browser-auth list. It is not the desktop list:
+desktop exchange, refresh, logout and revoke accept only the fixed loopback
+shell origin `http://127.0.0.1:4789` (plus the development origin), or
+whatever `DESKTOP_AUTH_TRUSTED_ORIGINS` names, and they refuse the web origins
+`https://adea.dev` and `https://octy.ink` (the handler tests pin this).
+Secrets Store values cannot be read back, so the current
+`AUTH_TRUSTED_ORIGINS` value is unknown; the proposed value above is complete,
+not a patch to the current one.
+
+Unchanged and shared by reference: `AUTH_SECRET`, `AUTH_DATABASE_URL`,
+`DATABASE_URL`, both Hyperdrive ids, the Control Plane signer and key id,
+`CONTROL_PLANE_ORIGIN` and the `AUTH_EMAIL` sender binding.
+
+Keeping `https://adea.dev` in the trusted list is an intentional, retained
+trust surface (approved by the owner): browser auth requests that originate on
+the company site's origin are accepted by the product. It is not origin
+isolation between the company site and the product. Narrow the list to
+`https://octy.ink` only in a separate, flagged auth-config change.
+
+### Records and bindings
+
+Create two new, separately named records in the account Secrets Store
+`b3a1b4e8427a4d23ac7925cc18a7a2ac` with the values above, and change both
+config bindings to them (`wrangler.jsonc` and `cloudflare.config.ts` carry the
+same pair). Do not edit, rename or delete the old records. The earlier
+`octy-web` deployments (formerly `adea-web`) were uploaded with the old
+bindings, so a rollback restores them with the values they had. The records
+exist (created 2026-10-24T21:39:45Z) and the live bindings already use them;
+a binding to a missing record would fail the `octy-web` deploy.
+
+### Exposure and access controls
+
+- The account Access application named "All preview URLs" covers preview URLs
+  for account members. It does not cover `adea.dev`, `octy.ink` or a
+  `workers.dev` hostname. Cloudflare Access does not gate the product Worker,
+  and no Access setup is planned; the earlier statement here was wrong.
+- Current state (verified 2026-10-24 with `cf` reads): `octy-web` is the
+  product Worker with the production bindings, reached through its `octy.ink`
+  Custom Domain only, with `workers.dev` off. `adea-web` is the separate static
+  company-site Worker (today the dashboard placeholder, no bindings), on the
+  `adea.dev` Custom Domain with `workers.dev` off. Neither publishes a
+  `workers.dev` hostname. The configs set `workers_dev: false`
+  (`workersDev: false`) so a deploy does not re-enable one: a `workers.dev`
+  hostname would publish the Worker with its production bindings and no Access
+  in front of it.
+- Neither Worker config carries `ADEA_ALLOWED_EMAILS`, and `cf deploy` replaces
+  the whole binding set, so a dashboard-only value would not survive a deploy.
+  Account allowlisting is therefore not in force: sign-in and guest sessions
+  are open on both the old and the new Worker. Restricting them is a decision
+  for the owner and is not made by this change.
+
+### Order
+
+The production workflow deploys on every push to `main`, so merging the rename
+deploys `octy-web`. Status on 2026-10-24 (UTC), with receipts in the project
+files (`adea/website-split/2026-10-24-octy-web-rebind-receipts.md`):
+
+1. Done: the two new records exist (created 21:39:45Z), old records untouched.
+2. Done: the Worker was renamed `octy-web` in the dashboard, `octy.ink` is its
+   Custom Domain, `workers.dev` is off, and its two auth bindings point at the
+   new records (deployment `4dcb7ff6`, 21:50:06Z). This pull request makes the
+   repository configs match that live state.
+3. Merge this pull request (its own approval). The deploy re-applies the same
+   bindings from `cloudflare.config.ts` (the source `cf deploy --prebuilt`
+   uses; `wrangler.jsonc` is not read); confirm the CI deploy token can deploy
+   `octy-web` first.
+4. Only then let the company site build: `adea-web` is a separate static Worker
+   connected to `adea-ai/site` `main` through Cloudflare's Git integration and
+   serves `adea.dev`. No Route is added. Pin Node `22.23.4` for that build
+   before relying on it. Do not push to this repository's `main` between the
+   rename and the merge of this pull request: the old config still names
+   `adea-web`.
+
+### Installed desktop builds
+
+The decision on 2026-10-24 is to cut over fully: no `adea.dev/api/*` Route is
+created for installed builds. Release builds bake `https://adea.dev` in as the
+cloud origin, so after the company site is live those builds cannot reach the
+product API until they are replaced by a release whose `DEFAULT_CLOUD_ORIGIN`
+is `https://octy.ink` (a later release pull request). That loss of service for
+old installs is accepted.
+
+- The authorize endpoint still continues on the origin named by
+  `AUTH_BASE_URL` when a request arrives on `https://adea.dev`
+  (`canonicalDesktopAuthorizationUrl`): the redirect issues nothing and sets no
+  cookie. It only runs if a request reaches the product on `adea.dev`, for
+  example if a Route is added later. It is kept, tested, and harmless.
+- A Route, if ever wanted again, needs its own approval and the precedence
+  check (a Route outranks a Custom Domain on the same hostname) on the live
+  hostname first.
+
+### Acceptance plan
+
+Local (in this pull request): `test/integration/desktop-auth-legacy-origin.test.ts`
+drives the real route handlers with an installed-build-shaped request: the
+legacy authorize redirect (parse before redirect, every parameter preserved, no
+cookie, no code, no provider lookup), the canonical request, and exchange,
+refresh and logout from the shell origin on the legacy host, plus refusal of
+the web origins. The helper test in `test/desktop-auth-navigation.test.ts` is
+not evidence of client compatibility.
+
+Live, each after its approval, with a recorded result and no email send:
+
+1. `octy.ink` serves the product HTML. An unauthenticated GET of
+   `/api/auth/desktop/refresh` returns the app shell because the handler
+   answers only `POST` and `OPTIONS`; it is not a health signal. A real check
+   of the endpoint needs an approved unauthenticated `POST` or `OPTIONS`.
+2. The sign-in page renders; MX and TXT records and Email Routing status match
+   their values before the change.
+3. After the company site builds: `https://adea.dev/` is the landing page and
+   `octy.ink` is unchanged.
+4. Agent Sim web engine verification on `octy.ink` (the real proof of the host
+   list change).
+
+Rollback, in this order:
+
+1. Emergency config rollback of `octy-web`: deployment `c028013b` (version
+   `6b0f7135`, 19:50:43Z) carries the old bindings, so it restores
+   `AUTH_BASE_URL=https://adea.dev` and the old trusted-origin list, which may
+   not include `https://octy.ink`; the next fallback is `276df3b5` (version
+   `b8b02e6a`). This restores configuration, not a proven working auth service
+   on `octy.ink`: the serving hostname, `AUTH_BASE_URL` and the trusted origins
+   must be consistent, and sign-in and refresh must be verified (with their own
+   approval) before the rollback is called recovered. The old records are never
+   edited. Re-read the deployment list first.
+2. Company site: roll `adea-web` back to its previous deployment (the
+   placeholder `b15c663f` until a landing deployment exists). This does not
+   affect `octy-web`.
+3. Domain: detach the `octy.ink` Custom Domain from `octy-web` only if the
+   product must be served elsewhere, which then needs its own plan.
+
+### Agent Sim
+
+The web Agent Sim engine remote is gated by `OFFICIAL_AGENT_SIM_WEB_HOSTS` in
+`packages/spatial/src/engine.ts`, now `adea.dev`, `adea.io` and `octy.ink`.
+This build ships manifests only: `/assets/agent-sim/` is not a mount of this
+app, and the hosted surface is gated by `ADEA_SIM_ORIGIN`. Nothing in the
+`octy-web` build removes an engine pack. The `agent-sim` repository holds no
+host list.
+
+### Sessions
+
+Cookies are host-only. Browser sessions and guest workspaces on `adea.dev` do
+not carry to `octy.ink`; the data is untouched.
+
 ## Deliberate gaps / follow-ups
 
-- Cloudflare Access intentionally gates the worker (Zero Trust login is
-  required before any app traffic). `AUTH_TRUSTED_ORIGINS` must therefore
-  list every public origin: the `workers.dev` URL and the `adea.dev`
-  custom domain.
+- Cloudflare Access does not gate this Worker (see "Exposure and access
+  controls" above). `AUTH_TRUSTED_ORIGINS` lists the browser-auth origins the
+  product accepts: `octy.ink`, plus `adea.dev` (retained by the owner).
 - The desktop workspace boundary trusts exactly `http://127.0.0.1:4789` (the
   Electrobun shell's page origin) plus the fixed development origin
   (`src/server/desktop-workspace.ts`). If the Worker environment defines

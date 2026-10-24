@@ -6,8 +6,8 @@
  * resolve the engine remote when the deployment is entitled to it:
  *
  * - Web: the site is served from an official Adea domain (adea.dev /
- *   adea.io, including subdomains). Forked deployments on other origins
- *   are refused before any engine fetch happens.
+ *   adea.io / octy.ink, including subdomains). Forked deployments on other
+ *   origins are refused before any engine fetch happens.
  * - Desktop / any build: an official build packs the engine into its own
  *   assets at build time (see scripts/pack-agent-sim.mjs, wired into the
  *   release lanes). The pack writes a manifest at a well-known same-origin
@@ -17,7 +17,7 @@
  * copying engine assets into a forked website still fails the host gate.
  */
 
-export const OFFICIAL_AGENT_SIM_WEB_HOSTS = ['adea.dev', 'adea.io'] as const
+export const OFFICIAL_AGENT_SIM_WEB_HOSTS = ['adea.dev', 'adea.io', 'octy.ink'] as const
 
 /** Known-public hostname suffixes never treated as official even if they embed an official host. */
 const NON_OFFICIAL_SUFFIXES = ['.local', '.localhost', '.internal']

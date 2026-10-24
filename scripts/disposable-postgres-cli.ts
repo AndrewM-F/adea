@@ -25,6 +25,7 @@ import {
 } from './capture-provisioning.mjs'
 import {
   containerRemovalCommand,
+  failureEvidence,
   LOOPBACK_HOST,
   PROOF_AUTH_SCHEMA,
   runDisposablePostgresProof,
@@ -123,7 +124,14 @@ function createContainer(input: {
     throw new Error(`creating the disposable PostgreSQL instance failed: ${result.error.message}`)
   }
   if (result.status !== 0) {
-    throw new Error('creating the disposable PostgreSQL instance failed')
+    // Keep the daemon's own reason (for example a registry quota) in the error; the password is
+    // redacted before the text is truncated.
+    const reason = failureEvidence(result.stderr, [input.password])
+    throw new Error(
+      reason
+        ? `creating the disposable PostgreSQL instance failed: ${reason}`
+        : 'creating the disposable PostgreSQL instance failed'
+    )
   }
 }
 
