@@ -10,7 +10,7 @@
 
 ## Decision
 
-Agent HQ Desktop is the developer-MVP authority for Local/private Task and Message content. Cloud persistence owns stable `ContentRef` identity and product-safe metadata, while plaintext is resolved only through a narrow Tauri command family backed by a separate embedded SQLite database.
+Adea Desktop is the developer-MVP authority for Local/private Task and Message content. Cloud persistence owns stable `ContentRef` identity and product-safe metadata, while plaintext is resolved only through a narrow Tauri command family backed by a separate embedded SQLite database.
 
 Each record is encrypted independently with AES-256-GCM. Its authenticated associated data binds the schema version, key version, workspace ID, logical content ID, and content type. A fresh 96-bit nonce is generated for every create, update, and rotation write. The random 256-bit master keys are versioned in the operating-system keyring and are never stored in SQLite or exposed through renderer commands.
 
@@ -28,7 +28,7 @@ The renderer necessarily receives plaintext after an authorized read so it can d
 
 ## Backup and restore
 
-M2 explicitly excludes the local-content SQLite database and its keyring entries from Agent HQ exports and application-managed backups. Copying the SQLite file alone produces only ciphertext and is not a supported restore mechanism. A future backup feature must encrypt a portable envelope under separately reviewed user-held recovery material; it must never emit plaintext or silently copy the device master key.
+M2 explicitly excludes the local-content SQLite database and its keyring entries from Adea exports and application-managed backups. Copying the SQLite file alone produces only ciphertext and is not a supported restore mechanism. A future backup feature must encrypt a portable envelope under separately reviewed user-held recovery material; it must never emit plaintext or silently copy the device master key.
 
 ## Consequences
 

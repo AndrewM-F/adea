@@ -1,0 +1,61 @@
+import { describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+
+import {
+  canonicalPortableJson,
+  PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS,
+  validatePortableWorkspaceExport,
+} from '@adea-ai/types/portable-export'
+
+import frozenDocument from './fixtures/portable-export-v1-document.frozen.json'
+import frozenLedger from './fixtures/portable-export-v1-ledger.frozen.json'
+
+// The version-1 exclusion ledger is part of the serialized export format: a
+// document must carry it verbatim, so an export written by an older build has
+// to keep validating and an older reader has to keep accepting new exports.
+// These fixtures were captured from the module before any branding change and
+// are deliberately NOT derived from the current constant, so editing the
+// constant (including its wording, which still names the retired "Agent HQ"
+// product) fails here instead of silently moving the format.
+//
+// The hash is the SHA-256 of canonicalPortableJson(frozen ledger). Changing the
+// ledger is a format migration: add a new version rather than editing this.
+const FROZEN_LEDGER_SHA256 = 'ffc47bbd4f4631e9ca45d16239335cb673ba2c9e6e16e8df1bd789ec95283b5a'
+
+describe('frozen version-1 portable export ledger', () => {
+  test('the frozen fixture is the captured ledger', () => {
+    expect(frozenLedger).toHaveLength(15)
+    expect(createHash('sha256').update(canonicalPortableJson(frozenLedger)).digest('hex')).toBe(
+      FROZEN_LEDGER_SHA256
+    )
+  })
+
+  test('the current ledger constant still equals the frozen ledger byte for byte', () => {
+    expect(canonicalPortableJson(PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS)).toBe(
+      canonicalPortableJson(frozenLedger)
+    )
+  })
+
+  test('an export written before the branding change still validates', () => {
+    expect(canonicalPortableJson(frozenDocument.exclusions)).toBe(
+      canonicalPortableJson(frozenLedger)
+    )
+    const result = validatePortableWorkspaceExport(frozenDocument)
+    expect(result.ok).toBe(true)
+  })
+
+  test('validation still rejects a document whose ledger wording differs', () => {
+    const reworded = structuredClone(frozenDocument)
+    const index = reworded.exclusions.findIndex((entry) => entry.reason.includes('Agent HQ'))
+    expect(index).toBeGreaterThanOrEqual(0)
+    reworded.exclusions[index]!.reason = reworded.exclusions[index]!.reason.replace(
+      'Agent HQ',
+      'Adea'
+    )
+    const result = validatePortableWorkspaceExport(reworded)
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.issues.map((issue) => issue.path)).toContain('document.exclusions')
+    }
+  })
+})

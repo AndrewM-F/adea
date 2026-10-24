@@ -109,7 +109,7 @@ export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
     homeRelativePaths: ['.local/bin'],
     absolutePaths: ['/opt/homebrew/bin', '/usr/local/bin'],
     versionArgv: ['--version'],
-    // Agent HQ-managed Pi lifecycle (M10 #31) owns managed-installation
+    // Adea-managed Pi lifecycle (M10 #31) owns managed-installation
     // provenance and managed auth markers; user-managed detection here stays
     // marker-free so it never claims a native auth state it did not observe.
     authMarkers: [],

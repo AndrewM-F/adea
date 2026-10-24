@@ -29,7 +29,7 @@ export type DenyRuleId = 'key_material' | 'credential_store' | 'agent_hq_authori
 
 export type DenyPolicyOptions = Readonly<{
   /**
-   * Absolute directories Agent HQ owns — its encrypted local-content store,
+   * Absolute directories Adea owns — its encrypted local-content store,
    * the credential vault, the dev-runtime state. No grant may expose them,
    * whatever the user approved.
    */

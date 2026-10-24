@@ -9,9 +9,9 @@ The M2 composer needs speech-to-text without creating a vendor-specific transcri
 
 ## Decision
 
-Agent HQ exposes a provider-neutral `TranscriptionProvider` to the shared workspace UI. The initial desktop provider uses Apple's Speech framework (`SFSpeechRecognizer`) with an ephemeral `AVAudioEngine` microphone tap after explicit microphone and speech-recognition permission requests. The native layer removes the tap and stops the engine on completion, failure, timeout, or cancellation. It does not persist raw audio or transcripts outside the existing editable draft and does not send microphone data through Agent HQ APIs, logs, analytics, or WorkspaceEvents.
+Adea exposes a provider-neutral `TranscriptionProvider` to the shared workspace UI. The initial desktop provider uses Apple's Speech framework (`SFSpeechRecognizer`) with an ephemeral `AVAudioEngine` microphone tap after explicit microphone and speech-recognition permission requests. The native layer removes the tap and stops the engine on completion, failure, timeout, or cancellation. It does not persist raw audio or transcripts outside the existing editable draft and does not send microphone data through Adea APIs, logs, analytics, or WorkspaceEvents.
 
-When the selected locale supports on-device recognition, the provider requires that mode. Otherwise, macOS may use Apple's speech service and may require network access. This transport behavior belongs to the operating-system provider, not the Agent HQ API.
+When the selected locale supports on-device recognition, the provider requires that mode. Otherwise, macOS may use Apple's speech service and may require network access. This transport behavior belongs to the operating-system provider, not the Adea API.
 
 The composer owns idle, listening, processing, cancel, unavailable, and error presentation. Cancellation and failures leave the existing draft unchanged, and successful text is inserted without sending the message. Users revoke microphone and speech-recognition access in macOS Privacy & Security settings; the next request reports the denied state.
 

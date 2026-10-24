@@ -98,7 +98,7 @@ authorize transport, mint entitlements, or move work.
   paired `local_device` identified by `localRuntimeNodeId`. A `remote_host`
   selection always names its registered `runtimeNodeId` explicitly.
 - The policy evaluates only the selected location. It MUST NOT silently use a
-  different local node, self-hosted node, or Agent HQ Cloud location when the
+  different local node, self-hosted node, or Adea cloud location when the
   selected location is unavailable.
 - An `offline` or `stale` selected node produces a queued decision with a
   reconnect/refresh remediation. A `revoked`, `incompatible`, missing, or
@@ -6026,7 +6026,7 @@ Workspace settings › Memory.
 ### The managed Pi installation lifecycle
 
 The managed Pi driver (issue #31) owns exactly one thing: putting a verified,
-pinned managed Pi installation into an Agent HQ-owned location under the app
+pinned managed Pi installation into an Adea-owned location under the app
 data dir so a clean supported desktop reaches a healthy managed Pi
 RuntimeConnection with NO manual Pi installation required — and reporting that
 installation truthfully. It owns no model routing, no profiles, no prompt

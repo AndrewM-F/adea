@@ -343,12 +343,12 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
     expect(outcome.unadoptable).toEqual([])
   })
 
-  // #185 acceptance: "Agent HQ Channel/Message and encrypted ContentRef history
+  // #185 acceptance: "Adea Channel/Message and encrypted ContentRef history
   // survive Control Plane/Restate/runtime update/restart independently from
   // native session history", and #34's "canonical history remains intact across
   // component restart even when native runtime session history is unavailable".
   // Both were structural (separate stores) and unpinned.
-  test('a component restart leaves Agent HQ history and the vault untouched, even with the component history gone', async () => {
+  test('a component restart leaves Adea history and the vault untouched, even with the component history gone', async () => {
     const recordsDir = mkdtempSync(join(tmpdir(), 'adea-state-independence-'))
     const seeded = seedLaunch(recordsDir, { pid: 707 })
     const booted = await boot({
@@ -357,7 +357,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
       recordsDir,
     })
     try {
-      // Agent HQ's own durable state, staged where the app keeps it: the
+      // Adea's own durable state, staged where the app keeps it: the
       // encrypted local-content store and the M10 credential vault.
       const contentDir = join(booted.dataDir, 'local-content')
       const contentStore = join(contentDir, 'agent-hq-content.sqlite')
@@ -371,7 +371,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
 
       // The component's OWN data — the native runtime session history — is gone
       // between runs: the shape where the component cannot replay from its own
-      // state and Agent HQ must not be affected by that absence.
+      // state and Adea must not be affected by that absence.
       const componentData = join(booted.dataDir, 'dev-runtime', 'terminal-sidecar')
       mkdirSync(componentData, { recursive: true, mode: 0o700 })
       writeFileSync(join(componentData, 'session.log'), 'native-history')
@@ -391,7 +391,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
         },
       ])
 
-      // Agent HQ's history is byte-identical afterwards.
+      // Adea's history is byte-identical afterwards.
       expect(readFileSync(contentStore, 'utf8')).toBe(contentBefore)
       expect(readFileSync(join(vaultDir, 'credentials.sqlite3'), 'utf8')).toBe(vaultBefore)
       expect(readdirSync(contentDir)).toEqual(['agent-hq-content.sqlite'])

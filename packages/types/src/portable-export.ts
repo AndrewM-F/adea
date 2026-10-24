@@ -19,7 +19,7 @@
  *   (#189): the export never holds material a reader could decrypt;
  * - local-authority content bodies: a content ref travels as metadata only;
  * - artifact bytes, storage locations and artifact links (#86): deferred until
- *   Agent HQ object storage promotion is operational;
+ *   Adea object storage promotion is operational;
  * - native checkpoints, native session files, runtime node bindings and
  *   execution references: runtime state is not portable, so only cloud-location
  *   attempts (the reserved `agent_hq_cloud` location) are recorded.

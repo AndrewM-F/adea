@@ -89,11 +89,11 @@ describe('executed updater rollback', () => {
   })
 
   // #185 acceptance: "Bundled component rollback cannot replace, migrate, or
-  // delete Agent HQ private-content state implicitly." The test above pins
-  // component data dirs; this pins Agent HQ's OWN state — the encrypted
+  // delete Adea private-content state implicitly." The test above pins
+  // component data dirs; this pins Adea's OWN state — the encrypted
   // local-content store and the M10 credential vault — because a rollback that
   // reached either would be silent data loss behind a successful update.
-  test('rollback leaves Agent HQ private-content state and the credential vault untouched', () => {
+  test('rollback leaves Adea private-content state and the credential vault untouched', () => {
     const layout = stagedLayout()
     try {
       const contentDir = join(layout.dataDir, 'local-content')

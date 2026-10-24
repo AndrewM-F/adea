@@ -4,7 +4,7 @@
 //
 // Boundaries this module enforces (spec "Harness registry and launch" and
 // issue #32):
-// - Agent HQ product clients never speak ACP; only this host adapter does,
+// - Adea product clients never speak ACP; only this host adapter does,
 //   and only behind the M10 gate.
 // - Connection setup negotiates protocol version, capabilities, session
 //   operations, and limitations. A REQUIRED capability the harness does not

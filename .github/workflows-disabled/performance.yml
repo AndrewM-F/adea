@@ -1,4 +1,4 @@
-name: Agent HQ Performance Gate
+name: Adea Performance Gate
 
 on:
   pull_request:

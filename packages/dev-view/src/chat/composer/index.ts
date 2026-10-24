@@ -135,11 +135,7 @@ function hasPins(pins: DecisionPins | undefined): boolean {
 export function resolvedLocationLabel(resolution: DecisionLayerResolution): string {
   const { kind, transport } = resolution.resolution.runtime
   const where =
-    kind === 'local'
-      ? 'Local device'
-      : kind === 'self-hosted'
-        ? 'Self-hosted host'
-        : 'Agent HQ Cloud'
+    kind === 'local' ? 'Local device' : kind === 'self-hosted' ? 'Self-hosted host' : 'Adea cloud'
   return transport === 'direct-local' ? `${where} · direct local` : `${where} · remote gateway`
 }
 

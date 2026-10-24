@@ -22,10 +22,10 @@ import { users } from './identity'
 import { workspaces } from './workspaces'
 
 /**
- * Execution hosts owned by Agent HQ.
+ * Execution hosts owned by Adea.
  *
  * A RuntimeNode is a `local_device` (the paired desktop) or a `remote_host`
- * (a user-controlled server). Agent HQ owns the registration, the stable id, the
+ * (a user-controlled server). Adea owns the registration, the stable id, the
  * association, the public keys, the pairing state, rotation, revocation, and the
  * audit trail; the private keys never leave the node, and the *encryption* keys
  * a node uses for remote-command envelopes are a different key class from its

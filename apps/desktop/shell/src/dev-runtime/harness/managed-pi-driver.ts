@@ -1,9 +1,9 @@
-// Managed Pi driver (issue #31): the Agent HQ-owned installation lifecycle
+// Managed Pi driver (issue #31): the Adea-owned installation lifecycle
 // for the consumer zero-config path.
 //
 // Ownership boundary: the DEV RUNTIME does not manage Pi processes, prompts,
 // compaction, or any model-facing loop. This driver owns exactly one thing —
-// putting a verified, pinned managed Pi installation into an Agent HQ-owned
+// putting a verified, pinned managed Pi installation into an Adea-owned
 // location so a clean supported desktop reaches a healthy managed Pi
 // RuntimeConnection with NO manual Pi installation required — and reporting
 // that installation truthfully. A genuine host absence (unsupported host,
@@ -131,7 +131,7 @@ export type StoredManagedPi = Readonly<{
 export type ManagedPiDriverInput = {
   /** The verified local-lane scope; the managed installation binds to it. */
   scope: DevScope
-  /** Owner-only data root; the install root stays under Agent HQ ownership. */
+  /** Owner-only data root; the install root stays under Adea ownership. */
   dataDir: string
   audit?: AuthorityAudit
   now?: () => number

@@ -1,6 +1,6 @@
 // Contract conformance pin for #36's remaining box.
 //
-// The box asks that "Agent HQ builds against the pinned SDK without importing
+// The box asks that "Adea builds against the pinned SDK without importing
 // Control Plane server/domain/database/Restate packages". The hygiene half is
 // proven — a repository-wide search finds no such import — but nothing consumed
 // a *pinned* SDK either, so the contracts are mirrored locally (the

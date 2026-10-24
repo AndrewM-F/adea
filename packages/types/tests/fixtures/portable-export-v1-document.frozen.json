@@ -1,0 +1,332 @@
+{
+  "content": {
+    "agents": [
+      {
+        "agentId": "00000000-0000-4000-8000-000000000003",
+        "createdAt": "2026-10-01T10:00:00.000Z",
+        "isWorkspaceLead": false,
+        "lifecycleState": "active",
+        "name": "Researcher",
+        "profileId": "profile.research",
+        "profileRevision": 0,
+        "profileState": "available",
+        "profileVersion": "1.0.0",
+        "projectId": "00000000-0000-4000-8000-000000000004",
+        "revision": 0,
+        "roleSummary": null,
+        "updatedAt": "2026-10-01T10:00:00.000Z"
+      }
+    ],
+    "channels": [
+      {
+        "agentId": null,
+        "channelId": "00000000-0000-4000-8000-000000000005",
+        "createdAt": "2026-10-01T10:00:00.000Z",
+        "isPrimaryProjectChannel": true,
+        "kind": "project",
+        "lifecycleState": "active",
+        "participants": [
+          {
+            "kind": "user",
+            "userId": "00000000-0000-4000-8000-000000000001"
+          }
+        ],
+        "projectId": "00000000-0000-4000-8000-000000000004",
+        "sortOrder": 0,
+        "taskId": null,
+        "title": "Project lane",
+        "updatedAt": "2026-10-01T10:00:00.000Z",
+        "version": 1,
+        "visibility": "workspace"
+      },
+      {
+        "agentId": null,
+        "channelId": "00000000-0000-4000-8000-000000000006",
+        "createdAt": "2026-10-01T10:00:00.000Z",
+        "isPrimaryProjectChannel": false,
+        "kind": "group",
+        "lifecycleState": "archived",
+        "participants": [
+          {
+            "kind": "user",
+            "userId": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "agentId": "00000000-0000-4000-8000-000000000003",
+            "kind": "agent"
+          }
+        ],
+        "projectId": null,
+        "sortOrder": 1,
+        "taskId": null,
+        "title": "Private group",
+        "updatedAt": "2026-10-01T10:05:00.000Z",
+        "version": 2,
+        "visibility": "participants"
+      }
+    ],
+    "contentRefs": [
+      {
+        "bodyState": "local_authority",
+        "contentRefId": "00000000-0000-4000-8000-00000000000b",
+        "contentType": "message_body",
+        "createdAt": "2026-10-01T10:00:00.000Z",
+        "digestSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "keyVersion": 1,
+        "messageId": "00000000-0000-4000-8000-000000000009",
+        "revision": 1,
+        "schemaVersion": 1,
+        "sensitivity": "sensitive",
+        "storagePolicy": "local_authority",
+        "synchronizationPolicy": "local_only",
+        "taskId": null,
+        "updatedAt": "2026-10-01T10:00:00.000Z"
+      }
+    ],
+    "executionAttempts": [
+      {
+        "attempt": 1,
+        "change": "initial",
+        "createdAt": "2026-10-01T10:00:00.000Z",
+        "locationKind": "agent_hq_cloud",
+        "taskId": "00000000-0000-4000-8000-000000000007"
+      }
+    ],
+    "messages": [
+      {
+        "body": {
+          "kind": "text",
+          "text": "Plan the export."
+        },
+        "channelId": "00000000-0000-4000-8000-000000000005",
+        "channelOrder": 1,
+        "createdAt": "2026-10-01T10:00:00.000Z",
+        "deletedAt": null,
+        "editedAt": null,
+        "mentions": [
+          {
+            "agentId": "00000000-0000-4000-8000-000000000003",
+            "kind": "agent"
+          }
+        ],
+        "messageId": "00000000-0000-4000-8000-000000000008",
+        "replyToMessageId": null,
+        "sender": {
+          "kind": "user",
+          "userId": "00000000-0000-4000-8000-000000000001"
+        },
+        "taskId": "00000000-0000-4000-8000-000000000007",
+        "threadRootMessageId": null,
+        "updatedAt": "2026-10-01T10:00:00.000Z",
+        "version": 1
+      },
+      {
+        "body": {
+          "kind": "content_ref",
+          "contentRefId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "channelId": "00000000-0000-4000-8000-000000000005",
+        "channelOrder": 2,
+        "createdAt": "2026-10-01T10:05:00.000Z",
+        "deletedAt": null,
+        "editedAt": null,
+        "mentions": [],
+        "messageId": "00000000-0000-4000-8000-000000000009",
+        "replyToMessageId": "00000000-0000-4000-8000-000000000008",
+        "sender": {
+          "agentId": "00000000-0000-4000-8000-000000000003",
+          "kind": "agent"
+        },
+        "taskId": null,
+        "threadRootMessageId": "00000000-0000-4000-8000-000000000008",
+        "updatedAt": "2026-10-01T10:05:00.000Z",
+        "version": 1
+      },
+      {
+        "body": {
+          "kind": "deleted"
+        },
+        "channelId": "00000000-0000-4000-8000-000000000005",
+        "channelOrder": 3,
+        "createdAt": "2026-10-01T10:05:00.000Z",
+        "deletedAt": "2026-10-01T10:05:00.000Z",
+        "editedAt": null,
+        "mentions": [],
+        "messageId": "00000000-0000-4000-8000-00000000000a",
+        "replyToMessageId": null,
+        "sender": {
+          "kind": "system",
+          "systemId": "runtime-result"
+        },
+        "taskId": null,
+        "threadRootMessageId": null,
+        "updatedAt": "2026-10-01T10:05:00.000Z",
+        "version": 2
+      }
+    ],
+    "projects": [
+      {
+        "createdAt": "2026-10-01T10:00:00.000Z",
+        "iconKey": "folder",
+        "lifecycleState": "active",
+        "members": [
+          {
+            "role": "editor",
+            "userId": "00000000-0000-4000-8000-000000000002"
+          }
+        ],
+        "name": "Adea",
+        "projectId": "00000000-0000-4000-8000-000000000004",
+        "sortOrder": 0,
+        "sourceKind": "repository",
+        "updatedAt": "2026-10-01T10:00:00.000Z",
+        "visibility": "members"
+      }
+    ],
+    "tasks": [
+      {
+        "agentId": "00000000-0000-4000-8000-000000000003",
+        "channelId": "00000000-0000-4000-8000-000000000005",
+        "createdAt": "2026-10-01T10:00:00.000Z",
+        "creatorUserId": "00000000-0000-4000-8000-000000000001",
+        "kind": "feature",
+        "lifecycleState": "in_progress",
+        "messageId": "00000000-0000-4000-8000-000000000008",
+        "objective": "Export the workspace.",
+        "objectiveContentRefId": null,
+        "priority": "normal",
+        "projectId": "00000000-0000-4000-8000-000000000004",
+        "taskId": "00000000-0000-4000-8000-000000000007",
+        "threadRootMessageId": "00000000-0000-4000-8000-000000000008",
+        "title": "Portable export",
+        "updatedAt": "2026-10-01T10:00:00.000Z",
+        "version": 3
+      }
+    ],
+    "taskDependencies": [],
+    "users": [
+      {
+        "displayName": "Owner",
+        "userId": "00000000-0000-4000-8000-000000000001"
+      },
+      {
+        "displayName": null,
+        "userId": "00000000-0000-4000-8000-000000000002"
+      }
+    ],
+    "workspace": {
+      "accent": "violet",
+      "createdAt": "2026-10-01T10:00:00.000Z",
+      "logoKind": "box",
+      "logoValue": null,
+      "name": "Workspace",
+      "scene": "work",
+      "updatedAt": "2026-10-01T10:00:00.000Z",
+      "version": 4,
+      "workspaceId": "00000000-0000-4000-8000-00000000000c"
+    }
+  },
+  "contentDigest": {
+    "algorithm": "sha256",
+    "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "exclusions": [
+    {
+      "authority": "workspace",
+      "class": "authority_grants",
+      "reason": "Workspace memberships and roles are authority, not content, and are never exported. The importer becomes the owner of the restored workspace. Project member lists travel as listed but confer no access until a workspace membership exists. Group audience, enlistment and sharing grants and group admissions with their join points are authority too: a group travels with the participants in force and the history its requester could read, and a restore admits those participants afresh.",
+      "treatment": "excluded"
+    },
+    {
+      "authority": "identity",
+      "class": "credentials",
+      "reason": "Sessions, identity bindings, invitation tokens and emails, runtime node signing and command-encryption keys, exchange credentials, challenges and desktop authorization material never leave their authority.",
+      "treatment": "excluded"
+    },
+    {
+      "authority": "agent_hq_e2ee_sync (#193)",
+      "class": "e2e_ciphertext_replicas",
+      "reason": "Content replica ciphertext and content key envelopes need ContentSyncDevice keys that this export does not carry; synchronized-history portability belongs to #193.",
+      "treatment": "excluded"
+    },
+    {
+      "authority": "local_authority",
+      "class": "local_authority_bodies",
+      "reason": "Content ref bodies exist only in the local authority. The export carries digest, sensitivity, synchronization policy and body state, never the body.",
+      "treatment": "metadata_only"
+    },
+    {
+      "authority": "artifact_store (#86)",
+      "class": "artifact_bytes_and_locations",
+      "reason": "Artifact bytes, storage locations, runtime node and external harness references and message or task artifact links wait for Agent HQ object storage promotion (#86).",
+      "treatment": "deferred"
+    },
+    {
+      "authority": "remote_content (#189)",
+      "class": "remote_content_envelopes",
+      "reason": "RemoteContentEnvelope command and result ciphertext is transient execution transport, not conversation history.",
+      "treatment": "excluded"
+    },
+    {
+      "authority": "runtime_node",
+      "class": "runtime_execution_state",
+      "reason": "Native sessions, checkpoints, execution and external session references and runtime node bindings are not portable. Only cloud-location execution attempts are recorded.",
+      "treatment": "excluded"
+    },
+    {
+      "authority": "agent",
+      "class": "agent_private_context",
+      "reason": "Private Agent context, memory and presentation assets are hidden context and are never exported to a conversation participant.",
+      "treatment": "excluded"
+    },
+    {
+      "authority": "workspace",
+      "class": "derived_and_personal_state",
+      "reason": "Durable event log, delivery state, read state, authorization audit records and lead turn state are derived or personal. Destinations rebuild them; they are not restored.",
+      "treatment": "excluded"
+    },
+    {
+      "authority": "workspace (#1221)",
+      "class": "job_effect_approval_evidence",
+      "reason": "Job, effect and approval evidence is retained under the retention and cleanup gates owned by #1221 and is not restored by this format version.",
+      "treatment": "excluded"
+    },
+    {
+      "authority": "control_plane",
+      "class": "control_plane_identifiers",
+      "reason": "Control Plane scope identifiers are external ownership markers. The restored workspace receives its own scope identifiers.",
+      "treatment": "excluded"
+    },
+    {
+      "authority": "workspace (#1221)",
+      "class": "archived_channels",
+      "reason": "Archived channels are not served by the canonical message readers, so the export does not include them. Their history stays in the product; an archive export belongs to retention (#1221).",
+      "treatment": "excluded"
+    },
+    {
+      "authority": "workspace (#1221)",
+      "class": "archived_projects",
+      "reason": "Archived projects are not served by the canonical project readers. The export omits them with their channels, tasks and content references, and a project archived during an export denies it. Their history stays in the product; an archive export belongs to retention (#1221).",
+      "treatment": "excluded"
+    },
+    {
+      "authority": "workspace (#1221)",
+      "class": "soft_deleted_records",
+      "reason": "Soft-deleted projects and records pending retention are not exported. Permanent deletion and retention belong to #1221.",
+      "treatment": "excluded"
+    },
+    {
+      "authority": "workspace",
+      "class": "audience_withheld",
+      "reason": "Records outside the requester audience (participant-only channels, members-only projects) are omitted and links to them are cleared to null. Counts are not disclosed.",
+      "treatment": "withheld"
+    }
+  ],
+  "exportedAt": "2026-10-01T10:05:00.000Z",
+  "exportedBy": {
+    "role": "owner",
+    "userId": "00000000-0000-4000-8000-000000000001"
+  },
+  "format": "adea.portable-workspace-export",
+  "formatVersion": 1
+}

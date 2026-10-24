@@ -1106,8 +1106,8 @@ describe('harness inventory operations', () => {
 })
 
 describe('ACP lane (#32)', () => {
-  test('a harness without native history still connects, and Agent HQ keeps its own timeline (#32)', async () => {
-    // The box: "Native history capability absence never prevents Agent HQ from
+  test('a harness without native history still connects, and Adea keeps its own timeline (#32)', async () => {
+    // The box: "Native history capability absence never prevents Adea from
     // using its own Channel/Message timeline." The driver here does not claim
     // history at all (the refusal case elsewhere is the *inconsistent* driver
     // that claims it while reporting it unavailable), so the connection must be
@@ -1146,7 +1146,7 @@ describe('ACP lane (#32)', () => {
       })
       // Nothing required went missing: history is simply not on offer.
       expect(connected.missingRequiredCapabilities).toEqual([])
-      // Agent HQ's timeline is its own: the connect publishes against the
+      // Adea's timeline is its own: the connect publishes against the
       // canonical session, so the harness's absent history neither replaces nor
       // invalidates it.
       expect(events.some((entry) => JSON.stringify(entry.payload).includes(session.id))).toBe(true)

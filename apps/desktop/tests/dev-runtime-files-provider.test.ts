@@ -977,7 +977,7 @@ describe('default-deny policy (#622)', () => {
     if (!viaSymlink.ok) expect(['path_denied', 'symlink_rejected']).toContain(viaSymlink.error.code)
   })
 
-  test('an Agent HQ authority root is never exposed, and ordinary project files are unaffected', async () => {
+  test('an Adea authority root is never exposed, and ordinary project files are unaffected', async () => {
     const contentDir = join(fixtureRoot(), 'local-content')
     mkdirSync(contentDir, { recursive: true })
     writeFileSync(join(contentDir, 'agent-hq-content.sqlite'), 'ciphertext')

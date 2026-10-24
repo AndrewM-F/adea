@@ -120,7 +120,7 @@ describe('chat decision-layer consumer', () => {
       })
     expect(at('local', 'direct-local')).toBe('Local device · direct local')
     expect(at('self-hosted', 'remote-gateway')).toBe('Self-hosted host · remote gateway')
-    expect(at('cloud', 'remote-gateway')).toBe('Agent HQ Cloud · remote gateway')
+    expect(at('cloud', 'remote-gateway')).toBe('Adea cloud · remote gateway')
     // The label is derived from the runtime the resolution selected, so a
     // request that asked for one location and got another reports what ran.
     expect(resolvedLocationLabel(resolution)).toBe('Local device · direct local')

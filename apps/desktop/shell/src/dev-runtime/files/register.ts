@@ -95,7 +95,7 @@ export type FilesRegistrarInput = {
    *  `applicationId` outside this list is refused by name rather than opened
    *  with whatever the platform picks. */
   openApplications?: () => readonly Readonly<{ id: string; label: string }>[]
-  /** Agent HQ authority directories (its encrypted content store, the vault,
+  /** Adea authority directories (its encrypted content store, the vault,
    *  the dev-runtime state) that no grant may expose — see #622. */
   protectedRoots?: readonly string[]
   /** Test seam: rg binary resolution (undefined = PATH lookup). */

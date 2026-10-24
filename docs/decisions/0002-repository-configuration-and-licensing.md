@@ -1,4 +1,4 @@
-# Agent HQ Repository Configuration and Licensing Baseline
+# Adea Repository Configuration and Licensing Baseline
 
 Status: Superseded by the oxlint/oxfmt migration (code-foundry 1.3.1) — the
 formatter decision below applied to Prettier and is retained for history.
@@ -6,7 +6,7 @@ Date: 2026-08-21
 
 ## Decision
 
-Agent HQ uses the Code Foundry-managed `.prettierrc` as its single Prettier
+Adea uses the Code Foundry-managed `.prettierrc` as its single Prettier
 configuration. The older duplicate `.prettierrc.json` and the superseded root
 shadcn configuration are removed. shadcn configuration was scoped to the
 consumers that owned it (`apps/web/components.json` and

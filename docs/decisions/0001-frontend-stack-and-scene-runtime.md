@@ -1,4 +1,4 @@
-# Agent HQ Frontend Stack and Vanilla Three.js Boundary
+# Adea Frontend Stack and Vanilla Three.js Boundary
 
 - Status: Accepted, superseded in part
 - Date: 2026-08-20
@@ -29,7 +29,7 @@ client-only state; and shadcn/ui for the application UI foundation.
 
 ## Rationale
 
-Agent HQ is an interaction-heavy web application with both conventional
+Adea is an interaction-heavy web application with both conventional
 product UI and a performance-sensitive spatial workspace. React should own
 application UI and lifecycle, while the Three.js runtime retains direct control
 of the scene graph, render loop, camera, animation, interaction, asset

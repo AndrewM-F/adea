@@ -94,7 +94,7 @@ describe('marketplace Control Plane proxy', () => {
   test('scopes every marketplace identity to the authenticated workspace', async () => {
     // Control Plane rejects identities outside the envelope workspace (the
     // tenant is the service scope), and installations are tracked under that
-    // scope — so the caller's Agent HQ workspace id never crosses the hop.
+    // scope — so the caller's Adea workspace id never crosses the hop.
     await configureSigning()
     const scope = SCOPE
     const requests: Record<string, unknown>[] = []

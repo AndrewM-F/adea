@@ -1,6 +1,6 @@
 // RuntimeNode registration, pairing, proofs, rotation, and revocation.
 //
-// Agent HQ owns the record; the node owns the private keys. Everything here
+// Adea owns the record; the node owns the private keys. Everything here
 // stores or reads *public* material and pairing state, and every state change
 // that a node performs is proven by a signature over a single-use challenge.
 
