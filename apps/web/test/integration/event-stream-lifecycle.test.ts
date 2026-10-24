@@ -195,14 +195,20 @@ async function connect(workspaceId: string, cursor?: string): Promise<Stream> {
   return stream
 }
 
+// The test's own waits run on the timer captured at load, so a test that replaces the
+// global timers to hold the producer's timer can never hold, or be held by, its own waits.
+const realSetTimeout = globalThis.setTimeout
+const realClearTimeout = globalThis.clearTimeout
+const realNow = Date.now.bind(Date)
+
 async function until(condition: () => boolean, label: string, timeoutMs = 2_000) {
-  const deadline = Date.now() + timeoutMs
+  const deadline = realNow() + timeoutMs
   while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`)
-    await new Promise((resolve) => setTimeout(resolve, 2))
+    if (realNow() > deadline) throw new Error(`timed out waiting for ${label}`)
+    await new Promise((resolve) => realSetTimeout(resolve, 2))
   }
 }
-const settle = () => new Promise((resolve) => setTimeout(resolve, 40))
+const settle = () => new Promise((resolve) => realSetTimeout(resolve, 40))
 const closes = () => ctl.clients.map((client) => client.closes)
 const opsOn = (name: string) => ctl.log.filter((entry) => entry.startsWith(`${name}#`)).length
 
@@ -428,40 +434,61 @@ describe('workspace event stream: request-scoped client lifecycle', () => {
     read.resolve([])
   })
 
-  test('cancelling during the poll interval wakes the producer instead of waiting the interval out', async () => {
-    const workspaceId = `ws_${crypto.randomUUID()}`
-    const realSetTimeout = globalThis.setTimeout
-    const realClearTimeout = globalThis.clearTimeout
-    const heldPolls: Array<() => void> = []
-    const cleared: unknown[] = []
-    // The poll interval (5 ms in this suite) is made to never fire on its own.
-    globalThis.setTimeout = ((handler: () => void, ms?: number, ...rest: unknown[]) => {
-      if (ms === 5) {
-        const handle = { poll: handler }
-        heldPolls.push(handler)
-        return handle as unknown as ReturnType<typeof setTimeout>
-      }
-      return realSetTimeout(handler, ms, ...rest)
-    }) as typeof setTimeout
-    globalThis.clearTimeout = ((handle: unknown) => {
-      cleared.push(handle)
-      if (!(handle as { poll?: unknown })?.poll) realClearTimeout(handle as never)
-    }) as typeof clearTimeout
-    try {
-      const stream = await connect(workspaceId)
-      await until(() => heldPolls.length === 1, 'the producer to wait for its poll interval')
-      expect(opsOn('poll')).toBe(0)
+  // The route sleeps for `max(0, nextPollAt - Date.now())`, so how much of the 5 ms poll interval
+  // has already elapsed when it starts to sleep decides the duration it asks for: the full
+  // interval, a shorter remainder, or none. Holding only a 5 ms timer let a shorter remainder
+  // through, and the producer then made one legitimate poll before the test cancelled. Every
+  // boundary holds the producer's timer whatever its duration.
+  for (const elapsedMs of [0, 1, 5]) {
+    test(`cancelling during the poll interval wakes the producer instead of waiting the interval out (${elapsedMs} ms of the interval already elapsed)`, async () => {
+      const workspaceId = `ws_${crypto.randomUUID()}`
+      type Held = { handler: () => void; ms: number | undefined }
+      const held: Held[] = []
+      const cleared: unknown[] = []
+      // Until the first poll, each clock read advances the clock by `elapsedMs`, so the two
+      // reads that set `nextPollAt` and compute the sleep are exactly `elapsedMs` apart.
+      const base = realNow()
+      let reads = 0
+      Date.now = () =>
+        opsOn('poll') === 0
+          ? base + reads++ * elapsedMs
+          : base + reads * elapsedMs + (realNow() - base)
+      // Every timer the producer sets while this is installed is held and never fires on its
+      // own, whatever its duration. The test's waits use `realSetTimeout`.
+      globalThis.setTimeout = ((handler: () => void, ms?: number) => {
+        const entry: Held = { handler, ms }
+        held.push(entry)
+        return entry as unknown as ReturnType<typeof setTimeout>
+      }) as typeof setTimeout
+      globalThis.clearTimeout = ((handle: unknown) => {
+        cleared.push(handle)
+        if (!held.some((entry) => entry === handle)) realClearTimeout(handle as never)
+      }) as typeof clearTimeout
+      try {
+        const stream = await connect(workspaceId)
+        await until(() => held.length === 1, 'the producer to wait for its poll interval')
+        const producerTimer = held[0]!
+        expect(opsOn('poll')).toBe(0)
 
-      await stream.reader.cancel()
-      await until(() => closes()[0] === 1, 'the client to close without the interval firing')
-      expect(cleared.length).toBeGreaterThan(0)
-      expect(opsOn('poll')).toBe(0)
-      expect(closes()).toEqual([1])
-    } finally {
-      globalThis.setTimeout = realSetTimeout
-      globalThis.clearTimeout = realClearTimeout
-    }
-  })
+        const opsBeforeCancel = ctl.log.length
+        await stream.reader.cancel()
+        await until(() => closes()[0] === 1, 'the client to close without the interval firing')
+        // The exact timer the producer was waiting on was cleared, and it never fired.
+        expect(cleared).toContain(producerTimer)
+        expect(held).toEqual([producerTimer])
+        expect(closes()).toEqual([1])
+        expect(ctl.clients).toHaveLength(1)
+        await settle()
+        expect(opsOn('poll')).toBe(0)
+        expect(ctl.log.length).toBe(opsBeforeCancel)
+        expect(ctl.usedAfterClose).toEqual([])
+      } finally {
+        globalThis.setTimeout = realSetTimeout
+        globalThis.clearTimeout = realClearTimeout
+        Date.now = realNow
+      }
+    })
+  }
 
   test('teardown is handed to the runtime as one promise that waits for a slow closer', async () => {
     const workspaceId = `ws_${crypto.randomUUID()}`

@@ -47,6 +47,7 @@ function HandoffLiveSection(props: {
   view: DirectSessionHandoffView
   onLeadStop?: () => void | Promise<void>
   onSessionStop?: () => void | Promise<void>
+  onJobCancel?: (jobId: string) => void | Promise<void>
   onRequestHandoff?: () => void | Promise<void>
   onReconnect?: () => void | Promise<void>
   onRefreshLead?: () => void | Promise<void>
@@ -66,6 +67,7 @@ function HandoffLiveSection(props: {
       view={props.view}
       onLeadStop={props.onLeadStop}
       onSessionStop={props.onSessionStop}
+      onJobCancel={props.onJobCancel}
       onRequestHandoff={props.onRequestHandoff}
       onReconnect={props.onReconnect}
       onRefreshLead={props.onRefreshLead}
@@ -131,6 +133,13 @@ export type ChatViewProps = Readonly<{
   handoff?: DirectSessionHandoffSupply
   onLeadStop?: () => void | Promise<void>
   onSessionStop?: () => void | Promise<void>
+  /**
+   * Cancels one child job by id. Optional and host-supplied: the surface only forwards it, the
+   * handoff model still decides per job whether it is cancellable, and an absent handler offers
+   * no job control. It is never derived from the lead or session stop, and it is not wired to
+   * any runtime operation here: durable job cancel waits on control-plane#935.
+   */
+  onJobCancel?: (jobId: string) => void | Promise<void>
   onRequestHandoff?: () => void | Promise<void>
   onReconnectHandoff?: () => void | Promise<void>
   onRefreshLead?: () => void | Promise<void>
@@ -495,6 +504,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 view={view()}
                 onLeadStop={props.onLeadStop ? leadStopAction : undefined}
                 onSessionStop={props.onSessionStop ?? (props.model ? sessionStopAction : undefined)}
+                onJobCancel={props.onJobCancel}
                 onRequestHandoff={props.onRequestHandoff ? requestHandoffAction : undefined}
                 onRefreshLead={props.onRefreshLead}
                 onReconnect={
