@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.103.0](https://github.com/adea-ai/adea/compare/v0.102.0...v0.103.0) (2026-10-24)
+
+
+### Features
+
+* **chat:** chat reuse evidence and optional ChatView onJobCancel passthrough ([#1173](https://github.com/adea-ai/adea/issues/1173)) ([#1612](https://github.com/adea-ai/adea/issues/1612)) ([30295cc](https://github.com/adea-ai/adea/commit/30295ccf79460b9f3cf4953b898499fe967ee5d6))
+* **db:** add the hosted Agent Sim workspace allowlist table and store ([#1604](https://github.com/adea-ai/adea/issues/1604)) ([4f5659a](https://github.com/adea-ai/adea/commit/4f5659a7c5e9f4f84cb3c2c156a2c4b25f888d13))
+* **desktop:** add the Adea app icons and a Dock icon picker ([#1603](https://github.com/adea-ai/adea/issues/1603)) ([05022ac](https://github.com/adea-ai/adea/commit/05022ac3eabeee70e9eb528a9b343196032e8da0))
+* **dev-view:** cancel one observed child job from its own control ([#1173](https://github.com/adea-ai/adea/issues/1173)) ([#1611](https://github.com/adea-ai/adea/issues/1611)) ([0b97559](https://github.com/adea-ai/adea/commit/0b975591011bd8fa5515447584c650f02661cc65))
+* **pi:** show retained child outcomes in mounted chat ([#1518](https://github.com/adea-ai/adea/issues/1518)) ([3a5db99](https://github.com/adea-ai/adea/commit/3a5db991b9c5a67126b830293412c028cb944357))
+* **web:** add the hosted Sim R2 adapter and Worker composition ([#1606](https://github.com/adea-ai/adea/issues/1606)) ([cd7a063](https://github.com/adea-ai/adea/commit/cd7a06307c2528745cb3803acd4e1ce1d4a869d0))
+
+
+### Bug Fixes
+
+* **auth:** pin built-worker acceptance to local Docker ([#1605](https://github.com/adea-ai/adea/issues/1605)) ([1854ee1](https://github.com/adea-ai/adea/commit/1854ee161b7b690e63abcc4e77dd48ed34561746))
+* **deps:** resolve workspace Zod and Undici audit findings ([#1602](https://github.com/adea-ai/adea/issues/1602)) ([1ad64b7](https://github.com/adea-ai/adea/commit/1ad64b7a82d613a4557341a6862bb12851a71e79))
+* **deps:** update adea-ai design system ([#1600](https://github.com/adea-ai/adea/issues/1600)) ([bbcf054](https://github.com/adea-ai/adea/commit/bbcf0542cdc70ced9aa6863fe2a7920f1f9c6b77))
+* **deps:** update adea-ai design system ([#1601](https://github.com/adea-ai/adea/issues/1601)) ([7db341d](https://github.com/adea-ai/adea/commit/7db341d592e474c673c2e2d111a6e3e45718f100))
+
+
+### Tests
+
+* **auth:** prove local workspace permission persistence ([#1608](https://github.com/adea-ai/adea/issues/1608)) ([f42ea7b](https://github.com/adea-ai/adea/commit/f42ea7b696daf04ea411c842e4dbf1e9840ee61a))
+* **auth:** qualify password login and desktop session revocation ([#1607](https://github.com/adea-ai/adea/issues/1607)) ([aedbd25](https://github.com/adea-ai/adea/commit/aedbd258849c8cda9f4cf6e1aef1ea8cfd4d27a7))
+* **cache:** guard the qualification lane's runner permissions and cache ([#1610](https://github.com/adea-ai/adea/issues/1610)) ([098b1c9](https://github.com/adea-ai/adea/commit/098b1c983b355ae1335ec5d22be125eafc41cea9))
+* **desktop:** record installed UI acceptance and fail-closed boot ([#1522](https://github.com/adea-ai/adea/issues/1522)) ([dcd6635](https://github.com/adea-ai/adea/commit/dcd663522f2e552a59277e246d84065ef50ffd66))
+
 ## [0.102.0](https://github.com/adea-ai/adea/compare/v0.101.0...v0.102.0) (2026-10-23)
 
 
