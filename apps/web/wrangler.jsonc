@@ -107,4 +107,8 @@
   // The live Custom Domain, declared so a strict deploy does not abort on an undeclared route.
   // Mirrored in cloudflare.config.ts (`domains`), which is the deploy source.
   "routes": [{ "pattern": "octy.ink", "custom_domain": true }],
+  // Live value (behind the "All preview URLs" Access application). With a route declared the
+  // implicit default is false, which strict mode reports against the live true. Mirrored in
+  // cloudflare.config.ts (`previewUrls`).
+  "preview_urls": true,
 }

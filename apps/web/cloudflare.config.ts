@@ -190,6 +190,12 @@ export default defineConfig(({ isPreview, mode }) => ({
     // #1616 merge commit did exactly that), so the domain is declared here, unchanged. A preview
     // build never carries it: a Preview must not claim the production hostname.
     domains: isPreview || mode === 'preview' ? undefined : ['octy.ink'],
+    // Preview URLs are on for the live Worker (behind the "All preview URLs" Access application).
+    // Wrangler's local default is `preview_urls = (no routes declared)`, so declaring the domain
+    // above flipped it to false against the live true and strict mode aborted (production run
+    // 40145978457). Declare the live value; this enables nothing new and omitting it would turn
+    // Preview URLs off at deploy.
+    previewUrls: isPreview || mode === 'preview' ? undefined : true,
     observability: {
       enabled: true,
       headSamplingRate: 1,

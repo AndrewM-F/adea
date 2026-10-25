@@ -16,9 +16,7 @@ import {
   type DesktopUpdate,
 } from '../lib/desktop-update'
 import { withSyntheticDownloadProgress } from '../lib/desktop-update-progress'
-import packageJson from '../../package.json'
-
-const packageVersion = packageJson.version
+import { version as packageVersion } from '../../package.json'
 
 const SharedVersionDialog = lazyComponent(() =>
   import('@adea-ai/app-ui/components/version-dialog').then((module) => module.VersionDialog)

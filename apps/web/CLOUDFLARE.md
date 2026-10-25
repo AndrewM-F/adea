@@ -313,6 +313,18 @@ a binding to a missing record would fail the `octy-web` deploy.
   `custom_domain` route in `wrangler.jsonc`), unchanged from the live state and
   production only. Strict mode stays on. The `AUTH_EMAIL` send-email binding
   (sender `team@adea.dev`) was already declared identically in both configs.
+- The second automatic deploy (run 40145978457, merge `a4dce16f`) aborted on two
+  remaining differences. (1) `preview_urls`: with a route declared, Wrangler's
+  implicit local default is false, but the live Worker has Preview URLs on
+  (behind the "All preview URLs" Access application). Both configs now declare
+  the live value (`previewUrls: true`, `preview_urls: true`), production only; no
+  Preview URL is enabled by this and Access is unchanged. (2) The live Custom
+  Domain record also carries `zone_name`, `enabled: true` and
+  `previews_enabled: false`, which `@cloudflare/config` 0.23.0 cannot declare.
+  `cf` 1.0.0-beta.14 and later normalize exactly those defaults before the strict
+  comparison (local `enabled`/`previews_enabled` default to true/false; a remote
+  `zone_name` the pattern already implies is dropped), so the `cf` dev dependency
+  is pinned to 1.0.0-beta.14 and a test guards that the normalizers are present.
 - Neither Worker config carries `ADEA_ALLOWED_EMAILS`, and `cf deploy` replaces
   the whole binding set, so a dashboard-only value would not survive a deploy.
   Account allowlisting is therefore not in force: sign-in and guest sessions

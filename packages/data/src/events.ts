@@ -506,11 +506,11 @@ export function createWorkspaceEventSubscription(
     }
   }
 
-  function armRetry(): void {
+  function armRetry(from: number = now()): void {
     cancelRetry?.()
     cancelRetry = undefined
     if (stopped || paused || retryAt === undefined) return
-    const remaining = Math.max(0, retryAt - now())
+    const remaining = Math.max(0, retryAt - from)
     if (remaining === 0) {
       retryAt = undefined
       void run()
@@ -529,8 +529,11 @@ export function createWorkspaceEventSubscription(
     const delay = reconnectDelay(attempt, options.random ?? Math.random)
     // Hiding cancels the timer, not its deadline. Visibility and manual resume
     // must respect the pending backoff and the server's minimum retry delay.
-    retryAt = now() + Math.max(delay, serverRetryMs ?? 0)
-    armRetry()
+    // One clock read: re-reading it in `armRetry` would shave any elapsed
+    // millisecond off a minimum the server asked for.
+    const from = now()
+    retryAt = from + Math.max(delay, serverRetryMs ?? 0)
+    armRetry(from)
   }
 
   async function run(): Promise<void> {

@@ -580,6 +580,36 @@ describe('workspace event client', () => {
     expect(scheduled[0]).toBeGreaterThanOrEqual(5_000)
   })
 
+  test('keeps the full server minimum when the clock ticks while arming the retry', async () => {
+    const scheduled: number[] = []
+    const { client } = fakeQueryClient()
+    let tick = 0
+
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl: (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('retry: 5000\n\n'))
+              controller.close()
+            },
+          }),
+          { status: 200 }
+        )) as unknown as typeof fetch,
+      now: () => (tick += 1),
+      queryClient: client,
+      schedule: immediateScheduler(scheduled),
+      storage: memoryStorage(),
+      url,
+      workspaceId,
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    subscription.stop()
+
+    expect(scheduled[0]).toBeGreaterThanOrEqual(5_000)
+  })
+
   test('stop() ends the subscription', async () => {
     const { client } = fakeQueryClient()
     const subscription = createWorkspaceEventSubscription({

@@ -11,13 +11,11 @@ import { isDesktopRuntime } from '../lib/desktop-bridge'
 import { lazy } from 'solid-js'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
 import type { WorkspaceShellProps } from './workspace-shell'
-import packageJson from '../../package.json'
+import { version as appVersion } from '../../package.json'
 
 // Both lanes remain available in local development. The production web build
 // excludes the native bootstrap; the packaged desktop build retains it.
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
-
-const appVersion = packageJson.version
 
 const requestedScene = () =>
   typeof window === 'undefined'

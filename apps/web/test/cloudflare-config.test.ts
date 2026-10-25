@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readdir, readFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 
 import config, { previewEnv, productionEnv } from '../cloudflare.config'
 
@@ -12,6 +12,7 @@ type Resolved = {
     name: string
     workersDev: boolean
     domains?: string[]
+    previewUrls?: boolean
   }
 }
 const evaluate = (context: { isPreview: boolean; mode: string | undefined }) =>
@@ -142,6 +143,58 @@ describe('cloudflare.config.ts preview isolation', () => {
       text.replace(/^\s*\/\/.*$/gmu, '').replace(/,(\s*[}\]])/gu, '$1')
     ) as { routes: { pattern: string; custom_domain?: boolean }[] }
     expect(wrangler.routes).toEqual([{ pattern: 'octy.ink', custom_domain: true }])
+  })
+
+  test('the live Preview URLs setting is declared for production only, in both configs', async () => {
+    // With a route declared, Wrangler's implicit `preview_urls` default is false, but the live Worker
+    // has it true (production run 40145978457). The live value is declared; nothing is enabled.
+    expect(evaluate({ isPreview: false, mode: undefined }).worker.previewUrls).toBe(true)
+    expect(evaluate({ isPreview: false, mode: 'production' }).worker.previewUrls).toBe(true)
+    const keys = Object.keys(selection)
+    const before = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+    try {
+      Object.assign(process.env, selection)
+      for (const context of [
+        { isPreview: true, mode: 'preview' },
+        { isPreview: false, mode: 'preview' },
+      ])
+        expect(evaluate(context).worker.previewUrls).toBeUndefined()
+    } finally {
+      for (const key of keys) {
+        if (before[key] === undefined) delete process.env[key]
+        else process.env[key] = before[key]
+      }
+    }
+    const text = await readFile(join(import.meta.dir, '../wrangler.jsonc'), 'utf8')
+    const wrangler = JSON.parse(
+      text.replace(/^\s*\/\/.*$/gmu, '').replace(/,(\s*[}\]])/gu, '$1')
+    ) as { preview_urls?: boolean }
+    expect(wrangler.preview_urls).toBe(true)
+  })
+
+  test('the pinned cf normalizes live Custom Domain route metadata before its strict comparison', async () => {
+    // The live route is read back as { pattern, zone_name, custom_domain, enabled, previews_enabled },
+    // but `domains` can only declare { pattern, custom_domain }. cf 1.0.0-beta.14 and later default
+    // the local `enabled`/`previews_enabled` and drop a remote `zone_name` the pattern already implies;
+    // beta.12 and beta.13 do neither, so strict mode aborted (production run 40145978457).
+    // Resolve through the module graph: the install layout decides whether `cf` sits under
+    // apps/web/node_modules or is hoisted, so a fixed path is not safe. The package root is two
+    // directories above its resolved entry (dist/index.mjs).
+    const root = dirname(dirname(Bun.fileURLToPath(import.meta.resolve('cf'))))
+    const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
+      version: string
+    }
+    expect(version).toMatch(/^1\.0\.0-beta\.(1[4-9]|[2-9]\d)$/u)
+    const dist = join(root, 'dist')
+    const bundles = await Promise.all(
+      (await readdir(dist))
+        .filter((name) => /^containers-.*\.mjs$/u.test(name))
+        .map((name) => readFile(join(dist, name), 'utf8'))
+    )
+    const diff = bundles.find((text) => text.includes('`getRemoteConfigDiff`'))
+    expect(diff).toBeDefined()
+    expect(diff).toContain('`normalizeCustomDomainRoute`')
+    expect(diff).toContain('`normalizeRemoteCustomDomainRoute`')
   })
 
   test('no production binding names the retired provider', () => {
