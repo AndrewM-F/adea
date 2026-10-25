@@ -16,8 +16,8 @@
 // with the warm targets spied through `mock.module`. The exact set of requested modules is the
 // assertion: the navigation entry and the Chat surface warm — the pass ran, and an un-enabled
 // deep link resolves to the Chat default — while the Virtual shell and the designer entries are
-// never requested. The five mocked files are imported by no other test, so the module registry
-// stays untouched for the rest of the run.
+// never requested. The first-install and opt-in assertions use separate test processes so
+// their mocked modules and browser storage cannot cross-contaminate each other.
 import { afterAll, expect, mock, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -44,14 +44,39 @@ for (const name of warmTargets) {
   })
 }
 
+let idleCallbacks: Array<() => void> = []
+const previousIdleCallback = globalThis.requestIdleCallback
+globalThis.requestIdleCallback = ((callback: IdleRequestCallback) => {
+  idleCallbacks.push(() => callback({ didTimeout: false, timeRemaining: () => 50 }))
+  return idleCallbacks.length
+}) as typeof requestIdleCallback
+
+/** Let Bun's dynamic module loader finish imports started by the entry module. */
+async function settleDynamicImports() {
+  // Let fire-and-forget import() calls reach the module loader, then await each
+  // module observed by its mock factory instead of waiting an arbitrary duration.
+  await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  await Promise.all([...new Set(requested)].map((name) => import(specifier(name))))
+}
+
 afterAll(async () => {
+  if (previousIdleCallback === undefined) delete globalThis.requestIdleCallback
+  else globalThis.requestIdleCallback = previousIdleCallback
   await GlobalRegistrator.unregister()
 })
 
 test('a first install warms Chat only and never requests an optional view before opt-in', async () => {
-  // The warm runs at module load; its imports are fire-and-forget promises.
+  requested.length = 0
+  idleCallbacks = []
   await import('../src/components/workspace-entry')
-  await new Promise((resolve) => setTimeout(resolve, 50))
+  await settleDynamicImports()
 
+  // Navigation is needed immediately and Chat remains a legitimate fallback warm.
+  expect(requested).toEqual(['workspace-navigation-entry', 'conventional-workspace-entry'])
+  expect(idleCallbacks).toHaveLength(1)
+
+  idleCallbacks.shift()?.()
+  await settleDynamicImports()
+  // The idle Chat import deduplicates; no Virtual or designer chunk was requested.
   expect(requested).toEqual(['workspace-navigation-entry', 'conventional-workspace-entry'])
 })
