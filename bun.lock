@@ -74,6 +74,7 @@
       },
       "devDependencies": {
         "@cloudflare/vite-plugin": "^1.62.5",
+        "@happy-dom/global-registrator": "^21.0.4",
         "@tailwindcss/postcss": "^4.3.3",
         "@types/node": "^26.6.4",
         "@types/three": "0.186.0",

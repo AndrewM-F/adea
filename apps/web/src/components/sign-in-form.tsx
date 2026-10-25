@@ -1,4 +1,5 @@
 import { createSignal, onMount, Show } from 'solid-js'
+import type * as AuthClient from '@adea-ai/auth/client'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
@@ -6,6 +7,8 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 
 type AuthMode = 'sign-in' | 'sign-up'
+
+const LOAD_FAILURE_MESSAGE = 'Adea could not load sign-in. Check your connection and try again.'
 
 /**
  * Maps a provider failure to copy the person can act on. The provider's own
@@ -48,43 +51,62 @@ function messageForFailure(code: string | null, mode: AuthMode): string {
   }
 }
 
-export function SignInForm(props: { returnTo: string }) {
+type AuthClientModule = typeof AuthClient
+
+function loadDefaultAuthClient(): Promise<AuthClientModule> {
+  return import('@adea-ai/auth/client')
+}
+
+export function SignInForm(props: {
+  returnTo: string
+  /** Loads the auth client. Defaults to the deferred chunk; tests inject their own. */
+  loadAuthClient?: () => Promise<AuthClientModule>
+}) {
   const [mode, setMode] = createSignal<AuthMode>('sign-in')
   const [error, setError] = createSignal('')
   const [pending, setPending] = createSignal(false)
+  const loadAuthClient = () => (props.loadAuthClient ?? loadDefaultAuthClient)()
 
   // The auth client is a deferred chunk (it stays out of the workspace boot
   // graph on purpose); warm it at form mount so submit doesn't pay the import.
-  onMount(() => void import('@adea-ai/auth/client'))
+  // A failed warm-up is not reported here: submit loads the client again and
+  // shows the load message if it still fails.
+  onMount(() => {
+    loadAuthClient().catch(() => undefined)
+  })
 
   async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault()
+    // Read the fields before pending is set: the inputs are disabled while
+    // pending, and disabled controls are left out of FormData.
+    const data = new FormData(event.currentTarget)
+    const currentMode = mode()
+    const name = String(data.get('name') ?? '').trim()
+    const rawEmail = String(data.get('email') ?? '')
+    const password = String(data.get('password') ?? '')
     setError('')
     setPending(true)
-    const data = new FormData(event.currentTarget)
-    const password = String(data.get('password') ?? '')
-    // Imported before the request so the failure mapper and the input
-    // normalizer are available before anything travels: invisible Unicode
-    // (non-breaking or zero-width spaces from copy-paste) reads as a valid
-    // address but the provider rejects it as invalid email.
-    const { authErrorCode, createAuthClientAdapter, normalizeEmail } =
-      await import('@adea-ai/auth/client')
-    const email = normalizeEmail(String(data.get('email') ?? ''))
 
+    // Every step runs inside the try so any failure releases pending with a
+    // message. The client import is inside it too: the chunk can fail to load
+    // on a stale deploy or a dropped connection. Normalizing the email before
+    // the request matters: invisible Unicode (non-breaking or zero-width spaces
+    // from copy-paste) reads as a valid address but the provider rejects it.
+    let auth: typeof AuthClient | undefined
     try {
-      const authentication = createAuthClientAdapter()
-      if (mode() === 'sign-up') {
-        await authentication.signUp({
-          email,
-          name: String(data.get('name') ?? '').trim(),
-          password,
-        })
+      auth = await loadAuthClient()
+      const email = auth.normalizeEmail(rawEmail)
+      const authentication = auth.createAuthClientAdapter()
+      if (currentMode === 'sign-up') {
+        await authentication.signUp({ email, name, password })
       } else {
         await authentication.signIn({ email, password })
       }
       window.location.assign(props.returnTo)
     } catch (failure) {
-      setError(messageForFailure(authErrorCode(failure), mode()))
+      setError(
+        auth ? messageForFailure(auth.authErrorCode(failure), currentMode) : LOAD_FAILURE_MESSAGE
+      )
       setPending(false)
     }
   }

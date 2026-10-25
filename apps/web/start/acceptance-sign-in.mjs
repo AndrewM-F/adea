@@ -78,10 +78,10 @@ try {
     await page.fill('#email', 'nonexistent-verification@example.test')
     await page.fill('#password', 'wrong-password-1234')
     await page.click('button[type="submit"]')
-    const alert = page.locator('.browser-auth-error')
+    const alert = page.locator('form [role="status"]')
     await alert.waitFor({ state: 'visible', timeout: 20_000 })
     await page.waitForFunction(
-      () => (document.querySelector('.browser-auth-error')?.textContent ?? '').trim().length > 0,
+      () => (document.querySelector('form [role="status"]')?.textContent ?? '').trim().length > 0,
       { timeout: 20_000 }
     )
     const message = (await alert.textContent())?.trim() ?? ''
@@ -126,9 +126,9 @@ try {
     await page.fill('#email', email)
     await page.fill('#password', password)
     await page.click('button[type="submit"]')
-    const duplicate = page.locator('.browser-auth-error')
+    const duplicate = page.locator('form [role="status"]')
     await page.waitForFunction(
-      () => (document.querySelector('.browser-auth-error')?.textContent ?? '').trim().length > 0,
+      () => (document.querySelector('form [role="status"]')?.textContent ?? '').trim().length > 0,
       { timeout: 20_000 }
     )
     const duplicateMessage = (await duplicate.textContent())?.trim() ?? ''
