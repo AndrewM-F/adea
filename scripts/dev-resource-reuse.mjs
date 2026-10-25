@@ -27,14 +27,17 @@
 //   * Every ownership question is answered by every record that bears on it.
 //     One stale lease does not speak for a second live one, and an owner whose
 //     state cannot be established is an owner, not an absence.
-//   * Nothing here reaches Docker, Git or a process boundary. Every input is
-//     injected, so the whole model can be exercised without a daemon, a
-//     container, a volume or a network.
+//   * The planner does not reach Docker, Git or a process boundary. It resolves
+//     existing paths locally to compare filesystem identity; the remaining
+//     operational state is injected, so the model can be exercised without a
+//     daemon, a container, a volume or a network.
 //
 // It is not a cleanup command, and it grants nothing. It decides and reports;
 // the report is evidence of what the tooling found, and the permission to
 // remove anything remains with the operator who holds it, applied to the
 // eligible items after reading every reason.
+
+import { realpathSync } from 'node:fs'
 
 import {
   CLEANUP_REFUSAL,
@@ -506,8 +509,15 @@ export function planWorktreeReuse({
       evidence,
     }
   }
-  evidence.pathIdentity =
-    worktree.physicalPathResolved === true ? (worktree.physicalPath ?? null) : null
+  const checkoutPhysicalPath =
+    worktree.physicalPathResolved === true
+      ? typeof worktree.physicalPath === 'string' && worktree.physicalPath !== ''
+        ? worktree.physicalPath
+        : null
+      : worktree.physicalPathResolved === false
+        ? null
+        : physicalPathOf(worktree.path)
+  evidence.pathIdentity = checkoutPhysicalPath ?? null
   if (worktree.physicalPathResolved === false) {
     refusals.push(REUSE_REFUSAL.uncertain)
   }
@@ -557,10 +567,39 @@ export function planWorktreeReuse({
 
   // Every lease that names this checkout is read, and every lease that names
   // something else is preserved rather than discarded.
-  const worktreeIdentity =
-    worktree.physicalPathResolved === true ? worktree.physicalPath : worktree.path
-  const matching = leases.filter((lease) => leaseWorktreePath(lease) === worktreeIdentity)
-  const preserved = leases.filter((lease) => leaseWorktreePath(lease) !== worktreeIdentity)
+  const matching = []
+  const preserved = []
+  const unresolvedLeasePaths = Array.isArray(worktree.unresolvedLeasePaths)
+    ? [...worktree.unresolvedLeasePaths]
+    : []
+  for (const lease of leases) {
+    const scope = lease?.identity?.worktree
+    // A shared or unknown scope names no checkout, so it is preserved and
+    // never authorises anything.
+    if (typeof scope !== 'string' || scope === '') {
+      preserved.push(lease)
+      continue
+    }
+    const leasePhysicalPath =
+      lease.physicalWorktreePathResolved === true
+        ? typeof lease.physicalWorktreePath === 'string' && lease.physicalWorktreePath !== ''
+          ? lease.physicalWorktreePath
+          : null
+        : lease.physicalWorktreePathResolved === false
+          ? null
+          : physicalPathOf(scope)
+    const checkoutPathResolved =
+      typeof checkoutPhysicalPath === 'string' && checkoutPhysicalPath !== ''
+    const leasePathResolved = typeof leasePhysicalPath === 'string' && leasePhysicalPath !== ''
+    const samePath =
+      leasePathResolved && checkoutPathResolved
+        ? leasePhysicalPath === checkoutPhysicalPath
+        : scope === worktree.path
+    if (samePath) matching.push(lease)
+    else if (!leasePathResolved || !checkoutPathResolved) {
+      unresolvedLeasePaths.push(lease?.runId ?? 'unknown')
+    } else preserved.push(lease)
+  }
   evidence.matchingLeases = matching.map((lease) => ({
     runId: lease?.runId ?? null,
     state: classifyLease(lease, { isProcessAlive }),
@@ -583,14 +622,11 @@ export function planWorktreeReuse({
   // name this checkout. It cannot be attributed to a path, so it protects every
   // checkout until it can be.
   evidence.unreadableLeaseRecords = Array.isArray(unreadableLeases) ? [...unreadableLeases] : []
-  const unresolvedLeasePaths = Array.isArray(worktree.unresolvedLeasePaths)
-    ? [...worktree.unresolvedLeasePaths]
-    : []
-  evidence.unresolvedLeasePaths = unresolvedLeasePaths
+  evidence.unresolvedLeasePaths = [...new Set(unresolvedLeasePaths)]
   if (
     evidence.unreadableLeaseRecords.length > 0 ||
     leaseScanFailed ||
-    unresolvedLeasePaths.length > 0
+    evidence.unresolvedLeasePaths.length > 0
   ) {
     refusals.push(REUSE_REFUSAL.uncertainLeaseEvidence)
   }
@@ -614,10 +650,14 @@ export function planWorktreeReuse({
   }
 }
 
-function leaseWorktreePath(lease) {
-  return lease?.physicalWorktreePathResolved === true
-    ? lease.physicalWorktreePath
-    : lease?.identity?.worktree
+/** Resolve existing paths to their filesystem identity before comparing them. */
+function physicalPathOf(path) {
+  if (typeof path !== 'string' || path === '') return null
+  try {
+    return realpathSync(path)
+  } catch {
+    return null
+  }
 }
 
 /** The plain-language reason for a set of refusals. */

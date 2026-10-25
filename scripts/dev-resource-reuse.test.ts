@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import {
   ELIGIBILITY,
@@ -808,6 +811,94 @@ describe('every lease that names a checkout is read', () => {
     expect(plan.evidence.preservedScopes).toHaveLength(1)
     expect(plan.evidence.preservedScopes[0]?.scope).toBeNull()
     expect(plan.decision).toBe(REUSE_DECISION.reuse)
+  })
+
+  test('the planner matches a live lease through a symlink alias', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-reuse-planner-alias-'))
+    try {
+      const checkout = join(root, 'checkout')
+      const alias = join(root, 'checkout-alias')
+      mkdirSync(checkout)
+      symlinkSync(checkout, alias, 'dir')
+
+      for (const [checkoutPath, leasePath] of [
+        [checkout, alias],
+        [alias, checkout],
+      ]) {
+        const plan = planWorktreeReuse({
+          worktree: { ...worktree, path: checkoutPath },
+          leases: [
+            {
+              ...lease({ runId: 'run-alias-live', pid: 2222 }),
+              identity: { ...identity, worktree: leasePath },
+            },
+          ],
+          isProcessAlive: alive,
+        })
+
+        expect(plan.decision).toBe(REUSE_DECISION.refuse)
+        expect(plan.reasons).toContain(REUSE_REFUSAL.owned)
+        expect(plan.evidence.matchingLeases.map((entry) => entry.runId)).toEqual(['run-alias-live'])
+        expect(plan.evidence.preservedScopes).toHaveLength(0)
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a distinct physical lease scope is preserved without blocking reuse', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-reuse-planner-distinct-'))
+    try {
+      const checkout = join(root, 'checkout')
+      const other = join(root, 'other')
+      mkdirSync(checkout)
+      mkdirSync(other)
+
+      const plan = planWorktreeReuse({
+        worktree: { ...worktree, path: checkout },
+        leases: [
+          {
+            ...lease({ runId: 'run-other-live', pid: 2222 }),
+            identity: { ...identity, worktree: other },
+          },
+        ],
+        isProcessAlive: alive,
+      })
+
+      expect(plan.decision).toBe(REUSE_DECISION.reuse)
+      expect(plan.evidence.matchingLeases).toHaveLength(0)
+      expect(plan.evidence.preservedScopes.map((entry) => entry.runId)).toEqual(['run-other-live'])
+      expect(plan.evidence.unresolvedLeasePaths).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  test('a lease scope that cannot be physically resolved fails closed', () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-reuse-planner-unresolved-'))
+    try {
+      const checkout = join(root, 'checkout')
+      const loop = join(root, 'loop')
+      mkdirSync(checkout)
+      symlinkSync(loop, loop)
+
+      const plan = planWorktreeReuse({
+        worktree: { ...worktree, path: checkout },
+        leases: [
+          {
+            ...lease({ runId: 'run-unresolved', pid: 2222 }),
+            identity: { ...identity, worktree: loop },
+          },
+        ],
+        isProcessAlive: dead,
+      })
+
+      expect(plan.decision).toBe(REUSE_DECISION.refuse)
+      expect(plan.reasons).toContain(REUSE_REFUSAL.uncertainLeaseEvidence)
+      expect(plan.evidence.unresolvedLeasePaths).toEqual(['run-unresolved'])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

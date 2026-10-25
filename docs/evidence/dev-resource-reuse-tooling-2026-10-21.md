@@ -177,3 +177,20 @@ the local state of a development runtime — is content the checkout holds, and 
 preserved: the checkout is refused for reuse, and the artifact is named in the report so
 it can be recovered. This record claims no live acceptance, no native acceptance and no
 production readiness.
+
+## Current-main follow-up: direct planner lease paths
+
+The report runner already resolves checkout and lease paths before calling the planner.
+The exported `planWorktreeReuse` function also accepts raw worktree and lease records, so
+it must apply the same identity rule when called directly: a live lease written through
+a symlink alias is not a different checkout. The planner now compares existing paths by
+their real filesystem locations. If a scope cannot be resolved and its original spelling
+does not exactly match the checkout path, it is recorded as unresolved lease evidence
+and the plan refuses reuse. A shared lease with no checkout path remains preserved and
+does not authorize anything.
+
+The focused regressions exercise both alias directions, an unresolvable lease symlink,
+and a distinct physical lease scope. The existing report-level alias, crash/restart,
+concurrent-owner, lease and cleanup regressions remain in the same focused validation
+set. No host inventory, Docker daemon, resource cleanup, fetch or live reuse action is
+part of this follow-up.
