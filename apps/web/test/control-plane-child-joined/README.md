@@ -8,16 +8,30 @@ process using its configured Bun runtime and compiler context.
 
 ## Current qualification boundary (2026-10-25)
 
-The forward consumer pins SDK 1.23.0/runtime-sdk 1.18.0/contracts 1.23.1,
-independently resolved from the official registry. `source-forward.json` pins
-merged CP #1340 at `06b07a35d4575740dddb60e072609457ce434bb5`; its clean build
-preserves the published contracts bytes. The registry origin, full source-payload
-and transitive contracts-instance checks pass without normalization. The actual
-installed and copied-install positives plus exact negative controls pass 11/11.
-The selected installed-SDK child suite passes 9/9, and the broader joined journey
-passes 33/33 (including process crash/restart and automatic recovery), with
-scripted provider/runtime ports. Both owned projects have verified cleanup. This
-is separate from native adoption, real provider or deployment proof.
+The current forward consumer pins SDK 1.24.0/runtime-sdk 1.19.0/contracts 1.24.0,
+independently resolved from the official registry. `source-forward.json` pins the
+normal CP #1354 release at `e21595614eab1ae5057e9117565848b07a0e74dc`, including
+reviewed #1353's opt-in contract 3.2 historical reference. The actual Adea install
+passes unchanged registry/source/archive/transitive-instance guards (98 registry
+files and 92 raw source payload files) without normalization; all 11 package
+identity controls pass. Global operation defaults remain 3.0; only the existing
+child-target read opts into 3.2 through the actual installed schema/method.
+
+Normal owned-runner qualification at this forward pin passes allocation 15/15,
+SDK 9/9, allowance 8/8 and journey 34/34 with unset run ID/generated ports and
+verified project/container/volume/network cleanup. The joined host deliberately
+has no independently qualified native receipt reader: its new read reports bounded
+`UNAVAILABLE` and leaves sends, funding, starts, canonical rows and publication unchanged. A successful lead/child journey or
+historical metadata is not native session adoption, canonical cancellation or
+live provider qualification. Positive reference source-path tests and the real
+released SDK interoperability proof remain separate from joined-host authority.
+
+The previous forward receipt at CP #1340
+`06b07a35d4575740dddb60e072609457ce434bb5` used SDK 1.23.0/runtime-sdk 1.18.0/
+contracts 1.23.1. Its installed/copied-install controls passed 11/11, installed-SDK
+child suite 9/9 and broader joined journey 33/33 with verified owned cleanup and
+scripted ports. These remain historical results; they are not relabelled as the
+new tuple's execution receipt.
 
 `source-journey.json` remains the immutable earlier CP 48e82a02 qualification at
 SDK 1.22.1/runtime-sdk 1.17.2. It is not relabelled as forward evidence. The prior
@@ -263,7 +277,7 @@ CP #1136 (merged as `efd457a3`, released in CP 1.104.0, `69e6e746`) adds an opti
 response. The preparation schema in the SDK is strict, so the SDK that accepts the field had to be
 released and Adea bumped to it **before** the CP change is deployed. That release is out (`@adea-ai/sdk`
 1.20.0, `@adea-ai/runtime-sdk` 1.17.0). Those versions describe the original
-release receipt; the current forward consumer uses SDK 1.23.0/runtime-sdk 1.18.0. `child-allowance-boundary.test.mjs` prepares
+release receipt; the current forward consumer uses SDK 1.24.0/runtime-sdk 1.19.0. `child-allowance-boundary.test.mjs` prepares
 and dispatches the lead through an installed SDK over HTTP to CP's control API at the pinned CP
 revision (currently `source-forward.json`; historical receipts retain
 `source-allowance-candidate.json`), for a profile that states an allowance and one that

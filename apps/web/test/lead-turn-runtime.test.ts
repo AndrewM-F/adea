@@ -277,6 +277,124 @@ test('child target projects exact sampled metadata and drops generation and cont
   expect(f.calls.some((call) => call.startsWith('dispatch:'))).toBe(false)
 })
 
+function remoteSessionReference() {
+  return {
+    schemaVersion: 'pi-child-remote-session-reference/v1',
+    source: 'control_plane_reported',
+    basis: 'retained_native_attribution',
+    runtimeConnectionId: childRuntimeConnectionId,
+    nativeSessionId: childNativeSessionId,
+    permission: 'none',
+    history: 'adapter_journal_only',
+    attachment: 'unavailable',
+  }
+}
+
+test('child historical reference preserves canonical pins without adopting a RuntimeSession', async () => {
+  const f = fixture()
+  await f.service.prepare(scope)
+  await f.service.dispatch(scope)
+  f.adapter.childTarget = async () =>
+    childTargetResponse({
+      remoteSessionReference: remoteSessionReference(),
+    })
+  f.calls.length = 0
+  const result = await readChildTarget(f.service)
+  expect(result.childRemoteSession).toEqual({
+    availability: 'available',
+    delegationId: childDelegationId,
+    childExecutionId,
+    childAttemptId,
+    reference: remoteSessionReference(),
+  })
+  expect(result.childTarget.availability).toBe('available')
+  expect(Object.keys(result.childRemoteSession.reference).toSorted()).toEqual([
+    'attachment',
+    'basis',
+    'history',
+    'nativeSessionId',
+    'permission',
+    'runtimeConnectionId',
+    'schemaVersion',
+    'source',
+  ])
+  expect(result.childRemoteSession).not.toHaveProperty('runtimeSessionId')
+  expect(result.childRemoteSession).not.toHaveProperty('generation')
+  expect(f.calls).toEqual(['authorize', 'authorize', 'authorize'])
+
+  f.adapter.childTarget = async () =>
+    childTargetResponse({
+      target: null,
+      unavailableReason: 'UNAVAILABLE',
+      remoteSessionReference: remoteSessionReference(),
+    })
+  const historical = await readChildTarget(f.service)
+  expect(historical.childTarget).toEqual({ availability: 'unavailable', reasonCode: 'UNAVAILABLE' })
+  expect(historical.childRemoteSession).toEqual(result.childRemoteSession)
+
+  for (const reasonCode of ['NOT_STARTED', 'NOT_CONFIGURED', 'UNAVAILABLE']) {
+    f.adapter.childTarget = async () =>
+      childTargetResponse({
+        remoteSessionReference: null,
+        remoteSessionReferenceUnavailableReason: reasonCode,
+      })
+    expect((await readChildTarget(f.service)).childRemoteSession).toEqual({
+      availability: 'unavailable',
+      reasonCode,
+    })
+  }
+  f.adapter.childTarget = async () => childTargetResponse()
+  expect(await readChildTarget(f.service)).not.toHaveProperty('childRemoteSession')
+})
+
+test('child historical reference rejects malformed proof without leaking a partial reference', async () => {
+  const badReferences = [
+    { remoteSessionReference: null },
+    { remoteSessionReferenceUnavailableReason: 'UNAVAILABLE' },
+    { remoteSessionReference: null, remoteSessionReferenceUnavailableReason: 'private-detail' },
+    {
+      remoteSessionReference: remoteSessionReference(),
+      remoteSessionReferenceUnavailableReason: 'UNAVAILABLE',
+    },
+    ...[
+      { schemaVersion: 'future' },
+      { source: 'runtime_authenticated' },
+      { basis: 'live' },
+      { permission: 'cancel' },
+      { history: 'transcript' },
+      { attachment: 'available' },
+      { runtimeConnectionId: 'invalid' },
+      { nativeSessionId: 'invalid' },
+      { runtimeConnectionId: `rtc_${'1'.repeat(26)}` },
+      { nativeSessionId: `ses_${'1'.repeat(26)}` },
+      { generation: 1 },
+      { nativeConversationId: 7 },
+      { grant: 'private-grant' },
+    ].map((patch) => ({ remoteSessionReference: { ...remoteSessionReference(), ...patch } })),
+    {
+      remoteSessionReference: remoteSessionReference(),
+      target: null,
+      unavailableReason: 'UNAVAILABLE',
+      child: {
+        ...childTargetResponse().child,
+        childAttemptId: undefined,
+      },
+    },
+  ]
+  for (const patch of badReferences) {
+    const f = fixture()
+    await f.service.prepare(scope)
+    await f.service.dispatch(scope)
+    f.adapter.childTarget = async () => childTargetResponse(patch)
+    f.calls.length = 0
+    const result = await readChildTarget(f.service)
+    expectUnavailable(result, 'RUNTIME_RESPONSE_INVALID')
+    expect(result).not.toHaveProperty('childRemoteSession')
+    expect(JSON.stringify(result)).not.toContain('private-')
+    expect(f.calls.every((call) => call === 'authorize')).toBe(true)
+  }
+})
+
 test('child target reports bounded absence reasons without dispatching or calling an unsupported reader', async () => {
   const undispatched = fixture()
   let reads = 0
@@ -372,7 +490,7 @@ test('child target masks reader errors and rechecks authority and retained dispa
     revoked.store.authorize = async () => {
       throw new Error('authority revoked private detail')
     }
-    return childTargetResponse()
+    return childTargetResponse({ remoteSessionReference: remoteSessionReference() })
   }
   const revokedOutcome = await Promise.resolve(readChildTarget(revoked.service)).then(
     (value) => ({ value }),
@@ -387,7 +505,7 @@ test('child target masks reader errors and rechecks authority and retained dispa
   let readerReturned = false
   drifted.adapter.childTarget = async () => {
     readerReturned = true
-    return childTargetResponse()
+    return childTargetResponse({ remoteSessionReference: remoteSessionReference() })
   }
   drifted.store.read = async (...args) => {
     const current = await originalRead(...args)

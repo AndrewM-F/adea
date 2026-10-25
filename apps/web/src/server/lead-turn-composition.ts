@@ -10,7 +10,12 @@ import {
 import type { ControlPlaneServiceScope } from './control-plane-credential'
 import { LeadRuntimeRefusal, leadReadinessReason } from './lead-runtime-refusal'
 import { createLeadTurnSdkAdapter } from './lead-turn-sdk-adapter'
-import { installedLeadSdkPort, type LeadSdkMethod, type LeadSdkPort } from './lead-turn-sdk-port'
+import {
+  installedLeadSdkPort,
+  LEAD_CHILD_REMOTE_REFERENCE_CONTRACT_VERSION,
+  type LeadSdkMethod,
+  type LeadSdkPort,
+} from './lead-turn-sdk-port'
 import type { LeadTurnProductDependencies } from './lead-turn-product'
 
 /** An operator must configure the real CP product/profile/current-authority ports first.
@@ -57,7 +62,15 @@ export async function createConfiguredLeadTurnDependencies(
           ...(issuedAt ? { issuedAt } : {}),
         })
       : readEnvelope(credential, correlation, operation, parameters, now)
-    return port.invoke(method, credential, body, dependencies)
+    // Only the existing child-target read opts in; every other envelope retains global 3.0.
+    return port.invoke(
+      method,
+      credential,
+      method === 'getPiDurableLeadChildTarget' && port.childRemoteSessionSupported
+        ? { ...body, contractVersion: LEAD_CHILD_REMOTE_REFERENCE_CONTRACT_VERSION }
+        : body,
+      dependencies
+    )
   }
   async function dispatchData(
     method: LeadSdkMethod,

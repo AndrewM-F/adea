@@ -157,7 +157,39 @@ export type ApiLeadTurnChildNativeTarget = Readonly<{
   nativeState: LeadTurnRuntimeState
   observedAt: string
 }>
+/** Historical correlation metadata only; never transcript, attachment or control authority. */
+export type ApiLeadTurnChildRemoteSessionReference = Readonly<{
+  schemaVersion: 'pi-child-remote-session-reference/v1'
+  source: 'control_plane_reported'
+  basis: 'retained_native_attribution'
+  runtimeConnectionId: string
+  nativeSessionId: string
+  permission: 'none'
+  history: 'adapter_journal_only'
+  attachment: 'unavailable'
+}>
+export type ApiLeadTurnChildRemoteSession =
+  | Readonly<{
+      availability: 'available'
+      delegationId: string
+      childExecutionId: string
+      childAttemptId: string
+      reference: ApiLeadTurnChildRemoteSessionReference
+    }>
+  | Readonly<{
+      availability: 'unavailable'
+      reasonCode:
+        | 'NOT_DISPATCHED'
+        | 'ADMISSION_SERVICE_UNAVAILABLE'
+        | 'RUNTIME_UNAVAILABLE'
+        | 'RUNTIME_RESPONSE_INVALID'
+        | 'NOT_STARTED'
+        | 'NOT_CONFIGURED'
+        | 'UNAVAILABLE'
+    }>
 export type ApiLeadTurnChildTargetResponse = Readonly<{
+  /** Omitted when the installed SDK or producer did not disclose this negotiated read. */
+  childRemoteSession?: ApiLeadTurnChildRemoteSession
   leadTurn: ApiLeadTurnStatus
   childTarget:
     | Readonly<{

@@ -1669,6 +1669,36 @@ removes the session from the active list, never stops a terminal, harness,
 browser, device, or process, and never deletes worktree data. Worktree archive
 (`dev.worktree.archive`) remains a separate decision.
 
+### Historical CP Pi child references
+
+The existing authorized lead-turn child-target read may project an optional
+`childRemoteSession` alongside the unchanged `leadTurn` and `childTarget`.
+It resolves canonical parent/child pins and rechecks workspace, actor and retained
+parent identity after the CP read. A validated reference is historical execution
+metadata: existing runtime connection/session IDs with `permission: none`,
+`history: adapter_journal_only` and `attachment: unavailable`. Its native session ID
+MUST NOT be coerced into a product RuntimeSession, HarnessRun or host generation.
+It grants no transcript, native load/resume, adoption, job cancellation or completion
+publication. CP remains the remote execution owner.
+
+Only this existing child-target SDK invocation may opt into contract 3.2; all
+other operations preserve the existing global 3.0 default. Installed SDK method,
+manifest/version and new strict response schema must exist, and adoption requires
+independently verified actual registry integrity, installed dependency identity,
+transitive contracts binding and unchanged source/archive qualification. A source
+merge, requested version, candidate fixture or field shape is not publication proof.
+Until that released tuple is qualified, preparation remains dependency-pending;
+older installed SDKs stay on 3.0 and omit the optional wrapper. No guessed HTTP
+fallback or local replacement of the SDK response schema is permitted.
+
+An older CP that omits both new fields leaves the wrapper absent, including when
+it echoes a newer request version. A disclosed null reference needs a bounded
+`NOT_STARTED`, `NOT_CONFIGURED` or `UNAVAILABLE` reason. A nonnull reference needs
+an admitted canonical child attempt and must match an available target's connection
+and session. Historical reference availability does not imply current target status;
+never synthesize current state from it. Malformed or unstable proof fails closed
+without returning a partial reference, starting execution or changing permissions.
+
 ### Dev provider and canonical session projection
 
 The Dev UI consumes an authorized typed projection, not a fixture-shaped copy of

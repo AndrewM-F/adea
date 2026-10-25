@@ -208,6 +208,59 @@ describe('happy journey and exactly-once replays', () => {
     expect(await journey.runtimeRow()).toEqual(rowBefore)
   }, 120000)
 
+  test('negotiated historical read stays unavailable for this unqualified host and changes no retained effects', async () => {
+    const before = await control('evidence')
+    const row = await journey.runtimeRow()
+    const messages = await journey.channelMessages()
+    const children = await journey.driver('children')
+    expect(children.exitCode).toBe(0)
+    expect(children.result.childObservations.availability).toBe('available')
+    expect(children.result.childObservations.children).toHaveLength(1)
+    const delegationId = children.result.childObservations.children[0].delegationId
+    expect(delegationId).toBe(before.delegations[0].delegationId)
+    const snapshots = []
+    for (let index = 0; index < 2; index++) {
+      const read = await journey.driver('child-target', { delegationId })
+      expect(read.exitCode).toBe(0)
+      expect(read.result.leadTurn).toMatchObject({
+        dispatchId: lead.dispatchId,
+        executionId: lead.executionId,
+        attemptId: lead.attemptId,
+        runtimeSessionId: lead.runtimeSessionId,
+      })
+      // This existing host has no independently qualified native receipt reader.
+      // The real installed 3.2 schema still carries the explicit bounded refusal.
+      expect(read.result.childRemoteSession).toEqual({
+        availability: 'unavailable',
+        reasonCode: 'UNAVAILABLE',
+      })
+      expect(read.result.childTarget).toEqual({
+        availability: 'unavailable',
+        reasonCode: 'UNAVAILABLE',
+      })
+      expect(JSON.stringify(read.result)).not.toContain('nativeConversationId')
+      expect(JSON.stringify(read.result)).not.toContain('observedGeneration')
+      snapshots.push(read.result)
+    }
+    expect(snapshots[1]).toEqual(snapshots[0])
+    const after = await control('evidence')
+    for (const key of [
+      'canonical',
+      'physicalSends',
+      'leadSends',
+      'childSends',
+      'childStarts',
+      'childStartKeys',
+      'reservations',
+      'fundingWrites',
+      'delegations',
+      'publications',
+    ])
+      expect(after[key]).toEqual(before[key])
+    expect(await journey.runtimeRow()).toEqual(row)
+    expect(await journey.channelMessages()).toEqual(messages)
+  }, 60000)
+
   test('an ordinary direct message in the same topic still creates no lead intent or CP work', async () => {
     const before = await control('evidence')
     const { harness, adea, connection } = journey

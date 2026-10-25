@@ -669,6 +669,68 @@ export function createLeadTurnRuntime(
             },
           }
         }
+        // The enclosing canonical binding was checked above. Historical session IDs never
+        // become Adea RuntimeSession IDs or host generations, even when status is available.
+        let childRemoteSession: ApiLeadTurnChildTargetResponse['childRemoteSession']
+        const reference = value.remoteSessionReference
+        const reason = value.remoteSessionReferenceUnavailableReason
+        if (reference === undefined) {
+          if (reason !== undefined) throw new Error('RUNTIME_RESPONSE_INVALID')
+        } else if (reference === null) {
+          if (!['NOT_STARTED', 'NOT_CONFIGURED', 'UNAVAILABLE'].includes(reason as string))
+            throw new Error('RUNTIME_RESPONSE_INVALID')
+          childRemoteSession = {
+            availability: 'unavailable',
+            reasonCode: reason as 'NOT_STARTED' | 'NOT_CONFIGURED' | 'UNAVAILABLE',
+          }
+        } else {
+          if (
+            !record(reference) ||
+            reason !== undefined ||
+            reference.schemaVersion !== 'pi-child-remote-session-reference/v1' ||
+            reference.source !== 'control_plane_reported' ||
+            reference.basis !== 'retained_native_attribution' ||
+            reference.permission !== 'none' ||
+            reference.history !== 'adapter_journal_only' ||
+            reference.attachment !== 'unavailable' ||
+            !cpId('rtc', reference.runtimeConnectionId) ||
+            !cpId('ses', reference.nativeSessionId) ||
+            !cpId('att', value.child.childAttemptId) ||
+            Object.keys(reference).some(
+              (key) =>
+                ![
+                  'schemaVersion',
+                  'source',
+                  'basis',
+                  'runtimeConnectionId',
+                  'nativeSessionId',
+                  'permission',
+                  'history',
+                  'attachment',
+                ].includes(key)
+            ) ||
+            (childTarget.availability === 'available' &&
+              (reference.runtimeConnectionId !== childTarget.target.runtimeConnectionId ||
+                reference.nativeSessionId !== childTarget.target.nativeSessionId))
+          )
+            throw new Error('RUNTIME_RESPONSE_INVALID')
+          childRemoteSession = {
+            availability: 'available',
+            delegationId,
+            childExecutionId: value.child.childExecutionId as string,
+            childAttemptId: value.child.childAttemptId as string,
+            reference: {
+              schemaVersion: 'pi-child-remote-session-reference/v1',
+              source: 'control_plane_reported',
+              basis: 'retained_native_attribution',
+              runtimeConnectionId: reference.runtimeConnectionId as string,
+              nativeSessionId: reference.nativeSessionId as string,
+              permission: 'none',
+              history: 'adapter_journal_only',
+              attachment: 'unavailable',
+            },
+          }
+        }
         const leadTurn = await projection(scope)
         const current = await store.authorize(scope, 'read')
         if (
@@ -687,7 +749,7 @@ export function createLeadTurnRuntime(
           )
         )
           throw new Error('RUNTIME_RESPONSE_INVALID')
-        return { leadTurn, childTarget }
+        return { leadTurn, childTarget, ...(childRemoteSession ? { childRemoteSession } : {}) }
       } catch {
         return unavailable('RUNTIME_RESPONSE_INVALID')
       }

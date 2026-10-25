@@ -95,3 +95,42 @@ test('one child target read encodes only the delegation selector and stays a GET
   )
   expect(requests).toHaveLength(1)
 })
+
+test('child target GET preserves the optional historical reference without a session action', async () => {
+  const requests: Request[] = []
+  const delegationId = `dlg_${'1'.repeat(26)}`
+  const payload = {
+    leadTurn: { intentId: 'intent' },
+    childTarget: { availability: 'unavailable', reasonCode: 'UNAVAILABLE' },
+    childRemoteSession: {
+      availability: 'available',
+      delegationId,
+      childExecutionId: `exe_${'1'.repeat(26)}`,
+      childAttemptId: `att_${'1'.repeat(26)}`,
+      reference: {
+        schemaVersion: 'pi-child-remote-session-reference/v1',
+        source: 'control_plane_reported',
+        basis: 'retained_native_attribution',
+        runtimeConnectionId: `rtc_${'1'.repeat(26)}`,
+        nativeSessionId: `ses_${'1'.repeat(26)}`,
+        permission: 'none',
+        history: 'adapter_journal_only',
+        attachment: 'unavailable',
+      },
+    },
+  }
+  const client = new AgentHqApiClient({
+    baseUrl: '/api',
+    fetchImpl: async (input, init) => {
+      requests.push(new Request(`https://test${input}`, init))
+      return Response.json(payload)
+    },
+  })
+  expect(await client.getLeadTurnChildTarget('workspace', 'intent', delegationId)).toEqual(payload)
+  expect(requests).toHaveLength(1)
+  expect(requests[0]!.method).toBe('GET')
+  expect(requests[0]!.body).toBeNull()
+  expect([...new URL(requests[0]!.url).searchParams]).toEqual([
+    ['targetDelegationId', delegationId],
+  ])
+})

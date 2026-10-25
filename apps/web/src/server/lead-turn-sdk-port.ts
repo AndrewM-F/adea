@@ -1,4 +1,9 @@
-import { ControlApiOperations, ControlPlaneClient, ControlPlaneClientError } from '@adea-ai/sdk'
+import {
+  ControlApiOperations,
+  ControlPlaneClient,
+  ControlPlaneClientError,
+  PublicContractManifest,
+} from '@adea-ai/sdk'
 import { isRecord, type ControlPlaneHopDependencies } from './control-plane-client'
 import type { ControlPlaneCredential } from './control-plane-credential'
 import { LeadRuntimeRefusal, leadRefusalReason } from './lead-runtime-refusal'
@@ -18,6 +23,7 @@ export const LEAD_SDK_METHODS = [
 ] as const
 export type LeadSdkMethod = (typeof LEAD_SDK_METHODS)[number]
 export type LeadSdkPort = Readonly<{
+  childRemoteSessionSupported?: boolean
   childTargetSupported?: boolean
   childTargetResponseSchema?: Readonly<{ parse(value: unknown): unknown }> | null
   childrenSupported?: boolean
@@ -53,8 +59,30 @@ function parser(value: unknown): Readonly<{ parse(value: unknown): unknown }> | 
 }
 const preparationResponse = operation('preparePiDurableLead')?.responseSchema
 const preparationShape = isRecord(preparationResponse) ? preparationResponse.shape : undefined
+export const LEAD_CHILD_REMOTE_REFERENCE_CONTRACT_VERSION = Object.freeze({ major: 3, minor: 2 })
+const childTargetOperation = operation('getPiDurableLeadChildTarget')
+const childTargetResponse = childTargetOperation?.responseSchema
+const childTargetData =
+  isRecord(childTargetResponse) && isRecord(childTargetResponse.shape)
+    ? childTargetResponse.shape.data
+    : undefined
+const childTargetShape = isRecord(childTargetData) ? childTargetData.shape : undefined
+/** Capability detection is not publication/provenance proof. Dependency adoption still requires
+ * the independently verified released tuple and unchanged strict package/source qualification. */
+const installedRemoteReference = Boolean(
+  PublicContractManifest.current.major === 3 &&
+  PublicContractManifest.current.minor >= 2 &&
+  isRecord(childTargetShape) &&
+  parser(childTargetShape.remoteSessionReference) &&
+  parser(childTargetShape.remoteSessionReferenceUnavailableReason)
+)
 /** Activation uses actual exported SDK schemas and methods, never an endpoint fallback. */
 export const installedLeadSdkPort: LeadSdkPort = {
+  childRemoteSessionSupported: Boolean(
+    installedRemoteReference &&
+    childTargetOperation &&
+    typeof Reflect.get(ControlPlaneClient.prototype, 'getPiDurableLeadChildTarget') === 'function'
+  ),
   childPublicationSupported: Boolean(
     operation('getPiDurableChildPublication') &&
     typeof Reflect.get(ControlPlaneClient.prototype, 'getPiDurableChildPublication') === 'function'

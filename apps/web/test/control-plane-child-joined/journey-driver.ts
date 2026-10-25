@@ -117,6 +117,9 @@ try {
   else if (command === 'status') result = await product.status(scope)
   else if (command === 'progress') result = await product.progress(scope, config.cursor ?? 0)
   else if (command === 'cancel') result = await product.cancel(scope)
+  else if (command === 'children') result = await product.children(scope, { limit: 256 })
+  else if (command === 'child-target')
+    result = await product.childTarget(scope, config.delegationId)
   else throw new Error(`JOURNEY_COMMAND:${command}`)
   // The operation committed; the reply is lost when the process is killed here.
   if (fault === 'reply-lost') die()

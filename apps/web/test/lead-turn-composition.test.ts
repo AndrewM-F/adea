@@ -546,8 +546,8 @@ test('optional child target composition signs only existing read scope and exact
   const composed = await createConfiguredLeadTurnDependencies(f.dependencies, undefined, {
     ...f.port,
     childTargetSupported: true,
-    // Explicit candidate decoder double. The installed older SDK is tested separately and
-    // remains unsupported; this fixture does not claim a released/native consumer journey.
+    // Explicit candidate decoder double. The actual installed SDK is tested separately;
+    // this decoder double does not claim a released/native consumer journey.
     childTargetResponseSchema: {
       parse(value) {
         decoded++
@@ -583,6 +583,54 @@ test('optional child target composition signs only existing read scope and exact
   expect(unsupported.adapter!.dispatch).toBeFunction()
 })
 
+test('historical-reference opt-in is child-read-only and the actual released SDK exposes it', async () => {
+  const f = await fixture()
+  const delegationId = `dlg_${'1'.repeat(26)}`
+  const data = {
+    intentId: authority.intentId,
+    dispatchId: f.publication.dispatchId,
+    child: { delegationId },
+    target: null,
+    unavailableReason: 'UNAVAILABLE',
+  }
+  for (const supported of [false, true]) {
+    const seen: Array<{ method: string; body: Record<string, unknown>; scopes: unknown }> = []
+    const composed = await createConfiguredLeadTurnDependencies(f.dependencies, undefined, {
+      ...f.port,
+      childTargetSupported: true,
+      childRemoteSessionSupported: supported,
+      // Disclosed local contract candidate; this is not released-package qualification.
+      childTargetResponseSchema: { parse: (value) => value },
+      async invoke(method, credential, body, dependencies) {
+        seen.push({
+          method,
+          body,
+          scopes: JSON.parse(Buffer.from(credential.token.split('.')[1]!, 'base64url').toString())
+            .scopes,
+        })
+        return method === 'getPiDurableLeadChildTarget'
+          ? { data }
+          : f.port.invoke(method, credential, body, dependencies)
+      },
+    })
+    await composed.adapter!.childTarget!(authority, f.publication.dispatchId, delegationId)
+    await composed.adapter!.cancel(
+      authority,
+      f.publication.dispatchId,
+      `lead-cancel:${f.publication.dispatchId}`
+    )
+    expect(seen).toHaveLength(2)
+    expect(seen[0]!.body.contractVersion).toEqual({ major: 3, minor: supported ? 2 : 0 })
+    expect(seen[0]!.scopes).toEqual(['execution:read'])
+    expect(seen[0]!.body.parameters).toEqual({ dispatchId: f.publication.dispatchId, delegationId })
+    expect(seen[1]!.body.contractVersion).toEqual({ major: 3, minor: 0 })
+    expect(seen[1]!.method).toBe('cancelPiDurableLead')
+  }
+  // Exact adopted registry tuple exposes the actual 3.2 schema; the false candidate
+  // above still proves legacy 3.0 behavior without a fallback route.
+  expect(installedLeadSdkPort.childRemoteSessionSupported).toBe(true)
+})
+
 test('installed child-target SDK schema and method qualify together or stay unavailable', async () => {
   const f = await fixture()
   const delegationId = `dlg_${'1'.repeat(26)}`
@@ -607,6 +655,16 @@ test('installed child-target SDK schema and method qualify together or stay unav
       updatedAt: '2026-10-25T00:00:00Z',
       revision: 1,
     },
+    remoteSessionReference: {
+      schemaVersion: 'pi-child-remote-session-reference/v1',
+      source: 'control_plane_reported',
+      basis: 'retained_native_attribution',
+      runtimeConnectionId: `rtc_${'1'.repeat(26)}`,
+      nativeSessionId: `ses_${'1'.repeat(26)}`,
+      permission: 'none',
+      history: 'adapter_journal_only',
+      attachment: 'unavailable',
+    },
     target: {
       source: 'control_plane_reported',
       runtimeConnectionId: `rtc_${'1'.repeat(26)}`,
@@ -625,6 +683,7 @@ test('installed child-target SDK schema and method qualify together or stay unav
         expect(String(url)).toBe('http://127.0.0.1:1/v3/pi-durable/lead-dispatches/child-target')
         const body = JSON.parse(String(init!.body))
         expect(body.operation).toBe('pi-durable.lead.child-target')
+        expect(body.contractVersion).toEqual({ major: 3, minor: 2 })
         expect(body.parameters).toEqual({ dispatchId: data.dispatchId, delegationId })
         expect(body).not.toHaveProperty('payload')
         return Response.json({

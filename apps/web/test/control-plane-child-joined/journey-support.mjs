@@ -56,11 +56,15 @@ export async function startJourney(title) {
   }
 
   /** One Adea operation in its own process. `fault` SIGKILLs it at the named boundary. */
-  async function driver(command, { fault = '', cursor = 0 } = {}) {
+  async function driver(command, { fault = '', cursor = 0, delegationId } = {}) {
     const child = Bun.spawn([process.execPath, '--conditions=react-server', driverPath, command], {
       env: {
         ...process.env,
-        JOURNEY_CONFIG: JSON.stringify({ ...config, cursor }),
+        JOURNEY_CONFIG: JSON.stringify({
+          ...config,
+          cursor,
+          ...(delegationId ? { delegationId } : {}),
+        }),
         JOURNEY_FAULT: fault,
       },
       stdout: 'pipe',

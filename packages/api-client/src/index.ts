@@ -220,6 +220,8 @@ import type {
 } from './addressed-turns'
 export type {
   ApiLeadTurnChildNativeTarget,
+  ApiLeadTurnChildRemoteSessionReference,
+  ApiLeadTurnChildRemoteSession,
   ApiLeadTurnChild,
   ApiLeadTurnChildrenCursor,
   ApiLeadTurnChildrenQuery,
