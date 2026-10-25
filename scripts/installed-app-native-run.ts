@@ -662,7 +662,9 @@ export async function runLaunchedAcceptance(
       origin: INSTALLED_APP_ORIGIN,
       // The published artifact may not carry a machine path.
       bundle: redactRecordedText(input.bundle),
-      profileRoot: redactRecordedText(profile.root),
+      // This disposable root is useful as an artifact field, but its host path
+      // is not: macOS temp roots live outside the redactor's /tmp patterns.
+      profileRoot: '<disposable profile root>',
       competingCopies,
       logWriteFailures,
       teardownProblems,

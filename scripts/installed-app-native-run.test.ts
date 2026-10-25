@@ -705,9 +705,11 @@ describe('a launched run proves each row on its own observation', () => {
     const artifact = run.artifact as {
       competingCopies: string[]
       bundle: string
+      profileRoot: string
       logWriteFailures: number
     }
     expect(artifact.competingCopies).toEqual(['/Users/operator/stale/Adea-dev.app'])
+    expect(artifact.profileRoot).toBe('<disposable profile root>')
     expect(artifact.logWriteFailures).toBe(0)
     expect(JSON.stringify(run.artifact)).not.toContain(scripted.profile.root)
   })
