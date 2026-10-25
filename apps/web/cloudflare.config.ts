@@ -185,6 +185,11 @@ export default defineConfig(({ isPreview, mode }) => ({
     // workers.dev route would publish the Worker with its production bindings unprotected. The
     // product is reached through its Custom Domain.
     workersDev: false,
+    // The live `octy.ink` Custom Domain. `cf deploy --prebuilt` runs in strict mode and aborts when
+    // the live Worker has a route the source does not declare (production run 40144533223 on the
+    // #1616 merge commit did exactly that), so the domain is declared here, unchanged. A preview
+    // build never carries it: a Preview must not claim the production hostname.
+    domains: isPreview || mode === 'preview' ? undefined : ['octy.ink'],
     observability: {
       enabled: true,
       headSamplingRate: 1,

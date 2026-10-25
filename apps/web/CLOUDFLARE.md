@@ -305,6 +305,14 @@ a binding to a missing record would fail the `octy-web` deploy.
   (`workersDev: false`) so a deploy does not re-enable one: a `workers.dev`
   hostname would publish the Worker with its production bindings and no Access
   in front of it.
+- `cf deploy --prebuilt` runs in strict mode and aborts when the live Worker
+  has a route the source does not declare. The first automatic deploy after the
+  rename merge (run 40144533223, 2026-10-24 23:54Z) stopped on exactly that: the
+  live `octy.ink` Custom Domain was missing from the source. Both configs now
+  declare it (`domains: ['octy.ink']` in `cloudflare.config.ts`, a
+  `custom_domain` route in `wrangler.jsonc`), unchanged from the live state and
+  production only. Strict mode stays on. The `AUTH_EMAIL` send-email binding
+  (sender `team@adea.dev`) was already declared identically in both configs.
 - Neither Worker config carries `ADEA_ALLOWED_EMAILS`, and `cf deploy` replaces
   the whole binding set, so a dashboard-only value would not survive a deploy.
   Account allowlisting is therefore not in force: sign-in and guest sessions

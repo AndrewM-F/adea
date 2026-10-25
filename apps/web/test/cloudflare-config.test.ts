@@ -11,6 +11,7 @@ type Resolved = {
     compatibilityFlags: string[]
     name: string
     workersDev: boolean
+    domains?: string[]
   }
 }
 const evaluate = (context: { isPreview: boolean; mode: string | undefined }) =>
@@ -114,6 +115,33 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(record('AUTH_BASE_URL')).toBe('ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL')
     expect(record('AUTH_TRUSTED_ORIGINS')).toBe('ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS')
     expect(evaluate({ isPreview: false, mode: undefined }).worker.workersDev).toBe(false)
+  })
+
+  test('the live octy.ink Custom Domain is declared for production only, in both configs', async () => {
+    // `cf deploy --prebuilt` is strict: a live route the source does not declare aborts the deploy
+    // (production run 40144533223). The domain is declared unchanged, and a Preview never carries it.
+    expect(evaluate({ isPreview: false, mode: undefined }).worker.domains).toEqual(['octy.ink'])
+    expect(evaluate({ isPreview: false, mode: 'production' }).worker.domains).toEqual(['octy.ink'])
+    const keys = Object.keys(selection)
+    const before = Object.fromEntries(keys.map((key) => [key, process.env[key]]))
+    try {
+      Object.assign(process.env, selection)
+      for (const context of [
+        { isPreview: true, mode: 'preview' },
+        { isPreview: false, mode: 'preview' },
+      ])
+        expect(evaluate(context).worker.domains).toBeUndefined()
+    } finally {
+      for (const key of keys) {
+        if (before[key] === undefined) delete process.env[key]
+        else process.env[key] = before[key]
+      }
+    }
+    const text = await readFile(join(import.meta.dir, '../wrangler.jsonc'), 'utf8')
+    const wrangler = JSON.parse(
+      text.replace(/^\s*\/\/.*$/gmu, '').replace(/,(\s*[}\]])/gu, '$1')
+    ) as { routes: { pattern: string; custom_domain?: boolean }[] }
+    expect(wrangler.routes).toEqual([{ pattern: 'octy.ink', custom_domain: true }])
   })
 
   test('no production binding names the retired provider', () => {

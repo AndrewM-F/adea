@@ -104,4 +104,7 @@
   },
   // No workers.dev hostname: Access covers preview URLs only (see CLOUDFLARE.md).
   "workers_dev": false,
+  // The live Custom Domain, declared so a strict deploy does not abort on an undeclared route.
+  // Mirrored in cloudflare.config.ts (`domains`), which is the deploy source.
+  "routes": [{ "pattern": "octy.ink", "custom_domain": true }],
 }
