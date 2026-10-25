@@ -4086,6 +4086,83 @@ test('top bar Back, Forward and the context toggle each take their own hits at 3
   }
 })
 
+// #1563: the leading group grew a workspace selector, and the narrow bar's
+// content-sized end tracks then laid the trailing controls out past the right
+// edge at 390px. Check the selector, context toggle, Notifications and utility
+// toggle bounds. Interactive controls take their own hits; the intentionally
+// disabled Notifications control is checked for geometry only.
+test('top bar keeps the workspace selector and trailing controls inside a 390px viewport', async ({
+  page,
+}) => {
+  await mockConnectedWorkspace(page)
+  const currentWorkspace = { ...workspace, name: 'Chat Visual Evidence' }
+  await page.route('**/api/workspaces/bootstrap', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      json: {
+        activeWorkspace: currentWorkspace,
+        principal: { temporary: true, userId: 'user-e2e' },
+        workspaces: [currentWorkspace, homeWorkspace],
+      },
+    })
+  )
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/?view=chat')
+  const toolbar = page.getByLabel('Workspace toolbar')
+  const workspaceSelector = toolbar.locator('[data-slot="workspace-switcher"]')
+  const contextToggle = toolbar.getByRole('button', {
+    name: /^(Expand|Collapse) contextual sidebar$/,
+  })
+  const notifications = toolbar.getByRole('button', { name: 'Notifications', exact: true })
+  const utilityToggle = toolbar.getByRole('button', {
+    name: /^(Expand|Collapse) utility sidebar$/,
+  })
+
+  await expect(workspaceSelector).toHaveAttribute(
+    'aria-label',
+    `Switch workspace, current: ${currentWorkspace.name}`
+  )
+  await expect(notifications).toBeDisabled()
+  for (const [name, control, interactive] of [
+    ['workspace selector', workspaceSelector, true],
+    ['context toggle', contextToggle, true],
+    ['Notifications', notifications, false],
+    ['utility sidebar toggle', utilityToggle, true],
+  ] as const) {
+    await expect(control, `${name} renders at 390px`).toBeVisible()
+    const hits = await control.evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      return {
+        width: rect.width,
+        height: rect.height,
+        inViewport: rect.left >= 0 && rect.right <= window.innerWidth,
+        samples: [0.05, 0.25, 0.5, 0.75, 0.95].map((fraction) => {
+          const probe = document.elementFromPoint(
+            rect.x + rect.width * fraction,
+            rect.y + rect.height / 2
+          )
+          return probe === element || element.contains(probe)
+        }),
+      }
+    })
+    expect(hits.inViewport, `${name} stays inside the 390px viewport`).toBe(true)
+    expect(
+      Math.min(hits.width, hits.height),
+      `${name} pointer target minimum`
+    ).toBeGreaterThanOrEqual(24)
+    if (interactive) {
+      await expect(control, `${name} remains enabled at 390px`).toBeEnabled()
+      expect(hits.samples, `${name} fully usable at 390px`).toEqual([true, true, true, true, true])
+    }
+  }
+
+  // Also reject document-level overflow; the bounds assertions above catch
+  // controls clipped by the workspace frame without creating a scrollbar.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true
+  )
+})
+
 test('optional apps open actual task and source control views without hiding the global rail', async ({
   page,
 }) => {

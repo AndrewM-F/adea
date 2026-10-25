@@ -1289,6 +1289,11 @@
   [data-workspace-topbar] {
     grid-template-columns: max-content minmax(0, 1fr) max-content;
   }
+  .workspace-topbar__navigation-controls [data-slot='workspace-switcher'] {
+    /* Reserve the seven fixed controls plus the bar's gaps and padding.
+       Only the published selector's name yields; its mark/caret retain space. */
+    max-width: max(3.625rem, calc(100vw - 7 * var(--control-height-sm) - 5rem));
+  }
 }
 
 /* A workspace mark scopes its workspace's accent (painted as custom
