@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.104.0](https://github.com/adea-ai/adea/compare/v0.103.0...v0.104.0) (2026-10-25)
+
+
+### Features
+
+* **evidence:** add exact-candidate certification qualification ([#1550](https://github.com/adea-ai/adea/issues/1550)) ([6ae374d](https://github.com/adea-ai/adea/commit/6ae374de95c2ca3b76e8ca8e6c776d365ffb6924))
+* **lead:** add optional child runtime target reads ([#1630](https://github.com/adea-ai/adea/issues/1630)) ([e5a1d62](https://github.com/adea-ai/adea/commit/e5a1d62e49bbb572575529f7fdfe1de6ea73ac8b))
+* **pi:** qualify forward SDK journeys on owned database leases ([#1633](https://github.com/adea-ai/adea/issues/1633)) ([3ad7026](https://github.com/adea-ai/adea/commit/3ad7026adca9e4313cb5e1e76db5b368bbfb8660))
+* **web:** rename the product Worker to octy-web and keep legacy desktop builds working ([#1616](https://github.com/adea-ai/adea/issues/1616)) ([35d4d8a](https://github.com/adea-ai/adea/commit/35d4d8a9bd9fde1f158659970c55549219289b94))
+
+
+### Bug Fixes
+
+* **deps:** update adea-ai design system ([#1609](https://github.com/adea-ai/adea/issues/1609)) ([46bde53](https://github.com/adea-ai/adea/commit/46bde53cbe5e6492a2a2d1883601a159fc0b6fda))
+* **deps:** update dependency @adea-ai/ui to v0.146.8 ([#1625](https://github.com/adea-ai/adea/issues/1625)) ([eca2b73](https://github.com/adea-ai/adea/commit/eca2b73836161c6373cd8ca19d4940547feec44f))
+* harden notification titles and refresh legacy fixture dependency ([#1623](https://github.com/adea-ai/adea/issues/1623)) ([56a28b6](https://github.com/adea-ai/adea/commit/56a28b6583ea11e1af1e121e6dcf5bac9f39c919))
+* **release:** size the DMG filesystem from logical payload bytes ([#1626](https://github.com/adea-ai/adea/issues/1626)) ([6763ccf](https://github.com/adea-ai/adea/commit/6763ccf29ec0176537ef79b1daadc30309792155))
+* **scripts:** normalize direct reuse lease paths ([#1627](https://github.com/adea-ai/adea/issues/1627)) ([2bc8cf4](https://github.com/adea-ai/adea/commit/2bc8cf4ef8ad24bd0922c4c2e3290b05f0e2a672))
+* **ui:** preserve desktop workspace selector at enlarged text ([#1634](https://github.com/adea-ai/adea/issues/1634)) ([906606e](https://github.com/adea-ai/adea/commit/906606e53d33f62f7d3fd7bb07143df5114bd2dc))
+* **web:** declare the live octy.ink Custom Domain so the strict production deploy can proceed ([#1617](https://github.com/adea-ai/adea/issues/1617)) ([a4dce16](https://github.com/adea-ai/adea/commit/a4dce16f667106f20bc02bf34a8b6fefda646117))
+* **web:** keep mobile toolbar controls inside viewport ([#1631](https://github.com/adea-ai/adea/issues/1631)) ([f2f7836](https://github.com/adea-ai/adea/commit/f2f7836f35b47b89a8f25f42a031ac26dee0e18c))
+* **web:** keep sign-in submit values and release pending on failure ([#1622](https://github.com/adea-ai/adea/issues/1622)) ([24c7c84](https://github.com/adea-ai/adea/commit/24c7c8486251cf08eaaf908b5a1fb0f8d6507ebd))
+* **web:** pin cf 1.0.0-beta.20 and deploy on ubuntu-24.04 so the strict deploy passes ([#1619](https://github.com/adea-ai/adea/issues/1619)) ([16d1ed0](https://github.com/adea-ai/adea/commit/16d1ed0394ca96510ee4df77cb8a4f765e30b682))
+* **web:** reconcile octy-web strict deploy (Preview URLs setting, cf 1.0.0-beta.14 route normalization) ([#1618](https://github.com/adea-ai/adea/issues/1618)) ([2f3bfcd](https://github.com/adea-ai/adea/commit/2f3bfcdea202b135ad94dea535e4a9f646567f51))
+* **web:** reflow toolbar controls with enlarged text ([#1632](https://github.com/adea-ai/adea/issues/1632)) ([6609813](https://github.com/adea-ai/adea/commit/66098138d8de2e633690a923d48a7f937538d04e))
+
+
+### Documentation
+
+* **evidence:** hosted cross-run cache reuse, leak scan and consumer inventory ([#1565](https://github.com/adea-ai/adea/issues/1565)) ([#1620](https://github.com/adea-ai/adea/issues/1620)) ([e8100d3](https://github.com/adea-ai/adea/commit/e8100d32d22a5eb9fa8af7a77402f6c3af797348))
+* **product:** clarify Adea and Octy positioning ([#1628](https://github.com/adea-ai/adea/issues/1628)) ([e00e5b4](https://github.com/adea-ai/adea/commit/e00e5b41342623f973dea41e4813e5a49b2994e4))
+* remove the retired Agent HQ name from visible text, comments and docs ([#1615](https://github.com/adea-ai/adea/issues/1615)) ([148a4cd](https://github.com/adea-ai/adea/commit/148a4cd607e4544b0d89c6f35a1943377d158f99))
+
+
+### Tests
+
+* **cache:** qualify hosted prefix-restore keys and add an R2 binding adapter ([#1614](https://github.com/adea-ai/adea/issues/1614)) ([7af7696](https://github.com/adea-ai/adea/commit/7af76969e7c93e326b7fee03acf91c76e65dea48))
+* **export:** preserve concurrent grant revocation lock ordering proof ([#1624](https://github.com/adea-ai/adea/issues/1624)) ([8742976](https://github.com/adea-ai/adea/commit/87429762ce9363e5b3fa2b05c2b40172c477e94d))
+* **web:** pin the first-install boot warm against optional-view requests ([#1629](https://github.com/adea-ai/adea/issues/1629)) ([f79c0b4](https://github.com/adea-ai/adea/commit/f79c0b4f5173cd462125cf73ce0ceb15994e287f))
+* **web:** settle workspace entry idle warm ([#536](https://github.com/adea-ai/adea/issues/536)) ([#1637](https://github.com/adea-ai/adea/issues/1637)) ([5a2c3be](https://github.com/adea-ai/adea/commit/5a2c3be28c97f15d57d8c592fb530f80272ac6b0))
+
 ## [0.103.0](https://github.com/adea-ai/adea/compare/v0.102.0...v0.103.0) (2026-10-24)
 
 
