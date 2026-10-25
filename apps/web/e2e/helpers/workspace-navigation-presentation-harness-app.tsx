@@ -60,6 +60,13 @@ const workspace = {
   version: 1,
   updatedAt: new Date(0).toISOString(),
 }
+// The geometry profile starts with the same active workspace and scene fact
+// that the real host supplies after its asynchronous bootstrap.
+const scmGeometry =
+  (window as unknown as { workspaceNavigationScmGeometry?: boolean })
+    .workspaceNavigationScmGeometry === true
+// Real desktop Chat loads this shared frame stylesheet; this fallback entry does not.
+if (scmGeometry) await import('@adea-ai/app-ui/dev-view.css')
 let archivedSessionAvailable = true
 let delayNextArchiveList = false
 let waitingForArchiveList = false
@@ -112,7 +119,12 @@ const runtime = {
       version: 1,
     }
     let value: unknown = {}
-    if (command.operation === 'dev.session.list') {
+    if (
+      scmGeometry &&
+      (command.operation === 'dev.project.list' || command.operation === 'dev.repo.list')
+    ) {
+      value = { items: [], observedAt: new Date().toISOString() }
+    } else if (command.operation === 'dev.session.list') {
       const listedSession = staleChatArchivePage
         ? {
             ...session,
@@ -338,12 +350,19 @@ const appRoute = createRoute({
           }}
           chatEntry={(fallback) => fallback}
           client={client as never}
-          platform="desktop"
+          platform={
+            scmGeometry &&
+            (window as unknown as { workspaceNavigationScmPlatform?: string })
+              .workspaceNavigationScmPlatform === 'web'
+              ? 'web'
+              : 'desktop'
+          }
           services={{ devRuntime: runtime } as WorkspacePlatformServices}
           virtual={false}
           virtualProps={{} as WorkspaceShellProps}
           utilityOwner={utilityOwner}
-          workspaces={[]}
+          activeWorkspace={scmGeometry ? workspace : undefined}
+          workspaces={scmGeometry ? [workspace] : []}
         />
       </AgentHqQueryProvider>
     )
@@ -356,7 +375,9 @@ const routeTree = rootRoute.addChildren([appRoute])
 // projects, nothing seeded in the store) for host-wiring assertions.
 const initialEntry =
   (window as unknown as { __harnessInitialEntry?: string }).__harnessInitialEntry ??
-  '/?view=dev&devProject=fixture-adea&devSession=fixture-shell&devE2e=preserved'
+  (scmGeometry
+    ? '/?view=chat&scene=home'
+    : '/?view=dev&devProject=fixture-adea&devSession=fixture-shell&devE2e=preserved')
 const router = createRouter({
   routeTree,
   history: createMemoryHistory({ initialEntries: [initialEntry] }),
@@ -397,7 +418,11 @@ window.workspaceNavigationPresentationHarness = {
     delayNextArchiveList = true
   },
   releaseArchiveList: () => resolveArchiveList?.(),
-  showChat: () => router.navigate({ search: { view: 'chat' } as never, replace: true }),
+  showChat: () =>
+    router.navigate({
+      search: { view: 'chat', ...(scmGeometry ? { scene: 'home' } : {}) } as never,
+      replace: true,
+    }),
   showVirtual: () => {
     archivedSessionAvailable = true
     return router.navigate({ search: { view: 'virtual' } as never, replace: true })

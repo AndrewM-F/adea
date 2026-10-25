@@ -1032,6 +1032,55 @@
     column-gap: 0;
   }
 }
+@media (min-width: 48.001rem) {
+  /* Ordinary navigation may yield the workspace name, never its fixed chrome
+     or icon controls. One gap follows each fixed leading icon. */
+  [data-topbar-navigation]:not([data-dev-actions]) {
+    --workspace-switcher-chrome-min: calc(2.875rem + 2 * var(--control-padding-sm));
+    --workspace-leading-icon-count: 2;
+    --workspace-leading-min: calc(
+      var(--workspace-leading-icon-count) * (var(--control-height-sm) + 0.5rem) +
+        var(--workspace-switcher-chrome-min)
+    );
+  }
+  [data-topbar-navigation]:not([data-dev-actions]):has([data-context-toggle]) {
+    --workspace-leading-icon-count: 3;
+  }
+  [data-topbar-navigation]:not([data-dev-actions]) .workspace-topbar__navigation-controls {
+    flex-shrink: 1;
+    min-inline-size: var(--workspace-leading-min);
+  }
+  [data-topbar-navigation]:not([data-dev-actions]) [data-slot='workspace-switcher'] {
+    min-inline-size: var(--workspace-switcher-chrome-min);
+  }
+  /* Native scroll offsets round to integer pixels, while this grid can have
+     fractional edges. Leave room to reveal the complete search border. */
+  [data-topbar-navigation]:not([data-dev-actions]) [data-scm-search] input {
+    scroll-margin-inline: 1px;
+  }
+  /* Keep the divider at the sidebar edge when space permits. A wide sidebar
+     cannot exceed the nav viewport, and a narrow one cannot put the divider
+     through the fixed controls. The existing scroller owns smaller viewports;
+     Keep this column fixed: an overflowing scene group must scroll instead
+     of shrinking the sidebar alignment. Reserve the divider and its gap.
+     Source control uses the Dev sidebar frame with these ordinary controls;
+     view-owned Dev action tracks retain their independent layout above. */
+  .workspace-frame:has([data-conventional-sidebar][data-open='true'])
+    [data-topbar-navigation]:not([data-dev-actions]),
+  .workspace-frame:has(.dev-scm .dev-sidebar.dev-sidebar--open)
+    [data-topbar-navigation]:not([data-dev-actions]) {
+    grid-template-columns:
+      clamp(
+        var(--workspace-leading-min),
+        calc(
+          var(--workspace-rail-width) + var(--dev-context-sidebar-width) -
+            var(--workspace-topbar-inline-start-inset)
+        ),
+        calc(100% - 1px - 0.5rem)
+      )
+      max-content;
+  }
+}
 [data-topbar-title] {
   text-align: center;
 }

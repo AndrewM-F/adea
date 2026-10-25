@@ -1,11 +1,12 @@
 // Source control in the production workspace shell: the view's top bar keeps
 // the left-side boundary every other view obeys. The leading section's
 // vertical divider lands on the contextual sidebar's right edge while that
-// sidebar is inline, everything scene-specific (the pull-request search that
+// sidebar is inline and can fit the fixed leading controls, everything scene-specific (the pull-request search that
 // leads the group, the sync status, and the sync control) sits strictly right
 // of it, and a collapsed or drawer-presented sidebar collapses the boundary
 // back in flow after the leading controls — the exact geometry the Dev view's
-// gate pins.
+// gate pins. With enlarged text and a narrow sidebar, the fixed controls take
+// priority over divider alignment; the scene group remains reachable by focus.
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
 
@@ -178,4 +179,158 @@ for (const width of [768, 1024, 1440]) {
       await expectBoundary(page, width)
     }
   })
+}
+
+for (const hostPlatform of ['web', 'desktop'] as const) {
+  for (const rememberedWidth of [208, 272, 448]) {
+    test(`source control selector and search stay reachable on ${hostPlatform} at remembered ${rememberedWidth}px`, async ({
+      page,
+    }) => {
+      const pageErrors: string[] = []
+      page.on('pageerror', (error) => pageErrors.push(error.message))
+      await page.addInitScript(
+        ({ width, platform }) => {
+          localStorage.setItem('adea:workspace-sidebar-width', String(width))
+          Object.assign(window, {
+            workspaceNavigationScmGeometry: true,
+            workspaceNavigationScmPlatform: platform,
+            __harnessNoDesktop: platform === 'web',
+          })
+        },
+        { width: rememberedWidth, platform: hostPlatform }
+      )
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await openShellHarness(page)
+      // A stored width is applied by the conventional sidebar controller. SCM
+      // reuses that frame property; it does not initialize storage itself.
+      await page.evaluate(() =>
+        (window.workspaceNavigationPresentationHarness as { showChat(): Promise<void> }).showChat()
+      )
+      await expect
+        .poll(() =>
+          page
+            .locator('.workspace-frame')
+            .evaluate((element) =>
+              getComputedStyle(element).getPropertyValue('--conventional-sidebar-width').trim()
+            )
+        )
+        .toBe(`${rememberedWidth}px`)
+      const rail = page.getByRole('navigation', { name: 'Global navigation' })
+      await rail.getByRole('button', { name: 'App Library', exact: true }).click()
+      await page.getByRole('button', { name: 'Enable Source control', exact: true }).click()
+      await page.getByRole('button', { name: 'Open Source control', exact: true }).click()
+      await expect(page.getByRole('complementary', { name: 'Accounts and projects' })).toBeVisible()
+      const toolbar = page.getByLabel('Workspace toolbar')
+      const navigation = toolbar.locator('[data-topbar-navigation]')
+      const selector = navigation.locator('[data-slot="workspace-switcher"]')
+      const sidebar = page.locator('.dev-scm .dev-sidebar')
+      const toggle = toolbar.getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ })
+      const searchGroup = navigation.locator('[data-scm-search]')
+      const search = searchGroup.getByRole('searchbox', {
+        name: 'Search pull requests and branches',
+      })
+      await expect(navigation).not.toHaveAttribute('data-dev-actions')
+      await expect
+        .poll(() =>
+          page
+            .locator('.workspace-frame')
+            .evaluate((element) =>
+              getComputedStyle(element).getPropertyValue('--conventional-sidebar-width').trim()
+            )
+        )
+        .toBe(`${rememberedWidth}px`)
+      for (const fontSize of ['100%', '200%']) {
+        await page.evaluate((size) => {
+          document.documentElement.style.fontSize = size
+        }, fontSize)
+        for (const open of [false, true]) {
+          if ((await toggle.getAttribute('aria-expanded')) !== String(open)) await toggle.click()
+          await expect(toggle).toHaveAttribute('aria-expanded', String(open))
+          if (open) {
+            await expect(sidebar).toHaveClass(/dev-sidebar--open/)
+            await expect
+              .poll(() => sidebar.evaluate((element) => element.getBoundingClientRect().width))
+              .toBe(rememberedWidth)
+          } else await expect(sidebar).not.toHaveClass(/dev-sidebar--open/)
+          await page.evaluate(() => {
+            if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+          })
+          await navigation.evaluate((element) => {
+            element.scrollLeft = 0
+          })
+          await expect
+            .poll(
+              () =>
+                selector.evaluate((element) => {
+                  const button = element.getBoundingClientRect()
+                  const nav = element.closest('[data-topbar-navigation]')!
+                  const port = nav.getBoundingClientRect()
+                  const divider = nav
+                    .querySelector('[data-topbar-view-divider]')!
+                    .getBoundingClientRect()
+                  const title = element
+                    .closest('[data-workspace-topbar]')!
+                    .querySelector('[data-topbar-title]')!
+                    .getBoundingClientRect()
+                  const mark = element
+                    .querySelector('.workspace-identity-mark')!
+                    .getBoundingClientRect()
+                  const caret = element.querySelector(':scope > svg')!.getBoundingClientRect()
+                  return (
+                    nav.scrollLeft === 0 &&
+                    button.left >= port.left &&
+                    button.right <= Math.min(port.right, divider.left, title.left) &&
+                    mark.left >= button.left &&
+                    mark.right <= button.right &&
+                    caret.left >= button.left &&
+                    caret.right <= button.right &&
+                    [0.05, 0.25, 0.5, 0.75, 0.95].every((fraction) => {
+                      const hit = document.elementFromPoint(
+                        button.x + button.width * fraction,
+                        button.y + button.height / 2
+                      )
+                      return hit === element || element.contains(hit)
+                    })
+                  )
+                }),
+              {
+                message: `Resting SCM selector, ${rememberedWidth}px, ${fontSize}, sidebar ${open}`,
+              }
+            )
+            .toBe(true)
+          await expect(selector).toHaveAttribute('aria-label', /^Switch workspace, current: .+/)
+          // SCM owns the actual search in the view-actions Portal, after the
+          // divider. When that group overflows, the shared focus bridge reveals it.
+          const divider = await bounds(
+            navigation.locator('[data-topbar-view-divider]'),
+            'SCM divider'
+          )
+          const searchBox = await bounds(searchGroup, 'SCM search group')
+          expect(searchBox.x).toBeGreaterThanOrEqual(divider.x + divider.width)
+          await search.focus()
+          await expect(search).toBeFocused()
+          await expect
+            .poll(
+              () =>
+                search.evaluate((element) => {
+                  const box = element.getBoundingClientRect()
+                  const port = element.closest('[data-topbar-navigation]')!.getBoundingClientRect()
+                  const hit = document.elementFromPoint(
+                    box.x + box.width / 2,
+                    box.y + box.height / 2
+                  )
+                  return (
+                    box.left >= port.left &&
+                    box.right <= port.right &&
+                    (hit === element || element.contains(hit))
+                  )
+                }),
+              { message: 'The actual SCM search is reachable through the focus scroller' }
+            )
+            .toBe(true)
+        }
+      }
+      expect(pageErrors).toEqual([])
+    })
+  }
 }

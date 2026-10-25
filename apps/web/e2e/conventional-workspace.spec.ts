@@ -4202,6 +4202,121 @@ async function expectWorkspaceSwitcherChrome(selector: Locator) {
     .toBe(true)
 }
 
+test('desktop workspace selector fits its navigation track before focus', async ({ page }) => {
+  await mockConnectedWorkspace(page)
+  const currentWorkspace = { ...workspace, name: 'Chat Visual Evidence' }
+  await page.route('**/api/workspaces/bootstrap', (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      json: {
+        activeWorkspace: currentWorkspace,
+        principal: { temporary: true, userId: 'user-e2e' },
+        workspaces: [currentWorkspace, homeWorkspace],
+      },
+    })
+  )
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/?view=chat')
+  const toolbar = page.getByLabel('Workspace toolbar')
+  const navigation = toolbar.locator('[data-topbar-navigation]')
+  const selector = toolbar.locator('[data-slot="workspace-switcher"]')
+  const toggle = toolbar.getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ })
+  const sidebar = page.locator('[data-conventional-sidebar][data-contextual-sidebar="desktop"]')
+  const title = toolbar.locator('[data-topbar-title]')
+  await expect(sidebar).toHaveCount(1)
+
+  for (const rememberedWidth of [null, 208, 272, 448]) {
+    await page.evaluate((width) => {
+      if (width === null) localStorage.removeItem('adea:workspace-sidebar-width')
+      else localStorage.setItem('adea:workspace-sidebar-width', String(width))
+    }, rememberedWidth)
+    await page.reload()
+    if (rememberedWidth !== null) {
+      await expect
+        .poll(() =>
+          page
+            .locator('.workspace-frame')
+            .evaluate((element) =>
+              getComputedStyle(element).getPropertyValue('--conventional-sidebar-width').trim()
+            )
+        )
+        .toBe(`${rememberedWidth}px`)
+    }
+    for (const fontSize of ['100%', '200%']) {
+      await page.evaluate((size) => {
+        document.documentElement.style.fontSize = size
+      }, fontSize)
+      let closedTitle: { x: number; width: number } | undefined
+      for (const open of [false, true]) {
+        if ((await toggle.getAttribute('aria-expanded')) !== String(open)) await toggle.click()
+        await expect(toggle).toHaveAttribute('aria-expanded', String(open))
+        await expect(sidebar).toHaveAttribute('data-open', String(open))
+        // Test resting content, not the shared focus-to-reveal fallback.
+        await page.evaluate(() => {
+          if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        })
+        await navigation.evaluate((element) => {
+          element.scrollLeft = 0
+        })
+        await expect(title).toBeVisible()
+        await expect
+          .poll(
+            () =>
+              selector.evaluate((element) => {
+                const button = element.getBoundingClientRect()
+                const nav = element.closest('[data-topbar-navigation]')!
+                const port = nav.getBoundingClientRect()
+                const titleBox = element
+                  .closest('[data-workspace-topbar]')!
+                  .querySelector('[data-topbar-title]')!
+                  .getBoundingClientRect()
+                const caret = element.querySelector(':scope > svg')!.getBoundingClientRect()
+                const divider = nav
+                  .querySelector('[data-topbar-view-divider]')!
+                  .getBoundingClientRect()
+                return (
+                  nav.scrollLeft === 0 &&
+                  button.left >= port.left &&
+                  button.right <= port.right &&
+                  caret.left >= port.left &&
+                  caret.right <= port.right &&
+                  button.right <= titleBox.left &&
+                  button.right <= divider.left &&
+                  [0.05, 0.25, 0.5, 0.75, 0.95].every((fraction) => {
+                    const hit = document.elementFromPoint(
+                      button.x + button.width * fraction,
+                      button.y + button.height / 2
+                    )
+                    return hit === element || element.contains(hit)
+                  })
+                )
+              }),
+            { message: `Resting selector and caret fit before focus, ${fontSize}, sidebar ${open}` }
+          )
+          .toBe(true)
+        await expectWorkspaceSwitcherChrome(selector)
+        await expect(selector).toHaveAttribute(
+          'aria-label',
+          `Switch workspace, current: ${currentWorkspace.name}`
+        )
+        const rect = await title.boundingBox()
+        expect(rect).not.toBeNull()
+        if (!open) closedTitle = { x: rect!.x, width: rect!.width }
+        else {
+          expect(rect!.x).toBe(closedTitle!.x)
+          expect(rect!.width).toBe(closedTitle!.width)
+        }
+      }
+      await selector.focus()
+      await page.keyboard.press('Enter')
+      await expect(page.getByRole('menu')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('menu')).toBeHidden()
+      await expect(selector).toBeFocused()
+    }
+  }
+})
+
 test('top bar reflows every control at phone widths with enlarged text', async ({ page }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/?view=chat')
@@ -4299,6 +4414,7 @@ test('top bar reflows every control at phone widths with enlarged text', async (
   await page.keyboard.press('Enter')
   await expect(page.getByRole('menu')).toBeVisible()
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toBeHidden()
   await expect(selector).toBeFocused()
   const utility = controls[7]!
   await utility.focus()
@@ -4413,6 +4529,9 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
   await expect(closeTerminal).toHaveCount(2)
   await closeTerminal.last().click()
   await expect(closeTerminal).toHaveCount(1)
+  // Closing a pane queues focus onto the surviving pane. Let that real host
+  // transition finish before testing keyboard navigation from the toolbar.
+  await expect(page.locator('section[aria-label="terminal pane"][data-focused]')).toBeFocused()
   const reopen = paneActions[2]!
   await expect(reopen).toBeEnabled()
   await page.setViewportSize({ width: 224, height: 900 })
@@ -4420,6 +4539,7 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
     .poll(() => navigation.evaluate((element) => element.scrollWidth > element.clientWidth))
     .toBe(true)
   await paneActions[1]!.focus()
+  await expect(paneActions[1]!).toBeFocused()
   await navigation.evaluate((element) => {
     element.scrollLeft = 0
   })
