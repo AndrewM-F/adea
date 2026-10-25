@@ -37,6 +37,12 @@ const pinFile = process.env.PI_FACTORY_SOURCE_PIN ?? 'source.json'
 if (!/^source[a-z-]*\.json$/.test(pinFile)) throw new Error('INVALID_SOURCE_PIN_FILE')
 const pin = JSON.parse(readFileSync(new URL(`./${pinFile}`, import.meta.url), 'utf8'))
 
+const expectedRegistryPackages = pin.registryPackages ?? {
+  '@adea-ai/contracts': '1.23.1',
+  '@adea-ai/runtime-sdk': '1.17.2',
+  '@adea-ai/sdk': '1.22.1',
+}
+
 const webManifestUrl = new URL('../../package.json', import.meta.url)
 const webRequire = createRequire(webManifestUrl)
 const packageRoot = (entry) => resolve(dirname(realpathSync(entry)), '..')
@@ -159,11 +165,9 @@ describe('package identity gate refuses what is not the reviewed registry payloa
     const result = await gate({ webManifestUrl })
     expect(result.installKind).toBe('registry')
     expect(result.head).toBe(pin.revision)
-    expect(result.packages.map((entry) => `${entry.name}@${entry.version}`)).toEqual([
-      '@adea-ai/contracts@1.23.1',
-      '@adea-ai/runtime-sdk@1.17.2',
-      '@adea-ai/sdk@1.22.1',
-    ])
+    expect(Object.fromEntries(result.packages.map(({ name, version }) => [name, version]))).toEqual(
+      expectedRegistryPackages
+    )
     for (const entry of result.packages) expect(entry).not.toHaveProperty('differingFiles')
   }, 60000)
 
@@ -172,11 +176,9 @@ describe('package identity gate refuses what is not the reviewed registry payloa
     const result = await gate(install)
     expect(result.installKind).toBe('registry')
     expect(result.head).toBe(pin.revision)
-    expect(result.packages.map((entry) => `${entry.name}@${entry.version}`)).toEqual([
-      '@adea-ai/contracts@1.23.1',
-      '@adea-ai/runtime-sdk@1.17.2',
-      '@adea-ai/sdk@1.22.1',
-    ])
+    expect(Object.fromEntries(result.packages.map(({ name, version }) => [name, version]))).toEqual(
+      expectedRegistryPackages
+    )
     for (const entry of result.packages) expect(entry).not.toHaveProperty('differingFiles')
   }, 60000)
 

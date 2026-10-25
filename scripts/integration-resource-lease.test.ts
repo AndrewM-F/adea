@@ -2118,3 +2118,74 @@ describe('a lease receipt that cannot be stored', () => {
     expect(readLease(directory, 'run-write')?.cleanup).toBeNull()
   })
 })
+
+test('fresh-only shared claim atomically refuses an existing stale record without adoption', () => {
+  const directory = leaseDirectoryForTest()
+  const runId = 'fresh-shared-interleaving'
+  const identity = disposableIdentity(runId, '44973')
+  const first = claimSharedResource({
+    directory,
+    resourceKey: identity.label,
+    runId,
+    identity,
+    owner,
+  })
+  expect(first.decision).toBe('granted')
+  const file = join(
+    directory,
+    'claims',
+    `${identity.label.replace(/[^A-Za-z0-9._-]+/g, '-')}.claim`
+  )
+  const before = readFileSync(file, 'utf8')
+  const refused = claimSharedResource({
+    directory,
+    resourceKey: identity.label,
+    runId,
+    identity: { ...identity, port: '44974' },
+    owner: { ...owner, pid: 5252 },
+    isProcessAlive: () => false,
+    freshOnly: true,
+  })
+  expect(refused.decision).toBe('refused')
+  expect(refused.reason).toBe('fresh-resource-required')
+  expect(readFileSync(file, 'utf8')).toBe(before)
+})
+
+test('fresh-only lease creation atomically refuses any existing record without rewriting it', () => {
+  const directory = leaseDirectoryForTest()
+  const runId = 'fresh-lease-interleaving'
+  const identity = disposableIdentity(runId, '44973')
+  claimResource({ directory, runId, mode: 'disposable', identity, owner })
+  const before = readFileSync(leasePath(directory, runId), 'utf8')
+  const refused = claimResource({
+    directory,
+    runId,
+    mode: 'disposable',
+    identity: { ...identity, port: '44974' },
+    owner: { ...owner, pid: 5252 },
+    isProcessAlive: () => false,
+    freshOnly: true,
+  })
+  expect(refused.decision).toBe('refused')
+  expect(refused.reason).toBe('fresh-resource-required')
+  expect(readFileSync(leasePath(directory, runId), 'utf8')).toBe(before)
+})
+
+test('read-only reconciliation preserves expired ownership evidence for fresh-only admission', () => {
+  const directory = leaseDirectoryForTest()
+  settledLease(directory, 'retained-fresh-evidence', 1)
+  const path = leasePath(directory, 'retained-fresh-evidence')
+  const before = readFileSync(path, 'utf8')
+  const result = reconcileLeases({
+    directory,
+    runId: 'candidate',
+    identity: disposableIdentity('candidate'),
+    now: () => 1000000000,
+    retentionMs: 1,
+    isProcessAlive: () => false,
+    pruneSettled: false,
+  })
+  expect(result.found).toHaveLength(1)
+  expect(result.pruned).toEqual([])
+  expect(readFileSync(path, 'utf8')).toBe(before)
+})

@@ -1,0 +1,10 @@
+{
+  "repository": "adea-ai/control-plane",
+  "revision": "06b07a35d4575740dddb60e072609457ce434bb5",
+  "dependency": "Forward qualification at merged CP1340; retains contracts published payload without changing the historical source-journey receipt. SDK1.23.0/runtime-sdk1.18.0 were actually automatically published by CP1339; This tuple does not depend on release1341 or assume its publication.",
+  "registryPackages": {
+    "@adea-ai/contracts": "1.23.1",
+    "@adea-ai/runtime-sdk": "1.18.0",
+    "@adea-ai/sdk": "1.23.0"
+  }
+}

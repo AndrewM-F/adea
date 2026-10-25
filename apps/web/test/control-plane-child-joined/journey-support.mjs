@@ -10,10 +10,9 @@ const requireDb = createRequire(new URL('../../../../packages/db/package.json', 
 const { eq, and } = await import(requireDb.resolve('drizzle-orm'))
 
 /**
- * Package and source identity, before any database connection is opened. Adea's lockfile pins
- * the registry packages (sdk 1.22.1, contracts 1.23.1, runtime-sdk 1.17.2) and the CP revision
- * under test builds the same versions, so the comparison is byte-identical for every file; there
- * is no allowed drift. A CP revision that moves past the lockfile fails here until Adea bumps.
+ * Package and source identity, before any database connection is opened. The selected explicit
+ * source pin and consumer lock must pass every payload byte check. The runner additionally
+ * binds the forward registry tuple before provisioning; historical source pins stay separate.
  */
 export const verifyJourneyPackages = (manifestPath) =>
   verifyInstalledPackages({

@@ -58,7 +58,7 @@
         "@adea-ai/data": "workspace:*",
         "@adea-ai/db": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
-        "@adea-ai/sdk": "1.22.1",
+        "@adea-ai/sdk": "1.23.0",
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -313,9 +313,9 @@
 
     "@adea-ai/remote-content": ["@adea-ai/remote-content@workspace:packages/remote-content"],
 
-    "@adea-ai/runtime-sdk": ["@adea-ai/runtime-sdk@1.17.2", "", { "dependencies": { "@adea-ai/contracts": "^1.23.1", "zod": "4.6.6" } }, "sha512-PshfHTPTjw0O1tUPqXfkFdplyNfSFOFN+5uG1ZQmHPUXbJ0hPlXXKMoLi+QdUnNHG4IYZyO0ArtNrBs0yXJPwA=="],
+    "@adea-ai/runtime-sdk": ["@adea-ai/runtime-sdk@1.18.0", "", { "dependencies": { "@adea-ai/contracts": "^1.23.1", "zod": "4.6.6" } }, "sha512-mzMMy3WT08GMUI3rsPzfj5+Mj+EQzRgICduX7AWd/nhrM4+xqumdylw/R8hXpXJVk9xdNZYFIxFqR7bg9hLe8Q=="],
 
-    "@adea-ai/sdk": ["@adea-ai/sdk@1.22.1", "", { "dependencies": { "@adea-ai/contracts": "^1.23.1", "@adea-ai/runtime-sdk": "^1.17.2", "zod": "4.6.6" } }, "sha512-WMvu7DtWZXo4K9tglCEksUghEA7b+ULGC6QrTi3WlmVJQctDwcxE+dJ9UmGLvVjgoNSYFwntltLjaZsH4cdTgQ=="],
+    "@adea-ai/sdk": ["@adea-ai/sdk@1.23.0", "", { "dependencies": { "@adea-ai/contracts": "^1.23.1", "@adea-ai/runtime-sdk": "^1.18.0", "zod": "4.6.6" } }, "sha512-fdn6v8pmZjF0yQScyb9aRTiPe5vcPqqclnaYMYip6SIv0NI1683oEzLjTEwCfFGAsiPIEjhHvS+7uxOPHntyGg=="],
 
     "@adea-ai/spatial": ["@adea-ai/spatial@workspace:packages/spatial"],
 

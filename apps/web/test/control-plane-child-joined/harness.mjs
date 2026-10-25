@@ -9,12 +9,12 @@ import { join } from 'node:path'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { randomUUID } from 'node:crypto'
+import { assertOwnedChildJoinedTarget } from '../../../../scripts/pi-child-joined-target.mjs'
 
 export const root = process.env.ADEA_CONTROL_PLANE_SOURCE
 const binary = process.env.PI_FACTORY_BUN
-const url = process.env.DATABASE_URL && new URL(process.env.DATABASE_URL)
-if (!root || !binary || !url || url.hostname !== '127.0.0.1' || url.port !== '55432')
-  throw new Error('EXPLICIT_LOCAL_ADEA_DATABASE_AND_CP_RUNTIME_REQUIRED')
+if (!root || !binary) throw new Error('EXPLICIT_LOCAL_ADEA_DATABASE_AND_CP_RUNTIME_REQUIRED')
+assertOwnedChildJoinedTarget()
 // The default pin is the merged CP commit. The child-allowance boundary suite names its own pin file
 // (a CP draft head) so it never moves the default proof off merged source.
 const pinFile = process.env.PI_FACTORY_SOURCE_PIN ?? 'source.json'

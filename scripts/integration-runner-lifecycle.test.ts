@@ -25,6 +25,14 @@ const repositoryRoot = fileURLToPath(new URL('..', import.meta.url))
 // target and inventory boundaries are synthetic and cannot reach real resources.
 function exercise(options: {
   port?: string
+  childJoined?: 'sdk' | 'journey' | 'allocation' | 'allowance'
+  retiredLegacy?: boolean
+  changedChildIdentity?: boolean
+  previousChildOwnership?: boolean
+  existingChildProject?: 'container' | 'volume' | 'network'
+  existingChildByName?: boolean
+  preflightFails?: boolean
+  leaseDirectory?: string
   runningBefore?: boolean
   failStart?: boolean
   explicit?: boolean
@@ -51,7 +59,7 @@ function exercise(options: {
   const child = `
     import vm from 'node:vm'
     import { readFileSync } from 'node:fs'
-    import { resolve } from 'node:path'
+    import { isAbsolute, resolve } from 'node:path'
     const options = ${JSON.stringify(options)}
     const calls = []
     const databaseEnvironments = []
@@ -81,10 +89,12 @@ function exercise(options: {
           ...(options.explicit ? { DATABASE_URL: 'synthetic', DATABASE_URL_UNPOOLED: 'synthetic', DATABASE_MIGRATION_URL: 'synthetic' } : {}),
           ...(options.port !== undefined ? { ADEA_POSTGRES_PORT: options.port } : {}),
           ...(options.mode !== undefined ? { ADEA_INTEGRATION_RESOURCE_MODE: options.mode } : {}),
-          ADEA_INTEGRATION_LEASE_DIR: '/synthetic/leases',
+          ...(options.childJoined ? { ADEA_CONTROL_PLANE_SOURCE: '/synthetic/cp' } : {}),
+          ...(options.childJoined === 'allowance' ? { PI_FACTORY_INSTALL: 'registry', PI_FACTORY_EXPECT_SDK: 'accepts' } : {}),
+          ADEA_INTEGRATION_LEASE_DIR: options.leaseDirectory ?? '/synthetic/leases',
           ADEA_INTEGRATION_RUN_ID: 'synthetic-run',
         },
-        argv: ['node', 'test-integration.mjs', ...(options.inventory ? ['--inventory'] : [])],
+        argv: ['node', 'test-integration.mjs', ...(options.inventory ? ['--inventory'] : []), ...(options.childJoined ? ['--control-plane-child-' + options.childJoined] : []), ...(options.retiredLegacy ? ['--retired-control-plane-child-legacy'] : [])],
         stdout: { write() {} }, stderr: { write() {} },
       },
     })
@@ -102,7 +112,7 @@ function exercise(options: {
       database: 'agent_hq',
     })
     const dependencies = {
-      'node:path': stub({ resolve }),
+      'node:path': stub({ isAbsolute, resolve }),
       'node:os': stub({ homedir: () => '/synthetic', tmpdir: () => '/synthetic' }),
       'node:fs': stub({
         // The disk the lane would create its storage on. The number is
@@ -125,6 +135,18 @@ function exercise(options: {
         return { status: 0, stdout: '' }
       } }),
       './test-target-guard.mjs': stub({ assertLocalTestTargets() {} }),
+      './pi-child-joined-target.mjs': stub({ assertFreshChildJoinedResource() {
+        calls.push(['child-joined-fresh-ownership'])
+        if (options.changedChildIdentity) throw new Error('CHILD_JOINED_RESOURCE_IDENTITY_CHANGED')
+        if (options.previousChildOwnership) throw new Error('CHILD_JOINED_NEW_RUN_REQUIRED')
+      }, childJoinedLeaseEnvironment() {
+        calls.push(['child-joined-lease-proof'])
+        return { ADEA_PI_CHILD_JOINED_LEASE: 'synthetic-proof' }
+      } }),
+      './pi-child-joined-preflight.mjs': stub({ async verifyChildJoinedPackages() {
+        calls.push(['child-joined-package-preflight'])
+        if (options.preflightFails) throw new Error('SYNTHETIC_PACKAGE_PROOF_REFUSED')
+      } }),
       './self-hosted-auth-lifecycle.ts': stub({
         // The qualification is exercised by its own test; here the runner only
         // has to call it, so the stub records the URL it was handed.
@@ -205,7 +227,8 @@ function exercise(options: {
         resourceIdentity({ mode, port }) {
           return { ...syntheticIdentity(mode), port: port ?? (mode === 'reusable' ? '55432' : '20001') }
         },
-        claimSharedResource({ resourceKey, runId, identity }) {
+        claimSharedResource({ resourceKey, runId, identity, freshOnly }) {
+          if (options.childJoined && freshOnly !== true) throw new Error('SYNTHETIC_ATOMIC_FRESH_ONLY_FLAG_REQUIRED')
           sharedClaims.push({ resourceKey, runId, label: identity.label })
           calls.push(['shared-claim', resourceKey])
           // The refusal applies to the first claim only, so the run's own
@@ -240,7 +263,8 @@ function exercise(options: {
         runTokenFor(runId) {
           return runId ? String(runId).toLowerCase().replace(/[^a-z0-9]+/g, '-') : 'synthetictoken'
         },
-        claimResource({ mode, identity }) {
+        claimResource({ mode, identity, freshOnly }) {
+          if (options.childJoined && freshOnly !== true) throw new Error('SYNTHETIC_ATOMIC_FRESH_ONLY_FLAG_REQUIRED')
           claims.push({ mode, label: identity.label })
           calls.push(['claim', mode])
           if (options.leaseRefused)
@@ -327,6 +351,12 @@ function exercise(options: {
       './disposable-postgres-volume-cleanup.mjs': stub({
         runBounded(command, args) {
           calls.push([command, ...args])
+          if ((args[0] === 'ps' || args[1] === 'ls') && args.includes('--filter')) {
+            const kind = args[0] === 'ps' ? 'container' : args[0]
+            const filter = args[args.indexOf('--filter') + 1]
+            const matches = options.existingChildProject === kind && filter.startsWith(options.existingChildByName ? 'name=' : 'label=')
+            return { status: 0, stdout: matches ? 'retained-resource' : '', stderr: '', timedOut: false }
+          }
           if (args.includes('--format')) {
             // The Compose project label is the ownership proof.
             return { status: 0, stdout: options.foreignLabel ? 'another-project' : 'adea-int-d-synthetictoken', stderr: '', timedOut: false }
@@ -567,6 +597,8 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
   // the runner under test decides for itself what it owns and what it removes.
   for (const module of [
     'integration-resource-lease.mjs',
+    'pi-child-joined-target.mjs',
+    'pi-child-joined-preflight.mjs',
     'disposable-postgres-volume-cleanup.mjs',
   ]) {
     writeFileSync(join(scripts, module), readFileSync(new URL(module, import.meta.url)))
@@ -783,6 +815,8 @@ async function exerciseRealLifecycle(
     'docker-pull-backoff.mjs',
     'capture-provisioning.mjs',
     'integration-resource-lease.mjs',
+    'pi-child-joined-target.mjs',
+    'pi-child-joined-preflight.mjs',
     'disposable-postgres-volume-cleanup.mjs',
   ]) {
     writeFileSync(join(scripts, file), readFileSync(new URL(file, import.meta.url)))
@@ -1599,4 +1633,95 @@ test('a primary failure stays the reason the run stopped when the receipt cannot
   expect(result.failure).toContain('failed with exit code 7')
   expect(result.failure).not.toContain('the lease receipt was not stored')
   expect(result.receipts.at(-1)?.errors).toContain('the lease receipt was not stored')
+})
+
+test('selected child joined suites require a disposable runner target before any resource action', () => {
+  for (const options of [
+    { childJoined: 'sdk' as const, mode: 'reusable' },
+    { childJoined: 'sdk' as const, mode: 'disposable', explicit: true },
+    { childJoined: 'sdk' as const, mode: 'disposable', port: '55432' },
+  ]) {
+    const result = exercise(options)
+    expect(result.failure).toBe('OWNED_DISPOSABLE_CHILD_JOINED_DATABASE_REQUIRED')
+    expect(result.calls).toEqual([])
+    expect(result.claims).toEqual([])
+  }
+})
+
+test('child joined package refusal precedes leases, Docker and database provisioning', () => {
+  const result = exercise({ childJoined: 'sdk', mode: 'disposable', preflightFails: true })
+  expect(result.failure).toBe('SYNTHETIC_PACKAGE_PROOF_REFUSED')
+  expect(result.calls).toEqual([['child-joined-package-preflight']])
+  expect(result.claims).toEqual([])
+  expect(result.created).toBe(false)
+})
+
+test('child joined SDK and journey selections use the owned runner and its bounded cleanup', () => {
+  for (const childJoined of ['sdk', 'journey', 'allocation', 'allowance'] as const) {
+    const result = exercise({ childJoined, mode: 'disposable', success: true })
+    expect(result.failure).toBeUndefined()
+    expect(result.calls[0]).toEqual(['child-joined-package-preflight'])
+    expect(result.calls.some((call) => call[0] === 'child-joined-lease-proof')).toBe(true)
+    const composeStart = result.calls.find((call) => call[0] === 'docker' && call.includes('up'))
+    expect(composeStart).toContain('--file')
+    expect(composeStart).toContain('/synthetic/adea/compose.yml')
+    const selected = result.calls.filter((call) => call[0] === 'bun' && call.includes('test'))
+    expect(selected).toHaveLength(1)
+    expect(selected[0]?.join(' ')).toContain(
+      childJoined === 'sdk'
+        ? 'installed-sdk-child.test.mjs'
+        : childJoined === 'journey'
+          ? 'journey-automatic-recovery.test.mjs'
+          : childJoined === 'allocation'
+            ? 'allowance-omitted.test.mjs'
+            : 'child-allowance-boundary.test.mjs'
+    )
+    expect(selected[0]?.join(' ')).not.toContain('packages/db/tests/integration')
+    expect(result.receipts[0]?.decision).toBe('remove')
+    expect(result.receipts[0]?.errors).toEqual([])
+  }
+})
+
+test('child joined mode refuses a relative lease directory before recording ownership', () => {
+  const result = exercise({ childJoined: 'sdk', mode: 'disposable', leaseDirectory: 'relative' })
+  expect(result.failure).toBe('CHILD_JOINED_ABSOLUTE_LEASE_DIRECTORY_REQUIRED')
+  expect(result.calls).toEqual([])
+  expect(result.claims).toEqual([])
+})
+
+test('selected child runs refuse stale ownership and prior project objects without DB or cleanup', () => {
+  for (const options of [
+    { changedChildIdentity: true, expected: 'CHILD_JOINED_RESOURCE_IDENTITY_CHANGED' },
+    { previousChildOwnership: true, expected: 'CHILD_JOINED_NEW_RUN_REQUIRED' },
+    ...(['container', 'volume', 'network'] as const).flatMap((existingChildProject) => [
+      {
+        existingChildProject,
+        existingChildByName: false,
+        expected: 'CHILD_JOINED_EXISTING_PROJECT_REFUSED',
+      },
+      {
+        existingChildProject,
+        existingChildByName: true,
+        expected: 'CHILD_JOINED_EXISTING_PROJECT_REFUSED',
+      },
+    ]),
+  ]) {
+    const result = exercise({ childJoined: 'sdk', mode: 'disposable', ...options })
+    expect(result.failure).toBe(options.expected)
+    expect(result.claims).toEqual([])
+    expect(result.sharedClaims).toEqual([])
+    expect(
+      result.calls.some(
+        (call) => call[0] === 'bun' || call[0] === 'node' || call.includes('up') || call[1] === 'rm'
+      )
+    ).toBe(false)
+    expect(result.receipts).toEqual([])
+  }
+})
+
+test('retired legacy command refuses before installs, claims or resource actions', () => {
+  const result = exercise({ retiredLegacy: true })
+  expect(result.failure).toContain('PI_LEGACY_CHILD_SDK_COMMAND_RETIRED')
+  expect(result.calls).toEqual([])
+  expect(result.claims).toEqual([])
 })

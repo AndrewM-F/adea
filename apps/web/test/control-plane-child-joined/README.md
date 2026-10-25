@@ -8,47 +8,68 @@ process using its configured Bun runtime and compiler context.
 
 ## Current qualification boundary (2026-10-25)
 
-Adea retains registry SDK 1.22.1/runtime-sdk 1.17.2 and the existing
-48e82a02 source pin. Forward SDK 1.23.0/runtime-sdk 1.18.0 read tests passed,
-but the strict source-byte gate exposed a compatibility regression; the proposed
-pin update was withdrawn. The selected-child capability remains optional and
-unavailable with the retained SDK. Normal disposable PostgreSQL route tests use
-a scripted CP adapter and do not claim a real native child journey.
+The forward consumer pins SDK 1.23.0/runtime-sdk 1.18.0/contracts 1.23.1,
+independently resolved from the official registry. `source-forward.json` pins
+merged CP #1340 at `06b07a35d4575740dddb60e072609457ce434bb5`; its clean build
+preserves the published contracts bytes. The registry origin, full source-payload
+and transitive contracts-instance checks pass without normalization. The actual
+installed and copied-install positives plus exact negative controls pass 11/11.
+The selected installed-SDK child suite passes 9/9, and the broader joined journey
+passes 33/33 (including process crash/restart and automatic recovery), with
+scripted provider/runtime ports. Both owned projects have verified cleanup. This
+is separate from native adoption, real provider or deployment proof.
 
-The installed-package origin guard now verifies the consumer's exact registry
-pin/lock and versioned Bun store entry. A documented Bun global-store entry is
-accepted only with the actual registry tarball matching the locked SHA-512 and
-all regular-file contents. Supply `PI_FACTORY_REGISTRY_ARCHIVES=<directory>`
-containing `contracts-<version>.tgz`, `sdk-<version>.tgz` and
-`runtime-sdk-<version>.tgz`, fetched from the official registry and verified by
-their locked integrity. Local/workspace/file/link substitutions are not accepted.
-The verifier remains offline and performs no install or database operation.
+`source-journey.json` remains the immutable earlier CP 48e82a02 qualification at
+SDK 1.22.1/runtime-sdk 1.17.2. It is not relabelled as forward evidence. The prior
+attempt against CP 63c095c6 exposed the declaration-comment mismatch; CP #1340
+repairs that source build compatibility while retaining the root optimization,
+TypeScript 7 and the distribution ceiling. See [the detailed receipts](../../../../docs/evidence/pi-durable-lead-intents.md#published-sdk-follow-through).
 
-The forward release 63c095c6 source/manifest passed that origin check, then failed
-the unchanged source-payload byte gate: its rebuilt contracts 1.23.1 declaration
-strips comments retained by the registry artifact. No normalization, exception,
-source-pin advancement or joined database run was used to bypass the mismatch.
-See [the precise source/registry receipt](../../../../docs/evidence/pi-durable-lead-intents.md#published-sdk-follow-through).
-The repaired package-only identity controls pass 11/11 against the retained tuple,
-including actual-install and copied-install full positives, exact sibling-instance rejections, registry
-origin negatives and distinct source-archive negatives. They open no database.
-The existing fixed-port fixture also requires independently verified ownership
-of its disposable database; this change claims and changes no existing target.
+The verifier requires exact registry pin/lock resolution and canonical Bun store
+identity. Shared global-store installs additionally require the actual registry
+archives matching locked SHA-512 and all regular payload bytes. Supply
+`PI_FACTORY_REGISTRY_ARCHIVES=<directory>` with `contracts-<version>.tgz`,
+`sdk-<version>.tgz` and `runtime-sdk-<version>.tgz`. It is offline and performs no
+install or database operation. All prior source/archive/payload gates remain.
 
-Run after building Adea's DB dependencies and the pinned Control Plane factory
-dependencies. Supply an existing isolated local PostgreSQL target at
-`127.0.0.1:55432`, `ADEA_CONTROL_PLANE_SOURCE`, and the absolute
-`PI_FACTORY_BUN` executable:
+The current child, allowance, SDK and journey commands use the integration runner's **disposable**
+mode. They refuse explicit/caller targets, reusable resources and legacy port 55432. Package proof completes before any lease, Docker or database provisioning.
+The harness then checks its direct runner parent's active local lease, exact
+resource identity and exclusive-claim token against the target URL. A loopback
+address alone grants no permission. Every Compose operation uses the exact
+repository file and unique owned project; cleanup verifies project labels and
+records confirmed removal. Current test files are supported through the selected owned-runner modes only.
+The historical legacy command is retired as described below; no fixture may use
+the unowned legacy listener.
+
+Supply a clean, built CP checkout at the forward pin, the exact packed
+`PI_FACTORY_MANIFEST`, absolute pinned `PI_FACTORY_BUN`, and verified registry
+archives. Leave database URLs unset. The runner chooses an isolated port; an
+explicit `ADEA_POSTGRES_PORT` may select another owned port except 55432. The run ID may be omitted: the runner generates one and derives both the lease
+and resource identity from that canonical ID. An explicit `ADEA_INTEGRATION_RUN_ID`
+must be unused, and `ADEA_INTEGRATION_LEASE_DIR` must be absolute. Selected child
+runs use atomic fresh-only shared-claim and lease-claim operations: any prior
+record is refused under the relevant writer lock, even if its owner is dead.
+Early snapshots are diagnostic, not admission authority. Reconciliation is
+read-only for this lane. The project is checked again after claims and builds,
+immediately before startup/DB use; an unexpected existing project is refused.
+If this run did not attempt startup, cleanup retains resources rather than
+removing them. Changing a stale run's port
+cannot retarget its database. Existing objects are retained without cleanup.
+Use a fresh ID instead; cleanup receipts remain available after success.
 
 ```sh
-bun run test:integration:control-plane-child      # child-allocation + allowance-omitted
-bun run test:integration:control-plane-child-sdk  # installed-SDK consumer journey
+bun run test:integration:control-plane-child
+bun run test:integration:control-plane-child-allowance
+bun run test:integration:control-plane-child-sdk
+bun run test:integration:control-plane-journey
 ```
 
-The second command also needs `PI_FACTORY_MANIFEST`: a `pi-durable-candidate-artifacts/v1`
-manifest produced by `node scripts/pack-pi-durable-candidate.mjs <empty dir outside the repo>` in
-the same clean, built CP checkout (head = `source.json`). It is used only to verify identity; no
-dependency is installed from it.
+The legacy SDK package command is intentionally retired; it is not an alternate
+manual execution path.
+
+The manifest is produced by `bun scripts/pack-pi-durable-candidate.mjs <output>`
+in the clean built CP checkout; it proves package identity and installs nothing.
 
 Files: `harness.mjs` (shared setup), `host.mjs` (CP side), `child-allocation.test.mjs` (stated
 allowance), `allowance-omitted.test.mjs` (no allowance), `installed-sdk-child.test.mjs` and
@@ -241,9 +262,11 @@ CP #1136 (merged as `efd457a3`, released in CP 1.104.0, `69e6e746`) adds an opti
 `childAllowance` (`stated` with USD microunits and tokens, or `not_stated`) to the lead `prepare`
 response. The preparation schema in the SDK is strict, so the SDK that accepts the field had to be
 released and Adea bumped to it **before** the CP change is deployed. That release is out (`@adea-ai/sdk`
-1.20.0, `@adea-ai/runtime-sdk` 1.17.0) and Adea is on it. `child-allowance-boundary.test.mjs` prepares
+1.20.0, `@adea-ai/runtime-sdk` 1.17.0). Those versions describe the original
+release receipt; the current forward consumer uses SDK 1.23.0/runtime-sdk 1.18.0. `child-allowance-boundary.test.mjs` prepares
 and dispatches the lead through an installed SDK over HTTP to CP's control API at the pinned CP
-revision (`source-allowance-candidate.json`), for a profile that states an allowance and one that
+revision (currently `source-forward.json`; historical receipts retain
+`source-allowance-candidate.json`), for a profile that states an allowance and one that
 states none.
 
 Two kinds of evidence, kept apart:
@@ -251,11 +274,13 @@ Two kinds of evidence, kept apart:
 - **Current consumer acceptance** (`registry`, expects `accepts`): the SDK Adea actually installs from
   its own lockfile must be byte-identical to the one CP builds at the pinned revision (every file
   but `package.json`) and must accept the field. This is the gate. It passes now, post-bump.
-- **Legacy compatibility evidence** (`isolated-legacy-sdk`, expects `rejects`): the negative
+- **Historical legacy compatibility evidence** (`isolated-legacy-sdk`, expects `rejects`): the negative
   control for the consumer an SDK release would otherwise strand. The SDK that predates the field
   (sdk 1.19.1, runtime-sdk 1.16.1, contracts 1.21.4, pinned exactly in `legacy-sdk/`, see its README)
-  is installed outside Adea's dependency graph and swapped in for this test process only. It must
-  reject the field and the turn must fail closed. It is not evidence about Adea's lockfile.
+  was installed outside Adea's dependency graph and swapped in for that historical test
+  process. It rejected the field and failed closed. That command is retired in the
+  current runner; its receipts are not evidence that the old invocation remains
+  executable or qualified against the current consumer.
 
 The expectation is explicit and required, so a broken SDK cannot pass by being measured and then
 excused. `PI_FACTORY_EXPECT_SDK` and `PI_FACTORY_INSTALL` have no defaults:
@@ -279,19 +304,22 @@ excused. `PI_FACTORY_EXPECT_SDK` and `PI_FACTORY_INSTALL` have no defaults:
 | `candidate-overlay`   | The packed candidate archives in a throwaway checkout (pre-release evidence only)                                 | `accepts`                                    |
 
 ```sh
-# The manifest comes from `node scripts/pack-pi-durable-candidate.mjs <dir>` in the clean, built CP
-# checkout at the pinned revision (48e82a02, the CP 1.114.1 release commit).
-export DATABASE_URL=... ADEA_CONTROL_PLANE_SOURCE=<cp at 48e82a02> PI_FACTORY_BUN=<bun 1.4.4, the repository pin> \
-       PI_FACTORY_MANIFEST=<candidate>/manifest.json
-bun run test:integration:control-plane-child-allowance             # registry + accepts: current consumer gate
-bun run test:integration:control-plane-child-allowance-legacy-sdk  # isolated legacy SDK + rejects: negative control
+# Supply the verified forward CP source/manifest, pinned Bun and registry archives.
+# Leave DATABASE_URL unset. Both commands provision only their own disposable lease.
+bun run test:integration:control-plane-child
+bun run test:integration:control-plane-child-allowance  # registry + accepts
 ```
 
-The second script installs `legacy-sdk/` from its own lockfile (`bun install --frozen-lockfile`) and
-passes `legacy-sdk/tsconfig.override.json` to `bun test --tsconfig-override`, which maps
-`@adea-ai/sdk` to that install. Bun 1.4.4, the version `packageManager` pins, prints no diagnostic
-for the flag (Bun 1.4.2 printed a harmless `directory mismatch` notice). It replaces the earlier `-predating` script, which used Adea's lockfile SDK and so could not keep
-failing closed once Adea moved to an SDK that accepts the field.
+The current allowance command uses the same strict pre-provision package proof
+and safe owned-runner path as the SDK/journey commands. It explicitly requires
+`registry` plus `accepts`; it does not excuse a schema rejection.
+
+`test:integration:control-plane-child-allowance-legacy-sdk` is **retired** and
+fails with `PI_LEGACY_CHILD_SDK_COMMAND_RETIRED` before dependency installation,
+claims or resource actions. The old fixture pins and receipts below are preserved
+as historical evidence, not a currently supported execution path. There is no
+manual fixed-port or caller-database alternative. Requalifying that legacy tuple
+would require a separate supported owned-runner proof.
 
 Receipts, 2026-10-18, CP `69e6e746`, Adea `main` `0a21100a` plus the bump, Bun 1.4.3 (the repository pin;
 clean `bun install --frozen-lockfile`, no lockfile change), local PostgreSQL 18 with all 59 migrations:
@@ -312,7 +340,11 @@ lockfile or a release; the registry gate above replaces it.
 The suites below (`child`, `child-sdk`, `journey`) pin older CP revisions and package versions and
 are tracked separately; this section's commands do not depend on them.
 
-## Lead-to-child journey (#1173)
+## Historical lead-to-child journey receipts (#1173)
+
+This section preserves the earlier receipt and its then-current tuple. It does
+not describe the current lockfile or authorize a fixed-port target. The supported
+current command uses `source-forward.json` and the owned runner as described above.
 
 One workspace lead, one direct topic, one pinned BYO selection, one real Pi child and one logical
 outcome, through Adea's production lead product and the installed SDK, over HTTP to CP's actual
@@ -341,10 +373,9 @@ release carrying #1123 and #1131 and an Adea bump to it) has since been closed. 
 for the recorded run and the exact prerequisites; the lane is opt-in and is not wired into CI.
 
 ```sh
-# manifest: node scripts/pack-pi-durable-candidate.mjs <dir> in a clean, built CP checkout at 48e82a02
-ADEA_CONTROL_PLANE_SOURCE=<CP checkout at 48e82a02> PI_FACTORY_BUN=<abs bun> \
-PI_FACTORY_MANIFEST=<dir>/manifest.json DATABASE_URL=<local postgres> \
-  bun run test:integration:control-plane-journey
+# Current execution: verified source-forward CP checkout/manifest and registry archives.
+# Leave DATABASE_URL and ADEA_INTEGRATION_RUN_ID unset for a fresh owned target.
+bun run test:integration:control-plane-journey
 ```
 
 Architecture: Adea's real PostgreSQL; a CP host process (`host-journey.mjs`: CP's production Pi lead
@@ -368,7 +399,7 @@ Results at the final head (Bun 1.4.2, Node 22.22.0; scripted provider, synthetic
 - 26 pass, 0 fail at CP `0a453d8` (`bun run test:integration:control-plane-journey`); recorded in
   `RECEIPT.md` with versions, digests and prerequisites.
 - 27 pass, 0 fail on Adea main `52548ed0` (after #1500), against CP `69e6e746` (CP release 1.104.0,
-  the current `source-journey.json` pin), Bun 1.4.3 and PostgreSQL 18.6 on a disposable cluster;
+  the historical `source-journey.json` pin), Bun 1.4.3 and PostgreSQL 18.6 on a disposable cluster;
   recorded as run 4 in `RECEIPT.md`. The test host sets CP's periodic recovery interval to
   2,147,483,647 ms by default, which is beyond any test duration, so the periodic pass does not run
   during the manual-scan stages. This is a test-host setting only; production keeps CP's 30 s

@@ -1,9 +1,14 @@
-import { resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { statfsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { assertLocalTestTargets } from './test-target-guard.mjs'
+import {
+  assertFreshChildJoinedResource,
+  childJoinedLeaseEnvironment,
+} from './pi-child-joined-target.mjs'
+import { verifyChildJoinedPackages } from './pi-child-joined-preflight.mjs'
 import {
   captureCommand,
   composePostgresImage,
@@ -49,6 +54,34 @@ import { cleanupOwnedResources, runBounded } from './disposable-postgres-volume-
 import { proveSelfHostedAuthLifecycle } from './self-hosted-auth-lifecycle.ts'
 
 const root = resolve(import.meta.dirname, '..')
+if (process.argv.includes('--retired-control-plane-child-legacy'))
+  throw new Error(
+    'PI_LEGACY_CHILD_SDK_COMMAND_RETIRED: historical receipts remain; this legacy tuple has no current owned-runner qualification'
+  )
+const controlPlaneJoined = process.argv.includes('--control-plane-joined')
+const childJoinedSdk = process.argv.includes('--control-plane-child-sdk')
+const childJoinedJourney = process.argv.includes('--control-plane-child-journey')
+const childJoinedAllocation = process.argv.includes('--control-plane-child-allocation')
+const childJoinedAllowance = process.argv.includes('--control-plane-child-allowance')
+if (
+  [
+    controlPlaneJoined,
+    childJoinedSdk,
+    childJoinedJourney,
+    childJoinedAllocation,
+    childJoinedAllowance,
+  ].filter(Boolean).length > 1
+)
+  throw new Error('ONE_JOINED_SUITE_REQUIRED')
+const childJoinedSuite = childJoinedSdk
+  ? 'sdk'
+  : childJoinedJourney
+    ? 'journey'
+    : childJoinedAllocation
+      ? 'allocation'
+      : childJoinedAllowance
+        ? 'allowance'
+        : null
 
 /** Docker's answer when a network is not there. */
 const ABSENT_NETWORK = /no such network|not found/iu
@@ -68,9 +101,13 @@ const requestedMode = resolveResourceMode(process.env)
 // project, its port and its database identity across a restart, so a restart
 // recovers the recorded lease instead of minting a second, conflicting one.
 const requestedRunId = process.env.ADEA_INTEGRATION_RUN_ID
-const runToken = runTokenFor(requestedRunId)
-const runId = requestedRunId ?? `run-${runToken}`
+const issuedRunToken = runTokenFor(requestedRunId)
+const runId = requestedRunId ?? `run-${issuedRunToken}`
+// The child guard derives identity from the recorded run ID, including generated IDs.
+const runToken = childJoinedSuite ? runTokenFor(runId) : issuedRunToken
 const leaseDirectoryPath = leaseDirectory(process.env)
+if (childJoinedSuite && !isAbsolute(leaseDirectoryPath))
+  throw new Error('CHILD_JOINED_ABSOLUTE_LEASE_DIRECTORY_REQUIRED')
 const owner = currentOwner()
 
 // The retention bound on the lane's own records. The records are evidence, and
@@ -96,6 +133,20 @@ if (
   throw new Error('ADEA_POSTGRES_PORT must be a decimal TCP port between 1 and 65535')
 }
 
+if (
+  childJoinedSuite &&
+  (usesExplicitDatabase ||
+    requestedMode !== RESOURCE_MODE.disposable ||
+    localPostgresPort === REUSABLE_PORT)
+)
+  throw new Error('OWNED_DISPOSABLE_CHILD_JOINED_DATABASE_REQUIRED')
+
+if (
+  childJoinedAllowance &&
+  (process.env.PI_FACTORY_INSTALL !== 'registry' || process.env.PI_FACTORY_EXPECT_SDK !== 'accepts')
+)
+  throw new Error('EXPLICIT_REGISTRY_ALLOWANCE_EXPECTATION_REQUIRED')
+
 // The self-hosted auth lifecycle is proven against the instance this lane
 // owns. The suite skips itself when this variable is absent, and a skipped
 // suite is not a proof, so the runner supplies the variable to the run that
@@ -117,9 +168,14 @@ const plan = planIntegrationRun(discoverIntegrationInventory(root), shard)
 
 // --plan prints this invocation's selection and exits before any build, Docker, or database work.
 if (process.argv.includes('--plan')) {
-  console.log(JSON.stringify({ shard, ...plan }, null, 2))
+  console.log(
+    JSON.stringify({ shard, ...plan, ...(childJoinedSuite ? { childJoinedSuite } : {}) }, null, 2)
+  )
   process.exit(0)
 }
+
+// Refuse source/registry drift before leases, Docker inspection or provisioning.
+if (childJoinedSuite) await verifyChildJoinedPackages(process.env)
 
 // The bytes the lane's storage would have to grow into.
 //
@@ -242,6 +298,11 @@ let identity = usesExplicitDatabase
   ? callerIdentity(process.env.DATABASE_URL)
   : resourceIdentity({ mode: requestedMode, runToken, port: localPostgresPort })
 
+if (childJoinedSuite) {
+  assertFreshChildJoinedResource({ directory: leaseDirectoryPath, runId, identity })
+  assertNoExistingChildJoinedProject()
+}
+
 // --inventory reports what the lane can see and what it would do with each
 // resource. It reads only: it creates nothing, claims nothing and removes
 // nothing.
@@ -287,6 +348,7 @@ const reconciliation = reconcileLeases({
   runId,
   identity,
   retentionMs: leaseRetentionMs,
+  pruneSettled: !childJoinedSuite,
 })
 // The reconciliation is reported, so a reader can see what the lane found
 // before it claimed anything.
@@ -311,6 +373,7 @@ if (ownership === 'owned') {
     identity,
     owner,
     isProcessAlive: ownerIsAlive,
+    freshOnly: Boolean(childJoinedSuite),
   })
   if (
     sharedClaim.decision === 'refused' &&
@@ -354,6 +417,7 @@ let claim = claimResource({
   identity,
   owner,
   isProcessAlive: ownerIsAlive,
+  freshOnly: Boolean(childJoinedSuite),
 })
 if (claim.decision === 'refused') {
   // The run's own record says something else, so the run owns nothing here.
@@ -393,10 +457,10 @@ const localAuthDatabaseUrl = `postgresql://agent_hq_local_admin:agent_hq_local_a
 // The opt-in joined proof (apps/web/test/control-plane-joined) mounts one pinned control-plane
 // checkout. It is not part of the default lanes: `--control-plane-joined` runs only that proof,
 // on this lane's provisioning, and a missing checkout fails the run instead of skipping it.
-const controlPlaneJoined = process.argv.includes('--control-plane-joined')
+
 const controlPlaneJoinedDirectory = resolve(root, 'apps', 'web', 'test', 'control-plane-joined')
 const controlPlaneSource = process.env.ADEA_CONTROL_PLANE_SOURCE
-if (controlPlaneJoined && !controlPlaneSource) {
+if ((controlPlaneJoined || childJoinedSuite) && !controlPlaneSource) {
   throw new Error(
     'ADEA_CONTROL_PLANE_SOURCE must name a checkout of the pinned control-plane revision (apps/web/test/control-plane-joined/control-plane-source.json)'
   )
@@ -421,7 +485,38 @@ function run(command, args, environment, cwd = root) {
 // project it did not label, and never inherits a project name from the
 // directory it happens to run in.
 function composeArgs(...args) {
-  return identity.project ? ['compose', '--project-name', identity.project, ...args] : args
+  return identity.project
+    ? [
+        'compose',
+        '--project-name',
+        identity.project,
+        ...(childJoinedSuite ? ['--file', resolve(root, 'compose.yml')] : []),
+        ...args,
+      ]
+    : args
+}
+
+// Refuse both labelled project objects and exact-name collisions; never reuse or clean them.
+function assertNoExistingChildJoinedProject() {
+  for (const resource of [
+    { args: ['ps', '--all'], name: identity.container, format: '{{.Names}}' },
+    { args: ['volume', 'ls'], name: identity.volume, format: '{{.Name}}' },
+    { args: ['network', 'ls'], name: identity.network, format: '{{.Name}}' },
+  ]) {
+    for (const filter of [
+      `label=com.docker.compose.project=${identity.project}`,
+      `name=${resource.name}`,
+    ]) {
+      const result = runBounded(
+        'docker',
+        [...resource.args, '--filter', filter, '--format', resource.format],
+        { spawnSync, timeoutMs: 30_000 }
+      )
+      if (result.status !== 0 || typeof result.stdout !== 'string')
+        throw new Error('CHILD_JOINED_PROJECT_OWNERSHIP_UNCERTAIN')
+      if (result.stdout.trim() !== '') throw new Error('CHILD_JOINED_EXISTING_PROJECT_REFUSED')
+    }
+  }
 }
 
 // A bare `compose up` would fail the lane on the shared registry's anonymous pull limit, so the
@@ -483,12 +578,18 @@ if (usesExplicitDatabase) {
 const environment = usesExplicitDatabase
   ? { ...process.env }
   : { ...process.env, ...localDatabaseEnvironment }
+if (childJoinedSuite)
+  Object.assign(
+    environment,
+    childJoinedLeaseEnvironment({ directory: leaseDirectoryPath, lease, claim: sharedClaim.claim })
+  )
 assertLocalTestTargets(environment)
 const startupAbort = new AbortController()
 let startingLocalPostgres = false
 let interruptedSignal
 let signalListeners = []
 let startedLocalPostgres = false
+let localPostgresStartupAttempted = false
 let captureProvisioning = null
 let primaryFailure
 let lastChildOutcome = null
@@ -509,9 +610,15 @@ try {
   // API regression cases exercise the production server handler through the
   // compiled database entry, with the explicit server-only runtime condition.
   run('bun', ['run', '--cwd', 'packages/db', 'build'], process.env)
-  if (!usesExplicitDatabase && !runningComposeServices().includes('postgres')) {
+  // Claims are now held; refuse any project that appeared since the earlier snapshot.
+  if (childJoinedSuite) assertNoExistingChildJoinedProject()
+  const postgresWasRunning = !usesExplicitDatabase && runningComposeServices().includes('postgres')
+  if (childJoinedSuite && postgresWasRunning)
+    throw new Error('CHILD_JOINED_EXISTING_PROJECT_REFUSED')
+  if (!usesExplicitDatabase && !postgresWasRunning) {
     // Acquire cleanup ownership before startup: a failed health wait may leave a container.
     startedLocalPostgres = true
+    localPostgresStartupAttempted = true
     attachLocalPostgresCleanup()
     startingLocalPostgres = true
     try {
@@ -521,6 +628,8 @@ try {
     }
   }
 
+  if (childJoinedSuite && !startedLocalPostgres)
+    throw new Error('CHILD_JOINED_PROJECT_NOT_STARTED_BY_RUN')
   run('node', ['scripts/database-health.mjs'], environment)
   run('bun', ['run', '--cwd', 'packages/db', 'db:verify'], environment)
   // A remote database serves 50-150ms roundtrips (vs sub-millisecond local
@@ -575,18 +684,44 @@ try {
   // (see startCaptureProvisioning). Without docker the proofs skip cleanly;
   // with docker a failed provisioning fails the lane instead of silently
   // shrinking the coverage the capture file exists to prove.
-  captureProvisioning = startCaptureProvisioning((handle) => {
-    captureProvisioning = handle
-  })
+  if (!childJoinedSuite)
+    captureProvisioning = startCaptureProvisioning((handle) => {
+      captureProvisioning = handle
+    })
   if (captureProvisioning) {
     environment[captureProvisioningDatabaseUrlVariable] = captureProvisioning.databaseUrl
-  } else {
+  } else if (!childJoinedSuite) {
     console.warn(
       `Docker is unavailable; ${captureProvisioningDatabaseUrlVariable} is not provisioned and the migration-snapshot capture proofs will skip`
     )
   }
 
-  if (controlPlaneJoined) {
+  if (childJoinedSuite) {
+    const selected = childJoinedSdk
+      ? ['installed-sdk-child.test.mjs', 'host-binding-guard.test.mjs']
+      : childJoinedAllocation
+        ? ['child-allocation.test.mjs', 'allowance-omitted.test.mjs']
+        : childJoinedAllowance
+          ? ['child-allowance-boundary.test.mjs']
+          : [
+              'journey.test.mjs',
+              'journey-recovery.test.mjs',
+              'journey-authority.test.mjs',
+              'journey-identity.test.mjs',
+              'journey-automatic-recovery.test.mjs',
+            ]
+    run(
+      'bun',
+      [
+        '--conditions=react-server',
+        'test',
+        '--timeout',
+        String(timeoutMs),
+        ...selected.map((file) => resolve(root, 'apps/web/test/control-plane-child-joined', file)),
+      ],
+      environment
+    )
+  } else if (controlPlaneJoined) {
     // Run from the control-plane checkout so its sources compile under its own TypeScript
     // configuration (decorators); the Adea modules load by relative path from this directory.
     run(
@@ -707,16 +842,29 @@ function cleanupResources() {
     // receipt still says so, because a run that kept a resource has to record
     // that it kept it.
     try {
-      applyCleanupPlan(
-        planCleanup({
-          lease,
-          expectedIdentity: identity,
-          ownership,
-          startedByThisRun: false,
-          ownerPid: process.pid,
-          retainedPaths: [root],
-        })
-      )
+      const unstartedPlan = planCleanup({
+        lease,
+        expectedIdentity: identity,
+        ownership,
+        startedByThisRun: false,
+        ownerPid: process.pid,
+        retainedPaths: [root],
+      })
+      const retained =
+        childJoinedSuite && !localPostgresStartupAttempted
+          ? {
+              ...unstartedPlan,
+              decision: CLEANUP_DECISION.retain,
+              reason: 'child-project-not-started-by-this-run',
+              resources: unstartedPlan.resources.map((resource) => ({
+                ...resource,
+                action: 'retained',
+                reason: 'this run did not start the project',
+                verifiedAbsent: null,
+              })),
+            }
+          : unstartedPlan
+      applyCleanupPlan(retained)
     } catch (error) {
       console.error(`the integration resource cleanup failed: ${error.message}`)
       primaryFailure ??= error

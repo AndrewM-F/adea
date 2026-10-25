@@ -211,9 +211,9 @@ synthetic provider/read-authority fixtures. These receipts remain distinct.
 After CP #1338 merged, the normal release publisher shipped SDK 1.23.0 and
 runtime-sdk 1.18.0. Exact official registry lookups independently resolved both
 packages. Qualification against those releases passed the consumer read tests,
-but exposed a real source/installed-package compatibility regression. This draft
-therefore retains SDK 1.22.1/runtime-sdk 1.17.2 and their existing joined source
-pin; the selected-child capability remains optional/unavailable with that SDK.
+but exposed a real source/installed-package compatibility regression. #1630
+therefore retained SDK 1.22.1/runtime-sdk 1.17.2 and the earlier joined source
+pin; the selected-child capability remained optional/unavailable in that slice.
 No local archive path or candidate override enters the application lockfile.
 The independently verified forward-release integrity values are:
 
@@ -280,8 +280,61 @@ The full joined command was not run against the unowned fixed-port database.
 A disposable contracts-only `--removeComments false` build experiment reproduces
 the published `dist` bytes across all three forward packages and passes the
 unchanged distribution ceiling (11.2 MiB of 12 MiB). It is experimental output,
-not a clean source/config qualification; producer config ownership and complete
-packaging metadata reconciliation remain required before a forward pin change.
+not a clean source/config qualification. The subsequent CP #1340 source repair
+and forward proof below resolve that producer scope and byte mismatch.
+
+### Forward registry and owned joined qualification
+
+After CP #1340 merged at `06b07a35d4575740dddb60e072609457ce434bb5`, the
+forward lane independently resolved contracts 1.23.1, SDK 1.23.0 and runtime SDK
+1.18.0 from the official registry and verified their exact SHA-512 against the
+consumer lock. It uses the existing actually published tuple; release #1341
+publication is not assumed. `source-forward.json` records the explicit source
+and registry tuple. Historical `source-journey.json` remains unchanged.
+
+The strict installed-package/source verifier passes against the clean merged
+producer, source digest
+`sha256:fa6d7b8c19a367e1ae3e46b8ffa6e675edfd06daadff01a0f5c99ce4fce4c3dd`.
+The actual installed and copied-install positives and all exact-stage negatives
+pass 11/11 with the forward tuple. No declaration, payload or load-field bytes
+are normalized or exempted. The existing read adapter now has its actual
+published method/schema; this adds no native control authority.
+
+The selected SDK proof runs through the disposable integration runner: 9 passed,
+0 failed, 51 assertions. The broader journey passes 33/33 with 296 assertions,
+including lost replies, real Adea driver process crashes/restarts, duplicate
+completion/publication replay and periodic recovery. Those remain fixture-bound
+proofs; they do not establish native RuntimeSession adoption or cancellation. The real local PostgreSQL migration verification and
+auth lifecycle precede those tests. Provider/runtime, account, tool and profile
+ports remain explicit fixture bindings. Child funding is the existing finite
+profile allowance, with no new allocation policy or spending grant.
+
+The child harness no longer accepts the historical fixed-port listener. Before
+provisioning, the runner verifies source, archives, registry tuple and installed
+bytes. The harness checks the direct parent runner's active local disposable
+lease, exact identity, exclusive claim/token and bound app-role database URL.
+Caller/reusable/foreign/settled/missing proof and legacy 55432 are refused. The
+runner derives its child resource token from the canonical run ID for both named
+and generated runs. Selected child runs atomically refuse previous leases/claims under their claim writer locks.
+Read-only snapshots are not admission authority; reconciliation preserves prior
+evidence. Project state is checked again after claims/builds before DB work,
+and never-started resources are retained on refusal. Any existing project
+container/volume/network is refused before reclaim or DB actions; a stale
+same-ID changed-port request cannot retarget the database. Existing objects and
+ownership records are preserved. The current child allocation and allowance
+commands also use this path. The historical legacy SDK command is retired and
+refuses before installation or provisioning. The runner uses the exact
+repository Compose file and its unique project; cleanup
+checks labels and reports confirmed absence. SDK and journey leases both record
+child exit zero, all owned containers/volumes/networks removed, and no cleanup
+errors. Actual journey mounts were checked: only its owned data volume is
+writable and the init bind is read-only. This is local synthetic test
+ownership, not a credential grant or production configuration change.
+
+Native single-RuntimeSession adoption, exact generation-fenced child cancellation,
+truthful stop-response versus job-cancel UI and real authorized provider/host
+execution remain separate unqualified acceptance gates. No C2/schema activation,
+manual publication or deployment follows from this source proof.
 
 ## Reproducible local checks
 
