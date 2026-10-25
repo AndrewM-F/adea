@@ -7,6 +7,9 @@
     "@adea-ai/contracts": "1.21.4",
     "@adea-ai/runtime-sdk": "1.16.1",
     "@adea-ai/sdk": "1.19.1",
-    "zod": "4.6.5"
+    "zod": "4.6.6"
+  },
+  "overrides": {
+    "zod": "4.6.6"
   }
 }

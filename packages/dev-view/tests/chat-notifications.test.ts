@@ -37,6 +37,15 @@ function run(state: HarnessRun['state'], version = 2): HarnessRun {
   }
 }
 
+function notificationTitle(displayName: string): string | undefined {
+  return deriveChatNotifications({
+    currentRuns: [run('completed')],
+    previousRuns: [run('working', 1)],
+    sessions: [{ ...session, displayName }],
+    windowFocused: false,
+  })[0]?.title
+}
+
 describe('deriveChatNotifications', () => {
   test('emits only canonical state transitions with redacted generic bodies', () => {
     const notifications = deriveChatNotifications({
@@ -54,6 +63,43 @@ describe('deriveChatNotifications', () => {
     expect(notifications[0]?.title).toContain('[private path]')
     expect(notifications[0]?.title).toContain('[secret redacted]')
     expect(JSON.stringify(notifications[0])).not.toContain('secret-value')
+  })
+
+  test('preserves ordinary titles, fallbacks and the existing title limit', () => {
+    expect(notificationTitle('  Build release  ')).toBe('Build release')
+    expect(notificationTitle('   ')).toBe('Conversation session-')
+    expect(notificationTitle('x'.repeat(121))).toBe('x'.repeat(120))
+  })
+
+  test('redacts complete PEM blocks while preserving surrounding title text', () => {
+    const pem = '-----BEGIN PRIVATE KEY-----\nfixture-private-value\n-----END PRIVATE KEY-----'
+    expect(notificationTitle(`Build ${pem} then ${pem} done`)).toBe(
+      'Build [secret redacted] then [secret redacted] done'
+    )
+  })
+
+  test('redacts incomplete and malformed PEM blocks without leaking their tail', () => {
+    for (const ending of [
+      '',
+      '-----END ',
+      '-----END PRIVATE-KEY-----',
+      '-----END PRIVATE KEY---',
+      '-----END CERTIFICATE-----tail-secret',
+    ]) {
+      expect(
+        notificationTitle(`Build -----BEGIN PRIVATE KEY-----fixture-private-value${ending}`)
+      ).toBe('Build [secret redacted]')
+    }
+  })
+
+  test('handles many unmatched PEM opening delimiters without backtracking', () => {
+    expect(notificationTitle(`Build ${'-----BEGIN ,-----'.repeat(100_000)}`)).toBe(
+      'Build [secret redacted]'
+    )
+    const longLabel = 'PRIVATE '.repeat(100_000)
+    expect(
+      notificationTitle(`-----BEGIN ${longLabel}-----private-----END ${longLabel}----- done`)
+    ).toBe('[secret redacted] done')
   })
 
   test('suppresses focused or authority-owned transitions and initial snapshots', () => {

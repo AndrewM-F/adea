@@ -6362,6 +6362,12 @@ host recomposition preserves the selected-session hint only if the new host
 projection still validates that non-archived session; a scope change or invalid
 session clears it before the replacement observer can use it.
 
+The shared notification-title derivation redacts PEM-like spans with a linear
+delimiter scan before applying the 120-character display limit. Incomplete or
+malformed PEM blocks redact the remaining title rather than exposing their
+contents. Token and private-path redaction and ordinary title fallback remain
+part of this pure presentation boundary.
+
 The shared derivation is exported from the narrow
 `@adea-ai/dev-view/chat/notifications` subpath and depends only on Dev Runtime
 DTO types. The desktop shell may import this pure host contract, but must not

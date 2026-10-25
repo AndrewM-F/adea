@@ -22,3 +22,7 @@ while still applying the override).
 Run with `bun run test:integration:control-plane-child-allowance-legacy-sdk` (see the
 "Child allowance boundary" section of the parent README). Do not bump these pins: the fixture is
 only useful while it is an SDK that lacks the field.
+
+The fixture overrides Zod to 4.6.6, including the old SDK packages’ exact
+transitive Zod dependencies. This security patch preserves the three legacy
+SDK pins and their missing-field negative control.

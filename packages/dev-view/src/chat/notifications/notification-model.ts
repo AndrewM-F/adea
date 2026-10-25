@@ -21,11 +21,40 @@ export type ChatNotificationInput = Readonly<{
   authoritySessionId?: string
 }>
 
+/** Scan disjoint PEM spans without retrying a body match at each opening delimiter. */
+function redactPemBlocks(value: string): string {
+  const parts: string[] = []
+  let cursor = 0
+  while (true) {
+    const begin = value.indexOf('-----BEGIN ', cursor)
+    if (begin === -1) {
+      parts.push(value.slice(cursor))
+      return parts.join('')
+    }
+    parts.push(value.slice(cursor, begin), '[secret redacted]')
+    const openingLabel = begin + '-----BEGIN '.length
+    const openingEnd = value.indexOf('-', openingLabel)
+    if (openingEnd <= openingLabel || !value.startsWith('-----', openingEnd)) return parts.join('')
+    const label = value.slice(openingLabel, openingEnd)
+    const end = value.indexOf('-----END ', openingEnd + 5)
+    // Incomplete or malformed blocks fail closed instead of exposing their contents.
+    if (end === -1) return parts.join('')
+    const labelStart = end + '-----END '.length
+    const closing = value.indexOf('-', labelStart)
+    if (
+      closing <= labelStart ||
+      !value.startsWith('-----', closing) ||
+      value.slice(labelStart, closing) !== label
+    )
+      return parts.join('')
+    cursor = closing + 5
+  }
+}
+
 function safeTitle(session: RuntimeSession | undefined, sessionId: string): string {
   const title = session?.displayName?.trim()
   if (!title) return `Conversation ${sessionId.slice(0, 8)}`
-  return title
-    .replace(/-----BEGIN [^-]+-----[\s\S]*?-----END [^-]+-----/g, '[secret redacted]')
+  return redactPemBlocks(title)
     .replace(/\b(?:token|secret|password)[-_:=][^\s]+/gi, '[secret redacted]')
     .replace(/(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s`"']+/g, '[private path]')
     .slice(0, 120)
