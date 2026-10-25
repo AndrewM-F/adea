@@ -7,7 +7,15 @@
 // clocks and timers are injected.
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -539,11 +547,13 @@ function makeStatusCommand(worktreeId: string, generation: number): DevCommand {
 /** A disposable git repository registered on a real channel authority, with
  *  the worktree record mutable so tests can re-fence and close it. */
 function watcherFixture(
-  seams: { openWatcher?: OpenWatcher; schedule?: (fn: () => void, ms: number) => () => void } = {}
+  seams: { openWatcher?: OpenWatcher; schedule?: (fn: () => void, ms: number) => () => void } = {},
+  tempRoot = tmpdir()
 ) {
-  const base = mkdtempSync(join(tmpdir(), 'adea-watcher-compose-'))
-  const repoPath = initRepo(join(base, 'worktree'))
-  const identity = directoryIdentity(repoPath)
+  const base = mkdtempSync(join(tempRoot, 'adea-watcher-compose-'))
+  const presentedRepoPath = initRepo(join(base, 'worktree'))
+  const identity = directoryIdentity(presentedRepoPath)
+  const repoPath = identity.path
   const rootIdentity = { ...identity.identity } as FileIdentity
   let record:
     | {
@@ -622,6 +632,8 @@ function watcherFixture(
   return {
     base,
     repoPath,
+    presentedRepoPath,
+    recordedCanonicalRoot: () => record?.canonicalRoot,
     events,
     registered,
     dispatch,
@@ -632,6 +644,27 @@ function watcherFixture(
 }
 
 describe('production construction (git registrar lane)', () => {
+  test('watcher fixture canonicalizes a worktree reached through a symlinked parent', () => {
+    const base = mkdtempSync(join(tmpdir(), 'adea-watcher-canonical-parent-'))
+    const targetRoot = join(base, 'target')
+    const aliasRoot = join(base, 'alias')
+    let fixture: ReturnType<typeof watcherFixture> | undefined
+    try {
+      mkdirSync(targetRoot)
+      symlinkSync(targetRoot, aliasRoot, process.platform === 'win32' ? 'junction' : 'dir')
+      fixture = watcherFixture({}, aliasRoot)
+      // Negative control: the presented input really is aliased, so retaining
+      // the uncanonicalized string cannot satisfy this fixture contract.
+      expect(fixture.presentedRepoPath).not.toBe(fixture.repoPath)
+      expect(fixture.repoPath).toBe(realpathSync(fixture.presentedRepoPath))
+      expect(fixture.recordedCanonicalRoot()).toBe(fixture.repoPath)
+    } finally {
+      fixture?.registered.statusWatchers.stopAll()
+      if (fixture) rmSync(fixture.base, { recursive: true, force: true })
+      rmSync(base, { recursive: true, force: true })
+    }
+  })
+
   test('a ready worktree constructs a watcher; a real tree move invalidates through the public status path', async () => {
     const fixture = watcherFixture()
     try {
