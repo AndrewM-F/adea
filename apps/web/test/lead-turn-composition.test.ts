@@ -525,3 +525,137 @@ test('missing children capability leaves ordinary lead composition enabled', asy
   expect(composed.adapter!.dispatch).toBeFunction()
   expect(f.calls).toEqual([])
 })
+
+test('optional child target composition signs only existing read scope and exact selectors', async () => {
+  const f = await fixture()
+  const delegationId = `dlg_${'1'.repeat(26)}`
+  const dispatchId = f.publication.dispatchId
+  const captured: Array<{
+    method: string
+    body: Record<string, unknown>
+    claims: Record<string, unknown>
+  }> = []
+  const data = {
+    intentId: authority.intentId,
+    dispatchId,
+    child: { delegationId },
+    target: null,
+    unavailableReason: 'UNAVAILABLE',
+  }
+  let decoded = 0
+  const composed = await createConfiguredLeadTurnDependencies(f.dependencies, undefined, {
+    ...f.port,
+    childTargetSupported: true,
+    // Explicit candidate decoder double. The installed older SDK is tested separately and
+    // remains unsupported; this fixture does not claim a released/native consumer journey.
+    childTargetResponseSchema: {
+      parse(value) {
+        decoded++
+        return value
+      },
+    },
+    async invoke(method, credential, body) {
+      captured.push({
+        method,
+        body,
+        claims: JSON.parse(Buffer.from(credential.token.split('.')[1]!, 'base64url').toString()),
+      })
+      return { data }
+    },
+  })
+  expect(await composed.adapter!.childTarget!(authority, dispatchId, delegationId)).toEqual(data)
+  expect(decoded).toBe(1)
+  expect(captured).toHaveLength(1)
+  expect(captured[0]!.method).toBe('getPiDurableLeadChildTarget')
+  expect(captured[0]!.body.operation).toBe('pi-durable.lead.child-target')
+  expect(captured[0]!.body.parameters).toEqual({ dispatchId, delegationId })
+  expect(captured[0]!.body).not.toHaveProperty('payload')
+  expect(captured[0]!.body).not.toHaveProperty('idempotencyKey')
+  expect(captured[0]!.claims.scopes).toEqual(['execution:read'])
+  expect(captured[0]!.claims.workspaceIds).toEqual([workspaceId])
+  expect(f.calls).toHaveLength(0)
+
+  const unsupported = await createConfiguredLeadTurnDependencies(f.dependencies, undefined, {
+    ...f.port,
+    childTargetSupported: false,
+  })
+  expect(unsupported.adapter!.childTarget).toBeUndefined()
+  expect(unsupported.adapter!.dispatch).toBeFunction()
+})
+
+test('installed child-target SDK schema and method qualify together or stay unavailable', async () => {
+  const f = await fixture()
+  const delegationId = `dlg_${'1'.repeat(26)}`
+  let requests = 0
+  let invalidSource = false
+  const data = {
+    schemaVersion: 'pi-lead-dispatch/v1',
+    intentId: authority.intentId,
+    dispatchId: f.publication.dispatchId,
+    executionId: prepared.executionId,
+    attemptId: prepared.attemptId,
+    runtimeSessionId: f.publication.runtimeSessionId,
+    child: {
+      delegationId,
+      childExecutionId: `exe_${'1'.repeat(26)}`,
+      childAttemptId: `att_${'1'.repeat(26)}`,
+      role: 'researcher',
+      state: 'running',
+      awaitingInput: false,
+      stopRequested: false,
+      acceptedAt: '2026-10-25T00:00:00Z',
+      updatedAt: '2026-10-25T00:00:00Z',
+      revision: 1,
+    },
+    target: {
+      source: 'control_plane_reported',
+      runtimeConnectionId: `rtc_${'1'.repeat(26)}`,
+      nativeSessionId: `ses_${'1'.repeat(26)}`,
+      nativeTaskId: `tsk_${'1'.repeat(26)}`,
+      nativeState: 'running',
+      observedAt: '2026-10-25T00:00:00Z',
+    },
+  }
+  const composed = await createConfiguredLeadTurnDependencies(
+    {
+      ...f.dependencies,
+      environment: { ...f.dependencies.environment, CONTROL_PLANE_ORIGIN: 'http://127.0.0.1:1' },
+      fetch: (async (url, init) => {
+        requests++
+        expect(String(url)).toBe('http://127.0.0.1:1/v3/pi-durable/lead-dispatches/child-target')
+        const body = JSON.parse(String(init!.body))
+        expect(body.operation).toBe('pi-durable.lead.child-target')
+        expect(body.parameters).toEqual({ dispatchId: data.dispatchId, delegationId })
+        expect(body).not.toHaveProperty('payload')
+        return Response.json({
+          contractVersion: body.contractVersion,
+          requestId: body.requestId,
+          correlation: body.correlation,
+          data: {
+            ...data,
+            target: {
+              ...data.target,
+              source: invalidSource ? 'runtime_authenticated' : data.target.source,
+            },
+          },
+        })
+      }) as typeof fetch,
+    },
+    undefined,
+    installedLeadSdkPort
+  )
+  if (!installedLeadSdkPort.childTargetSupported) {
+    expect(composed.adapter!.childTarget).toBeUndefined()
+    expect(composed.adapter!.dispatch).toBeFunction()
+    expect(requests).toBe(0)
+    return
+  }
+  expect(await composed.adapter!.childTarget!(authority, data.dispatchId, delegationId)).toEqual(
+    data
+  )
+  invalidSource = true
+  await expect(
+    composed.adapter!.childTarget!(authority, data.dispatchId, delegationId)
+  ).rejects.toThrow()
+  expect(requests).toBe(2)
+})

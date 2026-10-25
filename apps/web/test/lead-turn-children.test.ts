@@ -6,6 +6,7 @@ import {
 } from '../src/server/lead-turn-runtime'
 import {
   parseLeadTurnChildrenQuery,
+  parseLeadTurnChildTargetQuery,
   projectLeadTurnChildrenPage,
 } from '../src/server/lead-turn-children'
 
@@ -380,4 +381,21 @@ test('page decoder refuses repeat cursors, out-of-order pages, and excess reques
   expect(() => projectLeadTurnChildrenPage(page(), { after: cursor })).toThrow()
   expect(() => projectLeadTurnChildrenPage(page([child(1), child(0)]), {})).toThrow()
   expect(() => projectLeadTurnChildrenPage(page([child(0), child(1)]), { limit: 1 })).toThrow()
+})
+
+test('one-child target query refuses duplicate selectors, paging and caller authority fields', () => {
+  const delegationId = `dlg_${'1'.repeat(26)}`
+  expect(
+    parseLeadTurnChildTargetQuery(new URLSearchParams({ targetDelegationId: delegationId }))
+  ).toBe(delegationId)
+  for (const query of [
+    '',
+    'targetDelegationId=invalid',
+    `targetDelegationId=${delegationId}&targetDelegationId=${delegationId}`,
+    `targetDelegationId=${delegationId}&limit=1`,
+    `targetDelegationId=${delegationId}&nativeSessionId=claimed`,
+    `targetDelegationId=${delegationId}&observedGeneration=1`,
+    `targetDelegationId=${delegationId}&dispatchId=claimed`,
+  ])
+    expect(parseLeadTurnChildTargetQuery(new URLSearchParams(query))).toBeNull()
 })

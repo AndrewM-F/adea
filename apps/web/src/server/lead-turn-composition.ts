@@ -151,6 +151,18 @@ export async function createConfiguredLeadTurnDependencies(
             },
           }
         : {}),
+      ...(port.childTargetSupported && port.childTargetResponseSchema
+        ? {
+            childTarget: (dispatchId: string, delegationId: string) =>
+              invoke(
+                'getPiDurableLeadChildTarget',
+                'pi-durable.lead.child-target',
+                { dispatchId, delegationId },
+                'execution:read'
+              ),
+            childTargetResponseSchema: port.childTargetResponseSchema,
+          }
+        : {}),
       ...(port.childPublicationSupported
         ? {
             childPublicationCurrent: (dispatchId, preparationRef, delegationId) =>

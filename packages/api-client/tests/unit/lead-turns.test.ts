@@ -68,3 +68,30 @@ test('child observation reads encode one opaque page cursor without mutation pay
   })
   expect(requests.every((request) => request.method === 'GET' && request.body === null)).toBe(true)
 })
+
+test('one child target read encodes only the delegation selector and stays a GET', async () => {
+  const requests: Request[] = []
+  const payload = { childTarget: { availability: 'unavailable', reasonCode: 'NOT_CONFIGURED' } }
+  const client = new AgentHqApiClient({
+    baseUrl: '/api',
+    fetchImpl: async (input, init) => {
+      requests.push(new Request(`https://test${input}`, init))
+      return Response.json(payload)
+    },
+  })
+  const delegationId = `dlg_${'1'.repeat(26)}`
+  const read = Reflect.get(client, 'getLeadTurnChildTarget').bind(client)
+  expect(await read('work/space', 'turn/id', delegationId)).toEqual(payload)
+  expect(new URL(requests[0]!.url).pathname).toBe(
+    '/api/v1/workspaces/work%2Fspace/lead-turns/turn%2Fid/children'
+  )
+  expect([...new URL(requests[0]!.url).searchParams]).toEqual([
+    ['targetDelegationId', delegationId],
+  ])
+  expect(requests[0]!.method).toBe('GET')
+  expect(requests[0]!.body).toBeNull()
+  await expect(read('workspace', 'intent', 'caller-claimed-target')).rejects.toThrow(
+    'Invalid child delegation'
+  )
+  expect(requests).toHaveLength(1)
+})

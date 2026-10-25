@@ -219,11 +219,13 @@ import type {
   ApiAddressedTurnResponse,
 } from './addressed-turns'
 export type {
+  ApiLeadTurnChildNativeTarget,
   ApiLeadTurnChild,
   ApiLeadTurnChildrenCursor,
   ApiLeadTurnChildrenQuery,
   ApiLeadTurnChildrenPage,
   ApiLeadTurnChildrenResponse,
+  ApiLeadTurnChildTargetResponse,
   ApiHandoffTarget,
   ApiLeadChildAllowance,
   ApiLeadTurnStatus,
@@ -238,6 +240,7 @@ export type {
 import type {
   ApiLeadTurnChildrenQuery,
   ApiLeadTurnChildrenResponse,
+  ApiLeadTurnChildTargetResponse,
   ApiHandoffTarget,
   ApiLeadTurnResponse,
   ApiLeadTurnProgressResponse,
@@ -1967,6 +1970,20 @@ export class AgentHqApiClient {
     const suffix = query.size ? `?${query}` : ''
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/children${suffix}`
+    )
+  }
+
+  /** Read one selected child's sampled native metadata. This grants no native controls. */
+  async getLeadTurnChildTarget(
+    workspaceId: string,
+    intentId: string,
+    delegationId: string
+  ): Promise<ApiLeadTurnChildTargetResponse> {
+    if (!/^dlg_[0-9A-HJKMNP-TV-Z]{26}$/.test(delegationId))
+      throw new Error('Invalid child delegation')
+    const query = new URLSearchParams({ targetDelegationId: delegationId })
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/children?${query}`
     )
   }
 

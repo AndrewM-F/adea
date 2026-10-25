@@ -147,3 +147,35 @@ export type ApiLeadTurnChildrenResponse = Readonly<{
           | 'RUNTIME_RESPONSE_INVALID'
       }>
 }>
+
+/** Sampled control-plane metadata; never a RuntimeSession adoption or cancellation grant. */
+export type ApiLeadTurnChildNativeTarget = Readonly<{
+  source: 'control_plane_reported'
+  runtimeConnectionId: string
+  nativeSessionId: string
+  nativeTaskId: string
+  nativeState: LeadTurnRuntimeState
+  observedAt: string
+}>
+export type ApiLeadTurnChildTargetResponse = Readonly<{
+  leadTurn: ApiLeadTurnStatus
+  childTarget:
+    | Readonly<{
+        availability: 'available'
+        delegationId: string
+        childExecutionId: string
+        childAttemptId: string
+        target: ApiLeadTurnChildNativeTarget
+      }>
+    | Readonly<{
+        availability: 'unavailable'
+        reasonCode:
+          | 'NOT_DISPATCHED'
+          | 'ADMISSION_SERVICE_UNAVAILABLE'
+          | 'RUNTIME_UNAVAILABLE'
+          | 'RUNTIME_RESPONSE_INVALID'
+          | 'NOT_STARTED'
+          | 'NOT_CONFIGURED'
+          | 'UNAVAILABLE'
+      }>
+}>

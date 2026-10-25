@@ -46,11 +46,11 @@ extra-field objects become `READINESS_UNAVAILABLE`; upstream free text, credenti
 and secrets cannot reach the result. This projection is not model resolution or an
 inference grant. Connector credentials never imply model readiness.
 
-## Integration prerequisites
+## Original integration prerequisites (historical)
 
-The pinned Adea SDK does not expose the new model-connection and Pi lead dispatch
-operations, and the existing signer scope union does not include execution admission,
-read or cancellation. No scope or credential changes are part of this slice. CP's
+The SDK pinned when the initial slice was written did not expose the new model-connection and Pi lead dispatch
+operations, and its signer scope union did not include execution admission,
+read or cancellation. That slice changed no scopes or credentials. CP's
 unpublished source contracts are useful for agreement but do not establish a public SDK
 release or deployed composition.
 
@@ -157,9 +157,135 @@ JSON, so two deliveries of the same outcome hash the same however their evidence
 constructed, and a changed outcome still conflicts. Migration 0063 is new in this change,
 so no released receipt depends on the previous digest.
 
+## Optional selected-child native metadata read
+
+The existing authenticated children GET route also accepts exactly one
+`targetDelegationId` query parameter. `AgentHqApiClient.getLeadTurnChildTarget`
+selects this bounded read; it cannot supply a native handle, session, task,
+generation, dispatch receipt or authority. Normal child paging is unchanged.
+The runtime authorizes the retained parent, reads its exact dispatch through the
+optional SDK adapter, then rereads canonical authority and parent identity before
+returning an allowlisted sample. It writes no receipt, session, intent, funding,
+publication or cancellation state and does not call status or dispatch.
+
+The installed SDK must export both `getPiDurableLeadChildTarget` and its actual
+request/response schemas. Older releases keep only this optional read unavailable;
+ordinary lead preparation, dispatch, children and direct sessions remain supported.
+There is no guessed HTTP fallback, copied SDK schema or new signer grant. The
+existing scoped `execution:read` credential is used by the normal composition.
+
+An available `childTarget` includes the selected delegation/execution/attempt and
+`control_plane_reported` native session/task/connection/state/time. Native inference
+generation keys are deliberately withheld: they cannot become an Adea
+RuntimeSession generation. A canonical child state and sampled native state can
+differ; neither confirms native termination or provides a job-cancel capability.
+Unavailable responses contain only a bounded reason. This API read does not attach
+a session, enable `onJobCancel`, introduce a polling fanout or change the shared
+chat canvas. RuntimeSession adoption and target-aware cancellation remain open.
+
+Candidate consumer qualification used CP source head
+`fd0a8dc930e782af60ea96681c56e7125c49c79e` (PR1338), clean source digest
+`sha256:08e0707095196417f6400b72d994eb7f7fd5993b9b2589bf13562d1bd83ba170`.
+The existing `scripts/pack-pi-durable-candidate.mjs` packed the actual public
+artifacts; hashes were checked before isolated installation:
+
+| Artifact    | Candidate manifest version | Archive SHA-256                                                    |
+| ----------- | -------------------------- | ------------------------------------------------------------------ |
+| contracts   | 1.23.1                     | `2e2a3ce2644354ed6bdcb7a13b878c369d2dcafe0780636703112550e8ef17a6` |
+| runtime-sdk | 1.17.2                     | `bf76afec64af181e94d31dda6665584eec335b4812241bfc231f176a4d067450` |
+| sdk         | 1.22.1                     | `9660110f9268c8b2d1508a687b37bd647c84f85b5abc86e4c88b2226233cdc27` |
+
+These are local candidate contents, not registry releases with those versions.
+A disposable consumer installed only these archives and exact Zod 4.6.6;
+Bun's SDK path override exercised the real candidate method/schema in the Adea
+adapter/composition tests: 25 pass, 191 assertions. The same tests against the
+unchanged registry installation leave the missing optional operation unavailable.
+The candidate's strict schema rejects `runtime_authenticated` target claims.
+The CP transport in these consumer tests is scripted; no model, live provider,
+real PostgreSQL-to-native journey, native control or hosted deployment is qualified.
+The separate CP production-composition test starts the real local Pi child under
+synthetic provider/read-authority fixtures. These receipts remain distinct.
+
+### Published SDK follow-through
+
+After CP #1338 merged, the normal release publisher shipped SDK 1.23.0 and
+runtime-sdk 1.18.0. Exact official registry lookups independently resolved both
+packages. Qualification against those releases passed the consumer read tests,
+but exposed a real source/installed-package compatibility regression. This draft
+therefore retains SDK 1.22.1/runtime-sdk 1.17.2 and their existing joined source
+pin; the selected-child capability remains optional/unavailable with that SDK.
+No local archive path or candidate override enters the application lockfile.
+The independently verified forward-release integrity values are:
+
+- sdk1.23.0: `sha512-fdn6v8pmZjF0yQScyb9aRTiPe5vcPqqclnaYMYip6SIv0NI1683oEzLjTEwCfFGAsiPIEjhHvS+7uxOPHntyGg==`
+- runtime-sdk 1.18.0: `sha512-mzMMy3WT08GMUI3rsPzfj5+Mj+EQzRgICduX7AWd/nhrM4+xqumdylw/R8hXpXJVk9xdNZYFIxFqR7bg9hLe8Q==`
+
+The same real SDK method/schema adapter/composition tests pass against the
+published packages: 25 tests, 191 assertions, including rejection of an invented
+`runtime_authenticated` source. The earlier registry SDK 1.22.1 run exercised the
+optional-unavailable path. Missing capability/parser port tests retain that
+compatibility boundary. Neither publication nor these scripted consumer tests
+prove a deployed CP route, provider account, native adoption or cancellation.
+
+The disposable PostgreSQL integration also exercises the actual product GET
+handler and canonical receipt authority: a selected direct-topic child sample
+adds no runtime receipt writes, duplicate selectors and outsiders are refused,
+and canonical message removal during the awaited CP read returns no native
+metadata. It verifies the adapter was read before that revocation. Group cancel
+authority remains separate: group child reads stay denied under the existing
+direct-only read policy. The CP adapter in those route cases is explicitly
+scripted; it is not the native provider proof.
+
+The strict installed-package verifier was attempted against clean release source
+`63c095c6fafc1a3b5484aaa0e9f5c5ac22227085` and its packed manifest (source digest
+`sha256:09bb3a955445ab35f63da1ab8ee81be9afefb829370950b7baf92586c08b1448`).
+The initial origin assertion assumed all packages realpath inside the project.
+The observed install uses Bun's documented [global virtual store](https://bun.com/docs/pm/global-store):
+the consumer's versioned `.bun` entry links into the package cache. Independent
+registry inspection verified all three locked SHA-512 archives and all 98 installed
+files, including manifests (contracts 43, SDK 14, runtime SDK 41).
+
+The test-only origin repair checks the exact manifest/lock resolution, the
+consumer's versioned store link and its canonical target. Global-store origins
+additionally require the actual registry archive matching the lock's SHA-512,
+correct package identity and the complete regular-file set/bytes. Workspace,
+file/link/git substitutions, arbitrary cache lookalikes, altered/extra/linked
+payloads and missing integrity are refused. Both SDK and runtime SDK must also
+resolve the exact verified contracts instance. Fourteen focused source tests cover
+these controls. `PI_FACTORY_REGISTRY_ARCHIVES` supplies a directory of exact registry
+tarballs; no network request or install occurs inside the verifier. Every prior
+clean-source, candidate-archive and source-payload assertion remains in force.
+
+The one full retry passed origin verification and then correctly refused at the
+existing CP-source payload assertion: registry contracts 1.23.1 retains comments
+in `dist/canonical-json.d.ts`, while the release-source build strips them. The
+registry file SHA-256 is
+`18b704b96f2e2025686194ecfea57ffda6f54f65c1c0b325a5596e01469bacc5`;
+the built file is
+`81175b6c7a89c8d90df61bd3fe231f1d41aa39b157af9129fc76dbac39de9d67`.
+No comments were normalized or ignored and no expectation was advanced to make
+that gate pass. No joined database work followed the refusal. The historical
+`source-journey.json` remains the original release/SDK receipt, and the new
+published-SDK read tests do not supersede its full joined-journey qualification.
+
+After restoring the prior exact pins, a clean build at historical CP `48e82a02`
+passed all 11 package-only identity controls under Bun 1.4.4/Node 24.21.0. The
+actual installed global-store consumer and untouched copied project-store install
+both pass the full source/package verifier; separate SDK
+and runtime sibling substitutions fail their exact instance guards. Registry
+byte/file-set/pin failures and separately rehashed source-archive payload/load-field
+failures each reach their intended assertion. These tests do not open a database.
+The full joined command was not run against the unowned fixed-port database.
+
+A disposable contracts-only `--removeComments false` build experiment reproduces
+the published `dist` bytes across all three forward packages and passes the
+unchanged distribution ceiling (11.2 MiB of 12 MiB). It is experimental output,
+not a clean source/config qualification; producer config ownership and complete
+packaging metadata reconciliation remain required before a forward pin change.
+
 ## Reproducible local checks
 
-Qualification uses Node 24.21.0, Bun 1.4.0 and isolated PostgreSQL with migrations through 0044. Focused commands:
+The original qualification used Node 24.21.0, Bun 1.4.0 and isolated PostgreSQL with migrations through 0044. Focused commands:
 
 ```sh
 bun test packages/db/tests/integration/lead-turns.test.ts

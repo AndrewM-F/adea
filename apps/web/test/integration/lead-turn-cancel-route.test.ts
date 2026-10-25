@@ -29,10 +29,35 @@ mock.module('@tanstack/solid-router', () => ({
   useParams: () => ({}),
 }))
 
-// The external runtime adapter is the only fake. It records each cancel and echoes the stored binding.
+// The external runtime adapter is the only fake. It records cancels/target reads and echoes the stored binding.
+// Child-target cases qualify real product route/DB authority only, not native/provider execution.
+let childTargetReads = 0
+let childReadHook: (() => Promise<void>) | undefined
 const adapterCalls: string[] = []
 const bound = { current: null as null | Record<string, string> }
 const adapter = {
+  async childTarget(_input: unknown, dispatchId: string, delegationId: string) {
+    childTargetReads++
+    await childReadHook?.()
+    return {
+      ...bound.current,
+      schemaVersion: 'pi-lead-dispatch/v1',
+      dispatchId,
+      child: {
+        delegationId,
+        childExecutionId: `exe_${'1'.repeat(26)}`,
+        childAttemptId: `att_${'1'.repeat(26)}`,
+      },
+      target: {
+        source: 'control_plane_reported',
+        runtimeConnectionId: `rtc_${'1'.repeat(26)}`,
+        nativeSessionId: `ses_${'1'.repeat(26)}`,
+        nativeTaskId: `tsk_${'1'.repeat(26)}`,
+        nativeState: 'running',
+        observedAt: '2026-10-25T00:00:00Z',
+      },
+    }
+  },
   async cancel(_input: unknown, dispatchId: string) {
     adapterCalls.push('cancel')
     const b = bound.current!
@@ -72,7 +97,9 @@ mock.module('../../src/server/lead-turn-composition', () => ({
 const databaseUrl = process.env.DATABASE_URL
 
 type Handler = (input: { request: Request; params: Record<string, string> }) => Promise<Response>
-type RouteModule = { Route: { options: { server: { handlers: { POST?: Handler } } } } }
+type RouteModule = {
+  Route: { options: { server: { handlers: { POST?: Handler; GET?: Handler } } } }
+}
 type Who = { cookie: string; principal: { kind: 'user'; userId: string } }
 
 const hex32 = () => crypto.randomUUID().replaceAll('-', '')
@@ -90,6 +117,7 @@ describe.skipIf(!databaseUrl)('group lead cancellation through the real route ha
   let schema: any
   let temporary: any
   let cancelRoute: RouteModule
+  let childrenRoute: RouteModule
 
   beforeAll(async () => {
     schema = await import('@adea-ai/db')
@@ -99,6 +127,8 @@ describe.skipIf(!databaseUrl)('group lead cancellation through the real route ha
     closeConnection = connection.close
     cancelRoute =
       (await import('../../src/start/routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/cancel')) as RouteModule
+    childrenRoute =
+      (await import('../../src/start/routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children')) as RouteModule
   })
   afterAll(async () => closeConnection())
 
@@ -229,6 +259,85 @@ describe.skipIf(!databaseUrl)('group lead cancellation through the real route ha
     return { admin, channelId, intentId, outsider, owner, workspace }
   }
 
+  async function directAdmission() {
+    const owner = await session()
+    const { workspace } = await schema.createWorkspaceWithOwner(db, {
+      owner: owner.principal,
+      name: 'Direct lead target read',
+      idempotencyKey: crypto.randomUUID(),
+    })
+    const lead = await schema.ensureWorkspaceLead(db, workspace.id, owner.principal)
+    const topic = await schema.createDirectAgentTopic(db, workspace.id, lead.id, owner.principal, {
+      title: 'Direct native target',
+      idempotencyKey: crypto.randomUUID(),
+    })
+    const posted = await schema.createLeadTurn(db, workspace.id, topic.id, owner.principal, {
+      bodyText: 'Inspect one child target',
+      idempotencyKey: crypto.randomUUID(),
+    })
+    const intentId = posted.leadTurn.intentId as string
+    const [canonical] = await db
+      .select({ controlPlaneWorkspaceId: schema.workspaces.controlPlaneWorkspaceId })
+      .from(schema.workspaces)
+      .where(eq(schema.workspaces.id, workspace.id))
+    const selection = {
+      attemptId: `att_${crockford()}`,
+      executionId: `exe_${crockford()}`,
+      expiresAt: '2027-01-01T00:00:00.000Z',
+      intentId,
+      preparationRef: `prep_${'d'.repeat(32)}`,
+      selectionRef: `msel_${'d'.repeat(32)}`,
+      selectionRevision: 1,
+      workspaceId: canonical!.controlPlaneWorkspaceId,
+    }
+    await schema.prepareLeadTurnRuntime(db, workspace.id, intentId, owner.principal, selection)
+    await schema.markLeadTurnDispatchPending(db, workspace.id, intentId, owner.principal, selection)
+    const runtimeSessionId = `ses_${crockford()}`
+    await schema.observeLeadTurnRuntime(db, workspace.id, intentId, owner.principal, {
+      attemptId: selection.attemptId,
+      dispatchId: `dispatch_${hex32()}`,
+      executionId: selection.executionId,
+      intentId,
+      observedAt: new Date().toISOString(),
+      runtimeSessionId,
+      state: 'running',
+    })
+    bound.current = {
+      attemptId: selection.attemptId,
+      executionId: selection.executionId,
+      intentId,
+      runtimeSessionId,
+    }
+    const outsider = await session()
+    return {
+      owner,
+      outsider,
+      workspace,
+      channelId: topic.id,
+      intentId,
+      messageId: posted.message.id as string,
+    }
+  }
+
+  async function childTarget(who: Who, workspaceId: string, intentId: string, suffix?: string) {
+    const query = suffix ?? `targetDelegationId=dlg_${'1'.repeat(26)}`
+    const request = new Request(
+      `https://adea.invalid/api/v1/workspaces/${workspaceId}/lead-turns/${intentId}/children?${query}`,
+      {
+        headers: { cookie: who.cookie },
+      }
+    )
+    const response = await childrenRoute.Route.options.server.handlers.GET!({
+      request,
+      params: { workspaceId, intentId },
+    })
+    return {
+      status: response.status,
+      headers: response.headers,
+      body: (await response.json()) as Record<string, any>,
+    }
+  }
+
   async function cancelRequestedAt(intentId: string) {
     const [row] = await db
       .select({ at: schema.leadTurnRuntime.cancelRequestedAt })
@@ -308,4 +417,83 @@ describe.skipIf(!databaseUrl)('group lead cancellation through the real route ha
       expect(await cancelRequestedAt(f.intentId)).toEqual(recorded)
     }
   )
+
+  T(
+    'selected-child read uses real route authority and never changes the canonical runtime receipt',
+    async () => {
+      const f = await directAdmission()
+      const before = await db
+        .select()
+        .from(schema.leadTurnRuntime)
+        .where(eq(schema.leadTurnRuntime.intentId, f.intentId))
+      const callsBefore = adapterCalls.length
+      const readsBefore = childTargetReads
+      const result = await childTarget(f.owner, f.workspace.id, f.intentId)
+      expect(result.status).toBe(200)
+      expect(result.headers.get('cache-control')).toBe('private, no-store')
+      expect(result.body.childTarget).toMatchObject({
+        availability: 'available',
+        delegationId: `dlg_${'1'.repeat(26)}`,
+        target: { source: 'control_plane_reported', nativeState: 'running' },
+      })
+      expect(result.body.childTarget.target).not.toHaveProperty('observedGeneration')
+      expect(childTargetReads).toBe(readsBefore + 1)
+      expect(adapterCalls).toHaveLength(callsBefore)
+      expect(
+        await db
+          .select()
+          .from(schema.leadTurnRuntime)
+          .where(eq(schema.leadTurnRuntime.intentId, f.intentId))
+      ).toEqual(before)
+      const duplicate = await childTarget(
+        f.owner,
+        f.workspace.id,
+        f.intentId,
+        `targetDelegationId=dlg_${'1'.repeat(26)}&targetDelegationId=dlg_${'1'.repeat(26)}`
+      )
+      expect(duplicate.status).toBe(400)
+      expect((await childTarget(f.outsider, f.workspace.id, f.intentId)).status).toBe(404)
+      expect(childTargetReads).toBe(readsBefore + 1)
+    }
+  )
+
+  T(
+    'canonical message removal during the awaited child read returns no native metadata',
+    async () => {
+      const f = await directAdmission()
+      const callsBefore = adapterCalls.length
+      const readsBefore = childTargetReads
+      childReadHook = async () => {
+        const [message] = await db
+          .select({ version: schema.messages.version })
+          .from(schema.messages)
+          .where(eq(schema.messages.id, f.messageId))
+        await schema.deleteMessage(
+          db,
+          f.workspace.id,
+          f.messageId,
+          f.owner.principal,
+          message!.version
+        )
+      }
+      try {
+        const result = await childTarget(f.owner, f.workspace.id, f.intentId)
+        expect(result.status).toBe(404)
+        expect(result.body.code).toBe('workspace_unavailable')
+        expect(result.body).not.toHaveProperty('childTarget')
+        expect(childTargetReads).toBe(readsBefore + 1)
+        expect(adapterCalls).toHaveLength(callsBefore)
+        expect(await cancelRequestedAt(f.intentId)).toBeNull()
+      } finally {
+        childReadHook = undefined
+      }
+    }
+  )
+  T('group cancellation authority does not broaden direct-only child read authority', async () => {
+    const f = await groupAdmission()
+    const readsBefore = childTargetReads
+    expect((await childTarget(f.owner, f.workspace.id, f.intentId)).status).toBe(404)
+    expect(childTargetReads).toBe(readsBefore)
+    expect(await cancelRequestedAt(f.intentId)).toBeNull()
+  })
 })

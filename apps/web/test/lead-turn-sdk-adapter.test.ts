@@ -454,3 +454,57 @@ test('an unshipped child-publication capability stays disabled', async () => {
   }
   expect(installedLeadSdkPort.childPublicationSupported).toBe(false)
 })
+
+test('child native target remains optional and is discovered only from the installed SDK', async () => {
+  const { ControlApiOperations, ControlPlaneClient } = await import('@adea-ai/sdk')
+  const shipped =
+    Boolean(Reflect.get(ControlApiOperations, 'getPiDurableLeadChildTarget')) &&
+    typeof Reflect.get(ControlPlaneClient.prototype, 'getPiDurableLeadChildTarget') === 'function'
+  expect(Reflect.get(installedLeadSdkPort, 'childTargetSupported')).toBe(shipped)
+  expect(installedLeadSdkPort.supported).toBe(true)
+})
+
+test('candidate child target uses the exact read selectors and actual supplied response decoder', async () => {
+  const dispatchId = `dispatch_${'a'.repeat(32)}`
+  const delegationId = `dlg_${'0'.repeat(26)}`
+  const calls: unknown[] = []
+  const data = {
+    intentId: authority.intentId,
+    dispatchId,
+    child: { delegationId },
+    target: null,
+    unavailableReason: 'UNAVAILABLE',
+  }
+  const transport = {
+    workspaceId: authority.controlPlaneWorkspaceId,
+    dispatch: async () => ({}),
+    status: async () => ({}),
+    progress: async () => ({}),
+    cancel: async () => ({}),
+    childTarget: async (dispatch: string, delegation: string) => {
+      calls.push({ dispatch, delegation })
+      return { data }
+    },
+    childTargetResponseSchema: {
+      parse(value: unknown) {
+        calls.push('decode')
+        return value
+      },
+    },
+  }
+  const adapter = createLeadTurnSdkAdapter(transport)
+  const read = Reflect.get(adapter, 'childTarget')
+  expect(typeof read).toBe('function')
+  expect(await read(authority, dispatchId, delegationId)).toEqual(data)
+  expect(calls).toEqual([{ dispatch: dispatchId, delegation: delegationId }, 'decode'])
+  await expect(
+    read({ ...authority, controlPlaneWorkspaceId: 'foreign' }, dispatchId, delegationId)
+  ).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
+  expect(calls).toHaveLength(2)
+  expect(
+    Reflect.get(
+      createLeadTurnSdkAdapter({ ...transport, childTargetResponseSchema: undefined }),
+      'childTarget'
+    )
+  ).toBeUndefined()
+})

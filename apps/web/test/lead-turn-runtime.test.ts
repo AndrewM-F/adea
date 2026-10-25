@@ -138,6 +138,270 @@ function fixture() {
   }
 }
 
+const childDelegationId = `dlg_${'0'.repeat(25)}3`
+const childExecutionId = `exe_${'0'.repeat(25)}1`
+const childAttemptId = `att_${'0'.repeat(25)}2`
+const childRuntimeConnectionId = `rtc_${'0'.repeat(25)}4`
+const childNativeSessionId = `ses_${'0'.repeat(25)}5`
+const childNativeTaskId = `tsk_${'0'.repeat(25)}6`
+const childAcceptedAt = '2026-10-08T00:00:00.000Z'
+
+function childTargetResponse(patch: Record<string, any> = {}) {
+  return {
+    schemaVersion: 'pi-lead-dispatch/v1',
+    ...binding,
+    child: {
+      delegationId: childDelegationId,
+      childExecutionId,
+      childAttemptId,
+      role: 'researcher',
+      state: 'completed',
+      awaitingInput: false,
+      stopRequested: false,
+      acceptedAt: childAcceptedAt,
+      updatedAt: childAcceptedAt,
+      revision: 2,
+    },
+    target: {
+      source: 'control_plane_reported',
+      runtimeConnectionId: childRuntimeConnectionId,
+      nativeSessionId: childNativeSessionId,
+      nativeTaskId: childNativeTaskId,
+      nativeState: 'running',
+      observedAt: childAcceptedAt,
+      observedGeneration: {
+        schemaVersion: 'runtime-observed-generation/v1',
+        attemptId: childAttemptId,
+        turnKey: 'child-turn:one',
+        inferenceId: 'native-inference-one',
+        inferenceKey: 'child-turn:one:native-inference-one',
+      },
+    },
+    ...patch,
+  }
+}
+
+function readChildTarget(service: unknown, targetScope = scope, delegationId = childDelegationId) {
+  const method = Reflect.get(service as object, 'childTarget')
+  if (typeof method !== 'function') throw new Error('CHILD_TARGET_METHOD_MISSING')
+  return method(targetScope, delegationId)
+}
+
+function expectUnavailable(result: unknown, reasonCode: string) {
+  expect(result).toMatchObject({
+    childTarget: { availability: 'unavailable', reasonCode },
+  })
+  expect(Object.keys(Reflect.get(result as object, 'childTarget') as object).toSorted()).toEqual([
+    'availability',
+    'reasonCode',
+  ])
+}
+
+function expectUnavailableOrRejected(outcome: { value: unknown } | { error: unknown }) {
+  if ('error' in outcome) {
+    expect(outcome.error).toBeDefined()
+    return
+  }
+  const childTarget = Reflect.get(outcome.value as object, 'childTarget')
+  expect(childTarget).toMatchObject({ availability: 'unavailable' })
+  expect([
+    'NOT_DISPATCHED',
+    'NOT_STARTED',
+    'NOT_CONFIGURED',
+    'UNAVAILABLE',
+    'ADMISSION_SERVICE_UNAVAILABLE',
+    'RUNTIME_UNAVAILABLE',
+    'RUNTIME_RESPONSE_INVALID',
+  ]).toContain(Reflect.get(childTarget as object, 'reasonCode'))
+  expect(Object.keys(childTarget as object).toSorted()).toEqual(['availability', 'reasonCode'])
+}
+
+test('child target projects exact sampled metadata and drops generation and control fields', async () => {
+  const f = fixture()
+  await f.service.prepare(scope)
+  await f.service.dispatch(scope)
+  const reads: unknown[] = []
+  f.adapter.childTarget = async (readAuthority, dispatchId, delegationId) => {
+    reads.push({ readAuthority, dispatchId, delegationId })
+    return childTargetResponse()
+  }
+  f.calls.length = 0
+
+  const effect = async () => {
+    f.calls.push('unexpected-child-target-effect')
+    throw new Error('unexpected effect during target observation')
+  }
+  Object.assign(f.store, {
+    prepare: effect,
+    pending: effect,
+    observe: effect,
+    recover: effect,
+    cancelRequested: effect,
+    publish: effect,
+  })
+  Object.assign(f.adapter, { dispatch: effect, status: effect, progress: effect, cancel: effect })
+  const result = await readChildTarget(f.service)
+  expect(reads).toEqual([
+    { readAuthority: authority, dispatchId: binding.dispatchId, delegationId: childDelegationId },
+  ])
+  expect(result).toMatchObject({
+    leadTurn: { intentId, dispatchId: binding.dispatchId, executionId: binding.executionId },
+    childTarget: {
+      availability: 'available',
+      delegationId: childDelegationId,
+      childExecutionId,
+      childAttemptId,
+      target: {
+        source: 'control_plane_reported',
+        runtimeConnectionId: childRuntimeConnectionId,
+        nativeSessionId: childNativeSessionId,
+        nativeTaskId: childNativeTaskId,
+        nativeState: 'running',
+        observedAt: childAcceptedAt,
+      },
+    },
+  })
+  const projected = Reflect.get(result as object, 'childTarget') as Record<string, any>
+  expect(projected.target).not.toHaveProperty('observedGeneration')
+  expect(projected.target).not.toHaveProperty('handle')
+  expect(projected.target).not.toHaveProperty('grant')
+  expect(JSON.stringify(result)).not.toContain('inferenceKey')
+  expect(JSON.stringify(result)).not.toContain('cancel')
+  expect(projected.target.nativeState).toBe('running')
+  expect(projected.target.nativeState).not.toBe(
+    Reflect.get(Reflect.get(result as object, 'childTarget') as object, 'state')
+  )
+  expect(f.calls).not.toContain('pending')
+  expect(f.calls).not.toContain('cancelRequested')
+  expect(f.calls).not.toContain('cancel')
+  expect(f.calls.some((call) => call.startsWith('dispatch:'))).toBe(false)
+})
+
+test('child target reports bounded absence reasons without dispatching or calling an unsupported reader', async () => {
+  const undispatched = fixture()
+  let reads = 0
+  undispatched.adapter.childTarget = async () => {
+    reads++
+    return childTargetResponse()
+  }
+  expectUnavailable(await readChildTarget(undispatched.service), 'NOT_DISPATCHED')
+  expect(reads).toBe(0)
+
+  const notStarted = fixture()
+  await notStarted.service.prepare(scope)
+  await notStarted.service.dispatch(scope)
+  notStarted.adapter.childTarget = async () => {
+    reads++
+    return childTargetResponse({
+      child: { ...childTargetResponse().child, childAttemptId: undefined },
+      target: null,
+      unavailableReason: 'NOT_STARTED',
+    })
+  }
+  expectUnavailable(await readChildTarget(notStarted.service), 'NOT_STARTED')
+  expect(reads).toBe(1)
+
+  const unsupported = fixture()
+  await unsupported.service.prepare(scope)
+  await unsupported.service.dispatch(scope)
+  const noTargetAdapter = { ...unsupported.adapter }
+  Reflect.deleteProperty(noTargetAdapter, 'childTarget')
+  const service = createLeadTurnRuntime({ store: unsupported.store, adapter: noTargetAdapter })
+  unsupported.calls.length = 0
+  expectUnavailable(await readChildTarget(service), 'ADMISSION_SERVICE_UNAVAILABLE')
+  expect(unsupported.calls).not.toContain('pending')
+})
+
+test('child target rejects foreign dispatch, child selectors and malformed target authority claims', async () => {
+  const mutations: Array<(data: Record<string, any>) => void> = [
+    (data) => {
+      data.dispatchId = `dispatch_${'f'.repeat(32)}`
+    },
+    (data) => {
+      data.intentId = crypto.randomUUID()
+    },
+    (data) => {
+      data.child.delegationId = `dlg_${'0'.repeat(25)}7`
+    },
+    (data) => {
+      // CP owns child lineage; the product can independently reject parent/child conflation.
+      data.child.childExecutionId = binding.executionId
+    },
+    (data) => {
+      data.child.childAttemptId = binding.attemptId
+    },
+    (data) => {
+      data.target.source = 'runtime_authenticated'
+    },
+    (data) => {
+      data.target.cancelGrant = { allowed: true }
+    },
+  ]
+  for (const mutate of mutations) {
+    const f = fixture()
+    await f.service.prepare(scope)
+    await f.service.dispatch(scope)
+    f.adapter.childTarget = async () => {
+      const data = childTargetResponse() as Record<string, any>
+      mutate(data)
+      return data
+    }
+    f.calls.length = 0
+    expectUnavailable(await readChildTarget(f.service), 'RUNTIME_RESPONSE_INVALID')
+    expect(f.calls).not.toContain('pending')
+    expect(f.calls).not.toContain('cancelRequested')
+    expect(f.calls.some((call) => call.startsWith('dispatch:'))).toBe(false)
+  }
+})
+
+test('child target masks reader errors and rechecks authority and retained dispatch identity after the read', async () => {
+  const failed = fixture()
+  await failed.service.prepare(scope)
+  await failed.service.dispatch(scope)
+  failed.adapter.childTarget = async () => {
+    throw new Error('private child provider and session detail')
+  }
+  const unavailable = await readChildTarget(failed.service)
+  expectUnavailable(unavailable, 'RUNTIME_UNAVAILABLE')
+  expect(JSON.stringify(unavailable)).not.toContain('private child provider')
+
+  const revoked = fixture()
+  await revoked.service.prepare(scope)
+  await revoked.service.dispatch(scope)
+  revoked.adapter.childTarget = async () => {
+    revoked.store.authorize = async () => {
+      throw new Error('authority revoked private detail')
+    }
+    return childTargetResponse()
+  }
+  const revokedOutcome = await Promise.resolve(readChildTarget(revoked.service)).then(
+    (value) => ({ value }),
+    (error: unknown) => ({ error })
+  )
+  expectUnavailableOrRejected(revokedOutcome)
+
+  const drifted = fixture()
+  await drifted.service.prepare(scope)
+  await drifted.service.dispatch(scope)
+  const originalRead = drifted.store.read.bind(drifted.store)
+  let readerReturned = false
+  drifted.adapter.childTarget = async () => {
+    readerReturned = true
+    return childTargetResponse()
+  }
+  drifted.store.read = async (...args) => {
+    const current = await originalRead(...args)
+    return readerReturned && current
+      ? ({ ...current, dispatchId: `dispatch_${'f'.repeat(32)}` } as never)
+      : current
+  }
+  const driftOutcome = await Promise.resolve(readChildTarget(drifted.service)).then(
+    (value) => ({ value }),
+    (error: unknown) => ({ error })
+  )
+  expectUnavailableOrRejected(driftOutcome)
+})
+
 test('absent adapter fails closed without dispatch or pending execution claims', async () => {
   const f = fixture()
   const result = await createLeadTurnRuntime({ store: f.store }).dispatch(scope)

@@ -6,6 +6,35 @@ factory. Lead and child model references come from its model-selection service
 and are pinned on the immutable Adea intent. The Control Plane runs in a separate
 process using its configured Bun runtime and compiler context.
 
+## Current qualification boundary (2026-10-25)
+
+Adea retains registry SDK 1.22.1/runtime-sdk 1.17.2 and the existing
+48e82a02 source pin. Forward SDK 1.23.0/runtime-sdk 1.18.0 read tests passed,
+but the strict source-byte gate exposed a compatibility regression; the proposed
+pin update was withdrawn. The selected-child capability remains optional and
+unavailable with the retained SDK. Normal disposable PostgreSQL route tests use
+a scripted CP adapter and do not claim a real native child journey.
+
+The installed-package origin guard now verifies the consumer's exact registry
+pin/lock and versioned Bun store entry. A documented Bun global-store entry is
+accepted only with the actual registry tarball matching the locked SHA-512 and
+all regular-file contents. Supply `PI_FACTORY_REGISTRY_ARCHIVES=<directory>`
+containing `contracts-<version>.tgz`, `sdk-<version>.tgz` and
+`runtime-sdk-<version>.tgz`, fetched from the official registry and verified by
+their locked integrity. Local/workspace/file/link substitutions are not accepted.
+The verifier remains offline and performs no install or database operation.
+
+The forward release 63c095c6 source/manifest passed that origin check, then failed
+the unchanged source-payload byte gate: its rebuilt contracts 1.23.1 declaration
+strips comments retained by the registry artifact. No normalization, exception,
+source-pin advancement or joined database run was used to bypass the mismatch.
+See [the precise source/registry receipt](../../../../docs/evidence/pi-durable-lead-intents.md#published-sdk-follow-through).
+The repaired package-only identity controls pass 11/11 against the retained tuple,
+including actual-install and copied-install full positives, exact sibling-instance rejections, registry
+origin negatives and distinct source-archive negatives. They open no database.
+The existing fixed-port fixture also requires independently verified ownership
+of its disposable database; this change claims and changes no existing target.
+
 Run after building Adea's DB dependencies and the pinned Control Plane factory
 dependencies. Supply an existing isolated local PostgreSQL target at
 `127.0.0.1:55432`, `ADEA_CONTROL_PLANE_SOURCE`, and the absolute
@@ -37,7 +66,7 @@ child allocator. Account evidence, scope policy, the tool registry/policy and th
 provider transport are explicit synthetic host ports. The fixture does not
 discover credentials, import Home configuration or use a live provider.
 
-## Latest result (2026-10-14, CP main `7d36f9bb`)
+## Recorded result (2026-10-14, CP main `7d36f9bb`)
 
 The pin is CP main commit `7d36f9bb`, the squash merge of CP #1131, which adds one test-fixture
 option (`childAllowanceSource`) on top of `dbd9438` (that includes #1123, the child allowance). The

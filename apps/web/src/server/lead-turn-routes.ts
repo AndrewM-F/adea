@@ -1,5 +1,5 @@
 import 'server-only'
-import { parseLeadTurnChildrenQuery } from './lead-turn-children'
+import { parseLeadTurnChildrenQuery, parseLeadTurnChildTargetQuery } from './lead-turn-children'
 import { applicationDatabase } from './database'
 import { isConversationUuid } from './conversation-request'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
@@ -67,8 +67,15 @@ export async function handleLeadTurnRequest(
     (operation !== 'latest' || !targetSessionId.trim() || targetSessionId.trim().length > 256)
   )
     return workspaceInvalidRequestResponse(request)
+  const childTargetDelegationId =
+    operation === 'children' && url.searchParams.has('targetDelegationId')
+      ? parseLeadTurnChildTargetQuery(url.searchParams)
+      : undefined
+  if (childTargetDelegationId === null) return workspaceInvalidRequestResponse(request)
   const childrenQuery =
-    operation === 'children' ? parseLeadTurnChildrenQuery(url.searchParams) : undefined
+    operation === 'children' && childTargetDelegationId === undefined
+      ? parseLeadTurnChildrenQuery(url.searchParams)
+      : undefined
   if (operation === 'children' && childrenQuery === null)
     return workspaceInvalidRequestResponse(request)
   if (
@@ -106,7 +113,9 @@ export async function handleLeadTurnRequest(
                   ),
           }
         : operation === 'children'
-          ? await service.children(scope, childrenQuery ?? {})
+          ? childTargetDelegationId !== undefined
+            ? await service.childTarget(scope, childTargetDelegationId)
+            : await service.children(scope, childrenQuery ?? {})
           : operation === 'progress'
             ? await service.progress(scope, afterSequence)
             : { leadTurn: await service[operation](scope) }

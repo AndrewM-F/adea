@@ -24,6 +24,9 @@ export type LeadSdkCandidateTransport = Readonly<{
   lookupResponseSchema?: Readonly<{ parse: (response: unknown) => unknown }>
   dispatch: (intentId: string, preparationRef: string, issuedAt?: string) => Promise<unknown>
   children?: (dispatchId: string, page: ApiLeadTurnChildrenQuery) => Promise<unknown>
+  childTarget?: (dispatchId: string, delegationId: string) => Promise<unknown>
+  /** Exact installed response schema, never a local substitute for a missing SDK. */
+  childTargetResponseSchema?: Readonly<{ parse: (response: unknown) => unknown }> | null
   childPublicationCurrent?: (
     dispatchId: string,
     preparationRef: string,
@@ -211,6 +214,30 @@ export function createLeadTurnSdkAdapter(
           ) {
             scope(authority)
             return transport.children!(dispatchId, page)
+          },
+        }
+      : {}),
+    ...(transport.childTarget && transport.childTargetResponseSchema
+      ? {
+          async childTarget(
+            authority: LeadRuntimeAuthority,
+            dispatchId: string,
+            delegationId: string
+          ) {
+            scope(authority)
+            const response = transport.childTargetResponseSchema!.parse(
+              await transport.childTarget!(dispatchId, delegationId)
+            )
+            if (
+              !record(response) ||
+              !record(response.data) ||
+              response.data.intentId !== authority.intentId ||
+              response.data.dispatchId !== dispatchId ||
+              !record(response.data.child) ||
+              response.data.child.delegationId !== delegationId
+            )
+              throw new Error('RUNTIME_RESPONSE_INVALID')
+            return response.data
           },
         }
       : {}),

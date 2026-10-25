@@ -15,6 +15,12 @@ import {
   leadFactoryMethods,
 } from '../../../../packages/db/tests/fixtures/lead-production-factory-preflight.mjs'
 
+import {
+  assertRegistryPackageOrigin,
+  assertContractsDependencyEdges,
+  registryConsumerContext,
+} from './installed-package-origin.mjs'
+
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex')
 const defaultWebManifestUrl = new URL('../../package.json', import.meta.url)
 const defaultLegacySdkManifestUrl = new URL('./legacy-sdk/package.json', import.meta.url)
@@ -64,6 +70,8 @@ export async function verifyInstalledPackages({
   installKind = 'registry',
   /** The web app manifest whose resolution decides which installed packages are compared. */
   webManifestUrl = defaultWebManifestUrl,
+  /** Exact official registry archives, required for shared global-store provenance. */
+  registryArchiveDirectory = process.env.PI_FACTORY_REGISTRY_ARCHIVES,
   /** The legacy fixture manifest whose resolution decides which legacy packages are compared. */
   legacySdkManifestUrl = defaultLegacySdkManifestUrl,
 }) {
@@ -77,18 +85,32 @@ export async function verifyInstalledPackages({
   const baseUrl = legacy ? legacySdkManifestUrl : webManifestUrl
   const webManifest = JSON.parse(readFileSync(webManifestUrl, 'utf8'))
   const webRequire = createRequire(baseUrl)
+  const registryContext =
+    installKind === 'registry' ? registryConsumerContext(webManifestUrl) : undefined
+  const cacheRoot = registryContext
+    ? execFileSync(process.versions.bun ? process.execPath : 'bun', ['pm', 'cache'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }).trim()
+    : undefined
   const sdkEntry = realpathSync(webRequire.resolve('@adea-ai/sdk'))
   const entries = {
     '@adea-ai/sdk': sdkEntry,
     '@adea-ai/contracts': realpathSync(webRequire.resolve('@adea-ai/contracts')),
     '@adea-ai/runtime-sdk': realpathSync(createRequire(sdkEntry).resolve('@adea-ai/runtime-sdk')),
   }
+  assertContractsDependencyEdges({
+    sdkEntry,
+    runtimeEntry: entries['@adea-ai/runtime-sdk'],
+    contractsEntry: entries['@adea-ai/contracts'],
+  })
   const packages = []
   for (const artifact of manifest.artifacts) {
     const entry = entries[artifact.name]
     const installedRoot = resolve(dirname(entry), '..')
     const installed = JSON.parse(readFileSync(resolve(installedRoot, 'package.json'), 'utf8'))
     assert.equal(installed.name, artifact.name)
+    let registryOrigin
     if (legacy) {
       // The isolated fixture's own install, with exactly the pinned version.
       assert.match(
@@ -97,8 +119,24 @@ export async function verifyInstalledPackages({
       )
       assert.equal(installed.version, legacySdkPins[artifact.name], `LEGACY_PIN:${artifact.name}`)
     } else if (installKind !== 'candidate-overlay') {
-      // A registry install in Adea's dependency graph, not a file: or workspace link.
-      assert.match(installedRoot, /node_modules\/\.bun\/@adea-ai\+[a-z-]+@[0-9.]+\/node_modules\//)
+      // Preserve registry identity rather than inferring it from one realpath layout.
+      // Global-store links require the locked official tarball and complete payload identity.
+      registryOrigin = assertRegistryPackageOrigin({
+        name: artifact.name,
+        version: installed.version,
+        installedRoot,
+        ...registryContext,
+        webManifest,
+        cacheRoot,
+        ...(registryArchiveDirectory
+          ? {
+              registryArchive: resolve(
+                registryArchiveDirectory,
+                `${artifact.name.split('/').at(-1)}-${installed.version}.tgz`
+              ),
+            }
+          : {}),
+      })
     } else {
       // The overlay installs exactly the packed archive the manifest names.
       assert.match(installedRoot, /node_modules\/\.bun\/@adea-ai\+[a-z-]+@/)
@@ -148,6 +186,7 @@ export async function verifyInstalledPackages({
       name: artifact.name,
       version: installed.version,
       comparedFiles: tarEntries.length,
+      ...(registryOrigin ? { registryOrigin } : {}),
       ...(legacy
         ? {
             candidateVersion: artifact.version,

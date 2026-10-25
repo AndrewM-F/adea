@@ -4,6 +4,7 @@ import type {
   ApiLeadChildAllowance,
   ApiLeadTurnChildrenQuery,
   ApiLeadTurnChildrenResponse,
+  ApiLeadTurnChildTargetResponse,
   ApiLeadTurnStatus,
   ApiLeadTurnProgressResponse,
   LeadTurnRuntimeState,
@@ -79,6 +80,12 @@ export type LeadRuntimeAdapter = {
     input: LeadRuntimeAuthority,
     dispatchId: string,
     page: ApiLeadTurnChildrenQuery
+  ) => Promise<unknown>
+  /** Display-only native target; optional installed SDK support grants no control. */
+  childTarget?: (
+    input: LeadRuntimeAuthority,
+    dispatchId: string,
+    delegationId: string
   ) => Promise<unknown>
   /** Exact retained J1 terminal event with CP-only current publication authority. */
   childPublicationCurrent?: (
@@ -562,6 +569,125 @@ export function createLeadTurnRuntime(
         )
           throw new Error('RUNTIME_RESPONSE_INVALID')
         return { leadTurn, childObservations: { availability: 'available', ...result.page } }
+      } catch {
+        return unavailable('RUNTIME_RESPONSE_INVALID')
+      }
+    },
+    async childTarget(
+      scope: LeadRuntimeScope,
+      delegationId: string
+    ): Promise<ApiLeadTurnChildTargetResponse> {
+      if (!cpId('dlg', delegationId)) throw new Error('Invalid child delegation')
+      const authority = structuredClone(await store.authorize(scope, 'read'))
+      const prior = structuredClone(await store.read(scope))
+      const unavailable = async (
+        reasonCode: Extract<
+          ApiLeadTurnChildTargetResponse['childTarget'],
+          { availability: 'unavailable' }
+        >['reasonCode']
+      ): Promise<ApiLeadTurnChildTargetResponse> => ({
+        leadTurn: await projection(scope),
+        childTarget: { availability: 'unavailable', reasonCode },
+      })
+      if (!prior?.dispatchId) return unavailable('NOT_DISPATCHED')
+      if (!adapter?.childTarget) return unavailable('ADMISSION_SERVICE_UNAVAILABLE')
+      let value: unknown
+      try {
+        value = await adapter.childTarget(authority, prior.dispatchId, delegationId)
+      } catch {
+        return unavailable('RUNTIME_UNAVAILABLE')
+      }
+      try {
+        const parent = binding(value, authority.intentId, prior)
+        if (
+          !record(value) ||
+          !record(value.child) ||
+          value.child.delegationId !== delegationId ||
+          !cpId('exe', value.child.childExecutionId) ||
+          value.child.childExecutionId === parent.executionId ||
+          (value.child.childAttemptId !== undefined &&
+            (!cpId('att', value.child.childAttemptId) ||
+              value.child.childAttemptId === parent.attemptId))
+        )
+          throw new Error('RUNTIME_RESPONSE_INVALID')
+        let childTarget: ApiLeadTurnChildTargetResponse['childTarget']
+        if (value.target === null) {
+          if (
+            !['NOT_STARTED', 'NOT_CONFIGURED', 'UNAVAILABLE'].includes(
+              value.unavailableReason as string
+            )
+          )
+            throw new Error('RUNTIME_RESPONSE_INVALID')
+          childTarget = {
+            availability: 'unavailable',
+            reasonCode: value.unavailableReason as 'NOT_STARTED' | 'NOT_CONFIGURED' | 'UNAVAILABLE',
+          }
+        } else {
+          const target = value.target
+          if (
+            !record(target) ||
+            target.source !== 'control_plane_reported' ||
+            !cpId('att', value.child.childAttemptId) ||
+            !cpId('rtc', target.runtimeConnectionId) ||
+            !cpId('ses', target.nativeSessionId) ||
+            !cpId('tsk', target.nativeTaskId) ||
+            !isState(target.nativeState) ||
+            typeof target.observedAt !== 'string' ||
+            !Number.isFinite(Date.parse(target.observedAt)) ||
+            Object.keys(target).some(
+              (key) =>
+                ![
+                  'source',
+                  'runtimeConnectionId',
+                  'nativeSessionId',
+                  'nativeTaskId',
+                  'nativeState',
+                  'observedAt',
+                  'observedGeneration',
+                ].includes(key)
+            ) ||
+            (target.observedGeneration !== undefined &&
+              (!record(target.observedGeneration) ||
+                target.observedGeneration.attemptId !== value.child.childAttemptId)) ||
+            value.unavailableReason !== undefined
+          )
+            throw new Error('RUNTIME_RESPONSE_INVALID')
+          // Deliberately omit native inference generations: they are not Adea RuntimeSession
+          // generations. Neither the target nor a canonical child state grants native control.
+          childTarget = {
+            availability: 'available',
+            delegationId,
+            childExecutionId: value.child.childExecutionId as string,
+            childAttemptId: value.child.childAttemptId as string,
+            target: {
+              source: 'control_plane_reported',
+              runtimeConnectionId: target.runtimeConnectionId as string,
+              nativeSessionId: target.nativeSessionId as string,
+              nativeTaskId: target.nativeTaskId as string,
+              nativeState: target.nativeState,
+              observedAt: target.observedAt,
+            },
+          }
+        }
+        const leadTurn = await projection(scope)
+        const current = await store.authorize(scope, 'read')
+        if (
+          authority.intentId !== scope.intentId ||
+          current.intentId !== authority.intentId ||
+          current.workspaceId !== authority.workspaceId ||
+          current.controlPlaneWorkspaceId !== authority.controlPlaneWorkspaceId ||
+          current.messageId !== authority.messageId ||
+          current.originalActorRef !== authority.originalActorRef
+        )
+          throw new Error('RUNTIME_RESPONSE_INVALID')
+        binding(value, scope.intentId, leadTurn)
+        if (
+          ['dispatchId', 'executionId', 'attemptId', 'runtimeSessionId'].some(
+            (key) => Reflect.get(leadTurn, key) !== Reflect.get(prior, key)
+          )
+        )
+          throw new Error('RUNTIME_RESPONSE_INVALID')
+        return { leadTurn, childTarget }
       } catch {
         return unavailable('RUNTIME_RESPONSE_INVALID')
       }

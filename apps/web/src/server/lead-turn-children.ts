@@ -34,6 +34,14 @@ export function parseLeadTurnChildrenQuery(
   }
 }
 
+/** A single display selector, never a native target or authority claim. */
+export function parseLeadTurnChildTargetQuery(query: URLSearchParams): string | null {
+  const values = query.getAll('targetDelegationId')
+  if ([...query.keys()].some((key) => key !== 'targetDelegationId') || values.length !== 1)
+    return null
+  return /^dlg_[0-9A-HJKMNP-TV-Z]{26}$/.test(values[0]!) ? values[0]! : null
+}
+
 function invalidPage(): never {
   throw new Error('RUNTIME_RESPONSE_INVALID')
 }

@@ -1,5 +1,5 @@
 {
   "repository": "adea-ai/control-plane",
   "revision": "48e82a0211e7bd8ffe96b468ebb7a7beba65df81",
-  "dependency": "CP release 1.114.1 (#1299), the release commit at which packages/contracts is 1.23.1, packages/control-sdk (@adea-ai/sdk) is 1.22.1 and packages/runtime-sdk is 1.17.2, the three exact registry versions in Adea's lockfile. The archives packed from a clean build here are byte-identical to the installed packages. It carries the governed child dispatch qualification (CP #1134), the production child bridge builder and PiChildTerminalSettlement (CP #1137). A released CP revision; used by the journey suites and the installed-SDK child suite"
+  "dependency": "Historical qualification, preserved at the original immutable revision. CP release 1.114.1 (#1299), the release commit at which packages/contracts is 1.23.1, packages/control-sdk (@adea-ai/sdk) is 1.22.1 and packages/runtime-sdk is 1.17.2, the three exact registry versions in Adea's prior lockfile at e00e5b413. The archives packed from that clean build were byte-identical to the then-installed packages. It carries the governed child dispatch qualification (CP #1134), the production child bridge builder and PiChildTerminalSettlement (CP #1137). A released CP revision; used by the journey suites and the installed-SDK child suite"
 }
