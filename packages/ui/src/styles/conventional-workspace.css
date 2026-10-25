@@ -927,7 +927,8 @@
   gap: 0.75rem;
   position: relative;
   z-index: var(--z-sticky);
-  height: var(--workspace-topbar-height);
+  /* Its intrinsic size must not depend on the frame offset measured from it. */
+  height: 3rem;
   padding-inline-start: var(--workspace-topbar-inline-start-inset);
   padding-inline-end: 1rem;
   background: var(--card);
@@ -1284,14 +1285,47 @@
 @media (max-width: 30rem) {
   /* At phone widths (320px) `auto` start and end columns shrink below their
      controls' content, so Back/Forward and the context toggle overlap: size
-     both ends to their content and let only the middle give. The Dev bar's
-     own `[data-dev-actions]` columns are more specific and stay in force. */
+     both ends to their content and let only the middle give. The phone
+     reflow below replaces these tracks while retaining the Dev scroller. */
   [data-workspace-topbar] {
     grid-template-columns: max-content minmax(0, 1fr) max-content;
+  }
+  /* At enlarged text sizes the fixed controls cannot share one row. Keep
+     their published sizes and DOM order; the host measures the resulting
+     border-box so the content surface follows every wrapped row. */
+  [data-workspace-topbar] {
+    display: flex;
+    flex-wrap: wrap;
+    align-self: start;
+    height: auto;
+    min-height: 3rem;
+    padding-block: 0.5rem;
+  }
+  [data-topbar-navigation],
+  [data-topbar-actions] {
+    max-width: 100%;
+    overflow: visible;
+  }
+  [data-topbar-actions] {
+    flex-wrap: wrap;
+  }
+  .workspace-topbar__navigation-controls {
+    max-width: 100%;
+    flex-wrap: wrap;
+    flex-shrink: 1;
+  }
+  /* Developer view actions retain their existing focus-aware scroller. */
+  [data-topbar-navigation][data-dev-actions] {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
   }
   .workspace-topbar__navigation-controls [data-slot='workspace-switcher'] {
     /* Reserve the seven fixed controls plus the bar's gaps and padding.
        Only the published selector's name yields; its mark/caret retain space. */
+    /* The fixed xs mark, caret and two gaps total 2.875rem. Keep both
+       shared density-aware paddings too, even when the width cap is smaller. */
+    min-inline-size: calc(2.875rem + 2 * var(--control-padding-sm));
     max-width: max(3.625rem, calc(100vw - 7 * var(--control-height-sm) - 5rem));
   }
 }

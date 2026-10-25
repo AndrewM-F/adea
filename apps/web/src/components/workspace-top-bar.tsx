@@ -18,6 +18,12 @@ import { WorkspaceAppearanceControl } from './workspace-appearance-control'
 
 const HISTORY_KEY = 'adea:workspace-history-maximum:v1'
 
+function revealFocusedViewAction(event: FocusEvent) {
+  if (event.target instanceof HTMLElement) {
+    event.target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+}
+
 /** Host navigation and native chrome around the published shared TopBar. */
 export function WorkspaceTopBar(props: {
   platform: 'desktop' | 'web'
@@ -68,6 +74,29 @@ export function WorkspaceTopBar(props: {
    */
   showSidebarDivider: boolean
 }) {
+  let topbar: HTMLElement | undefined
+  // The frame's surface and viewport-height calculations share this offset.
+  // Measure the host bar when text sizing wraps its existing control groups.
+  onMount(() => {
+    const frame = topbar?.closest<HTMLElement>('.workspace-frame')
+    if (!frame || !topbar) return
+    const property = '--workspace-topbar-height'
+    const previous = frame.style.getPropertyValue(property)
+    const priority = frame.style.getPropertyPriority(property)
+    const measure = () => {
+      const height = topbar!.getBoundingClientRect().height
+      if (height > 0) frame.style.setProperty(property, `${height}px`)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(topbar)
+    measure()
+    onCleanup(() => {
+      observer.disconnect()
+      if (previous) frame.style.setProperty(property, previous, priority)
+      else frame.style.removeProperty(property)
+    })
+  })
+
   const router = useRouter()
   const sidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
   // The workspace mount is browser-only, so navigator is readable at first
@@ -132,6 +161,9 @@ export function WorkspaceTopBar(props: {
 
   return (
     <TopBar
+      ref={(element) => {
+        topbar = element
+      }}
       data-workspace-topbar=""
       data-dev-actions={props.showDevActions ? '' : undefined}
       draggable={props.platform === 'desktop'}
@@ -227,6 +259,9 @@ export function WorkspaceTopBar(props: {
           <div
             class="workspace-topbar__view-actions"
             ref={props.actionsMount}
+            // Portal events follow their logical owner for delegated handlers.
+            // Listen at the physical mount so focused pane actions scroll too.
+            on:focusin={revealFocusedViewAction}
             role={props.showDevActions ? 'toolbar' : undefined}
             aria-label={props.showDevActions ? 'Developer workspace actions' : undefined}
           />

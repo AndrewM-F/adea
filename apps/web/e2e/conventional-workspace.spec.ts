@@ -4163,6 +4163,298 @@ test('top bar keeps the workspace selector and trailing controls inside a 390px 
   )
 })
 
+async function expectWorkspaceSwitcherChrome(selector: Locator) {
+  await expect
+    .poll(
+      () =>
+        selector.evaluate((element) => {
+          const mark = element.querySelector<HTMLElement>('.workspace-identity-mark')
+          const caret = element.querySelector<SVGElement>(':scope > svg')
+          const label = element.querySelector<HTMLElement>(':scope > span.truncate')
+          if (!mark || !caret || !label) return false
+          const button = element.getBoundingClientRect()
+          const markBox = mark.getBoundingClientRect()
+          const caretBox = caret.getBoundingClientRect()
+          const style = getComputedStyle(element)
+          const leftInset = parseFloat(style.paddingLeft) + parseFloat(style.borderLeftWidth)
+          const rightInset = parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth)
+          const gap = parseFloat(style.columnGap) || 0
+          const required = markBox.width + caretBox.width + 2 * gap + leftInset + rightInset
+          return (
+            markBox.width > 0 &&
+            caretBox.width > 0 &&
+            button.width + 0.5 >= required &&
+            markBox.left >= button.left + leftInset - 0.5 &&
+            caretBox.right <= button.right - rightInset + 0.5 &&
+            markBox.right + 2 * gap <= caretBox.left + 0.5 &&
+            markBox.top >= button.top &&
+            markBox.bottom <= button.bottom &&
+            caretBox.top >= button.top &&
+            caretBox.bottom <= button.bottom &&
+            element.getAttribute('aria-label') === `Switch workspace, current: ${label.textContent}`
+          )
+        }),
+      {
+        message:
+          'Workspace mark and caret retain their own space, both gaps and padding, with the full accessible name',
+      }
+    )
+    .toBe(true)
+}
+
+test('top bar reflows every control at phone widths with enlarged text', async ({ page }) => {
+  await mockConnectedWorkspace(page)
+  await page.goto('/?view=chat')
+  const toolbar = page.getByLabel('Workspace toolbar')
+  const controls = [
+    toolbar.getByRole('button', { name: 'Back', exact: true }),
+    toolbar.getByRole('button', { name: 'Forward', exact: true }),
+    toolbar.getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ }),
+    toolbar.locator('[data-slot="workspace-switcher"]'),
+    toolbar.getByRole('button', { name: 'Runtime resources', exact: true }),
+    toolbar.getByRole('button', { name: 'Appearance settings', exact: true }),
+    toolbar.getByRole('button', { name: 'Notifications', exact: true }),
+    toolbar.getByRole('button', { name: /^(Expand|Collapse) utility sidebar$/ }),
+  ]
+
+  // Restore normal text and desktop width too: a measured wrapped height must
+  // shrink again rather than leaving empty header space or clipping the surface.
+  for (const [width, fontSize] of [
+    [320, '100%'],
+    [320, '200%'],
+    [390, '100%'],
+    [390, '200%'],
+    [1440, '200%'],
+    [1440, '100%'],
+  ] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.evaluate((size) => {
+      document.documentElement.style.fontSize = size
+    }, fontSize)
+    for (const control of controls) {
+      await expect(control).toBeVisible()
+      await expect
+        .poll(
+          () =>
+            control.evaluate((element) => {
+              const rect = element.getBoundingClientRect()
+              const bar = element.closest('[data-workspace-topbar]')!.getBoundingClientRect()
+              return (
+                rect.left >= 0 &&
+                rect.right <= window.innerWidth &&
+                rect.top >= bar.top &&
+                rect.bottom <= bar.bottom &&
+                Math.min(rect.width, rect.height) >= 24
+              )
+            }),
+          { message: `Every toolbar control fits at ${width}px / ${fontSize}` }
+        )
+        .toBe(true)
+      if (await control.isEnabled()) {
+        await control.focus()
+        await expect(control).toBeFocused()
+        expect(
+          await control.evaluate((element) => {
+            const rect = element.getBoundingClientRect()
+            return [0.05, 0.5, 0.95].every((fraction) => {
+              const hit = document.elementFromPoint(
+                rect.x + rect.width * fraction,
+                rect.y + rect.height / 2
+              )
+              return hit === element || element.contains(hit)
+            })
+          })
+        ).toBe(true)
+      }
+    }
+    await expectWorkspaceSwitcherChrome(controls[3]!)
+    await expect(toolbar.getByRole('button', { name: 'Notifications', exact: true })).toBeDisabled()
+    await expect
+      .poll(
+        () =>
+          toolbar.evaluate((element) => {
+            const bar = element.getBoundingClientRect()
+            const surface = element
+              .closest('.workspace-frame')!
+              .querySelector('.workspace-frame__surface')!
+              .getBoundingClientRect()
+            return (
+              Math.abs(surface.top - bar.bottom) < 1 &&
+              Math.abs(surface.bottom - window.innerHeight) < 1
+            )
+          }),
+        { message: 'The content surface follows the actual header height' }
+      )
+      .toBe(true)
+  }
+
+  // Keyboard activation keeps the published controls and their host callbacks.
+  const context = controls[2]!
+  await context.focus()
+  const wasExpanded = await context.getAttribute('aria-expanded')
+  await page.keyboard.press('Enter')
+  await expect(context).toHaveAttribute('aria-expanded', wasExpanded === 'true' ? 'false' : 'true')
+  const selector = controls[3]!
+  await selector.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(selector).toBeFocused()
+  const utility = controls[7]!
+  await utility.focus()
+  const utilityWasExpanded = await utility.getAttribute('aria-expanded')
+  await page.keyboard.press('Enter')
+  await expect(utility).toHaveAttribute(
+    'aria-expanded',
+    utilityWasExpanded === 'true' ? 'false' : 'true'
+  )
+})
+
+test('phone Dev toolbar retains its focus-aware action scroller with enlarged text', async ({
+  page,
+}) => {
+  await mockConnectedWorkspace(page)
+  await page.goto('/?view=dev&devE2e=preserved')
+  const toolbar = page.getByLabel('Workspace toolbar')
+  const navigation = toolbar.locator('[data-topbar-navigation][data-dev-actions]')
+  const paneMount = toolbar.locator('.workspace-topbar__view-actions')
+  const closeAll = paneMount.locator('button[data-close-all]')
+  const paneActions = [
+    paneMount.getByRole('button', { name: /^(Expand|Collapse) left utility sidebar$/ }),
+    paneMount.getByRole('button', { name: 'Split pane', exact: true }),
+    paneMount.getByRole('button', { name: 'Reopen closed pane', exact: true }),
+  ]
+  // This is the actual Dev mount contract, not a generic set of visible buttons.
+  // The fourth convenience action deliberately hides below 48rem; its work is
+  // still available through per-pane close controls.
+  await expect(paneMount.locator('button')).toHaveCount(4)
+  await expect(closeAll).toHaveCount(1)
+  const leading = [
+    toolbar.getByRole('button', { name: 'Back', exact: true }),
+    toolbar.getByRole('button', { name: 'Forward', exact: true }),
+    toolbar.getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ }),
+    toolbar.locator('[data-slot="workspace-switcher"]'),
+  ]
+  const trailing = [
+    toolbar.getByRole('button', { name: 'Runtime resources', exact: true }),
+    toolbar.getByRole('button', { name: 'Appearance settings', exact: true }),
+    toolbar.getByRole('button', { name: 'Notifications', exact: true }),
+    toolbar.getByRole('button', { name: /^(Expand|Collapse) utility sidebar$/ }),
+  ]
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%'
+    })
+    await expect(closeAll).toBeHidden()
+    for (const action of paneActions) await expect(action).toBeVisible()
+    await expect(navigation).toHaveCSS('overflow-x', 'auto')
+    for (const control of [...leading, ...paneActions, ...trailing]) {
+      await expect(control).toBeVisible()
+      // Published aria-disabled actions remain focusable to expose their state.
+      await control.focus()
+      await expect(control).toBeFocused()
+      await expect
+        .poll(
+          () =>
+            control.evaluate((element) => {
+              const rect = element.getBoundingClientRect()
+              const bar = element.closest('[data-workspace-topbar]')!.getBoundingClientRect()
+              const port = element.closest('[data-topbar-navigation]')?.getBoundingClientRect()
+              return (
+                rect.left >= 0 &&
+                rect.right <= window.innerWidth &&
+                rect.top >= bar.top &&
+                rect.bottom <= bar.bottom &&
+                (!port || (rect.left >= port.left && rect.right <= port.right)) &&
+                Math.min(rect.width, rect.height) >= 24
+              )
+            }),
+          { message: 'Every actual visible Dev/leading/trailing control is reachable' }
+        )
+        .toBe(true)
+      if (await control.isEnabled()) {
+        expect(
+          await control.evaluate((element) => {
+            const rect = element.getBoundingClientRect()
+            return [0.05, 0.5, 0.95].every((fraction) => {
+              const hit = document.elementFromPoint(
+                rect.x + rect.width * fraction,
+                rect.y + rect.height / 2
+              )
+              return hit === element || element.contains(hit)
+            })
+          })
+        ).toBe(true)
+      }
+    }
+    await expectWorkspaceSwitcherChrome(leading[3]!)
+    await expect(trailing[2]!).toBeDisabled()
+    await expect
+      .poll(() =>
+        toolbar.evaluate((element) => {
+          const surface = element
+            .closest('.workspace-frame')!
+            .querySelector('.workspace-frame__surface')!
+          return (
+            Math.abs(surface.getBoundingClientRect().top - element.getBoundingClientRect().bottom) <
+            1
+          )
+        })
+      )
+      .toBe(true)
+  }
+
+  // 320/390px legitimately wrap without horizontal overflow. This separate
+  // narrower stress case verifies the same real mount's focus-scrolling path;
+  // it is not a claim of whole-shell acceptance below the supported widths.
+  await paneActions[1]!.click()
+  const closeTerminal = page.getByRole('button', { name: 'Close terminal pane', exact: true })
+  await expect(closeTerminal).toHaveCount(2)
+  await closeTerminal.last().click()
+  await expect(closeTerminal).toHaveCount(1)
+  const reopen = paneActions[2]!
+  await expect(reopen).toBeEnabled()
+  await page.setViewportSize({ width: 224, height: 900 })
+  await expect
+    .poll(() => navigation.evaluate((element) => element.scrollWidth > element.clientWidth))
+    .toBe(true)
+  await paneActions[1]!.focus()
+  await navigation.evaluate((element) => {
+    element.scrollLeft = 0
+  })
+  expect(
+    await reopen.evaluate((element) => {
+      const rect = element.getBoundingClientRect()
+      const port = element.closest('[data-topbar-navigation]')!.getBoundingClientRect()
+      return rect.right > port.right
+    }),
+    'Enabled Reopen starts clipped in a real overflow case'
+  ).toBe(true)
+  await page.keyboard.press('Tab')
+  await expect(reopen).toBeFocused()
+  await expect.poll(() => navigation.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0)
+  await expect
+    .poll(() =>
+      reopen.evaluate((element) => {
+        const rect = element.getBoundingClientRect()
+        const port = element.closest('[data-topbar-navigation]')!.getBoundingClientRect()
+        return (
+          rect.left >= port.left &&
+          rect.right <= port.right &&
+          [0.05, 0.5, 0.95].every((fraction) => {
+            const hit = document.elementFromPoint(
+              rect.x + rect.width * fraction,
+              rect.y + rect.height / 2
+            )
+            return hit === element || element.contains(hit)
+          })
+        )
+      })
+    )
+    .toBe(true)
+})
+
 test('optional apps open actual task and source control views without hiding the global rail', async ({
   page,
 }) => {
