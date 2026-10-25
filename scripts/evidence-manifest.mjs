@@ -539,7 +539,7 @@ function readEnvelope(item, io, schema) {
  * A runner-verified execution, bound inside the envelope to one repository and to the
  * pinned revision. A receipt copied from another repository or revision fails here.
  */
-function checkExecutionReference(item, id, io, manifest) {
+export function checkExecutionReference(item, id, io, manifest) {
   const envelope = readEnvelope(item, io, EXECUTION_SCHEMA)
   if (envelope.problem) return { problem: envelope.problem }
   const { record } = envelope
@@ -548,7 +548,9 @@ function checkExecutionReference(item, id, io, manifest) {
       problem: `execution envelope names repository ${record.repository}, reference names ${item.repository}`,
     }
   }
-  const sha = manifest.repositories[item.repository].sourceSha
+  const sha = manifest.repositories?.[item.repository]?.sourceSha
+  if (typeof sha !== 'string' || !SHA.test(sha))
+    return { problem: 'execution reference has no pinned repository revision' }
   if (record.sourceSha !== sha) {
     return {
       problem: `execution envelope pins ${record.sourceSha}, ${item.repository} pins ${sha}`,
@@ -572,7 +574,7 @@ function checkExecutionReference(item, id, io, manifest) {
   if (safeRepoPath(record.file) === null || !TEST_FILE.test(record.file)) {
     return { problem: 'execution envelope must name a *.test.* file' }
   }
-  return { file: record.file, passing: envelope.passing }
+  return { file: record.file, passing: envelope.passing, record }
 }
 
 function sourceProblems(entry, io, manifest) {
