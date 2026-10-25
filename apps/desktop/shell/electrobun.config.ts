@@ -44,6 +44,9 @@ export default {
     },
     mac: {
       bundleCEF: true,
+      // The automatic release lane constructs the same required DMG with an
+      // explicit logical-byte capacity; local builds keep Hutch's default.
+      createDmg: process.env.ADEA_RELEASE_EXTERNAL_DMG !== '1',
     },
     linux: {
       bundleCEF: true,

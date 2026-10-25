@@ -213,6 +213,8 @@ jobs:
       # release, including the sidecar artifact).
       - name: Build shell bundle (unsigned, stable)
         working-directory: apps/desktop/shell
+        env:
+          ADEA_RELEASE_EXTERNAL_DMG: '1'
         run: |
           set -euo pipefail
           bun build src/dev-runtime/terminal/sidecar/entry.ts \
@@ -220,6 +222,8 @@ jobs:
             --target=bun \
             --minify
           bunx --bun electrobun build --env=stable
+          node ../../../scripts/create-desktop-dmg.mjs \
+            build/stable-macos-arm64/Adea.app artifacts/stable-Adea.dmg
 
       - name: Verify stable bundle structure
         working-directory: apps/desktop/shell
