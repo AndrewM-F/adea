@@ -31,6 +31,11 @@ and display icons have qualified direct-fetch paths. Installation state and
 advisory plans do not establish materialization or activation. See the
 [marketplace consumer contract](../marketplace-consumer.md).
 
+Current product names and the proposed Octy-first consumer direction are defined
+in [ADR 0016](../decisions/0016-product-positioning.md). The diagrams below
+describe target and technical flows; they do not claim the planned mobile/web
+direction or Pi Durable acceptance is delivered.
+
 ## Editing and rendering rules
 
 1. Edit the owning Mermaid definition first.
@@ -44,7 +49,7 @@ advisory plans do not establish materialization or activation. See the
 
 ```mermaid
 flowchart TB
-    U([User]) --> HQ[Adea Workspace]
+    U([User]) --> HQ[Adea ADE Workspace]
     HQ --> CP[Control Plane]
     CP --> CPO{Optional ContextProvider?}
     CPO -->|No / disabled| EP[Immutable ExecutionPlan]

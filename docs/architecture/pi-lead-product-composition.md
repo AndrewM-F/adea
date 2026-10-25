@@ -1,5 +1,14 @@
 # Workspace lead product composition
 
+## Product terminology
+
+[ADR 0016](../decisions/0016-product-positioning.md) defines Octy as Adea's
+mascot and user-facing personal assistant and lead agent powering Pi Durable.
+The octopus metaphor describes orchestration, not a fixed worker count. This
+product role does not change the technical implementation or acceptance
+evidence below; this page remains the source for current Pi Durable status.
+Cortana remains an independent, optional context provider.
+
 The workspace lead routes create their runtime dependencies from the authorized
 Adea workspace's mapped Control Plane workspace. They use the actual installed
 SDK operations and schemas. An older SDK, missing operator configuration, or a

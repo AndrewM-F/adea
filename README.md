@@ -1,11 +1,24 @@
 # Adea
 
-Adea is a browser-based workspace with Home and Work workspaces, chat,
-tasks, and a plugin marketplace. The spatial 3D scenes (home/work worlds,
-character and interior content, room designer) live in the private Agent Sim
-engine repo and mount here through an entitlement-gated remote; this
-repository ships the shell, scene-manifest protocol, engine loader, and
-fallback for builds without an engine pack.
+Adea is the company and **The Adea ADE** is its core product: a direct
+development workspace. **Octy** is Adea's mascot and user-facing personal
+assistant and lead agent powering Pi Durable. Octy coordinates work and agents.
+The octopus metaphor describes orchestration; it does not prescribe eight
+workers or a fixed team size.
+
+The proposed consumer mobile and web direction is Octy-first, centered on
+conversational delegation rather than full remote ADE administration. This is
+planned product direction, not a delivered interface. OpenAI's Codex and Dots
+are explanatory category analogies only; they imply no affiliation or feature
+equivalence. Cortana remains an independent product and context provider. See
+[ADR 0016](docs/decisions/0016-product-positioning.md) for the product decision.
+
+The existing web app provides Home and Work workspaces, chat, tasks, and a
+plugin marketplace. The spatial 3D scenes (home/work worlds, character and
+interior content, room designer) live in the private Agent Sim engine repo and
+mount here through an entitlement-gated remote; this repository ships the
+shell, scene-manifest protocol, engine loader, and fallback for builds without
+an engine pack.
 
 ## Stack
 
@@ -104,7 +117,9 @@ for the integration contract and required environment variables.
 
 - [`docs/architecture/diagram-sources.md`](docs/architecture/diagram-sources.md) contains the version-controlled Mermaid definitions for Adea-owned product, architecture, data, trust, runtime, Artifact, and event diagrams.
 - [`.github/labels.yml`](.github/labels.yml) defines the shared issue-label taxonomy without installing a synchronization workflow.
-- Canonical product requirements, TDDs, specifications, ADRs, roadmap decisions, and terminology remain in the Adea Google Docs corpus.
+- Repository-facing product names and direction are recorded in
+  [ADR 0016](docs/decisions/0016-product-positioning.md). Canonical PRDs,
+  TDDs, and roadmap decisions remain in the separate Adea Google Docs corpus.
 
 ## Runtime and asset performance
 

@@ -1,20 +1,23 @@
 # ADR 0005: Repository topology, naming, and visibility
 
-- Status: Accepted
+- Status: Accepted for topology and visibility; the former product-positioning
+  sentence is superseded by [ADR 0016](0016-product-positioning.md).
 - Date: 2026-09-06
 
 ## Decision
 
-The product splits into a public shell and a permanently private cozy sim,
-positioned as "Slack plus Sims for AI agents":
+The repository topology separates Adea's core product from the private spatial
+simulation engine and assets. The earlier "Slack plus Sims for AI agents"
+positioning is retired; current product identity and direction are defined in
+[ADR 0016](0016-product-positioning.md). The repository boundaries remain:
 
-| Repository              | Visibility                | Positioning                                                 |
-| ----------------------- | ------------------------- | ----------------------------------------------------------- |
-| `adea-ai/adea`          | Private now, public later | The Slack: chat control-plane for harnesses and agents.     |
-| `adea-ai/agent-sim`     | Private permanently       | The Sims: cozy management sim where those agents live/work. |
-| `adea-ai/assets`        | Private permanently       | Binary art pack feeding the sim (unchanged).                |
-| `adea-ai/control-plane` | Public                    | Backend authority (scene-agnostic, unchanged).              |
-| `adea-ai/plugins`       | Public                    | Plugin registry (unchanged).                                |
+| Repository              | Visibility                | Positioning                                     |
+| ----------------------- | ------------------------- | ----------------------------------------------- |
+| `adea-ai/adea`          | Private now, public later | The Adea ADE: direct development workspace.     |
+| `adea-ai/agent-sim`     | Private permanently       | Separate spatial simulation engine and runtime. |
+| `adea-ai/assets`        | Private permanently       | Binary art pack feeding the sim (unchanged).    |
+| `adea-ai/control-plane` | Public                    | Backend authority (scene-agnostic, unchanged).  |
+| `adea-ai/plugins`       | Public                    | Plugin registry (unchanged).                    |
 
 `adea-ai/agent-hq` renames to `adea-ai/adea`; "Agent HQ" retires as a codename.
 Package scopes follow their repo: `@adea/*` in the shell, `@agent-sim/*` in
