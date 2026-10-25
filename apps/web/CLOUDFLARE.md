@@ -324,7 +324,23 @@ a binding to a missing record would fail the `octy-web` deploy.
   `cf` 1.0.0-beta.14 and later normalize exactly those defaults before the strict
   comparison (local `enabled`/`previews_enabled` default to true/false; a remote
   `zone_name` the pattern already implies is dropped), so the `cf` dev dependency
-  is pinned to 1.0.0-beta.14 and a test guards that the normalizers are present.
+  is pinned and a test guards that the normalizers are present.
+- The third automatic deploy (run 40149890037, merge `2f3bfcde`) aborted on
+  `send_email: [ { } ]` alone. `cf` reads the live `send_email` binding back with
+  `destination_address` and `allowed_destination_addresses` as `undefined` own
+  keys, which the local config omits; before 1.0.0-beta.20 the comparator counted
+  those as removed keys, and removed keys are destructive. Nothing about the
+  sender restriction (`team@adea.dev`) differed. `cf` 1.0.0-beta.20 is the first
+  release that treats an undefined key as absent, and it still reports every real
+  difference (another sender, a destination restriction, an extra binding, a
+  different route, `enabled`, `previews_enabled`, `preview_urls`) as destructive.
+  The `cf` dev dependency is therefore pinned to exactly 1.0.0-beta.20.
+- `cf` 1.0.0-beta.20 declares `node` `^22.23.0 || ^24.22.0 || ^26.12.0`. The shared
+  deploy workflow has no Node input and runs the runner image's own Node, and the
+  `ubuntu-latest` image ships 24.21.0, so `cloudflare-production.yml` selects the
+  `ubuntu-24.04` image (Node 22.23.3) through the workflow's `runner` input. Change
+  it back to `ubuntu-latest` only once that image ships Node 24.22 or newer; a test
+  pins the runner.
 - Neither Worker config carries `ADEA_ALLOWED_EMAILS`, and `cf deploy` replaces
   the whole binding set, so a dashboard-only value would not survive a deploy.
   Account allowlisting is therefore not in force: sign-in and guest sessions

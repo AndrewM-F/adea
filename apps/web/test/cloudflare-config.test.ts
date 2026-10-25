@@ -177,6 +177,10 @@ describe('cloudflare.config.ts preview isolation', () => {
     // but `domains` can only declare { pattern, custom_domain }. cf 1.0.0-beta.14 and later default
     // the local `enabled`/`previews_enabled` and drop a remote `zone_name` the pattern already implies;
     // beta.12 and beta.13 do neither, so strict mode aborted (production run 40145978457).
+    // beta.20 also treats an own key set to `undefined` on the remote side as absent: the live
+    // `send_email` binding is read back with `destination_address` and `allowed_destination_addresses`
+    // as `undefined`, which beta.14 through beta.19 reported as removed keys (`send_email: [ { } ]`,
+    // production run 40149890037). That is the first release with the fix, so the pin floor is beta.20.
     // Resolve through the module graph: the install layout decides whether `cf` sits under
     // apps/web/node_modules or is hoisted, so a fixed path is not safe. The package root is two
     // directories above its resolved entry (dist/index.mjs).
@@ -184,7 +188,7 @@ describe('cloudflare.config.ts preview isolation', () => {
     const { version } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
       version: string
     }
-    expect(version).toMatch(/^1\.0\.0-beta\.(1[4-9]|[2-9]\d)$/u)
+    expect(version).toMatch(/^1\.0\.0-beta\.([2-9]\d)$/u)
     const dist = join(root, 'dist')
     const bundles = await Promise.all(
       (await readdir(dist))
@@ -195,6 +199,31 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(diff).toBeDefined()
     expect(diff).toContain('`normalizeCustomDomainRoute`')
     expect(diff).toContain('`normalizeRemoteCustomDomainRoute`')
+    // The comparator drops undefined properties from both sides before diffing, so an absent key
+    // and an undefined key are equal. Removed keys with a value stay destructive: the strict check
+    // still aborts on a real difference.
+    expect(diff).toContain('`omitUndefinedProperties`')
+    expect(diff).toContain('`isNonDestructive`')
+  })
+
+  test('the pinned cf runs on the Node range the production deploy selects', async () => {
+    // The shared deploy workflow has no Node input; it runs the runner image's own Node. The product
+    // caller selects the image through `runner`. cf declares which Node versions it supports, and the
+    // image must provide one of them: ubuntu-latest (26.04) ships Node 24.21.0, below ^24.22.0.
+    const root = dirname(dirname(Bun.fileURLToPath(import.meta.resolve('cf'))))
+    const { engines } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
+      engines: { node: string }
+    }
+    expect(engines.node).toContain('^22.23.0')
+    const workflow = Bun.YAML.parse(
+      await Bun.file(
+        new URL('../../../.github/workflows/cloudflare-production.yml', import.meta.url)
+      ).text()
+    ) as { jobs: { production: { uses: string; with: { runner?: string; mode: string } } } }
+    const { uses, with: inputs } = workflow.jobs.production
+    expect(uses).toContain('/.github/workflows/cloudflare-deploy.yml@')
+    expect(inputs.mode).toBe('production')
+    expect(inputs.runner).toBe('ubuntu-24.04')
   })
 
   test('no production binding names the retired provider', () => {
