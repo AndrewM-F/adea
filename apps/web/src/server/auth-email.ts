@@ -2,17 +2,104 @@ import type { AuthMessageTransport } from '@adea-ai/auth/server'
 
 export const AUTH_EMAIL_SENDER = 'team@adea.dev'
 
+export type AuthEmailFailureCategory =
+  | 'service_unavailable'
+  | 'sender_setup'
+  | 'recipient_restriction'
+  | 'recipient_suppressed'
+  | 'rate_limited'
+  | 'account_suspended'
+  | 'delivery_failed'
+  | 'provider_other'
+  | 'binding_unavailable'
+
+export type AuthEmailDiagnostic = Readonly<{
+  kind: 'verification' | 'password-reset'
+  category: AuthEmailFailureCategory
+  providerCode?: string
+}>
+
+export type AuthEmailDiagnosticSink = (diagnostic: AuthEmailDiagnostic) => void
+
+/** Exact codes documented at https://developers.cloudflare.com/email-service/api/send-emails/workers-api/#error-codes. */
+const providerFailureCategories = new Map<string, AuthEmailFailureCategory>([
+  ['E_INTERNAL_SERVER_ERROR', 'service_unavailable'],
+  ['E_SENDER_NOT_VERIFIED', 'sender_setup'],
+  ['E_SENDER_DOMAIN_NOT_AVAILABLE', 'sender_setup'],
+  ['E_RECIPIENT_NOT_ALLOWED', 'recipient_restriction'],
+  ['E_RECIPIENT_SUPPRESSED', 'recipient_suppressed'],
+  ['E_RATE_LIMIT_EXCEEDED', 'rate_limited'],
+  ['E_DAILY_LIMIT_EXCEEDED', 'rate_limited'],
+  ['E_ACCOUNT_SUSPENDED', 'account_suspended'],
+  ['E_DELIVERY_FAILED', 'delivery_failed'],
+])
+
+/** Read only exact, documented Cloudflare codes from data properties. */
+export function classifyCloudflareAuthEmailFailure(
+  kind: AuthEmailDiagnostic['kind'],
+  error: unknown
+): AuthEmailDiagnostic {
+  let code: unknown
+  try {
+    let candidate = error
+    for (
+      let depth = 0;
+      depth < 4 && typeof candidate === 'object' && candidate !== null;
+      depth += 1
+    ) {
+      const descriptor = Object.getOwnPropertyDescriptor(candidate, 'code')
+      if (descriptor) {
+        // Never invoke a provider-controlled getter while collecting diagnostics.
+        code = 'value' in descriptor ? descriptor.value : undefined
+        break
+      }
+      candidate = Object.getPrototypeOf(candidate)
+    }
+  } catch {
+    code = undefined
+  }
+
+  if (typeof code !== 'string') return { kind, category: 'provider_other' }
+  const category = providerFailureCategories.get(code)
+  if (!category) return { kind, category: 'provider_other' }
+  return { kind, category, providerCode: code }
+}
+
+/** Emit only bounded metadata; a diagnostic sink must never affect delivery behavior. */
+export function reportAuthEmailDiagnostic(
+  diagnostic: AuthEmailDiagnostic,
+  sink: AuthEmailDiagnosticSink = (safeDiagnostic) => {
+    console.error('[auth-email] delivery failure', safeDiagnostic)
+  }
+): void {
+  try {
+    sink(diagnostic)
+  } catch {
+    // Diagnostics are best-effort and cannot change the generic auth outcome.
+  }
+}
+
 /** Called only after the auth delivery boundary validates the recipient and callback. */
-export function createCloudflareAuthTransport(email: SendEmail): AuthMessageTransport {
+export function createCloudflareAuthTransport(
+  email: SendEmail,
+  diagnosticSink: AuthEmailDiagnosticSink = (diagnostic) => {
+    reportAuthEmailDiagnostic(diagnostic)
+  }
+): AuthMessageTransport {
   return {
     async send(kind, message) {
       const verification = kind === 'verification'
-      await email.send({
-        from: { email: AUTH_EMAIL_SENDER, name: 'Adea' },
-        to: message.email,
-        subject: verification ? 'Verify your Adea email' : 'Reset your Adea password',
-        text: `${verification ? 'Verify your email address' : 'Reset your password'} by opening this link:\n\n${message.url}\n\nIf you did not request this, you can ignore this email.`,
-      })
+      try {
+        await email.send({
+          from: { email: AUTH_EMAIL_SENDER, name: 'Adea' },
+          to: message.email,
+          subject: verification ? 'Verify your Adea email' : 'Reset your Adea password',
+          text: `${verification ? 'Verify your email address' : 'Reset your password'} by opening this link:\n\n${message.url}\n\nIf you did not request this, you can ignore this email.`,
+        })
+      } catch (error) {
+        reportAuthEmailDiagnostic(classifyCloudflareAuthEmailFailure(kind, error), diagnosticSink)
+        throw error
+      }
     },
   }
 }
