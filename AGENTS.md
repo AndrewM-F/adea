@@ -169,6 +169,8 @@ editing are already answered there.
 | `packages/remote-content/**`                                                                                                                                                            | [docs/specs/remote-content.md](docs/specs/remote-content.md)     | Versioned RFC 9180 remote command/result envelope, canonical AAD, bounds, fail-closed parsing, and the native/key-lifecycle boundary           |
 | `packages/dev-view/src/**`, `packages/types/src/dev-runtime.ts`, `packages/data/src/dev-runtime.ts`, `apps/web/src/lib/desktop-dev-runtime.ts`, `apps/desktop/shell/src/dev-runtime/**` | [docs/specs/dev-runtime.md](docs/specs/dev-runtime.md)           | Dev View projects, worktrees, terminals, files/git, harness sessions, browser/device lanes, resources, usage, archive, and cleanup             |
 
+For installed-app profile work, also read [the native isolation spec](docs/specs/installed-app-native-isolation.md), which defines the SDK evidence limits and native qualification gates.
+
 For any Dev Runtime row, also read ADR 0009, the exact
 `docs/specs/dev-runtime-operations.json`, the donor audit, the exact
 `docs/research/dev-view-source-manifest.json`, the implementation guide, and the

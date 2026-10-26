@@ -19,6 +19,10 @@ The current command registry stores an `index.json` and individually sealed
 content files under `local-content`. It uses the shared `desktop-state/device.key`
 file for AES-GCM encryption. It does not implement the SQLite tables, OS keyring
 master keys, or resumable rotation described in the target sections below.
+The installed-app acceptance lane requests a named WKWebView partition for
+testing. Cookie and website-storage isolation remains unverified until an
+installed-artifact run proves it. This browser partition does not relocate this
+app-owned `local-content` store or its shared `device.key`.
 
 The signed shell channel checks the calling window. In this command registry,
 `local_content_authorize_workspace` is a no-op, and reads, updates, and deletes

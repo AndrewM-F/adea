@@ -13,6 +13,12 @@ page is the contract to read before touching `apps/desktop/shell/src/commands.ts
 > [Install the bundle as shipped](#install-the-bundle-as-shipped) for why it
 > must not be re-signed.
 
+The shell's vendored Electrobun 2.0.1 SDK source includes a repository-pinned
+`BrowserWindow.partition` forwarding patch for installed-app acceptance. A
+future packaged build must be produced through the normal build and signing
+pipeline from that source; the patch does not alter or qualify an existing
+release archive.
+
 ## Install the bundle as shipped
 
 The release archive's `.app` is **ad-hoc signed** (`flags=0x20002`), exactly as

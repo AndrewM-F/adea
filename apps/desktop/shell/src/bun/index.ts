@@ -8,7 +8,10 @@ import { serveDesktopClient } from '../client-assets'
 // src/dev-runtime/channel/. The Dev Runtime scope is not injected as a
 // global: it is verified against the cloud from the app's own signed bind
 // request and enforced at the gate before any privileged dispatch.
-import { BrowserWindow, Utils, app as electrobunApp } from 'electrobun/main'
+import { BrowserWindow } from '../../vendor/electrobun-2.0.1/api/sdks/main/core/BrowserWindow'
+import * as Utils from '../../vendor/electrobun-2.0.1/api/sdks/main/core/Utils'
+import electrobunEventEmitter from '../../vendor/electrobun-2.0.1/api/sdks/main/events/eventEmitter'
+import { bridge } from '../../vendor/electrobun-2.0.1/api/sdks/main/proc/native'
 import { promises as dns } from 'node:dns'
 import { existsSync, lstatSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -68,6 +71,12 @@ import {
 } from './boot-credential-store'
 import { appIconFor, createAppIconApplier } from '../app-icon'
 import { windowTransparentFor } from '../window-surface'
+import { createAdeaElectrobunApp } from '../electrobun-app'
+import {
+  nativeProfileMode,
+  nativeSdkPartitionEvidence,
+  nativeWindowProfileOptions,
+} from '../native-profile-isolation'
 import {
   adoptShellTerminalSidecar,
   reconcileSupervisionAtBoot,
@@ -86,6 +95,12 @@ const CLIENT_ROOT =
 const DATA_DIR =
   process.env.ADEA_DATA_DIR ?? join(process.env.HOME ?? '.', 'Library/Application Support/Adea')
 const PORT = Number(process.env.ADEA_SHELL_PORT ?? 4789)
+const electrobunApp = createAdeaElectrobunApp(electrobunEventEmitter, bridge)
+const nativeAcceptanceProfile = nativeProfileMode({
+  environment: process.env,
+  platform: process.platform,
+  darwinRelease: process.platform === 'darwin' ? (await import('node:os')).release() : '',
+})
 const SHELL_ORIGIN = `http://127.0.0.1:${PORT}`
 
 // The packaged `adea://auth/callback` deep link (docs/specs/desktop-auth.md
@@ -791,9 +806,20 @@ const nativeWindow = new BrowserWindow({
   // (macOS); the persisted preference applies at creation, so a change lands
   // on relaunch.
   transparent: windowTransparentFor(DATA_DIR, process.platform),
+  ...nativeWindowProfileOptions(nativeAcceptanceProfile),
   url: `http://127.0.0.1:${PORT}/`,
   frame: { width: 1280, height: 840, x: 120, y: 90 },
 })
+if (nativeAcceptanceProfile) {
+  const view = nativeWindow.webview
+  const sdkEvidence = nativeSdkPartitionEvidence({
+    mode: nativeAcceptanceProfile,
+    renderer: view.renderer,
+    viewId: view.id,
+    partition: view.partition,
+  })
+  console.info(`adea-installed-acceptance-sdk-partition-evidence ${JSON.stringify(sdkEvidence)}`)
+}
 nativeWindow.on('focus', () => {
   desktopWindowFocused = true
 })

@@ -54,6 +54,12 @@ and workspace memory still use the shared `device.key` file (see
 [Local content](./local-content.md)); the Dev Runtime credential vault is
 separate.
 
+The installed-app acceptance profile is separate from the user's sign-in
+state: only acceptance mode selects a named native WKWebView partition, and
+that mode does not copy or alter Keychain credentials. See
+[Installed-app native profile isolation](./installed-app-native-isolation.md)
+for the platform gate and evidence limits.
+
 `local_content_rotate_key` currently deletes the shared key file without
 re-encrypting the saved values. The next key access creates a new key, and old values
 cannot be read through that key. This command is not evidence of safe credential
