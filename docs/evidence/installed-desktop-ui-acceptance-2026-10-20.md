@@ -1,39 +1,50 @@
 # Installed desktop and UI acceptance — Lane G (CP1048)
 
-The lane that answers the question no other lane answers: **does the installed
-macOS application actually work?** Unit rows, source guards and browser rows
-all describe the product's code; this lane describes the product's
+The lane was designed to answer the question no other lane answers: **does the
+installed macOS application actually work?** Unit rows, source guards and
+browser rows all describe the product's code; this lane describes the product's
 _installation_: the bundle as it is packaged, copied into an install root,
 registered with LaunchServices, launched as a real macOS application, and
 exercised over the surfaces that installation owns.
 
-This record was refreshed after the CP1048 revision. It now reports the run
-against the **exact current artifacts**: the current heads of the B, C and D
-draft lanes, plus this lane's head, integrated into one candidate and built
-into one bundle.
+**Historical evidence only — reconciled 2026-10-26.** This page preserves the
+original installed-application run and later source-only evidence; it does not
+establish native acceptance for the final head or merge of PR #1522. The PR is
+closed and merged: its final head was
+[`df17866c6bde901570dafa0d70df4b10e15b925d`](https://github.com/adea-ai/adea/commit/df17866c6bde901570dafa0d70df4b10e15b925d),
+and merge commit
+[`dcd663522f2e552a59277e246d84065ef50ffd66`](https://github.com/adea-ai/adea/commit/dcd663522f2e552a59277e246d84065ef50ffd66)
+landed at `2026-10-24T13:40:02Z`. The older `a18e35ff` and `b80d1a3a`
+references below identify earlier snapshots only. At the 2026-10-26 inspection,
+the PR body named `b80d1a3a` as “current head” and still included draft/open
+status language; §12 reconciles that inspected body state with the merged PR
+metadata. Its local source-check receipts are kept attached to that earlier
+head in §8. The final `df17866c`
+source repair still refuses native side effects without supported isolation;
+no native run on that head is recorded here. See §12 for the full
+reconciliation.
 
-## 1. The candidate under test
+## 1. Historical candidate for the original installed run
 
-| Fact                                                | Value                                                                                                                                                                                                 |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Candidate's integration base `main`                 | `333b948d4c5fba1f88d98d764c075b790be6ee22` (unchanged since the first run)                                                                                                                            |
-| This lane's branch                                  | `test/installed-desktop-ui-acceptance-20261020`                                                                                                                                                       |
-| Pull request base (current `main`)                  | `1098c658300beec7e49f1a2143aabd971aefbcfe` (the base moved forward from `333b948d4`)                                                                                                                  |
-| Published head (the pull request)                   | `a18e35ff2e213133480811435b47107a68c6e2b3` — 13 commits on that base                                                                                                                                  |
-| Local head (this record's continuation)             | the published head **is an ancestor** of it: the nine repair commits sit on top of `1001f8fad`, and the merge commit `7919444cf` folds the published head back in — all unpublished                   |
-| Head this record qualifies                          | the branch head; the **source** is the merged tree of `7919444cfe08ff48df2b37590121800bccbba1b2`, which is where §8's receipts were measured — the commits since that merge change documentation only |
-| B — CI, no vendor dependency                        | `codex/20261020-ci-release-w7` @ `fcb20c08bafad0940330dd5728175a52f334beb3` (#1516, draft)                                                                                                            |
-| C — provider coupling removed                       | `codex/20261020-efficiency-audit-w8` @ `7fa24f2ee991d672cb6ed1373b63f125a6e206e1` (#1515, draft)                                                                                                      |
-| D — Railway qualification lane                      | `feat/railway-postgres-qualification-lane-a` @ `82addf079` (#1514, draft)                                                                                                                             |
-| Integration candidate (local only, never published) | `integration/cp1048-g-20261020` @ `49cb6e19c`                                                                                                                                                         |
-| Bundle                                              | `apps/desktop/shell/build/dev-macos-arm64/Adea-dev.app`                                                                                                                                               |
-| Bundle identity                                     | `Adea-dev` 0.98.0, channel `dev`, identifier `dev.adea.desktop`                                                                                                                                       |
-| Runtime                                             | Electrobun **2.0.4**, bundled CEF, bundled Bun 1.4.0, `defaultRenderer: native`                                                                                                                       |
-| Declared URL scheme                                 | `adea` (`CFBundleURLTypes` → `CFBundleURLSchemes`)                                                                                                                                                    |
-| Recorded build target                               | `{"mode":"local","cloudOrigin":"http://localhost:3000"}`                                                                                                                                              |
-| Shell entry digest (sha256)                         | `38b4dae799e6a14740f2ed13f7da6a02e655f5d4e02288f5e73225e47fe31b6e`                                                                                                                                    |
-| Build target record digest (sha256)                 | `f4f73f77f565d7d3c4029e23de0b4d0fd6a997786986f01ef9a5a07c938f444e`                                                                                                                                    |
-| Version identity digest (sha256)                    | `f82b5e671ad33ec0efbb65231030646858b10a748adb82de733fa8945e1e268b`                                                                                                                                    |
+| Fact                                               | Value                                                                                                                                |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Candidate's integration base `main` at run time    | `333b948d4c5fba1f88d98d764c075b790be6ee22` (the original candidate base)                                                             |
+| This lane's branch at run time                     | `test/installed-desktop-ui-acceptance-20261020`                                                                                      |
+| Pull request base at that snapshot                 | `1098c658300beec7e49f1a2143aabd971aefbcfe` (then moved forward from `333b948d4`)                                                     |
+| Earlier published head                             | `a18e35ff2e213133480811435b47107a68c6e2b3` — 13 commits on that historical base; **not** PR #1522's final head                       |
+| Source snapshot for this record's earlier receipts | merged tree `7919444cfe08ff48df2b37590121800bccbba1b2`; these receipts are historical and are not receipts for final head `df17866c` |
+| B — CI, no vendor dependency at assembly           | `codex/20261020-ci-release-w7` @ `fcb20c08bafad0940330dd5728175a52f334beb3` (#1516, draft at that time)                              |
+| C — provider coupling removed at assembly          | `codex/20261020-efficiency-audit-w8` @ `7fa24f2ee991d672cb6ed1373b63f125a6e206e1` (#1515, draft at that time)                        |
+| D — Railway qualification lane at assembly         | `feat/railway-postgres-qualification-lane-a` @ `82addf079` (#1514, draft at that time)                                               |
+| Integration candidate for the original run         | `integration/cp1048-g-20261020` @ `49cb6e19c`                                                                                        |
+| Bundle                                             | `apps/desktop/shell/build/dev-macos-arm64/Adea-dev.app`                                                                              |
+| Bundle identity                                    | `Adea-dev` 0.98.0, channel `dev`, identifier `dev.adea.desktop`                                                                      |
+| Runtime                                            | Electrobun **2.0.4**, bundled CEF, bundled Bun 1.4.0, `defaultRenderer: native`                                                      |
+| Declared URL scheme                                | `adea` (`CFBundleURLTypes` → `CFBundleURLSchemes`)                                                                                   |
+| Recorded build target                              | `{"mode":"local","cloudOrigin":"http://localhost:3000"}`                                                                             |
+| Shell entry digest (sha256)                        | `38b4dae799e6a14740f2ed13f7da6a02e655f5d4e02288f5e73225e47fe31b6e`                                                                   |
+| Build target record digest (sha256)                | `f4f73f77f565d7d3c4029e23de0b4d0fd6a997786986f01ef9a5a07c938f444e`                                                                   |
+| Version identity digest (sha256)                   | `f82b5e671ad33ec0efbb65231030646858b10a748adb82de733fa8945e1e268b`                                                                   |
 
 The candidate is the **local** target, not a release build: a release build
 needs Apple signing and notarization, which this lane does not do and is not
@@ -41,10 +52,11 @@ cleared for. The recorded target is the origin the shell proxies to.
 
 ### How the B/C/D artifacts were integrated
 
-The three lanes are open **draft** pull requests; none is merged. The
-candidate was therefore built from a local integration branch that merges the
-**exact current heads** of all three, plus this lane's head. Two facts make
-that candidate a valid proof for the packaged artifact:
+At the time of the original run, the three lanes were open **draft** pull
+requests; none was merged. The candidate was therefore built from a local
+integration branch that merged the exact heads recorded in the table above,
+plus this lane's then-current head. The following facts describe that
+historical candidate and its packaged artifact only:
 
 - **The conflicted files are not build inputs.** Merging C and D conflicts in
   five paths — `README.md`, `apps/web/CLOUDFLARE.md`,
@@ -58,10 +70,10 @@ that candidate a valid proof for the packaged artifact:
   installed application was actually tested on. The resolution exists only in
   the local integration branch; **no file owned by another lane was edited in
   this lane's branch.**
-- **D's head moved during the work** (`a897ded40` → `82addf079`). The
+- **D's head moved during the original work** (`a897ded40` → `82addf079`). The
   difference is two files under `scripts/fresh-postgres-acceptance/`; the
   diff touches no path under `apps/` or `packages/`, so the packaged artifact
-  is unchanged. The integration carries the current head `82addf079`.
+  was unchanged. The integration carried `82addf079` at that time.
 
 **CP1048 boundary respected:** this lane did not inspect or edit C's Pi
 `childDelegations` source, did not treat any stale patch content as proof,
@@ -108,37 +120,39 @@ or either of those qualifications.
 The other separate gates this lane does not close are recorded in §6 and in
 §7's routing table: permanent LaunchServices registration, the native
 folder-picker and Accessibility grant, and keychain access. The lane's own
-entry point was not executed for this revision, and the previous installed run
-does not certify the repaired behaviour or the current packaged build (§4).
+entry point was not re-executed after the source repairs documented here,
+and the original installed run does not certify the repaired behaviour or
+current packaged build (§4).
 
 ### The visual lane, and this lane's files
 
-The repository's `Visual gate` picks its pixel suites by path, and `scripts/`
-is one of that lane's inputs, so **this lane's files make the visual gate
-apply**: both the workspace suite and the chat suite run for this pull
-request. The change touches no rendered surface — no `apps/web/` path, no
-`packages/` path, no lockfile and no configuration — so the committed
-`-darwin` and `-linux` baselines must not change. A refresh here would be a
-regression, not a fix, and the repository's own rule is explicit: baselines
-are refreshed when a UI change moves pixels, and never by hand.
+For the historical proposed change, the repository's `Visual gate` selected
+its pixel suites by path; because `scripts/` is one of that lane's inputs, both
+the workspace suite and the chat suite were applicable. The change touched no
+rendered surface — no `apps/web/` path, no `packages/` path, no lockfile and no
+configuration — so the committed `-darwin` and `-linux` baselines were not to
+change. A refresh would have been a regression, not a fix; the repository's
+rule is to refresh baselines only when a UI change moves pixels, and never by
+hand. This applicability note does not report that the suites passed for the
+final head or merge.
 
-The gate could not be exercised on the workstation that produced this
-revision. The Cloudflare Vite plugin's worker does not start there — the
-plugin's export-types fetch is refused while `workerd` itself serves
-correctly — and the same failure reproduces in an unrelated checkout at a
-different commit, so it is an environment condition and not a property of this
-change. The CI `Visual gate` remains the authority for the pixel result, and
-the `-darwin` side of it is unverified on this workstation.
+The gate was not exercised on the workstation that produced the original
+revision. The Cloudflare Vite plugin's worker did not start there — the
+plugin's export-types fetch was refused while `workerd` itself served
+correctly — and the same failure reproduced in an unrelated checkout at a
+different commit. The original workstation note therefore did not establish
+the pixel result; a passing CI `Visual gate` would be the authority, and the
+`-darwin` side was unverified on that workstation.
 
-The same gate was re-measured on 2026-10-22 for the chat readiness
-acceptance: the failure reproduces in this checkout with the workspace
-packages built and the local e2e database running, under both the ambient
-Bun 1.4.2 and the pinned Bun 1.4.3, and it is what blocks the chat
-browser lane, the chat visual lane and the WCAG browser audit. That run
-and its blockers are recorded in
-`m13-536-chat-readiness-acceptance-2026-10-22.md` §5.2.
+A 2026-10-22 environment snapshot for chat readiness reproduced the same
+failure in this checkout with the workspace packages built and the local e2e
+database running, under both ambient Bun 1.4.2 and pinned Bun 1.4.3. It blocked
+the chat browser lane, chat visual lane and WCAG browser audit in that snapshot.
+The run and its blockers are recorded in
+`m13-536-chat-readiness-acceptance-2026-10-22.md` §5.2; those observations do
+not qualify the final PR head or merge.
 
-## 3. Environment
+## 3. Environment of the original run
 
 | Fact                     | Value                                                                                                                                                                                                |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -150,7 +164,7 @@ and its blockers are recorded in
 | Credential store         | **unavailable** (§6.1)                                                                                                                                                                               |
 | Native window automation | **not granted** (§2)                                                                                                                                                                                 |
 
-## 4. The matrix — expected and actual
+## 4. Original run matrix — expected and actual
 
 `bun scripts/installed-app-acceptance.ts --app-bundle
 apps/desktop/shell/build/dev-macos-arm64/Adea-dev.app --artifact
@@ -227,30 +241,28 @@ repair, and the bytes show it.
 
 ### What this record qualifies, and what it does not
 
-**Two results, and they are not the same claim.** The pull request's body
-reported them as one, at a head that is not the head it was attached to; this
-section separates them.
+These are separate evidence classes, not one continuous acceptance result:
 
-**The prior-head result — the run.** The matrix in §4, the artifact and the
-captures under `screenshots/` are the output of the lane's run against the
-candidate whose integration base is `333b948d4` — the branch as it stood at
-the time of the run, before the published head `a18e35ff2` merged `main`
-forward to `1098c658`. It is the **installed-application** result: 21 of 22
-rows passed, the one failure was the `adea://` callback row (§6.2), and the
-console-error cleanliness and the captures came from it. **It does not certify
-the current head.** The source has moved since (§13 to §21), the lane's entry
-point was not executed again, and the current source refuses to install,
-register or launch at all (the provenance below), so no row of that run
-describes the current source's behaviour.
+**Historical installed run.** The matrix in §4, artifact and screenshots are
+from the original candidate described in §1: 21 of 22 rows passed, with the
+`adea://` callback row failing (§6.2). That is the only installed-application
+run reported here. It predates the later safety repairs and does not certify
+the `b80d1a3a` snapshot, final PR head `df17866c`, or merge `dcd66352`.
 
-**The current-head result — the qualification.** What this record qualifies at
-the head named in §1 is the **source-side** behaviour only: the focused suites
-and gates in §8, the harness's own decisions, the evidence provenance, and the
-boot credential store's decision. That is a source qualification. It carries
-**no** native, packaged, provider or production claim, and it is not an
-installed-application acceptance: the packaged entry point was not run, no
-application was launched, and every installed-application row remains the
-prior-head run's result.
+**Source-only checks and preflight.** The commands in §8 are tied to the
+historical source snapshots stated there. In particular, the 2026-10-22
+preflight produced one pass and 24 pending rows by refusing the native run
+before installation, registration or launch; this is not a second installed
+run. The PR body's separate local checks were reported on `b80d1a3a`, not on
+the final head. None establishes installed, packaged, WCAG, performance, soak,
+provider or production acceptance.
+
+**Final PR head and merge.** PR #1522's final source head is `df17866c`, merged
+by `dcd66352` at the timestamp in §12. The final commit moves the isolation
+gate ahead of native effects; `SUPPORTED_ISOLATION_CONTRACTS` remains empty,
+so the gate still refuses to install, register or launch. This page reports no
+native run on `df17866c` or `dcd66352`; no historical test or installed-run
+receipt below should be read as having run on either one.
 
 ### The artifact's provenance
 
@@ -350,12 +362,13 @@ by is:
 | `packages/dev-view/src/dev-workspace-entry.tsx`      | 2026-10-13                        |
 | `apps/web/src/lib/account-directory.ts`              | 2026-10-12                        |
 
-**Verified for this revision:** no commit has touched any of those paths since
-the capture's base — not the components that render the captured views, not
-the shared kit (`packages/ui/src`), not the app shell (`apps/web/src/start`),
-not the styles, and not the types. Every string the captures show is still
-the string the source renders, with its own code and wording. The approved
-captures therefore still describe what the current source renders.
+**Verified for the recorded source snapshot:** no commit in that snapshot had
+touched any of those paths since the capture's base — not the components that
+render the captured views, not the shared kit (`packages/ui/src`), not the app
+shell (`apps/web/src/start`), not the styles, and not the types. The captures
+therefore describe the rendered content of that historical source snapshot;
+they do not establish installed behavior on final head `df17866c` or merge
+`dcd66352`.
 
 And **nothing in this increment moves a pixel**: the change touches no
 rendered surface at all — no `apps/web/` path, no `packages/` path, no
@@ -496,23 +509,45 @@ installed application reports that state instead of pretending to work.
 | The Dev Runtime host is unavailable without the OS credential store, so the terminal, browser and worktree lanes are typed unavailable in the installed application on this host                               | the Dev Runtime lane                                                            | the credential store's availability is an environment fact, not a product defect                                   |
 | The installed application has no way to be launched with a _unique bundle identifier_, so two installations of the same build compete for the `adea://` handler (row 6)                                        | the desktop release lane (`electrobun.config.ts`)                               | a unique identifier is a packaging decision; the lane works around it by naming the installed copy in the delivery |
 
-## 8. Commands and results
+## 8. Historical receipts (snapshot-specific)
 
-| Command                                                                                  | Result                                                                                                                                                                                                                                                                                                   |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun install --frozen-lockfile`                                                          | 823 packages, exit 0 (both the lane tree and the integration tree); on the merged tree of §1 the lockfile's twenty changed packages install clean, exit 0                                                                                                                                                |
-| `bun run --cwd apps/desktop shell:client:build`                                          | client built (local target, `http://localhost:3000`)                                                                                                                                                                                                                                                     |
-| `bunx --bun electrobun build` (apps/desktop/shell)                                       | `dev-macos-arm64/Adea-dev.app` built — Electrobun 2.0.4, CEF and Bun 1.4.0 bundled                                                                                                                                                                                                                       |
-| `bun run --cwd packages/db db:migrate`                                                   | 60 migrations applied and verified                                                                                                                                                                                                                                                                       |
-| `bun run --cwd apps/web dev` (no provider endpoint configured)                           | local cloud on `http://localhost:3000`; server log contains no `neon`                                                                                                                                                                                                                                    |
-| `bun scripts/installed-app-acceptance.ts --app-bundle … --artifact … --profile-parent …` | **21 passed, 1 failed, 22 rows** (row 6, §6.2) — the run predates the safety repair of §13, and the entry point was not executed again after it                                                                                                                                                          |
-| the same harness, re-run on 2026-10-22 with the bundle built from this branch            | **1 passed, 0 failed, 24 pending, 25 rows** — the side-effect-free preflight ran and refused: no supported native profile isolation contract is in force, so the application was **not installed, not registered and not launched**. Recorded in `m13-536-chat-readiness-acceptance-2026-10-22.md` §1–§2 |
-| `bun test tests/boot-credential-store.test.ts` (apps/desktop)                            | 12 pass, 0 fail, 36 assertions                                                                                                                                                                                                                                                                           |
-| `bun test scripts/installed-app-acceptance.test.ts`                                      | 74 pass, 0 fail, 288 assertions (59 pass / 168 assertions at the published head `a18e35ff`)                                                                                                                                                                                                              |
-| `bun test scripts/installed-app-acceptance-evidence.test.ts`                             | 8 pass, 0 fail, 203 assertions                                                                                                                                                                                                                                                                           |
-| `bun check -p shell/tsconfig.json` (apps/desktop)                                        | no type errors in 229 files at the revision that receipt was taken — re-checked on the merged tree with `tsc --noEmit -p shell/tsconfig.json`: exit 0, no diagnostics, 264 own files in the program                                                                                                      |
-| pre-commit hook (`vp run orch:typecheck`)                                                | 33/33 successful, no type errors in 325 files on the merged tree                                                                                                                                                                                                                                         |
-| `bunx oxlint --deny-warnings` on the changed files                                       | exit 0                                                                                                                                                                                                                                                                                                   |
+The rows below preserve receipts from multiple historical snapshots, as each
+result states. They are not a single run and are not results for final PR head
+`df17866c` or merge `dcd66352`. The 21/22 row is the original installed run;
+the 2026-10-22 row is only a side-effect-free source preflight. The PR body's
+later local checks on `b80d1a3a` are separated after the table.
+
+| Command                                                                                  | Result                                                                                                                                                                                                                                                                                |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun install --frozen-lockfile`                                                          | 823 packages, exit 0 (both the lane tree and the integration tree); on the merged tree of §1 the lockfile's twenty changed packages install clean, exit 0                                                                                                                             |
+| `bun run --cwd apps/desktop shell:client:build`                                          | client built (local target, `http://localhost:3000`)                                                                                                                                                                                                                                  |
+| `bunx --bun electrobun build` (apps/desktop/shell)                                       | `dev-macos-arm64/Adea-dev.app` built — Electrobun 2.0.4, CEF and Bun 1.4.0 bundled                                                                                                                                                                                                    |
+| `bun run --cwd packages/db db:migrate`                                                   | 60 migrations applied and verified                                                                                                                                                                                                                                                    |
+| `bun run --cwd apps/web dev` (no provider endpoint configured)                           | local cloud on `http://localhost:3000`; server log contains no `neon`                                                                                                                                                                                                                 |
+| `bun scripts/installed-app-acceptance.ts --app-bundle … --artifact … --profile-parent …` | **Original installed run: 21 passed, 1 failed, 22 rows** (row 6, §6.2) — predates the safety repair of §13; not run on `b80d1a3a`, final head `df17866c` or merge `dcd66352`                                                                                                          |
+| Native-gate preflight recorded on 2026-10-22                                             | **1 passed, 0 failed, 24 pending, 25 rows** — source-only, side-effect-free preflight refused because no supported native profile isolation contract was in force; the app was **not installed, registered or launched**. See `m13-536-chat-readiness-acceptance-2026-10-22.md` §1–§2 |
+| `bun test tests/boot-credential-store.test.ts` (apps/desktop)                            | 12 pass, 0 fail, 36 assertions                                                                                                                                                                                                                                                        |
+| `bun test scripts/installed-app-acceptance.test.ts`                                      | 74 pass, 0 fail, 288 assertions on the §1 historical receipt snapshot (59 pass / 168 assertions at the earlier published head `a18e35ff`); not a receipt for final head or merge                                                                                                      |
+| `bun test scripts/installed-app-acceptance-evidence.test.ts`                             | 8 pass, 0 fail, 203 assertions                                                                                                                                                                                                                                                        |
+| `bun check -p shell/tsconfig.json` (apps/desktop)                                        | no type errors in 229 files at the revision that receipt was taken — re-checked on the merged tree with `tsc --noEmit -p shell/tsconfig.json`: exit 0, no diagnostics, 264 own files in the program                                                                                   |
+| pre-commit hook (`vp run orch:typecheck`)                                                | 33/33 successful, no type errors in 325 files on the merged tree                                                                                                                                                                                                                      |
+| `bunx oxlint --deny-warnings` on the changed files                                       | exit 0                                                                                                                                                                                                                                                                                |
+
+**Local checks reported in the PR body at the 2026-10-26 inspection for
+`b80d1a3a461f1b704cac9fa129b676ceecd0bdcb` (2026-10-24).** These are
+source-test/type/lint receipts the inspected body reported for `b80d1a3a`, not
+for final head `df17866c` or merge `dcd66352`. It also said hosted checks had
+not run on `b80d1a3a` while the PR was a draft.
+They do not change the original installed-run result above or constitute
+native acceptance.
+
+| PR body-reported check on `b80d1a3a`                                                                  | Reported local result                                                                                                                |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `bun test tests/runtime-registrations.test.ts` (apps/desktop)                                         | 10 passed; this file plus `shell-channel`, `supervision-failure-injection` and `dev-runtime-harness-events` reported 60 passed total |
+| `bun test tests/boot-credential-store.test.ts` (apps/desktop)                                         | 12 passed, 0 failed                                                                                                                  |
+| `bun test scripts/installed-app-acceptance.test.ts scripts/installed-app-acceptance-evidence.test.ts` | 92 passed, 0 failed                                                                                                                  |
+| Desktop shell `tsc -p shell/tsconfig.json --noEmit --customConditions development`                    | Exit 0                                                                                                                               |
+| `oxfmt --check` and `oxlint --deny-warnings` over the five files changed by the two repairs           | Clean, exit 0                                                                                                                        |
 
 ## 9. What the run left behind
 
@@ -539,7 +574,7 @@ registering it with LaunchServices permanently (it deregisters at teardown),
 and reading or writing the production OS credential service (it never issues
 a credential operation).
 
-## 11. Ownership
+## 11. Ownership at the time of the historical record
 
 No file owned by an active lane was changed. The changes are the desktop
 shell's own boot contract (`apps/desktop/shell/src/bun/`), the new acceptance
@@ -548,77 +583,71 @@ Railway guide/MATRIX scope, the #1497 recovery scope, the packaged-lane
 scope (PR #1509), and the auth, Sim, Pi and task-cache lanes are untouched,
 and their work was neither taken over nor duplicated.
 
-## 12. Publication
+## 12. PR #1522 status and evidence reconciliation
 
-The lane's branch is `test/installed-desktop-ui-acceptance-20261020`. Its
-**published** head is `a18e35ff2e213133480811435b47107a68c6e2b3`, which is
-the head of the open pull request, and that head is on the remote:
-`refs/remotes/origin/test/installed-desktop-ui-acceptance-20261020` resolves
-to it. The published head is **13 commits** on the pull request's current
-base, `1098c658300beec7e49f1a2143aabd971aefbcfe`.
+The authoritative PR record is [PR #1522](https://github.com/adea-ai/adea/pull/1522):
+it is **closed and merged**, with final PR head
+[`df17866c6bde901570dafa0d70df4b10e15b925d`](https://github.com/adea-ai/adea/commit/df17866c6bde901570dafa0d70df4b10e15b925d)
+and merge commit
+[`dcd663522f2e552a59277e246d84065ef50ffd66`](https://github.com/adea-ai/adea/commit/dcd663522f2e552a59277e246d84065ef50ffd66)
+at `2026-10-24T13:40:02Z`. This supersedes the earlier publication notes in
+this section, which described an open draft and an older published head. In
+particular, `a18e35ff2` in §1 is historical; it is not the final PR head.
 
-Everything after the published head is **local and unpublished**: this record's
-own commits — the teardown repair (`e7f7e2704`), the drain repair
-(`90e19c63`), the evidence reconciliation (`a2ce5140f`), the row-log repair
-(`364af10f7`), the boot-credential-store repair (`b74d15c1e`), the check table
-(`3f63c4ab6`), the integrity-fault regression (`b059f5f6d`), the pinned
-captures (`b152e54c4`), the prior-head/current-head separation
-(`678e18eb8`) — and the merge commit `7919444cf`.
+For traceability, the earlier branch-progress note placed a repair/review
+continuation on `1001f8fad` and described merge `7919444cf` as folding the then-
+published `a18e35ff2` head into that work. It named these nine commits and the
+resulting merged-tree snapshot; this is intermediate lineage, not a statement
+that publication is still pending or that `a18e35ff2` is final:
 
-**That merge is why the update is a fast-forward.** The repairs branched off at
-`1001f8fad` and the published scope was never folded into them, so the branch
-had **diverged** from the pull request's head: it did not contain the
-twenty-two commits of `main` that the published head had merged in, and its
-tree differed from the published tree in **three hundred files**. Publishing
-the branch as it stood would have needed a force-push and would have dropped
-`main`'s current content from the pull request. Merging the published head
-back in resolves that: the two sides touch no common file, so the merge is
-conflict-free, the nine repair commits keep their hashes — every hash this
-record cites still resolves — and the published head is now an **ancestor** of
-the branch head. Nothing published is rewritten.
+| Historical continuation item         | Commit recorded in the earlier note        |
+| ------------------------------------ | ------------------------------------------ |
+| Teardown repair                      | `e7f7e2704`                                |
+| Drain repair                         | `90e19c63`                                 |
+| Evidence reconciliation              | `a2ce5140f`                                |
+| Row-log repair                       | `364af10f7`                                |
+| Boot-credential-store repair         | `b74d15c1e`                                |
+| Check table                          | `3f63c4ab6`                                |
+| Integrity-fault regression           | `b059f5f6d`                                |
+| Pinned captures                      | `b152e54c4`                                |
+| Prior-head/current-head separation   | `678e18eb8`                                |
+| Merge folding earlier published head | `7919444cfe08ff48df2b37590121800bccbba1b2` |
 
-**The publication hold on this pull request is in force.** Nothing here is
-pushed, the pull request is not marked ready, nothing is merged, no issue is
-closed, and no native acceptance is claimed for any part of it. The
-publication review that prompted these revisions found two source defects,
-three evidence defects and one harness defect open. **All six are addressed
-here**: the three evidence defects and the harness defect in the lane's own
-evidence and harness (§7, §9), and the two source defects — the boot's legacy
-credential path, and the integrity fault the resolver used to relabel — in the
-shell's own boot-time credential store, which this lane wrote (§10, §21). What
-the vault itself owns is unchanged, and this lane did not touch it: the vault's
-own failure classification and its ten-second credential write remain the Dev
-Runtime lane's (§7).
+At the 2026-10-26 inspection, the PR body named
+`b80d1a3a461f1b704cac9fa129b676ceecd0bdcb` as “Current head” and gave
+inconsistent status snapshots: one part called the PR a draft and said hosted
+checks were not run because drafts skip them, while another said it was ready
+and open with hosted qualification active. At that inspection those statements
+were stale against the merged PR metadata. The body reported local source
+checks on `b80d1a3a`; §8 preserves them as receipts for that exact earlier
+snapshot. They are not tests of `df17866c` or `dcd66352`, and they do not
+constitute an installed-app run.
 
-The push itself is blocked in this environment: `gh` is not logged in, the
-macOS credential helper has no GitHub credential, and no token is present in
-the environment or in the git configuration. The repository is readable
-anonymously (that is how this lane refreshed `main` and read the open pull
-requests), but writing to it needs an authorization this environment does not
-have, and this lane does not create credentials. The remaining mechanical
-step, needing that one missing authorization, is:
+The final head added the native gate-before-side-effects repair in
+[`df17866c`](https://github.com/adea-ai/adea/commit/df17866c6bde901570dafa0d70df4b10e15b925d):
+the entry point assesses the supported-isolation gate before creating a
+directory, copying the bundle or registering it, and the post-gate paths refuse
+the real native tools unless the evidence passes that gate. That change does
+not add or claim a supported isolation contract. The
+`SUPPORTED_ISOLATION_CONTRACTS` registry remains empty; the preflight is
+source-only evidence and no installation, LaunchServices registration or
+launch is reported for `df17866c` or the merge.
 
-```sh
-git push origin test/installed-desktop-ui-acceptance-20261020
-```
+Separately, the 2026-10-26 reconciliation verified hosted checks on the exact
+final PR head `df17866c`: [Validation / Gate](https://github.com/adea-ai/adea/actions/runs/40098430895/job/120886764016),
+[Review Policy / Gate](https://github.com/adea-ai/adea/actions/runs/40098427331/job/120885435762),
+[Visual gate](https://github.com/adea-ai/adea/actions/runs/40098430384/job/120887029639)
+and [Host gate](https://github.com/adea-ai/adea/actions/runs/40098430442/job/120886484011)
+all completed successfully. These are final-head CI receipts, not a rerun of
+the historical installed-app acceptance or evidence of a native profile
+isolation contract. They do not turn any pending native row into a pass.
 
-which would update the existing pull request's head. That push is a
-**fast-forward** — the published head is an ancestor of the branch head — so
-no force, no rewrite of published history and no `--force-with-lease` is
-involved. The pull request already exists, so there is no `gh pr create` step
-left; only the body's reconciliation, applied with `gh pr edit --body-file`,
-follows the push.
-
-**The pull request's body is reconciled with its head.** The body reported
-"Current head `5ac039904`" and the receipts of that head — 23 acceptance unit
-cases and 7 boot-credential-store cases. The pull request's head is
-`a18e35ff2` — four further repairs and the merge of `main` — and the receipts
-at the head this record qualifies are the ones in §8. The reconciled body names
-the head it describes, states the prior-head run and the current-head
-qualification separately, as §4 now does, and claims no installed acceptance.
-It is prepared for the authorized controller route as a **draft** update with
-**auto-merge off**: no readiness, no merge, no issue closure, and the
-publication hold unchanged.
+Accordingly, the 21/22 installed run and every historical test receipt remain
+attached to the snapshot and action that produced them (§4, §8); none is
+restated as a check of final head or merge. The final PR status does not itself
+close the separate acceptance gates. [Issue #536](https://github.com/adea-ai/adea/issues/536)'s
+native, packaged, WCAG, performance, soak and live-acceptance boxes all remain incomplete. No new
+native run is claimed or requested by this reconciliation.
 
 ## 13. The safety repair (root-verified defects at `7ba2fba`)
 
