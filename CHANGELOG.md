@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.106.0](https://github.com/adea-ai/adea/compare/v0.105.0...v0.106.0) (2026-10-26)
+
+
+### Features
+
+* **desktop:** launch as guest with optional account sign-in ([af67af3](https://github.com/adea-ai/adea/commit/af67af3a8c3f5d9c1275b1287bb00166b0f5724b))
+* **pi:** pair message provenance with canonical product evidence ([#1651](https://github.com/adea-ai/adea/issues/1651)) ([b74e1a3](https://github.com/adea-ai/adea/commit/b74e1a39659767e140624223284b09dc7a7e15bc))
+
+
+### Bug Fixes
+
+* **desktop:** forward native acceptance partitions with pinned SDK ([#1656](https://github.com/adea-ai/adea/issues/1656)) ([8207640](https://github.com/adea-ai/adea/commit/820764035dbb4121eca2f2f0ec4276c36820116e))
+
+
+### Performance
+
+* **desktop:** derive attachment authentication subkey per operation ([#1661](https://github.com/adea-ai/adea/issues/1661)) ([3126a70](https://github.com/adea-ai/adea/commit/3126a70c09581c7a86e1d6ccea66f1bac4aef037))
+
 ## [0.105.0](https://github.com/adea-ai/adea/compare/v0.104.0...v0.105.0) (2026-10-26)
 
 
