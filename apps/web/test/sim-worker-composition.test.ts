@@ -190,6 +190,17 @@ test('a withheld third-party pack is never read, even for a granted workspace', 
   expect(state.asked).toEqual([])
 })
 
+test('a granted workspace cannot read a flattened model from the export', async () => {
+  const state = world()
+  state.granted.add('workspace-one:hq')
+  const env = environment(state)
+  const instance = worker(state)
+  const { cookie } = await launch(instance, env, state)
+  const response = await instance.fetch(asset(cookie!, 'models/characters.glb'), env)
+  expect(response.status).toBe(404)
+  expect(state.asked).toEqual([])
+})
+
 test('the stores are opened per request with the database string, and closed after each answer', async () => {
   const state = world()
   state.granted.add('workspace-one:hq')

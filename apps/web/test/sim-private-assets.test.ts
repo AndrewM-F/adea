@@ -296,6 +296,36 @@ describe('the licence backstop', () => {
     expect(await reader('packages/other/assets/x.js')).toEqual(object)
   })
 
+  test('flattened export models are withheld before storage reads', async () => {
+    const store = createSyntheticPrivateStore({ objects: {} })
+    const reader = createSimPrivateAssetReader({ location: 'agent-sim-export', read: store.read })
+    for (const key of [
+      'models/characters.glb',
+      'models/foliage/tree.glb',
+      'models/animals/cat.glb',
+      'models/tables/table.glb',
+      'export/MODELS/characters.glb',
+      '%6dodels/characters.glb',
+      '%256dodels/characters.glb',
+    ]) {
+      expect(await reader(key)).toBeNull()
+    }
+    expect(store.calls).toBe(0)
+    expect(simAssetKeyWithheld('models-extra/characters.glb', SIM_LICENCE_WITHHELD_PREFIXES)).toBe(
+      false
+    )
+  })
+
+  test('flattened denial does not classify unrelated export paths as models', async () => {
+    const store = createSyntheticPrivateStore({
+      objects: { 'worlds/hq-home/floor.glb': object, 'basis/basis_transcoder.js': object },
+    })
+    const reader = createSimPrivateAssetReader({ location: 'agent-sim-export', read: store.read })
+    expect(await reader('worlds/hq-home/floor.glb')).toEqual(object)
+    expect(await reader('basis/basis_transcoder.js')).toEqual(object)
+    expect(store.calls).toBe(2)
+  })
+
   test('a name that only resembles a prefix is not withheld', () => {
     expect(simAssetKeyWithheld('mypackages/pets/assets/x', SIM_LICENCE_WITHHELD_PREFIXES)).toBe(
       false

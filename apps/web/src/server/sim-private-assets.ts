@@ -39,10 +39,13 @@ const PERCENT_ESCAPE_PATH = /%(?:2e|2f|5c|00)/iu
  * (`scenes/sim/assets/`) is not listed. A key matches when it starts with a prefix or carries one
  * after a path separator, in any letter case.
  *
- * This is a request-side backstop, not a licence audit. It cannot know how an export lays out its
- * files, so the export has to be checked against the provenance record before any upload.
+ * Agent Sim's sync step also flattens pack asset directories into `models/`. Deny that whole
+ * export tree conservatively: different packs share it, so its paths cannot establish rights.
+ * This is a request-side backstop, not a licence audit; the whole export still needs a provenance
+ * review before upload, including paths outside `models/` and generated bundles.
  */
 export const SIM_LICENCE_WITHHELD_PREFIXES: readonly string[] = [
+  'models/',
   'packages/characters/assets/',
   'packages/interior/assets/',
   'packages/architecture/assets/',
