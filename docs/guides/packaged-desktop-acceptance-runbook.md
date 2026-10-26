@@ -101,7 +101,7 @@ node apps/desktop/scripts/verify-release-target.mjs < \
 ```
 
 The gate is [`verify-release-target.mjs`](../../apps/desktop/scripts/verify-release-target.mjs);
-it accepts only `{"mode":"release","cloudOrigin":"https://adea.dev"}` and
+it accepts only `{"mode":"release","cloudOrigin":"https://octy.ink"}` and
 refuses a local or hosted-development record. A local build must be refused —
 that refusal is the proof that a locally built bundle can never pass the
 release check.

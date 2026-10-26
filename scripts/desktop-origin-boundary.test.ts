@@ -24,10 +24,10 @@ const record = (mode: string, cloudOrigin: string) => JSON.stringify({ mode, clo
 
 describe('desktop cloud-origin pin', () => {
   test('keeps one JavaScript literal for the cloud origin', async () => {
-    expect(await canonicalCloudOrigin(root)).toBe('https://adea.dev')
+    expect(await canonicalCloudOrigin(root)).toBe('https://octy.ink')
 
     const configSource = await readFile(join(root, CLOUD_ORIGIN_SOURCE), 'utf8')
-    expect(configSource).toContain("const DEFAULT_CLOUD_ORIGIN = 'https://adea.dev'")
+    expect(configSource).toContain("const DEFAULT_CLOUD_ORIGIN = 'https://octy.ink'")
 
     // The desktop client build validates that same module and hands the value
     // to the web app's desktop build; the web config never restates it.
@@ -111,13 +111,13 @@ describe('desktop cloud-origin pin', () => {
   test('the release gate accepts only a release build for the hosted origin', async () => {
     const { assertReleaseTarget } =
       await import('../apps/desktop/scripts/verify-release-target.mjs')
-    expect(assertReleaseTarget(record('release', 'https://adea.dev'))).toEqual({
+    expect(assertReleaseTarget(record('release', 'https://octy.ink'))).toEqual({
       mode: 'release',
-      cloudOrigin: 'https://adea.dev',
+      cloudOrigin: 'https://octy.ink',
     })
     for (const text of [
       record('local', 'http://localhost:3000'),
-      record('hosted-dev', 'https://adea.dev'),
+      record('hosted-dev', 'https://octy.ink'),
       record('release', 'http://127.0.0.1:3210'),
       '',
       '{}',
@@ -127,7 +127,7 @@ describe('desktop cloud-origin pin', () => {
   })
 
   test('allows the canonical origin only where it is defined', () => {
-    const canonical = 'https://adea.dev'
+    const canonical = 'https://octy.ink'
 
     expect(
       allowedOriginsFor(CLOUD_ORIGIN_SOURCE, canonical).map((entry) => entry.origin)
@@ -154,7 +154,7 @@ describe('desktop cloud-origin pin', () => {
 
   test('flags a stray origin so the gate cannot pass by not looking', () => {
     const allowed = [
-      { origin: 'https://adea.dev', reason: 'canonical' },
+      { origin: 'https://octy.ink', reason: 'canonical' },
       { origin: 'https://github.com', reason: 'release channel' },
     ]
 
@@ -173,7 +173,7 @@ describe('desktop cloud-origin pin', () => {
     expect(
       scanSource(
         [
-          `fetch('https://adea.dev/api')`,
+          `fetch('https://octy.ink/api')`,
           `fetch('https://github.com/adea-ai/adea/releases')`,
           `const shell = 'http://127.0.0.1:4789'`,
           `"$schema": "https://schema.example/config",`,

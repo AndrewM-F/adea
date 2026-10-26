@@ -40,7 +40,7 @@ that one decision next to the client in `adea-desktop-target.json` (`release`, `
 carries the record its client was built from; the shell reads it at boot and stops if it is
 missing or malformed. Only a release build (`ADEA_DESKTOP_RELEASE_BUILD=true`, set by the
 release workflow, which also verifies the record inside the packaged bundle) defaults to the
-hosted origin (`https://adea.dev`). Every other build, including a local `shell:build` package,
+hosted origin (`https://octy.ink`). Every other build, including a local `shell:build` package,
 targets the local dev server (`http://localhost:3000`) unless `ADEA_CLOUD_ORIGIN` names another
 loopback origin at build time. A hosted origin in a development build needs both
 `ADEA_CLOUD_ORIGIN=<hosted origin>` and `ADEA_ALLOW_HOSTED_CLOUD=true`, and the shell needs the
@@ -70,7 +70,7 @@ The owner contract is that the desktop is a pure shell of the single web UI, so
 the shell loads exactly one client source. Two variants were considered:
 
 1. **Shell loads the deployed web app and injects the bridge into the remote
-   page.** Rejected: the page origin would be `https://adea.dev`, so the control
+   page.** Rejected: the page origin would be `https://octy.ink`, so the control
    plane would have to trust the public web origin as a desktop origin (any
    script on the deployed site could then send the desktop-client header), and
    the shell would depend on the latest deployment instead of its bundled UI.

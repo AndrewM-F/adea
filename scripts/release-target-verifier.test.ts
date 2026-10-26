@@ -28,9 +28,9 @@ const stepNamed = (job: string, name: string) => {
   return step as Step & { run: string; 'working-directory'?: string }
 }
 
-const RELEASE = '{"mode":"release","cloudOrigin":"https://adea.dev"}'
+const RELEASE = '{"mode":"release","cloudOrigin":"https://octy.ink"}'
 const LOCAL = '{"mode":"local","cloudOrigin":"http://localhost:3000"}'
-const HOSTED_DEV = '{"mode":"hosted-dev","cloudOrigin":"https://adea.dev"}'
+const HOSTED_DEV = '{"mode":"hosted-dev","cloudOrigin":"https://octy.ink"}'
 
 // The payload both release jobs inspect: the layout every existing check in
 // those snippets expects, plus the client's recorded build target.

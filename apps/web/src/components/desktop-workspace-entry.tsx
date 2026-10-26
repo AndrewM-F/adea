@@ -348,8 +348,6 @@ export function DesktopWorkspaceEntry(props: {
                 busy={busy()}
                 message={message()}
                 onRetry={() => void openWorkspace(session())}
-                onSignIn={() => void beginSignIn()}
-                showSignIn={!session() && status() !== 'waiting' && status() !== 'opening'}
                 status={status()}
               />
             }
@@ -616,8 +614,6 @@ export function DesktopStartSurface(props: {
   busy: boolean
   message: string
   onRetry(): void
-  onSignIn(): void
-  showSignIn: boolean
   status: AppStatus
 }) {
   return (
@@ -644,17 +640,12 @@ export function DesktopStartSurface(props: {
             <Button type="button" onClick={() => props.onRetry()}>
               Try again
             </Button>
-            <Show when={props.showSignIn}>
-              <Button type="button" variant="outline" onClick={() => props.onSignIn()}>
-                Sign in
-              </Button>
-            </Show>
           </Show>
         </div>
 
         <p class="auth-note">
-          Guest access is protected by a device-only keychain credential. Optional sign-in uses
-          PKCE; no session token is placed in the browser callback URL.
+          Your workspace opens without an account. Sign in from Settings whenever you want to save
+          it across devices.
         </p>
       </section>
     </main>

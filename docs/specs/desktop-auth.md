@@ -105,6 +105,12 @@ between the guest scope and a cloud workspace is deliberately out of scope
 until a remote feature ships; today a bind starts authoring NEW work under the
 cloud scope and existing guest-keyed data stays device-local.
 
+Desktop startup always bootstraps the device's guest workspace first and never
+opens account sign-in or displays a sign-in action as a recovery gate. If the
+workspace service is unavailable, startup offers retry. Account sign-in remains
+available from Settings → Account, where it upgrades the guest workspace for
+cross-device access.
+
 ## Device workspace scope
 
 `desktop_identity_select_workspace({ workspaceId, credential })` selects the
@@ -164,7 +170,7 @@ runtimeNodeId }` with `identityKind()` `device`, persisted at
 ## One cloud origin
 
 `apps/desktop/scripts/cloud-config.mjs` owns the origin: `DEFAULT_CLOUD_ORIGIN`
-plus `normalizeDesktopCloudOrigin()`. `apps/desktop/scripts/client.mjs`
+(`https://octy.ink`) plus `normalizeDesktopCloudOrigin()`. `apps/desktop/scripts/client.mjs`
 validates it and passes it into the web app's desktop build, which injects it as
 the `__ADEA_DESKTOP_CLOUD_ORIGIN__` build constant that
 `apps/web/src/lib/desktop-runtime.ts` reads for the authorize URL the system

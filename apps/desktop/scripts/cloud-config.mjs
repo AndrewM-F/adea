@@ -1,7 +1,7 @@
 // The single JavaScript source of truth for the cloud origin. The desktop
 // client build and the desktop shell both read it; the origin-boundary gate
 // pins every consumer to this value.
-export const DEFAULT_CLOUD_ORIGIN = 'https://adea.dev'
+export const DEFAULT_CLOUD_ORIGIN = 'https://octy.ink'
 
 // What a development build or a repo-checkout shell talks to when nothing says
 // otherwise: the local web dev server. Reaching the hosted cloud from a

@@ -254,12 +254,12 @@ exist first, and why `octy-web` publishes no `workers.dev` hostname.
 
 ### Configuration keys
 
-| Binding                        | Service (reads it)                                                  | Store record, before                           | Store record, after                                 | Value, before        | Value, after                              |
-| ------------------------------ | ------------------------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------- | -------------------- | ----------------------------------------- |
-| `AUTH_BASE_URL`                | `octy-web` auth service (cookie scope, auth mail links)             | `ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL`        | `ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL`        | `https://adea.dev`   | `https://octy.ink`                        |
-| `AUTH_TRUSTED_ORIGINS`         | `octy-web` browser auth and the same-origin check on browser routes | `ADEA_RAILWAY_PRODUCTION_AUTH_TRUSTED_ORIGINS` | `ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS` | not readable (store) | `https://octy.ink,https://adea.dev`       |
-| `DESKTOP_AUTH_TRUSTED_ORIGINS` | desktop lane (optional variable, not bound in either config)        | none                                           | none                                                | unset                | unset                                     |
-| `DEFAULT_CLOUD_ORIGIN`         | desktop release builds (`apps/desktop/scripts/cloud-config.mjs`)    | build constant                                 | build constant                                      | `https://adea.dev`   | `https://octy.ink`, in a later release PR |
+| Binding                        | Service (reads it)                                                  | Store record, before                           | Store record, after                                 | Value, before        | Value, after                                  |
+| ------------------------------ | ------------------------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------- | -------------------- | --------------------------------------------- |
+| `AUTH_BASE_URL`                | `octy-web` auth service (cookie scope, auth mail links)             | `ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL`        | `ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL`        | `https://adea.dev`   | `https://octy.ink`                            |
+| `AUTH_TRUSTED_ORIGINS`         | `octy-web` browser auth and the same-origin check on browser routes | `ADEA_RAILWAY_PRODUCTION_AUTH_TRUSTED_ORIGINS` | `ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS` | not readable (store) | `https://octy.ink,https://adea.dev`           |
+| `DESKTOP_AUTH_TRUSTED_ORIGINS` | desktop lane (optional variable, not bound in either config)        | none                                           | none                                                | unset                | unset                                         |
+| `DEFAULT_CLOUD_ORIGIN`         | desktop release builds (`apps/desktop/scripts/cloud-config.mjs`)    | build constant                                 | build constant                                      | `https://adea.dev`   | `https://octy.ink`, in the desktop origin fix |
 
 `AUTH_TRUSTED_ORIGINS` is the browser-auth list. It is not the desktop list:
 desktop exchange, refresh, logout and revoke accept only the fixed loopback
@@ -372,12 +372,13 @@ files (`adea/website-split/2026-10-24-octy-web-rebind-receipts.md`):
 
 ### Installed desktop builds
 
-The decision on 2026-10-24 is to cut over fully: no `adea.dev/api/*` Route is
-created for installed builds. Release builds bake `https://adea.dev` in as the
-cloud origin, so after the company site is live those builds cannot reach the
-product API until they are replaced by a release whose `DEFAULT_CLOUD_ORIGIN`
-is `https://octy.ink` (a later release pull request). That loss of service for
-old installs is accepted.
+The decision on 2026-10-24 was to cut over fully: no `adea.dev/api/*` Route is
+created for installed builds. Release `v0.105.0` baked `https://adea.dev` in as
+its cloud origin, so that build cannot reach the product API now that the
+company site serves that hostname. The desktop origin fix changes
+`DEFAULT_CLOUD_ORIGIN` to `https://octy.ink`; users need a release built from
+that fix to restore sign-in and API access. The loss of service for older
+installs is accepted.
 
 - The authorize endpoint still continues on the origin named by
   `AUTH_BASE_URL` when a request arrives on `https://adea.dev`

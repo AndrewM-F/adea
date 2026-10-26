@@ -41,26 +41,17 @@ async function paintOf(button: Locator, page: import('@playwright/test').Page) {
   return { ...paint, primaryPaint }
 }
 
-test('the offline start surface keeps the outline sign-in beside the filled retry', async ({
-  page,
-}) => {
+test('the offline start surface offers retry without prompting for sign-in', async ({ page }) => {
   await mount(page)
 
-  // The failed bootstrap lands on the offline state: the filled retry action
-  // and the outline sign-in action render side by side.
+  // A failed bootstrap offers recovery without sending the user to account login.
   const actions = page.locator('.auth-actions')
   const tryAgain = actions.getByRole('button', { name: 'Try again' })
-  const signIn = actions.getByRole('button', { name: 'Sign in' })
   await expect(tryAgain).toBeVisible()
-  await expect(signIn).toBeVisible()
+  await expect(actions.getByRole('button', { name: 'Sign in' })).toHaveCount(0)
 
   const retryPaint = await paintOf(tryAgain, page)
-  const signInPaint = await paintOf(signIn, page)
 
   // The retry action is the filled primary rung.
   expect(retryPaint.background).toBe(retryPaint.primaryPaint)
-  // The sign-in action keeps the outline variant: no fill, a real border.
-  expect(signInPaint.background).toBe('rgba(0, 0, 0, 0)')
-  expect(signInPaint.borderStyle).not.toBe('none')
-  expect(signInPaint.borderColor).not.toBe('rgba(0, 0, 0, 0)')
 })

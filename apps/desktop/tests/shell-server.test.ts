@@ -10,7 +10,7 @@ import { agentSimResponse } from '../shell/src/agent-sim-assets'
 import { cloudProxyRequest, proxyCloudRequest, resolveCloudOrigin } from '../shell/src/cloud-proxy'
 
 describe('cloud proxy', () => {
-  const CLOUD = 'https://adea.dev'
+  const CLOUD = 'https://octy.ink'
   const SHELL = 'http://127.0.0.1:4789'
 
   test('states the trusted shell origin and drops hop-by-hop headers', () => {
@@ -44,11 +44,11 @@ describe('cloud proxy', () => {
     try {
       writeFileSync(
         join(root, 'adea-desktop-target.json'),
-        '{"mode":"release","cloudOrigin":"https://adea.dev"}'
+        '{"mode":"release","cloudOrigin":"https://octy.ink"}'
       )
-      expect(resolveCloudOrigin(root, {})).toBe('https://adea.dev')
+      expect(resolveCloudOrigin(root, {})).toBe('https://octy.ink')
       expect(() =>
-        resolveCloudOrigin(root, { ADEA_CLOUD_ORIGIN: 'https://adea.dev/api' })
+        resolveCloudOrigin(root, { ADEA_CLOUD_ORIGIN: 'https://octy.ink/api' })
       ).toThrow()
       expect(() => resolveCloudOrigin(root, { ADEA_CLOUD_ORIGIN: 'http://evil.example' })).toThrow()
     } finally {
