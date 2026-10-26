@@ -5,10 +5,14 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
+import { Heading } from '@adea-ai/ui/components/ui/typography'
 
 type AuthMode = 'sign-in' | 'sign-up'
+type AuthView = 'form' | 'check-email'
 
 const LOAD_FAILURE_MESSAGE = 'Adea could not load sign-in. Check your connection and try again.'
+const CHECK_EMAIL_MESSAGE =
+  'Check your inbox for a verification link to continue. If you don’t see it, check your spam folder.'
 
 /**
  * Maps a provider failure to copy the person can act on. The provider's own
@@ -22,9 +26,6 @@ function messageForFailure(code: string | null, mode: AuthMode): string {
       return mode === 'sign-up'
         ? 'That email is already registered. Sign in instead, or use a different address.'
         : 'That email and password combination did not match. Check both and try again.'
-    case 'email_not_confirmed':
-    case 'email_not_verified':
-      return 'Confirm your email address first — check your inbox for the verification message.'
     case 'user_already_exists':
     case 'user_already_exists_use_another_email':
     case 'email_exists':
@@ -63,9 +64,14 @@ export function SignInForm(props: {
   loadAuthClient?: () => Promise<AuthClientModule>
 }) {
   const [mode, setMode] = createSignal<AuthMode>('sign-in')
+  const [view, setView] = createSignal<AuthView>('form')
   const [error, setError] = createSignal('')
   const [pending, setPending] = createSignal(false)
+  const [displayName, setDisplayName] = createSignal('')
+  const [emailValue, setEmailValue] = createSignal('')
   const loadAuthClient = () => (props.loadAuthClient ?? loadDefaultAuthClient)()
+  let emailInput: HTMLInputElement | undefined
+  let checkEmailTitle: HTMLHeadingElement | undefined
 
   // The auth client is a deferred chunk (it stays out of the workspace boot
   // graph on purpose); warm it at form mount so submit doesn't pay the import.
@@ -96,6 +102,8 @@ export function SignInForm(props: {
     try {
       auth = await loadAuthClient()
       const email = auth.normalizeEmail(rawEmail)
+      setDisplayName(name)
+      setEmailValue(email)
       const authentication = auth.createAuthClientAdapter()
       if (currentMode === 'sign-up') {
         await authentication.signUp({ email, name, password })
@@ -104,9 +112,16 @@ export function SignInForm(props: {
       }
       window.location.assign(props.returnTo)
     } catch (failure) {
-      setError(
-        auth ? messageForFailure(auth.authErrorCode(failure), currentMode) : LOAD_FAILURE_MESSAGE
-      )
+      const code = auth?.authErrorCode(failure) ?? null
+      if (code === 'email_not_confirmed' || code === 'email_not_verified') {
+        // Better Auth returns a token-less response for verification-pending
+        // signups and synthetic duplicate signups. Keep the same generic
+        // message for both, and never claim that the transport delivered mail.
+        setView('check-email')
+        queueMicrotask(() => checkEmailTitle?.focus())
+      } else {
+        setError(auth ? messageForFailure(code, currentMode) : LOAD_FAILURE_MESSAGE)
+      }
       setPending(false)
     }
   }
@@ -116,74 +131,120 @@ export function SignInForm(props: {
     setError('')
   }
 
+  function returnToForm(nextMode = mode()) {
+    setMode(nextMode)
+    setError('')
+    setView('form')
+    queueMicrotask(() => emailInput?.focus())
+  }
+
   return (
     <>
-      <ToggleGroup
-        attached
-        class="w-full"
-        aria-label="Choose authentication mode"
-        value={mode()}
-        onChange={(value: string | null) => {
-          if (value === 'sign-in' || value === 'sign-up') changeMode(value)
-        }}
+      <Show
+        when={view() === 'check-email'}
+        fallback={
+          <>
+            <ToggleGroup
+              attached
+              class="w-full"
+              aria-label="Choose authentication mode"
+              value={mode()}
+              onChange={(value: string | null) => {
+                if (value === 'sign-in' || value === 'sign-up') changeMode(value)
+              }}
+            >
+              <ToggleGroupItem class="flex-1" variant="outline" size="lg" value="sign-in">
+                Sign in
+              </ToggleGroupItem>
+              <ToggleGroupItem class="flex-1" variant="outline" size="lg" value="sign-up">
+                Create account
+              </ToggleGroupItem>
+            </ToggleGroup>
+
+            <form class="mt-5 grid gap-4" onSubmit={submit}>
+              <Show when={mode() === 'sign-up'}>
+                <FormField label="Display name" controlId="name">
+                  <Input
+                    name="name"
+                    autocomplete="name"
+                    required
+                    disabled={pending()}
+                    size="lg"
+                    value={displayName()}
+                  />
+                </FormField>
+              </Show>
+
+              <FormField label="Email" controlId="email">
+                <Input
+                  ref={(element) => (emailInput = element)}
+                  name="email"
+                  type="email"
+                  autocomplete="email"
+                  inputmode="email"
+                  required
+                  disabled={pending()}
+                  size="lg"
+                  value={emailValue()}
+                />
+              </FormField>
+
+              <FormField label="Password" controlId="password">
+                <Input
+                  name="password"
+                  type="password"
+                  autocomplete={mode() === 'sign-up' ? 'new-password' : 'current-password'}
+                  minLength={8}
+                  required
+                  disabled={pending()}
+                  size="lg"
+                />
+              </FormField>
+
+              <div role="status" aria-live="polite">
+                <Show when={error()}>
+                  <Alert variant="destructive" role="presentation">
+                    <AlertDescription>{error()}</AlertDescription>
+                  </Alert>
+                </Show>
+              </div>
+
+              <Button type="submit" size="lg" disabled={pending()}>
+                {pending()
+                  ? mode() === 'sign-up'
+                    ? 'Creating account…'
+                    : 'Signing in…'
+                  : mode() === 'sign-up'
+                    ? 'Create account and continue'
+                    : 'Sign in and continue'}
+              </Button>
+            </form>
+          </>
+        }
       >
-        <ToggleGroupItem class="flex-1" variant="outline" size="lg" value="sign-in">
-          Sign in
-        </ToggleGroupItem>
-        <ToggleGroupItem class="flex-1" variant="outline" size="lg" value="sign-up">
-          Create account
-        </ToggleGroupItem>
-      </ToggleGroup>
-
-      <form class="mt-5 grid gap-4" onSubmit={submit}>
-        <Show when={mode() === 'sign-up'}>
-          <FormField label="Display name" controlId="name">
-            <Input name="name" autocomplete="name" required disabled={pending()} size="lg" />
-          </FormField>
-        </Show>
-
-        <FormField label="Email" controlId="email">
-          <Input
-            name="email"
-            type="email"
-            autocomplete="email"
-            inputmode="email"
-            required
-            disabled={pending()}
-            size="lg"
-          />
-        </FormField>
-
-        <FormField label="Password" controlId="password">
-          <Input
-            name="password"
-            type="password"
-            autocomplete={mode() === 'sign-up' ? 'new-password' : 'current-password'}
-            minLength={8}
-            required
-            disabled={pending()}
-            size="lg"
-          />
-        </FormField>
-
-        <div role="status" aria-live="polite">
-          <Show when={error()}>
-            <Alert variant="destructive" role="presentation">
-              <AlertDescription>{error()}</AlertDescription>
-            </Alert>
-          </Show>
-        </div>
-
-        <Button type="submit" size="lg" disabled={pending()}>
-          {pending()
-            ? mode() === 'sign-up'
-              ? 'Creating account…'
-              : 'Signing in…'
-            : mode() === 'sign-up'
-              ? 'Create account and continue'
-              : 'Sign in and continue'}
-        </Button>
-      </form>
+        <section class="mt-5 grid gap-4" aria-labelledby="check-email-title">
+          <Heading
+            as="h2"
+            size="subsection"
+            id="check-email-title"
+            tabIndex={-1}
+            ref={(element) => (checkEmailTitle = element)}
+          >
+            Check your email
+          </Heading>
+          <p class="auth-introduction" role="status" aria-live="polite" aria-atomic="true">
+            {CHECK_EMAIL_MESSAGE}
+          </p>
+          <div class="grid gap-2 sm:grid-cols-2">
+            <Button type="button" onClick={() => returnToForm()}>
+              Edit email
+            </Button>
+            <Button type="button" variant="outline" onClick={() => returnToForm('sign-in')}>
+              Return to sign in
+            </Button>
+          </div>
+        </section>
+      </Show>
     </>
   )
 }

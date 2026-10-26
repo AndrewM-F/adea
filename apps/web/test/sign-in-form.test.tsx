@@ -1,10 +1,10 @@
 // The sign-in form reads its fields on submit, switches to a pending state, and
 // loads the auth client on demand. These cases pin the behaviours the acceptance
-// flow depends on: the submitted values reach the provider, any failure in submit
-// (including a rejected client import) releases the pending state with a visible
-// message, and the message is announced in the status region the acceptance flow
-// reads. The client is injected through the `loadAuthClient` prop, so no module
-// mock is registered and other test files in the same process are unaffected.
+// flow depends on: submitted values reach the provider, verification-pending
+// responses replace the form with an accessible check-email state, and actual
+// auth failures remain visible without hiding the form. The client is injected
+// through the `loadAuthClient` prop, so no module mock is registered and other
+// test files in the same process are unaffected.
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
@@ -78,7 +78,7 @@ function submitButton(container: HTMLElement) {
 }
 
 function statusText(container: HTMLElement) {
-  return container.querySelector('form [role="status"]')?.textContent?.trim() ?? ''
+  return container.querySelector('[role="status"]')?.textContent?.trim() ?? ''
 }
 
 function modeButton(container: HTMLElement, label: string) {
@@ -140,6 +140,102 @@ describe('sign-in form submit', () => {
     await settle()
 
     expect(statusText(container)).toContain('did not match')
+    expect(submitButton(container).disabled).toBe(false)
+  })
+
+  test('a verification-pending signup replaces the form with a clear check-email state', async () => {
+    const container = mount()
+    modeButton(container, 'Create account').click()
+    await settle()
+    field(container, 'name').value = 'Ada Person'
+    field(container, 'email').value = 'Person@Example.test'
+    field(container, 'password').value = 'correct-horse-1'
+    providerError = { code: 'email_not_verified' }
+
+    submitButton(container).click()
+    await settle()
+
+    expect(attempts).toHaveLength(1)
+    expect(container.querySelector('form')).toBeNull()
+    expect(container.querySelector('h2')?.textContent).toBe('Check your email')
+    expect(statusText(container)).toBe(
+      'Check your inbox for a verification link to continue. If you don’t see it, check your spam folder.'
+    )
+    expect(statusText(container)).not.toMatch(/we sent|email was sent/i)
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+    expect(document.activeElement).toBe(container.querySelector('#check-email-title'))
+    expect(
+      [...container.querySelectorAll('button')].map((button) => button.textContent?.trim())
+    ).toEqual(['Edit email', 'Return to sign in'])
+  })
+
+  test('an unverified sign-in uses the same state and can return to sign in', async () => {
+    const container = mount()
+    field(container, 'email').value = 'person@example.test'
+    field(container, 'password').value = 'correct-horse-1'
+    providerError = { code: 'email_not_confirmed' }
+
+    submitButton(container).click()
+    await settle()
+
+    expect(container.querySelector('form')).toBeNull()
+    expect(statusText(container)).toBe(
+      'Check your inbox for a verification link to continue. If you don’t see it, check your spam folder.'
+    )
+    const returnButton = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === 'Return to sign in'
+    )
+    expect(returnButton).toBeDefined()
+    returnButton!.click()
+    await settle()
+
+    expect(container.querySelector('form')).not.toBeNull()
+    expect(field(container, 'email').value).toBe('person@example.test')
+    expect(field(container, 'password').value).toBe('')
+    expect(submitButton(container).textContent).toContain('Sign in')
+  })
+
+  test('edit email returns to the submitted mode and does not retain the password', async () => {
+    const container = mount()
+    modeButton(container, 'Create account').click()
+    await settle()
+    field(container, 'name').value = '  Ada Person  '
+    field(container, 'email').value = 'Person@Example.test'
+    field(container, 'password').value = 'correct-horse-1'
+    providerError = { code: 'email_not_verified' }
+
+    submitButton(container).click()
+    await settle()
+    const editButton = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === 'Edit email'
+    )
+    expect(editButton).toBeDefined()
+    editButton!.click()
+    await settle()
+
+    expect(container.querySelector('form')).not.toBeNull()
+    expect(field(container, 'name').value).toBe('Ada Person')
+    expect(field(container, 'email').value).toBe('person@example.test')
+    expect(field(container, 'password').value).toBe('')
+    expect(submitButton(container).textContent).toContain('Create account')
+    expect(document.activeElement).toBe(field(container, 'email'))
+  })
+
+  test('a distinct provider failure remains on the form with an error message', async () => {
+    const container = mount()
+    modeButton(container, 'Create account').click()
+    await settle()
+    field(container, 'name').value = 'Ada Person'
+    field(container, 'email').value = 'person@example.test'
+    field(container, 'password').value = 'correct-horse-1'
+    providerError = { code: 'internal_server_error' }
+
+    submitButton(container).click()
+    await settle()
+
+    expect(container.querySelector('form')).not.toBeNull()
+    expect(container.querySelector('h2')).toBeNull()
+    expect(statusText(container)).toContain('could not create that account')
     expect(submitButton(container).disabled).toBe(false)
   })
 
