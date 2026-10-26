@@ -197,7 +197,13 @@ source qualification remains outstanding.
 `sourceLeadProductSnapshot` projects the locked canonical source product into the
 actual candidate shared host/source schema, keeping the original prompt and fixed
 intent-derived expiry. It uses the shared conversation+Agent context helper;
-missing candidate contracts fail closed. `isSourceLeadPublicationCurrent` compares
+missing candidate contracts fail closed. The projection requires canonical
+`dispatchPermitted === true` and `rollbackFence === null`; a fenced, disabled,
+contradictory or missing fence state withholds the prompt and dispatch authority.
+Publication uses the same projection gate, so a previously retained source proof
+cannot authorize delivery after a fence. This candidate adapter does not emit the
+ordinary HTTP reader's redacted fence envelope or enable foreign-Agent execution.
+`isSourceLeadPublicationCurrent` compares
 trusted publication metadata to the same locked host/source product, exact retained
 profile/model/execution/attempt/session/preparation/dispatch pins and exact UTF8
 output digest. Audience, enlistment, source profile/mapping or deadline changes

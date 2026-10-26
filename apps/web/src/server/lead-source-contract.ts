@@ -43,6 +43,8 @@ export function sourceLeadProductSnapshot(product: CurrentSourceLeadTurnProduct,
   const createdAt = Date.parse(product.intentCreatedAt)
   const expiresAt = createdAt + options.lifetimeMs
   if (
+    product.dispatchPermitted !== true ||
+    product.rollbackFence !== null ||
     typeof options.contracts?.piLeadConversationAgentContextRef !== 'function' ||
     typeof options.contracts?.PiLeadHostSourceAuthoritySchema?.parse !== 'function' ||
     !Number.isSafeInteger(options.lifetimeMs) ||

@@ -35,6 +35,8 @@ const product: CurrentSourceLeadTurnProduct = {
   enlistmentGrantId: 'gra_source',
   enlistmentRevision: 1,
   prompt: 'One current host turn\n',
+  rollbackFence: null,
+  dispatchPermitted: true,
 }
 const pins = {
   intentId: product.intentId,
@@ -116,6 +118,45 @@ test('missing real candidate contracts, host substitution and expired intents fa
     sourceLeadProductSnapshot(product, { contracts, lifetimeMs: 300_000, now: now + 300_000 })
   ).toThrow()
 })
+const rollbackFence = {
+  fencedAt: new Date(now - 500).toISOString(),
+  reason: 'operator_intervention' as const,
+  actor: { kind: 'operator' as const, operatorId: 'disposable-test' },
+}
+const blockedProducts = [
+  ['fenced', { ...product, dispatchPermitted: false, rollbackFence }],
+  ['contradictory permitted fence', { ...product, rollbackFence }],
+  ['disabled without fence', { ...product, dispatchPermitted: false }],
+  ['missing dispatch permission', { ...product, dispatchPermitted: undefined }],
+  ['missing fence state', { ...product, rollbackFence: undefined }],
+] as const
+
+test.each(blockedProducts)(
+  '%s cannot project a source prompt or dispatch authority',
+  (_label, changed) => {
+    expect(() =>
+      sourceLeadProductSnapshot(changed as CurrentSourceLeadTurnProduct, {
+        contracts,
+        lifetimeMs: 300_000,
+        now,
+      })
+    ).toThrow('LEAD_SOURCE_PRODUCT_UNAVAILABLE')
+  }
+)
+test.each(blockedProducts)(
+  '%s cannot authorize a retained late source publication',
+  (_label, changed) => {
+    expect(
+      isSourceLeadPublicationCurrent(
+        changed as CurrentSourceLeadTurnProduct,
+        pins,
+        proof(),
+        'Exact source answer\n',
+        { contracts, lifetimeMs: 300_000, now }
+      )
+    ).toBe(false)
+  }
+)
 test('qualified source publication matches locked product and all retained pins with exact UTF8 digest', () => {
   expect(
     isSourceLeadPublicationCurrent(product, pins, proof(), 'Exact source answer\n', {
