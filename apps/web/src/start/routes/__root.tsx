@@ -68,7 +68,13 @@ function RootStatePage(props: {
 export const Route = createRootRoute({
   validateSearch: (search: Record<string, unknown>): WorkspaceSearch => search as WorkspaceSearch,
   head: () => ({
-    links: [{ rel: 'icon', type: 'image/svg+xml', href: '/icon.svg' }],
+    // icon.svg is the brand favicon.svg: it switches between the white and black Octy icons
+    // on prefers-color-scheme. Browsers without SVG favicons (Safari) use the light .ico.
+    links: [
+      { rel: 'icon', href: '/favicon.ico', sizes: '32x32' },
+      { rel: 'icon', type: 'image/svg+xml', href: '/icon.svg' },
+      { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' },
+    ],
     meta: [
       { charSet: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover' },

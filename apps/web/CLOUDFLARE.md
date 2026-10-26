@@ -176,8 +176,9 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
   307 to `/auth/sign-in`; denied accounts render the early-access notice.
 - **API routes** under `/api/*` always execute the Worker
   (`assets.run_worker_first`), so authorization runs on every call.
-- **Static assets** (`/start-assets/*`, `/assets/*`, `/icon.svg`) are served
-  directly by Cloudflare's asset layer without invoking the Worker.
+- **Static assets** (`/start-assets/*`, `/assets/*`, `/icon.svg`, `/favicon.ico`,
+  `/apple-touch-icon.png`) are served directly by Cloudflare's asset layer
+  without invoking the Worker.
   `public/_headers` sets immutable caching for hashed build output and a
   day-long cache with stale-while-revalidate for scene manifests.
 - Every dynamic response the Worker produces is `Cache-Control: private,
