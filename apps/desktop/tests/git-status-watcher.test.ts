@@ -4,7 +4,8 @@
 // watcher that cannot open or that fails mid-stream degrades to the bounded
 // stat-fingerprint lane (no faster than the 60-second floor), concurrent
 // refreshes dedupe through the bounded gate, and stop/restart is clean. All
-// clocks and timers are injected.
+// clocks and timers are injected except for the bounded native construction
+// test, which proves real filename-specific delivery through the registrar.
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { describe, expect, test } from 'bun:test'
 import {
@@ -14,6 +15,7 @@ import {
   rmSync,
   symlinkSync,
   utimesSync,
+  watch,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -528,6 +530,35 @@ async function waitUntil(predicate: () => boolean, timeoutMs = 10_000): Promise<
   throw new Error('watcher condition not met before its timeout')
 }
 
+/** Test-local evidence on ONE native handle. fs.watch has no ready event:
+ * observing our probe proves registration, while only the subsequent named
+ * mutation may reach the production invalidation/coalescing path. Setup
+ * callbacks and late probe callbacks cannot satisfy the mutation assertion. */
+function nativeMutationEvidence(onMutation: () => void) {
+  let ready = false
+  let armed = false
+  let mutations = 0
+  return {
+    get ready() {
+      return ready
+    },
+    get mutations() {
+      return mutations
+    },
+    observe(filename: string | undefined) {
+      if (filename === 'watcher-ready.txt') ready = true
+      if (armed && filename === 'touched.txt') {
+        mutations += 1
+        onMutation()
+      }
+    },
+    arm() {
+      if (!ready) throw new Error('native watcher has not observed its readiness probe')
+      armed = true
+    },
+  }
+}
+
 function makeStatusCommand(worktreeId: string, generation: number): DevCommand {
   const definition = devOperationDefinitions['dev.git.status']
   return {
@@ -665,29 +696,125 @@ describe('production construction (git registrar lane)', () => {
     }
   })
 
-  test('a ready worktree constructs a watcher; a real tree move invalidates through the public status path', async () => {
-    const fixture = watcherFixture()
+  test('the production default factory forwards native callbacks through the coalescer', async () => {
+    const fixture = new URL('./fixtures/git-status-default-watcher.fixture.ts', import.meta.url)
+    const child = Bun.spawn([process.execPath, fixture.pathname], {
+      stdout: 'pipe',
+      stderr: 'pipe',
+    })
+    const [exit, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    expect({ exit, stdout, stderr }).toEqual({
+      exit: 0,
+      stdout: 'default factory callback verified\n',
+      stderr: '',
+    })
+  })
+
+  test('native mutation evidence rejects setup, early mutation and missing post-readiness callbacks', () => {
+    const clock = manualClock()
+    const handle = scriptedWatcher()
+    const watcher = createWorktreeStatusWatcher({
+      worktreeId: WATCHTREE_ID,
+      generation: 1,
+      canonicalRoot: '/unused',
+      openWatcher: handle.open,
+      schedule: clock.schedule,
+    })
+    const evidence = nativeMutationEvidence(handle.fire)
+    const events: StatusWatchEvent[] = []
+    watcher.subscribe((event) => events.push(event))
+    watcher.start()
     try {
-      // The first git dispatch reconciles the map: the watcher is
-      // constructed and started for the ready worktree.
+      expect(() => evidence.arm()).toThrow('has not observed its readiness probe')
+      evidence.observe('.git/index')
+      evidence.observe('touched.txt')
+      expect(evidence.ready).toBe(false)
+      evidence.observe('watcher-ready.txt')
+      evidence.arm()
+      // Even after readiness, setup/probe/missing-name callbacks are not
+      // evidence of the target mutation. Withhold touched.txt entirely.
+      for (const filename of ['.git', '.git/index', 'watcher-ready.txt', undefined]) {
+        evidence.observe(filename)
+      }
+      clock.advance(STATUS_WATCHER_LIMITS.coalesceMs)
+      expect(evidence.mutations).toBe(0)
+      expect(events).toEqual([])
+      // Positive control: only the post-readiness target enters the real
+      // production coalescer and emits its generation-fenced invalidation.
+      evidence.observe('touched.txt')
+      clock.advance(STATUS_WATCHER_LIMITS.coalesceMs)
+      expect(evidence.mutations).toBe(1)
+      expect(events).toMatchObject([{ reason: 'tree_changed', generation: 1 }])
+    } finally {
+      watcher.stop()
+    }
+  })
+
+  test('a ready worktree constructs a watcher; a real tree move invalidates through the public status path', async () => {
+    let repoPath = ''
+    let evidence: ReturnType<typeof nativeMutationEvidence> | undefined
+    // Use the registrar's supported handle seam with a real recursive
+    // fs.watch, retaining native failure/degraded behavior. Unlike the
+    // runtime's filename-agnostic invalidation, this test must prove WHICH
+    // write produced the event; unrelated .git setup is never forwarded.
+    const fixture = watcherFixture({
+      openWatcher: (handlers) => {
+        const observed = nativeMutationEvidence(handlers.onEvent)
+        evidence = observed
+        try {
+          const native = watch(repoPath, { recursive: true }, (_kind, filename) => {
+            observed.observe(filename?.toString())
+          })
+          native.on('error', handlers.onFailed)
+          return { close: () => native.close() }
+        } catch {
+          return undefined
+        }
+      },
+    })
+    repoPath = fixture.repoPath
+    // One original 10-second budget covers construction, observable
+    // readiness, the target event, coalescing and refresh. The whole-test
+    // 20-second bound is unchanged.
+    const deadline = Date.now() + 10_000
+    const remaining = () => Math.max(0, deadline - Date.now())
+    try {
       expect((await fixture.dispatch(1)).ok).toBe(true)
       const snapshot = fixture.registered.statusWatchers.snapshot(WATCHTREE_ID)
       expect(snapshot).toMatchObject({ worktreeId: WATCHTREE_ID, generation: 1 })
-      // Production seams: real recursive fs.watch, or the typed degrade.
       expect(['watching', 'degraded']).toContain(snapshot?.mode)
       if (snapshot?.mode !== 'watching') return
-      // A real write under the root: fs event → 250 ms coalesce → ONE
-      // invalidation → one auto-refresh through the REGISTERED
-      // dev.git.status provider (only that dispatch fills the cache).
-      writeFileSync(join(fixture.repoPath, 'touched.txt'), 'moved\n')
-      await waitUntil(() => fixture.events.some((event) => event.reason === 'tree_changed'))
-      await waitUntil(() => fixture.events.some((event) => event.reason === 'refreshed'))
+      const observed = evidence!
+      let probeRevision = 0
+      // Bounded test-local stimulus until this SAME handle reports the
+      // exact probe filename. No sleep is treated as readiness and no
+      // runtime/global polling or retry loop is introduced.
+      await waitUntil(() => {
+        if (observed.ready) return true
+        writeFileSync(join(repoPath, 'watcher-ready.txt'), String(probeRevision++))
+        return false
+      }, remaining())
+      expect(fixture.events).toEqual([])
+      observed.arm()
+      writeFileSync(join(repoPath, 'touched.txt'), 'moved\n')
+      await waitUntil(() => observed.mutations > 0, remaining())
+      await waitUntil(
+        () => fixture.events.some((event) => event.reason === 'tree_changed'),
+        remaining()
+      )
+      await waitUntil(
+        () => fixture.events.some((event) => event.reason === 'refreshed'),
+        remaining()
+      )
       expect(fixture.registered.statusWatchers.snapshot(WATCHTREE_ID)).toMatchObject({
         generation: 1,
         stale: false,
         cachedGeneration: 1,
       })
-      // Every event is fenced to the live generation.
       for (const event of fixture.events) expect(event.generation).toBe(1)
     } finally {
       fixture.registered.statusWatchers.stopAll()
