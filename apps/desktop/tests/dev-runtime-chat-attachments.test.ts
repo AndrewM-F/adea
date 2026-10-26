@@ -4,6 +4,7 @@ import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } f
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -14,6 +15,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import {
   chatAttachmentLimits,
@@ -361,7 +363,81 @@ describe('local encrypted chat attachments (#1392)', () => {
     }))
 })
 
+async function runOwnedFixture(path: URL, deadline: number) {
+  // Reserve teardown inside the caller's unchanged five-second test bound.
+  const remaining = deadline - Date.now() - 100
+  if (remaining <= 0) throw new Error('fixture deadline expired before launch')
+  const root = mkdtempSync(join(tmpdir(), 'adea-attachment-child-scope-'))
+  const child = (() => {
+    try {
+      return Bun.spawn([process.execPath, fileURLToPath(path)], {
+        env: { ...process.env, ADEA_ATTACHMENT_FIXTURE_ROOT: root },
+        stdout: 'pipe',
+        stderr: 'pipe',
+        timeout: Math.max(1, deadline - Date.now() - 100),
+        killSignal: 'SIGKILL',
+      })
+    } catch (error) {
+      rmSync(root, { recursive: true, force: true })
+      throw error
+    }
+  })()
+  try {
+    const [exit, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    return {
+      exit,
+      stdout,
+      stderr,
+      signal: child.signalCode,
+      scopeRoot: root,
+      terminated: child.exitCode !== null || child.signalCode !== null,
+    }
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    await child.exited
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
 describe('attachment transaction and recovery hardening', () => {
+  test('authentication subkeys are operation-local, byte-identical and zeroed on every exit', async () => {
+    const deadline = Date.now() + 5000
+    const path = new URL(
+      './fixtures/attachment-operation-authentication-key.fixture.mjs',
+      import.meta.url
+    )
+    const { exit, stdout, stderr } = await runOwnedFixture(path, deadline)
+    expect({ exit, stdout, stderr }).toEqual({
+      exit: 0,
+      stdout: 'operation-local subkeys derived once, byte-identical, isolated and zeroed\n\n',
+      stderr: '',
+    })
+  })
+
+  test('an owned hanging fixture is terminated within its deadline, including escaped file paths', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'adea-attachment-child-'))
+    const path = join(root, 'hanging child % fixture.mjs')
+    writeFileSync(
+      path,
+      "console.log('owned hanging fixture started'); setInterval(() => {}, 1000)\n"
+    )
+    try {
+      const result = await runOwnedFixture(pathToFileURL(path), Date.now() + 1000)
+      expect(result.stdout).toBe('owned hanging fixture started\n')
+      expect(result.stderr).toBe('')
+      expect(result.exit).not.toBe(0)
+      expect(result.signal).toBe('SIGKILL')
+      expect(result.terminated).toBe(true)
+      expect(existsSync(result.scopeRoot)).toBe(false)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   test('a generation change at the commit boundary rolls back both bytes and the transcript outbox', () =>
     fixture((ctx) => {
       const store = createChatAttachmentStore({

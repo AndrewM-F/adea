@@ -121,6 +121,10 @@ export function createChatAttachmentStore(input: {
    */
   const verifiedRows = new Map<string, { row: Row; attachment: ChatAttachment }>()
   let verifiedSecret: Buffer | undefined
+  // Cache only a derived key, never an authentication verdict. database()
+  // creates a fresh secret Buffer for each operation, so identity separates
+  // nested operations even when their secret bytes match.
+  const operationAuthenticationKeys = new WeakMap<Buffer, Buffer>()
   const requestedRoot = resolve(input.dataDir)
   let root = requestedRoot
   try {
@@ -312,6 +316,8 @@ export function createChatAttachmentStore(input: {
           failure = error
         }
       }
+      operationAuthenticationKeys.get(secret)?.fill(0)
+      operationAuthenticationKeys.delete(secret)
       secret.fill(0)
     }
     if (failed)
@@ -372,14 +378,14 @@ export function createChatAttachmentStore(input: {
     return row
   }
   function mac(value: string, secret: Buffer): string {
-    const authenticationKey = createHmac('sha256', secret)
-      .update('adea-chat-attachment:authentication:v1')
-      .digest()
-    try {
-      return createHmac('sha256', authenticationKey).update(value).digest('hex')
-    } finally {
-      authenticationKey.fill(0)
+    let authenticationKey = operationAuthenticationKeys.get(secret)
+    if (!authenticationKey) {
+      authenticationKey = createHmac('sha256', secret)
+        .update('adea-chat-attachment:authentication:v1')
+        .digest()
+      operationAuthenticationKeys.set(secret, authenticationKey)
     }
+    return createHmac('sha256', authenticationKey).update(value).digest('hex')
   }
   function eventMac(event: Omit<Pending, 'mac'>, secret: Buffer): string {
     return mac(
