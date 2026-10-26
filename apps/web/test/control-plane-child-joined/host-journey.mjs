@@ -3,6 +3,8 @@
 // (merged CP #1134), serves CP's actual control API for Adea's installed SDK, and answers a JSON-line
 // control channel for evidence and fault injection. The provider transport, funding records, scope
 // and policy ports are scripted fixtures; there is no live provider and no credential.
+import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { createRequire } from 'node:module'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
@@ -15,6 +17,12 @@ await import(cpRequire.resolve('reflect-metadata'))
 const governed = await import(cpPath('tests/pi-durable-compaction-governed-dispatch.fixture.mjs'))
 const factory = await import(cpPath('tests/pi-production-factory.fixture.mjs'))
 const { childIds, childObjective } = governed
+const { createProductionProductHttpReader } = await import(
+  cpPath('apps/control-api/src/models/production-product-http.ts')
+)
+const { countProductionProductReads } = await import(
+  cpPath('tests/pi-production-factory-provenance.fixture.mjs')
+)
 
 const finalText = 'Delegated one bounded child; its receipt is recorded.\n'
 const childText = 'Bounded child evidence.'
@@ -117,7 +125,156 @@ const MANUAL_ONLY_RECOVERY_MS = 2_147_483_647
 const periodicRecoveryIntervalMs = process.env.PI_FACTORY_PERIODIC_RECOVERY_MS
   ? Number(process.env.PI_FACTORY_PERIODIC_RECOVERY_MS)
   : MANUAL_ONLY_RECOVERY_MS
-const host = await factory.createProductionFactoryFixture({
+// Registration belongs only to this isolated host composition. Reopen replaces it; this
+// does not attest a deployed host or grant access to any other runtime.
+let host, registeredReader, authenticatedProduct
+let readerFault = 'none'
+const readerReads = { qualified: 0, current: 0, handle: 0, projection: 0, status: 0 }
+const existingAssertionExpiry = JSON.parse(
+  Buffer.from(config.assertion.split('.')[1], 'base64url').toString('utf8')
+).expiresAt
+const existingAdapter = () => {
+  if (!host || hooks.adapter !== host.composition.adapter)
+    throw new Error('JOINED_READER_OWNER_UNAVAILABLE')
+  return hooks.adapter
+}
+function joinedReceiptReaders(args) {
+  const nativeReceiptReader = {
+    runtimeConnectionId: childIds.runtimeConnectionId,
+    async findExistingHandle(request) {
+      readerReads.handle++
+      if (readerFault === 'foreign-handle') {
+        const parent = leadRowOf(host.state.parentExecutionId)
+        if (!parent) throw new Error('JOINED_PARENT_NOT_RETAINED')
+        return existingAdapter().findExistingHandle(parent.admission.request)
+      }
+      return existingAdapter().findExistingHandle(request)
+    },
+    async readExistingSessionProjection(request) {
+      readerReads.projection++
+      if (readerFault === 'foreign-projection') {
+        const parent = leadRowOf(host.state.parentExecutionId)
+        if (!parent) throw new Error('JOINED_PARENT_NOT_RETAINED')
+        return existingAdapter().readExistingSessionProjection(parent.admission.request)
+      }
+      const projection = await existingAdapter().readExistingSessionProjection(request)
+      if (readerFault === 'revoke-after-projection') host.state.revoked = true
+      return projection
+    },
+    async status(nativeHandle) {
+      readerReads.status++
+      return existingAdapter().status(nativeHandle)
+    },
+  }
+  registeredReader = nativeReceiptReader
+  const readerPrincipalId = config.principalId
+  const audienceRef = config.controlApi.serviceTrust.audience
+  const receiptReadAuthority = {
+    readerPrincipalId,
+    audienceRef,
+    now: () => new Date().toISOString(),
+    async assertQualified(scope) {
+      readerReads.qualified++
+      if (
+        readerFault === 'unqualified' ||
+        scope.nativeReceiptReader !== nativeReceiptReader ||
+        registeredReader !== nativeReceiptReader ||
+        scope.workspaceId !== host?.workspaceId ||
+        scope.runtimeConnectionId !== nativeReceiptReader.runtimeConnectionId
+      )
+        throw new Error('JOINED_READER_NOT_QUALIFIED')
+      existingAdapter()
+    },
+    async assertCurrent(receipt) {
+      readerReads.current++
+      const record = await hooks.delegationRecords.get(receipt.delegationId)
+      const snapshot = await hooks.delegationRecords.getChildRuntimeStart(receipt.delegationId)
+      const parent = await host.repositories.executions.getExecution(receipt.parentExecutionId)
+      const execution = await host.repositories.executions.getExecution(receipt.childExecutionId)
+      const attempt = await host.repositories.executions.getAttempt(receipt.childAttemptId)
+      const call = await hooks.toolCalls.get(receipt.admittedToolCallId)
+      // The accepted parent record selects the intent; request JSON never supplies authority pins.
+      const accepted = [...host.records.entries()].find(
+        ([, value]) =>
+          value.binding.executionId === receipt.parentExecutionId &&
+          value.binding.attemptId === receipt.parentAttemptId
+      )
+      if (
+        host.state.revoked ||
+        !accepted ||
+        !record ||
+        !isDeepStrictEqual(snapshot.receipt, receipt) ||
+        record.parentExecutionId !== receipt.parentExecutionId ||
+        record.parentAttemptId !== receipt.parentAttemptId ||
+        record.admittedToolCallId !== receipt.admittedToolCallId ||
+        record.childExecutionId !== receipt.childExecutionId ||
+        record.childAttemptId !== receipt.childAttemptId ||
+        record.runtimeConnectionId !== receipt.runtimeConnectionId ||
+        parent?.latestAttemptId !== receipt.parentAttemptId ||
+        execution?.latestAttemptId !== receipt.childAttemptId ||
+        attempt?.executionId !== receipt.childExecutionId ||
+        attempt.runtime?.runtimeConnectionId !== receipt.runtimeConnectionId ||
+        call?.status !== 'succeeded' ||
+        call.executionId !== receipt.parentExecutionId ||
+        call.attemptId !== receipt.parentAttemptId ||
+        call.principalRef !== host.actorPrincipalId ||
+        receipt.originalActorPrincipalId !== host.actorPrincipalId
+      )
+        throw new Error('JOINED_RECEIPT_NOT_CURRENT')
+      authenticatedProduct ??= countProductionProductReads(
+        createProductionProductHttpReader({
+          endpoint: 'https://1173-journey.invalid/api/internal/pi-durable/lead-product/current',
+          credentials: { getExistingCredential: async () => config.assertion },
+          fetch: (_endpoint, options) => originalFetch(config.readerUrl, options),
+        }),
+        host.state
+      )
+      // Reuse the real authenticated existing execution:read endpoint. No new assertion,
+      // grant, revision or lifetime is minted by this fixture authority.
+      const product = await authenticatedProduct.readCurrent({
+        workspaceId: receipt.workspaceId,
+        intentId: accepted[0],
+        principalId: readerPrincipalId,
+      })
+      const expiresAt = Math.min(
+        Date.parse(product?.expiresAt),
+        Date.parse(existingAssertionExpiry)
+      )
+      if (
+        host.state.revoked ||
+        product?.canonicalActorPrincipalId !== receipt.originalActorPrincipalId ||
+        !product.allowedPrincipalIds?.includes(readerPrincipalId) ||
+        !Number.isSafeInteger(product.authorityRevision) ||
+        product.authorityRevision <= 0 ||
+        !Number.isFinite(expiresAt) ||
+        expiresAt <= Date.now()
+      )
+        throw new Error('JOINED_AUTHENTICATED_READ_UNAVAILABLE')
+      const currentScope = await args.scopeAuthority.readCurrent({
+        callerPrincipalId: receipt.originalActorPrincipalId,
+        workspaceId: receipt.workspaceId,
+      })
+      if (
+        !currentScope?.principalActive ||
+        !currentScope.grantActive ||
+        !currentScope.allowedPrincipalIds?.includes(receipt.originalActorPrincipalId) ||
+        !(Date.parse(currentScope.expiresAt) > Date.now())
+      )
+        throw new Error('JOINED_SCOPE_REVOKED')
+      return {
+        workspaceId: receipt.workspaceId,
+        runtimeConnectionId: receipt.runtimeConnectionId,
+        originalActorPrincipalId: product.canonicalActorPrincipalId,
+        readerPrincipalId,
+        audienceRef,
+        authorityRevision: product.authorityRevision,
+        expiresAt: new Date(expiresAt).toISOString(),
+      }
+    },
+  }
+  return { nativeReceiptReader, receiptReadAuthority }
+}
+host = await factory.createProductionFactoryFixture({
   childAllowanceSource: config.childAllowanceSource,
   workspaceId: config.workspaceId,
   actorPrincipalId: config.actorPrincipalId,
@@ -130,7 +287,11 @@ const host = await factory.createProductionFactoryFixture({
   },
   childrenFactory: async (args) => {
     const children = await governed.governedDispatchChildren(hooks)(args)
-    return { ...children, runtime: { ...children.runtime, periodicRecoveryIntervalMs } }
+    return {
+      ...children,
+      runtimeBridge: { ...children.runtimeBridge, ...joinedReceiptReaders(args) },
+      runtime: { ...children.runtime, periodicRecoveryIntervalMs },
+    }
   },
   physicalResponder: async ({ body }) => {
     const input = body.input
@@ -277,6 +438,8 @@ async function evidence() {
       ? await governed.readChildCostState(hooks).catch(() => undefined)
       : undefined
   return {
+    readerReads: { ...readerReads },
+    journalDigest: createHash('sha256').update(JSON.stringify(journalRows())).digest('hex'),
     costState: cost?.outcome?.costState,
     costRevision: cost?.revision,
     canonical: host.canonicalCounts(),
@@ -295,6 +458,7 @@ async function evidence() {
     fundingWrites: hooks.evidence.fundingWrites.length,
     delegations: delegations.map((record) => ({
       delegationId: record.delegationId,
+      runtimeConnectionId: record.runtimeConnectionId,
       parentExecutionId: record.parentExecutionId,
       parentAttemptId: record.parentAttemptId,
       childExecutionId: record.childExecutionId,
@@ -351,6 +515,20 @@ async function handle(request) {
     case 'behavior': {
       behavior = { ...behavior, ...request.values }
       return behavior
+    }
+    case 'reader-fault': {
+      if (
+        ![
+          'none',
+          'unqualified',
+          'foreign-handle',
+          'foreign-projection',
+          'revoke-after-projection',
+        ].includes(request.value)
+      )
+        throw new Error('JOINED_READER_UNKNOWN_FAULT')
+      readerFault = request.value
+      return { readerFault }
     }
     case 'evidence':
       return evidence()

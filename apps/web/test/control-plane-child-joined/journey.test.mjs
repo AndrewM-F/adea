@@ -209,6 +209,7 @@ describe('happy journey and exactly-once replays', () => {
   }, 120000)
 
   test('negotiated historical read stays unavailable for this unqualified host and changes no retained effects', async () => {
+    await control('reader-fault', { value: 'unqualified' })
     const before = await control('evidence')
     const row = await journey.runtimeRow()
     const messages = await journey.channelMessages()
@@ -228,7 +229,7 @@ describe('happy journey and exactly-once replays', () => {
         attemptId: lead.attemptId,
         runtimeSessionId: lead.runtimeSessionId,
       })
-      // This existing host has no independently qualified native receipt reader.
+      // This fault denies qualification before native reads.
       // The real installed 3.2 schema still carries the explicit bounded refusal.
       expect(read.result.childRemoteSession).toEqual({
         availability: 'unavailable',
@@ -246,6 +247,62 @@ describe('happy journey and exactly-once replays', () => {
     const after = await control('evidence')
     for (const key of [
       'canonical',
+      'journalDigest',
+      'secretResolutions',
+      'physicalSends',
+      'leadSends',
+      'childSends',
+      'childStarts',
+      'childStartKeys',
+      'reservations',
+      'fundingWrites',
+      'delegations',
+      'publications',
+    ])
+      expect(after[key]).toEqual(before[key])
+    expect(await journey.runtimeRow()).toEqual(row)
+    expect(await journey.channelMessages()).toEqual(messages)
+    expect(after.readerReads.handle).toBe(before.readerReads.handle)
+    expect(after.readerReads.projection).toBe(before.readerReads.projection)
+    await control('reader-fault', { value: 'none' })
+  }, 60000)
+
+  test('qualified existing native reader returns the exact child historical reference without effects', async () => {
+    const before = await control('evidence')
+    const row = await journey.runtimeRow()
+    const messages = await journey.channelMessages()
+    const delegationId = before.delegations[0].delegationId
+    const read = await journey.driver('child-target', { delegationId })
+    expect(read.exitCode).toBe(0)
+    expect(read.result.childRemoteSession).toEqual({
+      availability: 'available',
+      delegationId,
+      childExecutionId: before.child.executionId,
+      childAttemptId: before.child.attemptId,
+      reference: {
+        schemaVersion: 'pi-child-remote-session-reference/v1',
+        source: 'control_plane_reported',
+        basis: 'retained_native_attribution',
+        runtimeConnectionId: before.delegations[0].runtimeConnectionId,
+        nativeSessionId: before.child.externalSessionId,
+        permission: 'none',
+        history: 'adapter_journal_only',
+        attachment: 'unavailable',
+      },
+    })
+    expect(read.result.childRemoteSession.reference.nativeSessionId).not.toBe(lead.runtimeSessionId)
+    const repeat = await journey.driver('child-target', { delegationId })
+    expect(repeat.exitCode).toBe(0)
+    expect(repeat.result.childRemoteSession).toEqual(read.result.childRemoteSession)
+    await control('reopen')
+    const reopened = await journey.driver('child-target', { delegationId })
+    expect(reopened.exitCode).toBe(0)
+    expect(reopened.result.childRemoteSession).toEqual(read.result.childRemoteSession)
+    const after = await control('evidence')
+    for (const key of [
+      'canonical',
+      'journalDigest',
+      'secretResolutions',
       'physicalSends',
       'leadSends',
       'childSends',
@@ -260,6 +317,63 @@ describe('happy journey and exactly-once replays', () => {
     expect(await journey.runtimeRow()).toEqual(row)
     expect(await journey.channelMessages()).toEqual(messages)
   }, 60000)
+
+  for (const fault of ['foreign-handle', 'foreign-projection', 'revoke-after-projection']) {
+    test(`historical read refuses ${fault} without effects`, async () => {
+      const before = await control('evidence')
+      const row = await journey.runtimeRow()
+      const messages = await journey.channelMessages()
+      try {
+        await control('reader-fault', { value: fault })
+        const read = await journey.driver('child-target', {
+          delegationId: before.delegations[0].delegationId,
+        })
+        expect(read.exitCode).toBe(0)
+        if (fault === 'revoke-after-projection') {
+          // The outer canonical service recheck also observes revocation and refuses
+          // the whole CP response; Adea exposes no historical metadata on that path.
+          expect(read.result.childTarget).toEqual({
+            availability: 'unavailable',
+            reasonCode: 'RUNTIME_UNAVAILABLE',
+          })
+          expect(read.result.childRemoteSession).toBeUndefined()
+        } else {
+          expect(read.result.childRemoteSession).toEqual({
+            availability: 'unavailable',
+            reasonCode: 'UNAVAILABLE',
+          })
+        }
+        const after = await control('evidence')
+        if (fault === 'foreign-handle')
+          expect(after.readerReads.handle).toBeGreaterThan(before.readerReads.handle)
+        else expect(after.readerReads.projection).toBeGreaterThan(before.readerReads.projection)
+        for (const key of [
+          'canonical',
+          'journalDigest',
+          'physicalSends',
+          'leadSends',
+          'childSends',
+          'childStarts',
+          'childStartKeys',
+          'reservations',
+          'fundingWrites',
+          'delegations',
+          'publications',
+          'secretResolutions',
+        ])
+          expect(after[key]).toEqual(before[key])
+        expect(await journey.runtimeRow()).toEqual(row)
+        expect(await journey.channelMessages()).toEqual(messages)
+      } finally {
+        await control('reader-fault', { value: 'none' })
+        await control('revoke-grants', { value: false })
+      }
+      const restored = await journey.driver('child-target', {
+        delegationId: before.delegations[0].delegationId,
+      })
+      expect(restored.result.childRemoteSession.availability).toBe('available')
+    }, 60000)
+  }
 
   test('an ordinary direct message in the same topic still creates no lead intent or CP work', async () => {
     const before = await control('evidence')

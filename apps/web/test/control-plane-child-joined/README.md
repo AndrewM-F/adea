@@ -19,12 +19,39 @@ child-target read opts into 3.2 through the actual installed schema/method.
 
 Normal owned-runner qualification at this forward pin passes allocation 15/15,
 SDK 9/9, allowance 8/8 and journey 34/34 with unset run ID/generated ports and
-verified project/container/volume/network cleanup. The joined host deliberately
-has no independently qualified native receipt reader: its new read reports bounded
-`UNAVAILABLE` and leaves sends, funding, starts, canonical rows and publication unchanged. A successful lead/child journey or
-historical metadata is not native session adoption, canonical cancellation or
-live provider qualification. Positive reference source-path tests and the real
-released SDK interoperability proof remain separate from joined-host authority.
+verified project/container/volume/network cleanup. That receipt predates the
+isolated reader qualification below: the host then had no registered native reader
+and correctly returned bounded `UNAVAILABLE` without effects.
+
+### Isolated same-owner historical reader
+
+`host-journey.mjs` now registers a test-only reader over the existing CP adapter.
+It checks the retained delegation, runtime-start receipt, parent/child execution
+and attempt, successful admitted tool call and original actor before each read.
+The accepted parent binding selects the intent. The existing authenticated Adea
+product endpoint, using the already configured ephemeral `execution:read` service
+assertion, supplies the current actor, allowed reader principal, channel revision
+and finite expiry. The authority caps that expiry by the assertion lifetime and
+also checks current fixture scope; missing/fenced/expired facts stay unavailable.
+No assertion, permission, funding or native identity is created by this reader.
+
+Qualification here is deliberately local to the isolated fixture: only its
+registered object, workspace, runtime connection and current adapter are accepted.
+A composition reopen replaces the registration. It is not deployed host
+attestation or production wiring. The positive test compares the reference with
+the actual retained child session, repeats the read and reopens the composition.
+Negative controls deny qualification before native reads, substitute genuine
+retained parent handles/projections, and revoke existing authority immediately
+after a projection. Revocation also fails the outer CP service recheck, so Adea
+returns `RUNTIME_UNAVAILABLE` without a historical reference. The tests compare
+canonical counts, journal digest, sends, funding, starts, publication, runtime row
+and channel messages; diagnostic read counters are not effects.
+
+The normal journey command remains the execution path for these controls. A
+successful scripted native Pi journey or historical metadata is not native
+session adoption, transcript access, canonical cancellation, shared Dev/Chat
+RuntimeSession acceptance or live provider qualification. #1121/#1173/#1211 stay
+open for those independent criteria.
 
 The previous forward receipt at CP #1340
 `06b07a35d4575740dddb60e072609457ce434bb5` used SDK 1.23.0/runtime-sdk 1.18.0/
