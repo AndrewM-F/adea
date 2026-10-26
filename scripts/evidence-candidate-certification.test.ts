@@ -1435,13 +1435,79 @@ describe('fail-closed certification boundaries', () => {
   })
 
   test('an exact committed base is accepted', () => {
-    const head = spawnSync('git', ['rev-parse', 'HEAD'], {
-      cwd: root,
-      encoding: 'utf8',
-    }).stdout.trim()
-    const result = runRunner(['--base', head, '--json'])
-    expect(result.status, result.stderr).toBe(0)
-    expect(JSON.parse(result.stdout).base.commit).toBe(head)
+    // This boundary needs real commits and the real CLI, not a scan of the
+    // growing production checkout. Broad report/manifest coverage remains
+    // in the command tests above; retain the normal five-second unit bound.
+    const scratch = mkdtempSync(join(tmpdir(), 'adea-certification-base-'))
+    const git = (...args: string[]) => {
+      const executed = spawnSync('git', args, { cwd: scratch, encoding: 'utf8' })
+      expect(executed.status, executed.stderr).toBe(0)
+      return executed.stdout.trim()
+    }
+    try {
+      mkdirSync(join(scratch, 'scripts'), { recursive: true })
+      mkdirSync(join(scratch, 'docs/plans'), { recursive: true })
+      for (const file of [
+        'evidence-candidate-certification.mjs',
+        'evidence-manifest.mjs',
+        'integration-inventory.mjs',
+      ])
+        writeFileSync(join(scratch, 'scripts', file), readFileSync(join(root, 'scripts', file)))
+      git('init', '-q', '-b', 'main')
+      const commit = () => {
+        git('add', '.')
+        git(
+          '-c',
+          'user.name=Fixture',
+          '-c',
+          'user.email=fixture@example.invalid',
+          'commit',
+          '-qm',
+          'fixture'
+        )
+        return git('rev-parse', 'HEAD')
+      }
+      const base = commit()
+      writeFileSync(
+        join(scratch, 'docs/plans/m18-evidence-manifest.json'),
+        JSON.stringify(
+          manifestFor([], {
+            repositories: {
+              adea: { name: 'adea-ai/adea', rootCommit: base, sourceSha: base },
+            },
+          })
+        )
+      )
+      const head = commit()
+      const run = (requestedBase: string) =>
+        spawnSync(
+          'bun',
+          [
+            join(scratch, 'scripts/evidence-candidate-certification.mjs'),
+            '--base',
+            requestedBase,
+            '--json',
+          ],
+          { cwd: scratch, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }
+        )
+      const result = run(head)
+      expect(result.status, result.stderr).toBe(0)
+      const report = JSON.parse(result.stdout)
+      expect(report.base).toMatchObject({ commit: head, clean: true })
+      expect(report.certification.certified).toBe(0)
+      // Neither a moving ref nor a well-shaped but absent commit is proof.
+      for (const rejected of ['main', '0'.repeat(40)]) {
+        const refused = run(rejected)
+        expect(refused.status, refused.stderr).toBe(1)
+        expect(refused.stderr).toContain('existing full 40-character commit SHA')
+      }
+      writeFileSync(join(scratch, 'uncommitted.txt'), 'unpublished fixture data')
+      const dirty = run(head)
+      expect(dirty.status, dirty.stderr).toBe(0)
+      expect(JSON.parse(dirty.stdout).base).toMatchObject({ commit: head, clean: false })
+    } finally {
+      rmSync(scratch, { recursive: true, force: true })
+    }
   })
 
   test('process startup errors and timeouts are failures even without JUnit', () => {
