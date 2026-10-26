@@ -283,6 +283,15 @@ export default defineConfig(({ command }) => ({
                   test: /lucide-solid\/dist\/source\/icons\/(archive|arrow-up|book-open|bot|download|external-link|file-text|message-square|lock-keyhole|mic|pencil|play|rotate-ccw|square-terminal|upload)\.jsx$/,
                   minShareCount: 2,
                 },
+                // Copy, file and trash are shared by cold Chat/Dev panes, never the
+                // startup graph. One chunk shares their import/factory boilerplate
+                // without pulling any component dependencies into those panes.
+                {
+                  name: 'document-action-icons',
+                  test: /lucide-solid\/dist\/source\/icons\/(copy|file|trash)\.jsx$/,
+                  includeDependenciesRecursively: false,
+                  minShareCount: 2,
+                },
                 // Two single-glyph chunks that only lazy panes import
                 // (Appearance, Plugins, Settings and Source control). Each is
                 // otherwise its own request; grouped, neither reaches a route's
