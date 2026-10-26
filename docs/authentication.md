@@ -106,6 +106,13 @@ Server modules and Better Auth server entry points are excluded from the client 
 - Verification and password-reset links are delivered through an injected, provider-neutral
   transport (`AuthDelivery`). The default transport fails closed when no transport is configured;
   the transport never sends from the auth service itself.
+- The sign-in page can request a verification resend through Better Auth's supported browser
+  `sendVerificationEmail` method. It sends only the normalized email and the existing safe return
+  target, retains no password in the check-email view, and uses the same generic status for
+  non-rate-limit outcomes so the resend flow does not disclose account state. Provider rate limits
+  remain visible as a wait-and-retry message. Sign-in controls are disabled until the client has
+  hydrated and attached its event handlers, preventing early interaction with server-rendered
+  markup from being silently lost.
 - `createAuthorizationState()` supplies state, nonce, PKCE verifier/challenge, five-minute expiry,
   exact redirect binding, timing-safe comparisons, and one-time consumption for the desktop
   broker.

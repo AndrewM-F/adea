@@ -7,32 +7,46 @@
 // test files in the same process are unaffected.
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import { normalizeEmail as normalizeEmailWithProductionRules } from '@adea-ai/auth/client'
+import { createSignal } from 'solid-js'
 
 GlobalRegistrator.register()
 
 type Attempt = { mode: 'sign-in' | 'sign-up'; email: string; password: string; name?: string }
+type ResendAttempt = { email: string; callbackURL: string }
 
 const attempts: Attempt[] = []
+const resendAttempts: ResendAttempt[] = []
 let providerError: unknown = null
 let normalizeFails = false
+let signInBehavior: () => Promise<void> = async () => undefined
+let resendBehavior: () => Promise<void> = async () => undefined
 
 const fakeClient = {
   authErrorCode: (failure: unknown) =>
     typeof failure === 'object' && failure !== null && 'code' in failure
       ? String((failure as { code: unknown }).code)
+          .trim()
+          .toLowerCase()
+          .replaceAll('-', '_')
       : null,
   normalizeEmail: (value: string) => {
     if (normalizeFails) throw new Error('normalize failed')
-    return value.trim().toLowerCase()
+    return normalizeEmailWithProductionRules(value)
   },
   createAuthClientAdapter: () => ({
     signIn: async (input: { email: string; password: string }) => {
       attempts.push({ mode: 'sign-in', ...input })
+      await signInBehavior()
       if (providerError) throw providerError
     },
     signUp: async (input: { email: string; password: string; name: string }) => {
       attempts.push({ mode: 'sign-up', ...input })
       if (providerError) throw providerError
+    },
+    resendVerificationEmail: async (input: ResendAttempt) => {
+      resendAttempts.push(input)
+      await resendBehavior()
     },
   }),
 }
@@ -52,8 +66,11 @@ afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
   attempts.length = 0
+  resendAttempts.length = 0
   providerError = null
   normalizeFails = false
+  signInBehavior = async () => undefined
+  resendBehavior = async () => undefined
 })
 
 afterAll(async () => {
@@ -81,6 +98,18 @@ function statusText(container: HTMLElement) {
   return container.querySelector('[role="status"]')?.textContent?.trim() ?? ''
 }
 
+function resendStatusText(container: HTMLElement) {
+  return container.querySelectorAll('[role="status"]')[1]?.textContent?.trim() ?? ''
+}
+
+function actionButton(container: HTMLElement, label: string) {
+  const match = [...container.querySelectorAll('button')].find(
+    (button) => button.textContent?.trim() === label
+  )
+  if (!match) throw new Error(`no action button named ${label}`)
+  return match
+}
+
 function modeButton(container: HTMLElement, label: string) {
   const match = [...container.querySelectorAll('button')].find(
     (button) => button.textContent?.trim() === label
@@ -94,6 +123,28 @@ async function settle() {
 }
 
 describe('sign-in form submit', () => {
+  test('sign-up labels remain programmatically associated with their controls', async () => {
+    const container = mount()
+    await settle()
+    modeButton(container, 'Create account').click()
+    await settle()
+
+    for (const [labelText, inputName] of [
+      ['Display name', 'name'],
+      ['Email', 'email'],
+      ['Password', 'password'],
+    ]) {
+      const label = [...container.querySelectorAll('label')].find(
+        (candidate) => candidate.textContent?.trim() === labelText
+      )
+      const input = field(container, inputName)
+      expect(label).toBeDefined()
+      expect(input.id).not.toBe('')
+      expect(label!.htmlFor).toBe(input.id)
+      expect([...(input.labels ?? [])]).toContain(label)
+    }
+  })
+
   test('sends the values the person typed, including the display name on sign-up', async () => {
     const container = mount()
     modeButton(container, 'Create account').click()
@@ -109,7 +160,7 @@ describe('sign-in form submit', () => {
       {
         mode: 'sign-up',
         name: 'Ada Person',
-        email: 'person@example.test',
+        email: 'Person@Example.test',
         password: 'correct-horse-1',
       },
     ])
@@ -166,7 +217,8 @@ describe('sign-in form submit', () => {
     expect(document.activeElement).toBe(container.querySelector('#check-email-title'))
     expect(
       [...container.querySelectorAll('button')].map((button) => button.textContent?.trim())
-    ).toEqual(['Edit email', 'Return to sign in'])
+    ).toEqual(['Resend verification email', 'Edit email', 'Return to sign in'])
+    expect(actionButton(container, 'Resend verification email').getAttribute('type')).toBe('button')
   })
 
   test('an unverified sign-in uses the same state and can return to sign in', async () => {
@@ -215,7 +267,7 @@ describe('sign-in form submit', () => {
 
     expect(container.querySelector('form')).not.toBeNull()
     expect(field(container, 'name').value).toBe('Ada Person')
-    expect(field(container, 'email').value).toBe('person@example.test')
+    expect(field(container, 'email').value).toBe('Person@Example.test')
     expect(field(container, 'password').value).toBe('')
     expect(submitButton(container).textContent).toContain('Create account')
     expect(document.activeElement).toBe(field(container, 'email'))
@@ -237,6 +289,201 @@ describe('sign-in form submit', () => {
     expect(container.querySelector('h2')).toBeNull()
     expect(statusText(container)).toContain('could not create that account')
     expect(submitButton(container).disabled).toBe(false)
+  })
+
+  test('resend preserves normalized mixed-case email and sends no password, then reports generically', async () => {
+    const container = mount()
+    field(container, 'email').value = ' Person@Example.test '
+    field(container, 'password').value = 'correct-horse-1'
+    providerError = { code: 'email_not_verified' }
+    submitButton(container).click()
+    await settle()
+
+    actionButton(container, 'Resend verification email').click()
+    await settle()
+
+    expect(resendAttempts).toEqual([{ email: 'Person@Example.test', callbackURL: '/' }])
+    expect(Object.keys(resendAttempts[0]).toSorted()).toEqual(['callbackURL', 'email'])
+    expect(resendStatusText(container)).toBe(
+      'If this address needs verification, a link may be on its way. Check your inbox and spam folder.'
+    )
+    expect(resendStatusText(container)).not.toMatch(/sent|not found|does not exist/i)
+  })
+
+  test('resend provider failures use the same anti-enumeration response', async () => {
+    const container = mount()
+    field(container, 'email').value = 'person@example.test'
+    field(container, 'password').value = 'correct-horse-1'
+    providerError = { code: 'email_not_verified' }
+    submitButton(container).click()
+    await settle()
+    resendBehavior = async () => {
+      throw { code: 'USER_NOT_FOUND', message: 'private provider detail' }
+    }
+
+    actionButton(container, 'Resend verification email').click()
+    await settle()
+
+    expect(resendStatusText(container)).toBe(
+      'If this address needs verification, a link may be on its way. Check your inbox and spam folder.'
+    )
+    expect(resendStatusText(container)).not.toContain('private provider detail')
+  })
+
+  test('resend explains provider rate limits without exposing account state', async () => {
+    const container = mount()
+    field(container, 'email').value = 'person@example.test'
+    field(container, 'password').value = 'correct-horse-1'
+    providerError = { code: 'email_not_verified' }
+    submitButton(container).click()
+    await settle()
+    resendBehavior = async () => {
+      throw { code: 'TOO_MANY_REQUESTS' }
+    }
+
+    actionButton(container, 'Resend verification email').click()
+    await settle()
+
+    expect(resendStatusText(container)).toBe('Too many attempts. Wait a moment, then try again.')
+  })
+
+  test('a resend is single-flight and its completion cannot overwrite the edit-email flow', async () => {
+    const container = mount()
+    field(container, 'email').value = 'Person@Example.test'
+    field(container, 'password').value = 'correct-horse-1'
+    providerError = { code: 'email_not_verified' }
+    submitButton(container).click()
+    await settle()
+    let resolveResend!: () => void
+    const resendGate = new Promise<void>((resolve) => {
+      resolveResend = resolve
+    })
+    resendBehavior = () => resendGate
+
+    const resend = actionButton(container, 'Resend verification email')
+    resend.click()
+    resend.click()
+    await settle()
+    expect(resendAttempts).toHaveLength(1)
+    expect(resend.disabled).toBe(true)
+    expect(resendStatusText(container)).toContain('Requesting')
+
+    actionButton(container, 'Edit email').click()
+    await settle()
+    resolveResend()
+    await settle()
+
+    expect(container.querySelector('form')).not.toBeNull()
+    expect(field(container, 'email').value).toBe('Person@Example.test')
+    expect(field(container, 'password').value).toBe('')
+    expect(document.activeElement).toBe(field(container, 'email'))
+    expect(resendStatusText(container)).toBe('')
+  })
+
+  test('changing auth mode invalidates an older credential completion', async () => {
+    const container = mount()
+    field(container, 'email').value = 'person@example.test'
+    field(container, 'password').value = 'correct-horse-1'
+    providerError = { code: 'email_not_verified' }
+    let resolveSignIn!: () => void
+    const signInGate = new Promise<void>((resolve) => {
+      resolveSignIn = resolve
+    })
+    signInBehavior = () => signInGate
+
+    submitButton(container).click()
+    await settle()
+    expect(attempts).toHaveLength(1)
+    modeButton(container, 'Create account').click()
+    resolveSignIn()
+    await settle()
+
+    expect(container.querySelector('form')).not.toBeNull()
+    expect(field(container, 'name')).toBeDefined()
+    expect(container.querySelector('h2')).toBeNull()
+    expect(submitButton(container).disabled).toBe(false)
+  })
+
+  test('a delayed client load cannot submit credentials after the user changes mode', async () => {
+    let loadCount = 0
+    let releaseLoad: (() => void) | undefined
+    const delayedLoader: Loader = () => {
+      loadCount += 1
+      // Mount warms the chunk; only the submitted request is deliberately held.
+      if (loadCount === 1) return Promise.resolve(fakeClient as never)
+      return new Promise((resolve) => {
+        releaseLoad = () => resolve(fakeClient as never)
+      })
+    }
+    const container = mount(delayedLoader)
+    field(container, 'email').value = 'person@example.test'
+    field(container, 'password').value = 'correct-horse-1'
+    submitButton(container).click()
+    await settle()
+    modeButton(container, 'Create account').click()
+    releaseLoad?.()
+    await settle()
+
+    expect(attempts).toEqual([])
+    expect(container.querySelector('form')).not.toBeNull()
+    expect(field(container, 'name')).toBeDefined()
+  })
+
+  test('an unmounted check-email view ignores a pending resend completion', async () => {
+    const initialPath = window.location.pathname
+    const container = mount()
+    field(container, 'email').value = 'person@example.test'
+    field(container, 'password').value = 'correct-horse-1'
+    providerError = { code: 'email_not_verified' }
+    submitButton(container).click()
+    await settle()
+    let resolveResend!: () => void
+    const resendGate = new Promise<void>((resolve) => {
+      resolveResend = resolve
+    })
+    resendBehavior = () => resendGate
+    actionButton(container, 'Resend verification email').click()
+    await settle()
+    expect(resendAttempts).toHaveLength(1)
+
+    disposers.pop()?.()
+    resolveResend()
+    await settle()
+
+    // No completion callback navigates the page or exposes provider details.
+    expect(window.location.pathname).toBe(initialPath)
+    expect(container.textContent).not.toContain('private provider detail')
+  })
+
+  test('a changed return target invalidates an in-flight resend completion', async () => {
+    const [returnTo, setReturnTo] = createSignal('/')
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    disposers.push(
+      render(() => <SignInForm returnTo={returnTo()} loadAuthClient={loadFake} />, container)
+    )
+    field(container, 'email').value = 'person@example.test'
+    field(container, 'password').value = 'correct-horse-1'
+    providerError = { code: 'email_not_verified' }
+    submitButton(container).click()
+    await settle()
+    let resolveResend!: () => void
+    const resendGate = new Promise<void>((resolve) => {
+      resolveResend = resolve
+    })
+    resendBehavior = () => resendGate
+    actionButton(container, 'Resend verification email').click()
+    await settle()
+
+    setReturnTo('/another-safe-target')
+    await settle()
+    resolveResend()
+    await settle()
+
+    expect(resendAttempts).toEqual([{ email: 'person@example.test', callbackURL: '/' }])
+    expect(container.querySelector('h2')?.textContent).toBe('Check your email')
+    expect(resendStatusText(container)).toBe('')
+    expect(actionButton(container, 'Resend verification email').disabled).toBe(false)
   })
 
   test('a rejected client import shows the load message and releases pending', async () => {

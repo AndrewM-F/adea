@@ -1,4 +1,4 @@
-import { createSignal, onMount, Show } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import type * as AuthClient from '@adea-ai/auth/client'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -13,6 +13,10 @@ type AuthView = 'form' | 'check-email'
 const LOAD_FAILURE_MESSAGE = 'Adea could not load sign-in. Check your connection and try again.'
 const CHECK_EMAIL_MESSAGE =
   'Check your inbox for a verification link to continue. If you don’t see it, check your spam folder.'
+const RESEND_PENDING_MESSAGE = 'Requesting a verification link…'
+const RESEND_GENERIC_MESSAGE =
+  'If this address needs verification, a link may be on its way. Check your inbox and spam folder.'
+const RESEND_RATE_LIMIT_MESSAGE = 'Too many attempts. Wait a moment, then try again.'
 
 /**
  * Maps a provider failure to copy the person can act on. The provider's own
@@ -35,6 +39,7 @@ function messageForFailure(code: string | null, mode: AuthMode): string {
     case 'email_address_invalid':
       return 'That email address does not look valid. Check it and try again.'
     case 'over_request_rate_limit':
+    case 'too_many_requests':
       return 'Too many attempts. Wait a moment, then try again.'
     case 'session_expired':
     case 'session_not_found':
@@ -67,22 +72,57 @@ export function SignInForm(props: {
   const [view, setView] = createSignal<AuthView>('form')
   const [error, setError] = createSignal('')
   const [pending, setPending] = createSignal(false)
+  const [interactiveReady, setInteractiveReady] = createSignal(false)
+  const [resendPending, setResendPending] = createSignal(false)
+  const [resendStatus, setResendStatus] = createSignal('')
   const [displayName, setDisplayName] = createSignal('')
   const [emailValue, setEmailValue] = createSignal('')
   const loadAuthClient = () => (props.loadAuthClient ?? loadDefaultAuthClient)()
   let emailInput: HTMLInputElement | undefined
   let checkEmailTitle: HTMLHeadingElement | undefined
+  let operationVersion = 0
+  let isMounted = true
+  let lastReturnTo = props.returnTo
+
+  // Async auth completions must not change state or navigate after this view is
+  // replaced. UI transitions also advance the version to invalidate work that
+  // the user has explicitly left behind.
+  onCleanup(() => {
+    isMounted = false
+    operationVersion += 1
+  })
+
+  const isCurrentOperation = (version: number) => isMounted && version === operationVersion
+
+  function invalidateOperations() {
+    operationVersion += 1
+    setPending(false)
+    setResendPending(false)
+  }
+
+  createEffect(() => {
+    const returnTo = props.returnTo
+    if (returnTo !== lastReturnTo) {
+      lastReturnTo = returnTo
+      invalidateOperations()
+      setResendStatus('')
+    }
+  })
 
   // The auth client is a deferred chunk (it stays out of the workspace boot
   // graph on purpose); warm it at form mount so submit doesn't pay the import.
   // A failed warm-up is not reported here: submit loads the client again and
-  // shows the load message if it still fails.
+  // shows the load message if it still fails. Auth controls also stay disabled
+  // until this mount: the browser can paint server HTML before the app's async
+  // hydration finishes, and accepting a click in that gap silently loses it.
   onMount(() => {
+    setInteractiveReady(true)
     loadAuthClient().catch(() => undefined)
   })
 
   async function submit(event: SubmitEvent & { currentTarget: HTMLFormElement }) {
     event.preventDefault()
+    if (pending()) return
     // Read the fields before pending is set: the inputs are disabled while
     // pending, and disabled controls are left out of FormData.
     const data = new FormData(event.currentTarget)
@@ -92,6 +132,7 @@ export function SignInForm(props: {
     const password = String(data.get('password') ?? '')
     setError('')
     setPending(true)
+    const operation = ++operationVersion
 
     // Every step runs inside the try so any failure releases pending with a
     // message. The client import is inside it too: the chunk can fail to load
@@ -101,6 +142,7 @@ export function SignInForm(props: {
     let auth: typeof AuthClient | undefined
     try {
       auth = await loadAuthClient()
+      if (!isCurrentOperation(operation)) return
       const email = auth.normalizeEmail(rawEmail)
       setDisplayName(name)
       setEmailValue(email)
@@ -110,32 +152,73 @@ export function SignInForm(props: {
       } else {
         await authentication.signIn({ email, password })
       }
+      if (!isCurrentOperation(operation)) return
       window.location.assign(props.returnTo)
     } catch (failure) {
+      if (!isCurrentOperation(operation)) return
       const code = auth?.authErrorCode(failure) ?? null
       if (code === 'email_not_confirmed' || code === 'email_not_verified') {
         // Better Auth returns a token-less response for verification-pending
         // signups and synthetic duplicate signups. Keep the same generic
         // message for both, and never claim that the transport delivered mail.
         setView('check-email')
-        queueMicrotask(() => checkEmailTitle?.focus())
+        setResendStatus('')
+        queueMicrotask(() => {
+          if (isCurrentOperation(operation) && view() === 'check-email') checkEmailTitle?.focus()
+        })
       } else {
         setError(auth ? messageForFailure(code, currentMode) : LOAD_FAILURE_MESSAGE)
       }
-      setPending(false)
+    } finally {
+      if (isCurrentOperation(operation)) setPending(false)
     }
   }
 
   function changeMode(nextMode: AuthMode) {
+    if (nextMode !== mode()) invalidateOperations()
     setMode(nextMode)
     setError('')
   }
 
   function returnToForm(nextMode = mode()) {
+    invalidateOperations()
     setMode(nextMode)
     setError('')
+    setResendStatus('')
     setView('form')
-    queueMicrotask(() => emailInput?.focus())
+    queueMicrotask(() => {
+      if (isMounted && view() === 'form') emailInput?.focus()
+    })
+  }
+
+  async function resendVerificationEmail() {
+    if (pending() || resendPending() || view() !== 'check-email') return
+    const email = emailValue()
+    setResendStatus('')
+    setResendPending(true)
+    const operation = ++operationVersion
+    let auth: typeof AuthClient | undefined
+
+    try {
+      auth = await loadAuthClient()
+      if (!isCurrentOperation(operation)) return
+      await auth.createAuthClientAdapter().resendVerificationEmail({
+        email,
+        callbackURL: props.returnTo,
+      })
+      if (!isCurrentOperation(operation)) return
+      setResendStatus(RESEND_GENERIC_MESSAGE)
+    } catch (failure) {
+      if (!isCurrentOperation(operation)) return
+      const code = auth?.authErrorCode(failure) ?? null
+      setResendStatus(
+        code === 'over_request_rate_limit' || code === 'too_many_requests'
+          ? RESEND_RATE_LIMIT_MESSAGE
+          : RESEND_GENERIC_MESSAGE
+      )
+    } finally {
+      if (isCurrentOperation(operation)) setResendPending(false)
+    }
   }
 
   return (
@@ -148,6 +231,7 @@ export function SignInForm(props: {
               attached
               class="w-full"
               aria-label="Choose authentication mode"
+              disabled={!interactiveReady()}
               value={mode()}
               onChange={(value: string | null) => {
                 if (value === 'sign-in' || value === 'sign-up') changeMode(value)
@@ -168,7 +252,7 @@ export function SignInForm(props: {
                     name="name"
                     autocomplete="name"
                     required
-                    disabled={pending()}
+                    disabled={!interactiveReady() || pending()}
                     size="lg"
                     value={displayName()}
                   />
@@ -183,7 +267,7 @@ export function SignInForm(props: {
                   autocomplete="email"
                   inputmode="email"
                   required
-                  disabled={pending()}
+                  disabled={!interactiveReady() || pending()}
                   size="lg"
                   value={emailValue()}
                 />
@@ -196,7 +280,7 @@ export function SignInForm(props: {
                   autocomplete={mode() === 'sign-up' ? 'new-password' : 'current-password'}
                   minLength={8}
                   required
-                  disabled={pending()}
+                  disabled={!interactiveReady() || pending()}
                   size="lg"
                 />
               </FormField>
@@ -209,7 +293,7 @@ export function SignInForm(props: {
                 </Show>
               </div>
 
-              <Button type="submit" size="lg" disabled={pending()}>
+              <Button type="submit" size="lg" disabled={!interactiveReady() || pending()}>
                 {pending()
                   ? mode() === 'sign-up'
                     ? 'Creating account…'
@@ -235,11 +319,26 @@ export function SignInForm(props: {
           <p class="auth-introduction" role="status" aria-live="polite" aria-atomic="true">
             {CHECK_EMAIL_MESSAGE}
           </p>
+          <p role="status" aria-live="polite" aria-atomic="true">
+            {resendPending() ? RESEND_PENDING_MESSAGE : resendStatus()}
+          </p>
           <div class="grid gap-2 sm:grid-cols-2">
-            <Button type="button" onClick={() => returnToForm()}>
+            <Button
+              type="button"
+              disabled={!interactiveReady() || resendPending()}
+              onClick={resendVerificationEmail}
+            >
+              {resendPending() ? 'Sending verification email…' : 'Resend verification email'}
+            </Button>
+            <Button type="button" disabled={!interactiveReady()} onClick={() => returnToForm()}>
               Edit email
             </Button>
-            <Button type="button" variant="outline" onClick={() => returnToForm('sign-in')}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!interactiveReady()}
+              onClick={() => returnToForm('sign-in')}
+            >
               Return to sign in
             </Button>
           </div>

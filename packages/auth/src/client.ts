@@ -7,7 +7,7 @@ import {
   type AuthRegistration,
 } from './adapter'
 import { createBetterAuthDriver } from './better-auth-driver'
-import { AUTH_ERROR_CODES, AuthProviderError } from './errors'
+import { AUTH_ERROR_CODES, AuthProviderError, providerError } from './errors'
 import type { ProviderSessionInput } from './session'
 
 // The browser needs the failure-code mapper to explain a rejected sign-in,
@@ -17,6 +17,15 @@ export { normalizeEmail } from './normalize'
 
 type AuthResponse<T> = Promise<{ data: T | null; error: unknown }>
 type CredentialCallResult = Promise<{ data: unknown; error: unknown }>
+
+export type VerificationEmailRequest = Readonly<{
+  email: string
+  callbackURL: string
+}>
+
+export type AuthClientAdapter = AuthAdapter & {
+  resendVerificationEmail(input: VerificationEmailRequest): Promise<void>
+}
 
 type CredentialPayload = {
   token?: unknown
@@ -44,9 +53,25 @@ export type BetterAuthBrowserClient = {
   }): Promise<{ data: ProviderSessionInput | null; error: unknown }>
   listSessions(): AuthResponse<Array<{ id: string; token: string }>>
   revokeSession(input: { token: string }): AuthResponse<unknown>
+  sendVerificationEmail(input: { email: string; callbackURL?: string }): CredentialCallResult
   signIn: { email(credentials: AuthCredentials): CredentialCallResult }
   signUp: { email(registration: AuthRegistration): CredentialCallResult }
   signOut(): AuthResponse<unknown>
+}
+
+function browserProviderError(error: unknown): AuthProviderError {
+  // Better Auth 1.6.23's verification endpoint rate limiter returns HTTP 429
+  // with a message-only body. Preserve the actionable rate-limit state without
+  // forwarding that provider message (which may contain request details).
+  if (
+    error &&
+    typeof error === 'object' &&
+    'status' in error &&
+    (error as { status?: unknown }).status === 429
+  ) {
+    return new AuthProviderError(AUTH_ERROR_CODES.overRequestRateLimit)
+  }
+  return providerError(error)
 }
 
 /**
@@ -58,7 +83,7 @@ export type BetterAuthBrowserClient = {
  */
 export function createAuthClientAdapter(
   client: BetterAuthBrowserClient = createAuthClient()
-): AuthAdapter {
+): AuthClientAdapter {
   // `signIn.email` / `signUp.email` return the credential payload, never a
   // session: `{ redirect, token, url, user }` on success and `{ token: null,
   // user }` for a verification-required signup. Returning the payload would
@@ -93,7 +118,7 @@ export function createAuthClientAdapter(
     return { data: session.data, error: null }
   }
 
-  return createAuthAdapter(
+  const adapter = createAuthAdapter(
     createBetterAuthDriver({
       getSession: (options) => client.getSession(options ? { query: options } : undefined),
       listSessions: () => client.listSessions(),
@@ -104,4 +129,22 @@ export function createAuthClientAdapter(
     }),
     { provider: 'better-auth' }
   )
+
+  return {
+    ...adapter,
+    async resendVerificationEmail(input) {
+      // Keep this at the Better Auth client boundary: the provider-neutral
+      // credential adapter never needs to know about verification email
+      // delivery, and this request carries no password or session data.
+      try {
+        const result = await client.sendVerificationEmail({
+          email: input.email,
+          callbackURL: input.callbackURL,
+        })
+        if (result.error) throw browserProviderError(result.error)
+      } catch (error) {
+        throw browserProviderError(error)
+      }
+    },
+  }
 }

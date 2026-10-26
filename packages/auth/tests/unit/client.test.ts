@@ -29,6 +29,7 @@ function fakeClient(overrides: Partial<BetterAuthBrowserClient> = {}): BetterAut
     getSession: async () => ({ data: { session, user }, error: null }),
     listSessions: async () => ({ data: [], error: null }),
     revokeSession: async () => ({ data: { status: true }, error: null }),
+    sendVerificationEmail: async () => ({ data: { status: true }, error: null }),
     signIn: { email: async () => ({ data: credentialPayload, error: null }) },
     signUp: { email: async () => ({ data: credentialPayload, error: null }) },
     signOut: async () => ({ data: { success: true }, error: null }),
@@ -84,6 +85,60 @@ describe('Better Auth browser client adapter', () => {
     })
     expect(result.session.expiresAt).toBe(session.expiresAt.toISOString())
     expect(result.profile.email).toBe(user.email)
+  })
+
+  test('resend calls Better Auth with only the normalized email and callback URL', async () => {
+    const calls: unknown[] = []
+    const client = fakeClient({
+      sendVerificationEmail: async (input) => {
+        calls.push(input)
+        return { data: { status: true }, error: null }
+      },
+    })
+
+    await createAuthClientAdapter(client).resendVerificationEmail({
+      email: 'operator@example.test',
+      callbackURL: '/return-here',
+    })
+
+    expect(calls).toEqual([{ email: 'operator@example.test', callbackURL: '/return-here' }])
+    expect(Object.keys(calls[0] as object).toSorted()).toEqual(['callbackURL', 'email'])
+  })
+
+  test('resend rejects with a sanitized provider error code', async () => {
+    const client = fakeClient({
+      sendVerificationEmail: async () => ({
+        data: null,
+        error: { code: 'TOO_MANY_REQUESTS', message: 'private provider detail' },
+      }),
+    })
+    const failure = await capture(
+      createAuthClientAdapter(client).resendVerificationEmail({
+        email: 'operator@example.test',
+        callbackURL: '/',
+      })
+    )
+
+    expect(failure).toMatchObject({ code: 'too_many_requests' })
+    expect((failure as Error).message).not.toContain('private provider detail')
+  })
+
+  test('resend normalizes a message-only HTTP 429 to the stable rate-limit code', async () => {
+    const client = fakeClient({
+      sendVerificationEmail: async () => ({
+        data: null,
+        error: { status: 429, body: { message: 'private rate-limit detail' } },
+      }),
+    })
+    const failure = await capture(
+      createAuthClientAdapter(client).resendVerificationEmail({
+        email: 'operator@example.test',
+        callbackURL: '/',
+      })
+    )
+
+    expect(failure).toMatchObject({ code: 'over_request_rate_limit' })
+    expect((failure as Error).message).not.toContain('private rate-limit detail')
   })
 
   test('session reads, refresh, revocation and sign-out use the browser client', async () => {
@@ -244,5 +299,68 @@ describe('Better Auth browser client adapter', () => {
     // the session endpoint after it.
     expect(requests).toContain('POST /api/auth/sign-in/email')
     expect(requests).toContain('GET /api/auth/get-session')
+  })
+
+  test('manual verification resend uses the pinned Better Auth browser endpoint', async () => {
+    const requests: Array<{ method: string; path: string; body: unknown }> = []
+    const client = createAuthClient({
+      baseURL: 'http://localhost:8787/api/auth',
+      fetchOptions: {
+        customFetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const href =
+            typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+          requests.push({
+            method: init?.method ?? 'GET',
+            path: new URL(href).pathname,
+            body: typeof init?.body === 'string' ? JSON.parse(init.body) : null,
+          })
+          return new Response(JSON.stringify({ status: true }), {
+            headers: { 'content-type': 'application/json' },
+            status: 200,
+          })
+        },
+      },
+    })
+
+    await createAuthClientAdapter(client).resendVerificationEmail({
+      email: 'operator@example.test',
+      callbackURL: '/return-here',
+    })
+
+    expect(requests).toEqual([
+      {
+        method: 'POST',
+        path: '/api/auth/send-verification-email',
+        body: { email: 'operator@example.test', callbackURL: '/return-here' },
+      },
+    ])
+  })
+
+  test('the pinned Better Auth browser client preserves a message-only HTTP 429 for safe mapping', async () => {
+    const requests: string[] = []
+    const client = createAuthClient({
+      baseURL: 'http://localhost:8787/api/auth',
+      fetchOptions: {
+        customFetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const href =
+            typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+          requests.push(`${init?.method ?? 'GET'} ${new URL(href).pathname}`)
+          return new Response(JSON.stringify({ message: 'private rate-limit detail' }), {
+            headers: { 'content-type': 'application/json' },
+            status: 429,
+          })
+        },
+      },
+    })
+    const failure = await capture(
+      createAuthClientAdapter(client).resendVerificationEmail({
+        email: 'operator@example.test',
+        callbackURL: '/',
+      })
+    )
+
+    expect(requests).toEqual(['POST /api/auth/send-verification-email'])
+    expect(failure).toMatchObject({ code: 'over_request_rate_limit' })
+    expect((failure as Error).message).not.toContain('private rate-limit detail')
   })
 })
