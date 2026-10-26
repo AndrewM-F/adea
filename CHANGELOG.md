@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.105.0](https://github.com/adea-ai/adea/compare/v0.104.0...v0.105.0) (2026-10-26)
+
+
+### Features
+
+* **pi:** attest canonical lead message input provenance ([#1649](https://github.com/adea-ai/adea/issues/1649)) ([e3a2fe5](https://github.com/adea-ai/adea/commit/e3a2fe59075333b585470bb39a4185561898c0dc))
+* **web:** consume verified Pi child historical references ([#1640](https://github.com/adea-ai/adea/issues/1640)) ([e5e5b03](https://github.com/adea-ai/adea/commit/e5e5b0340602fce99c56ebb1191835abd7385fd6))
+
+
+### Bug Fixes
+
+* **auth:** add safe verification email resend control ([#1647](https://github.com/adea-ai/adea/issues/1647)) ([230722b](https://github.com/adea-ai/adea/commit/230722b6e12a2b40d3f48f57ddf88c5f73679939))
+* **auth:** clarify verification next step ([#1645](https://github.com/adea-ai/adea/issues/1645)) ([3fe649e](https://github.com/adea-ai/adea/commit/3fe649e68f1dad006a2152a91ea7f023e2303bba))
+* **auth:** log bounded email delivery failure codes ([#1646](https://github.com/adea-ai/adea/issues/1646)) ([703b3e0](https://github.com/adea-ai/adea/commit/703b3e02c6d4967ba0cb2dd0a9207cac376c8730))
+* **deps:** update dependency @adea-ai/ui to v0.146.10 ([#1653](https://github.com/adea-ai/adea/issues/1653)) ([8062698](https://github.com/adea-ai/adea/commit/80626984ae0112fd881212530bbb228cc89d2660))
+* **desktop:** canonicalize watcher fixture roots ([#1643](https://github.com/adea-ai/adea/issues/1643)) ([3fc6bfc](https://github.com/adea-ai/adea/commit/3fc6bfc09a3d7750e44e0abc3a5f9274bd2f51e6))
+* **pi:** reject fenced source authority projections ([#1652](https://github.com/adea-ai/adea/issues/1652)) ([4273041](https://github.com/adea-ai/adea/commit/4273041475ffc8c9f6d884e784fedcea890357ab))
+* **web:** replace the old HQ favicon with the theme-following Octy icon ([#1636](https://github.com/adea-ai/adea/issues/1636)) ([d40fb44](https://github.com/adea-ai/adea/commit/d40fb447a708fed84d03ea50a2cb12e2257aff3e))
+
+
+### Documentation
+
+* **acceptance:** reconcile installed evidence with merged PR head ([#1648](https://github.com/adea-ai/adea/issues/1648)) ([46cf5a6](https://github.com/adea-ai/adea/commit/46cf5a663974c8c7cdf8b18b56e44ce15c18e9ff))
+* **acceptance:** record current Railway lifecycle gates ([#1644](https://github.com/adea-ai/adea/issues/1644)) ([fbed548](https://github.com/adea-ai/adea/commit/fbed548047b19cc63a11ebae9a99ee1d032097cc))
+* **groups:** qualify canonical grant acceptance for [#1178](https://github.com/adea-ai/adea/issues/1178) ([#1650](https://github.com/adea-ai/adea/issues/1650)) ([683f16c](https://github.com/adea-ai/adea/commit/683f16cb805374720b0c81a9024be3d5f327db43))
+
+
+### Tests
+
+* **desktop:** prove native watcher readiness and target events ([#1654](https://github.com/adea-ai/adea/issues/1654)) ([48e53a9](https://github.com/adea-ai/adea/commit/48e53a94e7c3f88bd6703dff41b698ed23cdaa21))
+* **e2e:** refresh reviewed Darwin visual baselines ([#1641](https://github.com/adea-ai/adea/issues/1641)) ([b67d072](https://github.com/adea-ai/adea/commit/b67d072c73615c3b075b9b44b8c973b98dc72ff2))
+* **evidence:** bound exact-base CLI fixture ([#1655](https://github.com/adea-ai/adea/issues/1655)) ([5a57cd6](https://github.com/adea-ai/adea/commit/5a57cd6b4f728694bcadbc9a9717e68a787979af))
+* **pi:** qualify joined same-owner historical reader ([#1642](https://github.com/adea-ai/adea/issues/1642)) ([0454158](https://github.com/adea-ai/adea/commit/0454158191cc26be727fc475aad5d77213752fd8))
+
 ## [0.104.0](https://github.com/adea-ai/adea/compare/v0.103.0...v0.104.0) (2026-10-25)
 
 
