@@ -4,6 +4,9 @@ This acceptance plan covers a new PostgreSQL target for fresh accounts. It recor
 what must be proved before a Railway database change can proceed. It does not
 authorize provisioning, traffic changes, deployment or the start of the cost week.
 
+For the current post-migration state, see the
+[fresh-account acceptance status](../evidence/fresh-account-acceptance-status-2026-10-26.md).
+
 The application, authentication provider and Control Plane own separate migration
 boundaries. A successful migration of one does not initialize the others.
 
