@@ -7,10 +7,12 @@ import { createWorkspaceWithOwner } from '../../src/workspaces'
 import { ensureWorkspaceLead } from '../../src/agents'
 import { createDirectAgentTopic } from '../../src/conversations'
 import { createLeadTurn } from '../../src/lead-turns'
+import type { RequestedRoleModelSelections } from '../../src/lead-model-selections'
 import { agents, messages, workspaceMemberships, workspaces } from '../../src/schema'
 import {
   serializeLeadInputComponent,
   withCurrentLeadInputComponent,
+  withCurrentLeadInputEvidence,
   withCurrentLeadInputComponentAccess,
   type LeadInputComponent,
 } from '../../src/lead-input-provenance'
@@ -22,7 +24,7 @@ describe.skipIf(!url)('canonical message input provenance', () => {
     connection = createDatabase(url!)
   })
   afterAll(() => connection.close())
-  async function fixture() {
+  async function fixture(requestedModelSelections?: RequestedRoleModelSelections) {
     const actor = await createTemporaryUserSession(connection.db, {
       credentialDigest: crypto.randomUUID(),
       expiresAt: new Date(Date.now() + 60_000),
@@ -48,6 +50,7 @@ describe.skipIf(!url)('canonical message input provenance', () => {
     const prompt = 'Exact UTF-8 🐙\n"quoted" input'
     const admitted = await createLeadTurn(connection.db, workspace.id, topic.id, actor.principal, {
       bodyText: prompt,
+      ...(requestedModelSelections ? { requestedModelSelections } : {}),
       idempotencyKey: crypto.randomUUID(),
     })
     const component = (await withCurrentLeadInputComponent(
@@ -77,6 +80,98 @@ describe.skipIf(!url)('canonical message input provenance', () => {
     expect(await f.access()).toBe(serializeLeadInputComponent(f.component))
     expect(serializeLeadInputComponent(f.component)).not.toContain(f.prompt)
   })
+  test('pairs the complete canonical product and derived component in one held read', async () => {
+    const selections = {
+      lead: { selectionRef: `msel_${'a'.repeat(32)}`, selectionRevision: 2 },
+      child: { selectionRef: `msel_${'b'.repeat(32)}`, selectionRevision: 3 },
+    }
+    const f = await fixture(selections)
+    const evidence = await withCurrentLeadInputEvidence(
+      connection.db,
+      f.workspace.controlPlaneWorkspaceId!,
+      f.component.intentId,
+      async (pair) => pair
+    )
+    expect(evidence).toBeDefined()
+    expect(evidence!.product.prompt).toBe(f.prompt)
+    expect(evidence!.product.actorUserId).toBe(f.actor.principal.userId)
+    expect(evidence!.product.audience).toContain(`user:${f.actor.principal.userId}`)
+    expect(evidence!.product.requestedModelSelections).toEqual(selections)
+    expect(evidence!.component).toEqual(f.component)
+    expect(evidence!.component.profile.profileId).toBe(evidence!.product.profileId)
+    expect(evidence!.component.source.ref).toBe(`message:${evidence!.product.messageId}`)
+    expect(Object.isFrozen(evidence)).toBe(true)
+    expect(Object.isFrozen(evidence!.product)).toBe(true)
+  })
+
+  test('holds the canonical message lock through the paired callback', async () => {
+    const f = await fixture()
+    const writer = createDatabase(url!, { maxConnections: 1 })
+    let enter!: () => void
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve
+    })
+    let release!: () => void
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const reading = withCurrentLeadInputEvidence(
+      connection.db,
+      f.workspace.controlPlaneWorkspaceId!,
+      f.component.intentId,
+      async (pair) => {
+        enter()
+        await held
+        return pair
+      }
+    )
+    let changing: Promise<unknown> | undefined
+    try {
+      await Promise.race([
+        entered,
+        reading.then(() => {
+          throw new Error('Reader finished without held callback')
+        }),
+      ])
+      const [{ pid }] = await writer.client<{ pid: number }[]>`select pg_backend_pid() as pid`
+      changing =
+        writer.client`update app.messages set body_text = 'Changed after disclosure', version = 2, edited_at = now() where id = ${f.component.audienceReference.messageId}`.then(
+          (rows) => rows
+        )
+      let blocked = false
+      const deadline = Date.now() + 1500
+      while (Date.now() < deadline) {
+        const [{ count }] = await connection.client<
+          { count: number }[]
+        >`select cardinality(pg_blocking_pids(${pid})) as count`
+        if (count > 0) {
+          blocked = true
+          break
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      expect(blocked).toBe(true)
+      release()
+      const pair = await reading
+      expect(pair!.product.prompt).toBe(f.prompt)
+      expect(pair!.component).toEqual(f.component)
+      await changing
+      await expect(
+        withCurrentLeadInputEvidence(
+          connection.db,
+          f.workspace.controlPlaneWorkspaceId!,
+          f.component.intentId,
+          async (retained) => retained
+        )
+      ).rejects.toThrow('Lead turn unavailable')
+    } finally {
+      release()
+      await reading
+      await changing
+      await writer.close()
+    }
+  })
+
   test('rejects forged digest, source identity, audience and profile pins without disclosure', async () => {
     const f = await fixture()
     for (const component of [

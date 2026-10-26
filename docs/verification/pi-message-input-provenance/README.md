@@ -36,3 +36,20 @@ existing reader/route ownership; those paths are deliberately untouched here.
 Validation uses a real disposable canonical database for row identity, raw-byte
 digest, current access, revocation, message-edit and profile-change controls, plus
 pure web adapter rejection controls. No deployed/native acceptance follows.
+
+## Paired canonical evidence (dependent follow-up)
+
+`withCurrentLeadInputEvidence` discloses `{ product, component }` inside one
+`withCurrentLeadTurnProduct` authorization callback. `product` is the complete
+existing `CurrentLeadTurnProduct`: it retains original actor, full audience,
+profile pins and optional requested model selections used by the existing
+`scopeRef` calculation. `component` is derived from that exact product. The
+component-only helper delegates to this same read; it does not issue another
+product query. No caller-echoed scope reference or separately raced snapshot is
+accepted. The pair and product are frozen; no new serialized transport or
+access grant is activated.
+
+CP must validate the pair against its existing scope reference/admission/plan
+and bind raw UTF-8 message hashing independently from the native canonical-JSON
+input digest. Later system prompts, tool outcomes, prior turns and compaction
+still require their own proven dependency closure.

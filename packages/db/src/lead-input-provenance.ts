@@ -86,11 +86,13 @@ export function serializeLeadInputComponent(value: LeadInputComponent): string {
 }
 
 /** No grant, entry ID, ContextPackage or full-input completeness is created here. */
-export function withCurrentLeadInputComponent<T>(
+export function withCurrentLeadInputEvidence<T>(
   database: AgentHqDatabase | AgentHqTransaction,
   controlPlaneWorkspaceId: string,
   intentId: string,
-  disclose: (value: LeadInputComponent) => Promise<T>
+  disclose: (
+    value: Readonly<{ product: CurrentLeadTurnProduct; component: LeadInputComponent }>
+  ) => Promise<T>
 ) {
   return database.transaction((tx) =>
     withCurrentLeadTurnProduct(tx, controlPlaneWorkspaceId, intentId, async (product) => {
@@ -101,8 +103,23 @@ export function withCurrentLeadInputComponent<T>(
         .for('share')
       if (!channel || channel.projectId !== null || channel.kind !== 'direct_agent')
         return undefined
-      return disclose(component(product))
+      return disclose(Object.freeze({ product, component: component(product) }))
     })
+  )
+}
+
+/** Component-only compatibility projection of the same single canonical read. */
+export function withCurrentLeadInputComponent<T>(
+  database: AgentHqDatabase | AgentHqTransaction,
+  controlPlaneWorkspaceId: string,
+  intentId: string,
+  disclose: (value: LeadInputComponent) => Promise<T>
+) {
+  return withCurrentLeadInputEvidence(
+    database,
+    controlPlaneWorkspaceId,
+    intentId,
+    async (evidence) => disclose(evidence.component)
   )
 }
 
