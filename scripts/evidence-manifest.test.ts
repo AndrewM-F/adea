@@ -414,6 +414,18 @@ describe('repository evidence: declarations, executions, and receipts', () => {
       'no test-reference is a passing title in its receipt',
     ])
   })
+
+  test('a commented testcase cannot verify a complete criterion', () => {
+    const run = runFor('artifacts/a01-run', {
+      envelope: {
+        junit: `<testsuites><testsuite><!-- <testcase name="${TEST_TITLE}"/> --></testsuite></testsuites>`,
+      },
+    })
+    const { entry, io } = completeA01({ run })
+    const result = statusOf(validateEvidenceManifest(manifest([entry]), io), 'A01')
+    expect(result.status).toBe(STATUS.invalid)
+    expect(result.reasons.join(' ')).toContain('junit is not JUnit testcases')
+  })
 })
 
 describe('complete and partial coverage', () => {
@@ -1032,6 +1044,44 @@ describe('shallow checkout with the pinned root absent', () => {
 })
 
 describe('parseJunit', () => {
+  test('rejects malformed XML and ignores testcases inside comments or CDATA', () => {
+    expect(parseJunit('<!-- <testcase name="forged"/> -->')).toBeNull()
+    expect(parseJunit('<testsuites><testcase name="forged"/><garbage>')).toBeNull()
+    expect(parseJunit('<testsuites><![CDATA[<testcase name="forged"/>]]></testsuites>')).toBeNull()
+    expect(parseJunit('<testsuites><testcase name="forged"/></testsuites>')).toBeNull()
+    expect(parseJunit('<testsuite><testcase name="a" name="b"/></testsuite>')).toBeNull()
+    expect(parseJunit('<testsuite><testcase name="a"/></testsuite><testsuite/>')).toBeNull()
+    expect(
+      parseJunit(
+        '<!DOCTYPE testsuites [<!ENTITY x "fake">]><testsuites><testsuite><testcase name="&x;"/></testsuite></testsuites>'
+      )
+    ).toBeNull()
+  })
+
+  test('counts only actual testcases in suites and marks skipped cases as failed', () => {
+    const parsed = parseJunit(`<testsuites><testsuite>
+      <!-- <testcase name="fake"/> -->
+      <testcase name="real" />
+      <testcase name="skipped"><skipped /></testcase>
+    </testsuite></testsuites>`)
+    expect([...parsed.passed]).toEqual(['real'])
+    expect([...parsed.failed]).toEqual(['skipped'])
+    expect([parsed.passCount, parsed.failCount]).toEqual([1, 1])
+  })
+
+  test('rejects outcome elements outside direct testcase children', () => {
+    for (const outcome of ['failure', 'error', 'skipped']) {
+      expect(
+        parseJunit(`<testsuite><${outcome}/><testcase name="required"/></testsuite>`)
+      ).toBeNull()
+      expect(
+        parseJunit(
+          `<testsuite><testcase name="required"><wrapper><${outcome}/></wrapper></testcase></testsuite>`
+        )
+      ).toBeNull()
+    }
+  })
+
   test('separates passing and failing testcases, unescapes names, and counts duplicates per testcase', () => {
     const parsed = parseJunit(`<testsuites><testsuite>
       <testcase name="ok &amp; fine" time="0.1" />

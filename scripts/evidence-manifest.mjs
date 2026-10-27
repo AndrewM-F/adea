@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync }
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { SaxesParser } from 'saxes'
 
 // Evidence manifest validator for Adea #1225 (parent #1183, M18.03).
 //
@@ -482,10 +483,6 @@ function readRecord(item, io) {
   return { record: parsed.value }
 }
 
-const XML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
-const unescapeXml = (text) =>
-  text.replace(/&(amp|lt|gt|quot|apos);/g, (_, name) => XML_ENTITIES[name])
-
 /**
  * Runner-produced JUnit receipt: one entry per testcase. A testcase with a failure,
  * error, or skipped child is not passing. Counts are per testcase, so a duplicated
@@ -496,18 +493,56 @@ export function parseJunit(xml) {
   const failed = new Set()
   let passCount = 0
   let failCount = 0
-  for (const match of xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
-    const name = /\sname="([^"]*)"/.exec(match[1])?.[1]
-    if (name === undefined) return null
-    const title = unescapeXml(name)
-    if (/<(failure|error|skipped)\b/.test(match[2] ?? '')) {
-      failed.add(title)
-      failCount += 1
-    } else {
-      passed.add(title)
-      passCount += 1
+  const stack = []
+  let current = null
+  let invalid = false
+  const parser = new SaxesParser()
+  parser.on('doctype', () => {
+    invalid = true
+  })
+  parser.on('opentag', ({ name, attributes }) => {
+    const parent = stack.at(-1)
+    if (!parent && name !== 'testsuites' && name !== 'testsuite') invalid = true
+    if (name === 'testsuites' && parent) invalid = true
+    if (name === 'testsuite' && parent && parent !== 'testsuites' && parent !== 'testsuite')
+      invalid = true
+    if (name === 'testcase') {
+      if (
+        parent !== 'testsuite' ||
+        current ||
+        typeof attributes.name !== 'string' ||
+        !attributes.name
+      ) {
+        invalid = true
+      } else {
+        current = { title: attributes.name, failed: false }
+      }
     }
+    if (['failure', 'error', 'skipped'].includes(name)) {
+      if (current && parent === 'testcase') current.failed = true
+      else invalid = true
+    }
+    stack.push(name)
+  })
+  parser.on('closetag', ({ name }) => {
+    if (name === 'testcase' && current) {
+      if (current.failed) {
+        failed.add(current.title)
+        failCount += 1
+      } else {
+        passed.add(current.title)
+        passCount += 1
+      }
+      current = null
+    }
+    stack.pop()
+  })
+  try {
+    parser.write(xml).close()
+  } catch {
+    return null
   }
+  if (invalid) return null
   if (passCount + failCount === 0) return null
   return { passed, failed, passCount, failCount }
 }

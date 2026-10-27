@@ -69,6 +69,9 @@ file, sources, ids[], exitCode, status, summary, junit }`. `sources` must equal 
   stays `repo-verified`.
 
 Paths are repo-relative POSIX paths with no `..`, absolute prefix, or empty segment.
+JUnit must be well-formed XML with `testcase` elements inside a `testsuite`;
+document type declarations are refused. Comments and CDATA do not create testcases.
+This structural check does not authenticate a runner or establish test relevance.
 
 ## Statuses
 
