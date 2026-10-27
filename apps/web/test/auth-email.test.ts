@@ -2,8 +2,99 @@ import { expect, test } from 'bun:test'
 import {
   classifyCloudflareAuthEmailFailure,
   createCloudflareAuthTransport,
+  createResendAuthTransport,
+  selectAuthEmailTransport,
   type AuthEmailDiagnostic,
 } from '../src/server/auth-email'
+
+test('provider selection defaults to Cloudflare and fails closed on missing or unknown configuration', async () => {
+  let cloudflareCalls = 0
+  const cloudflare = {
+    async send() {
+      cloudflareCalls += 1
+    },
+  } as unknown as SendEmail
+  const message = {
+    email: 'test@example.invalid',
+    token: 'synthetic',
+    url: 'https://octy.ink/callback',
+  }
+  await selectAuthEmailTransport({ cloudflare })!.send('verification', message)
+  expect(cloudflareCalls).toBe(1)
+  expect(selectAuthEmailTransport({ provider: 'resend', cloudflare })).toBeUndefined()
+  expect(selectAuthEmailTransport({ provider: 'unknown', cloudflare })).toBeUndefined()
+  let resendCalls = 0
+  const request = (async () => {
+    resendCalls += 1
+    return new Response('failure', { status: 500 })
+  }) as typeof fetch
+  await expect(
+    selectAuthEmailTransport({
+      provider: 'resend',
+      resendKey: 'synthetic',
+      cloudflare,
+      request,
+    })!.send('verification', message)
+  ).rejects.toThrow()
+  expect(resendCalls).toBe(1)
+  expect(cloudflareCalls).toBe(1)
+})
+
+test('Resend sends validated verification and reset messages using the existing sender', async () => {
+  const requests: Array<{ url: string; init?: RequestInit }> = []
+  const request = (async (url: string | URL | Request, init?: RequestInit) => {
+    requests.push({ url: String(url), init })
+    return new Response('{}', { status: 200 })
+  }) as typeof fetch
+  const transport = createResendAuthTransport('synthetic-key', request)
+  for (const kind of ['verification', 'password-reset'] as const) {
+    await transport.send(kind, {
+      email: 'account@example.invalid',
+      token: 'synthetic',
+      url: 'https://octy.ink/callback',
+    })
+  }
+  expect(requests).toHaveLength(2)
+  expect(requests[0]?.url).toBe('https://api.resend.com/emails')
+  const body = JSON.parse(String(requests[0]?.init?.body))
+  expect(body.from).toBe('Adea <team@adea.dev>')
+  expect(body.to).toEqual(['account@example.invalid'])
+  expect(body.text).toContain('https://octy.ink/callback')
+  expect(JSON.parse(String(requests[1]?.init?.body)).subject).toBe('Reset your Adea password')
+})
+
+test('Resend failures remain generic and do not retry', async () => {
+  let calls = 0
+  const request = (async () => {
+    calls += 1
+    return new Response('private provider response', { status: 500 })
+  }) as typeof fetch
+  const transport = createResendAuthTransport('synthetic-key', request)
+  await expect(
+    transport.send('verification', {
+      email: 'private@example.invalid',
+      token: 'synthetic',
+      url: 'https://octy.ink/callback',
+    })
+  ).rejects.toThrow('Authentication email delivery failed')
+  expect(calls).toBe(1)
+})
+
+test('a network failure is sanitized and is not retried', async () => {
+  let calls = 0
+  const request = (async () => {
+    calls += 1
+    throw new Error('private provider response and credential')
+  }) as typeof fetch
+  await expect(
+    createResendAuthTransport('synthetic-key', request).send('verification', {
+      email: 'private@example.invalid',
+      token: 'synthetic',
+      url: 'https://octy.ink/callback',
+    })
+  ).rejects.toThrow('Authentication email delivery failed')
+  expect(calls).toBe(1)
+})
 
 test('verification and reset messages use the configured sender and exact validated callback', async () => {
   const sent: EmailMessageBuilder[] = []

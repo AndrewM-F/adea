@@ -103,3 +103,55 @@ export function createCloudflareAuthTransport(
     },
   }
 }
+
+/** Resend accepts the same validated message. Never log its response or retry via another provider. */
+export function createResendAuthTransport(
+  apiKey: string,
+  request: typeof fetch = fetch
+): AuthMessageTransport {
+  return {
+    async send(kind, message) {
+      const verification = kind === 'verification'
+      let response: Response
+      try {
+        response = await request('https://api.resend.com/emails', {
+          method: 'POST',
+          redirect: 'error',
+          headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            from: `Adea <${AUTH_EMAIL_SENDER}>`,
+            to: [message.email],
+            subject: verification ? 'Verify your Adea email' : 'Reset your Adea password',
+            text: `${verification ? 'Verify your email address' : 'Reset your password'} by opening this link:\n\n${message.url}\n\nIf you did not request this, you can ignore this email.`,
+          }),
+        })
+      } catch {
+        reportAuthEmailDiagnostic({ kind, category: 'provider_other' })
+        throw new Error('Authentication email delivery failed')
+      }
+      if (!response.ok) {
+        reportAuthEmailDiagnostic({ kind, category: 'provider_other' })
+        throw new Error('Authentication email delivery failed')
+      }
+    },
+  }
+}
+
+/** Choose once per send. A failed or uncertain delivery is never retried elsewhere. */
+export function selectAuthEmailTransport(options: {
+  provider?: string | undefined
+  resendKey?: string | undefined
+  cloudflare?: SendEmail | undefined
+  request?: typeof fetch | undefined
+}): AuthMessageTransport | undefined {
+  const provider = options.provider || 'cloudflare'
+  if (provider === 'cloudflare') {
+    return options.cloudflare ? createCloudflareAuthTransport(options.cloudflare) : undefined
+  }
+  if (provider === 'resend') {
+    return options.resendKey
+      ? createResendAuthTransport(options.resendKey, options.request)
+      : undefined
+  }
+  return undefined
+}
