@@ -525,17 +525,22 @@ describe('attachment transaction and recovery hardening', () => {
         expect(ctx.events.events().at(-1)).toEqual(published)
       }))
 
-  test('record quota counts tombstones, keeps retries working and refuses new identities', () =>
-    fixture((ctx) => {
-      const first = ctx.store.upload(binding, upload('x'), 'quota-0')
-      for (let index = 1; index < chatAttachmentLimits.maxRecordsPerScope; index += 1)
-        ctx.store.upload(binding, upload('x'), `quota-${index}`)
-      expect(ctx.make().upload(binding, upload('x'), 'quota-0')).toEqual(first)
-      code(() => ctx.store.upload(binding, upload('x'), 'overflow'), 'limit_exceeded')
-      ctx.store.remove(binding, first.attachmentId)
-      code(() => ctx.store.upload(binding, upload('x'), 'overflow'), 'limit_exceeded')
-      expect(ctx.store.validateWorkspacePurge()).toBe(chatAttachmentLimits.maxRecordsPerScope)
-    }))
+  // Filling the configured durable-record bound performs one authenticated SQLite write per record.
+  test(
+    'record quota counts tombstones, keeps retries working and refuses new identities',
+    () =>
+      fixture((ctx) => {
+        const first = ctx.store.upload(binding, upload('x'), 'quota-0')
+        for (let index = 1; index < chatAttachmentLimits.maxRecordsPerScope; index += 1)
+          ctx.store.upload(binding, upload('x'), `quota-${index}`)
+        expect(ctx.make().upload(binding, upload('x'), 'quota-0')).toEqual(first)
+        code(() => ctx.store.upload(binding, upload('x'), 'overflow'), 'limit_exceeded')
+        ctx.store.remove(binding, first.attachmentId)
+        code(() => ctx.store.upload(binding, upload('x'), 'overflow'), 'limit_exceeded')
+        expect(ctx.store.validateWorkspacePurge()).toBe(chatAttachmentLimits.maxRecordsPerScope)
+      }),
+    15_000
+  )
 
   test('byte quota is checked transactionally and removal frees live byte budget', () =>
     fixture((ctx) => {
