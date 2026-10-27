@@ -38,15 +38,37 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 /** The marker written into commands when the toolchain could not be identified. It never matches. */
 export const UNIDENTIFIED = 'unidentified'
 
-function onPath(name, searchPath) {
+export function onPath(name, searchPath, platform = process.platform) {
   for (const dir of searchPath.split(delimiter)) {
     if (!dir) continue
-    const candidate = join(dir, name)
-    try {
-      accessSync(candidate, constants.X_OK)
-      if (statSync(candidate).isFile()) return realpathSync(candidate)
-    } catch {
-      // not in this directory
+    // Windows' native Node and Bun distributions use .exe; keep checking an
+    // extensionless launcher first so an ambiguous wrapper cannot be skipped.
+    const executable = (filename) => {
+      const candidate = join(dir, filename)
+      try {
+        accessSync(candidate, constants.X_OK)
+        if (statSync(candidate).isFile()) return realpathSync(candidate)
+      } catch {
+        // not in this directory
+      }
+      return undefined
+    }
+    const exact = executable(name)
+    if (exact) return exact
+    // Batch and COM launchers may be selected by a Windows shell but cannot
+    // be fingerprinted safely with execFileSync. Refuse rather than skip one
+    // and accidentally hash a different binary later in PATH.
+    if (platform === 'win32') {
+      for (const ext of ['.cmd', '.bat', '.com']) {
+        try {
+          if (statSync(join(dir, name + ext)).isFile())
+            throw new Error(`Cannot identify Windows launcher for ${name}`)
+        } catch (error) {
+          if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') throw error
+        }
+      }
+      const native = executable(`${name}.exe`)
+      if (native) return native
     }
   }
   return undefined

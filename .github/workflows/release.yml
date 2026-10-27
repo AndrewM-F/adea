@@ -36,7 +36,8 @@ jobs:
       runner: ubuntu-latest
       runtime-repository: 0xPlayerOne/code-foundry
       runtime-ref: v1.48.4
-      prerelease: ${{ github.event_name != 'workflow_dispatch' }}
+      prerelease: true
+      defer-publication: true
       git-workflow: direct
     permissions:
       actions: write
@@ -48,3 +49,23 @@ jobs:
     secrets:
       CODE_FOUNDRY_TOKEN: ${{ secrets.CODE_FOUNDRY_TOKEN }}
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  daily:
+    name: Cut or repair the daily all-platform prerelease
+    if: (vars.CI_BILLING_PAUSED != 'true' || (github.event_name == 'workflow_dispatch' && inputs['release-while-paused'] == true)) && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select the day's immutable source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SOURCE_SHA="$(git rev-parse HEAD)" node scripts/release-control.mjs cut daily

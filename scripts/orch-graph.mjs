@@ -300,19 +300,32 @@ const hasViteBuild = (workspace) => /\bvite build\b/.test(workspace.scripts.buil
  * `toolchainId` names Node, Bun and the platform (see orch-toolchain.mjs): it is written into every cached command so
  * a different toolchain is a different key. `orch:toolchain` checks it on every invocation.
  */
-export function buildTasks(root, toolchainId, env = process.env) {
+export function buildTasks(root, toolchainId, env = process.env, platform = process.platform) {
   const workspaces = discoverWorkspaces(root)
   const byName = new Map(workspaces.map((workspace) => [workspace.name, workspace]))
-  const cached = (command, dependsOn, cache) => ({
-    // `vp` sets `FORCE_COLOR=1` for every cached task, which colours the stderr a test parses from a child
-    // process (packages/db's factory-process test). Turbo passes no such variable, so it is removed.
-    command: `ORCH_TOOLCHAIN=${toolchainId}${cache.prefix ? ` ${cache.prefix}` : ''} env ${['FORCE_COLOR', ...(cache.unsetEnv ?? [])].map((name) => `-u ${name}`).join(' ')} ${command}`,
-    dependsOn: ['orch:toolchain', ...dependsOn],
-    cache: {
-      input: [{ auto: true }, ...GLOBAL_INPUTS, ...VOLATILE_INPUTS, ...cache.input],
-      ...cache.rest,
-    },
-  })
+  const cached = (command, dependsOn, cache) => {
+    const unset = ['FORCE_COLOR', ...(cache.unsetEnv ?? [])]
+    const launch =
+      platform === 'win32'
+        ? `node scripts/orch-clean-env.mjs ${unset.join(' ')} -- ${command}`
+        : `env ${unset.map((name) => `-u ${name}`).join(' ')} ${command}`
+    return {
+      // `vp` sets `FORCE_COLOR=1` for every cached task, which colours the stderr a test parses from a child
+      // process (packages/db's factory-process test). Turbo passes no such variable, so it is removed.
+      command: `ORCH_TOOLCHAIN=${toolchainId}${cache.prefix ? ` ${cache.prefix}` : ''} ${launch}`,
+      dependsOn: ['orch:toolchain', ...dependsOn],
+      cache: {
+        input: [
+          { auto: true },
+          ...GLOBAL_INPUTS,
+          ...(platform === 'win32' ? ['scripts/orch-clean-env.mjs'] : []),
+          ...VOLATILE_INPUTS,
+          ...cache.input,
+        ],
+        ...cache.rest,
+      },
+    }
+  }
   const buildsOf = (names) =>
     names.map((name) => byName.get(name)).filter((dep) => has(dep, 'build'))
 

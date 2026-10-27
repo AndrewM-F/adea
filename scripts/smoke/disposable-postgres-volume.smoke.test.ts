@@ -3,9 +3,8 @@
 // The pinned image declares an anonymous data volume, so removing the proof
 // container without its volumes would leave that volume behind on every run.
 //
-// This proof starts nothing that is not already local. The image is the
-// repository's pinned one and every container is created with --pull=never, so
-// no registry is contacted. It creates exactly two uniquely named containers
+// The proof prepares the repository’s pinned image before creating either
+// container. Every container is then created with --pull=never. It creates exactly two uniquely named containers
 // and the anonymous volumes Docker gives them, removes the proof container
 // with the proof's own removal command, and then proves that:
 //
@@ -31,7 +30,7 @@ import { afterAll, expect, test } from 'bun:test'
 import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 
-import { captureProvisioningImage } from '../capture-provisioning.mjs'
+import { ensureSmokeImage } from './disposable-postgres-image.mjs'
 import {
   containerRemovalCommand,
   ownedAnonymousVolume,
@@ -118,7 +117,8 @@ afterAll(() => {
 })
 
 test('removing the proof container removes only that container’s anonymous volume', () => {
-  // The image must already be local: this proof never pulls it.
+  // Prepare the exact pinned digest independently of other smoke tests.
+  const captureProvisioningImage = ensureSmokeImage()
   const present = docker(['image', 'inspect', captureProvisioningImage])
   expect(present.status).toBe(0)
   expect(present.stdout).toContain(

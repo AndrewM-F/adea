@@ -1,52 +1,109 @@
 # Releasing Adea
 
-Adea uses Code Foundry's direct workflow:
+Feature branches publish checked draft pull requests. Root reviews the exact source
+head; Queue owns readiness and protected merge. Release Please maintains the
+lockstep source package versions and the canonical root CHANGELOG.md. Its public
+publication is deferred so source version updates cannot bypass platform qualification.
 
-```text
-feature branch -> pull request -> main -> Release Please pull request -> GitHub Release
-```
+## Desktop release policy
 
-Feature pull requests target `main` and use squash merges. The release workflow
-opens a separate Release Please version pull request after changes reach
-`main`; release pull requests also use squash merges. The version PR requires
-manual readiness and merge when private-repository automation is unavailable.
-Feature PRs are likewise opened manually; the Code
-Foundry draft-PR caller is intentionally disabled because this repository's
-Actions policy does not permit the workflow token to create PRs.
+The existing 12:23 UTC daily schedule selects one immutable main source for a
+UTC calendar tag such as `v2026.10.26`. Every daily is a prerelease and builds
+macOS ARM64, Windows x64 and Linux x64. Every main commit, including a version
+commit, gets a macOS-only prerelease `v2026.10.26-dev.N`, where N is the main
+first-parent commit count. Duplicate events select the same tag; no active main
+event is cancelled and no historical release, asset or tag is deleted.
 
-Adea is versioned as one private, lockstep product. The root `CHANGELOG.md`
-is therefore the only canonical release history; workspace package versions
-are updated as extra files in the same Release Please change and do not carry
-duplicate package-level changelogs.
+Calendar tags fit the installed updater's numeric version grammar. Packaging
+stamps the release version into the disposable build checkout; source package
+versions remain managed by Release Please. A rerun reuses the first source chosen
+for that day even if main advances.
 
-## Release flow
+The existing 12:53 UTC promoter evaluates a 96-hour batch. It selects only a
+qualified all-platform daily, marks it stable and Latest, clears prerelease on
+every older published release (including dev tags), and reasserts the selected
+Latest. Publication time plus release ID orders same-second releases. Drafts
+are preserved. The hold variable remains effective and there is no force-soak bypass.
 
-Releases run entirely on GitHub-hosted runners; no self-hosted runner or local
-orchestration is involved. When a Release Please version pull request is
-merged, the tagged GitHub Release triggers
-`.github/workflows/release-assets.yml`, which builds the bundled desktop client
-and the Electrobun (Bun + CEF) shell in stable mode
-(`electrobun build --env=stable`) on a hosted `macos-14` runner. A stable build
-stages the distributables under `apps/desktop/shell/artifacts/`: a macOS disk
-image (`*-Adea.dmg`) and the self-contained app archive
-(`*-Adea.app.tar.zst`) whose payload carries the full bundle: the shell
-binaries, bundled CEF framework, and packaged single-UI client. The
-lane uploads both to the release, then verifies their structure. The lane can
-also run without a tag via `workflow_dispatch`: pass an existing release tag to
-package it, or leave the tag empty and set a ref to attach the artifacts to the
-workflow run instead.
+Stable update discovery rejects dev versions even after their prerelease flags
+are cleared. Calendar stable discovery requires the explicit stable marker and
+matching Latest identity; clearing metadata cannot qualify an old dev or daily.
+The updater/channel negative controls must pass before cleanup can be activated.
 
-Only macOS ARM64 ships today; Windows and Linux desktop packaging has no
-CI-verified installer story yet and stays out of the lane until it does. The
-Electrobun shell is still unsigned, so Apple code signing and notarization
-remain follow-ups. The signed auto-update lane _is_ wired: this lane generates
-`latest.json` and publishes it beside the archives. The verify-assets gate
-rejects a release without a complete macOS bundle. It also rejects a bundle
-payload that includes an updater manifest, including the stable build's
-unsigned `*-update.json`. That unsigned manifest is not the update channel;
-`latest.json` is.
+## Installers and qualification
 
-The mobile shells remain covered by the repository build gate. Android and iOS
-store distribution should be added as a separate release lane once signing,
-provisioning, and store credentials are available; publishing unsigned mobile
-output from the desktop release workflow would not be a usable store release.
+Tracking: [#1657](https://github.com/adea-ai/adea/issues/1657).
+The workflow uses official pinned Electrobun 2.0.1
+(`8d09d15db791f346e419efd452d6759750addb62`) with its paired Hutch 0.24.3
+(`8bb98ace92aa90ce0fb66f0ea0cee2c10bcf7f87`). The paired resolver enforces
+the toolchain; runtime overrides are rejected. The official pin has no macOS
+Intel core, so that architecture is outside this matrix.
+
+| Runner             | Actual shipped installer                                | Payload           |
+| ------------------ | ------------------------------------------------------- | ----------------- |
+| macos-14 / ARM64   | DMG containing the self-extracting Adea.app             | full .app.tar.zst |
+| windows-2025 / x64 | Setup ZIP with EXE and adjacent hidden metadata/archive | full .tar.zst     |
+| ubuntu-24.04 / x64 | tar.gz with self-extracting installer and README        | full .tar.zst     |
+
+The Mac job precedes the Windows/Linux matrix, whose maximum parallelism is two.
+All installer execution is guarded to matching disposable GitHub-hosted runners.
+A ready same-repository PR produces private workflow artifacts and native receipts;
+it cannot publish a release or sign an update feed. Draft PRs do not run this lane.
+A tagless dispatch likewise produces workflow artifacts only.
+
+The test verifies installer-embedded payload equality, archive structure, native
+version and strict release origin from the shared cloud-config validator. It
+runs the real installer in an isolated profile and compares the installed
+launcher and main bundle bytes to the published archive. The macOS extractor
+replaces the incoming app in place; wrapper files alone cannot count as installation.
+
+A CI-only external Bun preload intercepts Electrobun's application worker and installs the probe before importing its entry. Before the installer runs, a harmless fixture exercises this interception with Bun extracted from the exact payload. The application worker acknowledges its guard and waits for a permit; the harness permits import only after validating the installed Bun runtime, entry, main bundle, build configuration and launcher bytes; the archive build configuration must select Bun. On Windows and Linux the pinned extractor auto-launches the installed runtime before this check; the check is before the worker import permit, not before interpreter execution. Nested workers are denied. The worker guard denies cloud API requests and non-loopback shell fetches, denies Dev execution and auth-start requests, adds CSP and injects a nonce probe. The receipt requires a denied workspace bootstrap and the real offline recovery surface. Exact credential-free updater GETs and the pinned managed Pi warm download are expected but denied; every other non-loopback shell fetch invalidates the receipt. The packaged sidecar can start using local Unix sockets; a disposable profile may contain local vault or socket credentials.
+
+This is a bounded no-click startup smoke, not an OS network sandbox or native-profile acceptance. Native CEF initializes before the guarded worker, and Linux and Windows disable web security; CSP alone is not evidence that all renderer transport is blocked. The reviewed startup trace must establish that no production auth or bootstrap write can occur before the worker guard, including the nonempty loopback window URL. Do not treat the nonce or the preflight as proof of arbitrary native navigation or egress isolation.
+
+On macOS the pinned extractor invokes relative `open -n` after replacing the bundle. The CI profile puts a guarded shim first in its PATH; it records exactly one expected bundle request and refuses other arguments without calling Launch Services. The helper requires successful extraction and that record, then starts the installed launcher directly with the guarded environment. Zig 0.16.0's parent-PATH lookup was verified using its official pinned source and an executable harmless fixture. This tests installation and explicit installed-app startup; it does not test automatic Launch Services behavior.
+
+The isolated CI smoke expects the app's default native renderer to supply the visible,
+interactive DOM and animation-frame acknowledgement: two samples separated by
+at least three seconds. This nonce acknowledgement is an isolated smoke signal, not cryptographic proof of native process identity. Server liveness alone cannot produce this receipt.
+The smoke explicitly launches the actual installed binary where necessary. This establishes installed
+startup and renderer readiness, not automatic-launch behavior, product acceptance,
+native partition isolation, cookie persistence or a full user journey. Those
+acceptance gates remain owned separately and are not weakened by this lane.
+
+macOS remains unsigned/ad-hoc without notarization; Windows remains without
+Authenticode. Existing Ed25519 update signing remains mandatory for public macOS
+feeds. No new signing identity or credential is introduced. Mobile store
+distribution remains a separate lane requiring its own provisioning.
+
+## Immutable retry and publication contracts
+
+Payload artifacts are retained before installation/public writes. A rerun restores
+the same run's original bytes, validates their manifest and reruns native tests
+for the current attempt. Complete existing public payloads may be downloaded and
+digest checked; partial public sets fail closed rather than rebuild conflicting
+bytes. After local receipt preflight, publication records the trusted original
+producer run. Repair reruns that producer, while an active run suppresses duplicate
+dispatch. Missing retained artifacts leave an explicit repair failure.
+
+Every schema-2 qualification asset is immutable
+`qualification-<run-id>-<attempt>.json`. It binds exact source, tag, workflow
+SHA, run ID/attempt, all required asset sizes/digests and the per-platform
+installed-byte/renderer receipts. Publication preflights local receipts before
+any public write and compares them to uploaded bytes before attestation.
+Retries accept only byte-identical existing assets; no clobber is permitted.
+
+Promotion verifies the exact successful attempt and each named native installer
+job, plus merged-main ancestry. An attempt that uploads proof then fails later
+cannot qualify. Legacy `qualification.json`, filenames alone, HTTP-only
+startup and macOS-only success are insufficient for an all-platform release.
+An older successful immutable attempt is usable only for its unchanged bytes.
+
+## Activation status
+
+This source restoration remains a draft until exact-head review and all applicable
+checks pass. Local fixture tests do not establish macOS, Windows or Linux installer
+execution. Hosted artifacts and native receipts must be inspected before claiming
+cross-platform restoration. No manual release, local installer launch, deployment,
+historical metadata cleanup, readiness transition or ChatGPT automation mutation
+is part of local validation.

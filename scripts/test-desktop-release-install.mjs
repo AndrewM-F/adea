@@ -1,0 +1,790 @@
+// CI-only native installer smoke. Importing this module performs no I/O or execution.
+import { spawn, execFileSync } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import {
+  cpSync,
+  chmodSync,
+  realpathSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  openSync,
+  readSync,
+  closeSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { installedAssets } from './release-policy.mjs'
+import { assertReleaseTarget } from '../apps/desktop/scripts/verify-release-target.mjs'
+import { validateRendererEvidence } from './desktop-renderer-probe.mjs'
+
+export function assertCiInstallerContext(env, platform, host, arch) {
+  if (
+    env.CI !== 'true' ||
+    env.GITHUB_ACTIONS !== 'true' ||
+    env.RUNNER_ENVIRONMENT !== 'github-hosted'
+  )
+    throw new Error('Installer execution requires a disposable GitHub-hosted CI runner')
+  const expected = {
+    'macos-arm64': 'darwin/arm64',
+    'windows-x64': 'win32/x64',
+    'linux-x64': 'linux/x64',
+  }[platform]
+  if (!expected || `${host}/${arch}` !== expected)
+    throw new Error('Native installer test requires matching OS/architecture')
+}
+export function validateNativeIdentity(identity) {
+  if (
+    !/^v\d+\.\d+\.\d+(-dev\.\d+)?$/.test(identity.tag) ||
+    !/^[a-f0-9]{40}$/.test(identity.sourceSha) ||
+    !/^[a-f0-9]{40}$/.test(identity.workflowSha) ||
+    !/^[1-9]\d*$/.test(identity.runId) ||
+    !Number.isSafeInteger(identity.runAttempt) ||
+    identity.runAttempt < 1
+  )
+    throw new Error('Missing exact native test identity')
+}
+function normalized(entries) {
+  return entries.map((entry) => {
+    const path = entry.replaceAll('\\', '/').replace(/^\.\//, '')
+    if (path.startsWith('/') || /^[A-Za-z]:/.test(path) || path.split('/').includes('..'))
+      throw new Error('Unsafe archive path')
+    return path
+  })
+}
+export function verifyInstallerEntries(platform, entries) {
+  const names = normalized(entries)
+  const required =
+    platform === 'windows-x64'
+      ? ['Adea-Setup.exe', '.installer/Adea-Setup.metadata.json', '.installer/Adea-Setup.tar.zst']
+      : ['installer', 'README.txt']
+  for (const path of required)
+    if (!names.includes(path)) throw new Error(`Installer missing ${path}`)
+}
+
+// Git for Windows puts GNU tar first on PATH. It can read the payload's tar.zst,
+// but not the outer Setup.zip. Windows ships a ZIP-capable libarchive bsdtar.
+export function extractInstaller(platform, installer, incoming, env, runCommand = run) {
+  let command = 'tar'
+  if (platform === 'windows-x64') {
+    const root = env.SystemRoot
+    if (typeof root !== 'string' || !/^[A-Za-z]:[\\/]/.test(root))
+      throw new Error('Missing absolute Windows system directory')
+    command = win32.join(root, 'System32', 'tar.exe')
+    if (!/^bsdtar\s/i.test(runCommand(command, ['--version']).trim()))
+      throw new Error('Windows installer ZIP requires system bsdtar')
+  }
+  const entries = runCommand(command, ['-tf', installer]).trim().split(/\r?\n/)
+  verifyInstallerEntries(platform, entries)
+  runCommand(command, ['-xf', installer, '-C', incoming])
+}
+export function verifyPayloadEntries(platform, entries) {
+  const names = normalized(entries)
+  const mac = platform === 'macos-arm64'
+  const root = mac ? 'Adea.app/Contents' : 'Adea'
+  const bin = mac ? `${root}/MacOS` : `${root}/bin`
+  const resources = `${root}/Resources`
+  const suffix = platform === 'windows-x64' ? '.exe' : ''
+  for (const path of [
+    `${bin}/launcher${suffix}`,
+    `${bin}/bun${suffix}`,
+    `${resources}/version.json`,
+    `${resources}/main.js`,
+    `${resources}/app/bun/index.js`,
+    `${resources}/build.json`,
+    `${resources}/app/client/index.html`,
+    `${resources}/app/client/adea-desktop-target.json`,
+    `${resources}/app/dev-runtime-sidecar/entry.js`,
+  ]) {
+    if (!names.includes(path)) throw new Error(`Payload missing ${path}`)
+  }
+  if (
+    !names.some(
+      (path) =>
+        path.startsWith(`${resources}/app/managed-pi/managed-pi-`) && path.endsWith('.archive')
+    )
+  )
+    throw new Error('Missing managed agent payload')
+  const cef = mac
+    ? /Chromium Embedded Framework$/
+    : platform === 'windows-x64'
+      ? /libcef\.dll$/i
+      : /libcef\.so$/
+  if (!names.some((path) => cef.test(path))) throw new Error('Missing platform CEF')
+}
+export function embeddedArchiveMatches(installer, archive) {
+  const marker = Buffer.from('ELECTROBUN_ARCHIVE_V1')
+  const index = installer.lastIndexOf(marker)
+  return index >= 0 && installer.subarray(index + marker.length).equals(archive)
+}
+
+export function run(command, args, options = {}) {
+  return execFileSync(command, args, {
+    ...options,
+    encoding: 'utf8',
+    timeout: 120_000,
+    maxBuffer: 64 * 1024 * 1024,
+  })
+}
+export function extractPreflightRuntime(archive, directory, entry, runCommand = run) {
+  // Node sets cwd using native Windows paths; GNU/MSYS tar's -C parser cannot
+  // reliably resolve a native backslash path passed as a command argument.
+  runCommand('tar', ['--zstd', '-xf', archive, '-C', '.', entry], { cwd: directory })
+}
+export function boundedHash(command, args, timeout = 120_000, maxBuffer = 64 * 1024 * 1024) {
+  return createHash('sha256')
+    .update(execFileSync(command, args, { timeout, maxBuffer }))
+    .digest('hex')
+}
+export function isolatedInstallerEnv(parent, profile, host = process.platform) {
+  const env = {}
+  for (const key of [
+    'PATH',
+    'SystemRoot',
+    'WINDIR',
+    'COMSPEC',
+    'PATHEXT',
+    'TMP',
+    'TEMP',
+    'TMPDIR',
+    'DISPLAY',
+    'XAUTHORITY',
+    'DBUS_SESSION_BUS_ADDRESS',
+    'LANG',
+    'LC_ALL',
+  ]) {
+    if (parent[key]) env[key] = parent[key]
+  }
+  return {
+    ...env,
+    CI: 'true',
+    GITHUB_ACTIONS: 'true',
+    RUNNER_ENVIRONMENT: 'github-hosted',
+    HOME: profile,
+    USERPROFILE: profile,
+    LOCALAPPDATA: join(profile, 'LocalAppData'),
+    XDG_DATA_HOME: join(profile, '.local/share'),
+    ADEA_DATA_DIR: join(profile, 'adea-data'),
+    // Only this fixed local-archive option is allowed, never inherited tar commands.
+    ...(host === 'win32'
+      ? {
+          TAR_OPTIONS: '--force-local',
+          ELECTROBUN_INSTALLER_UI_AUTOCLOSE: '1',
+          ELECTROBUN_BOOTSTRAP_TRACE: '1',
+        }
+      : {}),
+  }
+}
+export function macLaunchShim(profile, incoming, env) {
+  const directory = join(profile, 'ci-launch-shim')
+  mkdirSync(directory)
+  const shim = join(directory, 'open')
+  cpSync(fileURLToPath(new URL('./ci-macos-open-shim.sh', import.meta.url)), shim)
+  chmodSync(shim, 0o700)
+  const expected = join(realpathSync(incoming), 'Adea.app')
+  return {
+    ...env,
+    PATH: directory + delimiter + (env.PATH ?? ''),
+    // The pinned extractor otherwise waits for a human to dismiss its completion panel.
+    ELECTROBUN_INSTALLER_UI_AUTOCLOSE: '1',
+    ADEA_RELEASE_EXPECTED_APP: expected,
+    ADEA_RELEASE_LAUNCH_RECORD: join(profile, 'extractor-open.record'),
+    ADEA_RELEASE_LAUNCH_ERROR: join(profile, 'extractor-open.refused'),
+  }
+}
+export function validateMacLaunchRequest(env) {
+  if (existsSync(env.ADEA_RELEASE_LAUNCH_ERROR))
+    throw new Error('Extractor launch request was refused')
+  if (!existsSync(env.ADEA_RELEASE_LAUNCH_RECORD)) return false
+  if (readFileSync(env.ADEA_RELEASE_LAUNCH_RECORD, 'utf8') !== env.ADEA_RELEASE_EXPECTED_APP + '\n')
+    throw new Error('Extractor launch request identity mismatch')
+  return true
+}
+export function archiveText(path, entry) {
+  return run('tar', ['--zstd', '-xOf', path, entry])
+}
+function binary(path, platform) {
+  if (!existsSync(path) || statSync(path).size < 4096)
+    throw new Error('Empty or truncated installer executable')
+  const bytes = readFileSync(path)
+  if (platform === 'windows-x64') {
+    const offset = bytes.length >= 64 ? bytes.readUInt32LE(60) : bytes.length
+    if (
+      bytes.subarray(0, 2).toString() !== 'MZ' ||
+      offset + 6 > bytes.length ||
+      bytes.subarray(offset, offset + 4).toString() !== 'PE\0\0' ||
+      bytes.readUInt16LE(offset + 4) !== 0x8664
+    )
+      throw new Error('Installer is not Windows x64 PE')
+  } else if (platform === 'linux-x64') {
+    if (
+      !bytes.subarray(0, 4).equals(Buffer.from([127, 69, 76, 70])) ||
+      bytes[4] !== 2 ||
+      bytes.readUInt16LE(18) !== 62
+    )
+      throw new Error('Installer is not Linux x64 ELF')
+  } else if (bytes.readUInt32LE(0) !== 0xfeedfacf || bytes.readUInt32LE(4) !== 0x100000c)
+    throw new Error('Installer is not macOS ARM64 Mach-O')
+}
+function digest(path) {
+  return {
+    name: basename(path),
+    size: statSync(path).size,
+    digest: `sha256:${createHash('sha256').update(readFileSync(path)).digest('hex')}`,
+  }
+}
+export function installerDelay(ms) {
+  return new Promise((done) => setTimeout(done, ms))
+}
+export function prepareCiPreload(incoming, host = process.platform) {
+  const directory = join(incoming, '.adea-ci')
+  const path = join(directory, 'desktop-renderer-preload.mjs')
+  // Bun splits BUN_OPTIONS on whitespace and older builds reject file: URLs.
+  if (!(host === 'win32' ? win32.isAbsolute(path) : isAbsolute(path)) || /\s/.test(path))
+    throw new Error('Cannot represent preload path safely in BUN_OPTIONS')
+  // Fail if an installer archive already supplied this path; never overwrite it.
+  mkdirSync(directory)
+  for (const name of [
+    'desktop-renderer-preload.mjs',
+    'desktop-renderer-worker.mjs',
+    'desktop-worker-guard.mjs',
+    'desktop-renderer-probe.mjs',
+  ])
+    cpSync(fileURLToPath(new URL(`./${name}`, import.meta.url)), join(directory, name))
+  return `--preload=${path}`
+}
+export function preflightWorkerGuard(runtime, profile, env, cwd) {
+  const nonce = randomBytes(24).toString('hex')
+  const fixtureEnv = {
+    ...env,
+    ADEA_RELEASE_RENDERER_NONCE: nonce,
+    ADEA_RELEASE_RENDERER_OUTPUT: join(profile, 'preflight-proof'),
+    ADEA_RELEASE_TRACE: join(profile, 'preflight.trace'),
+    ADEA_RELEASE_WORKER_ENTRY: fileURLToPath(
+      new URL('./desktop-worker-preflight-entry.mjs', import.meta.url)
+    ),
+    ADEA_RELEASE_WORKER_ACK: join(profile, 'preflight.ack'),
+    ADEA_RELEASE_WORKER_PERMIT: join(profile, 'preflight.permit'),
+  }
+  const output = execFileSync(
+    runtime,
+    [fileURLToPath(new URL('./desktop-worker-preflight.mjs', import.meta.url))],
+    {
+      env: fixtureEnv,
+      cwd,
+      encoding: 'utf8',
+      timeout: 15_000,
+      maxBuffer: 65536,
+    }
+  )
+  if (!output.includes('worker guard preflight passed'))
+    throw new Error('Worker guard preflight failed')
+}
+export function captureNativeOutput(child, log, limit = 32 * 1024) {
+  let remaining = limit
+  for (const [name, stream] of [
+    ['stdout', child.stdout],
+    ['stderr', child.stderr],
+  ]) {
+    stream.on('data', (chunk) => {
+      const text = String(chunk).slice(0, remaining)
+      remaining -= text.length
+      if (text) log.push(`\n[native ${name}] ${text}`)
+    })
+  }
+}
+// Retain only fixed, source-derived markers, never arbitrary installer output.
+export function captureSafeProcessOutput(child, label, log, limit = 64 * 1024) {
+  let remaining = limit
+  const markers = [
+    'Preparing installation...',
+    'Decompressing application...',
+    'Extracting application files...',
+    'Installing application files...',
+    'Creating shortcuts and integration...',
+    'Installation completed successfully.',
+    'Installation failed.',
+    'windows integration: validate identity',
+    'windows integration: validate root identity',
+    'windows integration: resolve managed paths',
+    'windows integration: validate app path',
+    'windows integration: acquire lock',
+    'windows integration: open channel root',
+    'windows integration: attest bundled manager',
+    'windows integration: validate launcher',
+    'windows integration: resolve shell folders',
+    'windows integration: create shell folders',
+    'windows integration: copy manager',
+    'windows integration: remove prior shortcuts',
+    'windows integration: write manifest',
+    'windows integration: write shortcuts',
+    'Created Windows shortcut:',
+    'windows integration: register uninstall entry',
+    'windows integration: complete',
+    'AccessDenied',
+    'PermissionDenied',
+    'FileBusy',
+    'MissingInstallerArchive',
+    'preload not found',
+    'Module not found',
+    'Unexpected Electrobun worker',
+    'Worker guard preload did not run',
+  ]
+  const found = new Set()
+  const overlap = Math.max(...markers.map((marker) => marker.length)) - 1
+  for (const stream of [child.stdout, child.stderr]) {
+    let tail = ''
+    stream.on('data', (chunk) => {
+      const data = Buffer.from(chunk)
+      remaining -= Math.min(remaining, data.length)
+      const text = tail + data.toString('utf8')
+      for (const marker of markers) if (text.includes(marker)) found.add(marker)
+      tail = text.slice(-overlap)
+    })
+  }
+  return () => {
+    log.push(
+      `\n${label} output: markers=${JSON.stringify(markers.filter((marker) => found.has(marker)))}, limitReached=${remaining === 0}\n`
+    )
+  }
+}
+export function readBoundedTrace(path) {
+  const fd = openSync(path, 'r')
+  try {
+    const buffer = Buffer.alloc(32768)
+    return buffer.subarray(0, readSync(fd, buffer, 0, buffer.length, 0)).toString('utf8')
+  } finally {
+    closeSync(fd)
+  }
+}
+export function finalizeSmoke(
+  { tracePath, logPath, log, state, child, nativeChild, flushes = [] },
+  adapters = {}
+) {
+  const { exists = existsSync, read = readBoundedTrace, write = writeFileSync } = adapters
+  try {
+    for (const flush of flushes) {
+      try {
+        flush()
+      } catch {
+        // Diagnostics cannot mask the smoke result or prevent owned-child cleanup.
+      }
+    }
+    try {
+      if (exists(tracePath)) {
+        const allowed = new Set([
+          'guard-installed',
+          'entry-permitted',
+          'serve-other',
+          'serve-enter',
+          'serve-return',
+          'first-request',
+          'target-request',
+          'document-request',
+          'script-request',
+          'bridge-request',
+          'handshake-request',
+          'bootstrap-request',
+          'probe-request',
+          'probe-request-rejected',
+          'probe-path-mismatch',
+          'probe-method-mismatch',
+          'probe-origin-mismatch',
+          'probe-origin-absent',
+          'probe-origin-null',
+          'probe-origin-other',
+          'probe-guard-missing',
+          'probe-bootstrap-missing',
+          'probe-unexpected-activity',
+          'probe-evidence-invalid',
+          'probe-write-failed',
+          'probe-body-invalid',
+          'probe-accepted',
+        ])
+        const safe = read(tracePath)
+          .split(/\r?\n/)
+          .filter((line) => allowed.has(line))
+        log.push(`\nworker stages:\n${safe.join('\n')}\n`)
+      }
+    } catch {
+      log.push('\nworker stages: unavailable\n')
+    }
+    try {
+      log.push(state())
+    } catch {
+      log.push('\nsmoke state: unavailable\n')
+    }
+  } finally {
+    try {
+      child.kill()
+    } catch {
+      /* best-effort owned child cleanup */
+    }
+    try {
+      nativeChild?.kill()
+    } catch {
+      /* still attempt the other cleanup */
+    }
+    try {
+      write(logPath, log.join(''))
+    } catch {
+      /* diagnostics cannot mask the smoke result */
+    }
+  }
+}
+const defaultAdapters = {
+  run,
+  archiveText,
+  boundedHash,
+  preflightWorkerGuard,
+  spawn,
+  fetch: globalThis.fetch,
+  delay: installerDelay,
+  tempRoot: tmpdir,
+}
+export async function runInstallerSmoke({
+  argv = process.argv,
+  processEnv = process.env,
+  host = process.platform,
+  arch = process.arch,
+  adapters = {},
+} = {}) {
+  const {
+    run: runCommand,
+    archiveText: readArchiveText,
+    boundedHash: hashArchiveMember,
+    preflightWorkerGuard: runWorkerPreflight,
+    spawn: spawnChild,
+    fetch,
+    delay,
+    tempRoot,
+  } = { ...defaultAdapters, ...adapters }
+  const [platform, installerArg, archiveArg, outArg] = argv.slice(2)
+  assertCiInstallerContext(processEnv, platform, host, arch)
+  const identity = {
+    tag: processEnv.RELEASE_TAG,
+    sourceSha: processEnv.SOURCE_SHA,
+    workflowSha: processEnv.WORKFLOW_SHA,
+    runId: processEnv.GITHUB_RUN_ID,
+    runAttempt: Number(processEnv.GITHUB_RUN_ATTEMPT),
+  }
+  validateNativeIdentity(identity)
+  const installer = resolve(installerArg),
+    archive = resolve(archiveArg),
+    out = resolve(outArg)
+  const expected = installedAssets(identity.tag, platform)
+  if (basename(installer) !== expected[0] || basename(archive) !== expected[1])
+    throw new Error('Installer input names do not match release identity')
+  const before = [installer, archive].map(digest)
+  verifyPayloadEntries(
+    platform,
+    runCommand('tar', ['--zstd', '-tf', archive]).trim().split(/\r?\n/)
+  )
+  const resources = platform === 'macos-arm64' ? 'Adea.app/Contents/Resources' : 'Adea/Resources'
+  const version = JSON.parse(readArchiveText(archive, `${resources}/version.json`)).version
+  if (version !== identity.tag.slice(1)) throw new Error('Payload native version mismatch')
+  const buildText = readArchiveText(archive, `${resources}/build.json`)
+  if (JSON.parse(buildText).mainProcess !== 'bun')
+    throw new Error('Payload must select bundled Bun')
+  const buildDigest = createHash('sha256').update(buildText).digest('hex')
+  const recordedTarget = assertReleaseTarget(
+    readArchiveText(archive, `${resources}/app/client/adea-desktop-target.json`)
+  )
+  const installedMainDigest = hashArchiveMember('tar', [
+    '--zstd',
+    '-xOf',
+    archive,
+    `${resources}/main.js`,
+  ])
+  const installedWorkerDigest = hashArchiveMember('tar', [
+    '--zstd',
+    '-xOf',
+    archive,
+    `${resources}/app/bun/index.js`,
+  ])
+  const launcherEntry =
+    platform === 'macos-arm64'
+      ? 'Adea.app/Contents/MacOS/launcher'
+      : `Adea/bin/launcher${platform === 'windows-x64' ? '.exe' : ''}`
+  const installedLauncherDigest = hashArchiveMember('tar', [
+    '--zstd',
+    '-xOf',
+    archive,
+    launcherEntry,
+  ])
+  const profile = mkdtempSync(join(tempRoot(), 'adea-installer-'))
+  const incoming = join(profile, 'incoming')
+  mkdirSync(incoming)
+  const env = isolatedInstallerEnv(processEnv, profile, host)
+  mkdirSync(env.LOCALAPPDATA, { recursive: true })
+  mkdirSync(env.XDG_DATA_HOME, { recursive: true })
+  const socket = createServer()
+  await new Promise((done) => socket.listen(0, '127.0.0.1', done))
+  env.ADEA_SHELL_PORT = String(socket.address().port)
+  await new Promise((done) => socket.close(done))
+  env.ADEA_RELEASE_RENDERER_NONCE = randomBytes(24).toString('hex')
+  env.ADEA_RELEASE_RENDERER_OUTPUT = join(profile, 'renderer-ready.json')
+  env.ADEA_RELEASE_TRACE = join(profile, 'worker-startup.trace')
+  let executable
+  let installed
+  let installerEnv = env
+  if (platform === 'macos-arm64') {
+    installerEnv = macLaunchShim(profile, incoming, env)
+    const mount = join(profile, 'mount')
+    mkdirSync(mount)
+    runCommand('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mount, installer])
+    try {
+      cpSync(join(mount, 'Adea.app'), join(incoming, 'Adea.app'), { recursive: true })
+    } finally {
+      runCommand('hdiutil', ['detach', mount])
+    }
+    const app = join(incoming, 'Adea.app')
+    const embedded = readdirSync(join(app, 'Contents/Resources')).filter((name) =>
+      name.endsWith('.tar.zst')
+    )
+    if (
+      embedded.length !== 1 ||
+      !readFileSync(join(app, 'Contents/Resources', embedded[0])).equals(readFileSync(archive))
+    )
+      throw new Error('DMG installer payload differs from published archive')
+    const launcher = runCommand('/usr/libexec/PlistBuddy', [
+      '-c',
+      'Print :CFBundleExecutable',
+      join(app, 'Contents/Info.plist'),
+    ]).trim()
+    if (launcher !== basename(launcher)) throw new Error('Unsafe bundle executable')
+    executable = realpathSync(join(app, 'Contents/MacOS', launcher))
+    installed = join(realpathSync(app), 'Contents/Resources')
+  } else {
+    extractInstaller(platform, installer, incoming, processEnv, runCommand)
+    executable = join(incoming, platform === 'windows-x64' ? 'Adea-Setup.exe' : 'installer')
+    const embedded =
+      platform === 'windows-x64'
+        ? readFileSync(join(incoming, '.installer/Adea-Setup.tar.zst')).equals(
+            readFileSync(archive)
+          )
+        : embeddedArchiveMatches(readFileSync(executable), readFileSync(archive))
+    if (!embedded) throw new Error('Installer uses different bytes than the published archive')
+    installed = join(
+      platform === 'windows-x64' ? env.LOCALAPPDATA : env.XDG_DATA_HOME,
+      'dev.adea.desktop/stable/app/Resources'
+    )
+  }
+  env.BUN_OPTIONS = prepareCiPreload(incoming, host)
+  installerEnv.BUN_OPTIONS = env.BUN_OPTIONS
+  const installedLauncher =
+    platform === 'macos-arm64'
+      ? executable
+      : join(installed, '..', 'bin', platform === 'windows-x64' ? 'launcher.exe' : 'launcher')
+  const installedRuntime = join(
+    dirname(installedLauncher),
+    platform === 'windows-x64' ? 'bun.exe' : 'bun'
+  )
+  env.ADEA_RELEASE_WORKER_ENTRY = join(installed, 'app/bun/index.js')
+  env.ADEA_RELEASE_WORKER_ACK = join(profile, 'worker-guard.ack')
+  env.ADEA_RELEASE_WORKER_PERMIT = join(profile, 'worker-guard.permit')
+  // Prove the actual packaged runtime honors the preload before an installer can auto-launch.
+  const runtimeEntry =
+    platform === 'macos-arm64'
+      ? 'Adea.app/Contents/MacOS/bun'
+      : `Adea/bin/bun${platform === 'windows-x64' ? '.exe' : ''}`
+  // The bundled Bun binary can exceed the ordinary 64 MiB member bound.
+  const runtimeDigest = hashArchiveMember(
+    'tar',
+    ['--zstd', '-xOf', archive, runtimeEntry],
+    120_000,
+    256 * 1024 * 1024
+  )
+  const preflightDir = join(profile, 'runtime-preflight')
+  mkdirSync(preflightDir)
+  extractPreflightRuntime(archive, preflightDir, runtimeEntry, runCommand)
+  const runtime = join(preflightDir, runtimeEntry)
+  if (createHash('sha256').update(readFileSync(runtime)).digest('hex') !== runtimeDigest)
+    throw new Error('Preflight runtime differs from published archive')
+  runWorkerPreflight(runtime, preflightDir, env, incoming)
+  // macOS uses a separate shim environment; its installer cannot launch the app.
+  binary(executable, platform)
+  const log = []
+  const child = spawnChild(executable, [], {
+    cwd: incoming,
+    env: installerEnv,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  child.on('error', () => log.push('\ninstaller process error\n'))
+  const installerOutput = captureSafeProcessOutput(child, 'installer', log)
+  let nativeOutput
+  let nativeChild
+  let installedObserved = false
+  let runtimeVerified = false
+  let lastProbeError = 'not attempted'
+  try {
+    const deadline = Date.now() + 120_000
+    let launched = false
+    let installedAt
+    let rendererEvidence
+    while (Date.now() < deadline) {
+      const macLaunchRecorded = platform !== 'macos-arm64' || validateMacLaunchRequest(installerEnv)
+      if (child.exitCode !== null && child.exitCode !== 0)
+        throw new Error('Installer exited unsuccessfully')
+      if (
+        (child.exitCode === 0 ||
+          (platform !== 'macos-arm64' && existsSync(env.ADEA_RELEASE_WORKER_ACK))) &&
+        existsSync(join(installed, 'version.json')) &&
+        existsSync(join(installed, 'app/client/index.html')) &&
+        existsSync(join(installed, 'main.js')) &&
+        existsSync(join(installed, 'build.json')) &&
+        existsSync(env.ADEA_RELEASE_WORKER_ENTRY) &&
+        existsSync(installedRuntime) &&
+        existsSync(installedLauncher)
+      ) {
+        installedObserved = true
+        const installedVersion = JSON.parse(
+          readFileSync(join(installed, 'version.json'), 'utf8')
+        ).version
+        if (installedVersion !== version) throw new Error('Installed native version mismatch')
+        if (
+          createHash('sha256')
+            .update(readFileSync(join(installed, 'main.js')))
+            .digest('hex') !== installedMainDigest ||
+          createHash('sha256')
+            .update(readFileSync(join(installed, 'build.json')))
+            .digest('hex') !== buildDigest ||
+          createHash('sha256').update(readFileSync(env.ADEA_RELEASE_WORKER_ENTRY)).digest('hex') !==
+            installedWorkerDigest ||
+          createHash('sha256').update(readFileSync(installedLauncher)).digest('hex') !==
+            installedLauncherDigest
+        )
+          throw new Error('Installer wrapper is not installed payload evidence')
+        const grantPending =
+          existsSync(env.ADEA_RELEASE_WORKER_ACK) && !existsSync(env.ADEA_RELEASE_WORKER_PERMIT)
+        if (!runtimeVerified || grantPending) {
+          if (
+            createHash('sha256').update(readFileSync(installedRuntime)).digest('hex') !==
+            runtimeDigest
+          )
+            throw new Error('Installed runtime differs from published archive')
+          runtimeVerified = true
+        }
+        installedAt ??= Date.now()
+        if (
+          !nativeChild &&
+          !existsSync(env.ADEA_RELEASE_WORKER_ACK) &&
+          !existsSync(env.ADEA_RELEASE_RENDERER_OUTPUT) &&
+          (platform === 'macos-arm64'
+            ? child.exitCode === 0 && macLaunchRecorded
+            : Date.now() - installedAt > 5000)
+        ) {
+          // Launch the actual installed binary with deterministic CI environment if OS auto-launch did not carry it.
+          nativeChild = spawnChild(installedLauncher, [], {
+            cwd: incoming,
+            env,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          })
+          nativeOutput = captureSafeProcessOutput(nativeChild, 'native', log)
+          nativeChild.on('error', () => log.push('\nnative process error\n'))
+        }
+        if (child.exitCode !== null && child.exitCode !== 0)
+          throw new Error('Installer exited unsuccessfully')
+        if (existsSync(env.ADEA_RELEASE_WORKER_ACK)) {
+          if (
+            readFileSync(env.ADEA_RELEASE_WORKER_ACK, 'utf8') !==
+            env.ADEA_RELEASE_RENDERER_NONCE + '\n'
+          )
+            throw new Error('Worker guard acknowledgement mismatch')
+          if (!existsSync(env.ADEA_RELEASE_WORKER_PERMIT))
+            writeFileSync(env.ADEA_RELEASE_WORKER_PERMIT, env.ADEA_RELEASE_RENDERER_NONCE + '\n', {
+              flag: 'wx',
+            })
+        }
+        try {
+          const response = await fetch(
+            `http://127.0.0.1:${env.ADEA_SHELL_PORT}/adea-desktop-target.json`,
+            { signal: AbortSignal.timeout(1000) }
+          )
+          const target = await response.json()
+          const targetMatches =
+            response.ok &&
+            target.mode === 'release' &&
+            target.cloudOrigin === recordedTarget.cloudOrigin
+          lastProbeError = targetMatches ? 'target-ok' : `target-mismatch (HTTP ${response.status})`
+          if (
+            targetMatches &&
+            child.exitCode === 0 &&
+            macLaunchRecorded &&
+            existsSync(env.ADEA_RELEASE_WORKER_PERMIT) &&
+            existsSync(env.ADEA_RELEASE_RENDERER_OUTPUT)
+          ) {
+            rendererEvidence = JSON.parse(readFileSync(env.ADEA_RELEASE_RENDERER_OUTPUT, 'utf8'))
+            validateRendererEvidence(rendererEvidence, `http://127.0.0.1:${env.ADEA_SHELL_PORT}`)
+            launched = true
+            break
+          }
+        } catch {
+          lastProbeError = 'probe-failed'
+        }
+      }
+      await delay(500)
+    }
+    if (!launched)
+      throw new Error(
+        'Installer did not produce the expected installed app and release client server'
+      )
+    await delay(3000)
+    if (platform === 'macos-arm64' && !validateMacLaunchRequest(installerEnv))
+      throw new Error('Extractor launch request is missing')
+    rendererEvidence = JSON.parse(readFileSync(env.ADEA_RELEASE_RENDERER_OUTPUT, 'utf8'))
+    validateRendererEvidence(rendererEvidence, `http://127.0.0.1:${env.ADEA_SHELL_PORT}`)
+    const response = await fetch(`http://127.0.0.1:${env.ADEA_SHELL_PORT}/`, {
+      signal: AbortSignal.timeout(1000),
+    })
+    if (!response.ok || !/<html|<!doctype/i.test(await response.text()))
+      throw new Error('Installed app exited during startup')
+    rendererEvidence = JSON.parse(readFileSync(env.ADEA_RELEASE_RENDERER_OUTPUT, 'utf8'))
+    validateRendererEvidence(rendererEvidence, `http://127.0.0.1:${env.ADEA_SHELL_PORT}`)
+    if (platform === 'macos-arm64' && !validateMacLaunchRequest(installerEnv))
+      throw new Error('Extractor launch request is missing')
+    const assets = [installer, archive].map(digest)
+    if (JSON.stringify(assets) !== JSON.stringify(before))
+      throw new Error('Tested artifacts changed during installation')
+    writeFileSync(
+      out,
+      JSON.stringify(
+        {
+          schema: 2,
+          ...identity,
+          platform,
+          installed: true,
+          launched: true,
+          rendererReady: true,
+          rendererEvidence,
+          assets,
+          scope:
+            'installed payload bytes and visible native DOM with two animation-frame samples; not product/native-profile acceptance',
+        },
+        null,
+        2
+      ) + '\n'
+    )
+  } finally {
+    finalizeSmoke({
+      tracePath: env.ADEA_RELEASE_TRACE,
+      logPath: `${out}.log`,
+      log,
+      state: () =>
+        `\nsmoke state: installed=${installedObserved}, installerExit=${child.exitCode}, installerSignal=${child.signalCode}, nativeExit=${nativeChild?.exitCode}, guardAck=${existsSync(env.ADEA_RELEASE_WORKER_ACK)}, permit=${existsSync(env.ADEA_RELEASE_WORKER_PERMIT)}, rendererProof=${existsSync(env.ADEA_RELEASE_RENDERER_OUTPUT)}, lastProbe=${lastProbeError}\n` +
+        `owned paths: channel=${existsSync(dirname(dirname(installed)))}, app=${existsSync(dirname(installed))}, partial=${existsSync(join(dirname(dirname(installed)), 'self-extraction.partial'))}, version=${existsSync(join(installed, 'version.json'))}, main=${existsSync(join(installed, 'main.js'))}, build=${existsSync(join(installed, 'build.json'))}, worker=${existsSync(env.ADEA_RELEASE_WORKER_ENTRY)}, client=${existsSync(join(installed, 'app/client/index.html'))}, runtime=${existsSync(installedRuntime)}, launcher=${existsSync(installedLauncher)}\n`,
+      child,
+      nativeChild,
+      flushes: [installerOutput, ...(nativeOutput ? [nativeOutput] : [])],
+    })
+    // The disposable hosted runner retires the isolated profile and app children.
+  }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
+  await runInstallerSmoke()

@@ -131,12 +131,30 @@ describe('orch task graph mirrors the package manifests', () => {
     for (const [name, definition] of Object.entries(tasks)) {
       if (!definition.cache || name === 'orch:toolchain') continue
       expect(definition.dependsOn, name).toContain('orch:toolchain')
+      const clean =
+        process.platform === 'win32'
+          ? 'node scripts/orch-clean-env\\.mjs FORCE_COLOR'
+          : 'env -u FORCE_COLOR'
       expect(definition.command, name).toMatch(
         new RegExp(
-          `^ORCH_TOOLCHAIN=${toolchain}( ORCH_CHECKOUT=[0-9a-f]{16})?( ORCH_AGENT_SIM_PACK=[0-9a-z]+)? env -u FORCE_COLOR `
+          `^ORCH_TOOLCHAIN=${toolchain}( ORCH_CHECKOUT=[0-9a-f]{16})?( ORCH_AGENT_SIM_PACK=[0-9a-z]+)? ${clean} `
         )
       )
     }
+  })
+
+  test('Windows cached tasks use the native environment launcher and fingerprint its source', () => {
+    const windows = buildTasks(root, toolchain, {}, 'win32') as typeof tasks
+    const posix = buildTasks(root, toolchain, {}, 'linux') as typeof tasks
+    for (const [name, definition] of Object.entries(windows)) {
+      if (!definition.cache) continue
+      expect(definition.command, name).toContain('node scripts/orch-clean-env.mjs FORCE_COLOR')
+      expect(definition.command, name).not.toContain(' env -u ')
+      expect(definition.cache.input, name).toContain('scripts/orch-clean-env.mjs')
+      expect(definition.dependsOn, name).toContain('orch:toolchain')
+      expect(posix[name]!.command, name).toContain('env -u FORCE_COLOR')
+    }
+    expect(windows['orch:web:build']!.command).toContain('VP_RUN_NODE_CLIENT_PATH -- bun run')
   })
 
   test('builds restore dist, and the desktop suite stays uncached for its loader assertions', () => {

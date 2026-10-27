@@ -21,6 +21,38 @@ release archive.
 
 ## Install the bundle as shipped
 
+The Windows hosted packaging step preserves native drive-letter archive paths.
+When Git for Windows selects GNU tar, it adds `--force-local` through the
+step-local `TAR_OPTIONS` environment so a path such as `D:` is not interpreted
+as a remote archive host. The archive-inspection/installation step applies the
+same option. Its isolated Windows child receives only the fixed `--force-local`
+value, never arbitrary inherited tar options. BSD tar and non-Windows packaging
+are unchanged. Installer and renderer qualification still must pass for the exact
+resulting payload.
+
+The outer Windows `Setup.zip` is listed and extracted with Windows' built-in
+`System32/tar.exe`, verified to identify itself as `bsdtar`, rather than the GNU
+tar selected by Git Bash's PATH. Microsoft documents this built-in tool's
+[ZIP support](https://learn.microsoft.com/en-us/windows/tar/). Missing tools,
+wrong tool identity, invalid archives and unsafe or incomplete member lists fail
+closed before extraction. The separate `.tar.zst` payload keeps its existing
+GNU tar path handling; embedded-byte comparison, runtime preflight and actual
+installer/renderer execution are still required.
+For runtime preflight, the extractor starts in the already-created destination
+directory and uses `-C .`, avoiding GNU tar interpreting a native Windows
+backslash path as its directory argument. The extracted runtime is still
+compared with the published archive before execution.
+The isolated native smoke stages its CI-only preload and worker guard in a
+fresh directory under the installer working directory. It requires an absolute
+native preload path without whitespace so Bun does not parse a file URL or split
+the path. If a safe path cannot be represented, qualification fails closed.
+The exact packaged runtime must still pass the worker-guard preflight
+before the installer runs; missing or rejected preload fails closed.
+On hosted Windows the isolated installer receives the pinned Electrobun
+extractor's supported `ELECTROBUN_INSTALLER_UI_AUTOCLOSE=1` setting. Its normal
+completion dialog otherwise waits for a user before launching the installed app;
+this closes that dialog without skipping installation or renderer qualification.
+
 The release archive's `.app` is **ad-hoc signed** (`flags=0x20002`), exactly as
 the release lane builds it, and the shell expects that. Re-signing the installed
 bundle with a local identity **breaks the app**, verified on the 0.71.3 release:
@@ -186,6 +218,25 @@ channel.
 Opt-in channels never fall back to the stable releases-page check: an install
 that chose dev must not be silently offered stable releases when its channel
 is unreachable — it reports the failure instead.
+
+### Channel safety during release metadata cleanup
+
+The stable signed-feed path rejects dev versions independently of GitHub's
+prerelease flag. Its releases-page fallback also rejects dev tags, drafts and
+prereleases. Calendar versions (`vYYYY.M.D`, year 2000 or later) additionally
+require the matching `<!-- adea-stable:v1 vYYYY.M.D -->` promotion marker; the
+signed-feed lookup requires that exact tag to be GitHub Latest. Clearing an old
+release's prerelease flag cannot supply this marker. Existing non-calendar
+stable versions remain compatible with the legacy fallback.
+
+Dev discovery uses the dev tag grammar and complete feed/archive pair, rather
+than the mutable prerelease flag. Daily provenance (`adea-channel:daily`) also
+keeps calendar daily builds discoverable in the opt-in pre-release channel
+after cleanup. Missing feed/archive pairs remain ineligible on both channels.
+Discovery follows release-list pagination under one shared timeout, so a busy
+main branch cannot hide the daily behind a page of dev builds. These guards
+precede activation of the release restoration described in
+[the releasing guide](../releasing.md#release-policy-restoration-in-progress).
 
 ### Version grammar
 

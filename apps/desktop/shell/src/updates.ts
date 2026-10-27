@@ -87,6 +87,10 @@ export function isUpdateChannel(value: unknown): value is UpdateChannel {
 const RELEASES_API_URL = 'https://api.github.com/repos/adea-ai/adea/releases?per_page=30'
 /** Daily pre-releases keep the plain tag shape; dev builds are never promoted. */
 const PRE_RELEASE_TAG = /^v\d+\.\d+\.\d+$/
+function isCalendarRelease(tag: string): boolean {
+  return /^v[2-9]\d{3}\./.test(tag)
+}
+
 const DEV_TAG = /^v\d+\.\d+\.\d+-dev\.\d+$/
 
 /**
@@ -102,31 +106,43 @@ export async function resolveChannelFeedUrl(
   fetchImpl: typeof fetch = fetch,
   timeoutMs = CHECK_TIMEOUT_MS
 ): Promise<string> {
-  const response = await fetchImpl(RELEASES_API_URL, {
-    headers: {
-      accept: 'application/vnd.github+json',
-      'user-agent': 'Adea desktop',
-    },
-    signal: AbortSignal.timeout(timeoutMs),
-  })
-  if (!response.ok) throw new Error(`github releases ${response.status}`)
-  const releases = (await response.json()) as Array<{
-    tag_name?: unknown
-    draft?: unknown
-    prerelease?: unknown
-    assets?: ReadonlyArray<{ name?: unknown } | undefined>
-  }>
-  const tagPattern = channel === 'dev' ? DEV_TAG : PRE_RELEASE_TAG
-  for (const release of releases) {
-    const tag = String(release.tag_name ?? '')
-    if (
-      release.draft === false &&
-      release.prerelease === true &&
-      tagPattern.test(tag) &&
-      releaseHasChannelUpdateAssets(tag, release.assets)
-    ) {
-      return `https://github.com/adea-ai/adea/releases/download/${tag}/latest.json`
+  const signal = AbortSignal.timeout(timeoutMs)
+  const deadline = Date.now() + timeoutMs
+  for (let page = 1; ; page++) {
+    if (signal.aborted || Date.now() >= deadline) throw new Error('Release discovery timed out')
+    const response = await fetchImpl(
+      page === 1 ? RELEASES_API_URL : `${RELEASES_API_URL}&page=${page}`,
+      {
+        headers: {
+          accept: 'application/vnd.github+json',
+          'user-agent': 'Adea desktop',
+        },
+        signal,
+      }
+    )
+    if (!response.ok) throw new Error(`github releases ${response.status}`)
+    const releases = (await response.json()) as Array<{
+      tag_name?: unknown
+      draft?: unknown
+      prerelease?: unknown
+      body?: unknown
+      assets?: ReadonlyArray<{ name?: unknown } | undefined>
+    }>
+    const tagPattern = channel === 'dev' ? DEV_TAG : PRE_RELEASE_TAG
+    for (const release of releases) {
+      const tag = String(release.tag_name ?? '')
+      if (
+        release.draft === false &&
+        (channel === 'dev' ||
+          release.prerelease === true ||
+          String(release.body ?? '').includes('adea-channel:daily')) &&
+        tagPattern.test(tag) &&
+        releaseHasChannelUpdateAssets(tag, release.assets)
+      ) {
+        return `https://github.com/adea-ai/adea/releases/download/${tag}/latest.json`
+      }
     }
+    if (releases.length < 30) break
   }
   throw new Error(`no ${channel} release is published yet`)
 }
@@ -372,7 +388,13 @@ export function createUpdateManager(input: {
       // release without the platform archive (not published yet, or older
       // than the lane) stays quiet. The release page stays reachable through
       // the dialog's "View releases" handoff either way.
-      const installable = releaseHasInstallableAsset(tag, release.assets)
+      const installable =
+        PRE_RELEASE_TAG.test(tag) &&
+        release.draft !== true &&
+        release.prerelease !== true &&
+        (!isCalendarRelease(tag) ||
+          String(release.body ?? '').includes(`<!-- adea-stable:v1 ${tag} -->`)) &&
+        releaseHasInstallableAsset(tag, release.assets)
       const available = installable && versionLessThan(appVersion, availableVersion)
       return snapshot({
         phase: available ? 'available' : 'current',
@@ -425,6 +447,34 @@ export function createUpdateManager(input: {
       const parsed = parseUpdateManifest(await res.json())
       if (!parsed.ok) throw new Error(`update feed invalid: ${parsed.reason}`)
       const manifest = parsed.manifest
+      const manifestTag = `v${manifest.version.replace(/^v/, '')}`
+      if (channel === 'stable' && !PRE_RELEASE_TAG.test(manifestTag)) {
+        throw new Error('The stable channel cannot offer a dev build')
+      }
+      if (channel === 'stable' && isCalendarRelease(manifestTag)) {
+        const metadataResponse = await fetch(
+          'https://api.github.com/repos/adea-ai/adea/releases/latest',
+          {
+            headers: { accept: 'application/vnd.github+json', 'user-agent': 'Adea desktop' },
+            signal: AbortSignal.timeout(checkTimeoutMs),
+          }
+        )
+        if (!metadataResponse.ok) throw new Error(`github ${metadataResponse.status}`)
+        const metadata = (await metadataResponse.json()) as {
+          tag_name?: string
+          draft?: boolean
+          prerelease?: boolean
+          body?: string
+        }
+        if (
+          metadata.tag_name !== manifestTag ||
+          metadata.draft !== false ||
+          metadata.prerelease !== false ||
+          !metadata.body?.includes(`<!-- adea-stable:v1 ${manifestTag} -->`)
+        ) {
+          throw new Error('Calendar release has not been qualified and promoted')
+        }
+      }
       if (!versionLessThan(appVersion, manifest.version, channel)) {
         pendingManifest = null
         return snapshot({
