@@ -645,6 +645,7 @@ export {
   createSimLaunchStore,
   findSimSession,
   findSimSessionContext,
+  withSimSessionAsset,
   revokeSimSession,
   SIM_SURFACES,
   type SimLaunchBinding,
@@ -653,6 +654,7 @@ export {
 } from './sim-launch-sessions'
 export {
   createSimIssuerStores,
+  createSimMembershipIssuerStores,
   createSimRedemptionStore,
   createSimSessionLookup,
   type SimBoundCodeStore,

@@ -1,6 +1,7 @@
 import type { AgentHqDatabase } from './connection'
 import {
   bindSimLaunchStoreToWorkspace,
+  bindSimLaunchStoreToMembership,
   createSimLaunchStore,
   findSimSessionContext,
   type SimLaunchBinding,
@@ -72,8 +73,11 @@ export type SimSessionLookup = (value: string) => Promise<SimStoredSession | nul
  * so this store never needs one from the caller. It refuses to issue: only the Adea backend issues
  * codes, and a code issued here would have no verified workspace to bind to.
  */
-export function createSimRedemptionStore(database: AgentHqDatabase): SimRedemptionStore {
-  const store = createSimLaunchStore(database)
+export function createSimRedemptionStore(
+  database: AgentHqDatabase,
+  requireMembership = false
+): SimRedemptionStore {
+  const store = createSimLaunchStore(database, { requireMembership })
   return {
     issue() {
       throw new Error('The hosted Sim service redeems codes; only the Adea backend issues them')
@@ -94,6 +98,10 @@ export function createSimIssuerStores(
   return (workspaceId: string) => bindSimLaunchStoreToWorkspace(store, workspaceId)
 }
 
+export function createSimMembershipIssuerStores(database: AgentHqDatabase, userId: string) {
+  return (workspaceId: string) => bindSimLaunchStoreToMembership(database, workspaceId, userId)
+}
+
 /**
  * The durable session lookup behind the private asset gate. A session that is unknown, expired,
  * revoked or stored for another workspace never resolves, and the workspace and surface always
@@ -101,10 +109,11 @@ export function createSimIssuerStores(
  */
 export function createSimSessionLookup(
   database: AgentHqDatabase,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  requireMembership = false
 ): SimSessionLookup {
   return async (value) => {
-    const found = await findSimSessionContext(database, value, now())
+    const found = await findSimSessionContext(database, value, now(), requireMembership)
     if (!found) return null
     return {
       workspaceId: found.workspaceId,

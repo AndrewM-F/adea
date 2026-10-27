@@ -159,16 +159,20 @@ export async function revokeSimAllowlist(
   scope: SimAllowlistScope
 ): Promise<boolean> {
   assertScope(scope)
-  const rows = await database
-    .delete(simWorkspaceAllowlist)
-    .where(
-      and(
-        eq(simWorkspaceAllowlist.workspaceId, scope.workspaceId),
-        eq(simWorkspaceAllowlist.surface, scope.surface)
+  return database.transaction(async (transaction) => {
+    await lockSimAuthorityEnd(transaction, scope.workspaceId)
+    const rows = await transaction
+      .delete(simWorkspaceAllowlist)
+      .where(
+        and(
+          eq(simWorkspaceAllowlist.workspaceId, scope.workspaceId),
+          eq(simWorkspaceAllowlist.surface, scope.surface)
+        )
       )
-    )
-    .returning({ id: simWorkspaceAllowlist.id })
-  return rows.length > 0
+      .returning({ id: simWorkspaceAllowlist.id })
+    if (rows.length) await endSimAuthority(transaction, scope.workspaceId, scope.surface)
+    return rows.length > 0
+  })
 }
 
 /**
@@ -187,11 +191,13 @@ export async function withdrawSimAccess(
   workspaceId: string
 ): Promise<Readonly<{ grants: number; codes: number; sessions: number }>> {
   return (database as AgentHqDatabase).transaction(async (transaction) => {
+    // End authority before deleting grants: the grant trigger also revokes these rows,
+    // so deleting first would make the returned counts incorrectly report zero.
+    const ended = await endSimAuthority(transaction, workspaceId)
     const grants = await transaction
       .delete(simWorkspaceAllowlist)
       .where(eq(simWorkspaceAllowlist.workspaceId, workspaceId))
       .returning({ id: simWorkspaceAllowlist.id })
-    const ended = await endSimAuthority(transaction, workspaceId)
     return { grants: grants.length, ...ended }
   })
 }

@@ -1,0 +1,2 @@
+CREATE INDEX "sim_launch_codes_membership_idx" ON "app"."sim_launch_codes" USING btree ("membership_id");--> statement-breakpoint
+CREATE INDEX "sim_sessions_membership_idx" ON "app"."sim_sessions" USING btree ("membership_id");

@@ -456,6 +456,20 @@
       "when": 1792811060894,
       "tag": "0064_sim_workspace_allowlist",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1793120419207,
+      "tag": "0065_fancy_kree",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1793121235229,
+      "tag": "0066_demonic_monster_badoon",
+      "breakpoints": true
     }
   ]
 }

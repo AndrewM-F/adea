@@ -2,9 +2,16 @@ import { createHash } from 'node:crypto'
 
 import { describe, expect, test } from 'bun:test'
 
-import { simLaunchCodes, simSessions } from '../../src/schema'
+import {
+  simLaunchCodes,
+  simSessions,
+  simWorkspaceAllowlist,
+  workspaceMemberships,
+} from '../../src/schema'
 import {
   bindSimLaunchStoreToWorkspace,
+  bindSimLaunchStoreToMembership,
+  withSimSessionAsset,
   createSimLaunchStore,
   findSimSession,
   findSimSessionContext,
@@ -486,9 +493,20 @@ describe('reading and revoking sessions', () => {
 
   test('revoking a live session answers true and stamps the revocation time', async () => {
     const { database, log } = recordingDatabase((statement) =>
-      statement.op === 'update' ? [{ id: 'session-row' }] : []
+      statement.op === 'select'
+        ? [{ workspaceId: WORKSPACE }]
+        : statement.op === 'update'
+          ? [{ id: 'session-row' }]
+          : []
     )
     expect(await revokeSimSession(database, 'session-value', NOW)).toBe(true)
+    expect(trace(log)).toEqual([
+      'transaction',
+      'select sim_sessions',
+      'execute select pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+      'update sim_sessions',
+      'commit',
+    ])
     const [update] = statementsOf(log, 'update')
     expect(stepOf(update!, 'set')!.args).toEqual([{ revokedAt: new Date(NOW) }])
     const { sql, params } = renderSql(stepOf(update!, 'where')!.args[0])
@@ -505,5 +523,121 @@ describe('reading and revoking sessions', () => {
     )
     expect(await revokeSimSession(unusable.database, 'session-value', Number.NaN)).toBe(false)
     expect(unusable.log).toEqual([])
+  })
+})
+
+describe('membership-bound authority', () => {
+  const membership = { id: 'membership-1', role: 'owner' }
+  const scoped = { bridgeId: 'bridge-1', origin: 'https://sim.example', surface: 'hq' } as const
+
+  test('issues only after locking a current member and grant and binds its membership', async () => {
+    const { database, log } = recordingDatabase((statement) => {
+      if (statement.op !== 'select') return []
+      if (statement.table === workspaceMemberships) return [membership]
+      if (statement.table === simWorkspaceAllowlist) return [{ id: 'grant' }]
+      return []
+    })
+    const store = bindSimLaunchStoreToMembership(database, WORKSPACE, 'user-1')
+    await store.issue('secret-code', scoped, NOW + 1000)
+    expect(trace(log)).toEqual([
+      'transaction',
+      'select workspace_memberships +for',
+      `execute ${SHARED_LOCK}`,
+      'select sim_workspace_allowlist',
+      'insert sim_launch_codes',
+      'commit',
+    ])
+    const [insert] = statementsOf(log, 'insert')
+    expect(stepOf(insert!, 'values')!.args[0]).toMatchObject({
+      membershipId: membership.id,
+      workspaceId: WORKSPACE,
+      surface: 'hq',
+      codeDigest: sha256('secret-code'),
+    })
+    expect(sentText(log)).not.toContain('secret-code')
+  })
+
+  test('missing membership, unknown role, missing grant, and invalid expiry deny issuance', async () => {
+    for (const role of [null, 'unknown']) {
+      const { database, log } = recordingDatabase((statement) =>
+        statement.table === workspaceMemberships && role ? [{ ...membership, role }] : []
+      )
+      const store = bindSimLaunchStoreToMembership(database, WORKSPACE, 'user-1')
+      await expect(store.issue('code', scoped, NOW + 1000)).rejects.toThrow(
+        'membership unavailable'
+      )
+      expect(statementsOf(log, 'insert')).toHaveLength(0)
+    }
+    const noGrant = recordingDatabase((statement) =>
+      statement.table === workspaceMemberships ? [membership] : []
+    )
+    await expect(
+      bindSimLaunchStoreToMembership(noGrant.database, WORKSPACE, 'user-1').issue(
+        'code',
+        scoped,
+        NOW + 1000
+      )
+    ).rejects.toThrow('grant unavailable')
+    expect(statementsOf(noGrant.log, 'insert')).toHaveLength(0)
+    const invalid = recordingDatabase()
+    await expect(
+      bindSimLaunchStoreToMembership(invalid.database, WORKSPACE, 'user-1').issue(
+        'code',
+        scoped,
+        Number.NaN
+      )
+    ).rejects.toThrow('finite')
+    expect(invalid.log).toEqual([])
+  })
+
+  test('membership-required redemption refuses an unbound legacy code', async () => {
+    const { database, log } = recordingDatabase(withCodes([codeRow({ membershipId: null })]))
+    const result = await createSimLaunchStore(database, {
+      clock: () => NOW,
+      requireMembership: true,
+    }).redeemAndSave('code', presented, NOW, { value: 'session', expiresAt: NOW + 1000 })
+    expect(result).toEqual({ ok: false, reason: 'unknown' })
+    expect(statementsOf(log, 'update')).toHaveLength(0)
+    expect(statementsOf(log, 'insert')).toHaveLength(0)
+  })
+
+  test('asset read runs under the shared fence only for a live membership-bound session', async () => {
+    const { database, log } = recordingDatabase(
+      withSession([{ expiresAt: new Date(Date.now() + 60_000) }])
+    )
+    let reads = 0
+    const value = await withSimSessionAsset(database, 'session', WORKSPACE, 'hq', async () => {
+      reads++
+      return 'asset'
+    })
+    expect(value).toBe('asset')
+    expect(reads).toBe(1)
+    expect(trace(log)).toEqual([
+      'transaction',
+      `execute ${SHARED_LOCK}`,
+      'select sim_sessions',
+      'commit',
+    ])
+    const [select] = statementsOf(log, 'select')
+    const query = renderSql(stepOf(select!, 'where')!.args[0])
+    expect(query.sql).toContain('"membership_id" is not null')
+    expect(query.params).toContain(WORKSPACE)
+    expect(query.params).toContain('hq')
+    const absent = recordingDatabase()
+    expect(
+      await withSimSessionAsset(absent.database, 'session', WORKSPACE, 'hq', async () => {
+        throw new Error('must not read')
+      })
+    ).toBeNull()
+    const expiredDuringRead = recordingDatabase(withSession([{ expiresAt: new Date(0) }]))
+    expect(
+      await withSimSessionAsset(
+        expiredDuringRead.database,
+        'session',
+        WORKSPACE,
+        'hq',
+        async () => 'asset'
+      )
+    ).toBeNull()
   })
 })

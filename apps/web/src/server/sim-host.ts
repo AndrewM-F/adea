@@ -37,6 +37,11 @@ export function createSimHost(
       context: SimAssetContext
     ) => Promise<SimEntitlementVerdict> | SimEntitlementVerdict
     readAsset: (path: string, context: SimAssetContext) => Promise<SimPrivateAsset | null>
+    readAuthorizedAsset?: (
+      sessionValue: string,
+      path: string,
+      context: SimAssetContext
+    ) => Promise<SimPrivateAsset | null>
     now?: () => number
   }
 ) {
@@ -139,7 +144,9 @@ export function createSimHost(
       const confirmed = (options.now ?? Date.now)()
       if (!Number.isFinite(confirmed) || session.expiresAt <= confirmed)
         return new Response(null, { status: 401, headers })
-      const asset = await options.readAsset(path, context)
+      const asset = options.readAuthorizedAsset
+        ? await options.readAuthorizedAsset(values[0]!, path, context)
+        : await options.readAsset(path, context)
       return asset
         ? new Response(asset.body, { headers: { ...headers, 'content-type': asset.contentType } })
         : new Response(null, { status: 404, headers })

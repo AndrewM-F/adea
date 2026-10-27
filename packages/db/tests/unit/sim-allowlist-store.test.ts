@@ -136,13 +136,21 @@ describe('granting', () => {
 })
 
 describe('revoking one grant', () => {
-  test('reports whether a row was removed, and ends nothing by itself', async () => {
+  test('revoking a grant locks its workspace and ends its codes and sessions', async () => {
     const removed = recordingDatabase(answers(new Map([[simWorkspaceAllowlist, [{ id: 'row' }]]])))
     expect(
       await revokeSimAllowlist(removed.database, { workspaceId: WORKSPACE, surface: 'hq' })
     ).toBe(true)
-    expect(trace(removed.log)).toEqual(['delete sim_workspace_allowlist'])
-    const [deletion] = removed.log as Statement[]
+    expect(trace(removed.log)).toEqual([
+      'transaction',
+      'execute select pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+      'delete sim_workspace_allowlist',
+      'execute select pg_advisory_xact_lock(hashtext($1), hashtext($2))',
+      'update sim_launch_codes',
+      'update sim_sessions',
+      'commit',
+    ])
+    const deletion = (removed.log as Statement[]).find((entry) => entry.op === 'delete')
     const { sql, params } = renderSql(stepOf(deletion!, 'where')!.args[0])
     expect(sql).toContain('"workspace_id" = $1')
     expect(sql).toContain('"surface" = $2')
@@ -152,6 +160,8 @@ describe('revoking one grant', () => {
     expect(await revokeSimAllowlist(none.database, { workspaceId: WORKSPACE, surface: 'hq' })).toBe(
       false
     )
+    expect(trace(none.log)).not.toContain('update sim_launch_codes')
+    expect(trace(none.log)).not.toContain('update sim_sessions')
   })
 })
 
@@ -162,16 +172,16 @@ describe('withdrawing all access for a workspace', () => {
     [simSessions, [{ id: 'session-1' }]],
   ])
 
-  test('it takes the authority lock first, then deletes grants, spends codes, and revokes sessions last', async () => {
+  test('locks and ends authority before deleting grants so counts include revoked rows', async () => {
     const { database, log } = recordingDatabase(answers(rows))
     const ended = await withdrawSimAccess(database, WORKSPACE)
     expect(ended).toEqual({ grants: 1, codes: 2, sessions: 1 })
     expect(trace(log)).toEqual([
       'transaction',
-      'delete sim_workspace_allowlist',
       `execute ${LOCK}`,
       'update sim_launch_codes',
       'update sim_sessions',
+      'delete sim_workspace_allowlist',
       'commit',
     ])
   })
@@ -207,7 +217,6 @@ describe('withdrawing all access for a workspace', () => {
     await expect(withdrawSimAccess(database, WORKSPACE)).rejects.toThrow('sessions unavailable')
     expect(trace(log)).toEqual([
       'transaction',
-      'delete sim_workspace_allowlist',
       `execute ${LOCK}`,
       'update sim_launch_codes',
       'update sim_sessions',

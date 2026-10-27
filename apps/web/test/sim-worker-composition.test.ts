@@ -4,6 +4,9 @@ import type { SimHostContract } from '../src/lib/sim-host-contract'
 import { createSimHostWorker } from '../src/server/sim-host-worker'
 import type { SimR2Object } from '../src/server/sim-r2-store'
 import {
+  bufferSimAsset,
+  readSimAssetWithDeadline,
+  SIM_ASSET_MAX_BYTES,
   createSimWorkerComposition,
   type SimWorkerEnvironment,
   type SimWorkerStores,
@@ -76,6 +79,7 @@ function openStores(state: World) {
         if (state.allowlistFails) throw new Error('allowlist database down')
         return state.granted.has(`${workspaceId}:${surface}`)
       },
+      withSessionAsset: async (_value, _scope, read) => read(),
       close: () => {
         state.closed.push(state.closed.length + 1)
       },
@@ -328,4 +332,42 @@ test('the factory refuses an unusable contract, frame script or store opener at 
   expect(() => createSimWorkerComposition({ ...base, openStores: undefined as never })).toThrow(
     'stores'
   )
+})
+
+test('buffered private assets preserve bytes and MIME and reject oversized or failed streams', async () => {
+  const buffered = await bufferSimAsset({
+    body: new Response('engine').body!,
+    contentType: 'text/javascript',
+  })
+  expect(buffered.contentType).toBe('text/javascript')
+  expect(await new Response(buffered.body).text()).toBe('engine')
+  await expect(
+    bufferSimAsset({ body: new Uint8Array(SIM_ASSET_MAX_BYTES + 1), contentType: 'x' })
+  ).rejects.toThrow('size limit')
+  const failed = new ReadableStream({
+    pull(controller) {
+      controller.error(new Error('read failed'))
+    },
+  })
+  await expect(bufferSimAsset({ body: failed, contentType: 'x' })).rejects.toThrow('read failed')
+})
+
+test('a late bucket lookup is discarded and cancelled after its deadline', async () => {
+  let resolve!: (asset: { body: ReadableStream; contentType: string }) => void
+  let cancelled = false
+  const lookup = new Promise<{ body: ReadableStream; contentType: string }>((r) => {
+    resolve = r
+  })
+  const reading = readSimAssetWithDeadline(() => lookup, 10)
+  await expect(reading).rejects.toThrow('timed out')
+  resolve({
+    body: new ReadableStream({
+      cancel() {
+        cancelled = true
+      },
+    }),
+    contentType: 'text/plain',
+  })
+  await Bun.sleep(0)
+  expect(cancelled).toBe(true)
 })

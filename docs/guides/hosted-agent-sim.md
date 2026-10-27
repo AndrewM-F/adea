@@ -60,6 +60,14 @@ ports so that neither names an entitlement source, a storage engine or an origin
   per verified workspace for the issuer, a redeeming-only store for the hosted service, and the
   session lookup behind the private asset gate.
 
+The database-backed issuer binds a code to the authenticated membership row while holding its
+authorization fence. Membership removal or role change invalidates that row's codes and sessions;
+re-adding a member creates a different membership identity and cannot revive them. Legacy rows with
+no membership binding are refused by the dedicated Worker. Its final session check and private
+read hold the Sim authority fence: a revocation that commits first denies the read, while a read
+already admitted completes before the revocation commits. These source guarantees require the
+matching migration and database operations to succeed; they do not grant deployment authority.
+
 The [approved service composition](../plans/hosted-sim-approved-service-composition.md) records the
 interfaces and the decisions root still owns. Nothing here is wired into a production route.
 

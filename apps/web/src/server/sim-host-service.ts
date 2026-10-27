@@ -56,6 +56,11 @@ export type SimHostServiceOptions = Readonly<{
   policy: SimEntitlementPolicy
   /** Reads one private object from the named private location. */
   readAsset: (path: string, context: SimAssetContext) => Promise<SimPrivateAsset | null>
+  readAuthorizedAsset?: (
+    sessionValue: string,
+    path: string,
+    context: SimAssetContext
+  ) => Promise<SimPrivateAsset | null>
   /** The frame bootstrap the service serves at `/frame.js`. */
   frameScript: string
   /** Session lifetime in seconds, clamped to the contract maximum. */
@@ -103,6 +108,7 @@ export function createSimHostService(
     },
     entitlement: createSimAssetEntitlement(options.policy),
     readAsset: options.readAsset,
+    ...(options.readAuthorizedAsset ? { readAuthorizedAsset: options.readAuthorizedAsset } : {}),
     now,
   })
 }

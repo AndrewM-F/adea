@@ -46,6 +46,11 @@ export type SimWorkerStores = Readonly<{
   sessions: SimHostServiceOptions['sessions']
   /** Answers `true` only for a granted workspace and surface; a failure throws. */
   allowlist: (scope: { workspaceId: string; surface: string }) => Promise<boolean>
+  withSessionAsset: (
+    value: string,
+    scope: { workspaceId: string; surface: import('../lib/sim-host-contract').SimSurface },
+    read: () => Promise<import('./sim-host').SimPrivateAsset | null>
+  ) => Promise<import('./sim-host').SimPrivateAsset | null>
   /** Releases the connection. Called once the request has been answered. */
   close: () => Promise<void> | void
 }>
@@ -60,6 +65,72 @@ export type SimWorkerCompositionOptions = Readonly<{
   /** The clock; defaults to the system clock. */
   now?: () => number
 }>
+
+// Bound both memory and the time for which a private read holds the authorization fence.
+// Exports with larger individual files need an explicitly reviewed delivery design.
+export const SIM_ASSET_MAX_BYTES = 16 * 1024 * 1024
+export const SIM_ASSET_READ_TIMEOUT_MS = 15_000
+
+export async function readSimAssetWithDeadline(
+  read: () => Promise<import('./sim-host').SimPrivateAsset | null>,
+  timeoutMs = SIM_ASSET_READ_TIMEOUT_MS
+): Promise<import('./sim-host').SimPrivateAsset | null> {
+  let expired = false
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      expired = true
+      if (reader) void reader.cancel().catch(() => undefined)
+      reject(new Error('Sim asset read timed out'))
+    }, timeoutMs)
+  })
+  const work = (async () => {
+    const asset = await read()
+    if (!asset) return null
+    const stream = new Response(asset.body).body
+    if (!stream) throw new Error('Sim asset has no body')
+    if (expired) {
+      void stream.cancel().catch(() => undefined)
+      throw new Error('Sim asset read timed out')
+    }
+    reader = stream.getReader()
+    const chunks: Uint8Array[] = []
+    let size = 0
+    try {
+      while (true) {
+        const result = await reader.read()
+        if (expired) throw new Error('Sim asset read timed out')
+        if (result.done) break
+        if (!(result.value instanceof Uint8Array)) throw new Error('Invalid Sim asset chunk')
+        size += result.value.byteLength
+        if (size > SIM_ASSET_MAX_BYTES) throw new Error('Sim asset exceeds size limit')
+        chunks.push(result.value)
+      }
+      const bytes = new Uint8Array(size)
+      let offset = 0
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      return { body: bytes, contentType: asset.contentType }
+    } finally {
+      // A blocked source may not resolve cancellation until its pull finishes.
+      void reader.cancel().catch(() => undefined)
+    }
+  })()
+  try {
+    return await Promise.race([work, timeout])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+export async function bufferSimAsset(
+  asset: import('./sim-host').SimPrivateAsset
+): Promise<import('./sim-host').SimPrivateAsset> {
+  return (await readSimAssetWithDeadline(async () => asset))!
+}
 
 const DEFAULT_LOCATION = 'agent-sim-export'
 
@@ -115,12 +186,18 @@ export function createSimWorkerComposition(
     })
 
     const stores = options.openStores(connectionString)
+    if (typeof stores.withSessionAsset !== 'function') {
+      void Promise.resolve(stores.close()).catch(() => undefined)
+      return null
+    }
     return {
       configuration,
       store: stores.store,
       sessions: stores.sessions,
       policy: createSimAllowlistPolicy(stores.allowlist),
       readAsset: (path) => reader(path),
+      readAuthorizedAsset: (value, path, scope) =>
+        stores.withSessionAsset(value, scope, () => readSimAssetWithDeadline(() => reader(path))),
       frameScript: options.frameScript,
       ...(options.now ? { now: options.now } : {}),
       dispose: stores.close,

@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto'
+import { workspaceRolePermissions } from '@adea-ai/auth/authorization'
 
-import { and, eq, gt, isNull } from 'drizzle-orm'
+import { and, eq, gt, isNull, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase } from './connection'
 import { simLaunchCodes, simSessions } from './schema/sim-launch'
-import { lockSimIssuance } from './sim-authority-lock'
+import { lockSimAuthorityEnd, lockSimIssuance } from './sim-authority-lock'
+import { workspaceMemberships, workspaces } from './schema/workspaces'
+import { simWorkspaceAllowlist } from './schema/sim-allowlist'
+import { users } from './schema/identity'
 
 /**
  * Durable launch-code and session storage for hosted Agent Sim. The shapes match the sim-bridge store
@@ -41,7 +45,8 @@ async function redeemCore(
   code: string,
   presented: Readonly<{ bridgeId: string; origin: string }>,
   now: number,
-  session?: Readonly<{ value: string; expiresAt: number }>
+  session?: Readonly<{ value: string; expiresAt: number }>,
+  requireMembership = false
 ): Promise<SimLaunchRedemption> {
   // An unusable clock reading cannot prove the code is still live, so nothing is spent.
   if (!Number.isFinite(now)) return { ok: false, reason: 'code_expired' }
@@ -58,6 +63,7 @@ async function redeemCore(
       .where(eq(simLaunchCodes.codeDigest, digest(code)))
       .for('update')
     if (!row) return { ok: false, reason: 'unknown' }
+    if (requireMembership && !row.membershipId) return { ok: false, reason: 'unknown' }
     if (row.consumedAt) return { ok: false, reason: 'code_used' }
     const current = clock()
     if (!Number.isFinite(current)) return { ok: false, reason: 'code_expired' }
@@ -76,6 +82,7 @@ async function redeemCore(
         sessionDigest: digest(session.value),
         launchCodeId: row.id,
         workspaceId: row.workspaceId,
+        membershipId: row.membershipId,
         surface,
         expiresAt: new Date(session.expiresAt),
       })
@@ -87,6 +94,7 @@ async function redeemCore(
 export type SimLaunchStoreOptions = Readonly<{
   /** The authoritative clock, read after each row lock. Defaults to the system clock. */
   clock?: () => number
+  requireMembership?: boolean
 }>
 
 export function createSimLaunchStore(
@@ -112,7 +120,7 @@ export function createSimLaunchStore(
       })
     },
     redeem(code: string, presented: Readonly<{ bridgeId: string; origin: string }>, now: number) {
-      return redeemCore(database, clock, code, presented, now)
+      return redeemCore(database, clock, code, presented, now, undefined, options.requireMembership)
     },
     redeemAndSave(
       code: string,
@@ -120,7 +128,7 @@ export function createSimLaunchStore(
       now: number,
       session: Readonly<{ value: string; expiresAt: number }>
     ) {
-      return redeemCore(database, clock, code, presented, now, session)
+      return redeemCore(database, clock, code, presented, now, session, options.requireMembership)
     },
     /**
      * Sessions are written only by redeemAndSave. This fails closed if a caller tries the separate save.
@@ -157,6 +165,63 @@ export function bindSimLaunchStoreToWorkspace(
   }
 }
 
+/** Issues only while the authenticated member and workspace grant remain current under locks. */
+export function bindSimLaunchStoreToMembership(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  userId: string
+) {
+  const store = createSimLaunchStore(database, { requireMembership: true })
+  return {
+    async issue(code: string, binding: Omit<SimLaunchBinding, 'workspaceId'>, expiresAt: number) {
+      if (!Number.isFinite(expiresAt)) throw new RangeError('launch code expiry must be finite')
+      await database.transaction(async (tx) => {
+        const [membership] = await tx
+          .select({ id: workspaceMemberships.id, role: workspaceMemberships.role })
+          .from(workspaceMemberships)
+          .innerJoin(workspaces, eq(workspaces.id, workspaceMemberships.workspaceId))
+          .innerJoin(users, eq(users.id, workspaceMemberships.userId))
+          .where(
+            and(
+              eq(workspaceMemberships.workspaceId, workspaceId),
+              eq(workspaceMemberships.userId, userId),
+              isNull(workspaces.deletedAt),
+              isNull(workspaces.deletionRequestedAt),
+              isNull(users.disabledAt)
+            )
+          )
+          .for('share')
+          .limit(1)
+        if (!membership || !workspaceRolePermissions[membership.role]?.includes('workspace.read'))
+          throw new Error('Sim membership unavailable')
+        await lockSimIssuance(tx, workspaceId)
+        const [grant] = await tx
+          .select({ id: simWorkspaceAllowlist.id })
+          .from(simWorkspaceAllowlist)
+          .where(
+            and(
+              eq(simWorkspaceAllowlist.workspaceId, workspaceId),
+              eq(simWorkspaceAllowlist.surface, binding.surface)
+            )
+          )
+          .limit(1)
+        if (!grant) throw new Error('Sim grant unavailable')
+        await tx.insert(simLaunchCodes).values({
+          codeDigest: digest(code),
+          workspaceId,
+          membershipId: membership.id,
+          surface: binding.surface,
+          bridgeId: binding.bridgeId,
+          origin: binding.origin,
+          expiresAt: new Date(expiresAt),
+        })
+      })
+    },
+    redeem: store.redeem,
+    redeemAndSave: store.redeemAndSave,
+  }
+}
+
 /** The live session for a value in one workspace, or null when it is unknown, expired, revoked or elsewhere. */
 export async function findSimSession(
   database: AgentHqDatabase,
@@ -188,7 +253,8 @@ export async function findSimSession(
 export async function findSimSessionContext(
   database: AgentHqDatabase,
   value: string,
-  now: number
+  now: number,
+  requireMembership = false
 ): Promise<Readonly<{ workspaceId: string; surface: SimSurface; expiresAt: number }> | null> {
   if (!Number.isFinite(now)) return null
   const [row] = await database
@@ -198,7 +264,8 @@ export async function findSimSessionContext(
       and(
         eq(simSessions.sessionDigest, digest(value)),
         isNull(simSessions.revokedAt),
-        gt(simSessions.expiresAt, new Date(now))
+        gt(simSessions.expiresAt, new Date(now)),
+        ...(requireMembership ? [sql`${simSessions.membershipId} is not null`] : [])
       )
     )
     .limit(1)
@@ -211,6 +278,36 @@ export async function findSimSessionContext(
     : null
 }
 
+/** Hold the same authority fence used by membership revocation through the private read. */
+export async function withSimSessionAsset<T>(
+  database: AgentHqDatabase,
+  value: string,
+  workspaceId: string,
+  surface: SimSurface,
+  read: () => Promise<T>
+): Promise<T | null> {
+  return database.transaction(async (tx) => {
+    await lockSimIssuance(tx, workspaceId)
+    const [row] = await tx
+      .select({ expiresAt: simSessions.expiresAt })
+      .from(simSessions)
+      .where(
+        and(
+          eq(simSessions.sessionDigest, digest(value)),
+          eq(simSessions.workspaceId, workspaceId),
+          eq(simSessions.surface, surface),
+          isNull(simSessions.revokedAt),
+          gt(simSessions.expiresAt, new Date()),
+          sql`${simSessions.membershipId} is not null`
+        )
+      )
+      .limit(1)
+    if (!row) return null
+    const asset = await read()
+    return row.expiresAt.valueOf() > Date.now() ? asset : null
+  })
+}
+
 /** Revokes a live session. Returns false when there was no live session to revoke. */
 export async function revokeSimSession(
   database: AgentHqDatabase,
@@ -218,10 +315,19 @@ export async function revokeSimSession(
   now: number
 ): Promise<boolean> {
   if (!Number.isFinite(now)) return false
-  const rows = await database
-    .update(simSessions)
-    .set({ revokedAt: new Date(now) })
-    .where(and(eq(simSessions.sessionDigest, digest(value)), isNull(simSessions.revokedAt)))
-    .returning({ id: simSessions.id })
-  return rows.length === 1
+  return database.transaction(async (tx) => {
+    const [session] = await tx
+      .select({ workspaceId: simSessions.workspaceId })
+      .from(simSessions)
+      .where(and(eq(simSessions.sessionDigest, digest(value)), isNull(simSessions.revokedAt)))
+      .limit(1)
+    if (!session) return false
+    await lockSimAuthorityEnd(tx, session.workspaceId)
+    const rows = await tx
+      .update(simSessions)
+      .set({ revokedAt: new Date(now) })
+      .where(and(eq(simSessions.sessionDigest, digest(value)), isNull(simSessions.revokedAt)))
+      .returning({ id: simSessions.id })
+    return rows.length === 1
+  })
 }

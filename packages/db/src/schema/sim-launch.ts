@@ -14,6 +14,8 @@ export const simLaunchCodes = appSchema.table(
     id: entityId(),
     codeDigest: text('code_digest').notNull(),
     workspaceId: text('workspace_id').notNull(),
+    /** Historical membership identity; nullable legacy rows are refused by the secure host. */
+    membershipId: uuid('membership_id'),
     surface: text('surface').notNull(),
     bridgeId: text('bridge_id').notNull(),
     origin: text('origin').notNull(),
@@ -30,6 +32,7 @@ export const simLaunchCodes = appSchema.table(
     ),
     check('sim_launch_codes_workspace_nonempty', sql`length(${table.workspaceId}) > 0`),
     index('sim_launch_codes_expiry_idx').on(table.expiresAt),
+    index('sim_launch_codes_membership_idx').on(table.membershipId),
   ]
 )
 
@@ -46,6 +49,7 @@ export const simSessions = appSchema.table(
       .notNull()
       .references(() => simLaunchCodes.id),
     workspaceId: text('workspace_id').notNull(),
+    membershipId: uuid('membership_id'),
     surface: text('surface').notNull(),
     expiresAt: timestamp('expires_at', { mode: 'date', withTimezone: true }).notNull(),
     revokedAt: timestamp('revoked_at', { mode: 'date', withTimezone: true }),
@@ -61,5 +65,6 @@ export const simSessions = appSchema.table(
     ),
     check('sim_sessions_workspace_nonempty', sql`length(${table.workspaceId}) > 0`),
     index('sim_sessions_workspace_active_idx').on(table.workspaceId, table.expiresAt),
+    index('sim_sessions_membership_idx').on(table.membershipId),
   ]
 )

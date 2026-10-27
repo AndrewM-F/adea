@@ -3,6 +3,7 @@ import {
   createSimAllowlistLookup,
   createSimRedemptionStore,
   createSimSessionLookup,
+  withSimSessionAsset,
 } from '@adea-ai/db'
 
 import type { SimWorkerStores } from './sim-worker-composition'
@@ -29,9 +30,11 @@ import type { SimWorkerStores } from './sim-worker-composition'
 export function openSimPostgresStores(connectionString: string): SimWorkerStores {
   const connection = createDatabase(connectionString, { maxConnections: 2 })
   return {
-    store: createSimRedemptionStore(connection.db) as SimWorkerStores['store'],
-    sessions: createSimSessionLookup(connection.db),
+    store: createSimRedemptionStore(connection.db, true) as SimWorkerStores['store'],
+    sessions: createSimSessionLookup(connection.db, Date.now, true),
     allowlist: createSimAllowlistLookup(connection.db),
+    withSessionAsset: (value, scope, read) =>
+      withSimSessionAsset(connection.db, value, scope.workspaceId, scope.surface, read),
     close: () => connection.close(),
   }
 }

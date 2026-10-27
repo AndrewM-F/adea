@@ -107,8 +107,8 @@ export function bindSimLaunchEntitlement<TPrincipal>(
 
 /**
  * Asset-time entitlement for createSimHost. It is asked about the session's stored workspace and
- * surface, never about client input. Asset requests carry no principal, so membership cannot be
- * re-checked here. The policy source therefore has to reflect membership and revocation changes.
+ * surface, never about client input. The workspace policy is only one gate: the production host
+ * must independently enforce membership-bound session revocation through the private read.
  * Every failure is closed.
  */
 export function createSimAssetEntitlement(

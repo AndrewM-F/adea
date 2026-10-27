@@ -1291,6 +1291,10 @@ test('the joined Sim acceptance resolves the compiled spatial bridge from a clea
       join(directory, 'node_modules/@adea-ai/spatial')
     )
     symlinkSync(
+      join(repositoryRoot, 'packages/types'),
+      join(directory, 'node_modules/@adea-ai/types')
+    )
+    symlinkSync(
       join(repositoryRoot, 'node_modules/bun-types'),
       join(directory, 'node_modules/bun-types')
     )
@@ -1305,6 +1309,8 @@ test('the joined Sim acceptance resolves the compiled spatial bridge from a clea
     for (const file of [
       'apps/web/src/server/sim-launch-service.ts',
       'apps/web/src/server/sim-entitlement.ts',
+      'apps/web/src/server/sim-allowlist.ts',
+      'apps/web/src/server/sim-http.ts',
       'apps/web/src/lib/sim-host-contract.ts',
     ]) {
       copyFileSync(join(repositoryRoot, file), join(directory, file))

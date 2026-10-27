@@ -347,7 +347,7 @@ describe.skipIf(!connectionUrl)('the hosted Sim allowlist on PostgreSQL', () => 
     expect(await session.asset()).toBe(200)
     await revokeSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
     const reads = session.reads.length
-    expect(await session.asset()).toBe(403)
+    expect(await session.asset()).toBe(401)
     expect(session.reads).toHaveLength(reads)
   })
 
@@ -400,7 +400,7 @@ describe.skipIf(!connectionUrl)('the hosted Sim allowlist on PostgreSQL', () => 
       .from(simWorkspaceAllowlist)
       .where(eq(simWorkspaceAllowlist.workspaceId, workspace.id))
     expect(rows).toHaveLength(0)
-    expect(await session.asset()).toBe(403)
+    expect(await session.asset()).toBe(401)
     expect(session.reads).toHaveLength(reads)
   })
 
@@ -564,25 +564,26 @@ describe.skipIf(!connectionUrl)('the hosted Sim allowlist on PostgreSQL', () => 
     await grantSimAllowlist(connection.db, { workspaceId: id, surface: 'hq' })
     const flight = await issuanceInFlight(id)
 
-    // Withdrawing one row takes no sweep, so it completes while the issuance is in flight.
-    expect(await revokeSimAllowlist(connection.db, { workspaceId: id, surface: 'hq' })).toBe(true)
+    // Revocation waits for issuance under the same authority fence, then spends its code.
+    let withdrawn = false
+    const withdrawal = revokeSimAllowlist(connection.db, { workspaceId: id, surface: 'hq' }).then(
+      (removed) => {
+        withdrawn = true
+        return removed
+      }
+    )
+    try {
+      await waitForLockWaiter(connection.db)
+      expect(withdrawn).toBe(false)
+    } finally {
+      flight.release()
+    }
+    const [, removed] = await Promise.all([flight.issuing, withdrawal])
+    expect(removed).toBe(true)
     expect(await createSimAllowlistLookup(connection.db)({ workspaceId: id, surface: 'hq' })).toBe(
       false
     )
-
-    let granted = false
-    const regrant = grantSimAllowlist(connection.db, { workspaceId: id, surface: 'hq' }).then(
-      (added) => {
-        granted = true
-        return added
-      }
-    )
-    await waitForLockWaiter(connection.db)
-    expect(granted).toBe(false)
-
-    flight.release()
-    const [, added] = await Promise.all([flight.issuing, regrant])
-    expect(added).toBe(true)
+    expect(await grantSimAllowlist(connection.db, { workspaceId: id, surface: 'hq' })).toBe(true)
     const [row] = await codeRows(id)
     expect(row?.consumedAt).toBeInstanceOf(Date)
     const stale = await present(hosted(Date.now).host, flight.code)
@@ -627,8 +628,13 @@ describe.skipIf(!connectionUrl)('the hosted Sim allowlist on PostgreSQL', () => 
     expect(await hq.asset()).toBe(200)
 
     await revokeSimAllowlist(connection.db, { workspaceId: id, surface: 'hq' })
-    // Withdrawing one row ends nothing by itself; the next grant starts the clean slate.
-    expect((await sessionRows(id)).every((row) => row.revokedAt === null)).toBe(true)
+    // Withdrawal immediately ends only the withdrawn surface’s authority.
+    expect((await sessionRows(id)).find((row) => row.surface === 'hq')?.revokedAt).toBeInstanceOf(
+      Date
+    )
+    expect(
+      (await sessionRows(id)).find((row) => row.surface === 'room-designer')?.revokedAt
+    ).toBeNull()
     expect(await grantSimAllowlist(connection.db, { workspaceId: id, surface: 'hq' })).toBe(true)
 
     expect(await hq.asset()).toBeGreaterThanOrEqual(400)

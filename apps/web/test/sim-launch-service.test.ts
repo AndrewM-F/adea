@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { LaunchCodeBinding } from '@adea-ai/spatial/sim-bridge'
 
-import { createSimLaunchService } from '../src/server/sim-launch-service'
+import { createSimLaunchService, createSimApplicationApi } from '../src/server/sim-launch-service'
 
 // The approved launch composition, driven against an in-memory store that keeps the durable
 // semantics: a code is spent by its first presentation, whether or not that presentation matched
@@ -66,6 +66,56 @@ const body = (overrides: Record<string, unknown> = {}) => ({
 
 const request = (headers: Record<string, string> = {}) =>
   new Request('https://app.example/api/sim/launch', { method: 'POST', headers })
+
+test('application composition requires authentication, read access and a matching allowlist grant', async () => {
+  const memory = memoryStore()
+  let principal = true
+  let readable = true
+  let granted = false
+  const api = createSimApplicationApi({
+    frameOrigin: FRAME_ORIGIN,
+    trustedHostOrigins: ['https://app.example'],
+    resolvePrincipal: () => (principal ? { userId: 'user-one' } : null),
+    authorizeWorkspace: (_principal, action, workspace) =>
+      readable && action === 'workspace.read' && workspace === 'workspace-one',
+    allowlist: ({ workspaceId, surface }) =>
+      granted && workspaceId === 'workspace-one' && surface === 'hq',
+    createStore: memory.createStore,
+  })
+  const launch = () =>
+    api.launch(
+      new Request('https://app.example/api/sim/launch', {
+        method: 'POST',
+        headers: { origin: 'https://app.example', 'content-type': 'application/json' },
+        body: JSON.stringify(body()),
+      })
+    )
+  for (const state of ['unauthenticated', 'unreadable', 'not-entitled']) {
+    principal = state !== 'unauthenticated'
+    readable = state !== 'unreadable'
+    expect((await (await launch()).json()).status).not.toBe('granted')
+    expect(memory.store.rows.size).toBe(0)
+  }
+  principal = readable = granted = true
+  const result = await (await launch()).json()
+  expect(result.status).toBe('granted')
+  expect(memory.store.rows.get(result.code)?.workspaceId).toBe('workspace-one')
+})
+
+test('missing application composition stays unavailable', async () => {
+  const api = createSimApplicationApi({
+    frameOrigin: FRAME_ORIGIN,
+    trustedHostOrigins: ['https://app.example'],
+  })
+  const response = await api.launch(
+    new Request('https://app.example/api/sim/launch', {
+      method: 'POST',
+      headers: { origin: 'https://app.example', 'content-type': 'application/json' },
+      body: JSON.stringify(body()),
+    })
+  )
+  expect(await response.json()).toEqual({ status: 'unavailable', reason: 'not_configured' })
+})
 
 type Ports = {
   resolvePrincipal: (request: Request) => { userId: string } | null

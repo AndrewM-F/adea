@@ -4,7 +4,11 @@ import {
   type SimLaunchCodeStore,
   type SimLaunchIssueResult,
 } from '@adea-ai/spatial/sim-bridge'
+import type { createSimIssuerStores } from '@adea-ai/db'
+import { isUserPrincipalRef, type UserPrincipalRef } from '@adea-ai/types'
 
+import { createSimAllowlistPolicy, type SimAllowlistLookup } from './sim-allowlist'
+import { createSimApi } from './sim-http'
 import {
   bindSimLaunchEntitlement,
   type SimEntitlementPolicy,
@@ -41,7 +45,7 @@ export type SimLaunchServiceOptions<TPrincipal> = Readonly<{
   /** The exact origin of the separately hosted Sim service. Absent means "not configured". */
   frameOrigin: string | null | undefined
   /** Durable single-use code storage, one store per verified workspace. */
-  createStore: (workspaceId: string) => SimLaunchCodeStore
+  createStore: (workspaceId: string, principal: TPrincipal) => SimLaunchCodeStore
   ports: SimLaunchServicePorts<TPrincipal>
   /** Permits `http://` loopback origins. Only acceptance fixtures set it. */
   allowLoopbackHttp?: boolean
@@ -64,21 +68,81 @@ export function createSimLaunchService<TPrincipal>(
     // entitlement decision can never describe different workspaces.
     const parsed = parseSimLaunchRequest(body)
     if (!parsed) return { status: 'invalid_request' }
-    let store: SimLaunchCodeStore
-    try {
-      store = options.createStore(parsed.workspaceId)
-    } catch {
-      // A store that refuses the workspace identifier cannot prove anything, so nothing is issued.
-      return { status: 'unavailable', reason: 'service_unavailable' }
+    let principal: TPrincipal | null | undefined
+    const store: SimLaunchCodeStore = {
+      issue: (code, binding, expiresAt) => {
+        if (principal === null || principal === undefined) throw new Error('Sim principal missing')
+        return options.createStore(parsed.workspaceId, principal).issue(code, binding, expiresAt)
+      },
+      redeem: () => {
+        throw new Error('Issuer cannot redeem')
+      },
     }
     const issuer = createSimLaunchIssuer({
       frameOrigin: options.frameOrigin,
       allowLoopbackHttp: options.allowLoopbackHttp === true,
-      entitlement: bindSimLaunchEntitlement(request, options.ports),
+      entitlement: bindSimLaunchEntitlement(request, {
+        ...options.ports,
+        resolvePrincipal: async (incoming) => {
+          principal = await options.ports.resolvePrincipal(incoming)
+          return principal
+        },
+      }),
       store,
       codeTtlMs: options.codeTtlMs,
       now,
     })
     return issuer(body)
   }
+}
+
+/** Explicit application composition; missing ports leave the HTTP boundary unconfigured. */
+export function createSimApplicationApi<TPrincipal>(options: {
+  frameOrigin?: string | null
+  trustedHostOrigins: readonly string[]
+  resolvePrincipal?: SimPrincipalResolver<TPrincipal>
+  authorizeWorkspace?: SimWorkspaceAuthorizer<TPrincipal>
+  allowlist?: SimAllowlistLookup
+  createStore?: (workspaceId: string, principal: TPrincipal) => SimLaunchCodeStore
+}) {
+  const { resolvePrincipal, authorizeWorkspace, allowlist, createStore } = options
+  const issue =
+    typeof resolvePrincipal === 'function' &&
+    typeof authorizeWorkspace === 'function' &&
+    typeof allowlist === 'function' &&
+    typeof createStore === 'function'
+      ? createSimLaunchService({
+          frameOrigin: options.frameOrigin,
+          createStore,
+          ports: {
+            resolvePrincipal,
+            authorizeWorkspace,
+            policy: createSimAllowlistPolicy(allowlist),
+          },
+        })
+      : undefined
+  return createSimApi({
+    frameOrigin: options.frameOrigin,
+    trustedHostOrigins: options.trustedHostOrigins,
+    issue,
+  })
+}
+
+/** Supplies the existing durable lookup and workspace-bound issuer stores for an explicit DB. */
+export async function createSimDatabaseApplicationApi(options: {
+  frameOrigin?: string | null
+  trustedHostOrigins: readonly string[]
+  database: Parameters<typeof createSimIssuerStores>[0]
+  resolvePrincipal: SimPrincipalResolver<UserPrincipalRef>
+  authorizeWorkspace: SimWorkspaceAuthorizer<UserPrincipalRef>
+}) {
+  const { createSimAllowlistLookup, createSimMembershipIssuerStores } = await import('@adea-ai/db')
+  return createSimApplicationApi({
+    ...options,
+    allowlist: createSimAllowlistLookup(options.database),
+    createStore: (workspaceId, principal) => {
+      if (!isUserPrincipalRef(principal)) throw new Error('Sim user principal required')
+      return createSimMembershipIssuerStores(options.database, principal.userId)(workspaceId)
+    },
+  })
 }
