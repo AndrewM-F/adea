@@ -24,12 +24,21 @@ export const modelConnectionsQueryKeys = {
     ] as const,
   listForClient: (workspaceId: string, clientIdentity: number) =>
     [...modelConnectionsQueryKeys.list(workspaceId), 'client', clientIdentity] as const,
+  defaultsForClient: (workspaceId: string, clientIdentity: number) =>
+    [...modelConnectionsQueryKeys.defaults(workspaceId), 'client', clientIdentity] as const,
+  fundingForClient: (
+    workspaceId: string,
+    binding: ApiModelFundingBinding | undefined,
+    clientIdentity: number
+  ) =>
+    [...modelConnectionsQueryKeys.funding(workspaceId, binding), 'client', clientIdentity] as const,
 }
 
 // A signed client can be replaced while the workspace remains selected (for
 // example after reconnecting). Inventory responses are authority-scoped to
 // that client, so sharing the workspace-only cache entry would expose the
-// previous client's model list to the replacement client.
+// previous client's model data to the replacement client. Defaults and funding
+// are also authority-scoped, even when the workspace and execution match.
 const modelClientIdentities = new WeakMap<object, number>()
 let nextModelClientIdentity = 0
 
@@ -53,7 +62,10 @@ export const modelConnectionsQueryOptions = {
     retry: false,
   }),
   defaults: (client: AgentHqModelConnectionsClient, workspaceId?: string, enabled = true) => ({
-    queryKey: modelConnectionsQueryKeys.defaults(workspaceId ?? ''),
+    queryKey: modelConnectionsQueryKeys.defaultsForClient(
+      workspaceId ?? '',
+      modelClientIdentity(client)
+    ),
     queryFn: () => client.getWorkspaceModelDefaults(workspaceId!),
     enabled: Boolean(workspaceId) && enabled,
     retry: false,
@@ -64,7 +76,11 @@ export const modelConnectionsQueryOptions = {
     binding?: ApiModelFundingBinding,
     enabled = true
   ) => ({
-    queryKey: modelConnectionsQueryKeys.funding(workspaceId ?? '', binding),
+    queryKey: modelConnectionsQueryKeys.fundingForClient(
+      workspaceId ?? '',
+      binding,
+      modelClientIdentity(client)
+    ),
     queryFn: () => client.getModelSelectionFunding(workspaceId!, binding!),
     enabled: Boolean(workspaceId && binding) && enabled,
     retry: false,

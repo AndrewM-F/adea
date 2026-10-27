@@ -73,6 +73,69 @@ test('model inventory cache identity is isolated between signed clients under on
   expect(await replacementOptions.queryFn()).toEqual({ owner: 'replacement' })
 })
 
+test('defaults and funding cache entries do not cross signed client replacement', async () => {
+  const binding = {
+    executionId: 'exe_one',
+    attemptId: 'att_one',
+    selectionRef: 'msel_one',
+    selectionRevision: 1,
+  }
+  const first = {} as AgentHqModelConnectionsClient
+  const replacement = {} as AgentHqModelConnectionsClient
+  const queries = new QueryClient()
+  for (const options of [
+    (client: AgentHqModelConnectionsClient) =>
+      modelConnectionsQueryOptions.defaults(client, 'workspace'),
+    (client: AgentHqModelConnectionsClient) =>
+      modelConnectionsQueryOptions.funding(client, 'workspace', binding),
+  ]) {
+    const firstKey = options(first).queryKey
+    const replacementKey = options(replacement).queryKey
+    expect(firstKey).not.toEqual(replacementKey)
+    expect(options(first).queryKey).toEqual(firstKey)
+    queries.setQueryData(firstKey, { owner: 'first' })
+    expect(queries.getQueryData(replacementKey)).toBeUndefined()
+    await queries.invalidateQueries({ queryKey: modelConnectionsQueryKeys.all('workspace') })
+    expect(queries.getQueryState(firstKey)?.isInvalidated).toBeTrue()
+  }
+  queries.clear()
+})
+
+test('late defaults and funding responses cannot replace a new client’s data', async () => {
+  const binding = {
+    executionId: 'exe_one',
+    attemptId: 'att_one',
+    selectionRef: 'msel_one',
+    selectionRevision: 1,
+  }
+  for (const kind of ['defaults', 'funding'] as const) {
+    let resolveFirst!: (value: unknown) => void
+    const firstResult = new Promise((resolve) => {
+      resolveFirst = resolve
+    })
+    const first = {
+      getWorkspaceModelDefaults: () => firstResult,
+      getModelSelectionFunding: () => firstResult,
+    } as unknown as AgentHqModelConnectionsClient
+    const replacement = {
+      getWorkspaceModelDefaults: async () => ({ owner: 'replacement' }),
+      getModelSelectionFunding: async () => ({ owner: 'replacement' }),
+    } as unknown as AgentHqModelConnectionsClient
+    const options = (client: AgentHqModelConnectionsClient) =>
+      kind === 'defaults'
+        ? modelConnectionsQueryOptions.defaults(client, 'workspace')
+        : modelConnectionsQueryOptions.funding(client, 'workspace', binding)
+    const queries = new QueryClient()
+    const pending = queries.fetchQuery(options(first))
+    const current = options(replacement)
+    expect(await queries.fetchQuery(current)).toEqual({ owner: 'replacement' })
+    resolveFirst({ owner: 'first' })
+    expect(await pending).toEqual({ owner: 'first' })
+    expect(queries.getQueryData(current.queryKey)).toEqual({ owner: 'replacement' })
+    queries.clear()
+  }
+})
+
 test('funding query keys bind every accepted execution reference and never use a role default', () => {
   const binding = {
     executionId: 'exe_one',
