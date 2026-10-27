@@ -74,11 +74,13 @@ export function createSimR2AssetStore(options: {
   location: string
   /** The bucket binding that holds that location's objects. */
   bucket: SimR2Bucket
+  /** Optional already-validated physical bucket prefix, without a trailing slash. */
+  prefix?: string
 }): SimPrivateAssetStore {
-  const { location, bucket } = options
+  const { location, bucket, prefix } = options
   return async (request) => {
     if (request.location !== location) return null
-    const object = await bucket.get(request.key)
+    const object = await bucket.get(prefix ? `${prefix}/${request.key}` : request.key)
     if (object === null || object === undefined) return null
     if (!object.body) {
       throw new Error('the R2 object came back without a body')

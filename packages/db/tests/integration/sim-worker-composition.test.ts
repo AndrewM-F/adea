@@ -44,11 +44,12 @@ function composed(onGet?: () => Promise<void>, createBody?: () => ReadableStream
   const asked: string[] = []
   const environment: SimWorkerEnvironment = {
     SIM_DATABASE: { connectionString: connectionUrl! },
+    SIM_EXPORT_PREFIX: 'qualification',
     SIM_EXPORT: {
       async get(key) {
         asked.push(key)
         if (onGet) await onGet()
-        return key === 'engine.js'
+        return key === 'qualification/engine.js'
           ? { body: createBody ? createBody() : new Response('engine').body, httpMetadata: {} }
           : null
       },
@@ -160,7 +161,7 @@ describe.skipIf(!connectionUrl)('the hosted Sim Worker composition on PostgreSQL
     const response = await worker.fetch(asset(cookie!), environment)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe('engine')
-    expect(asked).toEqual(['engine.js'])
+    expect(asked).toEqual(['qualification/engine.js'])
   })
 
   test('withdrawing the grant or archiving the workspace stops an open session, with no further bucket read', async () => {

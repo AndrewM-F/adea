@@ -400,11 +400,20 @@ describe('test suite boundaries', () => {
     const bunfig = readFileSync(resolve(root, 'bunfig.toml'), 'utf8')
     expect(bunfig).toContain('coverageThreshold = { lines = 0.8, functions = 0.8 }')
     expect(bunfig).toContain('coverageSkipTestFiles = true')
+    const coverageIgnores = (
+      Bun.TOML.parse(bunfig) as { test: { coveragePathIgnorePatterns: string[] } }
+    ).test.coveragePathIgnorePatterns
     // The aggregate must measure this lane's own scope: generated build output
     // and desktop-shell sources (covered by the desktop suite, only imported
     // here by boundary scanners) would make the gate count unexecuted
     // darwin-only branches on Linux and drift under the threshold.
-    expect(bunfig).toContain('coveragePathIgnorePatterns = ["**/dist/**", "apps/desktop/**"]')
+    expect(coverageIgnores).toEqual(
+      expect.arrayContaining([
+        '**/dist/**',
+        'apps/desktop/**',
+        '**/sim-host-build-*/sim-host-deployment.js',
+      ])
+    )
     expect(bunfig).toContain('coverageReporter = ["text", "lcov"]')
     expect(bunfig).toContain('coverageDir = "coverage"')
 

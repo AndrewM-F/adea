@@ -7,10 +7,17 @@ test('the configured 80% coverage goal rejects uncalled functions in the real Bu
   const config = Bun.TOML.parse(
     readFileSync(resolve(import.meta.dir, '../bunfig.toml'), 'utf8')
   ) as {
-    test: { coverageThreshold: Record<string, number>; coverageReporter: string[] }
+    test: {
+      coverageThreshold: Record<string, number>
+      coverageReporter: string[]
+      coveragePathIgnorePatterns: string[]
+    }
   }
   expect(config.test.coverageThreshold).toEqual({ lines: 0.8, functions: 0.8 })
   expect(config.test.coverageReporter).toContain('text')
+  expect(config.test.coveragePathIgnorePatterns).toContain(
+    '**/sim-host-build-*/sim-host-deployment.js'
+  )
   const scratch = mkdtempSync(join(tmpdir(), 'coverage-goal-'))
   try {
     const threshold = Object.entries(config.test.coverageThreshold)

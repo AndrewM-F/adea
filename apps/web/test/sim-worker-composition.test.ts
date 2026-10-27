@@ -89,7 +89,7 @@ function openStores(state: World) {
 
 function environment(state: World, override: Partial<SimWorkerEnvironment> = {}) {
   const objects: Record<string, SimR2Object> = {
-    'engine.js': { body: new Response('engine').body, httpMetadata: {} },
+    'rehearsal/run-1/engine.js': { body: new Response('engine').body, httpMetadata: {} },
     'packages/characters/assets/x.txt': { body: new Response('withheld').body },
   }
   const bucket = {
@@ -101,6 +101,7 @@ function environment(state: World, override: Partial<SimWorkerEnvironment> = {})
   return {
     SIM_DATABASE: { connectionString: CONNECTION },
     SIM_EXPORT: bucket,
+    SIM_EXPORT_PREFIX: 'rehearsal/run-1',
     SIM_ORIGIN: ORIGIN,
     SIM_PARENT_ORIGINS: PARENT,
     ...override,
@@ -155,7 +156,7 @@ test('a granted workspace redeems a code and reads the engine through the bucket
   expect(await response.text()).toBe('engine')
   expect(response.headers.get('content-type')).toBe('text/javascript')
   expect(response.headers.get('cache-control')).toBe('private, no-store')
-  expect(state.asked).toEqual(['engine.js'])
+  expect(state.asked).toEqual(['rehearsal/run-1/engine.js'])
 })
 
 test('a workspace with no grant is refused and the bucket is never asked', async () => {
@@ -243,6 +244,10 @@ const BROKEN: Record<string, (state: World) => Partial<SimWorkerEnvironment>> = 
   'a non-string connection string': () => ({ SIM_DATABASE: { connectionString: 7 } }),
   'no bucket binding': () => ({ SIM_EXPORT: undefined }),
   'a bucket without get': () => ({ SIM_EXPORT: {} as never }),
+  'no export prefix': () => ({ SIM_EXPORT_PREFIX: undefined }),
+  'a traversal prefix': () => ({ SIM_EXPORT_PREFIX: 'rehearsal/../other' }),
+  'an encoded prefix': () => ({ SIM_EXPORT_PREFIX: 'rehearsal/%2fother' }),
+  'a trailing slash prefix': () => ({ SIM_EXPORT_PREFIX: 'rehearsal/' }),
   'no origin': () => ({ SIM_ORIGIN: undefined }),
   'a blank origin': () => ({ SIM_ORIGIN: '  ' }),
   'no parent origins': () => ({ SIM_PARENT_ORIGINS: undefined }),

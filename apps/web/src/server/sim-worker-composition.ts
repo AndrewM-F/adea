@@ -32,6 +32,8 @@ export type SimWorkerEnvironment = Readonly<{
   SIM_DATABASE?: Readonly<{ connectionString?: unknown }> | null
   /** The R2 bucket binding that holds the private export. */
   SIM_EXPORT?: SimR2Bucket | null
+  /** Physical, non-root prefix containing this one export. */
+  SIM_EXPORT_PREFIX?: unknown
   /** The exact origin the frame is served from. */
   SIM_ORIGIN?: unknown
   /** The exact origins allowed to embed the frame, comma separated. */
@@ -169,6 +171,9 @@ export function createSimWorkerComposition(
         : environment.SIM_EXPORT_LOCATION
     if (!nonEmptyString(connectionString)) return null
     if (!bucket || typeof bucket.get !== 'function') return null
+    const prefix = environment.SIM_EXPORT_PREFIX
+    if (typeof prefix !== 'string' || !/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(prefix))
+      return null
     if (!nonEmptyString(environment.SIM_ORIGIN) || !origins) return null
     if (typeof location !== 'string' || !SIM_PRIVATE_ASSET_LOCATION.test(location)) return null
 
@@ -182,7 +187,7 @@ export function createSimWorkerComposition(
     })
     const reader = createSimPrivateAssetReader({
       location,
-      read: createSimR2AssetStore({ location, bucket }),
+      read: createSimR2AssetStore({ location, bucket, prefix }),
     })
 
     const stores = options.openStores(connectionString)

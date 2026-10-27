@@ -1,0 +1,10 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // Local-only template. A separately approved deployment must supply its own name, account,
+  // route and bindings. With no bindings the built entry answers 503, without opening a store.
+  "name": "agent-sim-rehearsal",
+  "main": "dist-sim-host/sim-host-deployment.js",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "no_bundle": true,
+}
