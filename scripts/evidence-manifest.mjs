@@ -496,12 +496,13 @@ export function parseJunit(xml) {
   const stack = []
   let current = null
   let invalid = false
+  const summaryFields = ['tests', 'failures', 'errors', 'skipped']
   const parser = new SaxesParser()
   parser.on('doctype', () => {
     invalid = true
   })
   parser.on('opentag', ({ name, attributes }) => {
-    const parent = stack.at(-1)
+    const parent = stack.at(-1)?.name
     if (!parent && name !== 'testsuites' && name !== 'testsuite') invalid = true
     if (name === 'testsuites' && parent) invalid = true
     if (name === 'testsuite' && parent && parent !== 'testsuites' && parent !== 'testsuite')
@@ -515,18 +516,52 @@ export function parseJunit(xml) {
       ) {
         invalid = true
       } else {
-        current = { title: attributes.name, failed: false }
+        current = { title: attributes.name, outcomes: new Set() }
       }
     }
     if (['failure', 'error', 'skipped'].includes(name)) {
-      if (current && parent === 'testcase') current.failed = true
+      if (current && parent === 'testcase') current.outcomes.add(name)
       else invalid = true
     }
-    stack.push(name)
+    const summary =
+      name === 'testsuites' || name === 'testsuite'
+        ? {
+            expected: {},
+            actual: {
+              tests: 0,
+              failures: 0,
+              errors: 0,
+              skipped: 0,
+            },
+          }
+        : null
+    if (summary) {
+      for (const field of summaryFields) {
+        if (!Object.prototype.hasOwnProperty.call(attributes, field)) continue
+        const value = attributes[field]
+        if (typeof value !== 'string' || !/^(?:0|[1-9]\d*)$/.test(value)) {
+          invalid = true
+          continue
+        }
+        const count = Number(value)
+        if (!Number.isSafeInteger(count)) invalid = true
+        else summary.expected[field] = count
+      }
+    }
+    stack.push({ name, summary })
   })
   parser.on('closetag', ({ name }) => {
     if (name === 'testcase' && current) {
-      if (current.failed) {
+      for (const frame of stack) {
+        if (!frame.summary) continue
+        frame.summary.actual.tests += 1
+        for (const outcome of current.outcomes) {
+          frame.summary.actual[
+            outcome === 'failure' ? 'failures' : outcome === 'error' ? 'errors' : 'skipped'
+          ] += 1
+        }
+      }
+      if (current.outcomes.size > 0) {
         failed.add(current.title)
         failCount += 1
       } else {
@@ -534,6 +569,18 @@ export function parseJunit(xml) {
         passCount += 1
       }
       current = null
+    }
+    const closing = stack.at(-1)
+    if (!closing || closing.name !== name) invalid = true
+    if (closing?.summary) {
+      for (const field of summaryFields) {
+        if (
+          Object.prototype.hasOwnProperty.call(closing.summary.expected, field) &&
+          closing.summary.expected[field] !== closing.summary.actual[field]
+        ) {
+          invalid = true
+        }
+      }
     }
     stack.pop()
   })

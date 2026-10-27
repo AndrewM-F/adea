@@ -93,7 +93,8 @@ function junit(titles, failing = []) {
         : `    <testcase name="${title}" classname="" time="0.1" />`
     )
     .join('\n')
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="bun test">\n  <testsuite name="x">\n${cases}\n  </testsuite>\n</testsuites>\n`
+  const summary = `tests="${titles.length}" failures="${failing.length}" errors="0" skipped="0"`
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="bun test" ${summary}>\n  <testsuite name="x" ${summary}>\n${cases}\n  </testsuite>\n</testsuites>\n`
 }
 
 /** One execution envelope: the run's record and its JUnit document, bound to a repository and revision. */
@@ -1080,6 +1081,74 @@ describe('parseJunit', () => {
         )
       ).toBeNull()
     }
+  })
+
+  test('rejects suite summaries that contradict the parsed testcase outcomes', () => {
+    expect(
+      parseJunit(
+        '<testsuites tests="1" failures="1" errors="0" skipped="0"><testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="required"/></testsuite></testsuites>'
+      )
+    ).toBeNull()
+    expect(
+      parseJunit(
+        '<testsuites tests="1" failures="0" errors="0" skipped="0"><testsuite tests="1" failures="1" errors="0" skipped="0"><testcase name="required"/></testsuite></testsuites>'
+      )
+    ).toBeNull()
+    expect(
+      parseJunit(
+        '<testsuites tests="1.5"><testsuite tests="1"><testcase name="required"/></testsuite></testsuites>'
+      )
+    ).toBeNull()
+    for (const [outcome, counter] of [
+      ['failure', 'failures'],
+      ['error', 'errors'],
+      ['skipped', 'skipped'],
+    ]) {
+      expect(
+        parseJunit(
+          `<testsuites tests="1" ${counter}="0"><testsuite tests="1" ${counter}="0"><testcase name="required"><${outcome}/></testcase></testsuite></testsuites>`
+        )
+      ).toBeNull()
+    }
+
+    const parsed = parseJunit(`<testsuites tests="2" failures="1" errors="0" skipped="0">
+      <testsuite tests="2" failures="1" errors="0" skipped="0">
+        <testcase name="passed" />
+        <testsuite tests="1" failures="1" errors="0" skipped="0">
+          <testcase name="failed"><failure message="expected" /></testcase>
+        </testsuite>
+      </testsuite>
+    </testsuites>`)
+    expect([...parsed.passed]).toEqual(['passed'])
+    expect([...parsed.failed]).toEqual(['failed'])
+  })
+
+  test('counts repeated and mixed outcome elements once per testcase category', () => {
+    for (const [outcome, counter] of [
+      ['failure', 'failures'],
+      ['error', 'errors'],
+      ['skipped', 'skipped'],
+    ]) {
+      const repeated = parseJunit(
+        `<testsuites tests="1" ${counter}="1"><testsuite tests="1" ${counter}="1"><testcase name="repeated"><${outcome}/><${outcome}/></testcase></testsuite></testsuites>`
+      )
+      expect(repeated?.failCount).toBe(1)
+      expect(repeated?.passed.size).toBe(0)
+      expect(repeated?.failed.has('repeated')).toBe(true)
+      expect(
+        parseJunit(
+          `<testsuites tests="1" ${counter}="2"><testsuite tests="1" ${counter}="2"><testcase name="repeated"><${outcome}/><${outcome}/></testcase></testsuite></testsuites>`
+        )
+      ).toBeNull()
+    }
+
+    const mixed = parseJunit(`<testsuites tests="1" failures="1" errors="1" skipped="1">
+      <testsuite tests="1" failures="1" errors="1" skipped="1">
+        <testcase name="mixed"><failure/><failure/><error/><skipped/><skipped/></testcase>
+      </testsuite>
+    </testsuites>`)
+    expect(mixed?.failCount).toBe(1)
+    expect(mixed?.failed.has('mixed')).toBe(true)
   })
 
   test('separates passing and failing testcases, unescapes names, and counts duplicates per testcase', () => {

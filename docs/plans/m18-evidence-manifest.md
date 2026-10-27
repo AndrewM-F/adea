@@ -70,8 +70,13 @@ file, sources, ids[], exitCode, status, summary, junit }`. `sources` must equal 
 
 Paths are repo-relative POSIX paths with no `..`, absolute prefix, or empty segment.
 JUnit must be well-formed XML with `testcase` elements inside a `testsuite`;
-document type declarations are refused. Comments and CDATA do not create testcases.
-This structural check does not authenticate a runner or establish test relevance.
+document type declarations are refused. When `testsuites` or `testsuite` declares
+`tests`, `failures`, `errors`, or `skipped`, each declared count must match its
+parsed descendant testcases and outcomes. Comments and CDATA do not create
+testcases. Repeated outcome elements count once per testcase in their category;
+a testcase with multiple distinct outcome categories counts once in each declared
+category and once in the overall failed-testcase summary. This structural check
+does not authenticate a runner or establish test relevance.
 
 ## Statuses
 
