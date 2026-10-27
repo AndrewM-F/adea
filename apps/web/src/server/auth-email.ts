@@ -11,6 +11,8 @@ export type AuthEmailFailureCategory =
   | 'account_suspended'
   | 'delivery_failed'
   | 'provider_other'
+  | 'provider_network_error'
+  | 'provider_auth_rejected'
   | 'binding_unavailable'
 
 export type AuthEmailDiagnostic = Readonly<{
@@ -107,7 +109,8 @@ export function createCloudflareAuthTransport(
 /** Resend accepts the same validated message. Never log its response or retry via another provider. */
 export function createResendAuthTransport(
   apiKey: string,
-  request: typeof fetch = fetch
+  request: typeof fetch = fetch,
+  diagnosticSink: AuthEmailDiagnosticSink = (diagnostic) => reportAuthEmailDiagnostic(diagnostic)
 ): AuthMessageTransport {
   return {
     async send(kind, message) {
@@ -126,11 +129,19 @@ export function createResendAuthTransport(
           }),
         })
       } catch {
-        reportAuthEmailDiagnostic({ kind, category: 'provider_other' })
+        reportAuthEmailDiagnostic({ kind, category: 'provider_network_error' }, diagnosticSink)
         throw new Error('Authentication email delivery failed')
       }
       if (!response.ok) {
-        reportAuthEmailDiagnostic({ kind, category: 'provider_other' })
+        const category =
+          response.status === 401 || response.status === 403
+            ? 'provider_auth_rejected'
+            : response.status === 429
+              ? 'rate_limited'
+              : response.status >= 500 && response.status <= 599
+                ? 'service_unavailable'
+                : 'provider_other'
+        reportAuthEmailDiagnostic({ kind, category }, diagnosticSink)
         throw new Error('Authentication email delivery failed')
       }
     },

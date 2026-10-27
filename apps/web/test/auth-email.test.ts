@@ -96,6 +96,60 @@ test('a network failure is sanitized and is not retried', async () => {
   expect(calls).toBe(1)
 })
 
+test('Resend diagnostics classify failures without exposing private data or retrying', async () => {
+  const cases = [
+    [401, 'provider_auth_rejected'],
+    [403, 'provider_auth_rejected'],
+    [429, 'rate_limited'],
+    [500, 'service_unavailable'],
+    [503, 'service_unavailable'],
+    [400, 'provider_other'],
+  ] as const
+  for (const [status, category] of cases) {
+    const diagnostics: AuthEmailDiagnostic[] = []
+    let calls = 0
+    const request = (async () => {
+      calls += 1
+      return new Response('private response credential', { status })
+    }) as typeof fetch
+    const transport = createResendAuthTransport('private-key', request, (d) => diagnostics.push(d))
+    await expect(
+      transport.send('verification', {
+        email: 'private@example.invalid',
+        token: 'private-token',
+        url: 'https://private.invalid/link',
+      })
+    ).rejects.toThrow('Authentication email delivery failed')
+    expect(calls).toBe(1)
+    expect(diagnostics).toEqual([{ kind: 'verification', category }])
+    expect(JSON.stringify(diagnostics)).not.toContain('private')
+  }
+  const diagnostics: AuthEmailDiagnostic[] = []
+  const failed = (async () => {
+    throw new Error('private credential')
+  }) as typeof fetch
+  const transport = createResendAuthTransport('private-key', failed, (d) => diagnostics.push(d))
+  await expect(
+    transport.send('password-reset', {
+      email: 'private@example.invalid',
+      token: 'private-token',
+      url: 'https://private.invalid/link',
+    })
+  ).rejects.toThrow('Authentication email delivery failed')
+  expect(diagnostics).toEqual([{ kind: 'password-reset', category: 'provider_network_error' }])
+  expect(JSON.stringify(diagnostics)).not.toContain('private')
+  const badSink = createResendAuthTransport('private-key', failed, () => {
+    throw new Error('private sink')
+  })
+  await expect(
+    badSink.send('verification', {
+      email: 'private@example.invalid',
+      token: 'private-token',
+      url: 'https://private.invalid/link',
+    })
+  ).rejects.toThrow('Authentication email delivery failed')
+})
+
 test('verification and reset messages use the configured sender and exact validated callback', async () => {
   const sent: EmailMessageBuilder[] = []
   const email = {
