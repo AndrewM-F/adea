@@ -19,6 +19,7 @@ import {
   buildTasks,
   checkoutIdentity,
   discoverWorkspaces,
+  taskCacheSetting,
   GLOBAL_INPUTS,
   PACKAGE_RULES,
   TEST_INPUTS,
@@ -26,6 +27,15 @@ import {
 } from './orch-graph.mjs'
 
 const root = resolve(import.meta.dir, '..')
+test('uncached validation is explicit and keeps the same complete task graph', () => {
+  expect(taskCacheSetting({})).toBeUndefined()
+  expect(taskCacheSetting({ ADEA_TASK_CACHE: 'default' })).toBeUndefined()
+  expect(taskCacheSetting({ ADEA_TASK_CACHE: 'off' })).toBe(false)
+  expect(() => taskCacheSetting({ ADEA_TASK_CACHE: 'skip' })).toThrow()
+  expect(buildTasks(root, 'same-toolchain', { ADEA_TASK_CACHE: 'off' })).toEqual(
+    buildTasks(root, 'same-toolchain', {})
+  )
+})
 const toolchain = 'test-toolchain'
 const tasks = buildTasks(root, toolchain) as Record<
   string,

@@ -5,6 +5,18 @@ export {
   MigrationSnapshotStructureError,
 } from './migration-snapshot-comparator'
 export {
+  compareMigrationSnapshotBundles,
+  createMigrationSnapshotBundle,
+  migrationSnapshotCaptureProfile,
+  requireComparableSnapshotProvenance,
+  requireMigrationSnapshotBundle,
+  MigrationSnapshotProvenanceError,
+  type MigrationSnapshotBundle,
+  type MigrationSnapshotBundleComparison,
+  type MigrationSnapshotCaptureProfile,
+  type MigrationSnapshotProvenance,
+} from './migration-snapshot-bundle'
+export {
   captureMigrationSnapshot,
   captureMigrationSnapshotInTransaction,
   migrationSnapshotEventPayloadDigest,

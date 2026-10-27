@@ -26,6 +26,13 @@ import { PUBLIC_ENV_NAMES } from '../apps/web/start/client-policy.mjs'
 
 export const WORKSPACE_ROOTS = ['apps', 'packages']
 
+/** Use Vite+'s supported uncached mode without skipping any task or dependency. */
+export function taskCacheSetting(env = process.env) {
+  if (env.ADEA_TASK_CACHE === undefined || env.ADEA_TASK_CACHE === 'default') return undefined
+  if (env.ADEA_TASK_CACHE === 'off') return false
+  throw new Error('ADEA_TASK_CACHE must be default or off')
+}
+
 /** Files every task depends on that no package directory contains. */
 export const GLOBAL_INPUTS = [
   'bun.lock',

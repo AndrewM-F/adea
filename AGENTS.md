@@ -72,6 +72,13 @@ Run from the repository root unless a package directory is specified.
 
 ### Practical development notes
 
+- In constrained runners that cannot initialize Vite+'s filesystem-tracking
+  supervisor, `ADEA_TASK_CACHE=off` selects Vite+'s supported uncached mode.
+  All task commands, dependencies, validation and commit hooks still run;
+  nothing is skipped and no sandbox permissions are changed. Leave it unset
+  (or `default`) for normal caching. Cache-qualification tests still require
+  an environment that supports the real cache and cannot be waived by this option.
+
 - `test:unit` includes the Vite+ (`vp run`) package tests and the explicit coverage lane;
   running one `bun test` path gives focused evidence for that path.
 - The DB schema, SQL, snapshots and journal live together in `packages/db`.
