@@ -77,6 +77,21 @@ const inputsOf = (name: string) => {
 }
 
 describe('orch task graph mirrors the package manifests', () => {
+  test('unit requires package tests and uncached coverage after shared outputs are ready', () => {
+    expect(tasks['orch:unit'].dependsOn).toEqual(['orch:test', 'orch:coverage'])
+    expect(tasks['orch:coverage']).toMatchObject({
+      command: 'bun run test:coverage',
+      cache: false,
+    })
+    expect(tasks['orch:coverage'].dependsOn).toContain('orch:build')
+    expect(tasks['orch:coverage'].dependsOn).toContain('orch:web:test')
+    expect(tasks['orch:coverage'].dependsOn).toContain('orch:desktop-watcher')
+    expect(tasks['orch:desktop:test'].dependsOn).toContain('orch:desktop-watcher')
+    expect(tasks['orch:desktop:test'].command).toContain('--path-ignore-patterns=')
+    expect(tasks['orch:desktop-watcher'].command).toContain('tests/git-status-watcher.test.ts')
+    expect(tasks['orch:coverage'].dependsOn).toContain('orch:remote-content:test')
+  })
+
   test('has a build, typecheck, lint and test task for exactly the packages that define the script', () => {
     for (const script of ['build', 'typecheck', 'lint', 'test']) {
       const expected = scripted(script).map((workspace) => task(workspace, script))
@@ -119,10 +134,11 @@ describe('orch task graph mirrors the package manifests', () => {
             .map((dep) => task(dep, 'build'))
             .toSorted()
       const dependsOn = tasks[task(workspace, 'test')]!.dependsOn!
+      if (workspace.dir === 'apps/desktop') expected.push('orch:desktop-watcher')
       expect(
         dependsOn.filter((name) => name !== 'orch:toolchain').toSorted(),
         workspace.name
-      ).toEqual(expected)
+      ).toEqual(expected.toSorted())
     }
   })
 

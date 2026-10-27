@@ -800,8 +800,12 @@ describe('production construction (git registrar lane)', () => {
       }, remaining())
       expect(fixture.events).toEqual([])
       observed.arm()
-      writeFileSync(join(repoPath, 'touched.txt'), 'moved\n')
-      await waitUntil(() => observed.mutations > 0, remaining())
+      let mutationRevision = 0
+      await waitUntil(() => {
+        if (observed.mutations > 0) return true
+        writeFileSync(join(repoPath, 'touched.txt'), `moved ${mutationRevision++}\n`)
+        return false
+      }, remaining())
       await waitUntil(
         () => fixture.events.some((event) => event.reason === 'tree_changed'),
         remaining()

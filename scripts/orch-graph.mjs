@@ -407,6 +407,23 @@ export function buildTasks(root, toolchainId, env = process.env, platform = proc
       const selfBuild = has(workspace, 'build')
         ? [taskName(workspace, 'build')]
         : buildsOf([...closure(byName, workspace)]).map((dep) => taskName(dep, 'build'))
+      if (workspace.dir === 'apps/desktop') {
+        // This latency-sensitive watcher proof must run before coverage puts
+        // load on the runner. The remaining desktop tests still run exactly
+        // once and can overlap with coverage.
+        tasks['orch:desktop-watcher'] = {
+          command: 'cd apps/desktop && bun test tests/git-status-watcher.test.ts',
+          dependsOn: ['orch:toolchain', ...selfBuild],
+          cache: false,
+        }
+        tasks[name] = {
+          command: `${run(workspace, 'test')} --path-ignore-patterns="**/git-status-watcher.test.ts"`,
+          dependsOn: ['orch:toolchain', ...selfBuild, 'orch:desktop-watcher'],
+          cache: false,
+        }
+        all.test.push(name)
+        continue
+      }
       tasks[name] = rule.uncachedTest
         ? {
             command: run(workspace, 'test'),
@@ -427,6 +444,27 @@ export function buildTasks(root, toolchainId, env = process.env, platform = proc
   }
 
   for (const kind of Object.keys(all)) tasks[`orch:${kind}`] = group(all[kind])
+  // Coverage imports built workspace outputs. Wait for every build and for
+  // tests that rewrite shared outputs or the source-contract fixture, and the
+  // latency-sensitive desktop watcher proof, before running it alongside the
+  // remaining independent package tests.
+  const coveragePrerequisites = workspaces
+    .filter(
+      (workspace) =>
+        has(workspace, 'test') &&
+        (workspace.dir === 'apps/web' || PACKAGE_RULES[workspace.dir]?.rebuildsDistInTest)
+    )
+    .map((workspace) => taskName(workspace, 'test'))
+  tasks['orch:coverage'] = {
+    command: 'bun run test:coverage',
+    dependsOn: [
+      'orch:build',
+      ...(tasks['orch:desktop-watcher'] ? ['orch:desktop-watcher'] : []),
+      ...coveragePrerequisites,
+    ],
+    cache: false,
+  }
+  tasks['orch:unit'] = group(['orch:test', 'orch:coverage'])
   // `turbo run build --filter=@adea-ai/web^...`: everything a package depends on, without the package.
   for (const workspace of workspaces) {
     const deps = buildsOf([...closure(byName, workspace)]).map((dep) => taskName(dep, 'build'))

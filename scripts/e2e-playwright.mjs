@@ -121,7 +121,86 @@ if (!Number.isInteger(index) || index < 1 || (total > 1 && index > total)) {
   console.error(`Unsupported E2E_SHARD_INDEX ${process.env.E2E_SHARD_INDEX} for ${total} shard(s)`)
   process.exit(1)
 }
-const shardArgs = total > 1 ? ['--shard', `${index}/${total}`] : []
+// Whole-file timings in seconds from the complete hosted run 40577513433.
+// A new spec gets a conservative estimate until a later run supplies data;
+// weights affect placement only, never which specs execute.
+const measuredSeconds = {
+  'account-directory-auth.spec.ts': 18,
+  'agent-edit-revision.spec.ts': 15,
+  'agent-topics.spec.ts': 6,
+  'app-library-folder-picker-mount.spec.ts': 13,
+  'app-library-history.spec.ts': 15,
+  'app-library-navigation-mount.spec.ts': 6,
+  'appearance-theme-import.spec.ts': 8,
+  'appearance.spec.ts': 106,
+  'auth-verification-resend.spec.ts': 5,
+  'chat-continuity.spec.ts': 6,
+  'chat-transcript-composition.spec.ts': 4,
+  'cursor-check.spec.ts': 7,
+  'desktop-chat-presentation.spec.ts': 1,
+  'desktop-first-run-chat.spec.ts': 3,
+  'desktop-runtime-chat.spec.ts': 17,
+  'dev-add-project-bridge-fallback.spec.ts': 7,
+  'dev-add-project.spec.ts': 19,
+  'dev-browser-pane.spec.ts': 72,
+  'dev-view-files-tree.spec.ts': 6,
+  'dev-view-permissions.spec.ts': 24,
+  'dev-view-runtime-terminal.spec.ts': 18,
+  'dev-view-terminal.spec.ts': 7,
+  'dev-view.spec.ts': 100,
+  'direct-session-handoff.spec.ts': 144,
+  'group-addressing.spec.ts': 29,
+  'history-pane.spec.ts': 34,
+  'hosted-agent-sim.spec.ts': 54,
+  'lead-model-pane.spec.ts': 13,
+  'lead-payer-journey.spec.ts': 13,
+  'lead-role-choices.spec.ts': 13,
+  'plugins-loading.spec.ts': 3,
+  'private-message.spec.ts': 5,
+  'remote-result-crypto.spec.ts': 1,
+  'runtime-inventory.spec.ts': 42,
+  'sidebar-resize.spec.ts': 6,
+  'source-control-app.spec.ts': 57,
+  'source-control-shell.spec.ts': 35,
+  'version-dialog.spec.ts': 31,
+  'workspace-archive-lifecycle.spec.ts': 28,
+  'workspace-archive-settings.spec.ts': 33,
+  'workspace-creation-owner.spec.ts': 11,
+  'workspace-deeplink-real.spec.ts': 9,
+  'workspace-form.spec.ts': 15,
+  'workspace-guest.spec.ts': 22,
+  'workspace-loading.spec.ts': 1,
+  'workspace-menu.spec.ts': 4,
+  'workspace-nav.spec.ts': 12,
+  'workspace-navigation-presentation.spec.ts': 23,
+  'workspace-platform-boundary.spec.ts': 3,
+  'workspace-project-placement.spec.ts': 5,
+  'workspace-settings.spec.ts': 40,
+  'workspace-tooltip.spec.ts': 8,
+  'workspace-updates.spec.ts': 26,
+}
+
+let selectedSpecs = specs
+let shardArgs = total > 1 ? ['--shard', `${index}/${total}`] : []
+if (total === 8) {
+  if (new Set(specs).size !== specs.length) throw new Error('Duplicate E2E spec in inventory')
+  const bins = Array.from({ length: total }, (_, i) => ({ seconds: i === 0 ? 31 : 0, specs: [] }))
+  const weight = (spec) => measuredSeconds[spec.slice('apps/web/e2e/'.length)] ?? 30
+  const ordered = specs.toSorted((a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0))
+  for (const spec of ordered) {
+    const bin = bins.reduce((best, candidate) =>
+      candidate.seconds < best.seconds ? candidate : best
+    )
+    bin.specs.push(spec)
+    bin.seconds += weight(spec)
+  }
+  selectedSpecs = specs.filter((spec) => bins[index - 1].specs.includes(spec))
+  if (!selectedSpecs.length) throw new Error(`E2E shard ${index} has no specs`)
+  shardArgs = []
+}
+// Keep GitHub annotations and record each test's duration in the job log so
+// future shard assignments can be based on measured work, including retries.
+const reporterArgs = process.env.CI ? ['--reporter=github,list'] : []
 
 function run(command, args) {
   const result = spawnSync(command, args, { stdio: 'inherit' })
@@ -131,7 +210,13 @@ function run(command, args) {
   }
 }
 
-run('playwright', ['test', '--config=playwright.config.ts', ...shardArgs, ...specs])
+run('playwright', [
+  'test',
+  '--config=playwright.config.ts',
+  ...reporterArgs,
+  ...shardArgs,
+  ...selectedSpecs,
+])
 
 // The event-listener regression probe is a single test. Running it once (on
 // shard 1 when sharded) keeps today's semantics exactly; it never depended on
