@@ -93,6 +93,11 @@ export async function readLeadChildObservations(
       if (page.totalChildren !== totalChildren)
         return { availability: 'available', children, totalChildren, complete: false }
       for (const child of page.children) {
+        // A separate page snapshot may contain newly accepted children even
+        // when its count still matches the earlier page. Do not show more rows
+        // than that count or claim a complete read of inconsistent snapshots.
+        if (children.length >= totalChildren)
+          return { availability: 'available', children, totalChildren, complete: false }
         if (seen.has(child.delegationId) || (after && precedes(child, after)))
           return { availability: 'available', children, totalChildren, complete: false }
         seen.add(child.delegationId)

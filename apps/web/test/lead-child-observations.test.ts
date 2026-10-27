@@ -131,6 +131,28 @@ test('duplicate, out-of-order, and changing-count pages stay visibly partial', a
   ).toMatchObject({ availability: 'available', totalChildren: 2, complete: false })
 })
 
+test('a page exceeding the retained count stays partial without displaying excess children', async () => {
+  const first = child(1)
+  const second = child(2)
+  for (const pages of [
+    [available([first, second], 1)],
+    [available([first], 1, first), available([second], 1)],
+    [available([first], 0)],
+  ]) {
+    const result = await readLeadChildObservations(
+      reader(pages) as never,
+      workspaceId,
+      intentId,
+      dispatchId
+    )
+    expect(result.availability).toBe('available')
+    if (result.availability === 'available') {
+      expect(result.complete).toBe(false)
+      expect(result.children.length).toBeLessThanOrEqual(result.totalChildren)
+    }
+  }
+})
+
 test('wrong dispatch and failed reads never become an empty complete set', async () => {
   const wrong = reader([
     { ...available([], 0), leadTurn: { intentId, dispatchId: `dispatch_${'b'.repeat(32)}` } },
