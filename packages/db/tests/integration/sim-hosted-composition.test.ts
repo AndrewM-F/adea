@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { eq, inArray } from 'drizzle-orm'
+import { resolve } from 'node:path'
 
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import { findSimSessionContext, revokeSimSession } from '../../src/sim-launch-sessions'
@@ -42,6 +43,7 @@ const entryFiles = {
 const engine = { body: 'private-engine-bytes', contentType: 'text/javascript' }
 
 const unique = () => crypto.randomUUID()
+const fixtureHash = (value: string) => new Bun.CryptoHasher('sha256').update(value).digest('hex')
 
 const post = (url: string, value: unknown, source: string, headers: Record<string, string> = {}) =>
   new Request(url, {
@@ -166,6 +168,58 @@ describe.skipIf(!connectionUrl)(
       })
       return { api, service }
     }
+
+    // The checked-in asset-free fixture is the default; any override must match the same pins.
+    test('the pinned procedural fixture passes the session and private cache gate', async () => {
+      const directory =
+        process.env.ADEA_SIM_FIXTURE_DIR ?? resolve(import.meta.dir, '../fixtures/sim-procedural')
+      const fixtureName = process.env.ADEA_SIM_FIXTURE_DIR ? 'engine.js' : 'engine.txt'
+      const fixture = await Bun.file(`${directory}/${fixtureName}`).text()
+      const manifestText = await Bun.file(`${directory}/engine.json`).text()
+      const provenanceText = await Bun.file(`${directory}/provenance.json`).text()
+      const manifest = JSON.parse(manifestText)
+      const provenance = JSON.parse(provenanceText)
+      expect(fixtureHash(manifestText)).toBe(
+        '7ebfe67f14bcead2aa52492b5429d8344cfe1ca2d4440769c44d24bd6d99bbb4'
+      )
+      expect(fixtureHash(provenanceText)).toBe(
+        'c9a16349ae17d031fe6a658e314b6602ed5bfee9fefc703985564fdca5545720'
+      )
+      expect(provenance.kind).toBe('synthetic-procedural-fixture')
+      expect(provenance.dependencies).toEqual([])
+      expect(provenance.embeddedInputs).toEqual([])
+      expect(manifest.fixture).toBe(true)
+      expect(manifest.version).toBe('0.15.26')
+      expect(fixtureHash(fixture)).toBe(
+        'd55de9fe5d281a9043e939486e84c2aca10a3f4ffd292d949013fe3a770f5917'
+      )
+      const workspaceId = `ws-${unique()}`
+      createdWorkspaces.add(workspaceId)
+      const now = Date.now()
+      const { api } = issuer({ now: () => now, policy: entitled })
+      const hosted = replica({
+        now: () => now,
+        policy: entitled,
+        objects: { 'engine.js': { body: fixture, contentType: 'text/javascript' } },
+      })
+      const anonymous = await hosted.host(get(`${simOrigin}/assets/agent-sim/engine.js`))
+      expect(anonymous.status).not.toBe(200)
+      expect(hosted.reads).toHaveLength(0)
+      const granted = (await (
+        await api.launch(
+          post(`${parentOrigin}/api/sim/launch`, launchBody(workspaceId), parentOrigin)
+        )
+      ).json()) as { code: string }
+      const exchanged = await hosted.host(
+        post(`${simOrigin}/session`, { schemaVersion: 1, code: granted.code, bridgeId }, simOrigin)
+      )
+      const cookie = cookieValue(exchanged.headers.get('set-cookie')!)
+      const response = await hosted.host(get(`${simOrigin}/assets/agent-sim/engine.js`, cookie))
+      expect(response.status).toBe(200)
+      expect(response.headers.get('cache-control')).toBe('private, no-store')
+      expect(await response.text()).toBe(fixture)
+      expect(hosted.contexts).toEqual([{ workspaceId, surface: 'hq' }])
+    })
 
     test('one token redeemed concurrently yields exactly one cookie and one session', async () => {
       const workspaceId = `ws-${unique()}`

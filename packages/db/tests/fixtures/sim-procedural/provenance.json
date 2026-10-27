@@ -1,0 +1,19 @@
+{
+  "kind": "synthetic-procedural-fixture",
+  "version": "0.15.26",
+  "source": {
+    "path": "fixtures/procedural/engine.js",
+    "sha256": "f9e43601faf85f20c2c7af77444281b7d2ff6cf7b03eeb29457c05f3e83e1a90",
+    "rights": "Adea proprietary; internal use authorized"
+  },
+  "dependencies": [],
+  "embeddedInputs": [],
+  "outputs": {
+    "engine.js": "d55de9fe5d281a9043e939486e84c2aca10a3f4ffd292d949013fe3a770f5917",
+    "engine.json": "7ebfe67f14bcead2aa52492b5429d8344cfe1ca2d4440769c44d24bd6d99bbb4"
+  },
+  "bundler": {
+    "name": "Bun",
+    "version": "1.4.4"
+  }
+}
