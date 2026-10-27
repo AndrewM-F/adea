@@ -155,7 +155,7 @@ describe('the desktop principal lifecycle phase', () => {
           AUTH_MIGRATION_DATABASE_URL: withProviderSchema(migrationUrl),
         })
         expect(applied.applied).toBe(true)
-        expect(applied.after).toEqual({ add: [], create: [] })
+        expect(applied.after).toEqual({ add: [], create: [], indexes: [] })
 
         const recorder = createRecordingAuthDelivery()
         service = createBetterAuthService(

@@ -133,11 +133,11 @@ function fake(overrides: Partial<DisposableProofDependencies> = {}): Fake {
       if (authCalls === 1) {
         return {
           applied: true,
-          before: { add: [], create: ['account', 'session', 'user', 'verification'] },
-          after: { add: [], create: [] },
+          before: { add: [], create: ['account', 'session', 'user', 'verification'], indexes: [] },
+          after: { add: [], create: [], indexes: [] },
         }
       }
-      return { applied: false, before: { add: [], create: [] } }
+      return { applied: false, before: { add: [], create: [], indexes: [] } }
     },
     command: (command, args, environment) => {
       state.commands.push({ command, args, environment })
@@ -731,7 +731,7 @@ describe('the disposable PostgreSQL proof', () => {
     const notApplied = fake({
       applyAuthSchema: async () => ({
         applied: false,
-        before: { add: [], create: [] },
+        before: { add: [], create: [], indexes: [] },
       }),
     })
     await expect(runDisposablePostgresProof(notApplied.deps, options)).rejects.toThrow(
@@ -741,8 +741,8 @@ describe('the disposable PostgreSQL proof', () => {
     const alwaysApplied = fake({
       applyAuthSchema: async () => ({
         applied: true,
-        before: { add: [], create: ['account', 'session', 'user', 'verification'] },
-        after: { add: [], create: [] },
+        before: { add: [], create: ['account', 'session', 'user', 'verification'], indexes: [] },
+        after: { add: [], create: [], indexes: [] },
       }),
     })
     await expect(runDisposablePostgresProof(alwaysApplied.deps, options)).rejects.toThrow(
@@ -754,8 +754,8 @@ describe('the disposable PostgreSQL proof', () => {
     const { deps } = fake({
       applyAuthSchema: async () => ({
         applied: true,
-        before: { add: [], create: ['user'] },
-        after: { add: [], create: [] },
+        before: { add: [], create: ['user'], indexes: [] },
+        after: { add: [], create: [], indexes: [] },
       }),
     })
     await expect(runDisposablePostgresProof(deps, options)).rejects.toThrow(
@@ -767,8 +767,8 @@ describe('the disposable PostgreSQL proof', () => {
     const { deps } = fake({
       applyAuthSchema: async () => ({
         applied: true,
-        before: { add: [], create: ['account', 'session', 'user', 'verification'] },
-        after: { add: [], create: ['user'] },
+        before: { add: [], create: ['account', 'session', 'user', 'verification'], indexes: [] },
+        after: { add: [], create: ['user'], indexes: [] },
       }),
     })
     await expect(runDisposablePostgresProof(deps, options)).rejects.toThrow(

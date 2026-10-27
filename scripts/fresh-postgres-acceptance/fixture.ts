@@ -112,10 +112,10 @@ try {
   const applied = await applyAuthSchema(schemaEnvironment)
   assert.equal(applied.applied, true)
   assert.deepEqual(applied.before.create, ['account', 'session', 'user', 'verification'])
-  assert.deepEqual(applied.after, { add: [], create: [] })
+  assert.deepEqual(applied.after, { add: [], create: [], indexes: [] })
   const repeated = await applyAuthSchema(schemaEnvironment)
   assert.equal(repeated.applied, false)
-  assert.deepEqual(repeated.before, { add: [], create: [] })
+  assert.deepEqual(repeated.before, { add: [], create: [], indexes: [] })
   provider = postgres(withProviderSchema(runtimeUrl), { max: 1, onnotice: () => {} })
   const privileges =
     await provider`SELECT has_schema_privilege(current_user, 'auth_acceptance', 'CREATE') AS ddl`

@@ -204,8 +204,8 @@ const POOL_OPTIONS = {
 }
 type InitializerResult = {
   applied: boolean
-  before: { add: string[]; create: string[] }
-  after?: { add: string[]; create: string[] }
+  before: { add: string[]; create: string[]; indexes: string[] }
+  after?: { add: string[]; create: string[]; indexes: string[] }
 }
 
 const suffix = crypto.randomUUID().replaceAll('-', '')
@@ -1335,7 +1335,7 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
       // 1. Create the schema with the explicit initializer, then fill it with synthetic rows.
       const applied = await runInitializer('apply', sourceSearchPath)
       expect(applied.applied).toBe(true)
-      expect(applied.after).toEqual({ add: [], create: [] })
+      expect(applied.after).toEqual({ add: [], create: [], indexes: [] })
 
       await admin!.query(
         `INSERT INTO "${schema}"."user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
@@ -1398,7 +1398,7 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
       // 4. The restored schema reports no pending work, and planning writes nothing.
       const planned = await runInitializer('plan', urlFor(validated, restoredDatabase, schema))
       expect(planned.applied).toBe(false)
-      expect(planned.before).toEqual({ add: [], create: [] })
+      expect(planned.before).toEqual({ add: [], create: [], indexes: [] })
       const after = await snapshotOf(restoredPool, schema)
       await closeOwnedPool(restoredPool)
       expect(after.counts).toEqual(source.counts)

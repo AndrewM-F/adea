@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { Pool } from 'pg'
 
 import { getMigrations } from 'better-auth/db/migration'
+import { deviceAuthorization } from 'better-auth/plugins'
 
 import { createBetterAuthOptions } from '../../src/better-auth-options'
 import { createUnconfiguredDelivery } from '../../src/delivery'
@@ -118,6 +119,9 @@ async function deferredIndexNames(schema: string, environment: Record<string, st
   }
 }
 
+const indexedPlanner: AuthMigrationPlanner = (options) =>
+  getMigrations({ ...options, plugins: [deviceAuthorization()] })
+
 async function failureOf(run: Promise<unknown>): Promise<AuthSchemaInitError> {
   try {
     await run
@@ -166,7 +170,7 @@ describe.skipIf(!databaseUrl)('explicit Better Auth schema initialization (Postg
     const applied = await applyAuthSchema(environment)
     expect(applied.applied).toBe(true)
     expect(applied.before.create).toEqual(expectedTables)
-    expect(applied.after).toEqual({ add: [], create: [] })
+    expect(applied.after).toEqual({ add: [], create: [], indexes: [] })
     expect(await tablesIn(schema)).toEqual(expectedTables)
   }, 60_000)
 
@@ -179,8 +183,59 @@ describe.skipIf(!databaseUrl)('explicit Better Auth schema initialization (Postg
 
     const replay = await applyAuthSchema(environment)
     expect(replay.applied).toBe(false)
-    expect(replay.before).toEqual({ add: [], create: [] })
+    expect(replay.before).toEqual({ add: [], create: [], indexes: [] })
     expect(await tablesIn(schema)).toEqual(before)
+  }, 60_000)
+
+  test('plans and restores a missing index on an existing table and refuses conflicting drift', async () => {
+    const schema = `auth_init_index_${suffix}`
+    await createSchema(schema)
+    const config = readAuthSchemaInitConfig(
+      environmentFor(withCredentials(ownerRole, ownerPassword, schema))
+    )
+    const pool = new Pool({ connectionString: config.databaseUrl, max: 1 })
+    try {
+      const initial = await initializeAuthSchemaOn(pool, config, true, indexedPlanner)
+      const indexName = initial.before.indexes[0]!
+      expect(indexName).toBeDefined()
+      const metadata = await admin!.query<{ tablename: string }>(
+        'SELECT tablename FROM pg_indexes WHERE schemaname = $1 AND indexname = $2',
+        [schema, indexName]
+      )
+      const table = metadata.rows[0]!.tablename
+      await admin!.query(`DROP INDEX "${schema}"."${indexName}"`)
+
+      const plan = await initializeAuthSchemaOn(pool, config, false, indexedPlanner)
+      expect(plan.before).toEqual({ add: [], create: [], indexes: [indexName] })
+      const applied = await initializeAuthSchemaOn(pool, config, true, indexedPlanner)
+      expect(applied.applied).toBe(true)
+      expect(applied.after).toEqual({ add: [], create: [], indexes: [] })
+      expect((await initializeAuthSchemaOn(pool, config, true, indexedPlanner)).applied).toBe(false)
+
+      await admin!.query(`DROP INDEX "${schema}"."${indexName}"`)
+      await admin!.query(`CREATE INDEX "${indexName}" ON "${schema}"."${table}" (id)`)
+      const conflict = await failureOf(initializeAuthSchemaOn(pool, config, true, indexedPlanner))
+      expect(conflict.stage).toBe('inspect')
+      expect(conflict.message).toContain('does not match')
+    } finally {
+      await pool.end()
+    }
+  }, 60_000)
+
+  test('refuses an unexpected required column without changing the schema', async () => {
+    const schema = `auth_init_drift_${suffix}`
+    await createSchema(schema)
+    const environment = environmentFor(withCredentials(ownerRole, ownerPassword, schema))
+    await applyAuthSchema(environment)
+    await admin!.query(
+      `ALTER TABLE "${schema}"."user" ADD COLUMN unexpected_required text NOT NULL`
+    )
+    for (const run of [planAuthSchema, applyAuthSchema]) {
+      const failure = await failureOf(run(environment))
+      expect(failure.stage).toBe('inspect')
+      expect(failure.message).toContain('incompatible required columns')
+    }
+    expect(await tablesIn(schema)).toEqual(expectedTables)
   }, 60_000)
 
   test('the runtime role can plan but cannot create tables through the initializer or directly', async () => {
@@ -301,8 +356,10 @@ describe.skipIf(!databaseUrl)('explicit Better Auth schema initialization (Postg
       const pendingPlanner = (async () => ({
         compileMigrations: async () => 'SELECT 1',
         runMigrations: async () => undefined,
+        schemaProblems: [],
         toBeAdded: [],
         toBeCreated: [{ fields: {}, order: 1, table: 'user' }],
+        toBeAddedIndexes: [],
       })) as unknown as AuthMigrationPlanner
       const failure = await failureOf(initializeAuthSchemaOn(pool, config, true, pendingPlanner))
       expect(failure.stage).toBe('apply')
@@ -330,7 +387,7 @@ describe.skipIf(!databaseUrl)('explicit Better Auth schema initialization (Postg
     await admin!.query(`DROP TABLE "${schema}"."${indexName}"`)
     const replay = await applyAuthSchema(environment)
     expect(replay.applied).toBe(true)
-    expect(replay.after).toEqual({ add: [], create: [] })
+    expect(replay.after).toEqual({ add: [], create: [], indexes: [] })
     expect(await tablesIn(schema)).toEqual(expectedTables)
     const indexes = await admin!.query<{ indexname: string }>(
       `SELECT indexname FROM pg_indexes WHERE schemaname = $1`,

@@ -43,10 +43,11 @@ export class AuthSchemaInitError extends Error {
   }
 }
 
-/** Tables Better Auth would create (`create`) or extend (`add`), sorted by name. */
+/** Pending tables and indexes, sorted by name. */
 export type AuthSchemaTables = Readonly<{
   add: readonly string[]
   create: readonly string[]
+  indexes: readonly string[]
 }>
 
 export type AuthSchemaInitResult = Readonly<{
@@ -179,8 +180,9 @@ async function runAgainstPool(
     logger: { disabled: true },
   }
   const migrations = await atStage('inspect', secrets, () => planner(options))
+  assertNoSchemaProblems(migrations)
   const before = tablesOf(migrations)
-  if (!apply || (before.create.length === 0 && before.add.length === 0)) {
+  if (!apply || !hasPending(before)) {
     return { applied: false, before }
   }
 
@@ -196,10 +198,12 @@ async function runAgainstPool(
     )
   }
   await applyInOneTransaction(pool, statements, secrets)
-  const after = tablesOf(await atStage('inspect', secrets, () => planner(options)))
+  const reinspection = await atStage('inspect', secrets, () => planner(options))
+  assertNoSchemaProblems(reinspection)
+  const after = tablesOf(reinspection)
   // Success is reported only when the post-apply inspection is empty. Anything
   // still pending means the schema is not initialized, whatever apply returned.
-  if (after.create.length > 0 || after.add.length > 0) {
+  if (hasPending(after)) {
     throw new AuthSchemaInitError(
       'apply',
       'schema still has pending work after apply; initialization is not complete'
@@ -241,11 +245,26 @@ async function applyInOneTransaction(
 function tablesOf(migrations: {
   toBeAdded: ReadonlyArray<{ table: string }>
   toBeCreated: ReadonlyArray<{ table: string }>
+  toBeAddedIndexes: ReadonlyArray<{ name: string }>
 }): AuthSchemaTables {
   return {
     add: migrations.toBeAdded.map(({ table }) => table).toSorted(),
     create: migrations.toBeCreated.map(({ table }) => table).toSorted(),
+    indexes: migrations.toBeAddedIndexes.map(({ name }) => name).toSorted(),
   }
+}
+
+function assertNoSchemaProblems(migrations: { schemaProblems: readonly string[] }): void {
+  if (migrations.schemaProblems.length > 0) {
+    throw new AuthSchemaInitError(
+      'inspect',
+      'schema has incompatible required columns; refusing initialization'
+    )
+  }
+}
+
+function hasPending(work: AuthSchemaTables): boolean {
+  return work.create.length > 0 || work.add.length > 0 || work.indexes.length > 0
 }
 
 async function atStage<T>(

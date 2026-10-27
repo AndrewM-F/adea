@@ -21,7 +21,7 @@ const base = {
 const migrationUrl = 'postgresql://auth_owner:owner-only@127.0.0.1:5432/adea'
 const config = readAuthSchemaInitConfig({ ...base, AUTH_MIGRATION_DATABASE_URL: migrationUrl })
 
-type Pending = { create: readonly string[]; add: readonly string[] }
+type Pending = { create: readonly string[]; add: readonly string[]; indexes?: readonly string[] }
 
 function fakePool(
   options: {
@@ -75,8 +75,10 @@ function planner(states: readonly Pending[], compiled = 'CREATE TABLE "user" ("i
     const state = states[Math.min(call, states.length - 1)]!
     call += 1
     return {
+      schemaProblems: [],
       toBeAdded: state.add.map((table) => ({ table })),
       toBeCreated: state.create.map((table) => ({ table })),
+      toBeAddedIndexes: (state.indexes ?? []).map((name) => ({ name, table: 'user' })),
       async compileMigrations() {
         return compiled
       },
@@ -160,15 +162,57 @@ describe('plan and apply decisions', () => {
     const { pool, statements } = fakePool()
     const result = await initializeAuthSchemaOn(pool, config, false, planner([pendingUser]))
 
-    expect(result).toEqual({ applied: false, before: { add: [], create: ['user'] } })
+    expect(result).toEqual({ applied: false, before: { add: [], create: ['user'], indexes: [] } })
     expect(statements.some((sql) => sql.startsWith('BEGIN'))).toBe(false)
+  })
+
+  test('an existing table with a missing index is planned and applied, then verified', async () => {
+    const { pool, statements } = fakePool()
+    const pendingIndex: Pending = { create: [], add: [], indexes: ['user_email_idx'] }
+    const plan = await initializeAuthSchemaOn(pool, config, false, planner([pendingIndex]))
+    expect(plan.before.indexes).toEqual(['user_email_idx'])
+    expect(statements).not.toContain('BEGIN')
+
+    const result = await initializeAuthSchemaOn(
+      pool,
+      config,
+      true,
+      planner([pendingIndex, nothingPending], 'CREATE INDEX "user_email_idx" ON "user" ("email");')
+    )
+    expect(result.applied).toBe(true)
+    expect(result.after?.indexes).toEqual([])
+    expect(statements).toContain('CREATE INDEX "user_email_idx" ON "user" ("email");')
+  })
+
+  test('post-apply inspection refuses an index that remains pending', async () => {
+    const { pool } = fakePool()
+    const pendingIndex: Pending = { create: [], add: [], indexes: ['user_email_idx'] }
+    const error = await failureOf(() =>
+      initializeAuthSchemaOn(pool, config, true, planner([pendingIndex]))
+    )
+    expectStage(error, 'apply')
+    expect(error.message).toContain('still has pending work')
+  })
+
+  test('refuses incompatible required columns before applying any work', async () => {
+    const { pool, statements } = fakePool()
+    const drift = (async () => ({
+      schemaProblems: ['unexpected required column'],
+      toBeAdded: [],
+      toBeCreated: [],
+      toBeAddedIndexes: [],
+    })) as unknown as AuthMigrationPlanner
+    const error = await failureOf(() => initializeAuthSchemaOn(pool, config, true, drift))
+    expectStage(error, 'inspect')
+    expect(error.message).toContain('incompatible required columns')
+    expect(statements).not.toContain('BEGIN')
   })
 
   test('an apply with nothing pending is a no-op', async () => {
     const { pool, statements } = fakePool()
     const result = await initializeAuthSchemaOn(pool, config, true, planner([nothingPending]))
 
-    expect(result).toEqual({ applied: false, before: { add: [], create: [] } })
+    expect(result).toEqual({ applied: false, before: { add: [], create: [], indexes: [] } })
     expect(statements.some((sql) => sql.startsWith('BEGIN'))).toBe(false)
   })
 
@@ -182,8 +226,8 @@ describe('plan and apply decisions', () => {
     )
 
     expect(result.applied).toBe(true)
-    expect(result.before).toEqual({ add: [], create: ['user'] })
-    expect(result.after).toEqual({ add: [], create: [] })
+    expect(result.before).toEqual({ add: [], create: ['user'], indexes: [] })
+    expect(result.after).toEqual({ add: [], create: [], indexes: [] })
     const transaction = statements.filter((sql) => /^(BEGIN|COMMIT|ROLLBACK|CREATE)/.test(sql))
     expect(transaction).toEqual(['BEGIN', 'CREATE TABLE "user" ("id" text);', 'COMMIT'])
     expect(released).toEqual([undefined])
@@ -304,8 +348,10 @@ describe('transaction failure handling', () => {
   test('a compile failure is an inspect-stage error and leaves no transaction open', async () => {
     const { pool, statements } = fakePool()
     const failing = (async () => ({
+      schemaProblems: [],
       toBeAdded: [],
       toBeCreated: [{ table: 'user' }],
+      toBeAddedIndexes: [],
       async compileMigrations() {
         throw new Error('cannot compile')
       },

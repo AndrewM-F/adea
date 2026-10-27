@@ -1098,7 +1098,12 @@ async function proveAuthSchemaInitialization(
   if (JSON.stringify(created) !== JSON.stringify(EXPECTED_AUTH_TABLES.toSorted())) {
     throw new Error('the auth schema initializer did not create the provider tables')
   }
-  if (!applied.after || applied.after.create.length > 0 || applied.after.add.length > 0) {
+  if (
+    !applied.after ||
+    applied.after.create.length > 0 ||
+    applied.after.add.length > 0 ||
+    applied.after.indexes.length > 0
+  ) {
     throw new Error('the auth schema initializer left pending work after applying')
   }
 
@@ -1106,7 +1111,11 @@ async function proveAuthSchemaInitialization(
   if (replay.applied !== false) {
     throw new Error('replaying the auth schema initializer was not a no-op')
   }
-  if (replay.before.create.length > 0 || replay.before.add.length > 0) {
+  if (
+    replay.before.create.length > 0 ||
+    replay.before.add.length > 0 ||
+    replay.before.indexes.length > 0
+  ) {
     throw new Error('replaying the auth schema initializer found pending work')
   }
 
