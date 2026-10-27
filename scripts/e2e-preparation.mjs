@@ -10,19 +10,40 @@ export const e2ePreparationCommands = [
   { command: 'bun', args: ['run', 'build:web-deps'] },
 ]
 
-function runInheritedCommand(command, args) {
+export function runInheritedCommand(command, args, abortSignal, environment = process.env) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: 'inherit' })
-    child.once('error', reject)
-    child.once('close', (status, signal) => {
-      if (status === 0) {
-        resolve()
-        return
+    if (abortSignal?.aborted) return reject(new Error('Preparation aborted'))
+    const child = spawn(command, args, {
+      stdio: 'inherit',
+      detached: process.platform !== 'win32',
+      env: environment,
+    })
+    let error
+    const stop = () => {
+      try {
+        if (process.platform === 'win32') child.kill('SIGTERM')
+        else if (child.pid) process.kill(-child.pid, 'SIGTERM')
+      } catch (cause) {
+        if (cause?.code !== 'ESRCH') error ??= cause
       }
+    }
+    abortSignal?.addEventListener('abort', stop, { once: true })
+    if (abortSignal?.aborted) stop()
+    child.once('error', (cause) => {
+      error ??= cause
+    })
+    child.once('close', (status, signal) => {
+      abortSignal?.removeEventListener('abort', stop)
+      if (error) return reject(error)
+      if (status === 0 && !abortSignal?.aborted) return resolve()
       reject(
         new Error(
           `${command} ${args.join(' ')} failed with ${
-            status === null ? `signal ${signal ?? 'unknown'}` : `exit code ${status}`
+            abortSignal?.aborted
+              ? 'interruption'
+              : status === null
+                ? `signal ${signal ?? 'unknown'}`
+                : `exit code ${status}`
           }`
         )
       )
@@ -32,13 +53,17 @@ function runInheritedCommand(command, args) {
 
 // Wait for every preparation process to settle before reporting failures. This
 // avoids abandoning a sibling process if one command fails early.
-export async function runE2ePreparation(runCommand = runInheritedCommand) {
+export async function runE2ePreparation(
+  runCommand = runInheritedCommand,
+  commands = e2ePreparationCommands,
+  signal
+) {
   const results = await Promise.allSettled(
-    e2ePreparationCommands.map(({ command, args }) => runCommand(command, [...args]))
+    commands.map(({ command, args }) => runCommand(command, [...args], signal))
   )
   const failures = results.flatMap((result, index) => {
     if (result.status === 'fulfilled') return []
-    const { command, args } = e2ePreparationCommands[index]
+    const { command, args } = commands[index]
     const reason = result.reason instanceof Error ? result.reason.message : String(result.reason)
     return [new Error(`${command} ${args.join(' ')} failed: ${reason}`, { cause: result.reason })]
   })

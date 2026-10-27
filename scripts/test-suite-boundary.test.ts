@@ -100,9 +100,12 @@ describe('test suite boundaries', () => {
       'bun scripts/e2e-setup.mjs &&'
     )
     const e2eRunner = readFileSync(resolve(root, 'scripts/e2e-run.mjs'), 'utf8')
-    expect(e2eRunner.indexOf('await runE2ePreparation()')).toBeLessThan(
-      e2eRunner.indexOf("spawnSync('bun'")
-    )
+    const prepare = e2eRunner.indexOf('await Promise.allSettled(')
+    const rejectFailures = e2eRunner.indexOf('if (failures.length) throw')
+    const execute = e2eRunner.indexOf('await runInheritedCommand(')
+    expect(prepare).toBeGreaterThanOrEqual(0)
+    expect(rejectFailures).toBeGreaterThan(prepare)
+    expect(execute).toBeGreaterThan(rejectFailures)
     // The Dev View chunk budget is a documented-raise ratchet, not a silent
     // dial: the check script carries the raise rationale, and this pin makes
     // any further raise a deliberate test edit.

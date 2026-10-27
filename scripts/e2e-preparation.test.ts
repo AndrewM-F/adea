@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { e2ePreparationCommands, runE2ePreparation } from './e2e-preparation.mjs'
@@ -111,4 +111,47 @@ test('aggregates missing executables and preserves non-Error failure causes', as
   }).catch((caught: unknown) => caught)) as AggregateError
   expect(nonErrorFailure.errors).toHaveLength(3)
   for (const failure of nonErrorFailure.errors) expect(failure.cause).toBe('fixture refusal')
+})
+
+test('aborting preparation terminates and settles owned commands', async () => {
+  const controller = new AbortController()
+  const preparation = runE2ePreparation(
+    undefined,
+    [{ command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] }],
+    controller.signal
+  )
+  const outcome = preparation.catch((error: unknown) => error)
+  controller.abort()
+  const error = (await outcome) as AggregateError
+  expect(error).toBeInstanceOf(AggregateError)
+  expect(error.errors).toHaveLength(1)
+})
+
+test('interruption terminates descendants before they can write', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'adea-prep-tree-'))
+  const started = join(directory, 'started')
+  const late = join(directory, 'late')
+  const controller = new AbortController()
+  try {
+    const outcome = runE2ePreparation(
+      undefined,
+      [
+        {
+          command: process.execPath,
+          args: [join(import.meta.dir, 'e2e-fixtures/process-tree.mjs'), 'parent', started, late],
+        },
+      ],
+      controller.signal
+    ).catch((error: unknown) => error)
+    const deadline = Date.now() + 5000
+    while (!existsSync(started) && Date.now() < deadline) await Bun.sleep(10)
+    expect(existsSync(started)).toBe(true)
+    controller.abort()
+    expect(await outcome).toBeInstanceOf(AggregateError)
+    await Bun.sleep(1200)
+    expect(existsSync(late)).toBe(false)
+  } finally {
+    controller.abort()
+    rmSync(directory, { recursive: true, force: true })
+  }
 })
