@@ -21,7 +21,45 @@ import {
   finalizeSmoke,
   macLaunchShim,
   validateMacLaunchRequest,
+  windowsInstallerChildStatus,
 } from './test-desktop-release-install.mjs'
+
+test('Windows installer child snapshot retains only fixed states and is bounded', () => {
+  const env = { SystemRoot: 'C:\\Windows' }
+  const calls: unknown[] = []
+  const invoke = (...args: unknown[]) => {
+    calls.push(args)
+    return 'present\n'
+  }
+  expect(windowsInstallerChildStatus(42, env, invoke as any)).toBe('present')
+  const [path, args, options] = calls[0] as [
+    string,
+    string[],
+    { timeout: number; maxBuffer: number },
+  ]
+  expect(path).toEndWith('WindowsPowerShell\\v1.0\\powershell.exe')
+  expect(args.join(' ')).toContain('ParentProcessId = 42')
+  expect(options.timeout).toBe(3000)
+  expect(options.maxBuffer).toBe(1024)
+  expect(windowsInstallerChildStatus(42, env, (() => 'secret-value') as any)).toBe('unavailable')
+  expect(
+    windowsInstallerChildStatus(42, env, (() => {
+      throw new Error('secret')
+    }) as any)
+  ).toBe('unavailable')
+  expect(windowsInstallerChildStatus(-1, env, invoke as any)).toBe('unavailable')
+})
+
+test('Windows installer snapshot does not forward a failed child stderr', () => {
+  const script = `import { execFileSync } from 'node:child_process';
+    import { windowsInstallerChildStatus } from ${JSON.stringify(new URL('./test-desktop-release-install.mjs', import.meta.url).href)};
+    const invoke = (_path, _args, options) => execFileSync(process.execPath, ['-e', "process.stderr.write('PRIVATE-CANARY'); process.exit(1)"], options);
+    process.stdout.write(windowsInstallerChildStatus(42, { SystemRoot: 'C:\\\\Windows' }, invoke));`
+  const result = Bun.spawnSync([process.execPath, '-e', script])
+  expect(result.exitCode).toBe(0)
+  expect(result.stdout.toString()).toBe('unavailable')
+  expect(result.stderr.toString()).not.toContain('PRIVATE-CANARY')
+})
 
 const identity = {
   tag: 'v2026.10.26',

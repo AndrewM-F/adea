@@ -242,6 +242,33 @@ function digest(path) {
 export function installerDelay(ms) {
   return new Promise((done) => setTimeout(done, ms))
 }
+
+// A bounded, CI-only process observation. No process names, paths, command
+// lines or identifiers are logged; the result never changes qualification.
+export function windowsInstallerChildStatus(pid, env, invoke = execFileSync) {
+  if (!Number.isSafeInteger(pid) || pid < 1 || !env.SystemRoot) return 'unavailable'
+  const executable = win32.join(
+    env.SystemRoot,
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe'
+  )
+  const script = `$p=Get-CimInstance Win32_Process -Filter 'ParentProcessId = ${pid}' -ErrorAction Stop; if (@($p | Where-Object { $_.Name -ieq 'powershell.exe' }).Count -gt 0) { 'present' } else { 'absent' }`
+  try {
+    const value = invoke(executable, ['-NoProfile', '-NonInteractive', '-Command', script], {
+      env,
+      timeout: 3000,
+      maxBuffer: 1024,
+      encoding: 'utf8',
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim()
+    return value === 'present' || value === 'absent' ? value : 'unavailable'
+  } catch {
+    return 'unavailable'
+  }
+}
 export function prepareCiPreload(incoming, host = process.platform) {
   const directory = join(incoming, '.adea-ci')
   const path = join(directory, 'desktop-renderer-preload.mjs')
@@ -793,6 +820,9 @@ export async function runInstallerSmoke({
       ) + '\n'
     )
   } finally {
+    if (platform === 'windows-x64' && child.exitCode === null && child.signalCode === null) {
+      log.push(`\ninstaller child PowerShell: ${windowsInstallerChildStatus(child.pid, env)}\n`)
+    }
     finalizeSmoke({
       tracePath: env.ADEA_RELEASE_TRACE,
       logPath: `${out}.log`,
