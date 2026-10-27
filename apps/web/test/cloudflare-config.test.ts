@@ -47,7 +47,9 @@ describe('cloudflare.config.ts preview isolation', () => {
       'AUTH_BASE_URL',
       'AUTH_DATABASE_URL',
       'AUTH_EMAIL',
+      'AUTH_EMAIL_PROVIDER',
       'AUTH_HYPERDRIVE',
+      'AUTH_RESEND_API_KEY',
       'AUTH_SECRET',
       'AUTH_TRUSTED_ORIGINS',
       'CONTROL_PLANE_ORIGIN',
@@ -60,6 +62,11 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(production.AUTH_HYPERDRIVE).toEqual({
       type: 'hyperdrive',
       id: '9a8c286d8b374a8c83cf05534195a53a',
+    })
+    expect(production.AUTH_EMAIL_PROVIDER).toEqual({ type: 'text', value: 'resend' })
+    expect(production.AUTH_RESEND_API_KEY).toMatchObject({
+      type: 'secrets-store-secret',
+      secretName: 'ADEA_RESEND_AUTH_EMAIL_API_KEY',
     })
     expect(production.HYPERDRIVE).toEqual({ type: 'hyperdrive', id: productionHyperdriveId })
     expect(production.DATABASE_URL).toMatchObject({
@@ -107,6 +114,7 @@ describe('cloudflare.config.ts preview isolation', () => {
     ) as {
       name: string
       workers_dev: boolean
+      vars: Record<string, string>
       secrets_store_secrets: { binding: string; secret_name: string }[]
     }
     expect(wrangler.name).toBe('octy-web')
@@ -115,6 +123,8 @@ describe('cloudflare.config.ts preview isolation', () => {
       wrangler.secrets_store_secrets.find((entry) => entry.binding === binding)?.secret_name
     expect(record('AUTH_BASE_URL')).toBe('ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL')
     expect(record('AUTH_TRUSTED_ORIGINS')).toBe('ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS')
+    expect(wrangler.vars.AUTH_EMAIL_PROVIDER).toBe('resend')
+    expect(record('AUTH_RESEND_API_KEY')).toBe('ADEA_RESEND_AUTH_EMAIL_API_KEY')
     expect(evaluate({ isPreview: false, mode: undefined }).worker.workersDev).toBe(false)
   })
 
@@ -263,6 +273,8 @@ describe('cloudflare.config.ts preview isolation', () => {
     }
     expect(Object.keys(env)).not.toContain('CONTROL_PLANE_SIGNING_KEY')
     expect(Object.keys(env)).not.toContain('CONTROL_PLANE_ORIGIN')
+    expect(Object.keys(env)).not.toContain('AUTH_EMAIL_PROVIDER')
+    expect(Object.keys(env)).not.toContain('AUTH_RESEND_API_KEY')
   })
 
   test('a preview with an explicit preview selection gets exactly those bindings', () => {

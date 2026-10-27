@@ -60,6 +60,7 @@ const productionSecretNames = [
   PRODUCT_ORIGIN_SECRETS.authBaseUrl,
   PRODUCT_ORIGIN_SECRETS.authTrustedOrigins,
   'ADEA_CONTROL_PLANE_SIGNING_KEY',
+  'ADEA_RESEND_AUTH_EMAIL_API_KEY',
 ]
 
 // A Preview Worker needs dedicated preview resources. The selection is all or
@@ -121,6 +122,11 @@ export function previewEnv(source: EnvSource = process.env) {
 export function productionEnv() {
   return {
     AUTH_EMAIL: bindings.sendEmail({ allowedSenderAddresses: ['team@adea.dev'] }),
+    AUTH_EMAIL_PROVIDER: bindings.text('resend'),
+    AUTH_RESEND_API_KEY: bindings.secretsStoreSecret({
+      storeId: controlPlaneStore,
+      secretName: 'ADEA_RESEND_AUTH_EMAIL_API_KEY',
+    }),
     ASSETS: bindings.assets(),
     HYPERDRIVE: bindings.hyperdrive({ id: productionHyperdriveId }),
     AUTH_HYPERDRIVE: bindings.hyperdrive({ id: productionAuthHyperdriveId }),

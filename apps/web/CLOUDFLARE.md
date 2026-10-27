@@ -169,6 +169,33 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
    dev server inside the Workers runtime using the same `wrangler.jsonc`
    bindings, so Hyperdrive and secrets behave like production.
 
+## Resend authentication email cutover and rollback
+
+Production selects `AUTH_EMAIL_PROVIDER=resend` and binds `AUTH_RESEND_API_KEY`
+to the account Secrets Store record `ADEA_RESEND_AUTH_EMAIL_API_KEY`. Both
+deployment configs declare the binding, so automatic releases retain it.
+Preview Workers never receive this production key.
+
+Before merging this cutover, verify `adea.dev` in the approved Resend account.
+An authorized operator creates one sending-only key restricted to `adea.dev`
+and enters it directly into the existing Cloudflare account Secrets Store as
+`ADEA_RESEND_AUTH_EMAIL_API_KEY`. Do not put the value in chat, source, logs,
+or a plaintext file. A dashboard-only Worker secret is not sufficient: the
+next `cf deploy --prebuilt` replaces the Worker binding set. Confirm the store
+record exists without revealing its value before approving this change.
+
+After automatic deployment, verify the production provider variable and store
+binding by name, then perform delivery acceptance only under its separately
+approved test scope. An API response alone does not prove mailbox delivery.
+The application does not send through Cloudflare after an uncertain Resend
+outcome.
+
+For rollback, revert this configuration change through the reviewed automatic
+release path, removing the Resend provider and key bindings from both configs.
+The adapter defaults to the existing Cloudflare `AUTH_EMAIL` binding. Confirm
+Cloudflare sender and recipient eligibility before relying on that rollback.
+Revoke or remove the Resend key only under a separate authorized action.
+
 ## Request handling and caching
 
 - **Root document** (`/`) is rendered per request behind the entry policy in

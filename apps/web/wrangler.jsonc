@@ -59,6 +59,7 @@
   // Secrets that cannot come from the store yet are set with
   // `wrangler secret put` and listed in CLOUDFLARE.md.
   "vars": {
+    "AUTH_EMAIL_PROVIDER": "resend",
     // Production Control Plane public origin (Railway), per CLOUDFLARE.md.
     "CONTROL_PLANE_ORIGIN": "https://control-planecontrol-api-production.up.railway.app",
     // Per-request signer (ADR 0013, docs/control-plane-credentials.md). The
@@ -67,6 +68,11 @@
     "CONTROL_PLANE_SIGNING_ISSUER": "https://m9-certification.control-plane.invalid",
   },
   "secrets_store_secrets": [
+    {
+      "binding": "AUTH_RESEND_API_KEY",
+      "store_id": "b3a1b4e8427a4d23ac7925cc18a7a2ac",
+      "secret_name": "ADEA_RESEND_AUTH_EMAIL_API_KEY",
+    },
     {
       "binding": "CONTROL_PLANE_SIGNING_KEY",
       "store_id": "b3a1b4e8427a4d23ac7925cc18a7a2ac",
