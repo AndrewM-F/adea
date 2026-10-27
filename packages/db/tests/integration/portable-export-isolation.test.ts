@@ -521,6 +521,54 @@ describe.skipIf(!url)('portable export isolation and canonical final proof', () 
     ).rejects.toMatchObject({ code: 'denied' })
   })
 
+  test('a task edited before final proof refuses its buffered objective', async () => {
+    const f = await fixture()
+    const [task] = await database
+      .insert(tasks)
+      .values({
+        workspaceId: f.workspace.id,
+        creatorUserId: f.owner.userId,
+        title: 'Editable task',
+        objective: 'Original objective',
+      })
+      .returning()
+    const initial = await exportPortableWorkspace(database, {
+      workspaceId: f.workspace.id,
+      principal: f.reader,
+    })
+    expect(initial.content.tasks.find((row) => row.taskId === task!.id)?.objective).toBe(
+      'Original objective'
+    )
+
+    let edited = false
+    await expect(
+      exportPortableWorkspace(database, {
+        workspaceId: f.workspace.id,
+        principal: f.reader,
+        hooks: {
+          beforeStep: async (step) => {
+            if (step.name === 'final') {
+              edited = true
+              await control.db
+                .update(tasks)
+                .set({ objective: 'Revised objective', version: task!.version + 1 })
+                .where(eq(tasks.id, task!.id))
+            }
+          },
+        },
+      })
+    ).rejects.toMatchObject({ code: 'denied' })
+    expect(edited).toBe(true)
+
+    const fresh = await exportPortableWorkspace(database, {
+      workspaceId: f.workspace.id,
+      principal: f.reader,
+    })
+    expect(fresh.content.tasks.find((row) => row.taskId === task!.id)?.objective).toBe(
+      'Revised objective'
+    )
+  })
+
   test('a wholly filtered channel page advances to the next canonical group', async () => {
     const f = await fixture()
     const expiredId = '00000000-0000-4000-8000-' + randomUUID().replaceAll('-', '').slice(0, 12)
