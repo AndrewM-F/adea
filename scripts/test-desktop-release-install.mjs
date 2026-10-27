@@ -337,6 +337,8 @@ export function captureSafeProcessOutput(child, label, log, limit = 64 * 1024) {
     'Worker guard preload did not run',
   ]
   const found = new Set()
+  const shortcutMarker = 'Created Windows shortcut:'
+  let shortcutCount = 0
   const overlap = Math.max(...markers.map((marker) => marker.length)) - 1
   for (const stream of [child.stdout, child.stderr]) {
     let tail = ''
@@ -345,12 +347,19 @@ export function captureSafeProcessOutput(child, label, log, limit = 64 * 1024) {
       remaining -= Math.min(remaining, data.length)
       const text = tail + data.toString('utf8')
       for (const marker of markers) if (text.includes(marker)) found.add(marker)
+      let offset = 0
+      while (shortcutCount < 2) {
+        const index = text.indexOf(shortcutMarker, offset)
+        if (index < 0) break
+        if (index + shortcutMarker.length > tail.length) shortcutCount++
+        offset = index + shortcutMarker.length
+      }
       tail = text.slice(-overlap)
     })
   }
   return () => {
     log.push(
-      `\n${label} output: markers=${JSON.stringify(markers.filter((marker) => found.has(marker)))}, limitReached=${remaining === 0}\n`
+      `\n${label} output: markers=${JSON.stringify(markers.filter((marker) => found.has(marker)))}, shortcutCount=${shortcutCount}, limitReached=${remaining === 0}\n`
     )
   }
 }

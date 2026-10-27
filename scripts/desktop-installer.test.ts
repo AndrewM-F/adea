@@ -511,11 +511,27 @@ test('failure diagnostics retain only bounded fixed markers, not arbitrary proce
   expect(log.join('')).toContain('Installing application files...')
   expect(log.join('')).toContain('windows integration: write shortcuts')
   expect(log.join('')).toContain('Created Windows shortcut:')
+  expect(log.join('')).toContain('shortcutCount=1')
   expect(log.join('')).not.toContain('private')
   expect(log.join('')).toContain('limitReached=true')
   expect(log.join('')).not.toContain('secret-sentinel')
   expect(log.join('')).not.toContain('other-private-data')
   expect(log.join('')).not.toContain('late-private-data')
+})
+
+test('shortcut diagnostics count split messages without retaining private paths or double-counting overlap', () => {
+  const { EventEmitter } = require('node:events')
+  const child = { stdout: new EventEmitter(), stderr: new EventEmitter() }
+  const log: string[] = []
+  const finish = captureSafeProcessOutput(child, 'installer', log)
+  child.stderr.emit('data', Buffer.from('Created Windows short'))
+  child.stderr.emit('data', Buffer.from('cut: C:\\private\\desktop.lnk\n'))
+  child.stderr.emit('data', Buffer.from('unrelated output\n'))
+  child.stderr.emit('data', Buffer.from('Created Windows shortcut: C:\\private\\start.lnk\n'))
+  child.stderr.emit('data', Buffer.from('Created Windows shortcut: C:\\private\\extra.lnk\n'))
+  finish()
+  expect(log.join('')).toContain('shortcutCount=2')
+  expect(log.join('')).not.toContain('private')
 })
 
 test('native diagnostics capture both streams with a shared bound', () => {
