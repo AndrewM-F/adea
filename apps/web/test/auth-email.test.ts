@@ -56,6 +56,7 @@ test('Resend sends validated verification and reset messages using the existing 
   }
   expect(requests).toHaveLength(2)
   expect(requests[0]?.url).toBe('https://api.resend.com/emails')
+  expect(requests[0]?.init?.redirect).toBe('manual')
   const body = JSON.parse(String(requests[0]?.init?.body))
   expect(body.from).toBe('Adea <team@adea.dev>')
   expect(body.to).toEqual(['account@example.invalid'])
@@ -98,6 +99,7 @@ test('a network failure is sanitized and is not retried', async () => {
 
 test('Resend diagnostics classify failures without exposing private data or retrying', async () => {
   const cases = [
+    [302, 'provider_other'],
     [401, 'provider_auth_rejected'],
     [403, 'provider_auth_rejected'],
     [429, 'rate_limited'],

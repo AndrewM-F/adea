@@ -119,7 +119,9 @@ export function createResendAuthTransport(
       try {
         response = await request('https://api.resend.com/emails', {
           method: 'POST',
-          redirect: 'error',
+          // Workers supports manual redirects but not redirect: 'error'. A 3xx
+          // response fails the response.ok check below without forwarding the key.
+          redirect: 'manual',
           headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             from: `Adea <${AUTH_EMAIL_SENDER}>`,
