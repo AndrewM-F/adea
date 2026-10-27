@@ -16,6 +16,7 @@ import {
   type BuiltWorkerTransport,
 } from './built-worker-desktop-auth'
 import { publishedReceipt } from './built-worker-failures'
+import { REQUIRED_AUTH_ASSERTIONS } from '../ci-built-worker-desktop-auth.mjs'
 
 const AUTH_LIFECYCLE = {
   suite: 'packages/auth/tests/integration/better-auth-postgres.test.ts',
@@ -1522,6 +1523,7 @@ describe('built-Worker desktop session lifecycle evidence', () => {
     const { transport } = correctWorker()
     const receipt = await runBuiltWorkerDesktopAuth(baseInput(transport))
     const names = receipt.assertions.map((assertion) => assertion.name)
+    for (const required of REQUIRED_AUTH_ASSERTIONS) expect(names).toContain(required)
     for (const name of [
       'the-desktop-refresh-route-rotates-a-session',
       'the-desktop-refresh-route-refuses-the-previous-credential',

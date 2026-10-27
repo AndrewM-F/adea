@@ -37,6 +37,41 @@ export const BUILT_WORKER_RECEIPT_PREFIX = 'BUILT_WORKER_DESKTOP_AUTH '
 
 /** The kind of proof the qualification publishes. */
 export const BUILT_WORKER_PROOF_KIND = 'built-worker-desktop-auth'
+// Minimum lifecycle evidence required by this gate. Additional assertions may be present.
+export const REQUIRED_AUTH_ASSERTIONS = Object.freeze([
+  'the-built-worker-signs-up-a-fresh-account',
+  'the-provider-reads-the-signup-session',
+  'the-provider-sign-out-clears-the-session',
+  'the-provider-refuses-the-signed-out-cookie',
+  'the-desktop-authorize-route-refuses-the-signed-out-cookie',
+  'the-provider-refuses-a-wrong-password',
+  'the-provider-password-login-issues-a-session',
+  'the-provider-password-login-resolves-the-same-user-with-a-new-session',
+  'the-provider-keeps-the-old-cookie-revoked-after-password-login',
+  'the-desktop-authorize-route-refuses-a-request-without-a-session',
+  'the-desktop-authorize-route-refuses-an-undefined-parameter',
+  'the-desktop-authorize-route-issues-an-authorization-code',
+  'the-desktop-exchange-route-issues-a-session',
+  'the-desktop-exchange-route-refuses-a-wrong-pkce-verifier',
+  'the-desktop-exchange-route-refuses-an-untrusted-origin',
+  'the-desktop-exchange-route-refuses-a-replayed-code',
+  'the-desktop-exchange-preflight-refuses-an-untrusted-origin',
+  'the-desktop-refresh-route-refuses-a-missing-origin',
+  'the-desktop-refresh-route-refuses-a-untrusted-origin',
+  'the-desktop-logout-route-refuses-a-missing-origin',
+  'the-desktop-logout-route-refuses-a-untrusted-origin',
+  'the-desktop-revoke-route-refuses-a-missing-origin',
+  'the-desktop-revoke-route-refuses-a-untrusted-origin',
+  'the-desktop-refresh-route-rotates-a-session',
+  'the-desktop-refresh-route-refuses-the-previous-credential',
+  'the-desktop-logout-route-revokes-a-session',
+  'the-desktop-refresh-route-refuses-a-logged-out-session',
+  'the-desktop-exchange-route-issues-a-distinct-session-for-revocation',
+  'the-desktop-revoke-route-revokes-a-session',
+  'the-desktop-refresh-route-refuses-a-revoked-session',
+  'no-response-is-cacheable',
+  'no-response-carries-a-secret',
+])
 
 /** The shape of a sha256 digest, the way the repository writes it everywhere. */
 const SHA256_DIGEST = /^[0-9a-f]{64}$/
@@ -175,6 +210,14 @@ export function assertBuiltWorkerReceipt(receipt, options = {}) {
   // proved something. A run that proved nothing is a failed run.
   if (failedAssertions.length > 0) {
     throw new Error('the built-Worker qualification failed')
+  }
+
+  const names = assertions.map((assertion) => assertion.name)
+  if (new Set(names).size !== names.length) {
+    throw new Error('the receipt carries duplicate assertion names')
+  }
+  for (const name of REQUIRED_AUTH_ASSERTIONS) {
+    if (!names.includes(name)) throw new Error('the receipt is missing required assertion: ' + name)
   }
 
   // The exact head, from a clean tree, and the code from the same tree.

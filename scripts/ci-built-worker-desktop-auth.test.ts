@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path'
 
 import {
   assertBuiltWorkerReceipt,
+  REQUIRED_AUTH_ASSERTIONS,
   BUILT_WORKER_PROOF_KIND,
   BUILT_WORKER_RECEIPT_PREFIX,
   gateBuiltWorkerReceipt,
@@ -41,23 +42,14 @@ function receipt(overrides: Record<string, unknown> = {}) {
         verified: true,
       },
     },
-    assertions: [
-      {
-        name: 'the authorize route refuses a caller without a session',
-        passed: true,
-        detail: '',
-        attempts: 1,
-        outcomes: ['passed'],
-      },
-      {
-        name: 'the exchange route refuses a wrong PKCE verifier',
-        passed: true,
-        detail: '',
-        attempts: 1,
-        outcomes: ['passed'],
-      },
-    ],
-    passed: 2,
+    assertions: REQUIRED_AUTH_ASSERTIONS.map((name: string) => ({
+      name,
+      passed: true,
+      detail: '',
+      attempts: 1,
+      outcomes: ['passed'],
+    })),
+    passed: REQUIRED_AUTH_ASSERTIONS.length,
     failed: 0,
     authLifecycle: { suite: 'suite', assertions: ['one'], passed: 1 },
     cleanup: { workerStopped: true, containerRemoved: true, materialRemoved: true },
@@ -230,13 +222,17 @@ describe('the built-Worker receipt gate', () => {
   })
 
   test('it refuses counters that do not match the assertions the receipt carries', () => {
-    // The receipt the fixture builds carries two passing assertions.
-    expect(() => assertBuiltWorkerReceipt(receipt({ passed: 3 }), { expectedSha: head })).toThrow(
-      'counters do not match the assertions it carries'
-    )
-    expect(() => assertBuiltWorkerReceipt(receipt({ passed: 1 }), { expectedSha: head })).toThrow(
-      'counters do not match the assertions it carries'
-    )
+    // The fixture carries the full required set of passing assertions.
+    expect(() =>
+      assertBuiltWorkerReceipt(receipt({ passed: REQUIRED_AUTH_ASSERTIONS.length + 1 }), {
+        expectedSha: head,
+      })
+    ).toThrow('counters do not match the assertions it carries')
+    expect(() =>
+      assertBuiltWorkerReceipt(receipt({ passed: REQUIRED_AUTH_ASSERTIONS.length - 1 }), {
+        expectedSha: head,
+      })
+    ).toThrow('counters do not match the assertions it carries')
     expect(() => assertBuiltWorkerReceipt(receipt({ failed: 1 }), { expectedSha: head })).toThrow(
       'counters do not match the assertions it carries'
     )
@@ -250,6 +246,24 @@ describe('the built-Worker receipt gate', () => {
         expectedSha: head,
       })
     ).toThrow('carries no assertion')
+  })
+
+  test('it refuses missing or duplicated lifecycle assertions', () => {
+    const assertions = receipt().assertions
+    for (let index = 0; index < assertions.length; index++) {
+      const missing = assertions.filter((_, current) => current !== index)
+      expect(() =>
+        assertBuiltWorkerReceipt(receipt({ assertions: missing, passed: missing.length }), {
+          expectedSha: head,
+        })
+      ).toThrow('missing required assertion')
+    }
+    const duplicate = [...assertions, assertions[0]]
+    expect(() =>
+      assertBuiltWorkerReceipt(receipt({ assertions: duplicate, passed: duplicate.length }), {
+        expectedSha: head,
+      })
+    ).toThrow('duplicate assertion names')
   })
 
   test('it refuses a receipt that names another head', () => {
