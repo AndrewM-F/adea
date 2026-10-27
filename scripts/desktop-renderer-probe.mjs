@@ -263,6 +263,24 @@ export function installRendererProbe(
                     ? 'probe-origin-null'
                     : 'probe-origin-other'
               )
+              if (requestOrigin === null) {
+                const referrer = request.headers.get('referer')
+                const site = request.headers.get('sec-fetch-site')
+                observe(
+                  referrer === null
+                    ? 'probe-referrer-absent'
+                    : referrer === `${origin}/`
+                      ? 'probe-referrer-root'
+                      : 'probe-referrer-other'
+                )
+                observe(
+                  site === null
+                    ? 'probe-fetch-site-absent'
+                    : site === 'same-origin'
+                      ? 'probe-fetch-site-same-origin'
+                      : 'probe-fetch-site-other'
+                )
+              }
             }
             return new Response(null, { status: 403 })
           }

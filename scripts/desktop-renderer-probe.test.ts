@@ -433,6 +433,22 @@ test('preload observes native-renderer acknowledgement without changing protecte
   expect(stages).toContain('probe-origin-absent')
   expect(stages).toContain('probe-origin-null')
   expect(stages).toContain('probe-origin-other')
+  const spoofed = new Request(origin + '/__adea_release_probe/' + nonce, {
+    method: 'POST',
+    headers: {
+      referer: `${origin}/`,
+      'sec-fetch-site': 'same-origin',
+      'x-secret': 'sentinel-private-header',
+    },
+    body: JSON.stringify(proof),
+  })
+  expect((await wrapped(spoofed, {})).status).toBe(403)
+  expect(stages).toContain('probe-referrer-root')
+  expect(stages).toContain('probe-fetch-site-same-origin')
+  expect(stages).toContain('probe-referrer-absent')
+  expect(stages).toContain('probe-fetch-site-absent')
+  expect(stages.join('\n')).not.toContain('sentinel-private-header')
+  expect(written).toHaveLength(0)
   expect(
     (await wrapped(request('/__adea_release_probe/' + nonce, { ...proof, visible: false }), {}))
       .status
