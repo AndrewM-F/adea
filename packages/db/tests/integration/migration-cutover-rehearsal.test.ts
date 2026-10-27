@@ -89,6 +89,13 @@ import {
   insertLegacyReadState,
   insertLegacyTask,
 } from '../fixtures/legacy-audience-seed'
+import {
+  assertScratchDatabaseName,
+  assertServerIdentity,
+  canonicalTargetUrl,
+  parseLocalDisposableTarget,
+  type LocalDisposableTarget,
+} from '../fixtures/migration-cutover-target'
 
 // Cutover rehearsal for #1222 on a disposable database that this file creates and
 // drops. The pre-cutover state is the repository's drizzle journal cut immediately
@@ -117,27 +124,24 @@ const identity = (snapshotId: string): MigrationSnapshotCaptureIdentityInput => 
   source: 'integration',
 })
 
-function requireProvisioningUrl(): string {
+function requireProvisioningTarget(): LocalDisposableTarget {
   if (!provisioningUrl) {
     throw new Error(
       'MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL is not set. In CI this means the Docker capture provisioning did not run, and the rehearsal refuses to skip silently.'
     )
   }
-  return provisioningUrl
+  return parseLocalDisposableTarget(provisioningUrl)
 }
 
+let disposableTarget: LocalDisposableTarget | undefined
+
 function urlForDatabase(database: string): string {
-  const url = new URL(requireProvisioningUrl())
-  url.pathname = `/${database}`
-  return url.toString()
+  disposableTarget ??= requireProvisioningTarget()
+  return canonicalTargetUrl(disposableTarget, database)
 }
 
 function assertScratch(database: string): void {
-  if (!database.startsWith(SCRATCH_PREFIX)) {
-    throw new Error(
-      `Refusing to create or drop "${database}": scratch names need ${SCRATCH_PREFIX}`
-    )
-  }
+  assertScratchDatabaseName(database, SCRATCH_PREFIX)
 }
 
 async function adminExecute(statement: string): Promise<void> {
@@ -947,14 +951,15 @@ const resources: RehearsalResources = {}
 let scenario: Promise<Scenario> | undefined
 
 async function executeScenario() {
-  requireProvisioningUrl()
+  const target = requireProvisioningTarget()
   const scratch = `${SCRATCH_PREFIX}${crypto.randomUUID().replaceAll('-', '').slice(0, 16)}`
   assertScratch(scratch)
-  resources.scratch = scratch
   await adminExecute(`create database "${scratch}"`)
+  resources.scratch = scratch
   const connection = createDatabase(urlForDatabase(scratch))
   resources.connection = connection
   resources.preFolder = migrationsFolderBefore(CUTOVER_TAG)
+  await assertServerIdentity(connection.db, { database: scratch, user: target.user })
 
   // Pre-cutover: the journal before the cutover tag only.
   await migrate(connection.db, { migrationsFolder: resources.preFolder })
@@ -1877,8 +1882,9 @@ describe.skipIf(!provisioningUrl && !inCi)('cleanup race on disposable resources
     let folder: string | undefined
     const allocation = (async () => {
       await gate
-      late.scratch = scratch
+      assertScratch(scratch)
       await adminExecute(`create database "${scratch}"`)
+      late.scratch = scratch
       connection = createDatabase(urlForDatabase(scratch))
       late.connection = connection
       folder = mkdtempSync(join(tmpdir(), 'rehearsal-1222-race-'))
