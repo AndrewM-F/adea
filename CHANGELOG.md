@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.107.0](https://github.com/adea-ai/adea/compare/v0.106.0...v0.107.0) (2026-10-27)
+
+
+### Features
+
+* **auth:** add optional Resend email transport ([#1667](https://github.com/adea-ai/adea/issues/1667)) ([6a7d360](https://github.com/adea-ai/adea/commit/6a7d360cfdf38b05fd1a8336ddca013698f1f35e))
+* **db:** add provenance-gated migration snapshot bundles ([#1673](https://github.com/adea-ai/adea/issues/1673)) ([65ebfc7](https://github.com/adea-ai/adea/commit/65ebfc7b67ae509dd31218962f7657bbfdd158ee))
+
+
+### Bug Fixes
+
+* **auth:** classify Resend delivery failures safely ([#1671](https://github.com/adea-ai/adea/issues/1671)) ([a5ec941](https://github.com/adea-ai/adea/commit/a5ec941f78c6bbdfa8aede486fef4faf2656933b))
+* **auth:** retain Resend settings across deployments ([#1668](https://github.com/adea-ai/adea/issues/1668)) ([ed8c2a0](https://github.com/adea-ai/adea/commit/ed8c2a0f85cba2c1e30a7ef8261da3586b4f14fa))
+* **auth:** use supported worker redirect mode ([#1672](https://github.com/adea-ai/adea/issues/1672)) ([9820eed](https://github.com/adea-ai/adea/commit/9820eedcd57d04835cb2483062b67ad414ce6f78))
+* **sim:** withhold flattened model assets ([#1665](https://github.com/adea-ai/adea/issues/1665)) ([5e7ced1](https://github.com/adea-ai/adea/commit/5e7ced1544717326b716d0b20e775fb4c2db4200))
+
+
+### Documentation
+
+* **evidence:** map [#1225](https://github.com/adea-ai/adea/issues/1225) requirements and A01-A40 to release evidence ([#1670](https://github.com/adea-ai/adea/issues/1670)) ([15f6621](https://github.com/adea-ai/adea/commit/15f6621bc1b1a7a1b3e81d8b52ed3289aae76fac))
+
+
+### Tests
+
+* **db:** exercise management handler durable claims ([#1669](https://github.com/adea-ai/adea/issues/1669)) ([6192250](https://github.com/adea-ai/adea/commit/61922500d3d2fb469a019fdea2490d49619c2f0f))
+* **sim:** qualify procedural fixture and prefix reads ([#1666](https://github.com/adea-ai/adea/issues/1666)) ([2d735cd](https://github.com/adea-ai/adea/commit/2d735cd49b62726ef914f192b71570a5db12741b))
+
 ## [0.106.0](https://github.com/adea-ai/adea/compare/v0.105.0...v0.106.0) (2026-10-26)
 
 
