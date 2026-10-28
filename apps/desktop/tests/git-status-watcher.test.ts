@@ -755,45 +755,151 @@ describe('production construction (git registrar lane)', () => {
   })
 
   test('a ready worktree constructs a watcher; a real tree move invalidates through the public status path', async () => {
+    const inheritedDeadline = process.env.ADEA_NATIVE_REGISTRAR_DEADLINE
+    if (inheritedDeadline === undefined) {
+      // A fresh Bun process isolates native watcher/event-loop state from the
+      // rest of the desktop suite. Startup consumes the SAME 10-second budget.
+      const deadline = Date.now() + 10_000
+      const root = mkdtempSync(join(tmpdir(), 'adea-native-registrar-process-'))
+      const child = (() => {
+        try {
+          return Bun.spawn(
+            [
+              process.execPath,
+              'test',
+              import.meta.path,
+              '--test-name-pattern',
+              'a ready worktree constructs a watcher; a real tree move invalidates through the public status path$',
+            ],
+            {
+              env: {
+                ...process.env,
+                ADEA_NATIVE_REGISTRAR_DEADLINE: String(deadline),
+                ADEA_NATIVE_REGISTRAR_ROOT: root,
+              },
+              // POSIX setsid: this newly-created group contains only this
+              // test child and its fixture Git descendants.
+              detached: process.platform !== 'win32',
+              stdout: 'pipe',
+              stderr: 'pipe',
+            }
+          )
+        } catch (error) {
+          rmSync(root, { recursive: true, force: true })
+          throw error
+        }
+      })()
+      let terminationError: unknown
+      let terminated = false
+      let terminatedByDeadlineBackstop = false
+      const terminateOwnedTree = () => {
+        if (terminated) return
+        terminated = true
+        try {
+          if (process.platform === 'win32') child.kill('SIGKILL')
+          else process.kill(-child.pid, 'SIGKILL')
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ESRCH') terminationError = error
+        }
+      }
+      // The child owns the original 10-second acceptance deadline and should
+      // report/clean up its timed-out fixture there. Give it one bounded second
+      // to exit before the parent kills any remaining owned descendants.
+      const cleanupGraceMs = 1_000
+      const timer = setTimeout(
+        () => {
+          terminatedByDeadlineBackstop = true
+          terminateOwnedTree()
+        },
+        Math.max(0, deadline + cleanupGraceMs - Date.now())
+      )
+      try {
+        const [exitResult, stdout, stderr] = await Promise.all([
+          child.exited.then((exit) => ({ exit, exitedAt: Date.now() })),
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+        ])
+        if (terminationError) throw terminationError
+        if (terminatedByDeadlineBackstop || exitResult.exitedAt > deadline) {
+          throw new Error(
+            `native registrar child missed its 10-second acceptance deadline\n${stdout}\n${stderr}`
+          )
+        }
+        expect({ exit: exitResult.exit, stdout, stderr }).toMatchObject({ exit: 0 })
+        expect(stderr).toContain('1 pass')
+        expect(stderr).toContain('0 fail')
+      } finally {
+        clearTimeout(timer)
+        if (child.exitCode === null && child.signalCode === null) terminateOwnedTree()
+        await child.exited
+        rmSync(root, { recursive: true, force: true })
+      }
+      return
+    }
+    const inheritedRoot = process.env.ADEA_NATIVE_REGISTRAR_ROOT
+    const deadline = Number(inheritedDeadline)
+    if (!inheritedRoot || !Number.isSafeInteger(deadline) || deadline <= Date.now())
+      throw new Error('native registrar subprocess deadline or root is invalid')
     let repoPath = ''
     let evidence: ReturnType<typeof nativeMutationEvidence> | undefined
+    let nativeFailureCode: string | undefined
+    const safeNativeFailureCode = (error: unknown): string => {
+      if (typeof error !== 'object' || error === null || !('code' in error)) return 'UNKNOWN'
+      const code = error.code
+      return typeof code === 'string' && /^[A-Z0-9_]{1,32}$/u.test(code) ? code : 'UNKNOWN'
+    }
     // Use the registrar's supported handle seam with a real recursive
     // fs.watch, retaining native failure/degraded behavior. Unlike the
     // runtime's filename-agnostic invalidation, this test must prove WHICH
     // write produced the event; unrelated .git setup is never forwarded.
-    const fixture = watcherFixture({
-      openWatcher: (handlers) => {
-        const observed = nativeMutationEvidence(handlers.onEvent)
-        evidence = observed
-        try {
-          const native = watch(repoPath, { recursive: true }, (_kind, filename) => {
-            observed.observe(filename?.toString())
-          })
-          native.on('error', handlers.onFailed)
-          return { close: () => native.close() }
-        } catch {
-          return undefined
-        }
+    const fixture = watcherFixture(
+      {
+        openWatcher: (handlers) => {
+          const observed = nativeMutationEvidence(handlers.onEvent)
+          evidence = observed
+          try {
+            const native = watch(repoPath, { recursive: true }, (_kind, filename) => {
+              observed.observe(filename?.toString())
+            })
+            native.on('error', (error) => {
+              nativeFailureCode = safeNativeFailureCode(error)
+              handlers.onFailed()
+            })
+            return { close: () => native.close() }
+          } catch (error) {
+            nativeFailureCode = safeNativeFailureCode(error)
+            return undefined
+          }
+        },
       },
-    })
+      inheritedRoot
+    )
     repoPath = fixture.repoPath
-    // One original 10-second budget covers construction, observable
-    // readiness, the target event, coalescing and refresh. The whole-test
-    // 20-second bound is unchanged.
-    const deadline = Date.now() + 10_000
+    // The parent's original 10-second budget includes process startup,
+    // construction, readiness, target delivery, coalescing and refresh.
+    // The whole-test 20-second bound is unchanged.
     const remaining = () => Math.max(0, deadline - Date.now())
     try {
       expect((await fixture.dispatch(1)).ok).toBe(true)
       const snapshot = fixture.registered.statusWatchers.snapshot(WATCHTREE_ID)
-      expect(snapshot).toMatchObject({ worktreeId: WATCHTREE_ID, generation: 1 })
-      expect(['watching', 'degraded']).toContain(snapshot?.mode)
-      if (snapshot?.mode !== 'watching') return
+      const requireNativeWatching = () => {
+        if (fixture.registered.statusWatchers.snapshot(WATCHTREE_ID)?.mode === 'watching') return
+        const detail = nativeFailureCode === undefined ? '' : ` (${nativeFailureCode})`
+        throw new Error(`native watcher degraded before registrar event qualification${detail}`)
+      }
+      requireNativeWatching()
+      expect(snapshot).toMatchObject({
+        worktreeId: WATCHTREE_ID,
+        generation: 1,
+        mode: 'watching',
+      })
       const observed = evidence!
       let probeRevision = 0
       // Bounded test-local stimulus until this SAME handle reports the
       // exact probe filename. No sleep is treated as readiness and no
       // runtime/global polling or retry loop is introduced.
       await waitUntil(() => {
+        requireNativeWatching()
         if (observed.ready) return true
         writeFileSync(join(repoPath, 'watcher-ready.txt'), String(probeRevision++))
         return false
@@ -802,18 +908,19 @@ describe('production construction (git registrar lane)', () => {
       observed.arm()
       let mutationRevision = 0
       await waitUntil(() => {
+        requireNativeWatching()
         if (observed.mutations > 0) return true
         writeFileSync(join(repoPath, 'touched.txt'), `moved ${mutationRevision++}\n`)
         return false
       }, remaining())
-      await waitUntil(
-        () => fixture.events.some((event) => event.reason === 'tree_changed'),
-        remaining()
-      )
-      await waitUntil(
-        () => fixture.events.some((event) => event.reason === 'refreshed'),
-        remaining()
-      )
+      await waitUntil(() => {
+        requireNativeWatching()
+        return fixture.events.some((event) => event.reason === 'tree_changed')
+      }, remaining())
+      await waitUntil(() => {
+        requireNativeWatching()
+        return fixture.events.some((event) => event.reason === 'refreshed')
+      }, remaining())
       expect(fixture.registered.statusWatchers.snapshot(WATCHTREE_ID)).toMatchObject({
         generation: 1,
         stale: false,
