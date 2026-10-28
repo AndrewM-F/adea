@@ -803,7 +803,8 @@ test('bounded hash accepts members over one MiB and stops a hung extractor', () 
   expect(() => boundedHash(process.execPath, ['-e', 'setInterval(()=>{},1000)'], 100)).toThrow()
 })
 
-test('Windows shortcut qualification launches the guarded installed runtime and removes its disposable profile', async () => {
+async function exerciseWindowsQualification(mode: 'shortcut' | 'full' | 'unconfirmed') {
+  const shortcut = mode === 'shortcut'
   const {
     mkdtempSync,
     writeFileSync,
@@ -859,7 +860,7 @@ test('Windows shortcut qualification launches the guarded installed runtime and 
     GITHUB_REPOSITORY: 'adea-ai/adea',
     GITHUB_REF: 'refs/heads/fix/windows-shortcut-creation-20261027',
     PUBLISH_RELEASE: 'false',
-    ADEA_WINDOWS_SHORTCUT_QUALIFICATION: 'true',
+    ADEA_WINDOWS_SHORTCUT_QUALIFICATION: shortcut ? 'true' : 'false',
     RELEASE_TAG: identity.tag,
     SOURCE_SHA: identity.sourceSha,
     WORKFLOW_SHA: identity.workflowSha,
@@ -944,6 +945,37 @@ test('Windows shortcut qualification launches the guarded installed runtime and 
         writeFileSync(join(resources, 'app/client/index.html'), '<html>fixture</html>')
         writeFileSync(join(resources, '../bin/launcher.exe'), pe)
         writeFileSync(join(resources, '../bin/bun.exe'), runtimeBytes)
+        if (!shortcut) {
+          // Full installation auto-launches a worker which outlives the installer.
+          writeFileSync(
+            options.env.ADEA_RELEASE_WORKER_ACK,
+            options.env.ADEA_RELEASE_RENDERER_NONCE + '\n'
+          )
+          if (options.env.ADEA_RELEASE_WORKER_PID)
+            writeFileSync(
+              options.env.ADEA_RELEASE_WORKER_PID,
+              `${options.env.ADEA_RELEASE_RENDERER_NONCE}\n31337\n`
+            )
+          writeFileSync(
+            options.env.ADEA_RELEASE_RENDERER_OUTPUT,
+            JSON.stringify({
+              method: 'native-dom-raf-v1',
+              guardInstalled: true,
+              bootstrapDenied: true,
+              offlineObserved: true,
+              unexpectedActivity: false,
+              origin: 'http://127.0.0.1:' + options.env.ADEA_SHELL_PORT,
+              samples: 2,
+              elapsedMs: 3100,
+              visible: true,
+              readyState: 'complete',
+              width: 1280,
+              height: 840,
+              interactiveElements: 1,
+              textLength: 10,
+            })
+          )
+        }
         const installed = child(101)
         queueMicrotask(() => {
           installed.stderr.emit(
@@ -968,16 +1000,22 @@ test('Windows shortcut qualification launches the guarded installed runtime and 
           options.env.ADEA_RELEASE_WORKER_ACK,
           options.env.ADEA_RELEASE_RENDERER_NONCE + '\n'
         )
-        writeFileSync(
-          options.env.ADEA_RELEASE_WORKER_PID,
-          `${options.env.ADEA_RELEASE_RENDERER_NONCE}\n31337\n`
-        )
+        if (options.env.ADEA_RELEASE_WORKER_PID)
+          writeFileSync(
+            options.env.ADEA_RELEASE_WORKER_PID,
+            `${options.env.ADEA_RELEASE_RENDERER_NONCE}\n31337\n`
+          )
         writeFileSync(options.env.ADEA_RELEASE_TRACE, 'guard-installed\n')
         return child(31337)
       }
       throw new Error('unexpected fixture process')
     },
-    fetch: async () => new Response(),
+    fetch: async (url: string) =>
+      url.endsWith('/adea-desktop-target.json')
+        ? new Response(JSON.stringify({ mode: 'release', cloudOrigin: DEFAULT_CLOUD_ORIGIN }), {
+            headers: { 'content-type': 'application/json' },
+          })
+        : new Response('<html>fixture</html>'),
     cleanupWindowsShortcutProcesses: async ({
       child: installerChild,
       nativeChild,
@@ -986,12 +1024,12 @@ test('Windows shortcut qualification launches the guarded installed runtime and 
     }: any) => {
       cleanupCalls++
       expect(installerChild.exitCode).toBe(0)
-      expect(nativeChild.pid).toBe(31337)
+      expect(nativeChild?.pid).toBe(shortcut ? 31337 : undefined)
       expect(readFileSync(env.ADEA_RELEASE_WORKER_ACK, 'utf8')).toBe(nonce + '\n')
       expect(readFileSync(env.ADEA_RELEASE_WORKER_PID, 'utf8')).toBe(nonce + '\n31337\n')
-      expect(existsSync(env.ADEA_RELEASE_WORKER_PERMIT)).toBe(false)
+      expect(existsSync(env.ADEA_RELEASE_WORKER_PERMIT)).toBe(!shortcut)
       return {
-        confirmed: true,
+        confirmed: mode !== 'unconfirmed',
         installerTree: 'already-exited',
         guardedWorker: 'stopped',
         nativeAppCleanup: 'stopped',
@@ -1001,15 +1039,37 @@ test('Windows shortcut qualification launches the guarded installed runtime and 
   try {
     writeFileSync(archive, archiveBytes)
     writeFileSync(installer, 'fixture ZIP')
-    await runInstallerSmoke({
-      argv: ['bun', 'test', 'windows-x64', installer, archive, output],
-      processEnv,
-      host: 'win32',
-      arch: 'x64',
-      adapters,
-    })
+    const smoke = () =>
+      runInstallerSmoke({
+        argv: ['bun', 'test', 'windows-x64', installer, archive, output],
+        processEnv,
+        host: 'win32',
+        arch: 'x64',
+        adapters,
+      })
+    if (mode === 'unconfirmed') {
+      await expect(smoke()).rejects.toThrow(
+        'Could not confirm owned Windows installer process cleanup'
+      )
+      expect(cleanupCalls).toBe(1)
+      expect(existsSync(output)).toBe(false)
+      return
+    }
+    await smoke()
     const receipt = JSON.parse(readFileSync(output, 'utf8'))
     const log = readFileSync(output + '.log', 'utf8')
+    if (!shortcut) {
+      expect(receipt).toMatchObject({
+        schema: 2,
+        platform: 'windows-x64',
+        installed: true,
+        rendererReady: true,
+      })
+      expect(cleanupCalls).toBe(1)
+      expect(runtimeStarts).toBe(0)
+      expect(log).toContain('shortcutCleanup=confirmed')
+      return
+    }
     expect(receipt).toMatchObject({
       schema: 1,
       platform: 'windows-x64',
@@ -1027,7 +1087,11 @@ test('Windows shortcut qualification launches the guarded installed runtime and 
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
-})
+}
+test.each(['shortcut', 'full', 'unconfirmed'] as const)(
+  'Windows %s qualification reaps the owned auto-launched worker',
+  exerciseWindowsQualification
+)
 
 test('installer orchestration binds the installed Linux bytes and renderer receipt, and rejects a failed installer', async () => {
   const { mkdtempSync, writeFileSync, readFileSync, mkdirSync, rmSync } = require('node:fs')
@@ -1081,7 +1145,9 @@ test('installer orchestration binds the installed Linux bytes and renderer recei
   let spawnCount = 0
   let fetchFailures = 1
   let preflightPreload = ''
+  const phases: string[] = []
   const adapters = {
+    reportPhase: (phase: string) => phases.push(phase),
     tempRoot: () => root,
     run: (_cmd: string, args: string[], options?: { cwd: string }) => {
       if (args[0] === '--zstd' && args[1] === '-tf') return entries.join('\n')
@@ -1198,6 +1264,17 @@ test('installer orchestration binds the installed Linux bytes and renderer recei
       adapters,
     }
     await runInstallerSmoke(args)
+    expect(phases).toEqual([
+      'payload-validation',
+      'payload-member-hashes',
+      'disposable-profile',
+      'runtime-extraction',
+      'worker-preflight',
+      'installer-launch',
+      'native-renderer-wait',
+      'owned-process-cleanup',
+      'cleanup-finished',
+    ])
     const receipt = JSON.parse(readFileSync(output, 'utf8'))
     const diagnostic = readFileSync(output + '.log', 'utf8')
     expect(diagnostic).toContain('worker stages:\nguard-installed\nentry-permitted')
@@ -1227,7 +1304,10 @@ test('installer orchestration binds the installed Linux bytes and renderer recei
     replacedRuntime = false
     preflightFailed = true
     const beforeSpawn = spawnCount
+    phases.length = 0
     await expect(runInstallerSmoke(args)).rejects.toThrow('fixture preflight failed')
+    expect(phases.at(-1)).toBe('worker-preflight')
+    expect(phases).not.toContain('installer-launch')
     expect(spawnCount).toBe(beforeSpawn)
     preflightFailed = false
     badExit = true

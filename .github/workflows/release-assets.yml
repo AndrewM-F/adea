@@ -515,6 +515,8 @@ jobs:
           path: ${{ runner.temp }}/staged/*
           if-no-files-found: error
       - name: Install and launch actual shipped payload with native renderer evidence
+        # Leave time for failure diagnostics before the enclosing 45-minute job expires.
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           if [[ "${{ runner.os }}" == Windows ]] && tar --version | grep -q 'GNU tar'; then

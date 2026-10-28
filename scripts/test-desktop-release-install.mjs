@@ -811,6 +811,7 @@ const defaultAdapters = {
   tempRoot: tmpdir,
   cleanupWindowsShortcutProcesses,
   prepareCiPreload,
+  reportPhase: (phase) => console.error(`Installer smoke phase: ${phase}`),
 }
 export async function runInstallerSmoke({
   argv = process.argv,
@@ -831,6 +832,7 @@ export async function runInstallerSmoke({
     tempRoot,
     cleanupWindowsShortcutProcesses: cleanupShortcuts,
     prepareCiPreload: preparePreload,
+    reportPhase,
   } = { ...defaultAdapters, ...adapters }
   const [platform, installerArg, archiveArg, outArg] = argv.slice(2)
   const shortcutQualification = processEnv.ADEA_WINDOWS_SHORTCUT_QUALIFICATION === 'true'
@@ -851,6 +853,7 @@ export async function runInstallerSmoke({
   const expected = installedAssets(identity.tag, platform)
   if (basename(installer) !== expected[0] || basename(archive) !== expected[1])
     throw new Error('Installer input names do not match release identity')
+  reportPhase('payload-validation')
   const before = [installer, archive].map(digest)
   verifyPayloadEntries(
     platform,
@@ -866,6 +869,7 @@ export async function runInstallerSmoke({
   const recordedTarget = assertReleaseTarget(
     readArchiveText(archive, `${resources}/app/client/adea-desktop-target.json`)
   )
+  reportPhase('payload-member-hashes')
   const installedMainDigest = hashArchiveMember('tar', [
     '--zstd',
     '-xOf',
@@ -888,6 +892,7 @@ export async function runInstallerSmoke({
     archive,
     launcherEntry,
   ])
+  reportPhase('disposable-profile')
   const profile = mkdtempSync(join(tempRoot(), 'adea-installer-'))
   const incoming = join(profile, 'incoming')
   mkdirSync(incoming)
@@ -959,7 +964,9 @@ export async function runInstallerSmoke({
   env.ADEA_RELEASE_WORKER_ENTRY = join(installed, 'app/bun/index.js')
   env.ADEA_RELEASE_WORKER_ACK = join(profile, 'worker-guard.ack')
   env.ADEA_RELEASE_WORKER_PERMIT = join(profile, 'worker-guard.permit')
-  if (shortcutQualification) {
+  // Track the auto-launched worker even when the installer exits before full
+  // renderer qualification. Its inherited pipes otherwise keep this harness alive.
+  if (platform === 'windows-x64') {
     env.ADEA_RELEASE_WORKER_PID = join(profile, 'worker-guard.pid')
     env.ADEA_RELEASE_WORKER_EXECUTABLE = installedRuntime
   }
@@ -977,14 +984,17 @@ export async function runInstallerSmoke({
   )
   const preflightDir = join(profile, 'runtime-preflight')
   mkdirSync(preflightDir)
+  reportPhase('runtime-extraction')
   extractPreflightRuntime(archive, preflightDir, runtimeEntry, runCommand)
   const runtime = join(preflightDir, runtimeEntry)
   if (createHash('sha256').update(readFileSync(runtime)).digest('hex') !== runtimeDigest)
     throw new Error('Preflight runtime differs from published archive')
+  reportPhase('worker-preflight')
   runWorkerPreflight(runtime, preflightDir, env, incoming)
   // macOS uses a separate shim environment; its installer cannot launch the app.
   binary(executable, platform)
   const log = []
+  reportPhase('installer-launch')
   const child = spawnChild(executable, [], {
     cwd: incoming,
     env: installerEnv,
@@ -1157,6 +1167,7 @@ export async function runInstallerSmoke({
         }
         throw new Error('Windows shortcut qualification exceeded its two-minute bound')
       }
+      reportPhase('native-renderer-wait')
       const deadline = now() + 120_000
       let launched = false
       let rendererEvidence
@@ -1315,8 +1326,9 @@ export async function runInstallerSmoke({
   } catch (error) {
     smokeError = error
   }
+  reportPhase('owned-process-cleanup')
   let cleanupError
-  if (shortcutQualification && shortcutCleanup === 'not-required') {
+  if (platform === 'windows-x64' && shortcutCleanup === 'not-required') {
     try {
       const cleanup = await cleanupShortcuts({
         child,
@@ -1329,6 +1341,8 @@ export async function runInstallerSmoke({
       guardedWorkerCleanup = cleanup.guardedWorker
       nativeChildCleanup = cleanup.nativeAppCleanup ?? 'not-running'
       shortcutCleanup = cleanup.confirmed ? 'confirmed' : 'unconfirmed'
+      if (!cleanup.confirmed)
+        cleanupError = new Error('Could not confirm owned Windows installer process cleanup')
     } catch (error) {
       shortcutCleanup = 'unconfirmed'
       cleanupError = error
@@ -1385,7 +1399,17 @@ export async function runInstallerSmoke({
     }
     // The disposable hosted runner retires the isolated profile and app children.
   }
-  if (cleanupError) throw cleanupError
+  reportPhase('cleanup-finished')
+  if (cleanupError) {
+    // A renderer receipt alone is not successful qualification when owned app
+    // cleanup failed. Never retain a success receipt for later reuse.
+    try {
+      rmSync(out, { force: true })
+    } catch {
+      /* the failed step cannot publish */
+    }
+    throw cleanupError
+  }
   if (smokeError) throw smokeError
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
