@@ -3315,6 +3315,10 @@ test('Chat and Virtual use the same resizable sidebar and preserve selection and
   // mounted view rasterizes identically, while capturing chat straight after
   // the keyboard reflow can round the unread pill's antialiasing differently.
   await rail.getByRole('button', { name: 'Virtual view', exact: true }).click()
+  await expect(rail.getByRole('button', { name: 'Virtual view', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
   const virtualSidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   await expect(virtualSidebar).toBeVisible()
   await expectAlignedDivider()
@@ -3330,6 +3334,10 @@ test('Chat and Virtual use the same resizable sidebar and preserve selection and
   await expect(virtualSidebar.getByRole('button', { name: 'Add room', exact: true })).toBeVisible()
 
   await rail.getByRole('button', { name: 'Chat view', exact: true }).click()
+  await expect(rail.getByRole('button', { name: 'Chat view', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
   await expect(page.getByText('Direct Conversation', { exact: true })).toBeVisible()
   expect(await chatSidebar.evaluate((element) => element.getBoundingClientRect().width)).toBe(
     resizedWidth
@@ -3343,11 +3351,19 @@ test('Chat and Virtual use the same resizable sidebar and preserve selection and
     page.getByRole('complementary', { name: 'Thread: Focused discussion' })
   ).toBeVisible()
   await rail.getByRole('button', { name: 'Virtual view', exact: true }).click()
+  await expect(rail.getByRole('button', { name: 'Virtual view', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
   await expect(projectConversation(virtualSidebar, 'Product')).toHaveAttribute(
     'aria-selected',
     'true'
   )
   await rail.getByRole('button', { name: 'Chat view', exact: true }).click()
+  await expect(rail.getByRole('button', { name: 'Chat view', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
   await expect(
     page.getByRole('complementary', { name: 'Thread: Focused discussion' })
   ).toBeVisible()
@@ -3367,11 +3383,30 @@ test('Chat and Virtual use the same resizable sidebar and preserve selection and
   await page.keyboard.press('Escape')
   await expect(chatSidebar).toBeHidden()
   await rail.getByRole('button', { name: 'Virtual view', exact: true }).click()
+  await expect(rail.getByRole('button', { name: 'Virtual view', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
   if (!(await virtualSidebar.isVisible())) {
     await toolbar.getByRole('button', { name: 'Expand contextual sidebar' }).click()
   }
   await expect(virtualSidebar).toBeVisible()
   await expect(projectTree(virtualSidebar, 'Work', 'rooms')).toBeVisible()
+  // Exercise tooltip teardown while switching views repeatedly. A stale Show
+  // accessor in the portalled rail tooltip previously replaced the workspace
+  // with the root error page during this sequence.
+  await page.keyboard.press('Escape')
+  await expect(virtualSidebar).toBeHidden()
+  const chatView = rail.getByRole('button', { name: 'Chat view', exact: true })
+  const virtualView = rail.getByRole('button', { name: 'Virtual view', exact: true })
+  for (let i = 0; i < 5; i++) {
+    await chatView.hover()
+    await chatView.click()
+    await virtualView.hover()
+    await virtualView.click()
+    await expect(rail).toBeVisible()
+  }
+  await expect(virtualView).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('Virtual sidebar actions create a project and group conversation through workspace services', async ({
