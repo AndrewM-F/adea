@@ -48,6 +48,82 @@ describe.skipIf(!connectionUrl)('workspace tenancy integration', () => {
     await connection.close()
   })
 
+  test('concurrent archives produce one transition, and reopening permits a later archive', async () => {
+    const { principal } = await createTemporaryUserSession(connection.db, {
+      credentialDigest: `archive-race-${crypto.randomUUID()}`,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      idempotencyKey: 'archive-race',
+      name: 'Archive race',
+      owner: principal,
+    })
+    let release!: () => void
+    let locked!: () => void
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const ready = new Promise<void>((resolve) => {
+      locked = resolve
+    })
+    const holding = connection.db.transaction(async (tx) => {
+      await tx.select().from(workspaces).where(eq(workspaces.id, workspace.id)).for('update')
+      locked()
+      await barrier
+    })
+    await ready
+    const attempts = Promise.allSettled([
+      archiveWorkspace(connection.db, workspace.id, principal),
+      archiveWorkspace(connection.db, workspace.id, principal),
+    ])
+    try {
+      let waiting = false
+      for (let i = 0; i < 500; i++) {
+        const rows = await connection.db.execute<{ waiting: number }>(sql`
+          select count(*)::int as waiting from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'
+            and pid <> pg_backend_pid()
+        `)
+        if ((rows[0]?.waiting ?? 0) >= 2) {
+          waiting = true
+          break
+        }
+        await Bun.sleep(10)
+      }
+      expect(waiting).toBe(true)
+    } finally {
+      release()
+      await holding
+    }
+    const results = await attempts
+    expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1)
+    const failures = results.filter((result) => result.status === 'rejected')
+    expect(failures).toHaveLength(1)
+    expect((failures[0] as PromiseRejectedResult).reason.message).toBe('Workspace unavailable')
+    const archiveEvents = () =>
+      connection.db
+        .select({ id: workspaceEvents.id })
+        .from(workspaceEvents)
+        .where(
+          and(
+            eq(workspaceEvents.workspaceId, workspace.id),
+            eq(workspaceEvents.eventType, 'workspace.archived')
+          )
+        )
+    expect(await archiveEvents()).toHaveLength(1)
+    await reopenWorkspace(connection.db, workspace.id, principal)
+    await archiveWorkspace(connection.db, workspace.id, principal)
+    expect(await archiveEvents()).toHaveLength(2)
+    await connection.db
+      .delete(workspaceMemberships)
+      .where(eq(workspaceMemberships.workspaceId, workspace.id))
+    await connection.db.delete(workspaces).where(eq(workspaces.id, workspace.id))
+    await connection.db
+      .delete(temporaryUserSessions)
+      .where(eq(temporaryUserSessions.userId, principal.userId))
+    await connection.db.delete(users).where(eq(users.id, principal.userId))
+  })
+
   test('creates a temporary user and owner workspace exactly once under retry', async () => {
     const credentialDigest = `digest-${crypto.randomUUID()}`
     const temporary = await createTemporaryUserSession(connection.db, {

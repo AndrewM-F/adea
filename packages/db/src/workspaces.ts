@@ -877,10 +877,22 @@ export async function archiveWorkspace(
     if (workspace.deletionRequestedAt) throw new Error('Workspace unavailable')
 
     const now = new Date()
-    await transaction
+    const [archived] = await transaction
       .update(workspaces)
       .set({ deletedAt: now, updatedAt: now })
-      .where(eq(workspaces.id, workspaceId))
+      .where(
+        and(
+          eq(workspaces.id, workspaceId),
+          eq(workspaces.ownerUserId, principal.userId),
+          eq(workspaces.isPersonal, false),
+          isNull(workspaces.deletedAt),
+          isNull(workspaces.deletionRequestedAt)
+        )
+      )
+      .returning({ id: workspaces.id })
+    // A concurrent archive, deletion request, or Home promotion can invalidate
+    // the earlier read while this update waits for the workspace row.
+    if (!archived) throw new Error('Workspace unavailable')
     await withdrawSimAccess(transaction, workspaceId)
     await appendWorkspaceEvent(transaction, {
       eventType: 'workspace.archived',
