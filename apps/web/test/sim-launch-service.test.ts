@@ -1,7 +1,13 @@
 import { expect, test } from 'bun:test'
 import type { LaunchCodeBinding } from '@adea-ai/spatial/sim-bridge'
+import type { AgentHqDatabase } from '@adea-ai/db'
 
-import { createSimLaunchService, createSimApplicationApi } from '../src/server/sim-launch-service'
+import {
+  createSimLaunchService,
+  createSimApplicationApi,
+  createSimDatabaseApplicationApi,
+  type SimDatabaseLaunchAdapters,
+} from '../src/server/sim-launch-service'
 
 // The approved launch composition, driven against an in-memory store that keeps the durable
 // semantics: a code is spent by its first presentation, whether or not that presentation matched
@@ -100,6 +106,60 @@ test('application composition requires authentication, read access and a matchin
   const result = await (await launch()).json()
   expect(result.status).toBe('granted')
   expect(memory.store.rows.get(result.code)?.workspaceId).toBe('workspace-one')
+})
+
+test('database application composition binds the verified principal after both authorization gates', async () => {
+  const memory = memoryStore()
+  const events: string[] = []
+  let readable = false
+  const adapters: SimDatabaseLaunchAdapters = {
+    createSimAllowlistLookup: () => (scope) => {
+      events.push(`allowlist:${scope.workspaceId}:${scope.surface}`)
+      return true
+    },
+    createSimMembershipIssuerStores: (_database, userId) => (workspaceId) => {
+      events.push(`store:${userId}:${workspaceId}`)
+      return memory.createStore(workspaceId)
+    },
+  }
+  const api = await createSimDatabaseApplicationApi({
+    database: {} as unknown as AgentHqDatabase,
+    frameOrigin: FRAME_ORIGIN,
+    trustedHostOrigins: ['https://app.example'],
+    adapters,
+    resolvePrincipal: () => {
+      events.push('principal')
+      return { kind: 'user', userId: 'user-one' }
+    },
+    authorizeWorkspace: (principal, action, workspaceId) => {
+      events.push(`read:${principal.userId}:${action}:${workspaceId}`)
+      return readable && action === 'workspace.read' && workspaceId === 'workspace-one'
+    },
+  })
+  const launch = () =>
+    api.launch(
+      new Request('https://app.example/api/sim/launch', {
+        method: 'POST',
+        headers: { origin: 'https://app.example', 'content-type': 'application/json' },
+        body: JSON.stringify(body()),
+      })
+    )
+
+  expect((await (await launch()).json()).status).toBe('denied')
+  expect(events).toEqual(['principal', 'read:user-one:workspace.read:workspace-one'])
+  expect(memory.store.rows.size).toBe(0)
+
+  readable = true
+  const result = (await launch()).json()
+  expect((await result).status).toBe('granted')
+  expect(events.slice(2)).toEqual([
+    'principal',
+    'read:user-one:workspace.read:workspace-one',
+    'allowlist:workspace-one:hq',
+    'store:user-one:workspace-one',
+  ])
+  expect(memory.store.rows.size).toBe(1)
+  expect([...memory.store.rows.values()][0]?.workspaceId).toBe('workspace-one')
 })
 
 test('missing application composition stays unavailable', async () => {

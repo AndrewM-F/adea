@@ -129,20 +129,45 @@ export function createSimApplicationApi<TPrincipal>(options: {
 }
 
 /** Supplies the existing durable lookup and workspace-bound issuer stores for an explicit DB. */
-export async function createSimDatabaseApplicationApi(options: {
+type SimDatabaseIssuerOptions = {
   frameOrigin?: string | null
-  trustedHostOrigins: readonly string[]
   database: Parameters<typeof createSimIssuerStores>[0]
   resolvePrincipal: SimPrincipalResolver<UserPrincipalRef>
   authorizeWorkspace: SimWorkspaceAuthorizer<UserPrincipalRef>
-}) {
-  const { createSimAllowlistLookup, createSimMembershipIssuerStores } = await import('@adea-ai/db')
-  return createSimApplicationApi({
-    ...options,
-    allowlist: createSimAllowlistLookup(options.database),
+  /** Production uses the DB package; tests can supply disposable adapter factories. */
+  adapters?: SimDatabaseLaunchAdapters
+}
+
+export type SimDatabaseLaunchAdapters = Pick<
+  typeof import('@adea-ai/db'),
+  'createSimAllowlistLookup' | 'createSimMembershipIssuerStores'
+>
+
+/** Resolve the production adapters only when an admitted request needs to issue a code. */
+export async function createSimDatabaseLaunchIssuer(options: SimDatabaseIssuerOptions) {
+  const adapters = options.adapters ?? (await import('@adea-ai/db'))
+  const { createSimAllowlistLookup, createSimMembershipIssuerStores } = adapters
+  return createSimLaunchService({
+    frameOrigin: options.frameOrigin,
+    ports: {
+      resolvePrincipal: options.resolvePrincipal,
+      authorizeWorkspace: options.authorizeWorkspace,
+      policy: createSimAllowlistPolicy(createSimAllowlistLookup(options.database)),
+    },
     createStore: (workspaceId, principal) => {
       if (!isUserPrincipalRef(principal)) throw new Error('Sim user principal required')
       return createSimMembershipIssuerStores(options.database, principal.userId)(workspaceId)
     },
+  })
+}
+
+export async function createSimDatabaseApplicationApi(
+  options: SimDatabaseIssuerOptions & { trustedHostOrigins: readonly string[] }
+) {
+  const issue = await createSimDatabaseLaunchIssuer(options)
+  return createSimApi({
+    frameOrigin: options.frameOrigin,
+    trustedHostOrigins: options.trustedHostOrigins,
+    issue,
   })
 }

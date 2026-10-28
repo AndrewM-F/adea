@@ -1,8 +1,8 @@
 # The approved hosted Agent Sim service: source interfaces and prerequisites
 
-Status: source only. Nothing here is wired into a production route, no hosting destination has
-been chosen, no credential exists and no live grant has been issued. This page records the source
-interfaces an approved service composes, and the decisions root still owns.
+Status: source only. The Adea launch route now wires to the database-backed issuer composition.
+No hosting destination has been chosen, no credential exists, and no live grant has been issued.
+This page records the source interfaces and the deployment decisions that remain.
 
 The production composition proposal remains in
 [hosted-sim-production-composition.md](hosted-sim-production-composition.md). This page records
@@ -43,8 +43,15 @@ The code store is bound to the workspace the request named _and_ the entitlement
 code can never be issued against a workspace the account may not use. `createSimIssuerStores`
 refuses a workspace identifier outside the database shape rather than writing it.
 
-An absent `frameOrigin` is `not_configured`, not a default. The production route
-(`apps/web/src/server/sim-api.ts`) installs no policy and therefore issues nothing.
+An absent or invalid `frameOrigin` is `not_configured`, not a default, and the launch route does
+not open the database in that case. A foreign caller or malformed launch body is also rejected
+before application composition. With a valid HTTPS origin and admitted request, the production
+route (`apps/web/src/server/sim-api.ts`) lazily composes the authenticated principal, workspace
+read check, explicit allowlist policy, and membership-bound issuer stores. Membership alone never
+grants.
+Migrations 0059 and 0064 remain unapplied; without their tables or a matching allowlist row, no
+launch code is issued. Browser acceptance uses injected in-memory stores and never targets the
+application database.
 
 ### The separately hosted service
 

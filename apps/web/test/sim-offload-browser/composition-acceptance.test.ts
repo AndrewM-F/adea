@@ -5,7 +5,7 @@ import solid from 'vite-plugin-solid'
 import { fileURLToPath } from 'node:url'
 import type { LaunchCodeBinding } from '@adea-ai/spatial/sim-bridge'
 
-import { createSimApi } from '../../src/server/sim-http'
+import { createSimApiRouteHandlers } from '../../src/server/sim-api'
 import { createSimLaunchService } from '../../src/server/sim-launch-service'
 import { createSimHostService } from '../../src/server/sim-host-service'
 import { createSimPrivateAssetReader } from '../../src/server/sim-private-assets'
@@ -87,7 +87,7 @@ test('the qualified service serves the optional view and leaves the app usable w
     return entitled.has(scope.workspaceId) ? 'entitled' : 'not_entitled'
   }
 
-  let api: ReturnType<typeof createSimApi> | undefined
+  let api: ReturnType<typeof createSimApiRouteHandlers> | undefined
   const hostServer = await createServer({
     configFile: false,
     clearScreen: false,
@@ -112,7 +112,7 @@ test('the qualified service serves the optional view and leaves the app usable w
               ...(incoming.method === 'POST' ? { body: Buffer.concat(chunks) } : {}),
             })
             const response = incoming.url.endsWith('/config')
-              ? api?.configuration()
+              ? api?.configuration(request)
               : await api?.launch(request)
             if (!response) {
               outgoing.statusCode = 503
@@ -178,11 +178,11 @@ test('the qualified service serves the optional view and leaves the app usable w
     },
   })
 
-  api = createSimApi({
-    frameOrigin: origin,
+  api = createSimApiRouteHandlers({
+    frameOrigin: () => origin,
     allowLoopbackHttp: true,
-    trustedHostOrigins: [parentOrigin],
-    issue: async (request, body) => launch(request, body),
+    trustedHostOrigins: () => [parentOrigin],
+    issue: async (incoming, body) => launch(incoming, body),
   })
 
   serve = createSimHostService({

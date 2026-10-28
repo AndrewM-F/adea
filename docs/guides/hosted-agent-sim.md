@@ -12,9 +12,13 @@ launch state. A failed Sim launch does not revoke their workspace identity.
   injected loopback allowance in the acceptance fixture; the production route
   does not enable it.
 - `POST /api/sim/launch` carries the existing API client's authentication and
-  cancellation signal. `createSimApi` admits only exact trusted host origins,
-  bounds JSON to 4096 bytes, and delegates to an authoritative issuer. Without
-  that issuer it returns `unavailable/not_configured`, even with a hostname.
+  cancellation signal. `createSimApi` admits only exact trusted host origins
+  and bounds JSON to 4096 bytes. Only after those checks and a valid HTTPS frame
+  origin does `sim-api.ts` load the database-backed issuer: the authenticated
+  principal, `workspace.read`, and the deny-by-default workspace/surface
+  allowlist are independent gates. A missing or invalid origin, foreign caller,
+  or malformed body does not open the database; a missing grant or a failed
+  authority lookup issues no code. A hostname alone grants nothing.
 - `createSimHost` runs at a distinct origin and cookie host. Its public frame
   document and bootstrap contain no private engine bytes. CSP admits only the
   configured exact parents and self-hosted scripts, with the WebAssembly-only
@@ -38,8 +42,10 @@ launch state. A failed Sim launch does not revoke their workspace identity.
 
 ## The approved service composition
 
-The source now provides the two compositions an approved service is built from, written against
-ports so that neither names an entitlement source, a storage engine or an origin.
+The source provides the two service compositions behind explicit ports. The Adea
+route now connects its issuer to the current app database, workspace principal,
+`workspace.read` authorization, and deny-by-default allowlist. The separate host
+composition remains inert until deployed with its required bindings.
 
 - `apps/web/src/server/sim-launch-service.ts` composes the launch. The authenticated principal, the
   workspace read authorization and an explicit entitlement policy decide it, in that order. Only
@@ -83,7 +89,9 @@ source guarantees require the
 matching migration and database operations to succeed; they do not grant deployment authority.
 
 The [approved service composition](../plans/hosted-sim-approved-service-composition.md) records the
-interfaces and the decisions root still owns. Nothing here is wired into a production route.
+route wiring and remaining deployment prerequisites. Migrations 0059 and 0064
+remain source only; no test grant, host, binding, or live asset location is
+created by this change.
 
 ## Local acceptance
 
@@ -115,7 +123,9 @@ optional view and its private entry, a workspace the principal may read but the
 entitlement policy does not entitle reaches the independent entitlement gate and
 receives no launch code, no session and no private read, a workspace the
 principal may not read is refused before the policy is asked, and the rest of the
-app stays usable when the optional view is refused.
+app stays usable when the optional view is refused. Its browser API uses the same
+`createSimApiRouteHandlers` factory as production and injects only the disposable
+issuer composition; it never calls `applicationDatabase()`.
 
 The HTTP lane covers denial before private storage reads, single-use code replay,
 session expiry, surface binding, missing authority, foreign origins, and bounded
@@ -172,20 +182,14 @@ failures stay observable.
 
 ## Remaining production decisions
 
-The production route deliberately has no entitlement authority installed. Existing
-Adea code admitted the legacy engine by official origin/packed manifest; it has
-no account entitlement source to reuse. Choosing an account policy or treating
-all authenticated workspace members as entitled would create an access grant,
-so this patch does neither. The source now provides the compositions an approved
-service is built from — `createSimLaunchService`, `createSimHostService` and the
-named private asset reader — but nothing selects a policy, an origin, a storage
-target or a hosting destination. An approved service must install an authoritative
-entitlement policy, the durable storage access and the hosting target; the
-[approved service composition](../plans/hosted-sim-approved-service-composition.md)
-lists each of those as a decision root owns.
+The production route uses the existing authenticated principal resolver, workspace
+read authorization, and `createSimAllowlistPolicy` over the app database. Only an
+explicit per-workspace/surface row can entitle; membership alone never does.
+Migrations 0059 and 0064 are still unapplied, no test row exists, and no separate
+host is configured. The browser acceptance fixture supplies disposable in-memory
+stores and authority; it never targets the application database.
 
-The first-cohort policy is decided: a deny-by-default per-workspace allowlist, written as
-`createSimAllowlistPolicy` over a lookup port that has no store yet. The hosted service withholds
+The first-cohort policy is a deny-by-default per-workspace allowlist. The hosted service withholds
 the third-party packs the provenance record marks no-redistribution until counsel confirms, and the
 next stable desktop release treats Virtual as online-only. See the decisions table in the approved
 service composition.

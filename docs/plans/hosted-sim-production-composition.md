@@ -1,30 +1,36 @@
-# Hosted Sim production composition: decisions still required
+# Hosted Sim production composition: source wiring and live prerequisites
 
-This is a proposed composition, not an installed production authority. The local
-acceptance services use disposable entitlement and storage. Production
-`sim-api.ts` intentionally supplies no issuer, so a configured hostname still
-returns `unavailable/not_configured`.
+The Adea launch route now wires to the approved issuer composition when
+`ADEA_SIM_ORIGIN` is a valid HTTPS origin. The HTTP boundary rejects foreign origins
+and malformed bodies before loading application database adapters. For an admitted
+request, the composition resolves the existing authenticated principal, checks
+`workspace.read`, and consults the deny-by-default per-workspace/surface allowlist
+before issuing a code. An absent or invalid frame origin stays
+`unavailable/not_configured` without opening the database. Browser acceptance uses
+disposable in-memory stores and authority; it does not target the app database.
+
+This is source wiring only. Migrations 0059 and 0064 remain unapplied, no test row
+has been granted, and no separate Sim host or asset binding exists. No live
+authority or deployment is established.
 
 ## Entitlement authority
 
-The missing decision is the existing authoritative entitlement source and its
-policy for signed-in users, temporary users, workspace membership, and the three
-surfaces. Official origin, desktop distribution, possession of the app, and a
-client platform hint do not establish entitlement.
-
-After that decision, the Adea request composition can resolve its existing
-`resolveWorkspacePrincipal(request, { createTemporary: false })`, apply existing
-`authorizeWorkspace(principal, 'workspace.read', workspaceId)`, and bind the
-approved `SimEntitlementChecker` to that authenticated request. A membership
-check alone must not return `entitled`. The entitlement adapter must distinguish
-unauthenticated, not entitled, unavailable, and entitled results; failures remain
-closed. Existing desktop/cookie/temporary principal semantics must be preserved.
+The source policy is a deny-by-default per-workspace/surface allowlist, implemented
+by `createSimAllowlistPolicy` over the database lookup. The app route composes it
+with `resolveWorkspacePrincipal(request, { createTemporary: false })` and
+`authorizeWorkspace(principal, 'workspace.read', workspaceId)`. Only the explicit
+allowlist row can entitle; official origin, desktop distribution, possession of the
+app, and a client platform hint do not. Missing rows deny, and lookup failures stay
+unavailable. The browser tests inject synthetic principals, policies, and stores;
+they never read or write live grant state.
 
 ## Durable storage
 
-The missing authority is the approved existing storage target and permission to
-add the code/session records and host access needed there. No such access or
-schema change has been made. A suitable composition must implement:
+The source uses the existing app database for the issuer's launch-code stores and
+allowlist lookup, and the host's session/redeeming stores. Migrations 0059 and
+0064 remain unapplied to persistent databases; no schema or access change has been
+made. The live rehearsal still requires an explicitly authorized nonproduction
+target and the required records. The stores implement:
 
 - `SimLaunchCodeStore.issue`: short-lived opaque code binding to bridge nonce,
   exact Sim origin, surface, and expiry.
@@ -37,10 +43,10 @@ schema change has been made. A suitable composition must implement:
 - Private export reads: a named private asset location accessible only through
   the session gate, including entry/surface binding and no public storage alias.
 
-Existing Postgres infrastructure could support transactional code redemption and
-session lookup if its owner approves the target, schema, access, and lifecycle.
-That is a proposal; no database provider, migration, binding, or credential has
-been silently selected or created.
+The app database adapter provides transactional code redemption and session lookup.
+Using any persistent database for rehearsal still requires the exact target,
+schema, access, and lifecycle to be approved. No database, migration, binding, or
+credential has been created or applied by this source change.
 
 ## Approved isolated runtime policy repair
 
