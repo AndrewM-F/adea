@@ -11,6 +11,8 @@ on:
       - '.github/workflows/dev-build.yml'
       - 'scripts/*release*'
       - 'scripts/desktop-*'
+      - 'scripts/build-windows-electrobun-extractor.mjs'
+      - 'scripts/build-windows-electrobun-extractor.test.ts'
       - 'scripts/ci-macos-open-shim.sh'
       - 'apps/desktop/**'
   workflow_dispatch:

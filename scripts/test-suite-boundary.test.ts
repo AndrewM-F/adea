@@ -548,6 +548,31 @@ describe('test suite boundaries', () => {
     expect(visualLane).toContain('RUN_CHAT: ${{ needs.changes.outputs.chat }}')
   })
 
+  test('selects the native release proof for Windows extractor changes', () => {
+    const workflow = Bun.YAML.parse(
+      readFileSync(resolve(root, '.github/workflows/release-assets.yml'), 'utf8')
+    ) as ReleaseWorkflow & {
+      on: { pull_request: { paths: string[]; types: string[] } }
+    }
+    expect(workflow.on.pull_request.paths).toContain(
+      'scripts/build-windows-electrobun-extractor.mjs'
+    )
+    expect(workflow.on.pull_request.paths).toContain(
+      'scripts/build-windows-electrobun-extractor.test.ts'
+    )
+    expect(workflow.on.pull_request.types).toContain('ready_for_review')
+    expect(workflow.on.pull_request.types).toContain('synchronize')
+    expect(workflow.jobs['validate-release']!.if).toContain(
+      'github.event.pull_request.draft == false'
+    )
+    expect(workflow.jobs['validate-release']!.if).toContain(
+      'github.event.pull_request.head.repo.full_name == github.repository'
+    )
+    expect(workflow.jobs.native!.needs).toBe('validate-release')
+    expect(workflow.jobs.native!.if).toContain("needs.validate-release.outputs.native == 'true'")
+    expect(workflow.jobs.publish!.if).not.toContain("github.event_name == 'pull_request'")
+  })
+
   test('builds desktop releases entirely on GitHub-hosted runners', () => {
     const workflow = readFileSync(resolve(root, '.github/workflows/release-assets.yml'), 'utf8')
     expect(workflow).not.toContain('self-hosted')
