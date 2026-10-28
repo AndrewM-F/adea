@@ -99,6 +99,20 @@ cannot qualify. Legacy `qualification.json`, filenames alone, HTTP-only
 startup and macOS-only success are insufficient for an all-platform release.
 An older successful immutable attempt is usable only for its unchanged bytes.
 
+## Terminal install
+
+`scripts/install.sh` (macOS and Linux) and `scripts/install.ps1` (Windows) are
+served by adea.dev as `curl -fsSL https://adea.dev/install.sh | sh` and
+`irm https://adea.dev/install.ps1 | iex`. They resolve the Latest release
+(`ADEA_CHANNEL=daily` takes the newest calendar tag, `ADEA_VERSION` an exact
+one), download the same native installer as the download page, check it against
+the SHA-256 `digest` GitHub records for that release asset and then run it: the
+DMG's `Adea.app` is copied to `/Applications` (or `~/Applications`) and opened,
+and the Linux and Windows Setup installers run as published. An Intel Mac, ARM
+Linux or ARM Windows machine gets a clear refusal, since the matrix has no such
+build. `scripts/install.test.ts` drives `install.sh` against a local release
+fixture; neither script has run against a real installer in CI.
+
 ## Activation status
 
 This source restoration remains a draft until exact-head review and all applicable

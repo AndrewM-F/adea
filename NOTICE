@@ -49,6 +49,13 @@ t3code (https://github.com/pingdotgg/t3code):
 Copyright (c) 2026 T3 Tools Inc.
 Licensed under the MIT License.
 
+The terminal installers `scripts/install.sh` and `scripts/install.ps1` are
+modified from t3code's `scripts/install.sh` and `scripts/install.ps1`
+(https://github.com/pingdotgg/t3code) at revision
+`5211acfe95a0c6d82a60e2524b5e46b47fe67a3e`:
+Copyright (c) 2026 T3 Tools Inc.
+Licensed under the MIT License.
+
 Dev View issue #422 contains portions substantially translated and modified from
 orca (https://github.com/stablyai/orca):
 Copyright (c) 2026 Lovecast Inc.
