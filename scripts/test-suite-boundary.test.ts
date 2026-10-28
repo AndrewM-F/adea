@@ -467,6 +467,20 @@ describe('test suite boundaries', () => {
     ])
   })
 
+  test('scans every main push, including release commits, for CodeQL', () => {
+    const workflow = Bun.YAML.parse(
+      readFileSync(resolve(root, '.github/workflows/validation.yml'), 'utf8')
+    ) as {
+      on: { push: { branches: string[] } }
+      jobs: { 'default-branch-codeql': { if: string } }
+    }
+    expect(workflow.on.push.branches).toEqual(['main'])
+    // No commit-message filter: Release Please pushes need results too.
+    expect(workflow.jobs['default-branch-codeql'].if).toBe(
+      "vars.CI_BILLING_PAUSED != 'true' && github.event_name == 'push'"
+    )
+  })
+
   test('uses eight E2E shards in the required pull-request validation lane', () => {
     const config = Bun.YAML.parse(
       readFileSync(resolve(root, '.github/code-foundry.yml'), 'utf8')
