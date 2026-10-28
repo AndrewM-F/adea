@@ -14,11 +14,13 @@ const here = dirname(fileURLToPath(import.meta.url))
 const repositoryRoot = dirname(dirname(dirname(here)))
 const webRoot = join(repositoryRoot, 'apps', 'web')
 
-// Only a release build (ADEA_DESKTOP_RELEASE_BUILD=true, set by the release
-// workflow) defaults to the hosted origin. Every other build targets the local
-// dev server unless a hosted origin is named and explicitly allowed. The one
-// decision is recorded next to the client (DESKTOP_TARGET_FILE), so the shell
-// that serves this client, packaged or not, reads it instead of inferring it.
+// Release builds (ADEA_DESKTOP_RELEASE_BUILD=true, set by the production
+// release or exact-head draft qualification workflow) default to the hosted
+// origin. Only the production release workflow can publish the resulting
+// artifact. Every other build targets the local dev server unless a hosted
+// origin is named and explicitly allowed. The one decision is recorded next
+// to the client (DESKTOP_TARGET_FILE), so the shell that serves this client,
+// packaged or not, reads it instead of inferring it.
 const target = desktopBuildTarget({
   explicit: process.env.VITE_ADEA_CLOUD_ORIGIN ?? process.env.ADEA_CLOUD_ORIGIN,
   release: process.env.ADEA_DESKTOP_RELEASE_BUILD === 'true',

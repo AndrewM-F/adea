@@ -1,0 +1,264 @@
+name: Draft installer qualification
+
+# Non-promotable, explicitly dispatched evidence. The workflow definition and
+# verifier come from main; candidate code receives no production secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Open same-repository draft PR number
+        required: true
+        type: string
+      head:
+        description: Exact reviewed 40-character PR head SHA
+        required: true
+        type: string
+      platform:
+        description: Disposable runner scope
+        required: true
+        type: choice
+        options: [windows, linux, macos, all]
+
+permissions: {}
+cache-mode: none
+concurrency:
+  group: draft-installer-${{ inputs.pr }}-${{ inputs.head }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Verify draft identity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      source_sha: ${{ steps.validate.outputs.source_sha }}
+      tag: ${{ steps.validate.outputs.tag }}
+      matrix: ${{ steps.validate.outputs.matrix }}
+    steps:
+      - name: Validate exact same-repository draft head
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_PR: ${{ inputs.pr }}
+          REQUEST_HEAD: ${{ inputs.head }}
+          REQUEST_PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == refs/heads/main ]] || exit 1
+          [[ "$REQUEST_PR" =~ ^[1-9][0-9]*$ ]] || exit 1
+          [[ "$REQUEST_HEAD" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          case "$REQUEST_PLATFORM" in windows|linux|macos|all) ;; *) exit 1 ;; esac
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$REQUEST_PR")"
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$REQUEST_HEAD" \
+            '.state == "open" and .draft == true and .base.ref == "main" and .base.repo.full_name == $repo and .head.repo.full_name == $repo and .head.sha == $sha' <<<"$pr" >/dev/null
+          tag="v$(date -u +%Y).$(date -u +%-m).$(date -u +%-d)-dev.$GITHUB_RUN_ID"
+          matrix='[]'
+          if [[ "$REQUEST_PLATFORM" == all || "$REQUEST_PLATFORM" == windows ]]; then matrix="$(jq -c '. + [{"platform":"windows-x64","runner":"windows-2025","installer":"windows-x64-Setup.zip","archive":"windows-x64.tar.zst"}]' <<<"$matrix")"; fi
+          if [[ "$REQUEST_PLATFORM" == all || "$REQUEST_PLATFORM" == linux ]]; then matrix="$(jq -c '. + [{"platform":"linux-x64","runner":"ubuntu-24.04","installer":"linux-x64-Setup.tar.gz","archive":"linux-x64.tar.zst"}]' <<<"$matrix")"; fi
+          if [[ "$REQUEST_PLATFORM" == all || "$REQUEST_PLATFORM" == macos ]]; then matrix="$(jq -c '. + [{"platform":"macos-arm64","runner":"macos-14","installer":"macos-arm64.dmg","archive":"macos-arm64.app.tar.zst"}]' <<<"$matrix")"; fi
+          printf 'source_sha=%s\ntag=%s\nmatrix=%s\n' "$REQUEST_HEAD" "$tag" "$matrix" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build candidate / ${{ matrix.platform }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      PUBLISH_RELEASE: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.source_sha }}
+          persist-credentials: false
+      - name: Verify exact checkout
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+      - name: Free disposable macOS runner disk space
+        if: runner.os == 'macOS'
+        run: |
+          df -h /
+          rm -rf ~/Library/Android/sdk /usr/local/.ghcup ~/.dotnet /usr/local/share/dotnet \
+            /usr/local/lib/android /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          df -h /
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+          no-cache: true
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+      - name: Install Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libpipewire-0.3-dev libx11-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxcomposite-dev libxdamage-dev libxext-dev libxrender-dev libxtst-dev libasound2-dev libnss3 libgbm1 xvfb dbus-x11 zstd
+      - name: Build pinned candidate installer
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]] && tar --version | grep -q 'GNU tar'; then export TAR_OPTIONS=--force-local; fi
+          bun install --frozen-lockfile
+          bun run --cwd packages/types build
+          (cd apps/desktop && ADEA_DESKTOP_RELEASE_BUILD=true bun run shell:client:build)
+          (cd apps/desktop/shell && bun install --frozen-lockfile)
+          (cd apps/desktop && bun run typecheck)
+          node scripts/set-desktop-release-version.mjs "${RELEASE_TAG#v}"
+          cd apps/desktop/shell
+          node ../../../scripts/verify-release-toolchain.mjs
+          bunx --bun electrobun prepare
+          bun build src/dev-runtime/terminal/sidecar/entry.ts --outdir build/sidecar-dist --target=bun --minify
+          ADEA_RELEASE_EXTERNAL_DMG=1 bunx --bun electrobun build --env=stable
+          mkdir -p "$RUNNER_TEMP/candidate"
+          case '${{ matrix.platform }}' in
+            windows-x64)
+              cp artifacts/win-x64-Adea-Setup.zip "$RUNNER_TEMP/candidate/Adea-${RELEASE_TAG}-windows-x64-Setup.zip"
+              cp artifacts/stable-win-x64-Adea.tar.zst "$RUNNER_TEMP/candidate/Adea-${RELEASE_TAG}-windows-x64.tar.zst" ;;
+            linux-x64)
+              cp artifacts/linux-x64-Adea-Setup.tar.gz "$RUNNER_TEMP/candidate/Adea-${RELEASE_TAG}-linux-x64-Setup.tar.gz"
+              cp artifacts/stable-linux-x64-Adea.tar.zst "$RUNNER_TEMP/candidate/Adea-${RELEASE_TAG}-linux-x64.tar.zst" ;;
+            macos-arm64)
+              node ../../../scripts/create-desktop-dmg.mjs build/stable-macos-arm64/Adea.app artifacts/stable-Adea.dmg
+              cp artifacts/stable-Adea.dmg "$RUNNER_TEMP/candidate/Adea-${RELEASE_TAG}-macos-arm64.dmg"
+              shopt -s nullglob
+              archives=(artifacts/*-Adea.app.tar.zst)
+              (( ${#archives[@]} == 1 ))
+              cp "${archives[0]}" "$RUNNER_TEMP/candidate/Adea-${RELEASE_TAG}-macos-arm64.app.tar.zst" ;;
+            *) exit 1 ;;
+          esac
+      - name: Check candidate payload allowlist
+        env:
+          INSTALLER_SUFFIX: ${{ matrix.installer }}
+          ARCHIVE_SUFFIX: ${{ matrix.archive }}
+        run: |
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const root = path.join(process.env.RUNNER_TEMP, 'candidate');
+          const expected = [process.env.INSTALLER_SUFFIX, process.env.ARCHIVE_SUFFIX].map(s => `Adea-${process.env.RELEASE_TAG}-${s}`).sort();
+          if (fs.lstatSync(root).isSymbolicLink() || !fs.lstatSync(root).isDirectory()) throw new Error('Unsafe payload directory');
+          if (JSON.stringify(fs.readdirSync(root).sort()) !== JSON.stringify(expected)) throw new Error('Unexpected payload entries');
+          for (const name of expected) {
+            const stat = fs.lstatSync(path.join(root, name));
+            if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1 || stat.size < 1 || stat.size > 2 * 1024 * 1024 * 1024) throw new Error('Unsafe payload file');
+          }
+          NODE
+      - name: Retain candidate payload for independent verification
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: draft-candidate-${{ needs.plan.outputs.source_sha }}-${{ matrix.platform }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate/Adea-${{ needs.plan.outputs.tag }}-${{ matrix.installer }}
+            ${{ runner.temp }}/candidate/Adea-${{ needs.plan.outputs.tag }}-${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 2
+
+  verify:
+    name: Verify candidate / ${{ matrix.platform }}
+    needs: [plan, build]
+    if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+      SOURCE_SHA: ${{ needs.plan.outputs.source_sha }}
+      WORKFLOW_SHA: ${{ github.sha }}
+      PUBLISH_RELEASE: 'false'
+    steps:
+      - name: Checkout trusted verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+          no-cache: true
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+      - name: Install trusted verifier dependencies
+        run: bun install --frozen-lockfile
+      - name: Install Linux runtime dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev libpipewire-0.3-dev libx11-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev libxcomposite-dev libxdamage-dev libxext-dev libxrender-dev libxtst-dev libasound2-dev libnss3 libgbm1 xvfb dbus-x11 zstd
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: draft-candidate-${{ needs.plan.outputs.source_sha }}-${{ matrix.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate
+      - name: Test exact candidate installer with trusted verifier
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == Windows ]] && tar --version | grep -q 'GNU tar'; then export TAR_OPTIONS=--force-local; fi
+          mkdir -p "$RUNNER_TEMP/receipts"
+          case '${{ matrix.platform }}' in
+            windows-x64) installer="Adea-${RELEASE_TAG}-windows-x64-Setup.zip"; archive="Adea-${RELEASE_TAG}-windows-x64.tar.zst" ;;
+            linux-x64) installer="Adea-${RELEASE_TAG}-linux-x64-Setup.tar.gz"; archive="Adea-${RELEASE_TAG}-linux-x64.tar.zst" ;;
+            macos-arm64) installer="Adea-${RELEASE_TAG}-macos-arm64.dmg"; archive="Adea-${RELEASE_TAG}-macos-arm64.app.tar.zst" ;;
+            *) exit 1 ;;
+          esac
+          args=(scripts/test-desktop-release-install.mjs '${{ matrix.platform }}' "$RUNNER_TEMP/candidate/$installer" "$RUNNER_TEMP/candidate/$archive" "$RUNNER_TEMP/receipts/installer-test-${{ matrix.platform }}.json")
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            dbus-run-session -- xvfb-run -a -s '-screen 0 1280x840x24' bun "${args[@]}"
+          else
+            bun "${args[@]}"
+          fi
+      - name: Sanitize bounded failure diagnostics
+        id: sanitize
+        if: ${{ always() && !cancelled() }}
+        env:
+          DIAGNOSTIC_PLATFORM: ${{ matrix.platform }}
+        run: |
+          node scripts/sanitize-draft-installer-log.mjs "$RUNNER_TEMP/receipts/installer-test-${DIAGNOSTIC_PLATFORM}.json.log" "$RUNNER_TEMP/draft-safe/diagnostic.txt"
+      - name: Retain sanitized failure diagnostics
+        if: ${{ always() && !cancelled() && steps.sanitize.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: draft-evidence-${{ needs.plan.outputs.source_sha }}-${{ matrix.platform }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/draft-safe/diagnostic.txt
+          if-no-files-found: ignore
+          retention-days: 2
+
+  report:
+    name: Confirm evidence is current
+    needs: [plan, build, verify]
+    if: ${{ always() && !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Recheck the draft head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_PR: ${{ inputs.pr }}
+          REQUEST_HEAD: ${{ inputs.head }}
+          BUILD_RESULT: ${{ needs.build.result }}
+          VERIFY_RESULT: ${{ needs.verify.result }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_PR" =~ ^[1-9][0-9]*$ && "$REQUEST_HEAD" =~ ^[a-f0-9]{40}$ ]] || exit 1
+          pr="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$REQUEST_PR")"
+          jq -e --arg repo "$GITHUB_REPOSITORY" --arg sha "$REQUEST_HEAD" \
+            '.state == "open" and .draft == true and .base.ref == "main" and .base.repo.full_name == $repo and .head.repo.full_name == $repo and .head.sha == $sha' <<<"$pr" >/dev/null || { echo 'Draft head changed; evidence is stale.'; exit 1; }
+          echo "Non-promotable draft evidence for $REQUEST_HEAD; build=$BUILD_RESULT, verify=$VERIFY_RESULT." >> "$GITHUB_STEP_SUMMARY"
+          [[ "$BUILD_RESULT" == success && "$VERIFY_RESULT" == success ]]

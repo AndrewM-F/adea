@@ -33,8 +33,10 @@ export function isLoopbackCloudOrigin(origin) {
 /**
  * The cloud origin one build targets.
  *
- * - `release` (ADEA_DESKTOP_RELEASE_BUILD=true, set only by the release
- *   workflow) keeps the canonical hosted origin as its default.
+ * - `release` (ADEA_DESKTOP_RELEASE_BUILD=true, set by the production release
+ *   workflow or the exact-head draft installer qualification workflow) keeps
+ *   the canonical hosted origin as its default. Only the production workflow
+ *   can publish the resulting artifact.
  * - Every other build (`shell:build`, `shell:dev`, CI checks) defaults to the
  *   local dev server and may only reach a hosted origin when the caller both
  *   names it and sets `ADEA_ALLOW_HOSTED_CLOUD=true`. A hosted origin without
