@@ -169,3 +169,15 @@ key to tasks, so a citation neither moves the job nor constrains it.
   events or notifications. Plans emit none, so no notification can carry job context.
 - A memory-share grant, and with it any release of memory-derived text across workspaces.
 - Producer attestation of `memorySource`. A producer that declares nothing is read as `none`.
+
+## Artifact-reference retrieval denials
+
+Retrieval checks a current grant for the requesting audience and bound source
+artifact before reading artifact evidence, and checks it again after that read.
+Unknown, foreign, expired, stale or revoked grants all return the existing
+`artifact_reference_denied` envelope with `audience_not_authorized`. Previously
+retrieval returned reasons such as `grant_revoked`; callers must treat the denial
+as unavailable rather than infer grant state. Publication and grant-management
+responses retain their existing reasons. A current grant for the bound artifact
+still permits version and digest diagnostics. This source-level check does not
+qualify deployed or native behavior.

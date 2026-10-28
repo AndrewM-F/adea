@@ -229,7 +229,7 @@ describe('artifact-reference publication and retrieval wiring', () => {
     expect(retrieval.decision).toMatchObject({
       action: 'deny',
       ok: false,
-      reason: 'grant_not_registered',
+      reason: 'audience_not_authorized',
       stage: 'retrieval',
     })
   })
@@ -334,7 +334,7 @@ describe('artifact-reference publication and retrieval wiring', () => {
     expect(result.decision).toMatchObject({
       action: 'deny',
       ok: false,
-      reason: 'grant_expired',
+      reason: 'audience_not_authorized',
       stage: 'retrieval',
     })
   })
@@ -368,7 +368,7 @@ describe('artifact-reference publication and retrieval wiring', () => {
     expect(retrieval.decision).toMatchObject({
       action: 'deny',
       ok: false,
-      reason: 'grant_revoked',
+      reason: 'audience_not_authorized',
       stage: 'retrieval',
     })
   })
@@ -467,7 +467,8 @@ describe('artifact-reference publication and retrieval wiring', () => {
       stage: 'publication',
     })
 
-    // A private URL presented as the artifact id finds no evidence at all.
+    // A private URL is outside the grant's artifact identity. Refuse it without
+    // disclosing whether source evidence exists for that ungranted identity.
     const urlOnly = await retrieveArtifactReference(connection.db, {
       grant: presentation(grantId),
       requestingWorkspaceId: destination.id,
@@ -476,9 +477,10 @@ describe('artifact-reference publication and retrieval wiring', () => {
     expect(urlOnly.decision).toMatchObject({
       action: 'deny',
       ok: false,
-      reason: 'evidence_unavailable',
+      reason: 'audience_not_authorized',
       stage: 'retrieval',
     })
+    expect(urlOnly.evidence).toBeNull()
     expect(JSON.stringify({ smuggled, urlOnly })).not.toContain('private.invalid')
   })
 })

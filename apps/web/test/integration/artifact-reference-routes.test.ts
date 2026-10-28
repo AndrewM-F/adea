@@ -266,7 +266,7 @@ describe('artifact-reference routes', () => {
     expect(denied.status).toBe(403)
     expect(await denied.json()).toMatchObject({
       code: 'artifact_reference_denied',
-      reason: 'grant_revoked',
+      reason: 'audience_not_authorized',
       stage: 'retrieval',
     })
   })
@@ -291,6 +291,29 @@ describe('artifact-reference routes', () => {
     })
     expect(denied.status).toBe(403)
     expect(await denied.json()).toMatchObject({
+      code: 'artifact_reference_denied',
+      reason: 'audience_not_authorized',
+      stage: 'retrieval',
+    })
+  })
+
+  test('unregistered references cannot distinguish a real artifact from a missing one', async () => {
+    const { destination, destinationOwner, owner, source } = await fixture('route-probe')
+    const artifact = await availableArtifact(source.id, owner)
+    const grantId = `unknown-${crypto.randomUUID()}`
+    const responses = await Promise.all(
+      [artifact.id, crypto.randomUUID()].map((artifactId) =>
+        retrieve(destination.id, destinationOwner, {
+          artifactId,
+          grantId,
+          sourceWorkspaceId: source.id,
+        })
+      )
+    )
+    expect(responses.map((response) => response.status)).toEqual([403, 403])
+    const bodies = await Promise.all(responses.map((response) => response.json()))
+    expect(bodies[0]).toEqual(bodies[1])
+    expect(bodies[0]).toMatchObject({
       code: 'artifact_reference_denied',
       reason: 'audience_not_authorized',
       stage: 'retrieval',

@@ -257,7 +257,7 @@ describe.skipIf(!provisioningUrl && !inCi)(
       })
     })
 
-    test('revoked grant: publication is held and retrieval is denied with grant_revoked', async () => {
+    test('revoked grant: publication is held and retrieval is denied without disclosing revocation', async () => {
       const { artifact, destination, owner, source } = await fixture('revoked')
       const { grant } = await register(source.id, owner, artifact.id, destination.id, null)
       const exact = exactTarget(artifact.id, source.id, destination.id)
@@ -285,12 +285,12 @@ describe.skipIf(!provisioningUrl && !inCi)(
       expect(denied.decision).toEqual({
         action: 'deny',
         ok: false,
-        reason: 'grant_revoked',
+        reason: 'audience_not_authorized',
         stage: 'retrieval',
       })
     })
 
-    test('expired grant: decisions before expiry deliver; the same grant past expiry is held and denied with grant_expired', async () => {
+    test('expired grant: decisions before expiry deliver; the same grant past expiry is held and denied without disclosing expiry', async () => {
       const { artifact, destination, owner, source } = await fixture('expired')
       const expiresAt = new Date(Date.now() + 2 * 60 * 60_000).toISOString()
       const { grant } = await register(source.id, owner, artifact.id, destination.id, expiresAt)
@@ -342,7 +342,7 @@ describe.skipIf(!provisioningUrl && !inCi)(
       expect(expired.decision).toEqual({
         action: 'deny',
         ok: false,
-        reason: 'grant_expired',
+        reason: 'audience_not_authorized',
         stage: 'retrieval',
       })
     })
