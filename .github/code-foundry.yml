@@ -12,7 +12,7 @@ codeql: auto
 dependency_review: auto
 package_manager: bun
 runtime_repository: 0xPlayerOne/code-foundry
-runtime_ref: v1.48.4
+runtime_ref: ad1123ff3bb9654bfbdaef4219490cca3e7e3d20
 runner: ubuntu-latest
 ci_runner: ubuntu-latest
 test_runner: ubuntu-latest
@@ -20,6 +20,8 @@ unit_runner: ubuntu-latest
 # Eight E2E shards parallelize the serial Playwright suite across runner-local
 # databases; this targets a sub-five-minute required-path wall without dropping specs.
 e2e_shards: 8
+# Two independent runner-local databases partition the full integration inventory.
+integration_shards: 2
 security_runner: ubuntu-latest
 codeql_runner: ubuntu-latest
 pr_runner: ubuntu-latest

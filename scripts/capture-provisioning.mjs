@@ -394,7 +394,7 @@ function cleanupOwnedResources(name, state, removalTimeoutMs, inspectionTimeoutM
 // ends the process by that signal. Detaching the signal listeners on a normal stop would drop such a pending
 // signal and let the process carry on, so they are kept. Removal is idempotent per handle, so the instance is
 // stopped exactly once however these paths interleave.
-function attachRemoval(handle) {
+function attachRemoval(handle, manageSignals = true) {
   const onExit = (code) => {
     try {
       handle.stop()
@@ -417,8 +417,14 @@ function attachRemoval(handle) {
     },
   ])
   process.on('exit', onExit)
-  for (const [signal, listener] of signalListeners) process.on(signal, listener)
-  return () => process.off('exit', onExit)
+  if (manageSignals) for (const [signal, listener] of signalListeners) process.on(signal, listener)
+  return {
+    detachExit: () => process.off('exit', onExit),
+    detachAll: () => {
+      process.off('exit', onExit)
+      for (const [signal, listener] of signalListeners) process.off(signal, listener)
+    },
+  }
 }
 
 function limited(result) {
@@ -528,6 +534,7 @@ export function startCaptureProvisioning(
     inspectionTimeoutMs = defaultInspectionTimeoutMs,
     backoffMs = defaultPullBackoffMs,
     budgetMs = captureStartBudgetMs,
+    manageSignals = true,
   } = {}
 ) {
   if (!dockerDaemonAvailable()) return null
@@ -562,6 +569,9 @@ export function startCaptureProvisioning(
   const handle = {
     containerName: name,
     databaseUrl: null,
+    retain() {
+      removalListeners.detachAll()
+    },
     stop() {
       if (stopped) return
       stopped = true
@@ -620,7 +630,8 @@ export function startCaptureProvisioning(
       )
     }
   }
-  const detachExit = attachRemoval(handle)
+  const removalListeners = attachRemoval(handle, manageSignals)
+  const detachExit = removalListeners.detachExit
   register(handle)
   try {
     // The creation is attempted from here on. A run that fails can still have

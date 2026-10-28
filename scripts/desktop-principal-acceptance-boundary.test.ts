@@ -195,7 +195,7 @@ describe('the dedicated lane fails closed and cleans up after itself', () => {
     // is cancelled therefore leaves nothing behind, and a run that fails
     // cleans up after itself.
     const provisioning = readFileSync(resolve(root, 'scripts/capture-provisioning.mjs'), 'utf8')
-    expect(provisioning).toContain('function attachRemoval(handle)')
+    expect(provisioning).toContain('function attachRemoval(handle, manageSignals = true)')
     expect(provisioning).toContain("process.on('exit', onExit)")
     expect(provisioning).toContain('process.on(signal, listener)')
     expect(provisioning).toContain('process.kill(process.pid, signal)')

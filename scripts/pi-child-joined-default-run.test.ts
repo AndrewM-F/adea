@@ -38,6 +38,7 @@ test('an unset run ID produces an identity the real child target guard accepts, 
 
     for (const file of [
       'test-integration.mjs',
+      'integration-test-child.mjs',
       'integration-resource-lease.mjs',
       'pi-child-joined-target.mjs',
       'disposable-postgres-volume-cleanup.mjs',
@@ -230,6 +231,7 @@ function createRefusalFixture({
   writeFileSync(join(fixtureRoot, 'compose.yml'), 'services: {}\n')
   for (const file of [
     'test-integration.mjs',
+    'integration-test-child.mjs',
     'integration-resource-lease.mjs',
     'pi-child-joined-target.mjs',
     'disposable-postgres-volume-cleanup.mjs',

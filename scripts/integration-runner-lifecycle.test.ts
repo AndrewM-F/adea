@@ -43,6 +43,7 @@ function exercise(options: {
   success?: boolean
   signal?: string
   childSignal?: string
+  childUnconfirmed?: boolean
   mode?: string
   claimRefused?: string
   foreignLabel?: boolean
@@ -134,6 +135,15 @@ function exercise(options: {
         if (args.includes(options.failAt)) return { status: options.childSignal ? null : 7, signal: options.childSignal }
         return { status: 0, stdout: '' }
       } }),
+      './integration-test-child.mjs': stub({ async runIntegrationTest(command, args, configuration) {
+        if (configuration?.env?.DATABASE_URL) databaseEnvironments.push(Object.fromEntries(
+          ['DATABASE_URL', 'DATABASE_URL_UNPOOLED', 'DATABASE_MIGRATION_URL'].map(name => [name, configuration.env[name]])
+        ))
+        calls.push([command, ...args])
+        if (options.childUnconfirmed) { const error = new Error('synthetic unconfirmed group'); error.childExitUnconfirmed = true; throw error }
+        if (args.includes(options.failAt)) return { status: options.childSignal ? null : 7, signal: options.childSignal }
+        return { status: 0, signal: null }
+      } }),
       './test-target-guard.mjs': stub({ assertLocalTestTargets() {} }),
       './pi-child-joined-target.mjs': stub({ assertFreshChildJoinedResource() {
         calls.push(['child-joined-fresh-ownership'])
@@ -163,7 +173,7 @@ function exercise(options: {
         startCaptureProvisioning(register) {
           if (!options.success && !options.failAt && !options.capturePartial)
             throw new Error('synthetic downstream failure')
-          const handle = { databaseUrl: 'synthetic', stop() {
+          const handle = { containerName: 'synthetic-capture', databaseUrl: 'synthetic', retain() { calls.push(['capture-retain']) }, stop() {
             calls.push(['capture-stop'])
             if (options.captureStopFails) throw new Error('synthetic capture removal failure')
           } }
@@ -569,6 +579,50 @@ for (const signal of ['SIGINT', 'SIGTERM']) {
   })
 }
 
+test('unconfirmed child retains both databases and records their uncertain fate', () => {
+  const result = exercise({ mode: 'disposable', success: true, childUnconfirmed: true })
+  expect(result.failure).toContain('synthetic unconfirmed group')
+  expect(result.calls.filter((call) => call[0] === 'capture-retain')).toHaveLength(1)
+  expect(result.calls.filter((call) => call[0] === 'capture-stop')).toHaveLength(0)
+  expect(removals(result.calls)).toHaveLength(0)
+  const receipt = result.receipts.at(-1)!
+  expect(receipt.reason).toBe('integration-test-child-exit-unconfirmed')
+  expect(receipt.resources).toContainEqual(
+    expect.objectContaining({
+      kind: 'container',
+      name: 'synthetic-capture',
+      action: 'retained',
+      verifiedAbsent: null,
+    })
+  )
+})
+
+test('unconfirmed child with caller target records only the owned capture database as retained', () => {
+  const result = exercise({
+    mode: 'disposable',
+    explicit: true,
+    success: true,
+    childUnconfirmed: true,
+  })
+  expect(result.failure).toContain('synthetic unconfirmed group')
+  expect(result.calls.filter((call) => call[0] === 'capture-retain')).toHaveLength(1)
+  expect(result.calls.filter((call) => call[0] === 'capture-stop')).toHaveLength(0)
+  expect(removals(result.calls)).toHaveLength(0)
+  const receipt = result.receipts.at(-1)!
+  // A caller-owned target is never cleaned, even if the test process is uncertain.
+  expect(receipt.decision).toBe('refuse')
+  expect(receipt.reason).toBe('caller-owned')
+  expect(receipt.resources).toContainEqual(
+    expect.objectContaining({
+      kind: 'container',
+      name: 'synthetic-capture',
+      action: 'retained',
+      reason: 'test child exit unconfirmed',
+      verifiedAbsent: null,
+    })
+  )
+})
+
 test('signalled test child retains its signal in the primary error', () => {
   const result = exercise({
     mode: 'reusable',
@@ -596,6 +650,7 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
   // The ownership model and the scoped teardown are the production modules, so
   // the runner under test decides for itself what it owns and what it removes.
   for (const module of [
+    'integration-test-child.mjs',
     'integration-resource-lease.mjs',
     'pi-child-joined-target.mjs',
     'pi-child-joined-preflight.mjs',
@@ -795,9 +850,10 @@ test('actual Bun runner cleans both fixtures after a successful run', async () =
 // Keep the production lifecycle modules byte-for-byte intact. Only the external
 // commands and unrelated inventory/target boundaries are disposable fixtures.
 async function exerciseRealLifecycle(
-  mode: 'startup' | 'backoff' | 'capture-signal' | 'primary-error',
+  mode: 'startup' | 'backoff' | 'capture-signal' | 'stalled-child' | 'primary-error',
   forceRecovery = false,
-  observeRecovery: (evidence: { requests: number; acknowledged: boolean }) => void = () => {}
+  observeRecovery: (evidence: { requests: number; acknowledged: boolean }) => void = () => {},
+  databasePath: 'owned' | 'reused' | 'explicit' = 'owned'
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'adea-real-lifecycle-'))
   const scripts = join(directory, 'scripts')
@@ -809,9 +865,12 @@ async function exerciseRealLifecycle(
   const descendants = join(directory, 'descendants')
   const fixtureToken = randomUUID()
   let confirmedExited = false
+  let testGroupConfirmedExited = true
   const cleanupEvidence = { requests: 0 }
+  const testCleanupEvidence = { requests: 0 }
   for (const file of [
     'test-integration.mjs',
+    'integration-test-child.mjs',
     'docker-pull-backoff.mjs',
     'capture-provisioning.mjs',
     'integration-resource-lease.mjs',
@@ -853,7 +912,10 @@ async function exerciseRealLifecycle(
     const resource = name => path.join(dir, name);
     const markReady = () => fs.writeFileSync(resource('ready'), 'ready');
     if (command === 'docker') {
-      if (args[0] === 'compose' && args.includes('ps')) process.exit(0);
+      if (args[0] === 'compose' && args.includes('ps')) {
+        if (process.env.FIXTURE_EXISTING_POSTGRES === 'true') console.log('postgres');
+        process.exit(0);
+      }
       if (args[0] === 'compose' && args.includes('up')) {
         log('compose-up'); fs.writeFileSync(resource('compose-resource'), 'owned');
         if (mode === 'backoff') { console.error('toomanyrequests: synthetic registry limit'); process.exit(1); }
@@ -953,7 +1015,12 @@ async function exerciseRealLifecycle(
       if (args[0] === 'port') { console.log('127.0.0.1:54321'); process.exit(0) }
       if (args[0] === 'exec') process.exit(0);
       if (args[0] === 'rm') {
-        log('capture-rm', args[2]); fs.rmSync(resource('capture-resource'), { force: true });
+        let testGroupAlive = false;
+        if (fs.existsSync(resource('test-child-pid'))) {
+          try { process.kill(-Number(fs.readFileSync(resource('test-child-pid'), 'utf8')), 0); testGroupAlive = true }
+          catch (error) { if (error.code !== 'ESRCH') throw error }
+        }
+        log('capture-rm', { name: args[2], testGroupAlive }); fs.rmSync(resource('capture-resource'), { force: true });
         if (mode === 'primary-error') { console.error('synthetic capture cleanup failure'); process.exit(8) }
         process.exit(0);
       }
@@ -964,6 +1031,38 @@ async function exerciseRealLifecycle(
       if (mode === 'primary-error') process.exit(7);
       if (mode === 'capture-signal') {
         markReady(); setTimeout(() => process.exit(0), 200); return;
+      }
+      if (mode === 'stalled-child') {
+        process.on('SIGTERM', () => log('child-ignored-term'));
+        const childCode = \`process.on('SIGTERM',()=>setTimeout(()=>process.exit(0),100)); process.stdout.write('ready'); setInterval(()=>{},1000);\`;
+        const descendant = spawn(process.execPath, ['-e', childCode], { env: process.env, stdio: ['ignore', 'pipe', 'ignore'] });
+        fs.writeFileSync(resource('test-child-pid'), String(process.pid));
+        fs.writeFileSync(resource('test-descendant-pid'), String(descendant.pid));
+        fs.writeFileSync(resource('test-supervisor-ready'), process.env.FIXTURE_TOKEN);
+        descendant.stdout.once('data', markReady);
+        descendant.once('error', error => log('test-descendant-error', error.message));
+        let shutdownRequested = false;
+        let descendantExited = false;
+        const finishShutdown = () => {
+          if (!shutdownRequested || !descendantExited) return;
+          fs.writeFileSync(resource('test-supervisor-exited'), process.env.FIXTURE_TOKEN);
+          process.exit(0);
+        };
+        descendant.on('exit', () => {
+          descendantExited = true;
+          log('test-descendant-reaped');
+          finishShutdown();
+        });
+        setInterval(() => {
+          if (!fs.existsSync(resource('test-shutdown-request'))) return;
+          if (fs.readFileSync(resource('test-shutdown-request'), 'utf8') !== process.env.FIXTURE_TOKEN) return;
+          fs.rmSync(resource('test-shutdown-request'));
+          shutdownRequested = true;
+          log('test-supervisor-shutdown');
+          if (descendant.exitCode === null && descendant.signalCode === null) descendant.kill('SIGKILL');
+          finishShutdown();
+        }, 10);
+        setInterval(() => {}, 1000); return;
       }
     }
   `.replaceAll('\\`', '`')
@@ -977,9 +1076,18 @@ async function exerciseRealLifecycle(
         PATH: bin,
         FIXTURE_DIRECTORY: directory,
         FIXTURE_MODE: mode,
+        FIXTURE_EXISTING_POSTGRES: String(databasePath === 'reused'),
         FIXTURE_TOKEN: fixtureToken,
         ADEA_INTEGRATION_LEASE_DIR: join(directory, 'leases'),
         ADEA_INTEGRATION_RESOURCE_MODE: 'reusable',
+        ...(databasePath === 'explicit'
+          ? {
+              DATABASE_URL: 'postgresql://fixture:fixture@127.0.0.1:5432/fixture',
+              DATABASE_URL_UNPOOLED: 'postgresql://fixture:fixture@127.0.0.1:5432/fixture',
+              DATABASE_MIGRATION_URL:
+                'postgresql://fixture-migration:fixture@127.0.0.1:5432/fixture',
+            }
+          : {}),
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
@@ -1018,7 +1126,7 @@ async function exerciseRealLifecycle(
       .split('\n')
       .map((line) => JSON.parse(line)) as {
       event: string
-      detail?: { groupAlive: boolean } | string
+      detail?: { groupAlive?: boolean; name?: string; testGroupAlive?: boolean } | string
     }[]
     if (existsSync(descendants)) {
       const pid = Number(readFileSync(descendants, 'utf8'))
@@ -1030,12 +1138,23 @@ async function exerciseRealLifecycle(
       }
       expect(exitCode).toBe('ESRCH')
     }
+    if (existsSync(join(directory, 'test-child-pid'))) {
+      const pid = Number(readFileSync(join(directory, 'test-child-pid'), 'utf8'))
+      try {
+        process.kill(-pid, 0)
+        testGroupConfirmedExited = false
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error
+      }
+    }
     confirmedExited = true
     return {
       ...result,
       stderr,
       events,
       cleanupEvidence,
+      testCleanupEvidence,
+      testGroupConfirmedExited,
       resources: ['compose-resource', 'capture-resource', 'capture-volume'].filter((name) =>
         existsSync(join(directory, name))
       ),
@@ -1073,11 +1192,34 @@ async function exerciseRealLifecycle(
         observeRecovery({ requests: cleanupEvidence.requests, acknowledged: true })
       }
     )
+    await requestSupervisedFixtureShutdown(
+      testGroupConfirmedExited,
+      () => {
+        const identity = join(directory, 'test-supervisor-ready')
+        if (!existsSync(identity)) return false
+        if (readFileSync(identity, 'utf8') !== fixtureToken)
+          throw new Error('Refusing cleanup of a test fixture with mismatched identity')
+        const exited = join(directory, 'test-supervisor-exited')
+        if (existsSync(exited) && readFileSync(exited, 'utf8') === fixtureToken) return false
+        testCleanupEvidence.requests += 1
+        writeFileSync(join(directory, 'test-shutdown-request'), fixtureToken)
+        return true
+      },
+      async () => {
+        const deadline = Date.now() + 3000
+        const exited = join(directory, 'test-supervisor-exited')
+        while (!existsSync(exited) && Date.now() < deadline) await Bun.sleep(10)
+        expect(existsSync(exited), 'owned test fixture supervisor did not acknowledge exit').toBe(
+          true
+        )
+        expect(readFileSync(exited, 'utf8')).toBe(fixtureToken)
+      }
+    )
     rmSync(directory, { recursive: true, force: true })
   }
 }
 
-for (const mode of ['startup', 'backoff', 'capture-signal'] as const) {
+for (const mode of ['startup', 'backoff', 'capture-signal', 'stalled-child'] as const) {
   test(`real lifecycle helpers: duplicate signals during ${mode} clean only owned fixtures`, async () => {
     const result = await exerciseRealLifecycle(mode)
     expect(result.signal, result.stderr).toBe('SIGTERM')
@@ -1097,15 +1239,43 @@ for (const mode of ['startup', 'backoff', 'capture-signal'] as const) {
     }
     const captures = result.events.filter(({ event }) => event === 'capture-run')
     const captureRemovals = result.events.filter(({ event }) => event === 'capture-rm')
-    if (mode === 'capture-signal') {
+    if (mode === 'capture-signal' || mode === 'stalled-child') {
       expect(captures).toHaveLength(1)
-      expect(captureRemovals.map(({ detail }) => detail)).toEqual(
+      expect(captureRemovals.map(({ detail }) => (detail as { name: string }).name)).toEqual(
         captures.map(({ detail }) => detail)
       )
+      if (mode === 'stalled-child') {
+        expect(
+          captureRemovals.map(
+            ({ detail }) => (detail as { testGroupAlive: boolean }).testGroupAlive
+          )
+        ).toEqual([false])
+      }
     } else {
       expect(captures).toHaveLength(0)
       expect(captureRemovals).toHaveLength(0)
     }
+  }, 15000)
+}
+
+for (const databasePath of ['explicit', 'reused'] as const) {
+  test(`real lifecycle aborts and reaps the detached test tree before capture cleanup with ${databasePath} database`, async () => {
+    // These URLs and Docker commands are fixtures: the regression proves the
+    // caller-owned/pre-existing database is not modified without connecting to
+    // any real user database.
+    const result = await exerciseRealLifecycle('stalled-child', false, () => {}, databasePath)
+    expect(result.signal, result.stderr).toBe('SIGTERM')
+    expect(result.testGroupConfirmedExited).toBe(true)
+    expect(result.testCleanupEvidence.requests).toBe(0)
+    expect(result.resources).toEqual([])
+    expect(result.events.filter(({ event }) => event === 'compose-up')).toHaveLength(0)
+    expect(result.events.filter(({ event }) => event === 'compose-stop')).toHaveLength(0)
+    expect(result.events.filter(({ event }) => event === 'test-descendant-reaped')).toHaveLength(1)
+    const reaped = result.events.findIndex(({ event }) => event === 'test-descendant-reaped')
+    const captureRemoval = result.events.find(({ event }) => event === 'capture-rm')
+    expect(captureRemoval).toBeDefined()
+    expect(captureRemoval?.detail).toMatchObject({ testGroupAlive: false })
+    expect(reaped).toBeLessThan(result.events.findIndex(({ event }) => event === 'capture-rm'))
   }, 15000)
 }
 
@@ -1122,7 +1292,7 @@ test('real lifecycle helpers preserve test failure when both resource teardowns 
   // container is named twice, and both attempts are the container that started.
   const captureRemovals = result.events.filter(({ event }) => event === 'capture-rm')
   expect(captureRemovals).toHaveLength(2)
-  expect(captureRemovals.map(({ detail }) => detail)).toEqual([
+  expect(captureRemovals.map(({ detail }) => (detail as { name: string }).name)).toEqual([
     ...captures.map(({ detail }) => detail),
     ...captures.map(({ detail }) => detail),
   ])

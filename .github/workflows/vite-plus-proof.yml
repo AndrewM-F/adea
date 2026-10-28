@@ -2,8 +2,8 @@ name: Vite+ Cache Proof
 
 # Opt-in, non-required proof lane for the Vite+ task cache on the real `orch:build`
 # graph (vite.config.ts, scripts/orch-graph.mjs). The committed code-foundry.yml
-# already sets `monorepo_tool: vite-plus` and `runtime_ref: v1.48.4`, so the required
-# lanes run the same graph; this lane only adds the evidence that the cache saves
+# sets `monorepo_tool: vite-plus` and pins the reachable Code Foundry 1.48.9 merge,
+# so the required lanes run the same graph; this lane only adds evidence that the cache saves
 # and restores on a fresh runner. It consumes the Code Foundry setup action at the
 # exact published v1.48.4 commit, runs on pushes to its own branch, and adds no
 # secrets, remote cache, or deployment: the cache is the repository's GitHub
@@ -16,6 +16,12 @@ on:
   push:
     branches: [claude/project-thread-bdfpdv]
   workflow_dispatch:
+    inputs:
+      integration-shards-proof:
+        description: Run the proposed complete test lane with two integration shards instead of the cache proof.
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -25,9 +31,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  integration_shards_proof:
+    name: Integration shards qualification
+    if: github.event_name == 'workflow_dispatch' && inputs.integration-shards-proof == true && vars.CI_BILLING_PAUSED != 'true'
+    uses: 0xPlayerOne/code-foundry/.github/workflows/test.yml@ad1123ff3bb9654bfbdaef4219490cca3e7e3d20
+    with:
+      runtime-repository: 0xPlayerOne/code-foundry
+      runtime-ref: ad1123ff3bb9654bfbdaef4219490cca3e7e3d20
+      runner: ubuntu-latest
+      unit-runner: ubuntu-latest
+      performance-runner: ubuntu-latest
+      integration-total-shards: '2'
+      e2e-shard-list: '1,2,3,4,5,6,7,8'
+      e2e-total-shards: '8'
+      artifact-prefix: integration-shard-qualification
+
   proof_v1_48_1:
     name: Vite+ cache proof
-    if: vars.CI_BILLING_PAUSED != 'true'
+    if: vars.CI_BILLING_PAUSED != 'true' && (github.event_name != 'workflow_dispatch' || inputs.integration-shards-proof != true)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:

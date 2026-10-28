@@ -20,7 +20,7 @@
     "test:unit": "vp run orch:unit",
     "test:coverage": "bun test packages/auth/tests/unit packages/db/tests/unit packages/auth/tests/integration/adapter.test.ts apps/web/test/client-policy.test.ts packages/types/tests/workspace-primitives.test.ts apps/web/test/cloudflare-config.test.ts packages/types/tests/execution-location.test.ts packages/types/tests/migration-snapshot.test.ts packages/types/tests/artifact-reference.test.ts packages/types/tests/desktop-permissions.test.ts packages/types/tests/group-participation.test.ts packages/types/tests/management.test.ts packages/types/tests/retained-child-observation.test.ts packages/types/tests/agent-profile-execution.test.ts scripts/*.test.ts --coverage",
     "test:bundle:dev-view": "bun run --cwd apps/web build && node scripts/check-dev-view-bundle.mjs",
-    "test:integration": "bun scripts/test-integration.mjs",
+    "test:integration": "bun scripts/integration-shard-entry.mjs",
     "test:integration:control-plane-child": "ADEA_INTEGRATION_RESOURCE_MODE=disposable PI_FACTORY_SOURCE_PIN=source-forward.json bun scripts/test-integration.mjs --control-plane-child-allocation",
     "test:integration:control-plane-child-sdk": "ADEA_INTEGRATION_RESOURCE_MODE=disposable PI_FACTORY_SOURCE_PIN=source-forward.json bun scripts/test-integration.mjs --control-plane-child-sdk",
     "test:integration:control-plane-child-allowance": "ADEA_INTEGRATION_RESOURCE_MODE=disposable PI_FACTORY_SOURCE_PIN=source-forward.json PI_FACTORY_INSTALL=registry PI_FACTORY_EXPECT_SDK=accepts bun scripts/test-integration.mjs --control-plane-child-allowance",

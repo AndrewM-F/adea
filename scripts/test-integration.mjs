@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { runIntegrationTest } from './integration-test-child.mjs'
 import { statfsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -481,6 +482,30 @@ function run(command, args, environment, cwd = root) {
   }
 }
 
+async function runTest(command, args, environment, cwd = root) {
+  const controller = new AbortController()
+  activeTestAbort = controller
+  try {
+    if (interruptedSignal) controller.abort()
+    const outcome = await runIntegrationTest(command, args, {
+      cwd,
+      env: environment,
+      signal: controller.signal,
+    })
+    lastChildOutcome = outcome
+    if (interruptedSignal) throw new Error(`integration test interrupted by ${interruptedSignal}`)
+    if (outcome.status !== 0) {
+      const detail = outcome.signal ? `signal ${outcome.signal}` : `exit code ${outcome.status}`
+      throw new Error(`${command} ${args.join(' ')} failed with ${detail}`)
+    }
+  } catch (error) {
+    if (error.childExitUnconfirmed) childExitUnconfirmed = true
+    throw error
+  } finally {
+    activeTestAbort = null
+  }
+}
+
 // Every Compose call names the project this run owns. A run never drives a
 // project it did not label, and never inherits a project name from the
 // directory it happens to run in.
@@ -594,6 +619,13 @@ let captureProvisioning = null
 let primaryFailure
 let lastChildOutcome = null
 let cleanupSettled = false
+let activeTestAbort = null
+let childExitUnconfirmed = false
+
+// The runner is the sole owner of signal handling for every database path.
+// Integration tests run in their own process group, so signal handling must
+// wait for that group to exit before cleaning any resources the run owns.
+attachRunnerCleanup()
 
 try {
   // The database producer consumes the package's compiled public envelope
@@ -619,7 +651,6 @@ try {
     // Acquire cleanup ownership before startup: a failed health wait may leave a container.
     startedLocalPostgres = true
     localPostgresStartupAttempted = true
-    attachLocalPostgresCleanup()
     startingLocalPostgres = true
     try {
       await composeUpPostgres()
@@ -685,9 +716,15 @@ try {
   // with docker a failed provisioning fails the lane instead of silently
   // shrinking the coverage the capture file exists to prove.
   if (!childJoinedSuite)
-    captureProvisioning = startCaptureProvisioning((handle) => {
-      captureProvisioning = handle
-    })
+    captureProvisioning = startCaptureProvisioning(
+      (handle) => {
+        captureProvisioning = handle
+      },
+      // The runner's signal handler aborts and reaps the integration child
+      // before cleanup. A second handler here would stop the capture database
+      // first while that child could still be using it.
+      { manageSignals: false }
+    )
   if (captureProvisioning) {
     environment[captureProvisioningDatabaseUrlVariable] = captureProvisioning.databaseUrl
   } else if (!childJoinedSuite) {
@@ -710,7 +747,7 @@ try {
               'journey-identity.test.mjs',
               'journey-automatic-recovery.test.mjs',
             ]
-    run(
+    await runTest(
       'bun',
       [
         '--conditions=react-server',
@@ -724,7 +761,7 @@ try {
   } else if (controlPlaneJoined) {
     // Run from the control-plane checkout so its sources compile under its own TypeScript
     // configuration (decorators); the Adea modules load by relative path from this directory.
-    run(
+    await runTest(
       'bun',
       [
         'test',
@@ -737,7 +774,7 @@ try {
       controlPlaneSource
     )
   } else {
-    run(
+    await runTest(
       'bun',
       [
         '--conditions=react-server',
@@ -766,7 +803,7 @@ try {
       // Route modules reach `.tsx` through `@adea-ai/data` and the workspace UI. Bun 1.4.3 compiles those as
       // automatic dev JSX, which solid-js cannot link (no `jsxDEV`), so this run loads the same Solid transform
       // the package `test` scripts pass with `--preload` (the root bunfig preload line is pinned by the target guard).
-      run(
+      await runTest(
         'bun',
         [
           'test',
@@ -791,9 +828,9 @@ if (interruptedSignal) terminateOnSignal()
 if (primaryFailure) throw primaryFailure
 
 // Compose startup is asynchronous and may be interrupted after creating the service.
-// Keep signal listeners through normal teardown so a signal queued during spawnSync
-// still terminates the runner once the event loop resumes.
-function attachLocalPostgresCleanup() {
+// Keep one runner-owned signal handler across owned, reused, and caller-provided
+// database paths so a signal always stops the detached test process before cleanup.
+function attachRunnerCleanup() {
   process.on('exit', (code) => {
     cleanupResources()
     if (code === 0 && primaryFailure) process.exitCode = 1
@@ -806,6 +843,10 @@ function attachLocalPostgresCleanup() {
       // Await startup cancellation/reaping before stop: otherwise Compose could
       // create the service after teardown has already completed.
       if (startingLocalPostgres) return
+      if (activeTestAbort) {
+        activeTestAbort.abort()
+        return
+      }
       cleanupResources()
       terminateOnSignal()
     },
@@ -823,15 +864,41 @@ function cleanupResources() {
     // Clear ownership before stopping so exit/signal teardown cannot stop it twice.
     startedLocalPostgres = false
     try {
+      const ownedCleanupPlan = planCleanup({
+        lease,
+        expectedIdentity: identity,
+        ownership,
+        startedByThisRun: true,
+        ownerPid: process.pid,
+        retainedPaths: [root],
+      })
       applyCleanupPlan(
-        planCleanup({
-          lease,
-          expectedIdentity: identity,
-          ownership,
-          startedByThisRun: true,
-          ownerPid: process.pid,
-          retainedPaths: [root],
-        })
+        childExitUnconfirmed
+          ? {
+              ...ownedCleanupPlan,
+              decision: CLEANUP_DECISION.retain,
+              reason: 'integration-test-child-exit-unconfirmed',
+              resources: [
+                ...ownedCleanupPlan.resources.map((resource) => ({
+                  ...resource,
+                  action: 'retained',
+                  reason: 'test child exit unconfirmed',
+                  verifiedAbsent: null,
+                })),
+                ...(captureProvisioning
+                  ? [
+                      {
+                        kind: 'container',
+                        name: captureProvisioning.containerName,
+                        action: 'retained',
+                        reason: 'test child exit unconfirmed',
+                        verifiedAbsent: null,
+                      },
+                    ]
+                  : []),
+              ],
+            }
+          : ownedCleanupPlan
       )
     } catch (error) {
       console.error(`the integration resource cleanup failed: ${error.message}`)
@@ -864,11 +931,34 @@ function cleanupResources() {
               })),
             }
           : unstartedPlan
-      applyCleanupPlan(retained)
+      applyCleanupPlan(
+        childExitUnconfirmed && captureProvisioning
+          ? {
+              ...retained,
+              resources: [
+                ...retained.resources,
+                {
+                  kind: 'container',
+                  name: captureProvisioning.containerName,
+                  action: 'retained',
+                  reason: 'test child exit unconfirmed',
+                  verifiedAbsent: null,
+                },
+              ],
+            }
+          : retained
+      )
     } catch (error) {
       console.error(`the integration resource cleanup failed: ${error.message}`)
       primaryFailure ??= error
     }
+  }
+  if (captureProvisioning && childExitUnconfirmed) {
+    captureProvisioning.retain()
+    console.error(
+      `retained capture provisioning container ${captureProvisioning.containerName}: test child exit unconfirmed`
+    )
+    captureProvisioning = null
   }
   if (captureProvisioning) {
     const handle = captureProvisioning

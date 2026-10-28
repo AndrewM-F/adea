@@ -64,14 +64,16 @@ describe('test suite boundaries', () => {
   test('exposes Code Foundry entry points for every test category', () => {
     expect(packageJson.scripts.test).toBe('bun run test:unit')
     expect(packageJson.scripts['test:unit']).toBe('vp run orch:unit')
-    expect(packageJson.scripts['test:integration']).toBe('bun scripts/test-integration.mjs')
+    expect(packageJson.scripts['test:integration']).toBe('bun scripts/integration-shard-entry.mjs')
     const localValidation = readFileSync(resolve(root, '.github/code-foundry.yml'), 'utf8')
     expect(localValidation).toContain('features: validation,release')
     const localRunner = readFileSync(resolve(root, 'scripts/test-integration.mjs'), 'utf8')
     expect(localRunner).toContain(
       "import {\n  captureProvisioningDatabaseUrlVariable,\n  startCaptureProvisioning,\n} from './capture-provisioning.mjs'"
     )
-    expect(localRunner).toContain('captureProvisioning = startCaptureProvisioning((handle) => {')
+    expect(localRunner).toMatch(
+      /captureProvisioning = startCaptureProvisioning\(\s*\(handle\) => \{/
+    )
     expect(localRunner).toContain(
       'environment[captureProvisioningDatabaseUrlVariable] = captureProvisioning.databaseUrl'
     )
@@ -439,7 +441,7 @@ describe('test suite boundaries', () => {
     const proof = databaseWorkflow.jobs.disposable_postgres_proof!
     const commands = proof.steps.map((step) => step.run ?? '').join('\n')
 
-    expect(packageJson.scripts['test:integration']).toBe('bun scripts/test-integration.mjs')
+    expect(packageJson.scripts['test:integration']).toBe('bun scripts/integration-shard-entry.mjs')
     expect(proof.strategy).toBeUndefined()
     expect(proof['timeout-minutes']).toBe(15)
     expect(commands).not.toContain('bun run test:integration')
