@@ -366,6 +366,8 @@ describe('Windows Electrobun extractor source build', () => {
     const fake = makeBuildRunner(runnerTemp)
     const archive = Buffer.from('synthetic pinned Zig archive')
     const digest = createHash('sha256').update(archive).digest('hex')
+    let time = 0
+    const stages: string[] = []
 
     await buildPatchedWindowsInstaller({
       repositoryRoot: repository,
@@ -376,8 +378,23 @@ describe('Windows Electrobun extractor source build', () => {
       fetchImpl: async () => fakeZigResponse(archive),
       zigArchiveSize: archive.length,
       zigArchiveSha256: digest,
+      now: () => (time += 10),
+      logStage: (message: string) => stages.push(message),
     })
 
+    expect(stages).toEqual(
+      [
+        'hutch-prepare',
+        'source-and-patch',
+        'zig-download-and-verification',
+        'zig-extraction-and-verification',
+        'shortcut-helper',
+        'shortcut-tests',
+        'extractor-build',
+        'patched-core',
+        'installer-package',
+      ].map((stage) => `Windows installer stage ${stage}: 10 ms`)
+    )
     expect(existsSync(join(shellRoot, 'artifacts', 'win-x64-Adea-Setup.zip'))).toBe(true)
     expect(readdirSync(runnerTemp)).toEqual([])
     expect(
@@ -445,6 +462,7 @@ describe('Windows Electrobun extractor source build', () => {
 
     for (const scenario of cases) {
       const fake = makeBuildRunner(runnerTemp, scenario.run)
+      const stages: string[] = []
       await expect(
         buildPatchedWindowsInstaller({
           repositoryRoot: repository,
@@ -455,8 +473,11 @@ describe('Windows Electrobun extractor source build', () => {
           fetchImpl: async () => fakeZigResponse(archive),
           zigArchiveSize: archive.length,
           zigArchiveSha256: digest,
+          now: () => 42,
+          logStage: (message: string) => stages.push(message),
         })
       ).rejects.toThrow(scenario.message)
+      expect(stages.at(-1)).toMatch(/^Windows installer stage [a-z-]+: 0 ms$/)
       expect(readdirSync(runnerTemp)).toEqual([])
       rmSync(join(shellRootPath(repository), 'artifacts'), { recursive: true, force: true })
     }

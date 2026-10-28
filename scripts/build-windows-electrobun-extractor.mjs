@@ -18,6 +18,7 @@ import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
+import { performance } from 'node:perf_hooks'
 
 export const ELECTROBUN_VERSION = '2.0.1'
 export const ELECTROBUN_SOURCE_COMMIT = '8d09d15db791f346e419efd452d6759750addb62'
@@ -203,6 +204,8 @@ export async function buildPatchedWindowsInstaller({
   fetchImpl = fetch,
   zigArchiveSize = ZIG_WINDOWS_X64_SIZE,
   zigArchiveSha256 = ZIG_WINDOWS_X64_SHA256,
+  now = () => performance.now(),
+  logStage = (message) => console.log(message),
 } = {}) {
   if (platform !== 'win32' || arch !== 'x64') {
     throw new Error('The patched Electrobun installer build requires a native Windows x64 runner')
@@ -222,12 +225,24 @@ export async function buildPatchedWindowsInstaller({
   const scratch = mkdtempSync(join(runnerTemp, 'adea-electrobun-shortcut-'))
   let hutchHome
   const shellRoot = join(repositoryRoot, 'apps', 'desktop', 'shell')
+  let stage
+  let stageStarted
+  function startStage(name) {
+    if (stage) logStage(`Windows installer stage ${stage}: ${Math.round(now() - stageStarted)} ms`)
+    stage = name
+    stageStarted = now()
+  }
+  function finishStage() {
+    if (stage) logStage(`Windows installer stage ${stage}: ${Math.round(now() - stageStarted)} ms`)
+  }
 
   try {
+    startStage('hutch-prepare')
     hutchHome = mkdtempSync(join(runnerTemp, 'adea-hutch-'))
     const childEnv = { ...env, HUTCH_HOME: hutchHome }
     runCommand('bun', ['x', '--bun', 'electrobun', 'prepare'], { cwd: shellRoot, env: childEnv })
 
+    startStage('source-and-patch')
     const sourceRoot = join(scratch, 'electrobun-source')
     const archivePath = join(scratch, 'zig-windows-x64.zip')
     const zigRoot = join(scratch, 'zig-toolchain')
@@ -239,11 +254,13 @@ export async function buildPatchedWindowsInstaller({
     runCommand('git', ['-C', sourceRoot, 'apply', patchPath])
     runCommand('git', ['-C', sourceRoot, 'diff', '--check'])
 
+    startStage('zig-download-and-verification')
     await downloadPinnedZig(archivePath, {
       fetchImpl,
       expectedSize: zigArchiveSize,
       expectedSha256: zigArchiveSha256,
     })
+    startStage('zig-extraction-and-verification')
     const systemRoot = env.SystemRoot ?? env.WINDIR
     if (!systemRoot) throw new Error('Windows system directory is unavailable')
     const bsdtar = join(systemRoot, 'System32', 'tar.exe')
@@ -262,6 +279,7 @@ export async function buildPatchedWindowsInstaller({
       ZIG_LOCAL_CACHE_DIR: join(scratch, 'zig-local-cache'),
       ZIG_GLOBAL_CACHE_DIR: join(scratch, 'zig-global-cache'),
     }
+    startStage('shortcut-helper')
     const shortcutTestHelper = join(scratch, 'shortcut-test-helper.exe')
     runCommand(
       zig,
@@ -281,14 +299,17 @@ export async function buildPatchedWindowsInstaller({
     )
     if (!existsSync(shortcutTestHelper))
       throw new Error('Windows shortcut test helper was not built')
+    startStage('shortcut-tests')
     runCommand(zig, ['build', 'test', '-Doptimize=ReleaseFast'], {
       cwd: extractorRoot,
       env: { ...zigEnv, ADEA_WINDOWS_SHORTCUT_TEST_HELPER: shortcutTestHelper },
     })
+    startStage('extractor-build')
     runCommand(zig, ['build', '-Doptimize=ReleaseFast'], { cwd: extractorRoot, env: zigEnv })
     const builtExtractor = join(extractorRoot, 'zig-out', 'bin', 'extractor.exe')
     assertWindowsX64GuiExecutable(readFileSync(builtExtractor))
 
+    startStage('patched-core')
     const officialCoreRoot = join(
       hutchHome,
       'releases',
@@ -302,6 +323,7 @@ export async function buildPatchedWindowsInstaller({
       patchedCoreRoot,
       builtExtractor,
     })
+    startStage('installer-package')
     const buildEnv = { ...childEnv, HUTCH_ELECTROBUN_DEVKIT_ROOT: patchedCoreRoot }
     runCommand('bun', ['x', '--bun', 'electrobun', 'build', '--env=stable'], {
       cwd: shellRoot,
@@ -315,8 +337,12 @@ export async function buildPatchedWindowsInstaller({
         `Zig ${ZIG_VERSION}; extractor SHA-256 ${patchedIdentity.builtSha256}`
     )
   } finally {
-    if (hutchHome) rmSync(hutchHome, { recursive: true, force: true })
-    rmSync(scratch, { recursive: true, force: true })
+    try {
+      finishStage()
+    } finally {
+      if (hutchHome) rmSync(hutchHome, { recursive: true, force: true })
+      rmSync(scratch, { recursive: true, force: true })
+    }
   }
 }
 
