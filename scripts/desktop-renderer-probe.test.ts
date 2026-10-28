@@ -4,6 +4,7 @@ import {
   installRendererProbe,
   packagedPreloads,
   earlyModuleProbe,
+  hasTrustedRendererOrigin,
   readStageBody,
   rendererProbeScript,
   validateRendererEvidence,
@@ -53,7 +54,7 @@ test('installed provider-named JavaScript is served without admitting provider e
     const acknowledgement = () =>
       new Request(origin + '/__adea_release_probe/' + nonce, {
         method: 'POST',
-        headers: { origin, 'content-type': 'application/json' },
+        headers: { host: new URL(origin).host, origin, 'content-type': 'application/json' },
         body: JSON.stringify(proof),
       })
     expect((await wrapped(acknowledgement(), {})).status).toBe(204)
@@ -113,7 +114,7 @@ test('dynamic packaged modules are identified even when absent from the initial 
       wrapped(
         new Request(origin + '/__adea_release_stage/' + nonce, {
           method: 'POST',
-          headers: { origin },
+          headers: { host: new URL(origin).host, origin },
           body: JSON.stringify({ event }),
         }),
         {}
@@ -179,7 +180,7 @@ test('asset diagnostics only disclose paths from the packaged relative preload a
     wrapped(
       new Request(origin + '/__adea_release_stage/' + nonce, {
         method: 'POST',
-        headers: { origin, 'content-type': 'application/json' },
+        headers: { host: new URL(origin).host, origin, 'content-type': 'application/json' },
         body: JSON.stringify({ event }),
       }),
       {}
@@ -254,6 +255,50 @@ const proof = {
   interactiveElements: 1,
   textLength: 20,
 }
+
+test('renderer origin proof accepts a missing Origin only with the exact browser loopback context', () => {
+  const trusted = (headers: Record<string, string>) =>
+    hasTrustedRendererOrigin({ headers: new Headers(headers) }, origin)
+  const host = new URL(origin).host
+  expect(
+    trusted({
+      host,
+      referer: `${origin}/`,
+      'sec-fetch-site': 'same-origin',
+    })
+  ).toBe(true)
+  expect(trusted({ host, origin })).toBe(true)
+  expect(
+    trusted({
+      host,
+      referer: `${origin}/`,
+      'sec-fetch-site': 'cross-site',
+    })
+  ).toBe(false)
+  expect(
+    trusted({
+      host,
+      referer: `${origin}/elsewhere`,
+      'sec-fetch-site': 'same-origin',
+    })
+  ).toBe(false)
+  expect(
+    trusted({
+      host: 'evil.example:33333',
+      origin,
+      referer: `${origin}/`,
+      'sec-fetch-site': 'same-origin',
+    })
+  ).toBe(false)
+  expect(
+    trusted({
+      host,
+      origin: 'http://evil.example',
+      referer: `${origin}/`,
+      'sec-fetch-site': 'same-origin',
+    })
+  ).toBe(false)
+})
 test('server-only, hidden, empty, single-frame or hung renderer evidence cannot qualify', () => {
   for (const bad of [
     {},
@@ -337,7 +382,7 @@ test('preload observes native-renderer acknowledgement without changing protecte
   const request = (path: string, value: any) =>
     new Request(origin + path, {
       method: 'POST',
-      headers: { origin, 'content-type': 'application/json' },
+      headers: { host: new URL(origin).host, origin, 'content-type': 'application/json' },
       body: JSON.stringify(value),
     })
   expect(
@@ -356,7 +401,7 @@ test('preload observes native-renderer acknowledgement without changing protecte
       await wrapped(
         new Request(origin + '/__adea_release_stage/' + nonce, {
           method: 'POST',
-          headers: { origin: 'http://other' },
+          headers: { host: new URL(origin).host, origin: 'http://other' },
           body: '{}',
         }),
         {}
@@ -386,8 +431,19 @@ test('preload observes native-renderer acknowledgement without changing protecte
       )
     ).status
   ).toBe(204)
+  const browserStage = new Request(origin + '/__adea_release_stage/' + nonce, {
+    method: 'POST',
+    headers: {
+      host: new URL(origin).host,
+      referer: `${origin}/`,
+      'sec-fetch-site': 'same-origin',
+    },
+    body: JSON.stringify({ event: 'module-script-loaded' }),
+  })
+  expect((await wrapped(browserStage, {})).status).toBe(204)
   expect(stages).toContain('renderer-script-hidden')
   expect(stages).toContain('renderer-script-visible')
+  expect(stages).toContain('module-script-loaded')
   for (const event of [
     'dom-content-loaded',
     'security-policy-violation',
@@ -415,7 +471,10 @@ test('preload observes native-renderer acknowledgement without changing protecte
   expect((await wrapped(request('/__adea_release_probe/wrong', proof), {})).status).toBe(403)
   expect(stages).toContain('probe-path-mismatch')
   for (const originValue of [null, 'null', 'http://other']) {
-    const headers: Record<string, string> = { 'content-type': 'application/json' }
+    const headers: Record<string, string> = {
+      host: new URL(origin).host,
+      'content-type': 'application/json',
+    }
     if (originValue !== null) headers.origin = originValue
     expect(
       (
@@ -436,6 +495,7 @@ test('preload observes native-renderer acknowledgement without changing protecte
   const spoofed = new Request(origin + '/__adea_release_probe/' + nonce, {
     method: 'POST',
     headers: {
+      host: 'evil.example:33333',
       referer: `${origin}/`,
       'sec-fetch-site': 'same-origin',
       'x-secret': 'sentinel-private-header',
@@ -443,12 +503,25 @@ test('preload observes native-renderer acknowledgement without changing protecte
     body: JSON.stringify(proof),
   })
   expect((await wrapped(spoofed, {})).status).toBe(403)
+  const sameOriginProbe = new Request(origin + '/__adea_release_probe/' + nonce, {
+    method: 'POST',
+    headers: {
+      host: new URL(origin).host,
+      'content-type': 'application/json',
+      referer: `${origin}/`,
+      'sec-fetch-site': 'same-origin',
+    },
+    body: JSON.stringify(proof),
+  })
+  expect((await wrapped(sameOriginProbe, {})).status).toBe(204)
   expect(stages).toContain('probe-referrer-root')
   expect(stages).toContain('probe-fetch-site-same-origin')
+  expect(stages).toContain('probe-origin-absent-same-origin')
+  expect(stages).toContain('probe-host-mismatch')
   expect(stages).toContain('probe-referrer-absent')
   expect(stages).toContain('probe-fetch-site-absent')
   expect(stages.join('\n')).not.toContain('sentinel-private-header')
-  expect(written).toHaveLength(0)
+  expect(written).toEqual([proof])
   expect(
     (await wrapped(request('/__adea_release_probe/' + nonce, { ...proof, visible: false }), {}))
       .status
@@ -460,7 +533,7 @@ test('preload observes native-renderer acknowledgement without changing protecte
   expect(stages.filter((stage) => stage === 'probe-request')).toHaveLength(1)
   await wrapped(new Request(origin + '/adea-desktop-target.json'), {})
   expect(stages).toContain('target-request')
-  expect(written).toEqual([proof])
+  expect(written).toEqual([proof, proof])
   await expect(globals.fetch('https://octy.ink/api/sentinel')).rejects.toThrow('non-loopback')
   expect(written.at(-1).unexpectedActivity).toBe(true)
   expect((await wrapped(request('/__adea_release_probe/' + nonce, proof), {})).status).toBe(400)
@@ -504,7 +577,7 @@ test('bootstrap omission, terminal execution and provider activity fail closed',
     const ack = () =>
       new Request(origin + '/__adea_release_probe/' + nonce, {
         method: 'POST',
-        headers: { origin, 'content-type': 'application/json' },
+        headers: { host: new URL(origin).host, origin, 'content-type': 'application/json' },
         body: JSON.stringify(proof),
       })
     expect((await handler(ack(), {})).status).toBe(400)
@@ -559,7 +632,7 @@ test('only credential-free GETs to exact expected update and managed archive URL
     ).toBe(502)
     const ack = new Request(origin + '/__adea_release_probe/' + nonce, {
       method: 'POST',
-      headers: { origin, 'content-type': 'application/json' },
+      headers: { host: new URL(origin).host, origin, 'content-type': 'application/json' },
       body: JSON.stringify(proof),
     })
     expect((await handler(ack, {})).status).toBe(400)
@@ -577,7 +650,7 @@ test('only credential-free GETs to exact expected update and managed archive URL
   expect((await handler(new Request(origin + '/api/workspaces/bootstrap'), {})).status).toBe(403)
   const ack = new Request(origin + '/__adea_release_probe/' + nonce, {
     method: 'POST',
-    headers: { origin, 'content-type': 'application/json' },
+    headers: { host: new URL(origin).host, origin, 'content-type': 'application/json' },
     body: JSON.stringify(proof),
   })
   expect((await handler(ack, {})).status).toBe(400)

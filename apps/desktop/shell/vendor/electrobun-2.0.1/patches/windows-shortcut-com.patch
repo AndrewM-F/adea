@@ -1,0 +1,848 @@
+diff --git a/package/src/extractor/build.zig b/package/src/extractor/build.zig
+index d353012..ab305ff 100644
+--- a/package/src/extractor/build.zig
++++ b/package/src/extractor/build.zig
+@@ -70,7 +70,12 @@ pub fn build(b: *std.Build) void {
+             .file = b.path("windows_uninstall_prompt.c"),
+             .flags = &.{},
+         });
++        exe.root_module.addCSourceFile(.{
++            .file = b.path("windows_shortcut.c"),
++            .flags = &.{},
++        });
+         exe.root_module.linkSystemLibrary("comctl32", .{});
++        exe.root_module.linkSystemLibrary("ole32", .{});
+ 
+         // Installers are user-facing GUI executables. The console subsystem
+         // both flashes a debug terminal and can keep the parent terminal tied
+@@ -146,7 +151,12 @@ pub fn build(b: *std.Build) void {
+             .file = b.path("windows_uninstall_prompt.c"),
+             .flags = &.{},
+         });
++        unit_tests.root_module.addCSourceFile(.{
++            .file = b.path("windows_shortcut.c"),
++            .flags = &.{"-DELECTROBUN_WINDOWS_SHORTCUT_TESTING=1"},
++        });
+         unit_tests.root_module.linkSystemLibrary("comctl32", .{});
++        unit_tests.root_module.linkSystemLibrary("ole32", .{});
+     }
+     const run_unit_tests = b.addRunArtifact(unit_tests);
+ 
+diff --git a/package/src/extractor/main.zig b/package/src/extractor/main.zig
+index 47249e6..8a63a46 100644
+--- a/package/src/extractor/main.zig
++++ b/package/src/extractor/main.zig
+@@ -91,6 +91,36 @@ const windows_uninstall_sync = if (builtin.os.tag == .windows) struct {
+     const movefile_delay_until_reboot: win.DWORD = 0x00000004;
+ } else struct {};
+ 
++const windows_shortcut_api = if (builtin.os.tag == .windows) struct {
++    extern fn electrobun_create_windows_shortcut(
++        shortcut_path: [*:0]const u8,
++        target_path: [*:0]const u8,
++        working_dir: [*:0]const u8,
++        icon_path: [*:0]const u8,
++    ) callconv(.c) c_int;
++    extern fn electrobun_run_windows_shortcut_bounded(
++        shortcut_path: [*:0]const u8,
++        target_path: [*:0]const u8,
++        working_dir: [*:0]const u8,
++        icon_path: [*:0]const u8,
++        timeout_milliseconds: u32,
++        termination_confirmed: *c_int,
++    ) callconv(.c) c_int;
++    extern fn electrobun_verify_windows_shortcut(
++        shortcut_path: [*:0]const u8,
++        target_path: [*:0]const u8,
++        working_dir: [*:0]const u8,
++        icon_path: [*:0]const u8,
++    ) callconv(.c) c_int;
++    extern fn electrobun_test_hung_windows_shortcut_helper(
++        timeout_milliseconds: u32,
++        termination_confirmed: *c_int,
++    ) callconv(.c) c_int;
++    extern fn electrobun_test_shortcut_wait_failure_cleanup() callconv(.c) c_int;
++} else struct {};
++
++const WINDOWS_SHORTCUT_TIMEOUT_MILLISECONDS: u32 = 30_000;
++
+ const windows_uninstall_ui = if (builtin.os.tag == .windows) struct {
+     extern fn electrobun_show_windows_uninstall_prompt(app_name: [*:0]const u16) callconv(.c) c_int;
+     extern fn electrobun_preview_windows_uninstall_prompt(app_name: [*:0]const u16) callconv(.c) c_int;
+@@ -2782,40 +2811,169 @@ fn createWindowsShortcutFile(
+     working_dir: []const u8,
+     icon_path: []const u8,
+ ) !void {
+-    const escaped_lnk = try powershellSingleQuoted(allocator, lnk_path);
+-    defer allocator.free(escaped_lnk);
+-    const escaped_target = try powershellSingleQuoted(allocator, target_path);
+-    defer allocator.free(escaped_target);
+-    const escaped_working = try powershellSingleQuoted(allocator, working_dir);
+-    defer allocator.free(escaped_working);
+-    const escaped_icon = try powershellSingleQuoted(allocator, icon_path);
+-    defer allocator.free(escaped_icon);
++    const shortcut_path_z = try allocator.dupeZ(u8, lnk_path);
++    defer allocator.free(shortcut_path_z);
++    const target_path_z = try allocator.dupeZ(u8, target_path);
++    defer allocator.free(target_path_z);
++    const working_dir_z = try allocator.dupeZ(u8, working_dir);
++    defer allocator.free(working_dir_z);
++    const icon_path_z = try allocator.dupeZ(u8, icon_path);
++    defer allocator.free(icon_path_z);
++
++    var termination_confirmed: c_int = 1;
++    const result = windows_shortcut_api.electrobun_run_windows_shortcut_bounded(
++        shortcut_path_z,
++        target_path_z,
++        working_dir_z,
++        icon_path_z,
++        WINDOWS_SHORTCUT_TIMEOUT_MILLISECONDS,
++        &termination_confirmed,
++    );
++    if (result != 0) {
++        if (termination_confirmed == 0) {
++            std.debug.print("Windows shortcut helper termination could not be confirmed\n", .{});
++        }
++        std.debug.print(
++            "Could not create Windows shortcut (HRESULT 0x{x:0>8}): {s}\n",
++            .{ @as(u32, @bitCast(result)), lnk_path },
++        );
++        return error.WindowsShortcutFailed;
++    }
++    std.debug.print("Created Windows shortcut: {s}\n", .{lnk_path});
++}
+ 
+-    const ps_content = try std.fmt.allocPrint(allocator,
+-        \\$WshShell = New-Object -ComObject WScript.Shell
+-        \\$Shortcut = $WshShell.CreateShortcut('{s}')
+-        \\$Shortcut.TargetPath = '{s}'
+-        \\$Shortcut.WorkingDirectory = '{s}'
+-        \\$Shortcut.IconLocation = '{s}'
+-        \\$Shortcut.WindowStyle = 1
+-        \\$Shortcut.Save()
+-        \\
+-    , .{ escaped_lnk, escaped_target, escaped_working, escaped_icon });
+-    defer allocator.free(ps_content);
+-    const powershell_path = try getWindowsPowerShellPath(allocator);
+-    defer allocator.free(powershell_path);
++fn runWindowsShortcutHelper(allocator: std.mem.Allocator, init: std.process.Init) !bool {
++    if (builtin.os.tag != .windows) return false;
++
++    var args = try std.process.Args.Iterator.initAllocator(init.minimal.args, allocator);
++    defer args.deinit();
++    _ = args.next() orelse return error.InvalidArguments;
++    const mode = args.next() orelse return false;
++    if (!std.mem.eql(u8, mode, "--electrobun-create-shortcut")) return false;
++
++    const shortcut_path = args.next() orelse return error.InvalidArguments;
++    const target_path = args.next() orelse return error.InvalidArguments;
++    const working_dir = args.next() orelse return error.InvalidArguments;
++    const icon_path = args.next() orelse return error.InvalidArguments;
++    if (args.next() != null) return error.InvalidArguments;
++
++    const shortcut_path_z = try allocator.dupeZ(u8, shortcut_path);
++    defer allocator.free(shortcut_path_z);
++    const target_path_z = try allocator.dupeZ(u8, target_path);
++    defer allocator.free(target_path_z);
++    const working_dir_z = try allocator.dupeZ(u8, working_dir);
++    defer allocator.free(working_dir_z);
++    const icon_path_z = try allocator.dupeZ(u8, icon_path);
++    defer allocator.free(icon_path_z);
++
++    const result = windows_shortcut_api.electrobun_create_windows_shortcut(
++        shortcut_path_z,
++        target_path_z,
++        working_dir_z,
++        icon_path_z,
++    );
++    if (result != 0) {
++        std.debug.print(
++            "Could not create Windows shortcut in helper (HRESULT 0x{x:0>8})\n",
++            .{@as(u32, @bitCast(result))},
++        );
++        return error.WindowsShortcutFailed;
++    }
++    return true;
++}
+ 
+-    const ps_args = [_][]const u8{
+-        powershell_path,
+-        "-NoProfile",
+-        "-NonInteractive",
+-        "-WindowStyle",
+-        "Hidden",
+-        "-Command",
+-        ps_content,
+-    };
+-    try runWindowsCommandChecked(&ps_args);
+-    std.debug.print("Created Windows shortcut: {s}\n", .{lnk_path});
++fn createWindowsShortcutForTest(
++    allocator: std.mem.Allocator,
++    shortcut_path: []const u8,
++    target_path: []const u8,
++    working_dir: []const u8,
++    icon_path: []const u8,
++) !void {
++    const shortcut_path_z = try allocator.dupeZ(u8, shortcut_path);
++    defer allocator.free(shortcut_path_z);
++    const target_path_z = try allocator.dupeZ(u8, target_path);
++    defer allocator.free(target_path_z);
++    const working_dir_z = try allocator.dupeZ(u8, working_dir);
++    defer allocator.free(working_dir_z);
++    const icon_path_z = try allocator.dupeZ(u8, icon_path);
++    defer allocator.free(icon_path_z);
++    const result = windows_shortcut_api.electrobun_create_windows_shortcut(
++        shortcut_path_z,
++        target_path_z,
++        working_dir_z,
++        icon_path_z,
++    );
++    try std.testing.expectEqual(@as(c_int, 0), result);
++}
++
++test "Windows shortcut creation writes both shell-link locations with the requested target" {
++    if (builtin.os.tag != .windows) return error.SkipZigTest;
++
++    var tmp = std.testing.tmpDir(.{});
++    defer tmp.cleanup();
++    try tmp.dir.createDirPath(std.testing.io, "app/bin");
++    try tmp.dir.createDirPath(std.testing.io, "Desktop");
++    try tmp.dir.createDirPath(std.testing.io, "Start Menu/Programs");
++    try tmp.dir.writeFile(std.testing.io, .{
++        .sub_path = "app/bin/launcher.exe",
++        .data = "disposable launcher fixture",
++    });
++
++    const root = try tmp.dir.realPathFileAlloc(std.testing.io, ".", std.testing.allocator);
++    defer std.testing.allocator.free(root);
++    const target_path = try std.fs.path.join(std.testing.allocator, &.{ root, "app", "bin", "launcher.exe" });
++    defer std.testing.allocator.free(target_path);
++    const working_dir = try std.fs.path.join(std.testing.allocator, &.{ root, "app", "bin" });
++    defer std.testing.allocator.free(working_dir);
++    const desktop_path = try std.fs.path.join(std.testing.allocator, &.{ root, "Desktop", "Adea 🌱.lnk" });
++    defer std.testing.allocator.free(desktop_path);
++    const start_menu_path = try std.fs.path.join(std.testing.allocator, &.{ root, "Start Menu", "Programs", "Adea 🌱.lnk" });
++    defer std.testing.allocator.free(start_menu_path);
++
++    try createWindowsShortcutForTest(std.testing.allocator, desktop_path, target_path, working_dir, target_path);
++    try createWindowsShortcutForTest(std.testing.allocator, start_menu_path, target_path, working_dir, target_path);
++
++    for ([_][]const u8{ desktop_path, start_menu_path }) |shortcut_path| {
++        const shortcut_path_z = try std.testing.allocator.dupeZ(u8, shortcut_path);
++        defer std.testing.allocator.free(shortcut_path_z);
++        const target_path_z = try std.testing.allocator.dupeZ(u8, target_path);
++        defer std.testing.allocator.free(target_path_z);
++        const working_dir_z = try std.testing.allocator.dupeZ(u8, working_dir);
++        defer std.testing.allocator.free(working_dir_z);
++        const icon_path_z = try std.testing.allocator.dupeZ(u8, target_path);
++        defer std.testing.allocator.free(icon_path_z);
++        try std.testing.expectEqual(
++            @as(c_int, 0),
++            windows_shortcut_api.electrobun_verify_windows_shortcut(
++                shortcut_path_z,
++                target_path_z,
++                working_dir_z,
++                icon_path_z,
++            ),
++        );
++    }
++
++}
++
++test "Windows hung shortcut helper is terminated and confirmed within the timeout" {
++    if (builtin.os.tag != .windows) return error.SkipZigTest;
++
++    var termination_confirmed: c_int = 0;
++    const result = windows_shortcut_api.electrobun_test_hung_windows_shortcut_helper(
++        100,
++        &termination_confirmed,
++    );
++    try std.testing.expectEqual(@as(c_int, 0), result);
++    try std.testing.expectEqual(@as(c_int, 1), termination_confirmed);
+ }
++
++test "Windows shortcut helper handles wait failure and unconfirmed termination" {
++    if (builtin.os.tag != .windows) return error.SkipZigTest;
++
++    try std.testing.expectEqual(
++        @as(c_int, 0),
++        windows_shortcut_api.electrobun_test_shortcut_wait_failure_cleanup(),
++    );
++}
+ 
+ fn deleteWindowsShortcutIfTargets(
+@@ -7990,6 +8139,10 @@ pub fn main(init: std.process.Init) !void {
+ 
+     const allocator = init.gpa;
+ 
++    // The installer runs this isolated mode as a bounded helper because
++    // Shell Link COM calls can stall on some Windows hosts.
++    if (try runWindowsShortcutHelper(allocator, init)) return;
++
+     // The update helper is always a unique temporary copy of the installed
+     // manager. Dispatch it before preview or normal uninstall-manager modes.
+     {
+diff --git a/package/src/extractor/windows_shortcut.c b/package/src/extractor/windows_shortcut.c
+new file mode 100644
+index 0000000..e2d4ccc
+--- /dev/null
++++ b/package/src/extractor/windows_shortcut.c
+@@ -0,0 +1,558 @@
++#define WIN32_LEAN_AND_MEAN
++#define COBJMACROS
++#define CINTERFACE
++#include <windows.h>
++#include <objbase.h>
++#include <shobjidl.h>
++
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wchar.h>
++
++static const CLSID CLSID_ElectrobunShellLink = {
++    0x00021401, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
++static const IID IID_ElectrobunShellLinkW = {
++    0x000214F9, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
++static const IID IID_ElectrobunPersistFile = {
++    0x0000010B, 0x0000, 0x0000, {0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
++
++static HRESULT utf8_to_wide(const char *value, wchar_t **result) {
++    int length;
++    wchar_t *wide;
++
++    if (value == NULL || result == NULL) return E_INVALIDARG;
++    *result = NULL;
++    length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value, -1, NULL, 0);
++    if (length <= 0) return HRESULT_FROM_WIN32(GetLastError());
++    if ((size_t)length > SIZE_MAX / sizeof(*wide)) return E_OUTOFMEMORY;
++    wide = (wchar_t *)calloc((size_t)length, sizeof(*wide));
++    if (wide == NULL) return E_OUTOFMEMORY;
++    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, value, -1, wide, length) != length) {
++        HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
++        free(wide);
++        return hr;
++    }
++    *result = wide;
++    return S_OK;
++}
++
++HRESULT electrobun_create_windows_shortcut(
++    const char *shortcut_path_utf8,
++    const char *target_path_utf8,
++    const char *working_dir_utf8,
++    const char *icon_path_utf8) {
++    HRESULT hr;
++    int initialized = 0;
++    wchar_t *shortcut_path = NULL;
++    wchar_t *target_path = NULL;
++    wchar_t *working_dir = NULL;
++    wchar_t *icon_path = NULL;
++    IShellLinkW *link = NULL;
++    IPersistFile *persist = NULL;
++
++    hr = utf8_to_wide(shortcut_path_utf8, &shortcut_path);
++    if (FAILED(hr)) goto cleanup;
++    hr = utf8_to_wide(target_path_utf8, &target_path);
++    if (FAILED(hr)) goto cleanup;
++    hr = utf8_to_wide(working_dir_utf8, &working_dir);
++    if (FAILED(hr)) goto cleanup;
++    hr = utf8_to_wide(icon_path_utf8, &icon_path);
++    if (FAILED(hr)) goto cleanup;
++
++    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
++    if (hr == RPC_E_CHANGED_MODE) {
++        // COM is already initialized on this thread; use its existing apartment.
++        hr = S_OK;
++    } else if (FAILED(hr)) {
++        goto cleanup;
++    } else {
++        initialized = 1;
++    }
++
++    hr = CoCreateInstance(
++        &CLSID_ElectrobunShellLink,
++        NULL,
++        CLSCTX_INPROC_SERVER,
++        &IID_ElectrobunShellLinkW,
++        (void **)&link);
++    if (FAILED(hr)) goto cleanup;
++    hr = IShellLinkW_SetPath(link, target_path);
++    if (FAILED(hr)) goto cleanup;
++    hr = IShellLinkW_SetWorkingDirectory(link, working_dir);
++    if (FAILED(hr)) goto cleanup;
++    hr = IShellLinkW_SetIconLocation(link, icon_path, 0);
++    if (FAILED(hr)) goto cleanup;
++    hr = IShellLinkW_SetShowCmd(link, SW_SHOWNORMAL);
++    if (FAILED(hr)) goto cleanup;
++    hr = IShellLinkW_QueryInterface(link, &IID_ElectrobunPersistFile, (void **)&persist);
++    if (FAILED(hr)) goto cleanup;
++    hr = IPersistFile_Save(persist, shortcut_path, TRUE);
++
++cleanup:
++    if (persist != NULL) IPersistFile_Release(persist);
++    if (link != NULL) IShellLinkW_Release(link);
++    if (initialized) CoUninitialize();
++    free(icon_path);
++    free(working_dir);
++    free(target_path);
++    free(shortcut_path);
++    return hr;
++}
++
++static int append_command_character(
++    wchar_t *buffer,
++    size_t capacity,
++    size_t *position,
++    wchar_t character) {
++    if (*position >= capacity) return 0;
++    buffer[(*position)++] = character;
++    return 1;
++}
++
++static int append_command_slashes(
++    wchar_t *buffer,
++    size_t capacity,
++    size_t *position,
++    size_t count) {
++    while (count-- > 0) {
++        if (!append_command_character(buffer, capacity, position, L'\\')) return 0;
++    }
++    return 1;
++}
++
++static int append_quoted_argument(
++    wchar_t *buffer,
++    size_t capacity,
++    size_t *position,
++    const wchar_t *argument) {
++    const wchar_t *cursor = argument;
++    if (!append_command_character(buffer, capacity, position, L'"')) return 0;
++
++    while (*cursor != L'\0') {
++        size_t slash_count = 0;
++        while (cursor[slash_count] == L'\\') slash_count++;
++        cursor += slash_count;
++        if (*cursor == L'"') {
++            if (slash_count > (SIZE_MAX - 1) / 2 ||
++                !append_command_slashes(buffer, capacity, position, slash_count * 2 + 1) ||
++                !append_command_character(buffer, capacity, position, L'"'))
++            {
++                return 0;
++            }
++            cursor++;
++        } else if (*cursor == L'\0') {
++            if (slash_count > SIZE_MAX / 2 ||
++                !append_command_slashes(buffer, capacity, position, slash_count * 2))
++            {
++                return 0;
++            }
++        } else {
++            if (!append_command_slashes(buffer, capacity, position, slash_count) ||
++                !append_command_character(buffer, capacity, position, *cursor))
++            {
++                return 0;
++            }
++            cursor++;
++        }
++    }
++
++    return append_command_character(buffer, capacity, position, L'"');
++}
++
++typedef DWORD (WINAPI *electrobun_shortcut_wait_fn)(HANDLE, DWORD);
++typedef BOOL (WINAPI *electrobun_shortcut_terminate_fn)(HANDLE, UINT);
++
++static int terminate_shortcut_helper_and_confirm(
++    HANDLE process,
++    UINT exit_code,
++    electrobun_shortcut_wait_fn wait_fn,
++    electrobun_shortcut_terminate_fn terminate_fn,
++    DWORD *error_code) {
++    DWORD wait_result;
++
++    *error_code = ERROR_SUCCESS;
++    if (!terminate_fn(process, exit_code)) *error_code = GetLastError();
++    wait_result = wait_fn(process, 5000);
++    if (wait_result == WAIT_OBJECT_0) return 1;
++    if (*error_code == ERROR_SUCCESS && wait_result == WAIT_FAILED) {
++        *error_code = GetLastError();
++    }
++    if (*error_code == ERROR_SUCCESS) *error_code = ERROR_PROCESS_ABORTED;
++    return 0;
++}
++
++static HRESULT wait_for_shortcut_helper_with_api(
++    HANDLE process,
++    DWORD timeout_milliseconds,
++    int *termination_confirmed,
++    electrobun_shortcut_wait_fn wait_fn,
++    electrobun_shortcut_terminate_fn terminate_fn) {
++    DWORD wait_result;
++
++    if (termination_confirmed == NULL || wait_fn == NULL || terminate_fn == NULL) return E_INVALIDARG;
++    *termination_confirmed = 1;
++    wait_result = wait_fn(process, timeout_milliseconds);
++    if (wait_result == WAIT_TIMEOUT) {
++        DWORD error_code;
++        *termination_confirmed = 0;
++        if (!terminate_shortcut_helper_and_confirm(
++                process, ERROR_TIMEOUT, wait_fn, terminate_fn, &error_code)) {
++            return HRESULT_FROM_WIN32(error_code);
++        }
++        *termination_confirmed = 1;
++        return HRESULT_FROM_WIN32(ERROR_TIMEOUT);
++    }
++    if (wait_result != WAIT_OBJECT_0) {
++        DWORD wait_error = wait_result == WAIT_FAILED ? GetLastError() : ERROR_PROCESS_ABORTED;
++        DWORD cleanup_error;
++        *termination_confirmed = 0;
++        if (!terminate_shortcut_helper_and_confirm(
++                process, ERROR_PROCESS_ABORTED, wait_fn, terminate_fn, &cleanup_error)) {
++            return HRESULT_FROM_WIN32(cleanup_error);
++        }
++        *termination_confirmed = 1;
++        return HRESULT_FROM_WIN32(wait_error ? wait_error : ERROR_PROCESS_ABORTED);
++    }
++    return S_OK;
++}
++
++static HRESULT wait_for_shortcut_helper(
++    HANDLE process,
++    DWORD timeout_milliseconds,
++    int *termination_confirmed) {
++    return wait_for_shortcut_helper_with_api(
++        process, timeout_milliseconds, termination_confirmed, WaitForSingleObject, TerminateProcess);
++}
++
++HRESULT electrobun_run_windows_shortcut_bounded(
++    const char *shortcut_path_utf8,
++    const char *target_path_utf8,
++    const char *working_dir_utf8,
++    const char *icon_path_utf8,
++    DWORD timeout_milliseconds,
++    int *termination_confirmed) {
++    const DWORD shortcut_timeout_milliseconds = 30000;
++    const wchar_t *shortcut_mode = L"--electrobun-create-shortcut";
++    HRESULT hr = E_FAIL;
++    wchar_t module_path[32768];
++    wchar_t *shortcut_path = NULL;
++    wchar_t *target_path = NULL;
++    wchar_t *working_dir = NULL;
++    wchar_t *icon_path = NULL;
++    wchar_t *command_line = NULL;
++    size_t command_capacity = 1;
++    size_t command_position = 0;
++    DWORD module_length;
++    DWORD child_exit_code = 1;
++    STARTUPINFOW startup_info;
++    PROCESS_INFORMATION process_info;
++    const wchar_t *arguments[6];
++    size_t i;
++
++    if (termination_confirmed == NULL) return E_INVALIDARG;
++    *termination_confirmed = 1;
++    if (timeout_milliseconds == 0 || timeout_milliseconds > shortcut_timeout_milliseconds) {
++        timeout_milliseconds = shortcut_timeout_milliseconds;
++    }
++
++    module_length = GetModuleFileNameW(NULL, module_path, (DWORD)(sizeof(module_path) / sizeof(module_path[0])));
++    if (module_length == 0) {
++        return HRESULT_FROM_WIN32(GetLastError());
++    }
++    if (module_length >= sizeof(module_path) / sizeof(module_path[0])) {
++        return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
++    }
++
++    hr = utf8_to_wide(shortcut_path_utf8, &shortcut_path);
++    if (FAILED(hr)) goto cleanup;
++    hr = utf8_to_wide(target_path_utf8, &target_path);
++    if (FAILED(hr)) goto cleanup;
++    hr = utf8_to_wide(working_dir_utf8, &working_dir);
++    if (FAILED(hr)) goto cleanup;
++    hr = utf8_to_wide(icon_path_utf8, &icon_path);
++    if (FAILED(hr)) goto cleanup;
++
++    arguments[0] = module_path;
++    arguments[1] = shortcut_mode;
++    arguments[2] = shortcut_path;
++    arguments[3] = target_path;
++    arguments[4] = working_dir;
++    arguments[5] = icon_path;
++    for (i = 0; i < sizeof(arguments) / sizeof(arguments[0]); i++) {
++        size_t length = wcslen(arguments[i]);
++        if (length > (SIZE_MAX - 3) / 2 || command_capacity > SIZE_MAX - (length * 2 + 3)) {
++            hr = E_OUTOFMEMORY;
++            goto cleanup;
++        }
++        command_capacity += length * 2 + 3;
++    }
++    if (command_capacity > 32767) {
++        hr = HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
++        goto cleanup;
++    }
++    command_line = (wchar_t *)calloc(command_capacity, sizeof(*command_line));
++    if (command_line == NULL) {
++        hr = E_OUTOFMEMORY;
++        goto cleanup;
++    }
++    for (i = 0; i < sizeof(arguments) / sizeof(arguments[0]); i++) {
++        if (i > 0 && !append_command_character(command_line, command_capacity, &command_position, L' ')) {
++            hr = E_OUTOFMEMORY;
++            goto cleanup;
++        }
++        if (!append_quoted_argument(command_line, command_capacity, &command_position, arguments[i])) {
++            hr = E_OUTOFMEMORY;
++            goto cleanup;
++        }
++    }
++    if (!append_command_character(command_line, command_capacity, &command_position, L'\0')) {
++        hr = E_OUTOFMEMORY;
++        goto cleanup;
++    }
++
++    memset(&startup_info, 0, sizeof(startup_info));
++    memset(&process_info, 0, sizeof(process_info));
++    startup_info.cb = sizeof(startup_info);
++    if (!CreateProcessW(
++            module_path,
++            command_line,
++            NULL,
++            NULL,
++            FALSE,
++            CREATE_NO_WINDOW,
++            NULL,
++            NULL,
++            &startup_info,
++            &process_info))
++    {
++        hr = HRESULT_FROM_WIN32(GetLastError());
++        goto cleanup;
++    }
++
++    hr = wait_for_shortcut_helper(
++        process_info.hProcess,
++        timeout_milliseconds,
++        &termination_confirmed);
++    if (hr == HRESULT_FROM_WIN32(ERROR_TIMEOUT) || FAILED(hr)) goto close_process;
++    if (!GetExitCodeProcess(process_info.hProcess, &child_exit_code)) {
++        hr = HRESULT_FROM_WIN32(GetLastError());
++        goto close_process;
++    }
++    hr = child_exit_code == 0 ? S_OK : HRESULT_FROM_WIN32(ERROR_INSTALL_FAILURE);
++
++close_process:
++    CloseHandle(process_info.hThread);
++    CloseHandle(process_info.hProcess);
++
++cleanup:
++    free(command_line);
++    free(icon_path);
++    free(working_dir);
++    free(target_path);
++    free(shortcut_path);
++    return hr;
++}
++
++#ifdef ELECTROBUN_WINDOWS_SHORTCUT_TESTING
++HRESULT electrobun_test_hung_windows_shortcut_helper(
++    DWORD timeout_milliseconds,
++    int *termination_confirmed) {
++    const wchar_t suffix[] = L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
++    wchar_t powershell_path[32768];
++    wchar_t command_line[] =
++        L"powershell.exe -NoProfile -NonInteractive -Command Start-Sleep -Seconds 60";
++    DWORD windows_length;
++    size_t suffix_length = sizeof(suffix) / sizeof(suffix[0]) - 1;
++    STARTUPINFOW startup_info;
++    PROCESS_INFORMATION process_info;
++    HRESULT hr;
++
++    if (termination_confirmed == NULL) return E_INVALIDARG;
++    *termination_confirmed = 0;
++    windows_length = GetWindowsDirectoryW(
++        powershell_path,
++        (UINT)(sizeof(powershell_path) / sizeof(powershell_path[0])));
++    if (windows_length == 0 || windows_length >= sizeof(powershell_path) / sizeof(powershell_path[0])) {
++        return HRESULT_FROM_WIN32(GetLastError());
++    }
++    if ((size_t)windows_length + suffix_length + 1 >= sizeof(powershell_path) / sizeof(powershell_path[0])) {
++        return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
++    }
++    memcpy(
++        powershell_path + windows_length,
++        suffix,
++        (suffix_length + 1) * sizeof(powershell_path[0]));
++
++    memset(&startup_info, 0, sizeof(startup_info));
++    memset(&process_info, 0, sizeof(process_info));
++    startup_info.cb = sizeof(startup_info);
++    if (!CreateProcessW(
++            powershell_path,
++            command_line,
++            NULL,
++            NULL,
++            FALSE,
++            CREATE_NO_WINDOW,
++            NULL,
++            NULL,
++            &startup_info,
++            &process_info))
++    {
++        return HRESULT_FROM_WIN32(GetLastError());
++    }
++
++    hr = wait_for_shortcut_helper(
++        process_info.hProcess,
++        timeout_milliseconds,
++        termination_confirmed);
++    if (hr == HRESULT_FROM_WIN32(ERROR_TIMEOUT) && *termination_confirmed) {
++        hr = S_OK;
++    } else if (hr == S_OK) {
++        hr = E_UNEXPECTED;
++    }
++    CloseHandle(process_info.hThread);
++    CloseHandle(process_info.hProcess);
++    return hr;
++}
++
++#ifdef ELECTROBUN_WINDOWS_SHORTCUT_TESTING
++typedef struct electrobun_shortcut_wait_test_state {
++    DWORD wait_calls;
++    DWORD terminate_calls;
++    DWORD requested_timeout;
++    DWORD confirmation_wait;
++    BOOL terminate_succeeds;
++    DWORD terminate_error;
++    UINT terminate_exit_code;
++} electrobun_shortcut_wait_test_state;
++
++static DWORD WINAPI electrobun_test_shortcut_wait(HANDLE process, DWORD timeout) {
++    electrobun_shortcut_wait_test_state *state = (electrobun_shortcut_wait_test_state *)process;
++    state->wait_calls++;
++    if (state->wait_calls == 1) {
++        state->requested_timeout = timeout;
++        SetLastError(ERROR_INVALID_HANDLE);
++        return WAIT_FAILED;
++    }
++    if (timeout != 5000) {
++        SetLastError(ERROR_INVALID_PARAMETER);
++        return WAIT_FAILED;
++    }
++    if (state->confirmation_wait == WAIT_FAILED) SetLastError(ERROR_INVALID_HANDLE);
++    return state->confirmation_wait;
++}
++
++static BOOL WINAPI electrobun_test_shortcut_terminate(HANDLE process, UINT exit_code) {
++    electrobun_shortcut_wait_test_state *state = (electrobun_shortcut_wait_test_state *)process;
++    state->terminate_calls++;
++    state->terminate_exit_code = exit_code;
++    if (!state->terminate_succeeds) SetLastError(state->terminate_error);
++    return state->terminate_succeeds;
++}
++
++HRESULT electrobun_test_shortcut_wait_failure_cleanup(void) {
++    electrobun_shortcut_wait_test_state state;
++    int termination_confirmed = 0;
++    HRESULT result;
++
++    memset(&state, 0, sizeof(state));
++    state.confirmation_wait = WAIT_OBJECT_0;
++    state.terminate_succeeds = TRUE;
++    result = wait_for_shortcut_helper_with_api(
++        (HANDLE)&state, 123, &termination_confirmed,
++        electrobun_test_shortcut_wait, electrobun_test_shortcut_terminate);
++    if (result != HRESULT_FROM_WIN32(ERROR_INVALID_HANDLE) || !termination_confirmed ||
++        state.wait_calls != 2 || state.terminate_calls != 1 || state.requested_timeout != 123 ||
++        state.terminate_exit_code != ERROR_PROCESS_ABORTED) return E_FAIL;
++
++    memset(&state, 0, sizeof(state));
++    state.confirmation_wait = WAIT_TIMEOUT;
++    state.terminate_succeeds = FALSE;
++    state.terminate_error = ERROR_ACCESS_DENIED;
++    termination_confirmed = 1;
++    result = wait_for_shortcut_helper_with_api(
++        (HANDLE)&state, 123, &termination_confirmed,
++        electrobun_test_shortcut_wait, electrobun_test_shortcut_terminate);
++    if (result != HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED) || termination_confirmed ||
++        state.wait_calls != 2 || state.terminate_calls != 1 || state.requested_timeout != 123 ||
++        state.terminate_exit_code != ERROR_PROCESS_ABORTED) return E_FAIL;
++    return S_OK;
++}
++#endif
++
++static int equal_wide_case_insensitive(const wchar_t *left, const wchar_t *right) {
++    return CompareStringOrdinal(left, -1, right, -1, TRUE) == CSTR_EQUAL;
++}
++
++HRESULT electrobun_verify_windows_shortcut(
++    const char *shortcut_path_utf8,
++    const char *target_path_utf8,
++    const char *working_dir_utf8,
++    const char *icon_path_utf8) {
++    HRESULT hr;
++    int initialized = 0;
++    wchar_t *shortcut_path = NULL;
++    wchar_t *target_path = NULL;
++    wchar_t *working_dir = NULL;
++    wchar_t *icon_path = NULL;
++    wchar_t actual_target[MAX_PATH] = {0};
++    wchar_t actual_working_dir[MAX_PATH] = {0};
++    wchar_t actual_icon[MAX_PATH] = {0};
++    int icon_index = -1;
++    IShellLinkW *link = NULL;
++    IPersistFile *persist = NULL;
++
++    hr = utf8_to_wide(shortcut_path_utf8, &shortcut_path);
++    if (FAILED(hr)) goto cleanup;
++    hr = utf8_to_wide(target_path_utf8, &target_path);
++    if (FAILED(hr)) goto cleanup;
++    hr = utf8_to_wide(working_dir_utf8, &working_dir);
++    if (FAILED(hr)) goto cleanup;
++    hr = utf8_to_wide(icon_path_utf8, &icon_path);
++    if (FAILED(hr)) goto cleanup;
++
++    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
++    if (hr == RPC_E_CHANGED_MODE) {
++        // COM is already initialized on this thread; use its existing apartment.
++        hr = S_OK;
++    } else if (FAILED(hr)) {
++        goto cleanup;
++    } else {
++        initialized = 1;
++    }
++
++    hr = CoCreateInstance(
++        &CLSID_ElectrobunShellLink,
++        NULL,
++        CLSCTX_INPROC_SERVER,
++        &IID_ElectrobunShellLinkW,
++        (void **)&link);
++    if (FAILED(hr)) goto cleanup;
++    hr = IShellLinkW_QueryInterface(link, &IID_ElectrobunPersistFile, (void **)&persist);
++    if (FAILED(hr)) goto cleanup;
++    hr = IPersistFile_Load(persist, shortcut_path, STGM_READ);
++    if (FAILED(hr)) goto cleanup;
++    hr = IShellLinkW_GetPath(link, actual_target, MAX_PATH, NULL, SLGP_RAWPATH);
++    if (FAILED(hr)) goto cleanup;
++    hr = IShellLinkW_GetWorkingDirectory(link, actual_working_dir, MAX_PATH);
++    if (FAILED(hr)) goto cleanup;
++    hr = IShellLinkW_GetIconLocation(link, actual_icon, MAX_PATH, &icon_index);
++    if (FAILED(hr)) goto cleanup;
++    if (!equal_wide_case_insensitive(actual_target, target_path) ||
++        !equal_wide_case_insensitive(actual_working_dir, working_dir) ||
++        !equal_wide_case_insensitive(actual_icon, icon_path) || icon_index != 0) {
++        hr = HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
++    }
++
++cleanup:
++    if (persist != NULL) IPersistFile_Release(persist);
++    if (link != NULL) IShellLinkW_Release(link);
++    if (initialized) CoUninitialize();
++    free(icon_path);
++    free(working_dir);
++    free(target_path);
++    free(shortcut_path);
++    return hr;
++}
++#endif

@@ -1,0 +1,306 @@
+import { createHash } from 'node:crypto'
+import {
+  copyFileSync,
+  createReadStream,
+  createWriteStream,
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  unlinkSync,
+} from 'node:fs'
+import { join, resolve } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { pipeline } from 'node:stream/promises'
+import { Readable } from 'node:stream'
+
+export const ELECTROBUN_VERSION = '2.0.1'
+export const ELECTROBUN_SOURCE_COMMIT = '8d09d15db791f346e419efd452d6759750addb62'
+export const ZIG_VERSION = '0.16.0'
+export const ZIG_WINDOWS_X64_URL =
+  'https://ziglang.org/download/0.16.0/zig-x86_64-windows-0.16.0.zip'
+export const ZIG_WINDOWS_X64_SHA256 =
+  '68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e'
+export const ZIG_WINDOWS_X64_SIZE = 97_217_739
+
+const ELECTROBUN_SOURCE_URL = 'https://github.com/blackboardsh/electrobun.git'
+const sourcePatchPath =
+  'apps/desktop/shell/vendor/electrobun-2.0.1/patches/windows-shortcut-com.patch'
+
+export function validateWindowsDevkitManifest(manifest) {
+  if (
+    manifest?.schemaVersion !== 1 ||
+    manifest?.product?.name !== 'electrobun' ||
+    manifest?.product?.version !== ELECTROBUN_VERSION ||
+    manifest?.target?.os !== 'win' ||
+    manifest?.target?.arch !== 'x64' ||
+    manifest?.layout?.runtime?.extractor !== 'extractor.exe'
+  ) {
+    throw new Error('Hutch core does not match the pinned Electrobun 2.0.1 Windows x64 devkit')
+  }
+  return manifest.layout.runtime.extractor
+}
+
+export function assertWindowsX64GuiExecutable(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 0x100 || bytes.toString('ascii', 0, 2) !== 'MZ') {
+    throw new Error('Patched Electrobun extractor is not a valid PE executable')
+  }
+  const peOffset = bytes.readUInt32LE(0x3c)
+  if (
+    peOffset < 0x40 ||
+    peOffset + 0x5e > bytes.length ||
+    bytes.toString('ascii', peOffset, peOffset + 4) !== 'PE\0\0'
+  ) {
+    throw new Error('Patched Electrobun extractor has an invalid PE header')
+  }
+  if (bytes.readUInt16LE(peOffset + 4) !== 0x8664) {
+    throw new Error('Patched Electrobun extractor is not Windows x64')
+  }
+  const optionalHeaderOffset = peOffset + 24
+  if (bytes.readUInt16LE(optionalHeaderOffset) !== 0x20b) {
+    throw new Error('Patched Electrobun extractor does not use the PE32+ format')
+  }
+  if (bytes.readUInt16LE(optionalHeaderOffset + 68) !== 2) {
+    throw new Error('Patched Electrobun extractor must retain the Windows GUI subsystem')
+  }
+}
+
+export async function sha256File(path) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
+  return hash.digest('hex')
+}
+
+function hardlinkOrCopy(source, destination) {
+  try {
+    linkSync(source, destination)
+  } catch (error) {
+    if (!['EACCES', 'EMLINK', 'EPERM', 'EXDEV', 'ENOTSUP'].includes(error.code)) throw error
+    copyFileSync(source, destination)
+  }
+}
+
+function copyDirectoryWithHardlinks(source, destination) {
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    const sourcePath = join(source, entry.name)
+    const destinationPath = join(destination, entry.name)
+    const info = lstatSync(sourcePath)
+    if (info.isSymbolicLink()) throw new Error('Electrobun core must not contain symbolic links')
+    if (info.isDirectory()) {
+      mkdirSync(destinationPath)
+      copyDirectoryWithHardlinks(sourcePath, destinationPath)
+    } else if (info.isFile()) {
+      hardlinkOrCopy(sourcePath, destinationPath)
+    } else {
+      throw new Error('Electrobun core contains an unsupported filesystem object')
+    }
+  }
+}
+
+export function copyTreeWithHardlinks(sourceRoot, destinationRoot) {
+  if (existsSync(destinationRoot)) {
+    throw new Error('Patched Electrobun core destination already exists')
+  }
+  mkdirSync(destinationRoot, { recursive: true })
+  copyDirectoryWithHardlinks(sourceRoot, destinationRoot)
+}
+
+export async function installPatchedExtractor({
+  officialCoreRoot,
+  patchedCoreRoot,
+  builtExtractor,
+}) {
+  const manifest = JSON.parse(readFileSync(join(officialCoreRoot, 'native-devkit.json'), 'utf8'))
+  const extractorName = validateWindowsDevkitManifest(manifest)
+  const officialExtractor = join(officialCoreRoot, extractorName)
+  const patchedExtractor = join(patchedCoreRoot, extractorName)
+  if (!lstatSync(officialExtractor).isFile()) {
+    throw new Error('Pinned Electrobun core extractor is missing')
+  }
+
+  const builtBytes = readFileSync(builtExtractor)
+  assertWindowsX64GuiExecutable(builtBytes)
+  const officialSha256Before = await sha256File(officialExtractor)
+  const builtSha256 = createHash('sha256').update(builtBytes).digest('hex')
+
+  copyTreeWithHardlinks(officialCoreRoot, patchedCoreRoot)
+  unlinkSync(patchedExtractor)
+  copyFileSync(builtExtractor, patchedExtractor)
+
+  if ((await sha256File(officialExtractor)) !== officialSha256Before) {
+    throw new Error(
+      'Building the patched core modified Hutch’s official cached Electrobun extractor'
+    )
+  }
+  if ((await sha256File(patchedExtractor)) !== builtSha256) {
+    throw new Error('Patched Electrobun core does not contain the built extractor bytes')
+  }
+  return { extractorName, officialSha256Before, builtSha256 }
+}
+
+export function run(command, args, { cwd, env, capture = false, spawnProcess = spawnSync } = {}) {
+  const result = spawnProcess(command, args, {
+    cwd,
+    env,
+    encoding: 'utf8',
+    maxBuffer: 8 * 1024 * 1024,
+    stdio: capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0) {
+    const detail = result.stderr?.trim()
+    throw new Error(`${command} exited with status ${result.status}${detail ? `: ${detail}` : ''}`)
+  }
+  return capture ? result.stdout.trim() : ''
+}
+
+export async function downloadPinnedZig(
+  archivePath,
+  {
+    fetchImpl = fetch,
+    expectedSize = ZIG_WINDOWS_X64_SIZE,
+    expectedSha256 = ZIG_WINDOWS_X64_SHA256,
+  } = {}
+) {
+  const response = await fetchImpl(ZIG_WINDOWS_X64_URL, { redirect: 'follow' })
+  if (!response.ok || !response.body) {
+    throw new Error(`Could not download pinned Zig ${ZIG_VERSION}`)
+  }
+  if (new URL(response.url).hostname !== 'ziglang.org') {
+    throw new Error('Pinned Zig download redirected away from ziglang.org')
+  }
+  await pipeline(Readable.fromWeb(response.body), createWriteStream(archivePath, { flags: 'wx' }))
+  if (statSync(archivePath).size !== expectedSize) {
+    throw new Error('Pinned Zig Windows archive has an unexpected size')
+  }
+  if ((await sha256File(archivePath)) !== expectedSha256) {
+    throw new Error('Pinned Zig Windows archive failed its official SHA-256 check')
+  }
+}
+
+function ensurePinnedUpstream(sourceRoot, runCommand = run) {
+  runCommand('git', ['init', sourceRoot])
+  runCommand('git', ['-C', sourceRoot, 'remote', 'add', 'origin', ELECTROBUN_SOURCE_URL])
+  runCommand('git', ['-C', sourceRoot, 'fetch', '--depth=1', 'origin', ELECTROBUN_SOURCE_COMMIT])
+  runCommand('git', ['-C', sourceRoot, 'checkout', '--detach', 'FETCH_HEAD'])
+  const actual = runCommand('git', ['-C', sourceRoot, 'rev-parse', 'HEAD'], { capture: true })
+  if (actual !== ELECTROBUN_SOURCE_COMMIT) {
+    throw new Error('Fetched Electrobun source does not match the pinned upstream commit')
+  }
+}
+
+export async function buildPatchedWindowsInstaller({
+  repositoryRoot = resolve(import.meta.dirname, '..'),
+  env = process.env,
+  platform = process.platform,
+  arch = process.arch,
+  runCommand = run,
+  fetchImpl = fetch,
+  zigArchiveSize = ZIG_WINDOWS_X64_SIZE,
+  zigArchiveSha256 = ZIG_WINDOWS_X64_SHA256,
+} = {}) {
+  if (platform !== 'win32' || arch !== 'x64') {
+    throw new Error('The patched Electrobun installer build requires a native Windows x64 runner')
+  }
+  const runnerTemp = env.RUNNER_TEMP
+  if (
+    env.GITHUB_ACTIONS !== 'true' ||
+    !runnerTemp ||
+    !env.GITHUB_RUN_ID ||
+    !env.GITHUB_RUN_ATTEMPT
+  ) {
+    throw new Error(
+      'The patched Electrobun installer build requires a disposable GitHub Actions runner'
+    )
+  }
+
+  const scratch = mkdtempSync(join(runnerTemp, 'adea-electrobun-shortcut-'))
+  let hutchHome
+  const shellRoot = join(repositoryRoot, 'apps', 'desktop', 'shell')
+
+  try {
+    hutchHome = mkdtempSync(join(runnerTemp, 'adea-hutch-'))
+    const childEnv = { ...env, HUTCH_HOME: hutchHome }
+    runCommand('bun', ['x', '--bun', 'electrobun', 'prepare'], { cwd: shellRoot, env: childEnv })
+
+    const sourceRoot = join(scratch, 'electrobun-source')
+    const archivePath = join(scratch, 'zig-windows-x64.zip')
+    const zigRoot = join(scratch, 'zig-toolchain')
+    mkdirSync(zigRoot)
+    ensurePinnedUpstream(sourceRoot, runCommand)
+
+    const patchPath = join(repositoryRoot, sourcePatchPath)
+    runCommand('git', ['-C', sourceRoot, 'apply', '--check', patchPath])
+    runCommand('git', ['-C', sourceRoot, 'apply', patchPath])
+    runCommand('git', ['-C', sourceRoot, 'diff', '--check'])
+
+    await downloadPinnedZig(archivePath, {
+      fetchImpl,
+      expectedSize: zigArchiveSize,
+      expectedSha256: zigArchiveSha256,
+    })
+    const systemRoot = env.SystemRoot ?? env.WINDIR
+    if (!systemRoot) throw new Error('Windows system directory is unavailable')
+    const bsdtar = join(systemRoot, 'System32', 'tar.exe')
+    if (!/^bsdtar\s/i.test(runCommand(bsdtar, ['--version'], { capture: true }))) {
+      throw new Error('Windows extractor build requires the qualified system bsdtar')
+    }
+    runCommand(bsdtar, ['-xf', archivePath, '-C', zigRoot])
+    const zig = join(zigRoot, 'zig-x86_64-windows-0.16.0', 'zig.exe')
+    if (runCommand(zig, ['version'], { capture: true }) !== ZIG_VERSION) {
+      throw new Error('Downloaded Zig executable does not report the pinned version')
+    }
+
+    const extractorRoot = join(sourceRoot, 'package', 'src', 'extractor')
+    const zigEnv = {
+      ...childEnv,
+      ZIG_LOCAL_CACHE_DIR: join(scratch, 'zig-local-cache'),
+      ZIG_GLOBAL_CACHE_DIR: join(scratch, 'zig-global-cache'),
+    }
+    runCommand(zig, ['build', 'test', '-Doptimize=ReleaseFast'], {
+      cwd: extractorRoot,
+      env: zigEnv,
+    })
+    runCommand(zig, ['build', '-Doptimize=ReleaseFast'], { cwd: extractorRoot, env: zigEnv })
+    const builtExtractor = join(extractorRoot, 'zig-out', 'bin', 'extractor.exe')
+    assertWindowsX64GuiExecutable(readFileSync(builtExtractor))
+
+    const officialCoreRoot = join(
+      hutchHome,
+      'releases',
+      'electrobun',
+      ELECTROBUN_VERSION,
+      'windows-x64'
+    )
+    const patchedCoreRoot = join(scratch, 'patched-electrobun-core')
+    const patchedIdentity = await installPatchedExtractor({
+      officialCoreRoot,
+      patchedCoreRoot,
+      builtExtractor,
+    })
+    const buildEnv = { ...childEnv, HUTCH_ELECTROBUN_DEVKIT_ROOT: patchedCoreRoot }
+    runCommand('bun', ['x', '--bun', 'electrobun', 'build', '--env=stable'], {
+      cwd: shellRoot,
+      env: buildEnv,
+    })
+    if (!existsSync(join(shellRoot, 'artifacts', 'win-x64-Adea-Setup.zip'))) {
+      throw new Error('Patched Electrobun build did not produce the Windows installer ZIP')
+    }
+    console.log(
+      `Built Electrobun ${ELECTROBUN_VERSION} source ${ELECTROBUN_SOURCE_COMMIT}; ` +
+        `Zig ${ZIG_VERSION}; extractor SHA-256 ${patchedIdentity.builtSha256}`
+    )
+  } finally {
+    if (hutchHome) rmSync(hutchHome, { recursive: true, force: true })
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  await buildPatchedWindowsInstaller()
+}

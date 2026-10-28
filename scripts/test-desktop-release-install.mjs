@@ -13,6 +13,7 @@ import {
   readSync,
   closeSync,
   readdirSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
@@ -38,6 +39,307 @@ export function assertCiInstallerContext(env, platform, host, arch) {
   }[platform]
   if (!expected || `${host}/${arch}` !== expected)
     throw new Error('Native installer test requires matching OS/architecture')
+}
+export function assertWindowsShortcutQualificationContext(env, platform, host, arch) {
+  assertCiInstallerContext(env, platform, host, arch)
+  if (
+    platform !== 'windows-x64' ||
+    env.GITHUB_EVENT_NAME !== 'push' ||
+    env.GITHUB_REPOSITORY !== 'adea-ai/adea' ||
+    env.GITHUB_REF !== 'refs/heads/fix/windows-shortcut-creation-20261027' ||
+    env.PUBLISH_RELEASE !== 'false'
+  )
+    throw new Error('Windows shortcut qualification requires its exact non-publishing branch run')
+}
+export function assertWindowsShortcutQualificationEvidence(
+  { markers, shortcutCount },
+  installedVersion,
+  expectedVersion
+) {
+  const found = new Set(markers)
+  if (
+    shortcutCount !== 2 ||
+    !found.has('Created Windows shortcut:') ||
+    !found.has('windows integration: complete') ||
+    !found.has('Installation completed successfully!')
+  )
+    throw new Error('Installer did not complete both Windows shortcut operations')
+  if (installedVersion !== expectedVersion) throw new Error('Installed native version mismatch')
+  return {
+    desktopShortcut: true,
+    startMenuShortcut: true,
+    shortcutCount,
+  }
+}
+export function terminateWindowsInstallerTree(pid, env, invoke = execFileSync) {
+  if (!Number.isSafeInteger(pid) || pid < 1 || !env.SystemRoot) return false
+  try {
+    invoke(
+      win32.join(env.SystemRoot, 'System32', 'taskkill.exe'),
+      ['/PID', String(pid), '/T', '/F'],
+      {
+        env,
+        timeout: 5000,
+        maxBuffer: 1024,
+        stdio: ['ignore', 'ignore', 'ignore'],
+        windowsHide: true,
+      }
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+const closedWindowsChildren = new WeakSet()
+const observedWindowsChildren = new WeakSet()
+function observeWindowsChildClose(child) {
+  if (!child || typeof child.once !== 'function' || observedWindowsChildren.has(child)) return
+  observedWindowsChildren.add(child)
+  child.once('close', () => closedWindowsChildren.add(child))
+}
+export function waitForWindowsChildClose(child, timeoutMilliseconds) {
+  observeWindowsChildClose(child)
+  if (closedWindowsChildren.has(child)) return Promise.resolve(true)
+  return new Promise((resolveResult) => {
+    let settled = false
+    const finish = (closed) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolveResult(closed)
+    }
+    const timer = setTimeout(() => finish(false), timeoutMilliseconds)
+    child.once('close', () => {
+      closedWindowsChildren.add(child)
+      finish(true)
+    })
+  })
+}
+export function readWindowsGuardedWorkerPid(contents, expectedNonce) {
+  const match = /^([a-f0-9]{48})\n([1-9]\d*)\n$/.exec(contents)
+  if (!match || match[1] !== expectedNonce) throw new Error('Guarded worker PID identity mismatch')
+  const pid = Number(match[2])
+  if (!Number.isSafeInteger(pid) || pid < 1 || String(pid) !== match[2])
+    throw new Error('Guarded worker PID is invalid')
+  return pid
+}
+export function terminateWindowsOwnedGuardedWorkerTree(
+  child,
+  expectedPid,
+  env,
+  invoke = execFileSync
+) {
+  if (
+    !child ||
+    !Number.isSafeInteger(expectedPid) ||
+    expectedPid < 1 ||
+    child.pid !== expectedPid ||
+    !env.SystemRoot ||
+    child.exitCode !== null ||
+    child.signalCode !== null ||
+    closedWindowsChildren.has(child)
+  )
+    return 'owned-process-unavailable'
+  const executable = win32.join(env.SystemRoot, 'System32', 'taskkill.exe')
+  try {
+    invoke(executable, ['/PID', String(expectedPid), '/T', '/F'], {
+      env,
+      timeout: 5000,
+      maxBuffer: 1024,
+      encoding: 'utf8',
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    return 'stopped'
+  } catch (error) {
+    if (error?.code === 'ETIMEDOUT') return 'taskkill-timeout'
+    if (error?.code === 'ENOENT') return 'taskkill-not-found'
+    if (Number.isInteger(error?.status)) return 'taskkill-exit-failed'
+    return 'taskkill-launch-failed'
+  }
+}
+function lastWindowsGuardedWorkerCleanupPhase(output) {
+  let phase = 'startup'
+  for (const match of String(output ?? '').matchAll(
+    /phase:(identity-query|identity-verified|taskkill-resolve|taskkill-start|taskkill-done|exit-wait|exit-wait-complete);/g
+  ))
+    phase = match[1]
+  return phase
+}
+export function terminateWindowsGuardedWorker(pid, env, invoke = execFileSync) {
+  if (
+    !Number.isSafeInteger(pid) ||
+    pid < 1 ||
+    !env.SystemRoot ||
+    !env.ADEA_RELEASE_WORKER_EXECUTABLE
+  )
+    return 'configuration-unavailable'
+  const executable = win32.join(
+    env.SystemRoot,
+    'System32',
+    'WindowsPowerShell',
+    'v1.0',
+    'powershell.exe'
+  )
+  const script = `$ErrorActionPreference = 'Stop'
+function Write-CleanupPhase([string]$phase) { [Console]::Write("phase:$phase;"); [Console]::Out.Flush() }
+$targetId = [int]$env:ADEA_RELEASE_WORKER_PID_TO_STOP
+$expectedExecutable = [IO.Path]::GetFullPath($env:ADEA_RELEASE_WORKER_EXECUTABLE)
+Write-CleanupPhase 'identity-query'
+try { $worker = [Diagnostics.Process]::GetProcessById($targetId) } catch [ArgumentException] { [Console]::Write('result:absent;'); exit 0 } catch { [Console]::Write('result:process-query-failed;'); exit 0 }
+try { $actualExecutable = [IO.Path]::GetFullPath([string]$worker.MainModule.FileName) } catch { [Console]::Write('result:process-query-failed;'); exit 0 }
+if (-not [String]::Equals($actualExecutable, $expectedExecutable, [StringComparison]::OrdinalIgnoreCase)) { [Console]::Write('result:identity-mismatch;'); exit 0 }
+Write-CleanupPhase 'identity-verified'
+Write-CleanupPhase 'taskkill-resolve'
+$taskkill = [IO.Path]::Combine($env:SystemRoot, 'System32\\taskkill.exe')
+Write-CleanupPhase 'taskkill-start'
+& $taskkill /PID $targetId /T /F 2>$null | Out-Null
+Write-CleanupPhase 'taskkill-done'
+Write-CleanupPhase 'exit-wait'
+try {
+  if ($worker.WaitForExit(5000)) { Write-CleanupPhase 'exit-wait-complete'; [Console]::Write('result:stopped;'); exit 0 }
+} catch { [Console]::Write('result:process-query-failed;'); exit 0 }
+[Console]::Write('result:timeout;')
+exit 0`
+  try {
+    const result = invoke(executable, ['-NoProfile', '-NonInteractive', '-Command', script], {
+      env: { ...env, ADEA_RELEASE_WORKER_PID_TO_STOP: String(pid) },
+      // PowerShell startup and local process identity checks precede/verify the five-second wait.
+      timeout: 15_000,
+      maxBuffer: 1024,
+      encoding: 'utf8',
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    const resultText = String(result ?? '').trim()
+    for (const status of [
+      'stopped',
+      'absent',
+      'identity-mismatch',
+      'timeout',
+      'process-query-failed',
+    ])
+      if (resultText === status || resultText.endsWith(`result:${status};`)) return status
+    return 'powershell-result-unrecognized'
+  } catch (error) {
+    const phase = lastWindowsGuardedWorkerCleanupPhase(error?.stdout)
+    if (error?.code === 'ETIMEDOUT') return `powershell-timeout:${phase}`
+    if (error?.code === 'ENOENT') return 'powershell-not-found'
+    if (Number.isInteger(error?.status)) return `powershell-exit-failed:${phase}`
+    return `powershell-launch-failed:${phase}`
+  }
+}
+async function cleanupWindowsShortcutProcessesCore(
+  { child, nativeChild, env, installerEnv = env, nonce },
+  adapters = {}
+) {
+  const {
+    exists = existsSync,
+    read = (path) => readFileSync(path, 'utf8'),
+    killInstallerTree = terminateWindowsInstallerTree,
+    killGuardedWorker = terminateWindowsGuardedWorker,
+    killOwnedGuardedWorkerTree = terminateWindowsOwnedGuardedWorkerTree,
+    waitForClose = waitForWindowsChildClose,
+  } = adapters
+  let installerTree = 'already-exited'
+  let guardedWorker = 'not-running'
+  let nativeAppCleanup
+  if (child.exitCode === null && child.signalCode === null) {
+    installerTree = killInstallerTree(child.pid, installerEnv) ? 'requested' : 'request-failed'
+  }
+
+  const ackPath = env.ADEA_RELEASE_WORKER_ACK
+  const pidPath = env.ADEA_RELEASE_WORKER_PID
+  const hasAck = ackPath && exists(ackPath)
+  const hasPid = pidPath && exists(pidPath)
+  if (hasAck && read(ackPath) !== `${nonce}\n`)
+    return { confirmed: false, installerTree, guardedWorker: 'identity-mismatch' }
+  if (hasAck && !hasPid) return { confirmed: false, installerTree, guardedWorker: 'pid-missing' }
+  if (hasPid) {
+    let pid
+    try {
+      pid = readWindowsGuardedWorkerPid(read(pidPath), nonce)
+    } catch {
+      return { confirmed: false, installerTree, guardedWorker: 'identity-mismatch' }
+    }
+    if (nativeChild?.pid === pid) {
+      guardedWorker = killOwnedGuardedWorkerTree(nativeChild, pid, installerEnv)
+      if (guardedWorker === 'stopped') nativeAppCleanup = 'stopped'
+      if (guardedWorker === 'stopped' && !(await waitForClose(nativeChild, 5000)))
+        return {
+          confirmed: false,
+          installerTree,
+          guardedWorker: 'owned-child-close-unconfirmed',
+          nativeAppCleanup: 'unconfirmed',
+        }
+    } else {
+      guardedWorker = killGuardedWorker(pid, installerEnv)
+    }
+    if (guardedWorker !== 'stopped' && guardedWorker !== 'absent')
+      return { confirmed: false, installerTree, guardedWorker }
+  }
+  if (!(await waitForClose(child, 5000)))
+    return {
+      confirmed: false,
+      installerTree: installerTree === 'request-failed' ? 'request-failed' : 'unconfirmed',
+      guardedWorker,
+      nativeAppCleanup,
+    }
+  if (installerTree === 'request-failed') installerTree = 'already-exited'
+  return { confirmed: true, installerTree, guardedWorker, nativeAppCleanup }
+}
+async function cleanupOwnedWindowsNativeChild(child, waitForClose) {
+  if (!child) return { confirmed: true, status: 'not-running' }
+  let status = 'already-exited'
+  if (child.exitCode === null && child.signalCode === null) {
+    try {
+      status = child.kill() ? 'requested' : 'request-failed'
+    } catch {
+      status = 'request-failed'
+    }
+  }
+  if (!(await waitForClose(child, 5000))) return { confirmed: false, status: 'unconfirmed' }
+  return {
+    confirmed: true,
+    status: status === 'requested' ? 'stopped' : 'already-exited',
+  }
+}
+export async function cleanupWindowsShortcutProcesses(
+  { nativeChild, ...installer },
+  adapters = {}
+) {
+  const cleanup = await cleanupWindowsShortcutProcessesCore({ ...installer, nativeChild }, adapters)
+  if (!nativeChild) return cleanup
+  const native = await cleanupOwnedWindowsNativeChild(
+    nativeChild,
+    adapters.waitForClose ?? waitForWindowsChildClose
+  )
+  return {
+    ...cleanup,
+    confirmed: cleanup.confirmed && native.confirmed,
+    nativeAppCleanup: cleanup.nativeAppCleanup ?? native.status,
+  }
+}
+export function shouldLaunchWindowsShortcutQualificationRuntime({
+  childExitCode,
+  installed,
+  completed,
+  successful,
+  shortcutCount,
+  workerStarted,
+  runtimeStarted,
+  elapsedMilliseconds,
+}) {
+  return (
+    childExitCode === 0 &&
+    installed &&
+    completed &&
+    successful &&
+    shortcutCount === 2 &&
+    !workerStarted &&
+    !runtimeStarted &&
+    elapsedMilliseconds >= 5000
+  )
 }
 export function validateNativeIdentity(identity) {
   if (
@@ -297,6 +599,7 @@ export function preflightWorkerGuard(runtime, profile, env, cwd) {
       new URL('./desktop-worker-preflight-entry.mjs', import.meta.url)
     ),
     ADEA_RELEASE_WORKER_ACK: join(profile, 'preflight.ack'),
+    ADEA_RELEASE_WORKER_PID: join(profile, 'preflight.pid'),
     ADEA_RELEASE_WORKER_PERMIT: join(profile, 'preflight.permit'),
   }
   const output = execFileSync(
@@ -336,6 +639,7 @@ export function captureSafeProcessOutput(child, label, log, limit = 64 * 1024) {
     'Installing application files...',
     'Creating shortcuts and integration...',
     'Installation completed successfully.',
+    'Installation completed successfully!',
     'Installation failed.',
     'windows integration: validate identity',
     'windows integration: validate root identity',
@@ -352,6 +656,7 @@ export function captureSafeProcessOutput(child, label, log, limit = 64 * 1024) {
     'windows integration: write manifest',
     'windows integration: write shortcuts',
     'Created Windows shortcut:',
+    'Windows shortcut helper termination could not be confirmed',
     'windows integration: register uninstall entry',
     'windows integration: complete',
     'AccessDenied',
@@ -375,7 +680,7 @@ export function captureSafeProcessOutput(child, label, log, limit = 64 * 1024) {
       const text = tail + data.toString('utf8')
       for (const marker of markers) if (text.includes(marker)) found.add(marker)
       let offset = 0
-      while (shortcutCount < 2) {
+      while (shortcutCount < 3) {
         const index = text.indexOf(shortcutMarker, offset)
         if (index < 0) break
         if (index + shortcutMarker.length > tail.length) shortcutCount++
@@ -384,11 +689,17 @@ export function captureSafeProcessOutput(child, label, log, limit = 64 * 1024) {
       tail = text.slice(-overlap)
     })
   }
-  return () => {
+  const flush = () => {
     log.push(
       `\n${label} output: markers=${JSON.stringify(markers.filter((marker) => found.has(marker)))}, shortcutCount=${shortcutCount}, limitReached=${remaining === 0}\n`
     )
   }
+  flush.summary = () => ({
+    markers: markers.filter((marker) => found.has(marker)),
+    shortcutCount,
+    limitReached: remaining === 0,
+  })
+  return flush
 }
 export function readBoundedTrace(path) {
   const fd = openSync(path, 'r')
@@ -439,8 +750,10 @@ export function finalizeSmoke(
           'probe-method-mismatch',
           'probe-origin-mismatch',
           'probe-origin-absent',
+          'probe-origin-absent-same-origin',
           'probe-origin-null',
           'probe-origin-other',
+          'probe-host-mismatch',
           'probe-referrer-absent',
           'probe-referrer-root',
           'probe-referrer-other',
@@ -494,7 +807,10 @@ const defaultAdapters = {
   spawn,
   fetch: globalThis.fetch,
   delay: installerDelay,
+  now: () => Date.now(),
   tempRoot: tmpdir,
+  cleanupWindowsShortcutProcesses,
+  prepareCiPreload,
 }
 export async function runInstallerSmoke({
   argv = process.argv,
@@ -511,10 +827,16 @@ export async function runInstallerSmoke({
     spawn: spawnChild,
     fetch,
     delay,
+    now,
     tempRoot,
+    cleanupWindowsShortcutProcesses: cleanupShortcuts,
+    prepareCiPreload: preparePreload,
   } = { ...defaultAdapters, ...adapters }
   const [platform, installerArg, archiveArg, outArg] = argv.slice(2)
-  assertCiInstallerContext(processEnv, platform, host, arch)
+  const shortcutQualification = processEnv.ADEA_WINDOWS_SHORTCUT_QUALIFICATION === 'true'
+  if (shortcutQualification)
+    assertWindowsShortcutQualificationContext(processEnv, platform, host, arch)
+  else assertCiInstallerContext(processEnv, platform, host, arch)
   const identity = {
     tag: processEnv.RELEASE_TAG,
     sourceSha: processEnv.SOURCE_SHA,
@@ -624,7 +946,7 @@ export async function runInstallerSmoke({
       'dev.adea.desktop/stable/app/Resources'
     )
   }
-  env.BUN_OPTIONS = prepareCiPreload(incoming, host)
+  env.BUN_OPTIONS = preparePreload(incoming, host)
   installerEnv.BUN_OPTIONS = env.BUN_OPTIONS
   const installedLauncher =
     platform === 'macos-arm64'
@@ -637,6 +959,10 @@ export async function runInstallerSmoke({
   env.ADEA_RELEASE_WORKER_ENTRY = join(installed, 'app/bun/index.js')
   env.ADEA_RELEASE_WORKER_ACK = join(profile, 'worker-guard.ack')
   env.ADEA_RELEASE_WORKER_PERMIT = join(profile, 'worker-guard.permit')
+  if (shortcutQualification) {
+    env.ADEA_RELEASE_WORKER_PID = join(profile, 'worker-guard.pid')
+    env.ADEA_RELEASE_WORKER_EXECUTABLE = installedRuntime
+  }
   // Prove the actual packaged runtime honors the preload before an installer can auto-launch.
   const runtimeEntry =
     platform === 'macos-arm64'
@@ -664,162 +990,351 @@ export async function runInstallerSmoke({
     env: installerEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   })
+  observeWindowsChildClose(child)
   child.on('error', () => log.push('\ninstaller process error\n'))
   const installerOutput = captureSafeProcessOutput(child, 'installer', log)
   let nativeOutput
   let nativeChild
   let installedObserved = false
+  let installedAt
   let runtimeVerified = false
   let lastProbeError = 'not attempted'
+  let shortcutCleanup = 'not-required'
+  let installerTreeCleanup = 'not-required'
+  let guardedWorkerCleanup = 'not-required'
+  let nativeChildCleanup = 'not-required'
+  let profileCleanup = 'not-required'
+  let guardedWorkerPid
+  let smokeError
   try {
-    const deadline = Date.now() + 120_000
-    let launched = false
-    let installedAt
-    let rendererEvidence
-    while (Date.now() < deadline) {
-      const macLaunchRecorded = platform !== 'macos-arm64' || validateMacLaunchRequest(installerEnv)
-      if (child.exitCode !== null && child.exitCode !== 0)
-        throw new Error('Installer exited unsuccessfully')
-      if (
-        (child.exitCode === 0 ||
-          (platform !== 'macos-arm64' && existsSync(env.ADEA_RELEASE_WORKER_ACK))) &&
-        existsSync(join(installed, 'version.json')) &&
-        existsSync(join(installed, 'app/client/index.html')) &&
-        existsSync(join(installed, 'main.js')) &&
-        existsSync(join(installed, 'build.json')) &&
-        existsSync(env.ADEA_RELEASE_WORKER_ENTRY) &&
-        existsSync(installedRuntime) &&
-        existsSync(installedLauncher)
-      ) {
-        installedObserved = true
-        const installedVersion = JSON.parse(
-          readFileSync(join(installed, 'version.json'), 'utf8')
-        ).version
-        if (installedVersion !== version) throw new Error('Installed native version mismatch')
-        if (
-          createHash('sha256')
-            .update(readFileSync(join(installed, 'main.js')))
-            .digest('hex') !== installedMainDigest ||
-          createHash('sha256')
-            .update(readFileSync(join(installed, 'build.json')))
-            .digest('hex') !== buildDigest ||
-          createHash('sha256').update(readFileSync(env.ADEA_RELEASE_WORKER_ENTRY)).digest('hex') !==
-            installedWorkerDigest ||
-          createHash('sha256').update(readFileSync(installedLauncher)).digest('hex') !==
-            installedLauncherDigest
-        )
-          throw new Error('Installer wrapper is not installed payload evidence')
-        const grantPending =
-          existsSync(env.ADEA_RELEASE_WORKER_ACK) && !existsSync(env.ADEA_RELEASE_WORKER_PERMIT)
-        if (!runtimeVerified || grantPending) {
+    await (async () => {
+      if (shortcutQualification) {
+        const deadline = now() + 120_000
+        let installedVersion
+        while (now() < deadline) {
+          if (child.exitCode !== null && child.exitCode !== 0)
+            throw new Error('Installer exited unsuccessfully')
           if (
-            createHash('sha256').update(readFileSync(installedRuntime)).digest('hex') !==
-            runtimeDigest
+            existsSync(join(installed, 'version.json')) &&
+            existsSync(join(installed, 'app/client/index.html')) &&
+            existsSync(join(installed, 'main.js')) &&
+            existsSync(join(installed, 'build.json')) &&
+            existsSync(env.ADEA_RELEASE_WORKER_ENTRY) &&
+            existsSync(installedRuntime) &&
+            existsSync(installedLauncher)
+          ) {
+            installedObserved = true
+            installedAt ??= now()
+            installedVersion = JSON.parse(
+              readFileSync(join(installed, 'version.json'), 'utf8')
+            ).version
+            if (installedVersion !== version) throw new Error('Installed native version mismatch')
+            const installedMatches =
+              createHash('sha256')
+                .update(readFileSync(join(installed, 'main.js')))
+                .digest('hex') === installedMainDigest &&
+              createHash('sha256')
+                .update(readFileSync(join(installed, 'build.json')))
+                .digest('hex') === buildDigest &&
+              createHash('sha256')
+                .update(readFileSync(env.ADEA_RELEASE_WORKER_ENTRY))
+                .digest('hex') === installedWorkerDigest &&
+              createHash('sha256').update(readFileSync(installedLauncher)).digest('hex') ===
+                installedLauncherDigest &&
+              createHash('sha256').update(readFileSync(installedRuntime)).digest('hex') ===
+                runtimeDigest
+            if (!installedMatches)
+              throw new Error('Installer wrapper is not installed payload evidence')
+          }
+          if (existsSync(env.ADEA_RELEASE_WORKER_ACK)) {
+            if (
+              readFileSync(env.ADEA_RELEASE_WORKER_ACK, 'utf8') !==
+              env.ADEA_RELEASE_RENDERER_NONCE + '\n'
+            )
+              throw new Error('Worker guard acknowledgement mismatch')
+            if (existsSync(env.ADEA_RELEASE_WORKER_PERMIT))
+              throw new Error('Shortcut qualification must not release the installed app worker')
+            guardedWorkerPid = readWindowsGuardedWorkerPid(
+              readFileSync(env.ADEA_RELEASE_WORKER_PID, 'utf8'),
+              env.ADEA_RELEASE_RENDERER_NONCE
+            )
+            if (nativeChild && guardedWorkerPid !== nativeChild.pid)
+              throw new Error('Worker guard PID differs from the launched runtime')
+          }
+          const summary = installerOutput.summary()
+          const completed = summary.markers.includes('windows integration: complete')
+          const successful = summary.markers.includes('Installation completed successfully!')
+          const workerStarted =
+            existsSync(env.ADEA_RELEASE_WORKER_ACK) || existsSync(env.ADEA_RELEASE_WORKER_PID)
+          if (
+            shortcutQualification &&
+            shouldLaunchWindowsShortcutQualificationRuntime({
+              childExitCode: child.exitCode,
+              installed: installedObserved,
+              completed,
+              successful,
+              shortcutCount: summary.shortcutCount,
+              workerStarted,
+              runtimeStarted: nativeChild !== undefined,
+              elapsedMilliseconds: installedAt === undefined ? 0 : now() - installedAt,
+            })
+          ) {
+            nativeChild = spawnChild(installedRuntime, [join(installed, 'main.js')], {
+              cwd: incoming,
+              env,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            })
+            observeWindowsChildClose(nativeChild)
+            nativeOutput = captureSafeProcessOutput(nativeChild, 'native', log)
+            nativeChild.on('error', () => log.push('\nnative process error\n'))
+          }
+          if (
+            installedObserved &&
+            completed &&
+            successful &&
+            summary.shortcutCount === 2 &&
+            child.exitCode === 0 &&
+            existsSync(env.ADEA_RELEASE_WORKER_ACK)
+          ) {
+            const shortcutEvidence = assertWindowsShortcutQualificationEvidence(
+              summary,
+              installedVersion,
+              version
+            )
+            if (JSON.stringify([installer, archive].map(digest)) !== JSON.stringify(before))
+              throw new Error('Tested artifacts changed during installation')
+            const cleanup = await cleanupShortcuts({
+              child,
+              nativeChild,
+              env,
+              installerEnv,
+              nonce: env.ADEA_RELEASE_RENDERER_NONCE,
+            })
+            installerTreeCleanup = cleanup.installerTree
+            guardedWorkerCleanup = cleanup.guardedWorker
+            nativeChildCleanup = cleanup.nativeAppCleanup ?? 'not-running'
+            if (!cleanup.confirmed) {
+              shortcutCleanup = 'unconfirmed'
+              throw new Error('Could not confirm bounded installer and app-worker cleanup')
+            }
+            shortcutCleanup = 'confirmed'
+            if (existsSync(env.ADEA_RELEASE_WORKER_PERMIT))
+              throw new Error('Shortcut qualification unexpectedly released the app worker')
+            const assets = [installer, archive].map(digest)
+            writeFileSync(
+              out,
+              JSON.stringify(
+                {
+                  schema: 1,
+                  ...identity,
+                  platform,
+                  installed: true,
+                  ...shortcutEvidence,
+                  assets,
+                  scope:
+                    'native Windows installer completed its integration stage and created both shortcuts with the app worker held at the CI guard; app launch and renderer qualification are not claimed',
+                },
+                null,
+                2
+              ) + '\n'
+            )
+            return
+          }
+          if (
+            nativeChild?.exitCode !== null &&
+            nativeChild?.exitCode !== undefined &&
+            !workerStarted
           )
-            throw new Error('Installed runtime differs from published archive')
-          runtimeVerified = true
+            throw new Error('Installed runtime exited before worker guard acknowledgement')
+          if (child.exitCode !== null && child.exitCode !== 0)
+            throw new Error('Installer exited unsuccessfully')
+          if (
+            child.exitCode === 0 &&
+            (!installedObserved || !completed || !successful || summary.shortcutCount !== 2)
+          )
+            throw new Error('Installer exited before shortcut qualification completed')
+          await delay(500)
         }
-        installedAt ??= Date.now()
-        if (
-          !nativeChild &&
-          !existsSync(env.ADEA_RELEASE_WORKER_ACK) &&
-          !existsSync(env.ADEA_RELEASE_RENDERER_OUTPUT) &&
-          (platform === 'macos-arm64'
-            ? child.exitCode === 0 && macLaunchRecorded
-            : Date.now() - installedAt > 5000)
-        ) {
-          // Launch the actual installed binary with deterministic CI environment if OS auto-launch did not carry it.
-          nativeChild = spawnChild(installedLauncher, [], {
-            cwd: incoming,
-            env,
-            stdio: ['ignore', 'pipe', 'pipe'],
-          })
-          nativeOutput = captureSafeProcessOutput(nativeChild, 'native', log)
-          nativeChild.on('error', () => log.push('\nnative process error\n'))
-        }
+        throw new Error('Windows shortcut qualification exceeded its two-minute bound')
+      }
+      const deadline = now() + 120_000
+      let launched = false
+      let rendererEvidence
+      while (now() < deadline) {
+        const macLaunchRecorded =
+          platform !== 'macos-arm64' || validateMacLaunchRequest(installerEnv)
         if (child.exitCode !== null && child.exitCode !== 0)
           throw new Error('Installer exited unsuccessfully')
-        if (existsSync(env.ADEA_RELEASE_WORKER_ACK)) {
+        if (
+          (child.exitCode === 0 ||
+            (platform !== 'macos-arm64' && existsSync(env.ADEA_RELEASE_WORKER_ACK))) &&
+          existsSync(join(installed, 'version.json')) &&
+          existsSync(join(installed, 'app/client/index.html')) &&
+          existsSync(join(installed, 'main.js')) &&
+          existsSync(join(installed, 'build.json')) &&
+          existsSync(env.ADEA_RELEASE_WORKER_ENTRY) &&
+          existsSync(installedRuntime) &&
+          existsSync(installedLauncher)
+        ) {
+          installedObserved = true
+          const installedVersion = JSON.parse(
+            readFileSync(join(installed, 'version.json'), 'utf8')
+          ).version
+          if (installedVersion !== version) throw new Error('Installed native version mismatch')
           if (
-            readFileSync(env.ADEA_RELEASE_WORKER_ACK, 'utf8') !==
-            env.ADEA_RELEASE_RENDERER_NONCE + '\n'
+            createHash('sha256')
+              .update(readFileSync(join(installed, 'main.js')))
+              .digest('hex') !== installedMainDigest ||
+            createHash('sha256')
+              .update(readFileSync(join(installed, 'build.json')))
+              .digest('hex') !== buildDigest ||
+            createHash('sha256')
+              .update(readFileSync(env.ADEA_RELEASE_WORKER_ENTRY))
+              .digest('hex') !== installedWorkerDigest ||
+            createHash('sha256').update(readFileSync(installedLauncher)).digest('hex') !==
+              installedLauncherDigest
           )
-            throw new Error('Worker guard acknowledgement mismatch')
-          if (!existsSync(env.ADEA_RELEASE_WORKER_PERMIT))
-            writeFileSync(env.ADEA_RELEASE_WORKER_PERMIT, env.ADEA_RELEASE_RENDERER_NONCE + '\n', {
-              flag: 'wx',
-            })
-        }
-        try {
-          const response = await fetch(
-            `http://127.0.0.1:${env.ADEA_SHELL_PORT}/adea-desktop-target.json`,
-            { signal: AbortSignal.timeout(1000) }
-          )
-          const target = await response.json()
-          const targetMatches =
-            response.ok &&
-            target.mode === 'release' &&
-            target.cloudOrigin === recordedTarget.cloudOrigin
-          lastProbeError = targetMatches ? 'target-ok' : `target-mismatch (HTTP ${response.status})`
-          if (
-            targetMatches &&
-            child.exitCode === 0 &&
-            macLaunchRecorded &&
-            existsSync(env.ADEA_RELEASE_WORKER_PERMIT) &&
-            existsSync(env.ADEA_RELEASE_RENDERER_OUTPUT)
-          ) {
-            rendererEvidence = JSON.parse(readFileSync(env.ADEA_RELEASE_RENDERER_OUTPUT, 'utf8'))
-            validateRendererEvidence(rendererEvidence, `http://127.0.0.1:${env.ADEA_SHELL_PORT}`)
-            launched = true
-            break
+            throw new Error('Installer wrapper is not installed payload evidence')
+          const grantPending =
+            existsSync(env.ADEA_RELEASE_WORKER_ACK) && !existsSync(env.ADEA_RELEASE_WORKER_PERMIT)
+          if (!runtimeVerified || grantPending) {
+            if (
+              createHash('sha256').update(readFileSync(installedRuntime)).digest('hex') !==
+              runtimeDigest
+            )
+              throw new Error('Installed runtime differs from published archive')
+            runtimeVerified = true
           }
-        } catch {
-          lastProbeError = 'probe-failed'
+          installedAt ??= now()
+          if (
+            !nativeChild &&
+            !existsSync(env.ADEA_RELEASE_WORKER_ACK) &&
+            !existsSync(env.ADEA_RELEASE_RENDERER_OUTPUT) &&
+            (platform === 'macos-arm64'
+              ? child.exitCode === 0 && macLaunchRecorded
+              : now() - installedAt > 5000)
+          ) {
+            // Launch the actual installed binary with deterministic CI environment if OS auto-launch did not carry it.
+            nativeChild = spawnChild(installedLauncher, [], {
+              cwd: incoming,
+              env,
+              stdio: ['ignore', 'pipe', 'pipe'],
+            })
+            nativeOutput = captureSafeProcessOutput(nativeChild, 'native', log)
+            nativeChild.on('error', () => log.push('\nnative process error\n'))
+          }
+          if (child.exitCode !== null && child.exitCode !== 0)
+            throw new Error('Installer exited unsuccessfully')
+          if (existsSync(env.ADEA_RELEASE_WORKER_ACK)) {
+            if (
+              readFileSync(env.ADEA_RELEASE_WORKER_ACK, 'utf8') !==
+              env.ADEA_RELEASE_RENDERER_NONCE + '\n'
+            )
+              throw new Error('Worker guard acknowledgement mismatch')
+            if (!existsSync(env.ADEA_RELEASE_WORKER_PERMIT))
+              writeFileSync(
+                env.ADEA_RELEASE_WORKER_PERMIT,
+                env.ADEA_RELEASE_RENDERER_NONCE + '\n',
+                {
+                  flag: 'wx',
+                }
+              )
+          }
+          try {
+            const response = await fetch(
+              `http://127.0.0.1:${env.ADEA_SHELL_PORT}/adea-desktop-target.json`,
+              { signal: AbortSignal.timeout(1000) }
+            )
+            const target = await response.json()
+            const targetMatches =
+              response.ok &&
+              target.mode === 'release' &&
+              target.cloudOrigin === recordedTarget.cloudOrigin
+            lastProbeError = targetMatches
+              ? 'target-ok'
+              : `target-mismatch (HTTP ${response.status})`
+            if (
+              targetMatches &&
+              child.exitCode === 0 &&
+              macLaunchRecorded &&
+              existsSync(env.ADEA_RELEASE_WORKER_PERMIT) &&
+              existsSync(env.ADEA_RELEASE_RENDERER_OUTPUT)
+            ) {
+              rendererEvidence = JSON.parse(readFileSync(env.ADEA_RELEASE_RENDERER_OUTPUT, 'utf8'))
+              validateRendererEvidence(rendererEvidence, `http://127.0.0.1:${env.ADEA_SHELL_PORT}`)
+              launched = true
+              break
+            }
+          } catch {
+            lastProbeError = 'probe-failed'
+          }
         }
+        await delay(500)
       }
-      await delay(500)
-    }
-    if (!launched)
-      throw new Error(
-        'Installer did not produce the expected installed app and release client server'
+      if (!launched)
+        throw new Error(
+          'Installer did not produce the expected installed app and release client server'
+        )
+      await delay(3000)
+      if (platform === 'macos-arm64' && !validateMacLaunchRequest(installerEnv))
+        throw new Error('Extractor launch request is missing')
+      rendererEvidence = JSON.parse(readFileSync(env.ADEA_RELEASE_RENDERER_OUTPUT, 'utf8'))
+      validateRendererEvidence(rendererEvidence, `http://127.0.0.1:${env.ADEA_SHELL_PORT}`)
+      const response = await fetch(`http://127.0.0.1:${env.ADEA_SHELL_PORT}/`, {
+        signal: AbortSignal.timeout(1000),
+      })
+      if (!response.ok || !/<html|<!doctype/i.test(await response.text()))
+        throw new Error('Installed app exited during startup')
+      rendererEvidence = JSON.parse(readFileSync(env.ADEA_RELEASE_RENDERER_OUTPUT, 'utf8'))
+      validateRendererEvidence(rendererEvidence, `http://127.0.0.1:${env.ADEA_SHELL_PORT}`)
+      if (platform === 'macos-arm64' && !validateMacLaunchRequest(installerEnv))
+        throw new Error('Extractor launch request is missing')
+      const assets = [installer, archive].map(digest)
+      if (JSON.stringify(assets) !== JSON.stringify(before))
+        throw new Error('Tested artifacts changed during installation')
+      writeFileSync(
+        out,
+        JSON.stringify(
+          {
+            schema: 2,
+            ...identity,
+            platform,
+            installed: true,
+            launched: true,
+            rendererReady: true,
+            rendererEvidence,
+            assets,
+            scope:
+              'installed payload bytes and visible native DOM with two animation-frame samples; not product/native-profile acceptance',
+          },
+          null,
+          2
+        ) + '\n'
       )
-    await delay(3000)
-    if (platform === 'macos-arm64' && !validateMacLaunchRequest(installerEnv))
-      throw new Error('Extractor launch request is missing')
-    rendererEvidence = JSON.parse(readFileSync(env.ADEA_RELEASE_RENDERER_OUTPUT, 'utf8'))
-    validateRendererEvidence(rendererEvidence, `http://127.0.0.1:${env.ADEA_SHELL_PORT}`)
-    const response = await fetch(`http://127.0.0.1:${env.ADEA_SHELL_PORT}/`, {
-      signal: AbortSignal.timeout(1000),
-    })
-    if (!response.ok || !/<html|<!doctype/i.test(await response.text()))
-      throw new Error('Installed app exited during startup')
-    rendererEvidence = JSON.parse(readFileSync(env.ADEA_RELEASE_RENDERER_OUTPUT, 'utf8'))
-    validateRendererEvidence(rendererEvidence, `http://127.0.0.1:${env.ADEA_SHELL_PORT}`)
-    if (platform === 'macos-arm64' && !validateMacLaunchRequest(installerEnv))
-      throw new Error('Extractor launch request is missing')
-    const assets = [installer, archive].map(digest)
-    if (JSON.stringify(assets) !== JSON.stringify(before))
-      throw new Error('Tested artifacts changed during installation')
-    writeFileSync(
-      out,
-      JSON.stringify(
-        {
-          schema: 2,
-          ...identity,
-          platform,
-          installed: true,
-          launched: true,
-          rendererReady: true,
-          rendererEvidence,
-          assets,
-          scope:
-            'installed payload bytes and visible native DOM with two animation-frame samples; not product/native-profile acceptance',
-        },
-        null,
-        2
-      ) + '\n'
-    )
-  } finally {
+    })()
+  } catch (error) {
+    smokeError = error
+  }
+  let cleanupError
+  if (shortcutQualification && shortcutCleanup === 'not-required') {
+    try {
+      const cleanup = await cleanupShortcuts({
+        child,
+        nativeChild,
+        env,
+        installerEnv,
+        nonce: env.ADEA_RELEASE_RENDERER_NONCE,
+      })
+      installerTreeCleanup = cleanup.installerTree
+      guardedWorkerCleanup = cleanup.guardedWorker
+      nativeChildCleanup = cleanup.nativeAppCleanup ?? 'not-running'
+      shortcutCleanup = cleanup.confirmed ? 'confirmed' : 'unconfirmed'
+    } catch (error) {
+      shortcutCleanup = 'unconfirmed'
+      cleanupError = error
+    }
+  }
+  {
     if (platform === 'windows-x64' && child.exitCode === null && child.signalCode === null) {
       log.push(`\ninstaller child PowerShell: ${windowsInstallerChildStatus(child.pid, env)}\n`)
     }
@@ -828,14 +1343,50 @@ export async function runInstallerSmoke({
       logPath: `${out}.log`,
       log,
       state: () =>
-        `\nsmoke state: installed=${installedObserved}, installerExit=${child.exitCode}, installerSignal=${child.signalCode}, nativeExit=${nativeChild?.exitCode}, guardAck=${existsSync(env.ADEA_RELEASE_WORKER_ACK)}, permit=${existsSync(env.ADEA_RELEASE_WORKER_PERMIT)}, rendererProof=${existsSync(env.ADEA_RELEASE_RENDERER_OUTPUT)}, lastProbe=${lastProbeError}\n` +
+        `\nsmoke state: installed=${installedObserved}, installerExit=${child.exitCode}, installerSignal=${child.signalCode}, nativeExit=${nativeChild?.exitCode}, guardAck=${existsSync(env.ADEA_RELEASE_WORKER_ACK)}, permit=${existsSync(env.ADEA_RELEASE_WORKER_PERMIT)}, rendererProof=${existsSync(env.ADEA_RELEASE_RENDERER_OUTPUT)}, lastProbe=${lastProbeError}, shortcutCleanup=${shortcutCleanup}, installerTreeCleanup=${installerTreeCleanup}, guardedWorkerCleanup=${guardedWorkerCleanup}, nativeChildCleanup=${nativeChildCleanup}, profileCleanup=${profileCleanup}\n` +
         `owned paths: channel=${existsSync(dirname(dirname(installed)))}, app=${existsSync(dirname(installed))}, partial=${existsSync(join(dirname(dirname(installed)), 'self-extraction.partial'))}, version=${existsSync(join(installed, 'version.json'))}, main=${existsSync(join(installed, 'main.js'))}, build=${existsSync(join(installed, 'build.json'))}, worker=${existsSync(env.ADEA_RELEASE_WORKER_ENTRY)}, client=${existsSync(join(installed, 'app/client/index.html'))}, runtime=${existsSync(installedRuntime)}, launcher=${existsSync(installedLauncher)}\n`,
       child,
       nativeChild,
       flushes: [installerOutput, ...(nativeOutput ? [nativeOutput] : [])],
     })
+    let profileCleanupError = 'not-attempted'
+    if (shortcutQualification) {
+      if (shortcutCleanup === 'unconfirmed') {
+        profileCleanup = 'retained-until-runner-shutdown'
+      } else {
+        try {
+          rmSync(profile, { recursive: true, force: true })
+          profileCleanup = 'removed'
+          profileCleanupError = 'none'
+        } catch (error) {
+          profileCleanup = 'failed'
+          profileCleanupError = ['EPERM', 'EACCES', 'EBUSY', 'ENOTEMPTY', 'ENOENT'].includes(
+            error?.code
+          )
+            ? error.code
+            : 'other'
+          try {
+            rmSync(out, { force: true })
+          } catch {
+            // Do not replace the cleanup failure with receipt cleanup diagnostics.
+          }
+        }
+      }
+      try {
+        writeFileSync(
+          `${out}.log`,
+          `${readFileSync(`${out}.log`, 'utf8')}\nqualification cleanup: process=${shortcutCleanup}, profile=${profileCleanup}, profileError=${profileCleanupError}\n`
+        )
+      } catch {
+        // The GitHub-hosted runner still retires the disposable profile on teardown.
+      }
+      if (profileCleanup === 'failed')
+        cleanupError = new Error('Could not remove the disposable Windows installer profile')
+    }
     // The disposable hosted runner retires the isolated profile and app children.
   }
+  if (cleanupError) throw cleanupError
+  if (smokeError) throw smokeError
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
   await runInstallerSmoke()

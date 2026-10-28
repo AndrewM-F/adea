@@ -96,6 +96,10 @@ export async function guardedWorkerStart(runtime, env, globals = globalThis) {
   trace('guard-installed')
   if (!Reflect.set(globals, 'Worker', denyWorker) || globals.Worker !== denyWorker)
     throw new Error('Cannot block nested workers')
+  // The native installer may exit before this guarded runtime; let the
+  // disposable qualification harness identify this exact process safely.
+  if (env.ADEA_RELEASE_WORKER_PID)
+    writeFileSync(env.ADEA_RELEASE_WORKER_PID, `${nonce}\n${process.pid}\n`, { flag: 'wx' })
   writeFileSync(ack, nonce + '\n', { flag: 'wx' })
   const deadline = Date.now() + 90_000
   while (Date.now() < deadline) {

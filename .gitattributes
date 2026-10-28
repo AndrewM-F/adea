@@ -7,3 +7,5 @@
 *.webp binary
 *.ico binary
 *.pdf binary
+# Unified diff context lines mark empty lines with one required leading space.
+apps/desktop/shell/vendor/electrobun-2.0.1/patches/*.patch whitespace=-blank-at-eol

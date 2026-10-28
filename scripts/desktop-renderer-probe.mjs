@@ -25,6 +25,22 @@ export function validateRendererEvidence(value, origin) {
     throw new Error('Native renderer evidence is incomplete')
   return true
 }
+
+// The desktop shell's trusted loopback gate requires the exact bound Host and
+// accepts a missing Origin only for a browser-marked same-origin request. The
+// CI renderer probe uses the same rule, with an exact root Referer as an extra
+// constraint because it only accepts evidence from the injected page at '/'.
+export function hasTrustedRendererOrigin(request, origin) {
+  const expectedHost = new URL(origin).host
+  if (request.headers.get('host') !== expectedHost) return false
+  const requestOrigin = request.headers.get('origin')
+  if (requestOrigin === origin) return true
+  if (requestOrigin !== null) return false
+  return (
+    request.headers.get('sec-fetch-site') === 'same-origin' &&
+    request.headers.get('referer') === `${origin}/`
+  )
+}
 // Only generated, relative module-preload paths are eligible for diagnostic output.
 const packagedAssetPath = /^\/start-assets\/[A-Za-z0-9_-]{1,80}-[A-Za-z0-9_-]{8}\.js$/
 export async function packagedPreloads(html) {
@@ -193,7 +209,7 @@ export function installRendererProbe(
           if (
             url.pathname !== `/__adea_release_stage/${nonce}` ||
             request.method !== 'POST' ||
-            request.headers.get('origin') !== origin
+            !hasTrustedRendererOrigin(request, origin)
           )
             return new Response(null, { status: 403 })
           try {
@@ -245,10 +261,16 @@ export function installRendererProbe(
           }
         }
         if (url.pathname.startsWith('/__adea_release_probe/')) {
+          const trustedOrigin = hasTrustedRendererOrigin(request, origin)
+          if (trustedOrigin && request.headers.get('origin') === null) {
+            observe('probe-origin-absent-same-origin')
+            observe('probe-referrer-root')
+            observe('probe-fetch-site-same-origin')
+          }
           if (
             url.pathname !== `/__adea_release_probe/${nonce}` ||
             request.method !== 'POST' ||
-            request.headers.get('origin') !== origin
+            !trustedOrigin
           ) {
             observe('probe-request-rejected')
             if (url.pathname !== `/__adea_release_probe/${nonce}`) observe('probe-path-mismatch')
@@ -282,6 +304,7 @@ export function installRendererProbe(
                 )
               }
             }
+            if (request.headers.get('host') !== new URL(origin).host) observe('probe-host-mismatch')
             return new Response(null, { status: 403 })
           }
           try {

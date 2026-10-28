@@ -5,6 +5,9 @@ import {
   extractPreflightRuntime,
   verifyPayloadEntries,
   assertCiInstallerContext,
+  assertWindowsShortcutQualificationContext,
+  assertWindowsShortcutQualificationEvidence,
+  readWindowsGuardedWorkerPid,
   validateNativeIdentity,
   embeddedArchiveMatches,
   isolatedInstallerEnv,
@@ -22,6 +25,12 @@ import {
   macLaunchShim,
   validateMacLaunchRequest,
   windowsInstallerChildStatus,
+  terminateWindowsInstallerTree,
+  terminateWindowsGuardedWorker,
+  terminateWindowsOwnedGuardedWorkerTree,
+  cleanupWindowsShortcutProcesses,
+  shouldLaunchWindowsShortcutQualificationRuntime,
+  waitForWindowsChildClose,
 } from './test-desktop-release-install.mjs'
 
 test('Windows installer child snapshot retains only fixed states and is bounded', () => {
@@ -68,6 +77,514 @@ const identity = {
   runId: '123',
   runAttempt: 2,
 }
+test('Windows shortcut qualification is restricted to its exact non-publishing hosted push', () => {
+  const env = {
+    CI: 'true',
+    GITHUB_ACTIONS: 'true',
+    RUNNER_ENVIRONMENT: 'github-hosted',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REPOSITORY: 'adea-ai/adea',
+    GITHUB_REF: 'refs/heads/fix/windows-shortcut-creation-20261027',
+    PUBLISH_RELEASE: 'false',
+  }
+  expect(() =>
+    assertWindowsShortcutQualificationContext(env, 'windows-x64', 'win32', 'x64')
+  ).not.toThrow()
+  for (const change of [
+    { GITHUB_EVENT_NAME: 'pull_request' },
+    { GITHUB_REPOSITORY: 'attacker/adea' },
+    { GITHUB_REF: 'refs/heads/main' },
+    { PUBLISH_RELEASE: 'true' },
+  ]) {
+    expect(() =>
+      assertWindowsShortcutQualificationContext(
+        { ...env, ...change },
+        'windows-x64',
+        'win32',
+        'x64'
+      )
+    ).toThrow()
+  }
+  expect(() =>
+    assertWindowsShortcutQualificationContext(env, 'linux-x64', 'linux', 'x64')
+  ).toThrow()
+})
+
+test('shortcut qualification requires the installer completion markers and exact installed version', () => {
+  const summary = {
+    markers: [
+      'windows integration: complete',
+      'Installation completed successfully!',
+      'Created Windows shortcut:',
+    ],
+    shortcutCount: 2,
+  }
+  expect(
+    assertWindowsShortcutQualificationEvidence(summary, '0.0.0-dev.123', '0.0.0-dev.123')
+  ).toEqual({ desktopShortcut: true, startMenuShortcut: true, shortcutCount: 2 })
+  expect(() =>
+    assertWindowsShortcutQualificationEvidence({ ...summary, shortcutCount: 1 }, 'v', 'v')
+  ).toThrow('both Windows shortcut operations')
+  expect(() =>
+    assertWindowsShortcutQualificationEvidence(
+      {
+        ...summary,
+        markers: summary.markers.filter((marker) => marker !== 'windows integration: complete'),
+      },
+      'v',
+      'v'
+    )
+  ).toThrow('both Windows shortcut operations')
+  expect(() =>
+    assertWindowsShortcutQualificationEvidence(summary, '0.0.0', '0.0.0-dev.123')
+  ).toThrow('version mismatch')
+})
+
+test('Windows qualification cleanup targets only the installer PID tree with a finite bound', () => {
+  const calls: unknown[][] = []
+  const invoke = (...args: unknown[]) => {
+    calls.push(args)
+    return Buffer.alloc(0)
+  }
+  expect(terminateWindowsInstallerTree(42, { SystemRoot: 'C:\\Windows' }, invoke as any)).toBe(true)
+  const [path, args, options] = calls[0] as [
+    string,
+    string[],
+    { timeout: number; maxBuffer: number; env: Record<string, string> },
+  ]
+  expect(path).toBe('C:\\Windows\\System32\\taskkill.exe')
+  expect(args).toEqual(['/PID', '42', '/T', '/F'])
+  expect(options.timeout).toBe(5000)
+  expect(options.maxBuffer).toBe(1024)
+  expect(options.env.SystemRoot).toBe('C:\\Windows')
+  expect(terminateWindowsInstallerTree(0, { SystemRoot: 'C:\\Windows' }, invoke as any)).toBe(false)
+  expect(terminateWindowsInstallerTree(42, {}, invoke as any)).toBe(false)
+  expect(calls).toHaveLength(1)
+  expect(
+    terminateWindowsInstallerTree(42, { SystemRoot: 'C:\\Windows' }, (() => {
+      throw new Error('private child output')
+    }) as any)
+  ).toBe(false)
+})
+
+test('Windows qualification does not claim cleanup from an exit code before child close', async () => {
+  const { EventEmitter } = require('node:events')
+  const closed = new EventEmitter() as EventEmitter & {
+    exitCode: number | null
+    signalCode: string | null
+  }
+  closed.exitCode = 0
+  closed.signalCode = null
+  const observed = waitForWindowsChildClose(closed, 100)
+  setTimeout(() => {
+    closed.emit('close')
+  }, 5)
+  expect(await observed).toBe(true)
+
+  const stuck = new EventEmitter() as EventEmitter & {
+    exitCode: number | null
+    signalCode: string | null
+  }
+  // An exit code does not prove inherited stdio handles and the child tree closed.
+  stuck.exitCode = 0
+  stuck.signalCode = null
+  expect(await waitForWindowsChildClose(stuck, 5)).toBe(false)
+})
+
+test('qualification retains the profile when installer close has not been observed', async () => {
+  const child = { pid: 22, exitCode: 0, signalCode: null, once() {} }
+  const result = await cleanupWindowsShortcutProcesses(
+    { child: child as any, env: {}, nonce: 'a'.repeat(48) },
+    { waitForClose: async () => false }
+  )
+  expect(result).toEqual({
+    confirmed: false,
+    installerTree: 'unconfirmed',
+    guardedWorker: 'not-running',
+  })
+})
+
+test('shortcut qualification starts one installed runtime only after complete bounded install evidence', () => {
+  const exact = {
+    childExitCode: 0,
+    installed: true,
+    completed: true,
+    successful: true,
+    shortcutCount: 2,
+    workerStarted: false,
+    runtimeStarted: false,
+    elapsedMilliseconds: 5000,
+  }
+  expect(shouldLaunchWindowsShortcutQualificationRuntime(exact)).toBe(true)
+  for (const patch of [
+    { childExitCode: null },
+    { installed: false },
+    { completed: false },
+    { successful: false },
+    { shortcutCount: 1 },
+    { workerStarted: true },
+    { runtimeStarted: true },
+    { elapsedMilliseconds: 4999 },
+  ])
+    expect(shouldLaunchWindowsShortcutQualificationRuntime({ ...exact, ...patch })).toBe(false)
+})
+
+test('guarded worker PID is bound to the random qualification nonce', () => {
+  const nonce = 'a'.repeat(48)
+  expect(readWindowsGuardedWorkerPid(`${nonce}\n1572\n`, nonce)).toBe(1572)
+  for (const contents of [`${'b'.repeat(48)}\n1572\n`, `${nonce}\n0\n`, `${nonce}\n1.5\n`])
+    expect(() => readWindowsGuardedWorkerPid(contents, nonce)).toThrow()
+})
+
+test('owned guarded worker cleanup uses the exact spawned PID and a bounded taskkill tree request', () => {
+  const calls: unknown[][] = []
+  const child = { pid: 1572, exitCode: null, signalCode: null }
+  const invoke = (...args: unknown[]) => {
+    calls.push(args)
+    return ''
+  }
+  const env = { SystemRoot: 'C:\\Windows' }
+  expect(terminateWindowsOwnedGuardedWorkerTree(child, 1572, env, invoke as any)).toBe('stopped')
+  const [path, args, options] = calls[0] as [
+    string,
+    string[],
+    { timeout: number; maxBuffer: number; env: Record<string, string> },
+  ]
+  expect(path).toBe('C:\\Windows\\System32\\taskkill.exe')
+  expect(args).toEqual(['/PID', '1572', '/T', '/F'])
+  expect(options.timeout).toBe(5000)
+  expect(options.maxBuffer).toBe(1024)
+  expect(terminateWindowsOwnedGuardedWorkerTree(child, 1573, env, invoke as any)).toBe(
+    'owned-process-unavailable'
+  )
+  expect(
+    terminateWindowsOwnedGuardedWorkerTree({ ...child, exitCode: 0 }, 1572, env, invoke as any)
+  ).toBe('owned-process-unavailable')
+  expect(
+    terminateWindowsOwnedGuardedWorkerTree(child, 1572, env, (() => {
+      throw Object.assign(new Error('taskkill timeout'), { code: 'ETIMEDOUT' })
+    }) as any)
+  ).toBe('taskkill-timeout')
+})
+
+test('qualification stops a nonce-bound owned worker without a PowerShell CIM lookup', async () => {
+  const nonce = 'e'.repeat(48)
+  const files = new Map([
+    ['ack', `${nonce}\n`],
+    ['pid', `${nonce}\n1572\n`],
+  ])
+  const nativeChild: any = {
+    pid: 1572,
+    exitCode: null,
+    signalCode: null,
+    kill: () => {
+      throw new Error('taskkill tree already stopped the owned child')
+    },
+    once(event: string, listener: () => void) {
+      if (event === 'close') this.onClose = listener
+    },
+    onClose: undefined,
+  }
+  const installerChild = { pid: 22, exitCode: 0, signalCode: null, once() {} }
+  const killed: Array<[number, number]> = []
+  const result = await cleanupWindowsShortcutProcesses(
+    {
+      child: installerChild as any,
+      nativeChild,
+      env: {
+        ADEA_RELEASE_WORKER_ACK: 'ack',
+        ADEA_RELEASE_WORKER_PID: 'pid',
+      },
+      nonce,
+    },
+    {
+      exists: (path: string) => files.has(path),
+      read: (path: string) => files.get(path),
+      killOwnedGuardedWorkerTree: (child: any, pid: number) => {
+        killed.push([child.pid, pid])
+        child.exitCode = 0
+        child.onClose?.()
+        return 'stopped'
+      },
+      killGuardedWorker: () => {
+        throw new Error('must use the owned process handle')
+      },
+      waitForClose: async (child: any) => {
+        if (child === nativeChild) child.onClose?.()
+        return true
+      },
+    }
+  )
+  expect(killed).toEqual([[1572, 1572]])
+  expect(result).toEqual({
+    confirmed: true,
+    installerTree: 'already-exited',
+    guardedWorker: 'stopped',
+    nativeAppCleanup: 'stopped',
+  })
+})
+
+test('qualification does not accept a timed-out owned process-tree termination', async () => {
+  const nonce = 'f'.repeat(48)
+  const files = new Map([
+    ['ack', `${nonce}\n`],
+    ['pid', `${nonce}\n1572\n`],
+  ])
+  const nativeChild = {
+    pid: 1572,
+    exitCode: null,
+    signalCode: null,
+    kill: () => true,
+  }
+  const result = await cleanupWindowsShortcutProcesses(
+    {
+      child: { pid: 22, exitCode: 0, signalCode: null, once() {} } as any,
+      nativeChild: nativeChild as any,
+      env: {
+        ADEA_RELEASE_WORKER_ACK: 'ack',
+        ADEA_RELEASE_WORKER_PID: 'pid',
+      },
+      nonce,
+    },
+    {
+      exists: (path: string) => files.has(path),
+      read: (path: string) => files.get(path),
+      killOwnedGuardedWorkerTree: () => 'taskkill-timeout',
+      waitForClose: async () => true,
+    }
+  )
+  expect(result).toEqual({
+    confirmed: false,
+    installerTree: 'already-exited',
+    guardedWorker: 'taskkill-timeout',
+    nativeAppCleanup: 'stopped',
+  })
+})
+
+test('guarded worker termination verifies the installed runtime and process identity before taskkill', () => {
+  const calls: unknown[][] = []
+  const env = {
+    SystemRoot: 'C:\\Windows',
+    ADEA_RELEASE_WORKER_EXECUTABLE: 'C:\\Temp\\Adea\\bun.exe',
+  }
+  const invoke = (...args: unknown[]) => {
+    calls.push(args)
+    return 'stopped'
+  }
+  expect(terminateWindowsGuardedWorker(1572, env, invoke as any)).toBe('stopped')
+  const [path, args, options] = calls[0] as [
+    string,
+    string[],
+    { timeout: number; maxBuffer: number; env: Record<string, string> },
+  ]
+  expect(path).toBe('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe')
+  expect(args.slice(0, 3)).toEqual(['-NoProfile', '-NonInteractive', '-Command'])
+  expect(args[3]).toContain('[Diagnostics.Process]::GetProcessById($targetId)')
+  expect(args[3]).toContain('$worker.MainModule.FileName')
+  expect(args[3]).not.toContain('Get-CimInstance Win32_Process')
+  expect(args[3]).toContain('$worker.WaitForExit(5000)')
+  expect(args[3].match(/GetProcessById\(\$targetId\)/g)).toHaveLength(1)
+  expect(args[3]).toContain("[IO.Path]::Combine($env:SystemRoot, 'System32\\taskkill.exe')")
+  expect(args[3]).not.toContain('Join-Path $env:SystemRoot')
+  expect(args[3]).toContain('taskkill.exe')
+  expect(args[3]).toContain("[Console]::Write('result:timeout;')")
+  expect(args[3]).not.toContain('Start-Sleep')
+  expect(args[3]).toContain("[Console]::Write('result:process-query-failed;')")
+  for (const phase of [
+    'identity-query',
+    'identity-verified',
+    'taskkill-resolve',
+    'taskkill-start',
+    'taskkill-done',
+    'exit-wait',
+    'exit-wait-complete',
+  ])
+    expect(args[3]).toContain(`Write-CleanupPhase '${phase}'`)
+  expect(options.timeout).toBe(15_000)
+  expect(options.maxBuffer).toBe(1024)
+  expect(options.env.ADEA_RELEASE_WORKER_PID_TO_STOP).toBe('1572')
+  expect(terminateWindowsGuardedWorker(0, env, invoke as any)).toBe('configuration-unavailable')
+  expect(terminateWindowsGuardedWorker(1572, { ...env, SystemRoot: '' }, invoke as any)).toBe(
+    'configuration-unavailable'
+  )
+  expect(
+    terminateWindowsGuardedWorker(1572, env, (() => {
+      throw Object.assign(new Error('missing PowerShell'), { code: 'ENOENT' })
+    }) as any)
+  ).toBe('powershell-not-found')
+  expect(
+    terminateWindowsGuardedWorker(1572, env, (() => {
+      throw Object.assign(new Error('PowerShell exited'), { status: 1 })
+    }) as any)
+  ).toBe('powershell-exit-failed:startup')
+  expect(
+    terminateWindowsGuardedWorker(1572, env, (() => {
+      throw Object.assign(new Error('PowerShell timed out'), {
+        code: 'ETIMEDOUT',
+        stdout: Buffer.from('phase:exit-wait;C:\\private\\path\\sentinel'),
+      })
+    }) as any)
+  ).toBe('powershell-timeout:exit-wait')
+})
+
+test('qualification cleans the guarded worker after the installer already exited', async () => {
+  const nonce = 'c'.repeat(48)
+  const files = new Map([
+    ['ack', `${nonce}\n`],
+    ['pid', `${nonce}\n1572\n`],
+  ])
+  const child = {
+    pid: 22,
+    exitCode: 0,
+    signalCode: null,
+    once() {},
+  }
+  const killed: number[] = []
+  const result = await cleanupWindowsShortcutProcesses(
+    {
+      child: child as any,
+      env: {
+        ADEA_RELEASE_WORKER_ACK: 'ack',
+        ADEA_RELEASE_WORKER_PID: 'pid',
+      },
+      nonce,
+    },
+    {
+      exists: (path: string) => files.has(path),
+      read: (path: string) => files.get(path)!,
+      killInstallerTree: () => {
+        throw new Error('should not target the exited installer PID')
+      },
+      killGuardedWorker: (pid: number) => {
+        killed.push(pid)
+        return 'stopped'
+      },
+      waitForClose: async () => true,
+    }
+  )
+  expect(result).toEqual({
+    confirmed: true,
+    installerTree: 'already-exited',
+    guardedWorker: 'stopped',
+  })
+  expect(killed).toEqual([1572])
+})
+
+test('qualification refuses cleanup when the guarded worker identity is incomplete', async () => {
+  const nonce = 'd'.repeat(48)
+  const child = { pid: 22, exitCode: 0, signalCode: null, once() {} }
+  const result = await cleanupWindowsShortcutProcesses(
+    {
+      child: child as any,
+      env: { ADEA_RELEASE_WORKER_ACK: 'ack', ADEA_RELEASE_WORKER_PID: 'pid' },
+      nonce,
+    },
+    {
+      exists: (path: string) => path === 'ack',
+      read: () => `${nonce}\n`,
+      killGuardedWorker: () => 'stopped',
+      waitForClose: async () => true,
+    }
+  )
+  expect(result).toEqual({
+    confirmed: false,
+    installerTree: 'already-exited',
+    guardedWorker: 'pid-missing',
+  })
+})
+
+test('qualification never treats a PowerShell timeout as confirmed worker cleanup', async () => {
+  const nonce = 'f'.repeat(48)
+  const files = new Map([
+    ['ack', `${nonce}\n`],
+    ['pid', `${nonce}\n1572\n`],
+  ])
+  const result = await cleanupWindowsShortcutProcesses(
+    {
+      child: { pid: 22, exitCode: 0, signalCode: null, once() {} } as any,
+      env: { ADEA_RELEASE_WORKER_ACK: 'ack', ADEA_RELEASE_WORKER_PID: 'pid' },
+      nonce,
+    },
+    {
+      exists: (path: string) => files.has(path),
+      read: (path: string) => files.get(path)!,
+      killGuardedWorker: () => 'powershell-timeout:exit-wait',
+      waitForClose: async () => true,
+    }
+  )
+  expect(result).toEqual({
+    confirmed: false,
+    installerTree: 'already-exited',
+    guardedWorker: 'powershell-timeout:exit-wait',
+  })
+})
+
+test('qualification waits for the exact runtime child after stopping the guarded worker', async () => {
+  let killCalls = 0
+  const nativeChild = {
+    exitCode: null,
+    signalCode: null,
+    kill: () => {
+      killCalls++
+      return true
+    },
+  }
+  const result = await cleanupWindowsShortcutProcesses(
+    {
+      child: { pid: 22, exitCode: 0, signalCode: null, once() {} } as any,
+      nativeChild: nativeChild as any,
+      env: {},
+      nonce: '1'.repeat(48),
+    },
+    { waitForClose: async () => true }
+  )
+  expect(result).toEqual({
+    confirmed: true,
+    installerTree: 'already-exited',
+    guardedWorker: 'not-running',
+    nativeAppCleanup: 'stopped',
+  })
+  expect(killCalls).toBe(1)
+})
+
+test('qualification handles an installer-exit race without treating it as cleanup failure', async () => {
+  const child = { pid: 22, exitCode: null, signalCode: null, once() {} }
+  const result = await cleanupWindowsShortcutProcesses(
+    { child: child as any, env: {}, nonce: 'e'.repeat(48) },
+    {
+      killInstallerTree: () => false,
+      killGuardedWorker: () => 'not-needed',
+      waitForClose: async () => true,
+    }
+  )
+  expect(result).toEqual({
+    confirmed: true,
+    installerTree: 'already-exited',
+    guardedWorker: 'not-running',
+  })
+})
+
+test('Windows qualification workflow is branch-scoped, cache-disabled and read-only', () => {
+  const { readFileSync } = require('node:fs')
+  const workflow = readFileSync(
+    new URL('../.github/workflows/windows-shortcut-qualification.yml', import.meta.url),
+    'utf8'
+  )
+  expect(workflow).toContain('branches: [fix/windows-shortcut-creation-20261027]')
+  expect(workflow).toContain("github.repository == 'adea-ai/adea'")
+  expect(workflow).toContain("github.ref == 'refs/heads/fix/windows-shortcut-creation-20261027'")
+  expect(workflow).toContain('cache-mode: none')
+  expect(workflow).toContain('contents: read')
+  expect(workflow).toContain('no-cache: true')
+  expect(workflow).toContain("PUBLISH_RELEASE: 'false'")
+  expect(workflow).toContain('scripts/build-windows-electrobun-extractor.mjs')
+  expect(workflow).toContain('scripts/test-desktop-release-install.mjs')
+  expect(workflow).not.toContain('workflow_dispatch:')
+  expect(workflow).not.toContain('pull_request:')
+  expect(workflow).not.toContain('actions/cache')
+  expect(workflow).not.toMatch(/\$\{\{\s*secrets\./)
+})
+
 test('native execution guard rejects local, self-hosted, wrong-platform and missing identity contexts', () => {
   expect(() => assertCiInstallerContext({}, 'linux-x64', 'linux', 'x64')).toThrow()
   expect(() =>
@@ -284,6 +801,232 @@ test('bounded hash accepts members over one MiB and stops a hung extractor', () 
     )
   ).toThrow()
   expect(() => boundedHash(process.execPath, ['-e', 'setInterval(()=>{},1000)'], 100)).toThrow()
+})
+
+test('Windows shortcut qualification launches the guarded installed runtime and removes its disposable profile', async () => {
+  const {
+    mkdtempSync,
+    writeFileSync,
+    readFileSync,
+    mkdirSync,
+    existsSync,
+    readdirSync,
+    rmSync,
+  } = require('node:fs')
+  const { join, dirname } = require('node:path')
+  const { tmpdir } = require('node:os')
+  const { createHash } = require('node:crypto')
+  const { EventEmitter } = require('node:events')
+  const { DEFAULT_CLOUD_ORIGIN } = require('../apps/desktop/scripts/cloud-config.mjs')
+  const root = mkdtempSync(join(tmpdir(), 'adea-windows-qualification-fixture-'))
+  const archive = join(root, `Adea-${identity.tag}-windows-x64.tar.zst`)
+  const installer = join(root, `Adea-${identity.tag}-windows-x64-Setup.zip`)
+  const output = join(root, 'receipt.json')
+  const archiveBytes = Buffer.from('disposable Windows payload fixture')
+  const pe = Buffer.alloc(4096)
+  pe.write('MZ', 0)
+  pe.writeUInt32LE(0x80, 60)
+  pe.write('PE\0\0', 0x80)
+  pe.writeUInt16LE(0x8664, 0x84)
+  const runtimeBytes = Buffer.from(pe)
+  runtimeBytes.write('runtime', 128)
+  const mainBytes = Buffer.from('installed main fixture')
+  const workerBytes = Buffer.from('installed worker fixture')
+  const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
+  const payloadEntries = [
+    'Adea/bin/launcher.exe',
+    'Adea/bin/bun.exe',
+    'Adea/lib/libcef.dll',
+    'Adea/Resources/version.json',
+    'Adea/Resources/main.js',
+    'Adea/Resources/app/bun/index.js',
+    'Adea/Resources/build.json',
+    'Adea/Resources/app/client/index.html',
+    'Adea/Resources/app/client/adea-desktop-target.json',
+    'Adea/Resources/app/dev-runtime-sidecar/entry.js',
+    'Adea/Resources/app/managed-pi/managed-pi-1.archive',
+  ]
+  const installerEntries = [
+    'Adea-Setup.exe',
+    '.installer/Adea-Setup.metadata.json',
+    '.installer/Adea-Setup.tar.zst',
+  ]
+  const processEnv = {
+    CI: 'true',
+    GITHUB_ACTIONS: 'true',
+    RUNNER_ENVIRONMENT: 'github-hosted',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REPOSITORY: 'adea-ai/adea',
+    GITHUB_REF: 'refs/heads/fix/windows-shortcut-creation-20261027',
+    PUBLISH_RELEASE: 'false',
+    ADEA_WINDOWS_SHORTCUT_QUALIFICATION: 'true',
+    RELEASE_TAG: identity.tag,
+    SOURCE_SHA: identity.sourceSha,
+    WORKFLOW_SHA: identity.workflowSha,
+    GITHUB_RUN_ID: identity.runId,
+    GITHUB_RUN_ATTEMPT: '2',
+    SystemRoot: 'C:\\Windows',
+    PATH: process.env.PATH,
+  }
+  let clock = 0
+  let runtimeStarts = 0
+  let cleanupCalls = 0
+  const child = (pid: number) => {
+    const value: any = new EventEmitter()
+    value.pid = pid
+    value.exitCode = null
+    value.signalCode = null
+    value.stdout = new EventEmitter()
+    value.stderr = new EventEmitter()
+    value.kill = () => true
+    return value
+  }
+  const adapters = {
+    tempRoot: () => root,
+    now: () => clock,
+    delay: async (milliseconds: number) => {
+      clock += milliseconds
+    },
+    prepareCiPreload: (incoming: string) => {
+      const directory = join(incoming, '.adea-ci')
+      mkdirSync(directory)
+      writeFileSync(join(directory, 'desktop-renderer-preload.mjs'), 'fixture preload')
+      return '--preload=fixture'
+    },
+    run: (command: string, args: string[], options?: { cwd?: string }) => {
+      if (args[0] === '--zstd' && args[1] === '-tf') return payloadEntries.join('\n')
+      if (args[0] === '--zstd' && args[1] === '-xf') {
+        const runtimePath = join(options!.cwd!, args[5])
+        mkdirSync(dirname(runtimePath), { recursive: true })
+        writeFileSync(runtimePath, runtimeBytes)
+        return ''
+      }
+      if (args[0] === '--version') return 'bsdtar 3.6.2'
+      if (args[0] === '-tf') return installerEntries.join('\n')
+      if (args[0] === '-xf') {
+        const incoming = args[3]
+        mkdirSync(join(incoming, '.installer'), { recursive: true })
+        writeFileSync(join(incoming, 'Adea-Setup.exe'), pe)
+        writeFileSync(join(incoming, '.installer/Adea-Setup.metadata.json'), '{}')
+        writeFileSync(join(incoming, '.installer/Adea-Setup.tar.zst'), readFileSync(archive))
+        return ''
+      }
+      throw new Error(`unexpected fixture command: ${command}`)
+    },
+    archiveText: (_path: string, entry: string) =>
+      entry.endsWith('/version.json')
+        ? JSON.stringify({ version: identity.tag.slice(1) })
+        : entry.endsWith('/build.json')
+          ? JSON.stringify({ mainProcess: 'bun' })
+          : JSON.stringify({ mode: 'release', cloudOrigin: DEFAULT_CLOUD_ORIGIN }),
+    boundedHash: (_command: string, args: string[]) => {
+      const entry = args.at(-1)!
+      if (entry.endsWith('/main.js')) return hash(mainBytes)
+      if (entry.endsWith('/index.js')) return hash(workerBytes)
+      if (entry.endsWith('/launcher.exe')) return hash(pe)
+      if (entry.endsWith('/bun.exe')) return hash(runtimeBytes)
+      throw new Error('unexpected fixture archive member')
+    },
+    preflightWorkerGuard: () => {},
+    spawn: (file: string, _args: string[], options: any) => {
+      if (file.endsWith('Adea-Setup.exe')) {
+        const resources = join(options.env.LOCALAPPDATA, 'dev.adea.desktop/stable/app/Resources')
+        mkdirSync(join(resources, 'app/client'), { recursive: true })
+        mkdirSync(join(resources, 'app/bun'), { recursive: true })
+        mkdirSync(join(resources, '../bin'), { recursive: true })
+        writeFileSync(
+          join(resources, 'version.json'),
+          JSON.stringify({ version: identity.tag.slice(1) })
+        )
+        writeFileSync(join(resources, 'main.js'), mainBytes)
+        writeFileSync(join(resources, 'build.json'), JSON.stringify({ mainProcess: 'bun' }))
+        writeFileSync(join(resources, 'app/bun/index.js'), workerBytes)
+        writeFileSync(join(resources, 'app/client/index.html'), '<html>fixture</html>')
+        writeFileSync(join(resources, '../bin/launcher.exe'), pe)
+        writeFileSync(join(resources, '../bin/bun.exe'), runtimeBytes)
+        const installed = child(101)
+        queueMicrotask(() => {
+          installed.stderr.emit(
+            'data',
+            Buffer.from(
+              [
+                'Installation completed successfully!',
+                'Created Windows shortcut: C:\\fixture\\desktop.lnk',
+                'Created Windows shortcut: C:\\fixture\\start-menu.lnk',
+                'windows integration: complete',
+              ].join('\n') + '\n'
+            )
+          )
+          installed.exitCode = 0
+          installed.emit('close', 0, null)
+        })
+        return installed
+      }
+      if (file.endsWith('bun.exe')) {
+        runtimeStarts++
+        writeFileSync(
+          options.env.ADEA_RELEASE_WORKER_ACK,
+          options.env.ADEA_RELEASE_RENDERER_NONCE + '\n'
+        )
+        writeFileSync(
+          options.env.ADEA_RELEASE_WORKER_PID,
+          `${options.env.ADEA_RELEASE_RENDERER_NONCE}\n31337\n`
+        )
+        writeFileSync(options.env.ADEA_RELEASE_TRACE, 'guard-installed\n')
+        return child(31337)
+      }
+      throw new Error('unexpected fixture process')
+    },
+    fetch: async () => new Response(),
+    cleanupWindowsShortcutProcesses: async ({
+      child: installerChild,
+      nativeChild,
+      env,
+      nonce,
+    }: any) => {
+      cleanupCalls++
+      expect(installerChild.exitCode).toBe(0)
+      expect(nativeChild.pid).toBe(31337)
+      expect(readFileSync(env.ADEA_RELEASE_WORKER_ACK, 'utf8')).toBe(nonce + '\n')
+      expect(readFileSync(env.ADEA_RELEASE_WORKER_PID, 'utf8')).toBe(nonce + '\n31337\n')
+      expect(existsSync(env.ADEA_RELEASE_WORKER_PERMIT)).toBe(false)
+      return {
+        confirmed: true,
+        installerTree: 'already-exited',
+        guardedWorker: 'stopped',
+        nativeAppCleanup: 'stopped',
+      }
+    },
+  }
+  try {
+    writeFileSync(archive, archiveBytes)
+    writeFileSync(installer, 'fixture ZIP')
+    await runInstallerSmoke({
+      argv: ['bun', 'test', 'windows-x64', installer, archive, output],
+      processEnv,
+      host: 'win32',
+      arch: 'x64',
+      adapters,
+    })
+    const receipt = JSON.parse(readFileSync(output, 'utf8'))
+    const log = readFileSync(output + '.log', 'utf8')
+    expect(receipt).toMatchObject({
+      schema: 1,
+      platform: 'windows-x64',
+      installed: true,
+      desktopShortcut: true,
+      startMenuShortcut: true,
+      shortcutCount: 2,
+    })
+    expect(runtimeStarts).toBe(1)
+    expect(cleanupCalls).toBe(1)
+    expect(log).toContain(
+      'qualification cleanup: process=confirmed, profile=removed, profileError=none'
+    )
+    expect(readdirSync(root).some((name: string) => name.startsWith('adea-installer-'))).toBe(false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('installer orchestration binds the installed Linux bytes and renderer receipt, and rejects a failed installer', async () => {
@@ -567,8 +1310,32 @@ test('shortcut diagnostics count split messages without retaining private paths 
   child.stderr.emit('data', Buffer.from('unrelated output\n'))
   child.stderr.emit('data', Buffer.from('Created Windows shortcut: C:\\private\\start.lnk\n'))
   child.stderr.emit('data', Buffer.from('Created Windows shortcut: C:\\private\\extra.lnk\n'))
+  expect(finish.summary()).toMatchObject({
+    markers: ['Created Windows shortcut:'],
+    shortcutCount: 3,
+    limitReached: false,
+  })
   finish()
-  expect(log.join('')).toContain('shortcutCount=2')
+  expect(log.join('')).toContain('shortcutCount=3')
+  expect(log.join('')).not.toContain('private')
+})
+
+test('unconfirmed Windows helper cleanup is retained as a fixed path-free marker', () => {
+  const { EventEmitter } = require('node:events')
+  const child = { stdout: new EventEmitter(), stderr: new EventEmitter() }
+  const log: string[] = []
+  const flush = captureSafeProcessOutput(child, 'installer', log)
+  child.stderr.emit(
+    'data',
+    Buffer.from(
+      'Windows shortcut helper termination could not be confirmed at C:\\private\\Adea.exe\n'
+    )
+  )
+  expect(flush.summary().markers).toContain(
+    'Windows shortcut helper termination could not be confirmed'
+  )
+  flush()
+  expect(log.join('')).toContain('Windows shortcut helper termination could not be confirmed')
   expect(log.join('')).not.toContain('private')
 })
 
@@ -662,6 +1429,7 @@ test('packaged-runtime preflight exercises the worker guard and rejects missing 
         readFileSync(new URL(`./${name}`, import.meta.url))
       )
     expect(() => preflightWorkerGuard(process.execPath, first, env, differentCwd)).not.toThrow()
+    expect(readFileSync(join(first, 'preflight.pid'), 'utf8')).toMatch(/^[a-f0-9]{48}\n\d+\n$/)
     expect(() =>
       preflightWorkerGuard(process.execPath, second, { ...env, CI: 'false' }, incoming)
     ).toThrow()
@@ -757,7 +1525,7 @@ test('failure trace retains only fixed worker stages', () => {
     {
       exists: () => true,
       read: () =>
-        'guard-installed\nsecret-sentinel\nentry-permitted\nprobe-origin-mismatch\nprivate path\n',
+        'guard-installed\nsecret-sentinel\nentry-permitted\nprobe-origin-mismatch\nprobe-origin-absent-same-origin\nprobe-host-mismatch\nprivate path\n',
       write: (_path: string, text: string) => {
         output = text
       },
@@ -765,6 +1533,7 @@ test('failure trace retains only fixed worker stages', () => {
   )
   expect(output).toContain('guard-installed\nentry-permitted')
   expect(output).toContain('probe-origin-mismatch')
+  expect(output).toContain('probe-origin-absent-same-origin\nprobe-host-mismatch')
   expect(output).not.toContain('secret-sentinel')
   expect(output).not.toContain('private path')
 })

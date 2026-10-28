@@ -494,9 +494,13 @@ jobs:
             export TAR_OPTIONS="${TAR_OPTIONS:+$TAR_OPTIONS }--force-local"
           fi
           node ../../../scripts/verify-release-toolchain.mjs
-          bunx --bun electrobun prepare
           bun build src/dev-runtime/terminal/sidecar/entry.ts --outdir build/sidecar-dist --target=bun --minify
-          bunx --bun electrobun build --env=stable
+          if [[ "${{ runner.os }}" == Windows ]]; then
+            node ../../../scripts/build-windows-electrobun-extractor.mjs
+          else
+            bunx --bun electrobun prepare
+            bunx --bun electrobun build --env=stable
+          fi
           mkdir -p "$RUNNER_TEMP/staged"
           cp "artifacts/${{ matrix.installer }}" "$RUNNER_TEMP/staged/Adea-${RELEASE_TAG}-${{ matrix.installer_suffix }}"
           cp "artifacts/${{ matrix.archive }}" "$RUNNER_TEMP/staged/Adea-${RELEASE_TAG}-${{ matrix.platform }}.tar.zst"

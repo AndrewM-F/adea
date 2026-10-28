@@ -560,6 +560,8 @@ describe('test suite boundaries', () => {
     expect(workflow).toContain('runs-on: macos-14')
     expect(workflow).toContain('runner: ubuntu-24.04')
     expect(workflow).toContain('runner: windows-2025')
+    expect(workflow).toContain('node ../../../scripts/build-windows-electrobun-extractor.mjs')
+    expect(workflow).toContain('if [[ "${{ runner.os }}" == Windows ]]; then')
     expect(workflow).toContain('test-desktop-release-install.mjs')
     expect(workflow).toContain('max-parallel: 2')
     expect(workflow).toContain('bun run --cwd packages/types build')

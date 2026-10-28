@@ -41,3 +41,26 @@ changing the Electrobun version.
 
 The upstream Electrobun package is MIT licensed; its license text is retained
 in [`LICENSE`](./LICENSE).
+
+## Windows installer shortcut patch
+
+The Windows native installer lane applies
+[`patches/windows-shortcut-com.patch`](./patches/windows-shortcut-com.patch) to
+the exact Electrobun source commit above. Electrobun 2.0.1 creates its Desktop
+and Start Menu links by starting PowerShell and waiting without a bound; the
+patch creates the same `.lnk` files through Windows Shell Link COM interfaces
+in an isolated extractor helper process. The installer waits up to 30 seconds
+for each shortcut operation; on timeout it terminates only that helper and
+fails the installation. A COM or file-write failure is reported as an
+installer failure. The patch does not skip either shortcut or treat a timeout
+as success.
+
+The release workflow builds this patched Windows extractor from the pinned
+source using the official Zig 0.16.0 Windows x64 archive, SHA-256
+`68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e`. It
+installs the new executable into a copy of the exact HUTCH Electrobun 2.0.1
+Windows x64 devkit and uses HUTCH's `HUTCH_ELECTROBUN_DEVKIT_ROOT` override for
+that build only; the installed HUTCH cache is not modified. The native source
+tests create and reload both shortcuts with disposable paths, and the release
+lane must also pass its actual Windows installer qualification before this
+patch is considered qualified.

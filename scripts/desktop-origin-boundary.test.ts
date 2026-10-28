@@ -87,15 +87,16 @@ describe('desktop cloud-origin pin', () => {
     expect(proxy).not.toContain('DEFAULT_CLOUD_ORIGIN')
     expect(proxy).not.toMatch(/packaged/)
 
-    // The release workflow is the one place that marks a build as a release
-    // build, on the step that builds the bundled client; nothing sets the
-    // hosted opt-in in automation.
+    // The production release workflow marks its bundled client as a release.
+    // The branch-only native installer qualification uses the same marker for
+    // an exact disposable build; its independent boundary test pins that
+    // workflow to a read-only, non-publishing, cache-disabled scope.
     const workflows = join(root, '.github/workflows')
     for (const name of await readdir(workflows)) {
       if (!/\.ya?ml$/.test(name)) continue
       const workflow = await readFile(join(workflows, name), 'utf8')
       expect(workflow).not.toContain('ADEA_ALLOW_HOSTED_CLOUD')
-      if (name !== 'release-assets.yml')
+      if (!['release-assets.yml', 'windows-shortcut-qualification.yml'].includes(name))
         expect(workflow).not.toContain('ADEA_DESKTOP_RELEASE_BUILD')
     }
     const release = await readFile(join(workflows, 'release-assets.yml'), 'utf8')
@@ -103,6 +104,24 @@ describe('desktop cloud-origin pin', () => {
     expect(step.slice(0, step.indexOf('\n      - name:', 10))).toContain(
       "ADEA_DESKTOP_RELEASE_BUILD: 'true'"
     )
+    const qualification = await readFile(
+      join(workflows, 'windows-shortcut-qualification.yml'),
+      'utf8'
+    )
+    const qualificationBuild = qualification.slice(
+      qualification.indexOf('- name: Build the exact Windows release installer')
+    )
+    expect(
+      qualificationBuild.slice(0, qualificationBuild.indexOf('\n      - name:', 10))
+    ).toContain("ADEA_DESKTOP_RELEASE_BUILD: 'true'")
+    expect(qualification.match(/ADEA_DESKTOP_RELEASE_BUILD/g)).toHaveLength(1)
+    expect(qualification).toContain('branches: [fix/windows-shortcut-creation-20261027]')
+    expect(qualification).toContain(
+      "github.repository == 'adea-ai/adea' && github.ref == 'refs/heads/fix/windows-shortcut-creation-20261027'"
+    )
+    expect(qualification).toContain("PUBLISH_RELEASE: 'false'")
+    expect(qualification).toContain('cache-mode: none')
+    expect(qualification).not.toMatch(/\$\{\{\s*secrets\./)
     // ...and the packaged bundle is checked for it before anything publishes.
     expect(release).toContain('adea-desktop-target.json')
     expect(release).toContain('verify-release-target.mjs')
