@@ -97,6 +97,7 @@ export function VersionDialog(props: {
     ? (actions: VersionDialogChannelActions) => (
         <SharedUpdateChannelControl
           controls={actions}
+          labels={{ 'pre-release': 'Daily' }}
           read={() => channelService.channel()}
           persist={(value) => channelService.setChannel(value)}
           reloadOn={() => props.open}

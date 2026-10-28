@@ -137,7 +137,9 @@ test('the update dialog persists channels and refreshes offers after a channel c
   await expect(channel).toHaveValue('stable')
   await expect(dialog.getByText('Version 9.9.9 is ready', { exact: true })).toBeVisible()
 
-  await channel.selectOption('pre-release')
+  const dailyOption = channel.getByRole('option', { name: 'Daily', exact: true })
+  await expect(dailyOption).toHaveAttribute('value', 'pre-release')
+  await channel.selectOption({ label: 'Daily' })
   await expect(channel).toHaveValue('pre-release')
   await expect(dialog.getByText('Adea is up to date.', { exact: true })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Install and restart' })).toHaveCount(0)
