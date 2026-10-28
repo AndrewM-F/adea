@@ -620,6 +620,9 @@ describe('production current-authority path (#1215)', () => {
     return { actor, input, operation, targetId, token, workspaceId: workspace.id }
   }
 
+  // These are full-state equality checks, not ordered-result assertions. Every
+  // multi-row query needs a stable unique order: PostgreSQL may change scan order
+  // between snapshots even when no rows changed (especially under parallel CI).
   async function effectSnapshot(workspaceId: string) {
     return Promise.all([
       connection.db
@@ -629,19 +632,23 @@ describe('production current-authority path (#1215)', () => {
       connection.db
         .select()
         .from(dbModule.projects)
-        .where(eq(dbModule.projects.workspaceId, workspaceId)),
+        .where(eq(dbModule.projects.workspaceId, workspaceId))
+        .orderBy(dbModule.projects.id),
       connection.db
         .select()
         .from(dbModule.projectMembers)
-        .where(eq(dbModule.projectMembers.workspaceId, workspaceId)),
+        .where(eq(dbModule.projectMembers.workspaceId, workspaceId))
+        .orderBy(dbModule.projectMembers.id),
       connection.db
         .select()
         .from(dbModule.workspaceEvents)
-        .where(eq(dbModule.workspaceEvents.workspaceId, workspaceId)),
+        .where(eq(dbModule.workspaceEvents.workspaceId, workspaceId))
+        .orderBy(dbModule.workspaceEvents.id),
       connection.db
         .select()
         .from(dbModule.channels)
-        .where(eq(dbModule.channels.workspaceId, workspaceId)),
+        .where(eq(dbModule.channels.workspaceId, workspaceId))
+        .orderBy(dbModule.channels.id),
     ])
   }
 
