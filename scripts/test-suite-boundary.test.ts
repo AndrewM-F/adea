@@ -647,6 +647,19 @@ describe('test suite boundaries', () => {
       readFileSync(resolve(root, '.github/workflows/release-assets.yml'), 'utf8')
     ) as ReleaseWorkflow
     const publish = workflow.jobs.publish!
+    const nativeJob = workflow.jobs.native!
+    expect(nativeJob.needs).toBe('validate-release')
+    const nativeGuard = nativeJob.if!.replaceAll(
+      'needs.validate-release',
+      "needs['validate-release']"
+    )
+    const nativeAllowed = (result: string, native: string) =>
+      runInNewContext(nativeGuard, {
+        needs: { 'validate-release': { result, outputs: { native } } },
+      })
+    expect(nativeAllowed('success', 'true')).toBe(true)
+    expect(nativeAllowed('failure', 'true')).toBe(false)
+    expect(nativeAllowed('success', 'false')).toBe(false)
     const guard = publish
       .if!.replace(/^\$\{\{\s*|\s*\}\}$/g, '')
       .replaceAll('needs.validate-release', "needs['validate-release']")
@@ -655,15 +668,17 @@ describe('test suite boundaries', () => {
       ref = 'refs/heads/main',
       tag = 'v2026.10.26',
       nativeResult = 'success',
-      native = 'true'
+      native = 'true',
+      desktopResult = 'success',
+      isCancelled = false
     ) =>
       runInNewContext(guard, {
-        cancelled: () => false,
+        cancelled: () => isCancelled,
         github: { event_name: event, ref },
         inputs: { tag },
         needs: {
           'validate-release': { outputs: { publish: 'true', native } },
-          desktop: { result: 'success' },
+          desktop: { result: desktopResult },
           native: { result: nativeResult },
         },
       })
@@ -673,6 +688,13 @@ describe('test suite boundaries', () => {
     expect(allowed('release')).toBe(true)
     expect(allowed('workflow_dispatch')).toBe(true)
     expect(allowed('workflow_dispatch', 'refs/heads/main', 'v2026.10.26', 'failure')).toBe(false)
+    expect(allowed('workflow_dispatch', 'refs/heads/main', 'v2026.10.26', 'skipped')).toBe(false)
+    expect(allowed('release', 'refs/heads/main', 'v2026.10.26', 'success', 'true', 'failure')).toBe(
+      false
+    )
+    expect(
+      allowed('release', 'refs/heads/main', 'v2026.10.26', 'success', 'true', 'success', true)
+    ).toBe(false)
     expect(
       allowed('workflow_dispatch', 'refs/heads/main', 'v2026.10.26-dev.900', 'skipped', 'false')
     ).toBe(true)

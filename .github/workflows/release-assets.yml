@@ -402,8 +402,8 @@ jobs:
 
   native:
     name: Installer / ${{ matrix.platform }}
-    needs: [validate-release, desktop]
-    if: needs.validate-release.outputs.native == 'true' && needs.desktop.result == 'success'
+    needs: validate-release
+    if: needs.validate-release.result == 'success' && needs.validate-release.outputs.native == 'true'
     strategy:
       fail-fast: false
       max-parallel: 2
