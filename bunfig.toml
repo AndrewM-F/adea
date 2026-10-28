@@ -7,12 +7,12 @@ coverageSkipTestFiles = true
 # imported here by boundary scanners) are out of scope — including them makes
 # the aggregate platform-sensitive (darwin-only branches run uncovered on
 # Linux) and counts generated code as source. The dedicated Worker smoke test
-# executes its emitted bundle from a `sim-host-build-*` temporary directory;
+# executes its emitted bundle from a `sim-host-build-*/dist-sim-host` temporary directory;
 # ignore that one generated entry instead of measuring bundled output as source.
 coveragePathIgnorePatterns = [
   "**/dist/**",
   "apps/desktop/**",
-  "**/sim-host-build-*/sim-host-deployment.js",
+  "**/sim-host-build-*/dist-sim-host/sim-host-deployment.js",
 ]
 coverageReporter = ["text", "lcov"]
 coverageDir = "coverage"

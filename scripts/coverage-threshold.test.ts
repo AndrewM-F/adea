@@ -15,9 +15,9 @@ test('the configured 80% coverage goal rejects uncalled functions in the real Bu
   }
   expect(config.test.coverageThreshold).toEqual({ lines: 0.8, functions: 0.8 })
   expect(config.test.coverageReporter).toContain('text')
-  expect(config.test.coveragePathIgnorePatterns).toContain(
-    '**/sim-host-build-*/sim-host-deployment.js'
-  )
+  expect(
+    config.test.coveragePathIgnorePatterns.filter((pattern) => pattern.includes('sim-host'))
+  ).toEqual(['**/sim-host-build-*/dist-sim-host/sim-host-deployment.js'])
   const scratch = mkdtempSync(join(tmpdir(), 'coverage-goal-'))
   try {
     const threshold = Object.entries(config.test.coverageThreshold)

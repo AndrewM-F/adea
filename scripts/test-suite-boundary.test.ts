@@ -411,7 +411,7 @@ describe('test suite boundaries', () => {
       expect.arrayContaining([
         '**/dist/**',
         'apps/desktop/**',
-        '**/sim-host-build-*/sim-host-deployment.js',
+        '**/sim-host-build-*/dist-sim-host/sim-host-deployment.js',
       ])
     )
     expect(bunfig).toContain('coverageReporter = ["text", "lcov"]')
