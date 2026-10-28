@@ -210,6 +210,26 @@ describe('applyAddressedTurnReplay', () => {
     expect(applyAddressedTurnReplay([justCreated], [], new Set())).toEqual([justCreated])
   })
 
+  test('a delayed address response arriving during replay keeps server order', () => {
+    const earlier = turn({ createdAt: '2026-10-14T09:00:00.000Z' })
+    const later = turn({ createdAt: '2026-10-14T10:00:00.000Z' })
+    expect(
+      applyAddressedTurnReplay([later, earlier], [later], idsOf(later)).map((entry) => entry.id)
+    ).toEqual([earlier.id, later.id])
+  })
+
+  test('mid-read arrivals use the id tie-breaker and keep withheld turns dropped', () => {
+    const timestamp = '2026-10-14T09:00:00.000Z'
+    const earlier = turn({ createdAt: timestamp })
+    const withheld = turn({ createdAt: timestamp })
+    const listed = turn({ createdAt: timestamp })
+    expect(
+      applyAddressedTurnReplay([withheld, listed, earlier], [listed], idsOf(withheld, listed)).map(
+        (entry) => entry.id
+      )
+    ).toEqual([earlier.id, listed.id])
+  })
+
   test('a stale replay cannot reopen a turn the reader already saw finish', () => {
     const base = turn()
     const cancelled = at(base, 'cancelled', 1)
@@ -303,6 +323,23 @@ const replay = (
 })
 
 describe('foldAddressedTurnCache', () => {
+  test('a mid-read arrival sharing a displayed millisecond remains incomplete until replayed', () => {
+    const createdAt = '2026-10-14T09:00:00.000Z'
+    const arrived = turn({ createdAt })
+    const listed = turn({ createdAt })
+    const mixed = foldAddressedTurnCache(
+      replay([listed, arrived]),
+      replay([listed], { heldAtStart: [listed.causalId] })
+    )!
+    expect(mixed.complete).toBe(false)
+    expect(mixed.turns.map((entry) => entry.id)).toEqual([arrived.id, listed.id])
+    const settled = foldAddressedTurnCache(
+      mixed,
+      replay([listed, arrived], { heldAtStart: [listed.causalId, arrived.causalId] })
+    )!
+    expect(settled.complete).toBe(true)
+    expect(settled.turns.map((entry) => entry.id)).toEqual([listed.id, arrived.id])
+  })
   test('a replay from another audience replaces the held turns instead of merging into them', () => {
     const held = turn()
     const incoming = turn()
@@ -338,6 +375,18 @@ describe('foldAddressedTurnCache', () => {
     const only = replay([turn()])
     expect(foldAddressedTurnCache(undefined, only)).toBe(only)
   })
+})
+
+test('an address response with an ambiguous timestamp requires a fresh server replay', () => {
+  const createdAt = '2026-10-14T09:00:00.000Z'
+  const listed = turn({ createdAt })
+  const arriving = turn({ createdAt })
+  const folded = foldTurnIntoReplay(replay([listed]), arriving, 0)!
+  expect(folded.complete).toBe(false)
+  expect(folded.turns).toHaveLength(2)
+  expect(foldTurnIntoReplay(replay([listed]), { ...listed, state: 'cancelled' }, 0)!.complete).toBe(
+    true
+  )
 })
 
 describe('turn predicates', () => {

@@ -133,16 +133,18 @@ export function applyAddressedTurnReplay(
     const known = heldByCausalId.get(turn.causalId)
     result.push(known ? advanceAddressedTurn(known, turn) : turn)
   }
-  const arrivedDuringRead = held
-    .filter((turn) => !listed.has(turn.causalId) && !heldAtStart.has(turn.causalId))
-    .toSorted(compareAddressedTurns)
-  return [...result, ...arrivedDuringRead]
+  const arrivedDuringRead = held.filter(
+    (turn) => !listed.has(turn.causalId) && !heldAtStart.has(turn.causalId)
+  )
+  // A response received during the read may have committed before its listed
+  // rows. Insert it in the server's order instead of assuming it is newest.
+  return foldAddressedTurns(result, arrivedDuringRead)
 }
 
 export type AddressedTurnReplay = Readonly<{
   /** Always the audience epoch the read ran under, so a read from a replaced audience is discarded. */
   conversationAudienceEpoch: number
-  /** False when the page cap was reached: the newest turns were not read. Never presented as complete. */
+  /** False when the read was capped or the order of mid-read arrivals needs a fresh replay. */
   complete: boolean
   /**
    * The causal ids the cache held when this read began. Only meaningful on a fresh read: it is what
@@ -227,13 +229,27 @@ export function foldAddressedTurnCache(
   if (current.conversationAudienceEpoch !== incoming.conversationAudienceEpoch) return incoming
   if (current.unavailable && (incoming.readSeq ?? 0) <= (current.fencedBefore ?? readClock))
     return current
+  const heldAtStart = new Set(incoming.heldAtStart)
+  const listed = new Set(incoming.turns.map((turn) => turn.causalId))
+  const arrivals = current.turns.filter(
+    (turn) => !listed.has(turn.causalId) && !heldAtStart.has(turn.causalId)
+  )
+  // The API serializes PostgreSQL timestamps to milliseconds. Equal displayed
+  // times may conceal different microseconds, so only a fresh server replay
+  // can establish the relative order of an omitted mid-read arrival.
+  const times = new Set(incoming.turns.map((turn) => turn.createdAt))
+  let ambiguousOrder = false
+  for (const arrival of arrivals) {
+    if (times.has(arrival.createdAt)) ambiguousOrder = true
+    times.add(arrival.createdAt)
+  }
   return {
-    complete: incoming.complete,
+    complete: incoming.complete && !ambiguousOrder,
     conversationAudienceEpoch: incoming.conversationAudienceEpoch,
     heldAtStart: incoming.heldAtStart,
     unavailable: false,
     turns: incoming.complete
-      ? applyAddressedTurnReplay(current.turns, incoming.turns, new Set(incoming.heldAtStart))
+      ? applyAddressedTurnReplay(current.turns, incoming.turns, heldAtStart)
       : foldAddressedTurns(current.turns, incoming.turns),
   }
 }
@@ -304,8 +320,11 @@ export function foldTurnIntoReplay(
   // A response that lands after access was denied is older than the denial: it restores nothing, and
   // only a fresh authorized read clears the denial.
   if (current?.unavailable) return current
+  const alreadyListed = current?.turns.some((entry) => entry.causalId === turn.causalId)
+  const ambiguousOrder =
+    !alreadyListed && current?.turns.some((entry) => entry.createdAt === turn.createdAt)
   return {
-    complete: current?.complete ?? false,
+    complete: (current?.complete ?? false) && !ambiguousOrder,
     conversationAudienceEpoch: audienceEpoch,
     heldAtStart: current?.heldAtStart ?? [],
     unavailable: false,

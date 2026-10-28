@@ -483,7 +483,7 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
       <Show when={addressing().loaded() && !addressing().complete()}>
         <Alert>
           <AlertDescription>
-            Only the oldest addressed turns were read. Newer turns may exist that are not shown.{' '}
+            The addressed turn list may be incomplete or out of order. Read it again to refresh it.{' '}
             <Button size="xs" variant="outline" onClick={() => addressing().refresh()}>
               Read again
             </Button>
