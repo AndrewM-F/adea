@@ -43,10 +43,21 @@ const visualSuites = {
   chat: /^apps\/web\/e2e\/chat-view-visual\.spec\.ts(-snapshots\/.*)?$/,
 }
 
+// This scheduler only assigns the main E2E suite to shards. The visual lane
+// invokes its two pixel specs explicitly, so changing their E2E scheduler or
+// weights cannot affect a pixel result. Keep the broader scripts/ input rule
+// for every other script rather than hiding unknown script changes.
+const visualLaneNonInputs = new Set(['scripts/e2e-playwright.mjs'])
+const eventRefFetchTimeoutMs = 20_000
+
 export function selectLane(lane, paths) {
   const inputs = lanes[lane]
   if (!inputs) throw new Error(`Unknown lane: ${lane}`)
-  const relevant = paths.filter((path) => inputs.some((pattern) => pattern.test(path)))
+  const relevant = paths.filter(
+    (path) =>
+      inputs.some((pattern) => pattern.test(path)) &&
+      !(lane === 'visual' && visualLaneNonInputs.has(path))
+  )
   const selection = { applicable: relevant.length > 0 }
   if (lane === 'visual') {
     const exclusive = (suite) => relevant.every((path) => visualSuites[suite].test(path))
@@ -68,12 +79,43 @@ function isFullGitSha(value) {
   return typeof value === 'string' && /^[a-f0-9]{40}$/.test(value) && !/^0{40}$/.test(value)
 }
 
+function hasCommit(sha) {
+  try {
+    execFileSync('git', ['cat-file', '-e', `${sha}^{commit}`], {
+      stdio: 'ignore',
+    })
+    return true
+  } catch {
+    return false
+  }
+}
+
+function ensureEventCommitsAvailable(shas) {
+  const missing = [...new Set(shas)].filter((sha) => !hasCommit(sha))
+  if (!missing.length) return
+
+  // The change-detection checkout is intentionally shallow. Fetch only the
+  // validated immutable event object IDs that are absent; do not put event
+  // data into a shell command, and do not persist or request credentials. The
+  // public origin can serve these objects read-only; failure is handled by the
+  // caller's conservative full-suite fallback.
+  execFileSync('git', ['fetch', '--no-tags', '--depth=1', 'origin', ...missing], {
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    stdio: 'ignore',
+    timeout: eventRefFetchTimeoutMs,
+  })
+  if (missing.some((sha) => !hasCommit(sha))) {
+    throw new Error('Could not resolve the exact pull request commits')
+  }
+}
+
 function changedPaths(event) {
   const before = event.pull_request?.base?.sha
   const after = event.pull_request?.head?.sha
   if (!isFullGitSha(before) || !isFullGitSha(after)) {
     throw new Error('Missing or invalid immutable event refs')
   }
+  ensureEventCommitsAvailable([before, after])
   // Compare the event's exact trees. Disabling rename detection keeps the removed path in the
   // result when an input is renamed elsewhere.
   return execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', before, after], {

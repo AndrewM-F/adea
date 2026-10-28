@@ -4,7 +4,7 @@ import * as childProcess from 'node:child_process'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { fullSelection, selectLane } from './ci-lane-selection.mjs'
 
 const selector = fileURLToPath(new URL('./ci-lane-selection.mjs', import.meta.url))
@@ -26,6 +26,8 @@ test('shared product code runs both pixel suites instead of one sampled suite', 
     'apps/web/src/components/workspace-settings.tsx',
     'packages/ui/src/styles/theme.css',
     'packages/dev-view/src/chat/composer/index.ts',
+    'scripts/build-cloudflare.mjs',
+    'scripts/e2e-run.mjs',
     'scripts/ci-lane-selection.mjs',
     'bun.lock',
     'package.json',
@@ -38,6 +40,20 @@ test('shared product code runs both pixel suites instead of one sampled suite', 
   ]) {
     expect(selectLane('visual', [path])).toEqual({ applicable: true, workspace: true, chat: true })
   }
+})
+
+test('the E2E-only Playwright scheduler does not select pixel suites', () => {
+  expect(selectLane('visual', ['scripts/e2e-playwright.mjs'])).toEqual({
+    applicable: false,
+    workspace: false,
+    chat: false,
+  })
+  expect(
+    selectLane('visual', ['scripts/e2e-playwright.mjs', 'packages/ui/src/styles/theme.css'])
+  ).toEqual({ applicable: true, workspace: true, chat: true })
+  // It remains a scripts input for the host lane; only its verified visual-lane
+  // irrelevance is special-cased.
+  expect(selectLane('host', ['scripts/e2e-playwright.mjs'])).toEqual({ applicable: true })
 })
 
 test('a suite is skipped only when the change is limited to the other suite', () => {
@@ -184,6 +200,82 @@ test(
 )
 
 test(
+  'fetches missing immutable base and head commits in a shallow checkout before selecting suites',
+  () => {
+    withRepository((directory, git) => {
+      const base = commit(directory, git, 'README.md')
+      const head = commit(directory, git, chatBaseline)
+      const unrelated = commit(directory, git, 'docs/other.md')
+      const remote = join(directory, 'origin.git')
+      git('init', '--bare', remote)
+      git('remote', 'add', 'origin', pathToFileURL(remote).href)
+      git(
+        'push',
+        '--quiet',
+        'origin',
+        `${base}:refs/heads/event-base`,
+        `${head}:refs/heads/event-head`,
+        `${unrelated}:refs/heads/unrelated`
+      )
+
+      const shallow = mkdtempSync(join(tmpdir(), 'adea-lane-selection-shallow-'))
+      try {
+        execFileSync(
+          'git',
+          [
+            'clone',
+            '--quiet',
+            '--depth=1',
+            '--branch',
+            'unrelated',
+            pathToFileURL(remote).href,
+            shallow,
+          ],
+          { stdio: 'ignore' }
+        )
+        expect(
+          execFileSync('git', ['rev-parse', '--is-shallow-repository'], {
+            cwd: shallow,
+            encoding: 'utf8',
+          }).trim()
+        ).toBe('true')
+        expect(() =>
+          execFileSync('git', ['cat-file', '-e', `${base}^{commit}`], {
+            cwd: shallow,
+            stdio: 'ignore',
+          })
+        ).toThrow()
+        expect(() =>
+          execFileSync('git', ['cat-file', '-e', `${head}^{commit}`], {
+            cwd: shallow,
+            stdio: 'ignore',
+          })
+        ).toThrow()
+
+        expect(runSelector(shallow, 'visual', 'pull_request', pullRequest(base, head)).output).toBe(
+          'applicable=true\nworkspace=false\nchat=true'
+        )
+        expect(
+          execFileSync('git', ['cat-file', '-e', `${base}^{commit}`], {
+            cwd: shallow,
+            stdio: 'ignore',
+          })
+        ).toBeDefined()
+        expect(
+          execFileSync('git', ['cat-file', '-e', `${head}^{commit}`], {
+            cwd: shallow,
+            stdio: 'ignore',
+          })
+        ).toBeDefined()
+      } finally {
+        rmSync(shallow, { recursive: true, force: true })
+      }
+    })
+  },
+  realGitTimeout
+)
+
+test(
   'dispatches and unreadable diffs run the full lane instead of skipping it',
   () => {
     withRepository((directory, git) => {
@@ -202,11 +294,27 @@ test(
   realGitTimeout
 )
 
+test('unknown events and unresolvable immutable refs conservatively run every suite', () => {
+  withRepository((directory, git) => {
+    const head = commit(directory, git, 'docs/note.md')
+    expect(
+      runSelector(directory, 'visual', 'pull_request_target', pullRequest(head, head)).output
+    ).toBe('applicable=true\nworkspace=true\nchat=true')
+    expect(
+      runSelector(directory, 'visual', 'pull_request', pullRequest('f'.repeat(40), head)).output
+    ).toBe('applicable=true\nworkspace=true\nchat=true')
+    expect(runSelector(directory, 'visual', 'pull_request', {}).output).toBe(
+      'applicable=true\nworkspace=true\nchat=true'
+    )
+  })
+})
+
 async function selectorEntry(
   lane: string,
   event: unknown,
   diff: string,
-  eventName = 'pull_request'
+  eventName = 'pull_request',
+  simulateFetchTimeout = false
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'adea-selector-entry-'))
   const eventPath = join(directory, 'event.json')
@@ -216,7 +324,16 @@ async function selectorEntry(
   const previous = { argv: process.argv, env: process.env }
   const output = spyOn(console, 'log').mockImplementation(() => {})
   const warning = spyOn(console, 'warn').mockImplementation(() => {})
-  const git = spyOn(childProcess, 'execFileSync').mockImplementation(() => diff as never)
+  const git = spyOn(childProcess, 'execFileSync').mockImplementation(((...args: unknown[]) => {
+    const gitArgs = args[1] as string[] | undefined
+    if (simulateFetchTimeout && gitArgs?.[0] === 'cat-file') {
+      throw new Error('missing event commit')
+    }
+    if (simulateFetchTimeout && gitArgs?.[0] === 'fetch') {
+      throw new Error('spawnSync git ETIMEDOUT')
+    }
+    return diff
+  }) as never)
   try {
     process.argv = [process.execPath, selector, lane]
     process.env = {
@@ -249,9 +366,11 @@ test('instrumented selector binds its diff to exact immutable event refs and pre
     'packages/ui/name\nwith-newline.ts\0'
   )
   expect(result.output).toBe('applicable=true\nworkspace=true\nchat=true\n')
-  expect(result.gitCalls).toHaveLength(1)
+  expect(result.gitCalls).toHaveLength(3)
   expect(result.gitCalls[0]?.[0]).toBe('git')
-  expect(result.gitCalls[0]?.[1]).toEqual([
+  expect(result.gitCalls[0]?.[1]).toEqual(['cat-file', '-e', `${before}^{commit}`])
+  expect(result.gitCalls[1]?.[1]).toEqual(['cat-file', '-e', `${after}^{commit}`])
+  expect(result.gitCalls[2]?.[1]).toEqual([
     'diff',
     '--no-renames',
     '--name-only',
@@ -265,7 +384,40 @@ test('instrumented selector binds its diff to exact immutable event refs and pre
     'docs/note\npackages/ui/decoy.ts\0'
   )
   expect(decoy.output).toBe('applicable=false\nworkspace=false\nchat=false\n')
-  expect(decoy.gitCalls).toHaveLength(1)
+  expect(decoy.gitCalls).toHaveLength(3)
+})
+
+test('event commit fetch is bounded and non-interactive, with timeout falling back to all suites', async () => {
+  const result = await selectorEntry(
+    'visual',
+    pullRequest('a'.repeat(40), 'b'.repeat(40)),
+    '',
+    'pull_request',
+    true
+  )
+  expect(result.output).toBe('applicable=true\nworkspace=true\nchat=true\n')
+  expect(result.warnings).toContain('Change detection failed')
+  const fetchCall = result.gitCalls.find((call) => {
+    const args = call[1] as string[] | undefined
+    return args?.[0] === 'fetch'
+  })
+  expect(fetchCall).toBeDefined()
+  const fetchArgs = fetchCall?.[1] as string[]
+  expect(fetchArgs.slice(0, 5)).toEqual([
+    'fetch',
+    '--no-tags',
+    '--depth=1',
+    'origin',
+    'a'.repeat(40),
+  ])
+  expect(fetchArgs[5]).toBe('b'.repeat(40))
+  const fetchOptions = fetchCall?.[2] as {
+    timeout?: number
+    env?: Record<string, string | undefined>
+  }
+  expect(fetchOptions.timeout).toBe(20_000)
+  expect(fetchOptions.env?.GIT_TERMINAL_PROMPT).toBe('0')
+  expect(fetchOptions.env?.GITHUB_EVENT_NAME).toBe('pull_request')
 })
 
 test('instrumented selector skips docs-only input and never guesses an invalid event diff', async () => {
@@ -276,6 +428,7 @@ test('instrumented selector skips docs-only input and never guesses an invalid e
   for (const event of [
     pullRequest('0'.repeat(40), 'b'.repeat(40)),
     pullRequest('A'.repeat(40), 'b'.repeat(40)),
+    pullRequest('$(touch /tmp/should-not-exist)', 'b'.repeat(40)),
     '{invalid',
   ]) {
     const result = await selectorEntry('visual', event, '')
