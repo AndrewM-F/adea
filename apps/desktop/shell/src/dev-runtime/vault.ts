@@ -329,8 +329,10 @@ function seedLegacyVaultKey(legacyStore: VaultKeyStore, key: Buffer): void {
  * The legacy `/usr/bin/security` slot is read before migration and is never
  * deleted. A Bun read/write/read-back failure refuses startup rather than
  * falling through to a new key, so an upgrade cannot strand existing sealed
- * credentials behind a fabricated replacement key. If the packaged runtime
- * lacks a supported Bun.secrets API, the legacy adapter is returned unchanged.
+ * credentials behind a fabricated replacement key. On macOS the established
+ * adapter remains the production default; native API availability alone does
+ * not qualify Bun.secrets for the packaged Worker. Explicitly supplied ports
+ * remain available for tests/qualification.
  */
 export async function createBunSecretsVaultKeyStore(options?: {
   legacyStore?: VaultKeyStore
@@ -339,7 +341,7 @@ export async function createBunSecretsVaultKeyStore(options?: {
 }): Promise<VaultKeyStore> {
   const legacyStore = options?.legacyStore ?? createSystemVaultKeyStore()
   const runtime = currentBunRuntime()
-  const secrets = options?.secrets ?? runtime?.secrets
+  const secrets = options?.secrets ?? (process.platform === 'darwin' ? undefined : runtime?.secrets)
   const runtimeVersion = options?.runtimeVersion ?? runtime?.version
 
   // The app-level caller supplies Bun.version. An injected backend without a

@@ -130,9 +130,16 @@ export async function resolveBootCredentialStore(
   } = {}
 ): Promise<BootCredentialStore> {
   try {
+    // Native API availability is not qualification for Electrobun's Worker.
+    // Keep the canonical macOS adapter by default; tests may inject a port.
+    const nativeSecrets =
+      dependencies.secrets ??
+      (process.platform === 'darwin'
+        ? undefined
+        : (globalThis as typeof globalThis & { Bun?: { secrets?: BunSecretsApi } }).Bun?.secrets)
     const store = await createBunSecretsVaultKeyStore({
       legacyStore: dependencies.legacyStore ?? createSystemVaultKeyStore(),
-      secrets: dependencies.secrets,
+      secrets: nativeSecrets,
       runtimeVersion: dependencies.runtimeVersion,
     })
     return { store: createFixedReasonKeyStore(store), degraded: false, reason: null }

@@ -2525,17 +2525,16 @@ Defaults:
 - command expiry: 60 seconds; maximum accepted clock skew: 30 seconds;
 - credential-vault master keys are held by the host OS credential store (macOS
   Keychain in the desktop lane), never by a `vault.key` file in app data;
-  unavailable or denied stores fail closed. The packaged desktop bootstrap
-  probes `Bun.secrets` only when the bundled Bun runtime is at least 1.4.0;
-  when available, it reads the Bun slot, validates the 32-byte key, and uses
-  the existing `/usr/bin/security` slot as the compatibility source. Migration
-  writes the legacy key to Bun, reads it back, and requires an exact match
-  before the vault opens. A fresh install or Bun-only state also seeds and
-  verifies the legacy slot before opening, so a downgrade cannot fabricate a
-  different key. The legacy slot is retained for rollback and every Bun or
-  legacy read, write, or verification failure fails closed without generating
-  or replacing a key. A runtime below the floor or without `Bun.secrets` keeps
-  the existing `security` adapter unchanged.
+  unavailable or denied stores fail closed. Packaged macOS startup defaults to
+  the established `/usr/bin/security` adapter; native `Bun.secrets`
+  availability alone does not qualify its use by the Electrobun Worker.
+  Explicitly injected ports remain available for tests/qualification, and
+  non-Darwin builds retain supported runtime-based selection. Both macOS
+  adapters address the existing generic-password service/account
+  (`com.adea.desktop.dev-runtime` / `master-key-v1`) and preserve its exact
+  32-byte key. Whenever `Bun.secrets` is selected, migration still reads,
+  writes, and verifies the legacy key before opening the vault; backend errors
+  fail closed without generating or replacing a key.
 - vault metadata uses `dev-runtime/vault/credentials.sqlite3` with WAL and
   full-sync durability. The SQLite row contains only strictly decoded
   `CredentialRef` metadata; sealed credential files remain separate, and
@@ -9616,6 +9615,9 @@ files in the same commit:
   key read-back, locked/denied/unavailable refusals, legacy-key retention, and
   key-mismatch fail-closed behavior, including sealed-vault access after a
   runtime downgrade;
+- `apps/desktop/tests/vault-backend-selection.test.ts` pins the production
+  Darwin default, explicit Bun.secrets injection, and unchanged non-Darwin
+  backend selection;
 - `apps/desktop/tests/dev-runtime-vault.test.ts` also pins the credential
   metadata migration, retained legacy source, restart/rollback recovery,
   SQLite loss refusal, scope filtering, corruption retention, downgrade-visible
