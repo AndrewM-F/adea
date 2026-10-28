@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.109.0](https://github.com/adea-ai/adea/compare/v0.108.0...v0.109.0) (2026-10-28)
+
+
+### Features
+
+* **release:** add terminal installers for adea.dev ([#1719](https://github.com/adea-ai/adea/issues/1719)) ([3ac0b77](https://github.com/adea-ai/adea/commit/3ac0b77afa5fb21a992514b6161813ddf7c44fc6))
+
+
+### Bug Fixes
+
+* **ci:** bound paired Hutch resolver for Linux preflight ([#1717](https://github.com/adea-ai/adea/issues/1717)) ([4268dff](https://github.com/adea-ai/adea/commit/4268dff8c6399cd8b5c08e6a7f4e598059769889))
+* prevent unauthorized artifact evidence probes ([5e81fcc](https://github.com/adea-ai/adea/commit/5e81fcc98416ff51230b9430b1c262625ced0468))
+
+
+### CI
+
+* qualify Windows extractor changes in release lane ([#1720](https://github.com/adea-ai/adea/issues/1720)) ([3eae75b](https://github.com/adea-ai/adea/commit/3eae75bc31400935675ff3ce6be7621e554168bf))
+
 ## [0.108.0](https://github.com/adea-ai/adea/compare/v0.107.0...v0.108.0) (2026-10-28)
 
 
