@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.108.0](https://github.com/adea-ai/adea/compare/v0.107.0...v0.108.0) (2026-10-28)
+
+
+### Features
+
+* compose hosted sim app launch authority ([#1678](https://github.com/adea-ai/adea/issues/1678)) ([2ba2113](https://github.com/adea-ai/adea/commit/2ba21137d1c4ee44879fe65b3afe975c5bbac347))
+* **desktop:** retain read-only remote child sessions ([#1706](https://github.com/adea-ai/adea/issues/1706)) ([5be5d1e](https://github.com/adea-ai/adea/commit/5be5d1e97c03cf49ce5bf68958d50ead41fc9c16))
+* **dev-view:** show file tree folders in the accent colour ([#1702](https://github.com/adea-ai/adea/issues/1702)) ([955154e](https://github.com/adea-ai/adea/commit/955154eaaa6f227b8fc2db1258d3641edc3d9990))
+* **groups:** retain explicit addressed requests ([#1685](https://github.com/adea-ai/adea/issues/1685)) ([79dce50](https://github.com/adea-ai/adea/commit/79dce5070b2a5902075d40be4942e1e60f54c7db))
+* prepare isolated hosted sim worker ([#1677](https://github.com/adea-ai/adea/issues/1677)) ([43088ba](https://github.com/adea-ai/adea/commit/43088ba2873128e2a08d9fc4022338ddcc147d02))
+
+
+### Bug Fixes
+
+* **auth:** update Better Auth dependency ([#1681](https://github.com/adea-ai/adea/issues/1681)) ([c3aafd5](https://github.com/adea-ai/adea/commit/c3aafd5264332bbe6c46848269ffcd0f7058afaf))
+* bound Windows Electrobun shortcut creation ([#1700](https://github.com/adea-ai/adea/issues/1700)) ([0145065](https://github.com/adea-ai/adea/commit/0145065b1e9ef371310045cf9ac7324a00178e1e))
+* **chat:** bound inconsistent child observation pages ([#1674](https://github.com/adea-ai/adea/issues/1674)) ([fdba767](https://github.com/adea-ai/adea/commit/fdba7673adabf01d767cbd18a04912c29538e028))
+* **ci:** resolve visual lane diffs in shallow checkouts ([#1713](https://github.com/adea-ai/adea/issues/1713)) ([e3cdd81](https://github.com/adea-ai/adea/commit/e3cdd81853d54f1bc2791f746511cb5e1475fdbc))
+* **data:** isolate model readiness caches by client ([#1683](https://github.com/adea-ai/adea/issues/1683)) ([38d44d1](https://github.com/adea-ai/adea/commit/38d44d1a549d470803a5c693f65dde7e3c3ffbfd))
+* **desktop:** keep the canonical Darwin vault backend ([#1703](https://github.com/adea-ai/adea/issues/1703)) ([6155d18](https://github.com/adea-ai/adea/commit/6155d18941acbb14d9099bc2a33a50ee9683a068))
+* **evidence:** reject malformed JUnit receipts ([#1684](https://github.com/adea-ai/adea/issues/1684)) ([915f07d](https://github.com/adea-ai/adea/commit/915f07de31c2d8f493487f5773eea09eb85a7afc))
+* **evidence:** validate JUnit suite counters ([#1697](https://github.com/adea-ai/adea/issues/1697)) ([946d045](https://github.com/adea-ai/adea/commit/946d045d369fb4b155cc44ec9fabb485efe793b5))
+* **groups:** preserve addressed-turn replay ordering ([#1682](https://github.com/adea-ai/adea/issues/1682)) ([7a55b47](https://github.com/adea-ai/adea/commit/7a55b475f9388748042baf46a2837f85b7a89e5c))
+* **installer:** reap Windows worker after native renderer proof ([#1708](https://github.com/adea-ai/adea/issues/1708)) ([bfb8b32](https://github.com/adea-ai/adea/commit/bfb8b327857eff7ca3f59e33331bf5dfe10e77a2))
+* **updater:** guard channels before release-policy restoration ([#1660](https://github.com/adea-ai/adea/issues/1660)) ([8e027a7](https://github.com/adea-ai/adea/commit/8e027a79f3c81aedfd65e32dafc55ad1555c1766))
+* **updates:** label pre-release channel Daily ([#1711](https://github.com/adea-ai/adea/issues/1711)) ([f40bd88](https://github.com/adea-ai/adea/commit/f40bd88bcacc2cbf94bb6a4dc9a383437f3d0054))
+* **workspace:** adopt verified tooltip lifecycle fix ([#1707](https://github.com/adea-ai/adea/issues/1707)) ([56121e1](https://github.com/adea-ai/adea/commit/56121e14370733a04dfd4283331b06f765fd0a89))
+
+
+### Performance
+
+* **ci:** rebalance E2E shards from hosted timings ([#1709](https://github.com/adea-ai/adea/issues/1709)) ([1353c2e](https://github.com/adea-ai/adea/commit/1353c2e66894298ca9b6f1ce7cd0a6e1cda7fd54))
+
+
+### Tests
+
+* **auth:** require lifecycle assertions in Worker receipt ([#1676](https://github.com/adea-ai/adea/issues/1676)) ([3402a94](https://github.com/adea-ai/adea/commit/3402a94b8932ec20ac13c75546e1ba104d534c59))
+* classify rejected renderer probe headers ([#1692](https://github.com/adea-ai/adea/issues/1692)) ([0753988](https://github.com/adea-ai/adea/commit/0753988bbceb9a558c0300197128fcf2a4b54414))
+* count completed Windows installer shortcuts ([#1689](https://github.com/adea-ai/adea/issues/1689)) ([0a6565f](https://github.com/adea-ai/adea/commit/0a6565f0a43e9523e955bc1240ba275f1809efea))
+* **db:** confine populated migration rehearsal target ([#1675](https://github.com/adea-ai/adea/issues/1675)) ([0076ecf](https://github.com/adea-ai/adea/commit/0076ecf66e8a800083260e636c731471014d6860))
+* **db:** cover stale task export final proof ([#1680](https://github.com/adea-ai/adea/issues/1680)) ([02f9475](https://github.com/adea-ai/adea/commit/02f9475dcd5a57b1171f729b8e18e76d64276444))
+* **desktop:** allow quota boundary test headroom ([#1699](https://github.com/adea-ai/adea/issues/1699)) ([ad41f23](https://github.com/adea-ai/adea/commit/ad41f2380c8f1beaa8262b1fdd98c8a4d14582a3))
+* **desktop:** isolate native registrar event qualification ([#1658](https://github.com/adea-ai/adea/issues/1658)) ([00c0ce7](https://github.com/adea-ai/adea/commit/00c0ce7b51321fa043ec3c79de02b211406458f4))
+* observe stalled installer child without logging paths ([#1694](https://github.com/adea-ai/adea/issues/1694)) ([843f44d](https://github.com/adea-ai/adea/commit/843f44decf207c18d24004e17cac83748766d86a))
+* **sim:** qualify delayed saves and bounded launch diagnostics ([#1704](https://github.com/adea-ai/adea/issues/1704)) ([1738110](https://github.com/adea-ai/adea/commit/173811093ee50f9fedb5b21d91df58d5ebecfc0b))
+* **sim:** validate Wrangler deployment config ([#1698](https://github.com/adea-ai/adea/issues/1698)) ([5fc9d56](https://github.com/adea-ai/adea/commit/5fc9d5679ec50c1deb9966a335d5006c0fb454b9))
+
+
+### CI
+
+* overlap coverage with independent unit tests ([#1690](https://github.com/adea-ai/adea/issues/1690)) ([5491da4](https://github.com/adea-ai/adea/commit/5491da4813ebd1ebdb68158ce010de77d02b31f5))
+* qualify isolated integration shards ([#1695](https://github.com/adea-ai/adea/issues/1695)) ([669b759](https://github.com/adea-ai/adea/commit/669b759e2fd0a407c962e0dcaa0772513cb0cb37))
+* run release installers in parallel ([#1693](https://github.com/adea-ai/adea/issues/1693)) ([c11e17b](https://github.com/adea-ai/adea/commit/c11e17bc7e52e6bac842d0c4aa7478701b81ae62))
+* use pinned browser environment for e2e ([#1688](https://github.com/adea-ai/adea/issues/1688)) ([d05937e](https://github.com/adea-ai/adea/commit/d05937e6fd2fd577dfffb0ff2209ff71110a71c7))
+
 ## [0.107.0](https://github.com/adea-ai/adea/compare/v0.106.0...v0.107.0) (2026-10-27)
 
 
