@@ -262,9 +262,28 @@ export async function buildPatchedWindowsInstaller({
       ZIG_LOCAL_CACHE_DIR: join(scratch, 'zig-local-cache'),
       ZIG_GLOBAL_CACHE_DIR: join(scratch, 'zig-global-cache'),
     }
+    const shortcutTestHelper = join(scratch, 'shortcut-test-helper.exe')
+    runCommand(
+      zig,
+      [
+        'cc',
+        '-O2',
+        '-municode',
+        '-DELECTROBUN_WINDOWS_SHORTCUT_TESTING=1',
+        '-Werror=incompatible-pointer-types',
+        'windows_shortcut.c',
+        'windows_shortcut_test_helper.c',
+        '-lole32',
+        '-o',
+        shortcutTestHelper,
+      ],
+      { cwd: extractorRoot, env: zigEnv }
+    )
+    if (!existsSync(shortcutTestHelper))
+      throw new Error('Windows shortcut test helper was not built')
     runCommand(zig, ['build', 'test', '-Doptimize=ReleaseFast'], {
       cwd: extractorRoot,
-      env: zigEnv,
+      env: { ...zigEnv, ADEA_WINDOWS_SHORTCUT_TEST_HELPER: shortcutTestHelper },
     })
     runCommand(zig, ['build', '-Doptimize=ReleaseFast'], { cwd: extractorRoot, env: zigEnv })
     const builtExtractor = join(extractorRoot, 'zig-out', 'bin', 'extractor.exe')

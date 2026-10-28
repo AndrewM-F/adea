@@ -91,9 +91,9 @@ function makeBuildRunner(
     failAt?: string
   } = {}
 ) {
-  const commands: Array<{ command: string; args: string[] }> = []
+  const commands: Array<{ command: string; args: string[]; env?: Record<string, string> }> = []
   const runCommand = (command: string, args: string[], options: any = {}) => {
-    commands.push({ command, args })
+    commands.push({ command, args, env: options.env })
     const label = `${command} ${args.join(' ')}`
     if (failAt && label.includes(failAt)) throw new Error(`injected command failure: ${failAt}`)
 
@@ -124,6 +124,10 @@ function makeBuildRunner(
       return ''
     }
     if (args[0] === 'version' && command.endsWith('zig.exe')) return zigVersion
+    if (args[0] === 'cc' && command.endsWith('zig.exe')) {
+      writeFileSync(args[args.indexOf('-o') + 1]!, 'synthetic shortcut helper')
+      return ''
+    }
     if (args[0] === 'build' && command.endsWith('zig.exe') && args[1] !== 'test') {
       const extractor = join(options.cwd, 'zig-out', 'bin')
       mkdirSync(extractor, { recursive: true })
@@ -185,6 +189,17 @@ describe('Windows Electrobun extractor source build', () => {
     expect(patch).toContain('Windows shortcut helper termination could not be confirmed')
     expect(patch).toContain('electrobun_test_hung_windows_shortcut_helper')
     expect(patch).toContain('electrobun_test_shortcut_wait_failure_cleanup')
+    expect(patch).toContain('shortcut test round-trip: start')
+    expect(patch).toContain('shortcut test round-trip-timeout: start')
+    expect(patch).toContain('electrobun_test_shortcut_roundtrip_timeout')
+    expect(patch).toContain('shortcut test hung-helper: start')
+    expect(patch).toContain('shortcut test wait-failure: start')
+    expect(patch).toContain('electrobun_test_shortcut_roundtrip_bounded')
+    expect(patch).toContain('windows_shortcut_test_helper.c')
+    expect(patch).toContain('Werror=incompatible-pointer-types')
+    expect(
+      patch.match(/\+    std\.debug\.print\("(?:extractor|subsystem|linux-prompt) test:/g)
+    ).toHaveLength(52)
     expect(patch).toContain('state.confirmation_wait = WAIT_TIMEOUT')
     expect(patch).toContain('Start-Sleep -Seconds 60')
     expect(patch).toContain('--electrobun-create-shortcut')
@@ -370,9 +385,18 @@ describe('Windows Electrobun extractor source build', () => {
         ({ command, args }) => command === 'git' && args.includes(ELECTROBUN_SOURCE_COMMIT)
       )
     ).toBe(true)
-    expect(
-      fake.commands.some(({ command, args }) => command.endsWith('zig.exe') && args[1] === 'test')
-    ).toBe(true)
+    const helperIndex = fake.commands.findIndex(
+      ({ command, args }) => command.endsWith('zig.exe') && args[0] === 'cc'
+    )
+    const testIndex = fake.commands.findIndex(
+      ({ command, args }) => command.endsWith('zig.exe') && args[1] === 'test'
+    )
+    expect(helperIndex).toBeGreaterThan(-1)
+    expect(testIndex).toBeGreaterThan(helperIndex)
+    const helperArgs = fake.commands[helperIndex]!.args
+    expect(fake.commands[testIndex]!.env?.ADEA_WINDOWS_SHORTCUT_TEST_HELPER).toBe(
+      helperArgs[helperArgs.indexOf('-o') + 1]
+    )
     expect(
       fake.commands.some(({ command, args }) => command === 'bun' && args.includes('--env=stable'))
     ).toBe(true)
