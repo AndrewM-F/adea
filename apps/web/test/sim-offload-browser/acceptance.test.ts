@@ -14,6 +14,8 @@ import {
 import { createSimApi } from '../../src/server/sim-http'
 import { createSimHost } from '../../src/server/sim-host'
 
+import { diagnosticEntries, scrubDiagnostic } from './diagnostics'
+
 // Real network and browser; only entitlement, storage and the tiny engine fixture are disposable.
 // Set ADEA_SIM_TEST_EXPORT to an existing private export to additionally mount that export locally.
 test('app -> launch -> cross-origin frame -> session -> private runtime; offline Sim leaves Chat and Dev independent', async () => {
@@ -167,6 +169,56 @@ test('app -> launch -> cross-origin frame -> session -> private runtime; offline
   const page = await context.newPage()
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
+  // Keep failure diagnostics bounded and avoid recording the frame URL's
+  // fragment or individual private asset paths and launch credentials.
+  const issues: { kind: string; status?: number; error?: string }[] = []
+  const resourceKind = (value: string) => {
+    let url: URL
+    try {
+      url = new URL(value)
+    } catch {
+      return 'other'
+    }
+    if (url.origin === origin) {
+      if (url.pathname === '/frame') return 'sim-frame'
+      if (url.pathname.includes('room-designer')) return 'room-designer-entry'
+      if (url.pathname.includes('character-designer')) return 'character-designer-entry'
+      if (url.pathname.endsWith('engine.json')) return 'engine-manifest'
+      if (url.pathname.startsWith('/private/sim/')) return 'sim-asset'
+      return 'sim-other'
+    }
+    if (url.origin === parentOrigin && url.pathname.startsWith('/api/sim/')) return 'sim-api'
+    return 'other'
+  }
+  const recordIssue = (issue: (typeof issues)[number]) => {
+    if (issues.length === 30) issues.shift()
+    issues.push(issue)
+  }
+  const frameEvents: { event: string; kind: string }[] = []
+  const recordFrame = (event: string, url: string) => {
+    if (frameEvents.length === 30) frameEvents.shift()
+    frameEvents.push({ event, kind: resourceKind(url) })
+  }
+  page.on('frameattached', (frame) => recordFrame('attached', frame.url()))
+  page.on('framenavigated', (frame) => {
+    if (frame.parentFrame()) recordFrame('navigated', frame.url())
+  })
+  page.on('framedetached', (frame) => recordFrame('detached', frame.url()))
+  page.on('requestfailed', (request) => {
+    recordIssue({
+      kind: resourceKind(request.url()),
+      error: scrubDiagnostic(request.failure()?.errorText ?? ''),
+    })
+  })
+  page.on('response', (response) => {
+    if (response.status() >= 400)
+      recordIssue({ kind: resourceKind(response.url()), status: response.status() })
+  })
+  const consoleErrors: string[] = []
+  page.on('console', (message) => {
+    if (message.type() !== 'error' || consoleErrors.length >= 20) return
+    consoleErrors.push(scrubDiagnostic(message.text()))
+  })
   try {
     expect((await fetch(`${origin}/private/sim/engine-1.js`)).status).toBe(401)
     expect((await fetch(`${origin}/assets/agent-sim/engine-1.js`)).status).toBe(404)
@@ -208,11 +260,59 @@ test('app -> launch -> cross-origin frame -> session -> private runtime; offline
     await page.locator('iframe[data-agent-sim-active="true"]').waitFor({ timeout: 20_000 })
     expect(grants).toBe(2)
     for (const surface of ['room-designer', 'character-designer']) {
-      await page.goto(`${parentOrigin}/?surface=${surface}`)
-      await page
-        .locator('iframe[data-agent-sim-active="true"]')
-        .waitFor({ timeout: privateRoot ? 60_000 : 20_000 })
-      await page.frameLocator('iframe').locator('canvas').first().waitFor({ timeout: 60_000 })
+      let stage = 'navigation'
+      const startGrants = grants
+      const startAssetReads = assetReads
+      const startErrors = errors.length
+      issues.length = 0
+      consoleErrors.length = 0
+      frameEvents.length = 0
+      console.log('hosted Sim designer start', surface)
+      try {
+        await page.goto(`${parentOrigin}/?surface=${surface}`)
+        stage = 'active iframe'
+        await page
+          .locator('iframe[data-agent-sim-active="true"]')
+          .waitFor({ timeout: privateRoot ? 60_000 : 20_000 })
+        stage = 'canvas'
+        await page.frameLocator('iframe').locator('canvas').first().waitFor({ timeout: 60_000 })
+        console.log('hosted Sim designer ready', surface)
+      } catch (error) {
+        console.error(
+          'hosted Sim designer failure',
+          JSON.stringify({
+            surface,
+            stage,
+            grants,
+            assetReads,
+            surfaceGrants: grants - startGrants,
+            surfaceAssetReads: assetReads - startAssetReads,
+            sessionCount: sessions.size,
+            iframes: await page
+              .locator('iframe')
+              .evaluateAll((elements) =>
+                elements.slice(0, 30).map((element) => ({
+                  active: element.getAttribute('data-agent-sim-active') === 'true',
+                  connected: element.isConnected,
+                }))
+              )
+              .catch(() => []),
+            notices: (
+              await page
+                .locator('[role="alert"], [role="status"]')
+                .allTextContents()
+                .catch(() => [])
+            )
+              .slice(0, 30)
+              .map(scrubDiagnostic),
+            pageErrors: diagnosticEntries(errors.slice(startErrors)).map(scrubDiagnostic),
+            consoleErrors,
+            issues,
+            frameEvents,
+          })
+        )
+        throw error
+      }
     }
     expect(grants).toBe(4)
     const cookies = await context.cookies()

@@ -189,7 +189,11 @@ await context.addInitScript(() => {
     window.addEventListener(
       'message',
       (event) => {
-        const win = window as unknown as { delaySimSave?: boolean; releaseSimSave?: () => void }
+        const win = window as unknown as {
+          delaySimSave?: boolean
+          delayedSimSaveAt?: number
+          releaseSimSave?: () => void
+        }
         if (
           !win.delaySimSave ||
           event.data?.type !== 'frame.character.save' ||
@@ -197,6 +201,7 @@ await context.addInitScript(() => {
         )
           return
         delayed.add(event.data)
+        win.delayedSimSaveAt = performance.now()
         win.delaySimSave = false
         event.stopImmediatePropagation()
         const { data, origin: sourceOrigin, source } = event
@@ -350,11 +355,22 @@ try {
     .locator('[data-slot="toggle-group"][aria-label="Hair"]')
     .getByRole('button')
     .nth(2)
-  await newerHair.click()
+  // Dispatch the actual control event without Playwright's pointer stability waits; those
+  // can outlast the frame-side save client's 8s acknowledgement window on a loaded WebGL frame.
+  await newerHair.evaluate((button) => (button as HTMLButtonElement).click())
   await expect(newerHair).toHaveAttribute('aria-pressed', 'true')
-  await page.evaluate(() =>
-    (window as unknown as { releaseSimSave?: () => void }).releaseSimSave?.()
-  )
+  await page.evaluate(() => {
+    const win = window as unknown as {
+      delayedSimSaveAt?: number
+      releaseSimSave?: () => void
+    }
+    if (win.delayedSimSaveAt === undefined)
+      throw new Error('The hosted save request was not intercepted.')
+    const heldMs = performance.now() - win.delayedSimSaveAt
+    if (heldMs >= 7_000)
+      throw new Error(`The delayed-save fixture exceeded its 7s budget (${Math.round(heldMs)}ms).`)
+    win.releaseSimSave?.()
+  })
   await expect(
     frame().getByText('Earlier design saved. Your newer edits are not saved yet.', { exact: true })
   ).toBeAttached()
