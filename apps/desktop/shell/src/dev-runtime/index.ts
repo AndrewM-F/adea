@@ -163,6 +163,7 @@ export type CreateDevRuntimeHostInput = {
   /** The verified local-lane scope; commands outside it fail at the gate. */
   scope: { accountId: string; workspaceId: string; runtimeNodeId: string } | undefined
   identity: DesktopIdentityAuthority
+  readRemoteChild?: Parameters<typeof registerProjectSessionRuntime>[0]['readRemoteChild']
   /** Required: durable single-use owner-approval authority (M10 #34). */
   approvalVerifier: OwnerApprovalVerifier
   audit?: AuthorityAudit
@@ -409,6 +410,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         authority: input.authority,
         dataDir: input.dataDir,
         scope: input.scope,
+        ...(input.readRemoteChild ? { readRemoteChild: input.readRemoteChild } : {}),
+        assertRemoteScopeCurrent: () => input.identity.assertCommandScope(input.scope!),
         ...(input.publish ? { publish: input.publish } : {}),
         validateSessionCreation: (body) => {
           const worktree = lookupWorktree(body.worktreeId)

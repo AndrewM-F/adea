@@ -11,10 +11,16 @@ import type {
   Project,
   ProjectRepoBinding,
   RuntimeSession,
+  LocalRuntimeSession,
+  RemoteRuntimeSession,
+  AnyRuntimeSession,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
-import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
-import type { ChannelAuthority } from '../channel/authority'
+import {
+  decodeRuntimeSession,
+  devOperationDecoders,
+} from '../../../../../../packages/types/src/dev-runtime'
+import type { ChannelAuthority, DevCommandHandler } from '../channel/authority'
 import { DevAuthorityError } from '../authority'
 import { createDurableSqliteStore } from '../host-store'
 import { GitChildKilledError, runGit } from '../worktrees/git-run'
@@ -36,7 +42,7 @@ export type ProjectRepoBindingView = Readonly<{
 }>
 
 export type ProjectSessionRuntime = Readonly<{
-  providers: Partial<Record<DevOperation, (command: DevCommand) => unknown>>
+  providers: Partial<Record<DevOperation, DevCommandHandler>>
   /** Seeds or advances one binding; `project.id` is the cloud project id. */
   upsertProject(project: Project): void
   upsertSession(session: RuntimeSession, checkpointRestoreId?: string): void
@@ -45,7 +51,15 @@ export type ProjectSessionRuntime = Readonly<{
   /** Read-only resolution for sibling slices (e.g. the harness substrate);
    * it grants no authority — every gated operation re-checks its own
    * scope/resource/generation bindings after resolving the record. */
-  getSession(runtimeSessionId: string): RuntimeSession | undefined
+  getSession(runtimeSessionId: string): LocalRuntimeSession | undefined
+  getRemoteSession(runtimeSessionId: string): RemoteRuntimeSession | undefined
+  attachRemoteSession(
+    input: {
+      intentId: string
+      delegationId: string
+    },
+    reauthorize?: () => Promise<() => void>
+  ): Promise<RemoteRuntimeSession>
   /** Read-only resolution for the repository registry (#398): the binding
    * triples minted at import, one per project that binds the repo. They name
    * the authorized bookmark and canonical root; they prove nothing at use
@@ -114,9 +128,11 @@ type ProjectBinding = Readonly<{
 type AuthorityRecord = Readonly<{
   scope: Scope
   projects: ProjectBinding[]
-  sessions: RuntimeSession[]
+  sessions: AnyRuntimeSession[]
   archiveRecords: ArchiveRecord[]
   checkpointRestoreCommits?: ReadonlyArray<SessionRestoreCommit>
+  /** Prior observed owner incarnations prevent an old owner from being reattached. */
+  remoteOwnerHistory?: ReadonlyArray<{ sessionId: string; ownerInstanceIds: readonly string[] }>
   /** One canonical session per create key within the protocol retention window. */
   sessionCreates?: ReadonlyArray<{
     keyHash: string
@@ -205,6 +221,34 @@ function validateStoredRecord(record: AuthorityRecord): void {
   if (!Array.isArray(record.projects)) throw fail()
   if ('groups' in record) throw fail()
   if (!Array.isArray(record.sessions) || !Array.isArray(record.archiveRecords)) throw fail()
+  if (record.remoteOwnerHistory !== undefined) {
+    if (!Array.isArray(record.remoteOwnerHistory) || record.remoteOwnerHistory.length > 1000)
+      throw fail()
+    const sessions = new Set<string>()
+    for (const history of record.remoteOwnerHistory) {
+      if (
+        !history ||
+        typeof history.sessionId !== 'string' ||
+        sessions.has(history.sessionId) ||
+        !Array.isArray(history.ownerInstanceIds) ||
+        history.ownerInstanceIds.length > 128 ||
+        history.ownerInstanceIds.some(
+          (id: unknown) => typeof id !== 'string' || !UUID_PATTERN.test(id)
+        ) ||
+        new Set(history.ownerInstanceIds).size !== history.ownerInstanceIds.length
+      )
+        throw fail()
+      const session = record.sessions.find((item) => item.id === history.sessionId)
+      if (
+        !session ||
+        session.kind !== 'control_plane_remote' ||
+        !session.remote ||
+        history.ownerInstanceIds.includes(session.remote.ownerInstanceId)
+      )
+        throw fail()
+      sessions.add(history.sessionId)
+    }
+  }
   if (record.checkpointRestoreCommits !== undefined) {
     if (
       !Array.isArray(record.checkpointRestoreCommits) ||
@@ -262,6 +306,15 @@ function validateStoredRecord(record: AuthorityRecord): void {
       throw fail()
   }
   for (const session of record.sessions) {
+    if (session?.kind === 'control_plane_remote') {
+      try {
+        decodeRuntimeSession(session)
+      } catch {
+        throw fail()
+      }
+      if (!inScope(session.scope)) throw fail()
+      continue
+    }
     if (
       typeof session !== 'object' ||
       session === null ||
@@ -378,7 +431,7 @@ function requireProjectResource(command: DevCommand, projectId: string): void {
 }
 
 function archiveRecord(
-  session: RuntimeSession,
+  session: LocalRuntimeSession,
   scope: Scope,
   state: ArchiveRecord['state'],
   reason?: string
@@ -402,6 +455,13 @@ export function registerProjectSessionRuntime(input: {
   authority: ChannelAuthority
   dataDir: string
   scope: Scope
+  /** Host-owned fresh product read. Renderer-provided observations are never accepted. */
+  readRemoteChild?: (selector: {
+    intentId: string
+    delegationId: string
+  }) => Promise<{ workspaceId: string; remote: RemoteRuntimeSession['remote'] }>
+  /** Rechecks the active host identity after each network await. */
+  assertRemoteScopeCurrent?: () => void
   /** Shell event bus; session changes publish so Chat and Dev share them. */
   publish?: (event: string, payload: unknown) => void
   /** Fail-closed creation hook: the composition proves the worktree exists
@@ -541,6 +601,7 @@ export function registerProjectSessionRuntime(input: {
   const liveSessionCount = (projectId: string) =>
     record.sessions.filter(
       (session) =>
+        session.kind !== 'control_plane_remote' &&
         session.projectId === projectId &&
         !session.archived &&
         LIVE_SESSION_STATES.has(session.lifecycle)
@@ -572,13 +633,14 @@ export function registerProjectSessionRuntime(input: {
     return [...list, incoming]
   }
 
-  const findSession = (id: string): RuntimeSession => {
+  const findSession = (id: string): LocalRuntimeSession => {
     const session = record.sessions.find((entry) => entry.id === id)
-    if (!session) throw new DevAuthorityError('not_found', `runtime session ${id} is unknown`)
+    if (!session || session.kind === 'control_plane_remote')
+      throw new DevAuthorityError('not_found', `local runtime session ${id} is unknown`)
     return session
   }
 
-  function publishSession(session: RuntimeSession, kind: string): void {
+  function publishSession(session: AnyRuntimeSession, kind: string): void {
     input.publish?.('dev.session.updated', {
       kind,
       runtimeSessionId: session.id,
@@ -654,7 +716,7 @@ export function registerProjectSessionRuntime(input: {
     }
   }
 
-  const providers: Partial<Record<DevOperation, (command: DevCommand) => unknown>> = {
+  const providers: Partial<Record<DevOperation, DevCommandHandler>> = {
     'dev.project.list': (command) => {
       requireScope(command, input.scope)
       return page(record.projects.map(toProject))
@@ -1095,6 +1157,7 @@ export function registerProjectSessionRuntime(input: {
         throw new DevAuthorityError('invalid_state', 'session list pagination is invalid')
       }
       const matching = record.sessions
+        .filter((entry): entry is LocalRuntimeSession => entry.kind !== 'control_plane_remote')
         .filter(
           (entry) =>
             (body.runtimeSessionId === undefined || entry.id === body.runtimeSessionId) &&
@@ -1178,6 +1241,8 @@ export function registerProjectSessionRuntime(input: {
         (entry) => entry.id === (body.runtimeSessionId as string)
       )
       if (!session) throw devError('not_found', 'runtime session not found')
+      if (session.kind === 'control_plane_remote')
+        throw devError('capability_unavailable', 'remote sessions do not accept local input')
       requireSessionResource(command, session)
       if (session.generation !== (body.expectedGeneration as number)) {
         throw devError('stale_generation', 'runtime session generation conflict')
@@ -1206,21 +1271,29 @@ export function registerProjectSessionRuntime(input: {
       return next
     },
   }
-  for (const [operation, provider] of Object.entries(providers)) {
-    input.authority.registerCommandProvider(operation as DevOperation, provider)
-  }
-  return {
+  const runtime: ProjectSessionRuntime = {
     providers,
     workspaceDeletionBlockers() {
       return record.sessions
-        .filter((entry) => !entry.archived && LIVE_SESSION_STATES.has(entry.lifecycle))
+        .filter(
+          (entry) =>
+            entry.kind !== 'control_plane_remote' &&
+            !entry.archived &&
+            LIVE_SESSION_STATES.has(entry.lifecycle)
+        )
         .map((entry) => entry.id)
     },
-    workspaceDeletionSessions: () => [...record.sessions],
+    workspaceDeletionSessions: () =>
+      record.sessions.filter((entry) => entry.kind !== 'control_plane_remote'),
     workspaceDeletionProjects: () => record.projects.map(toProject),
     archiveWorkspaceForDeletion(detachProjects = true) {
       if (
-        record.sessions.some((entry) => !entry.archived && LIVE_SESSION_STATES.has(entry.lifecycle))
+        record.sessions.some(
+          (entry) =>
+            entry.kind !== 'control_plane_remote' &&
+            !entry.archived &&
+            LIVE_SESSION_STATES.has(entry.lifecycle)
+        )
       )
         throw new DevAuthorityError(
           'invalid_state',
@@ -1238,14 +1311,16 @@ export function registerProjectSessionRuntime(input: {
         sessionCreates: [],
         archiveRecords: [
           ...record.archiveRecords,
-          ...toArchive.map((entry) =>
-            archiveRecord(
-              sessions.find((session) => session.id === entry.id)!,
-              input.scope,
-              'archived',
-              'Workspace permanently deleted'
-            )
-          ),
+          ...toArchive
+            .filter((entry): entry is LocalRuntimeSession => entry.kind !== 'control_plane_remote')
+            .map((entry) =>
+              archiveRecord(
+                { ...entry, archived: true, version: entry.version + 1 },
+                input.scope,
+                'archived',
+                'Workspace permanently deleted'
+              )
+            ),
         ],
       }
       try {
@@ -1288,6 +1363,11 @@ export function registerProjectSessionRuntime(input: {
       save()
     },
     upsertSession(session, checkpointRestoreId) {
+      if ((session as AnyRuntimeSession).kind === 'control_plane_remote')
+        throw new DevAuthorityError(
+          'unavailable',
+          'remote sessions use the authenticated attach path'
+        )
       const commits = record.checkpointRestoreCommits ?? []
       if (
         checkpointRestoreId !== undefined &&
@@ -1326,7 +1406,119 @@ export function registerProjectSessionRuntime(input: {
       return record.checkpointRestoreCommits?.find((entry) => entry.restoreId === restoreId)
     },
     getSession(runtimeSessionId) {
-      return record.sessions.find((entry) => entry.id === runtimeSessionId)
+      const session = record.sessions.find((entry) => entry.id === runtimeSessionId)
+      return session?.kind === 'control_plane_remote' ? undefined : session
+    },
+    getRemoteSession(runtimeSessionId) {
+      const session = record.sessions.find((entry) => entry.id === runtimeSessionId)
+      // Durable storage is historical identity, not current owner authority.
+      // Only attachRemoteSession performs fresh product and owner reads.
+      return session?.kind === 'control_plane_remote'
+        ? { ...session, lifecycle: 'disconnected' }
+        : undefined
+    },
+    async attachRemoteSession(selector, reauthorize) {
+      if (!input.readRemoteChild || !input.assertRemoteScopeCurrent)
+        throw new DevAuthorityError('unavailable', 'remote owner verification is unavailable')
+      if (
+        !UUID_PATTERN.test(selector.intentId) ||
+        !/^dlg_[0-9A-HJKMNP-TV-Z]{26}$/.test(selector.delegationId)
+      )
+        throw new DevAuthorityError('identity_mismatch', 'remote child selector is invalid')
+      input.assertRemoteScopeCurrent()
+      const first = await input.readRemoteChild({ ...selector })
+      input.assertRemoteScopeCurrent()
+      const second = await input.readRemoteChild({ ...selector })
+      input.assertRemoteScopeCurrent()
+      const assertChannelCurrent = await reauthorize?.()
+      input.assertRemoteScopeCurrent()
+      assertChannelCurrent?.()
+      const keys = [
+        'intentId',
+        'delegationId',
+        'childExecutionId',
+        'childAttemptId',
+        'runtimeConnectionId',
+        'nativeSessionId',
+        'ownerInstanceId',
+      ] as const
+      if (
+        first.workspaceId !== input.scope.workspaceId ||
+        second.workspaceId !== input.scope.workspaceId ||
+        keys.some((key) => first.remote[key] !== second.remote[key]) ||
+        first.remote.intentId !== selector.intentId ||
+        first.remote.delegationId !== selector.delegationId
+      )
+        throw new DevAuthorityError('identity_mismatch', 'remote owner observation changed')
+      const prior = record.sessions.find(
+        (entry): entry is RemoteRuntimeSession =>
+          entry.kind === 'control_plane_remote' &&
+          entry.remote.intentId === selector.intentId &&
+          entry.remote.delegationId === selector.delegationId
+      )
+      if (prior?.archived)
+        throw new DevAuthorityError('invalid_state', 'archived remote session cannot attach')
+      if (
+        prior &&
+        keys
+          .filter((key) => key !== 'ownerInstanceId')
+          .some((key) => prior.remote[key] !== second.remote[key])
+      )
+        throw new DevAuthorityError('identity_mismatch', 'remote child binding changed')
+      if (prior && prior.remote.ownerInstanceId === second.remote.ownerInstanceId) return prior
+      const history =
+        prior && record.remoteOwnerHistory?.find((entry) => entry.sessionId === prior.id)
+      if (history?.ownerInstanceIds.includes(second.remote.ownerInstanceId))
+        throw new DevAuthorityError('stale_generation', 'remote owner incarnation was superseded')
+      if (history && history.ownerInstanceIds.length >= 128)
+        throw new DevAuthorityError('limit_exceeded', 'remote owner history capacity reached')
+      if (
+        !prior &&
+        record.sessions.filter((entry) => entry.kind === 'control_plane_remote').length >= 1000
+      )
+        throw new DevAuthorityError('limit_exceeded', 'remote session capacity reached')
+      const next: RemoteRuntimeSession = {
+        kind: 'control_plane_remote',
+        id: prior?.id ?? randomUUID(),
+        scope: input.scope,
+        lifecycle: 'active',
+        archived: false,
+        projection: 'remote_read_only',
+        generation: (prior?.generation ?? 0) + 1,
+        version: (prior?.version ?? 0) + 1,
+        remote: structuredClone(second.remote),
+      }
+      try {
+        decodeRuntimeSession(next)
+      } catch {
+        throw new DevAuthorityError('identity_mismatch', 'remote owner observation is malformed')
+      }
+      const updated = {
+        ...record,
+        ...(prior
+          ? {
+              remoteOwnerHistory: [
+                ...(record.remoteOwnerHistory ?? []).filter(
+                  (entry) => entry.sessionId !== prior.id
+                ),
+                {
+                  sessionId: prior.id,
+                  ownerInstanceIds: [
+                    ...(history?.ownerInstanceIds ?? []),
+                    prior.remote.ownerInstanceId,
+                  ],
+                },
+              ],
+            }
+          : {}),
+        sessions: prior
+          ? record.sessions.map((entry) => (entry.id === prior.id ? next : entry))
+          : [...record.sessions, next],
+      }
+      store.save([updated])
+      record = updated
+      publishSession(next, prior ? 'session.remote_reattached' : 'session.remote_attached')
+      return next
     },
     findRepoBindings(repoId) {
       // Managed bare clones carry no bookmark and are never adopted through
@@ -1371,4 +1563,15 @@ export function registerProjectSessionRuntime(input: {
     },
     archiveRecords: () => [...record.archiveRecords],
   }
+  providers['dev.session.attachRemote'] = async (command, identity) => {
+    requireScope(command, input.scope)
+    const body = devOperationDecoders['dev.session.attachRemote'].request(command.body)
+    return runtime.attachRemoteSession(
+      { intentId: body.intentId as string, delegationId: body.delegationId as string },
+      () => input.authority.reauthorizeCommand(command, identity)
+    )
+  }
+  for (const [operation, provider] of Object.entries(providers))
+    input.authority.registerCommandProvider(operation as DevOperation, provider)
+  return runtime
 }

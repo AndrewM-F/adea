@@ -731,6 +731,55 @@ export function createLeadTurnRuntime(
             },
           }
         }
+        let childRemoteOwner: ApiLeadTurnChildTargetResponse['childRemoteOwner']
+        const owner = value.remoteOwnerObservation
+        const ownerReason = value.remoteOwnerObservationUnavailableReason
+        if (owner === undefined) {
+          if (ownerReason !== undefined) throw new Error('RUNTIME_RESPONSE_INVALID')
+        } else if (owner === null) {
+          if (!['NOT_STARTED', 'NOT_CONFIGURED', 'UNAVAILABLE'].includes(ownerReason as string))
+            throw new Error('RUNTIME_RESPONSE_INVALID')
+        } else {
+          if (
+            !record(owner) ||
+            ownerReason !== undefined ||
+            owner.schemaVersion !== 'pi-child-owner-observation/v1' ||
+            owner.permission !== 'none' ||
+            !cpId('rtc', owner.runtimeConnectionId) ||
+            !cpId('ses', owner.nativeSessionId) ||
+            typeof owner.ownerInstanceId !== 'string' ||
+            !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+              owner.ownerInstanceId
+            ) ||
+            !cpId('att', value.child.childAttemptId) ||
+            Object.keys(owner).some(
+              (key) =>
+                ![
+                  'schemaVersion',
+                  'runtimeConnectionId',
+                  'nativeSessionId',
+                  'ownerInstanceId',
+                  'permission',
+                ].includes(key)
+            ) ||
+            (childTarget.availability === 'available' &&
+              (owner.runtimeConnectionId !== childTarget.target.runtimeConnectionId ||
+                owner.nativeSessionId !== childTarget.target.nativeSessionId)) ||
+            (childRemoteSession?.availability === 'available' &&
+              (owner.runtimeConnectionId !== childRemoteSession.reference.runtimeConnectionId ||
+                owner.nativeSessionId !== childRemoteSession.reference.nativeSessionId))
+          )
+            throw new Error('RUNTIME_RESPONSE_INVALID')
+          childRemoteOwner = {
+            delegationId,
+            childExecutionId: value.child.childExecutionId as string,
+            childAttemptId: value.child.childAttemptId as string,
+            runtimeConnectionId: owner.runtimeConnectionId as string,
+            nativeSessionId: owner.nativeSessionId as string,
+            ownerInstanceId: owner.ownerInstanceId,
+            permission: 'none',
+          }
+        }
         const leadTurn = await projection(scope)
         const current = await store.authorize(scope, 'read')
         if (
@@ -749,7 +798,12 @@ export function createLeadTurnRuntime(
           )
         )
           throw new Error('RUNTIME_RESPONSE_INVALID')
-        return { leadTurn, childTarget, ...(childRemoteSession ? { childRemoteSession } : {}) }
+        return {
+          leadTurn,
+          childTarget,
+          ...(childRemoteSession ? { childRemoteSession } : {}),
+          ...(childRemoteOwner ? { childRemoteOwner } : {}),
+        }
       } catch {
         return unavailable('RUNTIME_RESPONSE_INVALID')
       }

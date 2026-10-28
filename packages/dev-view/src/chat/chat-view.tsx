@@ -48,6 +48,9 @@ function HandoffLiveSection(props: {
   onLeadStop?: () => void | Promise<void>
   onSessionStop?: () => void | Promise<void>
   onJobCancel?: (jobId: string) => void | Promise<void>
+  onOpenChild?: (delegationId: string) => void | Promise<void>
+  childOpening?: boolean
+  openableChildIds?: readonly string[]
   onRequestHandoff?: () => void | Promise<void>
   onReconnect?: () => void | Promise<void>
   onRefreshLead?: () => void | Promise<void>
@@ -68,6 +71,9 @@ function HandoffLiveSection(props: {
       onLeadStop={props.onLeadStop}
       onSessionStop={props.onSessionStop}
       onJobCancel={props.onJobCancel}
+      onOpenChild={props.onOpenChild}
+      childOpening={props.childOpening}
+      openableChildIds={props.openableChildIds}
       onRequestHandoff={props.onRequestHandoff}
       onReconnect={props.onReconnect}
       onRefreshLead={props.onRefreshLead}
@@ -140,6 +146,9 @@ export type ChatViewProps = Readonly<{
    * any runtime operation here: durable job cancel waits on control-plane#935.
    */
   onJobCancel?: (jobId: string) => void | Promise<void>
+  onOpenChild?: (delegationId: string) => void | Promise<void>
+  childOpening?: boolean
+  openableChildIds?: readonly string[]
   onRequestHandoff?: () => void | Promise<void>
   onReconnectHandoff?: () => void | Promise<void>
   onRefreshLead?: () => void | Promise<void>
@@ -505,6 +514,9 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 onLeadStop={props.onLeadStop ? leadStopAction : undefined}
                 onSessionStop={props.onSessionStop ?? (props.model ? sessionStopAction : undefined)}
                 onJobCancel={props.onJobCancel}
+                onOpenChild={props.onOpenChild}
+                childOpening={props.childOpening}
+                openableChildIds={props.openableChildIds}
                 onRequestHandoff={props.onRequestHandoff ? requestHandoffAction : undefined}
                 onRefreshLead={props.onRefreshLead}
                 onReconnect={

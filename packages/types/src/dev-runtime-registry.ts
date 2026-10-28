@@ -1471,6 +1471,13 @@ export const devOperationDefinitions = {
     resource: null,
     stream: null,
   },
+  'dev.session.attachRemote': {
+    body: '{ intentId: string; delegationId: string }',
+    capabilities: ['dev.session.read'],
+    reply: 'RemoteRuntimeSession',
+    resource: null,
+    stream: null,
+  },
   'dev.session.events': {
     body: "{ runtimeSessionId: string; expectedGeneration: integer; direction: 'read'; fromSequence?: uint64-string }",
     capabilities: ['dev.session.read'],

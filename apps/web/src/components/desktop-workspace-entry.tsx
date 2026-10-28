@@ -48,6 +48,7 @@ import {
 } from '../lib/desktop-workspace-session'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
 import { DesktopFirstRunChat } from './desktop-first-run-chat'
+import { RemoteChildDevView, type RemoteChildSelection } from './remote-child-dev-view'
 import { createDesktopChatModelHost } from '../lib/desktop-chat-host'
 import { createSharedDevUtilityOwner } from '@adea-ai/dev-view/utility-owner'
 import type { WorkspaceShellProps } from './workspace-shell'
@@ -451,6 +452,13 @@ function DesktopWorkspace(props: {
   // The scope is read only after this workspace's selection settles; a shell
   // scope for any other workspace keeps Dev unavailable (fail closed).
   const [projectAnnouncement, setProjectAnnouncement] = createSignal('')
+  const [remoteDevSelection, setRemoteDevSelection] = createSignal<RemoteChildSelection>()
+  createEffect(() => {
+    void props.activeWorkspace.id
+    void props.session?.sessionId
+    void props.accountPrincipalId()
+    setRemoteDevSelection(undefined)
+  })
   const renderProjectDialog: DevProjectFlow['renderDialog'] = (dialog) => (
     <DevNewProjectDialog
       scope={dialog.flow.scope}
@@ -556,6 +564,17 @@ function DesktopWorkspace(props: {
         }}
         activeWorkspace={props.activeWorkspace}
         onWorkspaceDeleted={props.onWorkspaceDeleted}
+        remoteDevActive={() => Boolean(remoteDevSelection())}
+        remoteDevEntry={() => {
+          const selection = remoteDevSelection()
+          return selection ? (
+            <RemoteChildDevView
+              runtime={devRuntime}
+              selection={selection}
+              onClose={() => setRemoteDevSelection(undefined)}
+            />
+          ) : undefined
+        }}
         chatEntry={(fallback, archiveAction, sidebarOpener, workspaceNav, teamChat) => (
           <DesktopFirstRunChat
             workspaceNav={workspaceNav}
@@ -564,7 +583,18 @@ function DesktopWorkspace(props: {
             archiveAction={archiveAction}
             client={props.client}
             fallback={fallback}
+            onOpenRemoteDev={(selection) => {
+              setRemoteDevSelection(selection)
+              const nextUrl = new URL(window.location.href)
+              nextUrl.searchParams.set('view', 'dev')
+              nextUrl.searchParams.delete('app')
+              nextUrl.searchParams.delete('devProject')
+              nextUrl.searchParams.delete('devSession')
+              window.history.replaceState(null, '', nextUrl)
+              window.dispatchEvent(new PopStateEvent('popstate'))
+            }}
             onOpenDev={() => {
+              setRemoteDevSelection(undefined)
               const nextUrl = new URL(window.location.href)
               nextUrl.searchParams.set('view', 'dev')
               window.history.replaceState(null, '', nextUrl)

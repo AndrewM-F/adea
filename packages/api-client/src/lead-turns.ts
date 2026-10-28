@@ -190,6 +190,16 @@ export type ApiLeadTurnChildRemoteSession =
 export type ApiLeadTurnChildTargetResponse = Readonly<{
   /** Omitted when the installed SDK or producer did not disclose this negotiated read. */
   childRemoteSession?: ApiLeadTurnChildRemoteSession
+  /** Fresh CP owner observation; it conveys no native control or transcript permission. */
+  childRemoteOwner?: Readonly<{
+    delegationId: string
+    childExecutionId: string
+    childAttemptId: string
+    runtimeConnectionId: string
+    nativeSessionId: string
+    ownerInstanceId: string
+    permission: 'none'
+  }>
   leadTurn: ApiLeadTurnStatus
   childTarget:
     | Readonly<{

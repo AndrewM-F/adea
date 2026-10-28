@@ -918,7 +918,8 @@ export type ArchiveRecord = Readonly<{
   restoredAt?: string
 }>
 
-export type RuntimeSession = Readonly<{
+export type LocalRuntimeSession = Readonly<{
+  kind?: 'local'
   id: string
   scope: Scope
   projectId: string
@@ -944,6 +945,40 @@ export type RuntimeSession = Readonly<{
   generation: number
   version: number
 }>
+
+/** A view of one existing CP-owned child; no local worktree or HarnessRun exists. */
+export type RemoteRuntimeSession = Readonly<{
+  kind: 'control_plane_remote'
+  projectId?: never
+  repoId?: never
+  worktreeId?: never
+  displayName?: never
+  terminalId?: never
+  taskId?: never
+  agentProfileId?: never
+  agentProfileVersion?: never
+  harnessInstallationId?: never
+  activeHarnessRunId?: never
+  id: string
+  scope: Scope
+  lifecycle: 'active' | 'disconnected'
+  archived: boolean
+  projection: 'remote_read_only'
+  generation: number
+  version: number
+  remote: Readonly<{
+    intentId: string
+    delegationId: string
+    childExecutionId: string
+    childAttemptId: string
+    runtimeConnectionId: string
+    nativeSessionId: string
+    ownerInstanceId: string
+  }>
+}>
+/** Existing local operations retain their legacy contract. Remote-aware operations opt in. */
+export type RuntimeSession = LocalRuntimeSession
+export type AnyRuntimeSession = LocalRuntimeSession | RemoteRuntimeSession
 
 export type Project = Readonly<{
   id: string
@@ -4486,8 +4521,73 @@ export function decodeProjectScanPage(value: unknown): ProjectScanPage {
   return value as ProjectScanPage
 }
 
-function decodeRuntimeSession(value: unknown, path = 'runtimeSession'): RuntimeSession {
+export function decodeRuntimeSession(value: unknown, path = 'runtimeSession'): AnyRuntimeSession {
   const item = record(value, path)
+  if (item.kind === 'control_plane_remote') {
+    exactKeys(
+      item,
+      [
+        'kind',
+        'id',
+        'scope',
+        'lifecycle',
+        'archived',
+        'projection',
+        'generation',
+        'version',
+        'remote',
+      ],
+      [],
+      path
+    )
+    stringValue(item.id, `${path}.id`, 1, 256)
+    decodeScope(item.scope, `${path}.scope`)
+    literal(item.lifecycle, ['active', 'disconnected'], `${path}.lifecycle`)
+    if (typeof item.archived !== 'boolean') fail(`${path}.archived`, 'expected boolean')
+    literal(item.projection, ['remote_read_only'], `${path}.projection`)
+    integerValue(item.generation, `${path}.generation`, 1)
+    integerValue(item.version, `${path}.version`, 1)
+    const remote = record(item.remote, `${path}.remote`)
+    exactKeys(
+      remote,
+      [
+        'intentId',
+        'delegationId',
+        'childExecutionId',
+        'childAttemptId',
+        'runtimeConnectionId',
+        'nativeSessionId',
+        'ownerInstanceId',
+      ],
+      [],
+      `${path}.remote`
+    )
+    for (const key of [
+      'intentId',
+      'delegationId',
+      'childExecutionId',
+      'childAttemptId',
+      'runtimeConnectionId',
+      'nativeSessionId',
+      'ownerInstanceId',
+    ])
+      stringValue(remote[key], `${path}.remote.${key}`, 1, 256)
+    for (const [key, prefix] of [
+      ['delegationId', 'dlg'],
+      ['childExecutionId', 'exe'],
+      ['childAttemptId', 'att'],
+      ['runtimeConnectionId', 'rtc'],
+      ['nativeSessionId', 'ses'],
+    ] as const)
+      if (!new RegExp(`^${prefix}_[0-9A-HJKMNP-TV-Z]{26}$`).test(remote[key] as string))
+        fail(`${path}.remote.${key}`, 'invalid control-plane identity')
+    if (
+      !uuidPattern.test(remote.intentId as string) ||
+      !uuidPattern.test(remote.ownerInstanceId as string)
+    )
+      fail(`${path}.remote`, 'invalid UUID identity')
+    return value as RemoteRuntimeSession
+  }
   exactKeys(
     item,
     [
@@ -4510,10 +4610,12 @@ function decodeRuntimeSession(value: unknown, path = 'runtimeSession'): RuntimeS
       'agentProfileVersion',
       'harnessInstallationId',
       'activeHarnessRunId',
+      'kind',
     ],
     path
   )
   stringValue(item.id, `${path}.id`, 1, 256)
+  if (item.kind !== undefined) literal(item.kind, ['local'], `${path}.kind`)
   decodeScope(item.scope, `${path}.scope`)
   stringValue(item.projectId, `${path}.projectId`, 1, 256)
   stringValue(item.repoId, `${path}.repoId`, 1, 256)
@@ -4548,6 +4650,11 @@ function decodeRuntimeSession(value: unknown, path = 'runtimeSession'): RuntimeS
 // Success reply decoders, installed by the slice that owns each operation's
 // DTO. Every operation without an entry keeps failing closed in decodeDevReply.
 const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => unknown>> = {
+  'dev.session.attachRemote': (value) => {
+    const session = decodeRuntimeSession(value)
+    if (session.kind !== 'control_plane_remote') fail('reply.value', 'expected remote session')
+    return session
+  },
   'dev.session.attachmentUpload': (value) => decodeChatAttachmentMutationResult(value, 'available'),
   'dev.session.attachmentOpen': (value) => decodeChatAttachmentOpenResult(value),
   'dev.session.attachmentRemove': (value) => decodeChatAttachmentMutationResult(value, 'removed'),

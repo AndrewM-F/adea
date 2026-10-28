@@ -90,6 +90,9 @@ export type DirectSessionHandoffControlsProps = Readonly<{
    * session stop handlers never reach a job.
    */
   onJobCancel?: (jobId: string) => void | Promise<void>
+  onOpenChild?: (delegationId: string) => void | Promise<void>
+  childOpening?: boolean
+  openableChildIds?: readonly string[]
   onRequestHandoff?: () => void | Promise<void>
   onReconnect?: () => void | Promise<void>
   onRefreshLead?: () => void | Promise<void>
@@ -212,6 +215,9 @@ function ChildEvidenceSection(props: {
   evidence: HandoffChildEvidence
   jobs: DirectSessionHandoffView['childJobs']
   onJobCancel?: (jobId: string) => void | Promise<void>
+  onOpenChild?: (delegationId: string) => void | Promise<void>
+  childOpening?: boolean
+  openableChildIds?: readonly string[]
 }): JSX.Element {
   const rows = () =>
     props.evidence.kind === 'complete' || props.evidence.kind === 'partial'
@@ -240,6 +246,22 @@ function ChildEvidenceSection(props: {
                   {row.delegationId.slice(0, 8)}
                 </span>
                 <span class="dev-handoff__child-time">updated {utcTime(row.updatedAt)}</span>
+                <Show
+                  when={props.onOpenChild && props.openableChildIds?.includes(row.delegationId)}
+                  fallback={
+                    <Show when={props.onOpenChild}>
+                      <span>Read-only session unavailable</span>
+                    </Show>
+                  }
+                >
+                  <Button
+                    variant="outline"
+                    disabled={props.childOpening}
+                    onClick={() => props.onOpenChild?.(row.delegationId)}
+                  >
+                    Open read-only session
+                  </Button>
+                </Show>
               </li>
             )}
           </For>
@@ -381,6 +403,9 @@ export function DirectSessionHandoffControls(
         evidence={props.view.childEvidence}
         jobs={props.view.childJobs}
         onJobCancel={props.onJobCancel}
+        onOpenChild={props.onOpenChild}
+        childOpening={props.childOpening}
+        openableChildIds={props.openableChildIds}
       />
       <div class="dev-handoff__controls">
         <For each={ROW_KINDS}>

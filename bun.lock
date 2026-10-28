@@ -55,11 +55,11 @@
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/audio": "workspace:*",
         "@adea-ai/auth": "workspace:*",
-        "@adea-ai/contracts": "1.24.0",
+        "@adea-ai/contracts": "1.25.0",
         "@adea-ai/data": "workspace:*",
         "@adea-ai/db": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
-        "@adea-ai/sdk": "1.24.0",
+        "@adea-ai/sdk": "1.25.0",
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -300,7 +300,7 @@
 
     "@adea-ai/config": ["@adea-ai/config@workspace:packages/config"],
 
-    "@adea-ai/contracts": ["@adea-ai/contracts@1.24.0", "", { "dependencies": { "zod": "4.6.6" } }, "sha512-F5ypECDp0vIFxbgokzf7VbuHwxE3Om6SAWbfPVIX+okUTuskrrKXQ13tfm7VI1J4EIN9Dro122gpvu063iUaVA=="],
+    "@adea-ai/contracts": ["@adea-ai/contracts@1.25.0", "", { "dependencies": { "zod": "4.6.6" } }, "sha512-RANiqIa6OKVcYDrc8GXakjwNEjdxP6xVvB9f9Andf1Xuo2XX2LnzqH6UvB2lizBtFLuIdY//q9IsvO400ZSe8g=="],
 
     "@adea-ai/data": ["@adea-ai/data@workspace:packages/data"],
 
@@ -314,9 +314,9 @@
 
     "@adea-ai/remote-content": ["@adea-ai/remote-content@workspace:packages/remote-content"],
 
-    "@adea-ai/runtime-sdk": ["@adea-ai/runtime-sdk@1.19.0", "", { "dependencies": { "@adea-ai/contracts": "^1.24.0", "zod": "4.6.6" } }, "sha512-t6KJVwd/QWHVxnFo+QTTTOy16bENmv+FBMaXCXF+92TRTPiGbgxr+fry+h79YWy+kGxzGcymeo/k26CI40YaiQ=="],
+    "@adea-ai/runtime-sdk": ["@adea-ai/runtime-sdk@1.20.0", "", { "dependencies": { "@adea-ai/contracts": "^1.25.0", "zod": "4.6.6" } }, "sha512-JfIA7ekReMPLyn15BpfUT3UgVCs2WLJI6dCb4bCNeEpzwfayBB9LEorRMkyYVekfS83SkPWyyKeYtC63K31rFw=="],
 
-    "@adea-ai/sdk": ["@adea-ai/sdk@1.24.0", "", { "dependencies": { "@adea-ai/contracts": "^1.24.0", "@adea-ai/runtime-sdk": "^1.19.0", "zod": "4.6.6" } }, "sha512-GEdcpufVe0tfROweMwMIApF9fd9I4s8Z96XFuMzx+xSkLb7STK+pwu48igOCY7XBZdAhhYRGX8d46wq31SR7Qg=="],
+    "@adea-ai/sdk": ["@adea-ai/sdk@1.25.0", "", { "dependencies": { "@adea-ai/contracts": "^1.25.0", "@adea-ai/runtime-sdk": "^1.20.0", "zod": "4.6.6" } }, "sha512-wNHd+rLAqmfR/Su1GGLRMxHB2/QGFisBwWtt17LTgBgioaSazx6a726u8lClOk/4Br6Rlzg4vLTuBTeCvrxXLQ=="],
 
     "@adea-ai/spatial": ["@adea-ai/spatial@workspace:packages/spatial"],
 

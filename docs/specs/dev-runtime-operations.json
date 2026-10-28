@@ -1298,6 +1298,12 @@
       "body": "{ projectId: string; repoId: string; worktreeId: string; taskId?: string; agentProfileId?: string; agentProfileVersion?: integer; harnessInstallationId?: string }",
       "reply": "RuntimeSession"
     },
+    "dev.session.attachRemote": {
+      "capabilities": ["dev.session.read"],
+      "resource": null,
+      "body": "{ intentId: string; delegationId: string }",
+      "reply": "RemoteRuntimeSession"
+    },
     "dev.session.events": {
       "capabilities": ["dev.session.read"],
       "resource": "runtime_session:required",

@@ -290,6 +290,43 @@ function remoteSessionReference() {
   }
 }
 
+test('remote owner observation preserves the selected child and refuses forged owner data', async () => {
+  const owner = {
+    schemaVersion: 'pi-child-owner-observation/v1',
+    runtimeConnectionId: childRuntimeConnectionId,
+    nativeSessionId: childNativeSessionId,
+    ownerInstanceId: '00000000-0000-4000-8000-000000000005',
+    permission: 'none',
+  }
+  for (const patch of [
+    {},
+    { permission: 'control' },
+    { nativeSessionId: `ses_${'1'.repeat(26)}` },
+    { admissionDigest: 'secret' },
+  ]) {
+    const f = fixture()
+    await f.service.prepare(scope)
+    await f.service.dispatch(scope)
+    f.adapter.childTarget = async () =>
+      childTargetResponse({ remoteOwnerObservation: { ...owner, ...patch } })
+    const result = await readChildTarget(f.service)
+    if (Object.keys(patch).length === 0) {
+      expect(result.childRemoteOwner).toEqual({
+        delegationId: childDelegationId,
+        childExecutionId,
+        childAttemptId,
+        runtimeConnectionId: childRuntimeConnectionId,
+        nativeSessionId: childNativeSessionId,
+        ownerInstanceId: owner.ownerInstanceId,
+        permission: 'none',
+      })
+    } else {
+      expectUnavailable(result, 'RUNTIME_RESPONSE_INVALID')
+      expect(result).not.toHaveProperty('childRemoteOwner')
+    }
+  }
+})
+
 test('child historical reference preserves canonical pins without adopting a RuntimeSession', async () => {
   const f = fixture()
   await f.service.prepare(scope)

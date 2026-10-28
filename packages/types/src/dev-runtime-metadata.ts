@@ -269,6 +269,7 @@ export const devOperationMetadata = {
   'dev.session.attachmentUpload': { capabilities: capabilities32, resource: resource10 },
   'dev.session.cancelHarness': { capabilities: capabilities32, resource: resource10 },
   'dev.session.create': { capabilities: capabilities32, resource: null },
+  'dev.session.attachRemote': { capabilities: capabilities33, resource: null },
   'dev.session.events': { capabilities: capabilities33, resource: resource10 },
   'dev.session.history': { capabilities: capabilities33, resource: resource10 },
   'dev.session.followUps': { capabilities: capabilities32, resource: resource10 },

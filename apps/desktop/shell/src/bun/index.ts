@@ -49,6 +49,7 @@ import {
   type SocketData,
 } from '../dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../dev-runtime'
+import { createRemoteChildReader } from '../dev-runtime/project-session/remote-child-reader'
 import { harnessFamilySpecs } from '../dev-runtime/discovery/families'
 import { createLocalExecutableDiscoverySource } from '../dev-runtime/discovery/source'
 import {
@@ -462,6 +463,31 @@ function composeHost(scope = identity.currentScope()): {
         credentialStore,
         scope,
         identity,
+        readRemoteChild: createRemoteChildReader({
+          cloudOrigin: CLOUD_ORIGIN,
+          shellOrigin: SHELL_ORIGIN,
+          scope,
+          loadSession: async () => {
+            const result = await baseInvoke('desktop_user_session_load')
+            if (!result.ok || !result.value || typeof result.value !== 'object') return null
+            const value = result.value as {
+              credential?: unknown
+              sessionId?: unknown
+              expiresAt?: unknown
+            }
+            if (
+              typeof value.credential !== 'string' ||
+              typeof value.sessionId !== 'string' ||
+              typeof value.expiresAt !== 'string'
+            )
+              return null
+            return {
+              credential: value.credential,
+              sessionId: value.sessionId,
+              expiresAt: value.expiresAt,
+            }
+          },
+        }),
         approvalVerifier,
         memory: memoryStore,
         runtimeRoot: join(DATA_DIR, 'dev-runtime', 'runtime'),

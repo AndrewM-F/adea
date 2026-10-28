@@ -13,6 +13,7 @@ import { createLeadTurnSdkAdapter } from './lead-turn-sdk-adapter'
 import {
   installedLeadSdkPort,
   LEAD_CHILD_REMOTE_REFERENCE_CONTRACT_VERSION,
+  LEAD_CHILD_REMOTE_OWNER_CONTRACT_VERSION,
   type LeadSdkMethod,
   type LeadSdkPort,
 } from './lead-turn-sdk-port'
@@ -66,9 +67,11 @@ export async function createConfiguredLeadTurnDependencies(
     return port.invoke(
       method,
       credential,
-      method === 'getPiDurableLeadChildTarget' && port.childRemoteSessionSupported
-        ? { ...body, contractVersion: LEAD_CHILD_REMOTE_REFERENCE_CONTRACT_VERSION }
-        : body,
+      method === 'getPiDurableLeadChildTarget' && port.childRemoteOwnerSupported
+        ? { ...body, contractVersion: LEAD_CHILD_REMOTE_OWNER_CONTRACT_VERSION }
+        : method === 'getPiDurableLeadChildTarget' && port.childRemoteSessionSupported
+          ? { ...body, contractVersion: LEAD_CHILD_REMOTE_REFERENCE_CONTRACT_VERSION }
+          : body,
       dependencies
     )
   }

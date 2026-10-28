@@ -593,12 +593,13 @@ test('historical-reference opt-in is child-read-only and the actual released SDK
     target: null,
     unavailableReason: 'UNAVAILABLE',
   }
-  for (const supported of [false, true]) {
+  for (const minor of [0, 2, 3]) {
     const seen: Array<{ method: string; body: Record<string, unknown>; scopes: unknown }> = []
     const composed = await createConfiguredLeadTurnDependencies(f.dependencies, undefined, {
       ...f.port,
       childTargetSupported: true,
-      childRemoteSessionSupported: supported,
+      childRemoteSessionSupported: minor >= 2,
+      childRemoteOwnerSupported: minor >= 3,
       // Disclosed local contract candidate; this is not released-package qualification.
       childTargetResponseSchema: { parse: (value) => value },
       async invoke(method, credential, body, dependencies) {
@@ -620,15 +621,16 @@ test('historical-reference opt-in is child-read-only and the actual released SDK
       `lead-cancel:${f.publication.dispatchId}`
     )
     expect(seen).toHaveLength(2)
-    expect(seen[0]!.body.contractVersion).toEqual({ major: 3, minor: supported ? 2 : 0 })
+    expect(seen[0]!.body.contractVersion).toEqual({ major: 3, minor })
     expect(seen[0]!.scopes).toEqual(['execution:read'])
     expect(seen[0]!.body.parameters).toEqual({ dispatchId: f.publication.dispatchId, delegationId })
     expect(seen[1]!.body.contractVersion).toEqual({ major: 3, minor: 0 })
     expect(seen[1]!.method).toBe('cancelPiDurableLead')
   }
-  // Exact adopted registry tuple exposes the actual 3.2 schema; the false candidate
-  // above still proves legacy 3.0 behavior without a fallback route.
+  // The released tuple exposes both the 3.2 reference and 3.3 owner schemas;
+  // the cases above preserve legacy negotiation behavior without fallback routes.
   expect(installedLeadSdkPort.childRemoteSessionSupported).toBe(true)
+  expect(installedLeadSdkPort.childRemoteOwnerSupported).toBe(true)
 })
 
 test('installed child-target SDK schema and method qualify together or stay unavailable', async () => {
@@ -636,6 +638,7 @@ test('installed child-target SDK schema and method qualify together or stay unav
   const delegationId = `dlg_${'1'.repeat(26)}`
   let requests = 0
   let invalidSource = false
+  let invalidOwner = false
   const data = {
     schemaVersion: 'pi-lead-dispatch/v1',
     intentId: authority.intentId,
@@ -665,6 +668,13 @@ test('installed child-target SDK schema and method qualify together or stay unav
       history: 'adapter_journal_only',
       attachment: 'unavailable',
     },
+    remoteOwnerObservation: {
+      schemaVersion: 'pi-child-owner-observation/v1',
+      runtimeConnectionId: `rtc_${'1'.repeat(26)}`,
+      nativeSessionId: `ses_${'1'.repeat(26)}`,
+      ownerInstanceId: '00000000-0000-4000-8000-000000000005',
+      permission: 'none',
+    },
     target: {
       source: 'control_plane_reported',
       runtimeConnectionId: `rtc_${'1'.repeat(26)}`,
@@ -683,7 +693,7 @@ test('installed child-target SDK schema and method qualify together or stay unav
         expect(String(url)).toBe('http://127.0.0.1:1/v3/pi-durable/lead-dispatches/child-target')
         const body = JSON.parse(String(init!.body))
         expect(body.operation).toBe('pi-durable.lead.child-target')
-        expect(body.contractVersion).toEqual({ major: 3, minor: 2 })
+        expect(body.contractVersion).toEqual({ major: 3, minor: 3 })
         expect(body.parameters).toEqual({ dispatchId: data.dispatchId, delegationId })
         expect(body).not.toHaveProperty('payload')
         return Response.json({
@@ -692,6 +702,12 @@ test('installed child-target SDK schema and method qualify together or stay unav
           correlation: body.correlation,
           data: {
             ...data,
+            remoteOwnerObservation: {
+              ...data.remoteOwnerObservation,
+              nativeSessionId: invalidOwner
+                ? `ses_${'2'.repeat(26)}`
+                : data.remoteOwnerObservation.nativeSessionId,
+            },
             target: {
               ...data.target,
               source: invalidSource ? 'runtime_authenticated' : data.target.source,
@@ -716,5 +732,10 @@ test('installed child-target SDK schema and method qualify together or stay unav
   await expect(
     composed.adapter!.childTarget!(authority, data.dispatchId, delegationId)
   ).rejects.toThrow()
-  expect(requests).toBe(2)
+  invalidSource = false
+  invalidOwner = true
+  await expect(
+    composed.adapter!.childTarget!(authority, data.dispatchId, delegationId)
+  ).rejects.toThrow()
+  expect(requests).toBe(3)
 })

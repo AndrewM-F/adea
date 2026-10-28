@@ -36,7 +36,9 @@ import type {
   SharedDevUtilityOwner,
 } from '@adea-ai/dev-view/utility-owner'
 import { buildDevCommand } from '@adea-ai/dev-view/browser'
-import type { Scope } from '@adea-ai/types/dev-runtime'
+import type { RemoteRuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
+import { openRemoteChild } from '../lib/remote-child-presentation'
+import { remoteChildAvailable } from '../lib/remote-child-availability'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { createEffect, createMemo, createSignal, onCleanup, Show, type JSX } from 'solid-js'
 
@@ -63,6 +65,7 @@ export type DesktopFirstRunChatProps = Readonly<{
   client: AgentHqApiClient
   fallback: JSX.Element
   onOpenDev(): void
+  onOpenRemoteDev?(selection: { scope: Scope; intentId: string; delegationId: string }): void
   onSignIn(): void | Promise<void>
   runtime: DevRuntimeService
   modelHost: DesktopChatModelHost
@@ -112,6 +115,11 @@ export function DesktopFirstRunChat(props: DesktopFirstRunChatProps): JSX.Elemen
   const sidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
   const [attachmentError, setAttachmentError] = createSignal('')
   const [announcement, setAnnouncement] = createSignal('')
+  const [remoteSession, setRemoteSession] = createSignal<RemoteRuntimeSession>()
+  const [remoteOpening, setRemoteOpening] = createSignal(false)
+  const [openableChildIds, setOpenableChildIds] = createSignal<readonly string[]>([])
+  const [remoteError, setRemoteError] = createSignal('')
+  let remoteRequest = 0
   // Names come from the host's cloud project list; an explicit map wins.
   const projectNames = createMemo<DevProjectNames | undefined>(
     () =>
@@ -361,6 +369,76 @@ export function DesktopFirstRunChat(props: DesktopFirstRunChatProps): JSX.Elemen
     },
     lifecycle
   )
+
+  // The product read is an affordance check only. The host independently
+  // rechecks authority and the current owner when the person opens the child.
+  createEffect(() => {
+    const active = conversation()
+    const turn = leadSupply().turn
+    const observed = childObservations()
+    const request = lifecycle.current()
+    let current = true
+    setOpenableChildIds([])
+    onCleanup(() => {
+      current = false
+    })
+    if (!active || !turn?.dispatchId || observed?.availability !== 'available') return
+    const workspaceId = active.scope.workspaceId
+    const intentId = turn.intentId
+    const dispatchId = turn.dispatchId
+    const children = observed.children.slice(0, 16)
+    void Promise.all(
+      children.map(async (child) =>
+        (await remoteChildAvailable(props.client, {
+          workspaceId,
+          intentId,
+          dispatchId,
+          delegationId: child.delegationId,
+        }))
+          ? child.delegationId
+          : undefined
+      )
+    ).then((ids) => {
+      if (current && lifecycle.isCurrent(request))
+        setOpenableChildIds(ids.filter((id): id is string => id !== undefined))
+    })
+  })
+
+  // A view is scoped to the selected local conversation and lead. Navigating away
+  // invalidates in-flight requests; reopening always asks the host to reauthorize.
+  createEffect(() => {
+    void conversation()?.runtimeSessionId
+    void leadSupply().turn?.intentId
+    remoteRequest++
+    setRemoteSession(undefined)
+    setRemoteOpening(false)
+    setRemoteError('')
+  })
+  onCleanup(() => {
+    remoteRequest++
+  })
+  const openChild = async (delegationId: string): Promise<void> => {
+    const active = conversation()
+    const turn = leadSupply().turn
+    if (!active || !turn || remoteOpening()) return
+    const token = ++remoteRequest
+    const request = lifecycle.current()
+    setRemoteOpening(true)
+    setRemoteError('')
+    try {
+      const session = await openRemoteChild(props.runtime, active.scope, {
+        intentId: turn.intentId,
+        delegationId,
+      })
+      if (token !== remoteRequest || !lifecycle.isCurrent(request)) return
+      setRemoteSession(session)
+    } catch {
+      if (token === remoteRequest && lifecycle.isCurrent(request))
+        setRemoteError('This child session is unavailable or access has changed. Try again.')
+    } finally {
+      if (token === remoteRequest && lifecycle.isCurrent(request)) setRemoteOpening(false)
+    }
+  }
 
   // Explicit handoff request (#1177): first the session authority gate
   // (existence, scope, task binding, liveness, ACTUAL current generation,
@@ -657,42 +735,100 @@ export function DesktopFirstRunChat(props: DesktopFirstRunChatProps): JSX.Elemen
                     }
                   >
                     {(active) => (
-                      <ChatView
-                        conversation={active()}
-                        model={state().model}
-                        onJumpToTerminal={props.onOpenDev}
-                        // #1177 production handoff supply: the view derives from
-                        // the live conversation plus canonical workspace-lead
-                        // facts resolved above; session-stop and reconnect
-                        // stay model-backed, lead cancellation runs the
-                        // canonical lead-turn cancel path, and handoff
-                        // requests run the canonical admission path.
-                        handoff={{
-                          leadTurn: leadSupply().turn,
-                          leadAgent: leadSupply().agent,
-                          leadChannelId: leadSupply().channelId,
-                          childObservations: childObservations(),
-                        }}
-                        onLeadStop={leadSupply().turn ? cancelWorkspaceLead : undefined}
-                        onRequestHandoff={requestWorkspaceHandoff}
-                        onRefreshLead={() => resolveLeadSupply(true)}
-                        readingPosition={props.modelHost.readingPosition(state().scope, active())}
-                        onReadingPositionChange={(identity, position) => {
-                          if (!lifecycle.isCurrent(request)) return
-                          props.modelHost.setReadingPosition(state().scope, identity, position)
-                        }}
-                        draftRevision={props.modelHost.draftRevision(
-                          state().scope,
-                          active().runtimeSessionId
-                        )}
-                        onDraftChange={createDesktopChatDraftChangeHandler({
-                          scope: state().scope,
-                          modelHost: props.modelHost,
-                          lifecycle,
-                          request,
-                          onConversationChange: setConversation,
-                        })}
-                      />
+                      <Show
+                        when={!remoteSession()}
+                        fallback={
+                          <section aria-label="Remote child session">
+                            <Button
+                              variant="outline"
+                              onClick={() => {
+                                remoteRequest++
+                                setRemoteSession(undefined)
+                              }}
+                            >
+                              Back to conversation
+                            </Button>
+                            <h2>Remote child session</h2>
+                            <p>Read-only view of the existing child session.</p>
+                            <p>Session {remoteSession()?.id}</p>
+                            <p>Child {remoteSession()?.remote.delegationId}</p>
+                            <p>
+                              Owner was verified when this view opened. Transcript and controls are
+                              unavailable here.
+                            </p>
+                            <Show when={props.onOpenRemoteDev}>
+                              <Button
+                                variant="outline"
+                                onClick={() => {
+                                  const session = remoteSession()
+                                  if (session)
+                                    props.onOpenRemoteDev?.({
+                                      scope: session.scope,
+                                      intentId: session.remote.intentId,
+                                      delegationId: session.remote.delegationId,
+                                    })
+                                }}
+                              >
+                                Open in Dev
+                              </Button>
+                            </Show>
+                            <Button
+                              variant="outline"
+                              disabled={remoteOpening()}
+                              onClick={() => {
+                                const child = remoteSession()?.remote.delegationId
+                                setRemoteSession(undefined)
+                                if (child) void openChild(child)
+                              }}
+                            >
+                              Recheck access
+                            </Button>
+                          </section>
+                        }
+                      >
+                        <Show when={remoteError()}>
+                          <p role="alert">{remoteError()}</p>
+                        </Show>
+                        <ChatView
+                          conversation={active()}
+                          model={state().model}
+                          onJumpToTerminal={props.onOpenDev}
+                          // #1177 production handoff supply: the view derives from
+                          // the live conversation plus canonical workspace-lead
+                          // facts resolved above; session-stop and reconnect
+                          // stay model-backed, lead cancellation runs the
+                          // canonical lead-turn cancel path, and handoff
+                          // requests run the canonical admission path.
+                          handoff={{
+                            leadTurn: leadSupply().turn,
+                            leadAgent: leadSupply().agent,
+                            leadChannelId: leadSupply().channelId,
+                            childObservations: childObservations(),
+                          }}
+                          onOpenChild={leadSupply().turn ? openChild : undefined}
+                          childOpening={remoteOpening()}
+                          openableChildIds={openableChildIds()}
+                          onLeadStop={leadSupply().turn ? cancelWorkspaceLead : undefined}
+                          onRequestHandoff={requestWorkspaceHandoff}
+                          onRefreshLead={() => resolveLeadSupply(true)}
+                          readingPosition={props.modelHost.readingPosition(state().scope, active())}
+                          onReadingPositionChange={(identity, position) => {
+                            if (!lifecycle.isCurrent(request)) return
+                            props.modelHost.setReadingPosition(state().scope, identity, position)
+                          }}
+                          draftRevision={props.modelHost.draftRevision(
+                            state().scope,
+                            active().runtimeSessionId
+                          )}
+                          onDraftChange={createDesktopChatDraftChangeHandler({
+                            scope: state().scope,
+                            modelHost: props.modelHost,
+                            lifecycle,
+                            request,
+                            onConversationChange: setConversation,
+                          })}
+                        />
+                      </Show>
                     )}
                   </Show>
                 </Show>

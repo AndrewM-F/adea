@@ -2091,6 +2091,21 @@ decode fails closed with `corrupt_state` and is retained unread. Other Dev
 Runtime authorities remain on the existing JSON store until an independently
 reviewed migration slice covers their schema and rollback contract.
 
+`dev.session.attachRemote { intentId, delegationId }` uses the existing
+`dev.session.read` capability to represent one existing Control Plane child.
+The shell independently reads the authenticated product endpoint twice with
+its sealed desktop session, checks the active scope and reauthorizes the
+channel before persisting. Both owner observations must agree. Exact replay
+returns the same session; a new owner incarnation for the same canonical child
+advances its local generation, while changed child or native-session identity
+fails closed. The record has no local project, repository, worktree, terminal,
+or HarnessRun. Local session lookup, listing, and harness operations do not
+accept it. A stored view reads as disconnected until a fresh attach succeeds.
+The observation grants neither native control nor transcript access, and is
+not an independent restore-generation or all-writer fence. The product
+requires a qualified CP contract 3.3 producer and released compatible SDK;
+without them attachment remains unavailable.
+
 `dev.session.list` applies its optional project, worktree, and archive-state
 filters before pagination. Its signed request contract has no `runtimeSessionId`
 filter. It orders matches by the stable

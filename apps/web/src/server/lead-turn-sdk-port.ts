@@ -24,6 +24,7 @@ export const LEAD_SDK_METHODS = [
 export type LeadSdkMethod = (typeof LEAD_SDK_METHODS)[number]
 export type LeadSdkPort = Readonly<{
   childRemoteSessionSupported?: boolean
+  childRemoteOwnerSupported?: boolean
   childTargetSupported?: boolean
   childTargetResponseSchema?: Readonly<{ parse(value: unknown): unknown }> | null
   childrenSupported?: boolean
@@ -60,6 +61,7 @@ function parser(value: unknown): Readonly<{ parse(value: unknown): unknown }> | 
 const preparationResponse = operation('preparePiDurableLead')?.responseSchema
 const preparationShape = isRecord(preparationResponse) ? preparationResponse.shape : undefined
 export const LEAD_CHILD_REMOTE_REFERENCE_CONTRACT_VERSION = Object.freeze({ major: 3, minor: 2 })
+export const LEAD_CHILD_REMOTE_OWNER_CONTRACT_VERSION = Object.freeze({ major: 3, minor: 3 })
 const childTargetOperation = operation('getPiDurableLeadChildTarget')
 const childTargetResponse = childTargetOperation?.responseSchema
 const childTargetData =
@@ -78,6 +80,15 @@ const installedRemoteReference = Boolean(
 )
 /** Activation uses actual exported SDK schemas and methods, never an endpoint fallback. */
 export const installedLeadSdkPort: LeadSdkPort = {
+  childRemoteOwnerSupported: Boolean(
+    PublicContractManifest.current.major === 3 &&
+    PublicContractManifest.current.minor >= 3 &&
+    isRecord(childTargetShape) &&
+    parser(childTargetShape.remoteOwnerObservation) &&
+    parser(childTargetShape.remoteOwnerObservationUnavailableReason) &&
+    childTargetOperation &&
+    typeof Reflect.get(ControlPlaneClient.prototype, 'getPiDurableLeadChildTarget') === 'function'
+  ),
   childRemoteSessionSupported: Boolean(
     installedRemoteReference &&
     childTargetOperation &&

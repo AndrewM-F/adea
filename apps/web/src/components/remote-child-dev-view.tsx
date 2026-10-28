@@ -1,0 +1,99 @@
+import { createEffect, createSignal, onCleanup, Show, type JSX } from 'solid-js'
+import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import type { RemoteRuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { openRemoteChild } from '../lib/remote-child-presentation'
+
+export type RemoteChildSelection = Readonly<{
+  scope: Scope
+  intentId: string
+  delegationId: string
+}>
+
+/** Dev never receives a local binding: each mount and retry reauthorizes the remote child. */
+export function RemoteChildDevView(
+  props: Readonly<{
+    runtime: DevRuntimeService
+    selection: RemoteChildSelection
+    onClose(): void
+  }>
+): JSX.Element {
+  const [session, setSession] = createSignal<RemoteRuntimeSession>()
+  const [busy, setBusy] = createSignal(false)
+  const [failed, setFailed] = createSignal(false)
+  let epoch = 0
+  const read = async () => {
+    const token = ++epoch
+    const selection = props.selection
+    const currentScope = props.runtime.preferenceScope?.()
+    setSession(undefined)
+    setFailed(false)
+    setBusy(true)
+    try {
+      if (
+        !currentScope ||
+        currentScope.accountId !== selection.scope.accountId ||
+        currentScope.workspaceId !== selection.scope.workspaceId ||
+        currentScope.runtimeNodeId !== selection.scope.runtimeNodeId ||
+        props.runtime.state().status !== 'ready'
+      )
+        throw new Error('scope unavailable')
+      const value = await openRemoteChild(props.runtime, currentScope, {
+        intentId: selection.intentId,
+        delegationId: selection.delegationId,
+      })
+      const nextScope = props.runtime.preferenceScope?.()
+      if (token !== epoch) return
+      if (
+        !nextScope ||
+        nextScope.accountId !== currentScope.accountId ||
+        nextScope.workspaceId !== currentScope.workspaceId ||
+        nextScope.runtimeNodeId !== currentScope.runtimeNodeId ||
+        props.runtime.state().status !== 'ready'
+      )
+        throw new Error('scope changed')
+      setSession(value)
+    } catch {
+      if (token === epoch) setFailed(true)
+    } finally {
+      if (token === epoch) setBusy(false)
+    }
+  }
+  createEffect(() => {
+    void props.selection
+    void read()
+  })
+  onCleanup(() => {
+    epoch++
+  })
+  return (
+    <main id="dev-center" aria-label="Remote child session">
+      <Button variant="outline" onClick={props.onClose}>
+        Back to Dev
+      </Button>
+      <h1>Remote child session</h1>
+      <Show when={busy()}>
+        <p role="status">Checking access…</p>
+      </Show>
+      <Show when={failed()}>
+        <p role="alert">This child session is unavailable or access has changed.</p>
+      </Show>
+      <Show when={session()}>
+        {(value) => (
+          <>
+            <p>Read-only view of the existing child session.</p>
+            <p>Session {value().id}</p>
+            <p>Child {value().remote.delegationId}</p>
+            <p>
+              Owner was verified when this view opened. Transcript and controls are unavailable
+              here.
+            </p>
+          </>
+        )}
+      </Show>
+      <Button variant="outline" disabled={busy()} onClick={() => void read()}>
+        {failed() ? 'Try again' : 'Recheck access'}
+      </Button>
+    </main>
+  )
+}

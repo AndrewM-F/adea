@@ -472,6 +472,8 @@ export type WorkspaceNavigationAccount = Readonly<{
 
 export type WorkspaceNavigationProps = Readonly<{
   renderProjectDialog?: DevProjectFlow['renderDialog']
+  remoteDevActive?: () => boolean
+  remoteDevEntry?: () => JSX.Element | undefined
   account: WorkspaceNavigationAccount
   activeWorkspace?: WorkspaceSummary
   /**
@@ -694,7 +696,10 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   const designerActive = () =>
     view() === 'virtual' && (roomDesignerEnabled() || characterDesignerEnabled())
   const contextualUtilitiesAvailable = () =>
-    ['dev', 'chat', 'virtual'].includes(activeAppId()) && !libraryOpen() && !designerActive()
+    ['dev', 'chat', 'virtual'].includes(activeAppId()) &&
+    !libraryOpen() &&
+    !designerActive() &&
+    !(view() === 'dev' && props.remoteDevActive?.())
   const contextualUtilitiesVisible = () =>
     contextualUtilitiesAvailable() &&
     (view() !== 'dev' ||
@@ -1422,11 +1427,13 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
         showDevActions={activeAppId() === 'dev'}
         resources={
           <>
-            <RuntimeResourcesControl
-              runtime={props.services.devRuntime}
-              openExternal={openExternal}
-              onOpenSession={openDevSession}
-            />
+            <Show when={!(view() === 'dev' && props.remoteDevActive?.())}>
+              <RuntimeResourcesControl
+                runtime={props.services.devRuntime}
+                openExternal={openExternal}
+                onOpenSession={openDevSession}
+              />
+            </Show>
           </>
         }
         showTitleControls={activeAppId() === 'source-control'}
@@ -1596,23 +1603,30 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                         <Show
                           when={activeAppId() === 'source-control'}
                           fallback={
-                            <DevWorkspace
-                              fixture={
-                                import.meta.env.DEV &&
-                                Reflect.get(currentSearch(), 'devE2e') === 'preserved'
+                            <Show
+                              when={props.remoteDevActive?.()}
+                              fallback={
+                                <DevWorkspace
+                                  fixture={
+                                    import.meta.env.DEV &&
+                                    Reflect.get(currentSearch(), 'devE2e') === 'preserved'
+                                  }
+                                  runtime={utilityRuntime}
+                                  toolbarMount={mount()}
+                                  sidebarActionMount={sidebarActionMount()}
+                                  sidebarOpener={sidebarOpener}
+                                  utilityOwner={utilityOwner}
+                                  utilityHostOwnedByShell
+                                  deepLinkSelection={devDeepLinkSelection}
+                                  onSelectionChange={applyDevSelection}
+                                  onBreadcrumbChange={setDevBreadcrumb}
+                                  workspaceNav={devNavHost}
+                                  pickFolder={pickFolder}
+                                />
                               }
-                              runtime={utilityRuntime}
-                              toolbarMount={mount()}
-                              sidebarActionMount={sidebarActionMount()}
-                              sidebarOpener={sidebarOpener}
-                              utilityOwner={utilityOwner}
-                              utilityHostOwnedByShell
-                              deepLinkSelection={devDeepLinkSelection}
-                              onSelectionChange={applyDevSelection}
-                              onBreadcrumbChange={setDevBreadcrumb}
-                              workspaceNav={devNavHost}
-                              pickFolder={pickFolder}
-                            />
+                            >
+                              {props.remoteDevEntry?.()}
+                            </Show>
                           }
                         >
                           <SourceControlView

@@ -129,7 +129,8 @@ describe('Dev Runtime operation registry', () => {
     // what keeps the list and the decoders in step.
     // #1390 adds the authenticated conversation-checkpoint restore command.
     // #1393 adds the authorized, generation-fenced follow-up queue operation.
-    expect(devOperations).toHaveLength(244)
+    // #1121 adds the read-only remote child attachment command.
+    expect(devOperations).toHaveLength(245)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({
@@ -201,6 +202,35 @@ describe('Dev Runtime operation registry', () => {
       streamAttach: 'dev.runtime.stream.attach.v1',
     })
     expect(Object.keys(devOperationDecoders)).toEqual([...devOperations])
+  })
+
+  test('remote child attach is a read-only execute command with no stream or local resource', () => {
+    const operation = 'dev.session.attachRemote'
+    expect(devOperationDefinitions[operation]).toEqual({
+      body: '{ intentId: string; delegationId: string }',
+      capabilities: ['dev.session.read'],
+      reply: 'RemoteRuntimeSession',
+      resource: null,
+      stream: null,
+    })
+    expect(devOperationMetadata[operation]).toEqual({
+      capabilities: ['dev.session.read'],
+      resource: null,
+    })
+    expect(devRuntimeTransportMethods.execute).toBe('dev.runtime.execute.v1')
+    const body = {
+      intentId: '00000000-0000-4000-8000-000000000004',
+      delegationId: 'dlg_01ARZ3NDEKTSV4RRFFQ69G5FAV',
+    }
+    const request = command(operation, body)
+    expect(decodeDevCommand(request)).toEqual(request)
+    expect(devOperationDecoders[operation].request(body)).toEqual(body)
+    expect(() =>
+      devOperationDecoders[operation].request({ ...body, ownerInstanceId: 'forged' })
+    ).toThrow()
+    expect(() => decodeDevCommand({ ...request, capabilities: ['dev.session.manage'] })).toThrow(
+      'capabilities'
+    )
   })
 
   test('strictly decodes every empty or representative request body', () => {
