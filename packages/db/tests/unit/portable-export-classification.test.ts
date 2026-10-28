@@ -41,6 +41,9 @@ const excluded: Readonly<Record<string, string>> = {
   desktop_authorization_codes: 'credentials',
   desktop_sessions: 'credentials',
   event_inbox: 'derived_and_personal_state',
+  // Sender-bound admission outcomes reference nonportable runtime turns and
+  // grants. Restoring them could imply authority that was not restored.
+  group_address_requests: 'runtime_execution_state',
   group_admissions: 'authority_grants',
   group_audience_grants: 'authority_grants',
   group_enlistment_grants: 'authority_grants',
@@ -110,6 +113,12 @@ describe('portable export coverage of the app schema', () => {
 
   test('withholds durable management effect claims with other effect evidence', () => {
     expect(excluded.management_authority_consumptions).toBe('job_effect_approval_evidence')
+  })
+
+  test('does not carry sender-bound group recovery requests into a portable restore', () => {
+    expect(excluded.group_address_requests).toBe('runtime_execution_state')
+    expect('group_address_requests' in portable).toBe(false)
+    expect(tableNames).toContain('group_address_requests')
   })
 
   test('keeps the child publication receipt out of the portable payload', () => {

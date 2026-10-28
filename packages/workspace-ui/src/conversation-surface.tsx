@@ -34,6 +34,7 @@ import {
 } from '@adea-ai/ui/components/conversation'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { leadRequestedChoicesKey } from './request-id'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { keyedRows } from './keyed-rows'
@@ -50,17 +51,18 @@ import { WorkspaceEmpty, WorkspaceError, WorkspaceSkeleton } from './workspace-s
 const LeadTurnControls = lazy(() =>
   import('./lead-chat').then((module) => ({ default: module.LeadTurnControls }))
 )
+const loadGroupAddressing = () => import('./group-addressing')
 const GroupAddressingController = lazy(() =>
-  import('./group-addressing').then((module) => ({ default: module.GroupAddressingController }))
+  loadGroupAddressing().then((module) => ({ default: module.GroupAddressingController }))
 )
 const GroupRecipientPicker = lazy(() =>
-  import('./group-addressing').then((module) => ({ default: module.GroupRecipientPicker }))
+  loadGroupAddressing().then((module) => ({ default: module.GroupRecipientPicker }))
 )
 const GroupRoster = lazy(() =>
-  import('./group-addressing').then((module) => ({ default: module.GroupRoster }))
+  loadGroupAddressing().then((module) => ({ default: module.GroupRoster }))
 )
 const MessageTurns = lazy(() =>
-  import('./group-addressing').then((module) => ({ default: module.MessageTurns }))
+  loadGroupAddressing().then((module) => ({ default: module.MessageTurns }))
 )
 import { recipientsSubmissionContext } from './recipients-submission-context'
 import type { GroupAddressing } from './group-addressing'
@@ -190,6 +192,7 @@ export function ConversationSurface(props: {
     (state) => state.conversationAudienceEpochs[props.workspaceId] ?? 0
   )
   const [requestedChoices, setRequestedChoices] = createSignal<LeadRequestedChoices>({})
+  const [groupAddressWarning, setGroupAddressWarning] = createSignal(false)
   const [optimisticMessage, setOptimisticMessage] = createSignal<MessageSummary | null>(null)
   let modelRequests:
     | ReturnType<typeof import('./lead-model-request').createLeadModelRequestResolver>
@@ -203,6 +206,7 @@ export function ConversationSurface(props: {
     modelRequestClient = client
     modelRequestGeneration++
     setRequestedChoices({})
+    setGroupAddressWarning(false)
     setOptimisticMessage(null)
   }
   createEffect(() => {
@@ -211,6 +215,7 @@ export function ConversationSurface(props: {
     void props.channel?.id
     void audienceEpoch()
     setRequestedChoices({})
+    setGroupAddressWarning(false)
     modelRequests?.reset()
   })
   const [leadReceipt, setLeadReceipt] = createSignal<ApiLeadTurnStatus | null>(null)
@@ -480,7 +485,15 @@ export function ConversationSurface(props: {
         ...submission,
         ...(isActiveGroup()
           ? {
-              mentions: addressedAgentIds.map((agentId) => ({ agentId, kind: 'agent' as const })),
+              mentions: [],
+              ...(addressedAgentIds.length
+                ? {
+                    groupAddressRequest: {
+                      schemaVersion: 'group-address/v1' as const,
+                      agentIds: addressedAgentIds,
+                    },
+                  }
+                : {}),
             }
           : {}),
         ...(useLead ? { leadTurn: true as const } : {}),
@@ -488,8 +501,27 @@ export function ConversationSurface(props: {
       })
       // The message is posted whether or not this view is still current, so its recipients are
       // addressed either way. Each request is keyed on (message, Agent, revision), so a repeat is safe.
-      if (groupAddressing && addressedAgentIds.length)
-        void groupAddressing.address(created.message.id, addressedAgentIds)
+      const receipt = created.groupAddressRequest
+      const validReceipt =
+        receipt?.schemaVersion === 'group-address/v1' &&
+        Array.isArray(receipt.outcomes) &&
+        receipt.outcomes.length === addressedAgentIds.length &&
+        receipt.outcomes.every(
+          (entry, index) =>
+            entry.agentId === addressedAgentIds[index] &&
+            (entry.status === 'unavailable' ||
+              (['pending', 'not_lead', 'admitted'].includes(entry.status) &&
+                typeof entry.turnId === 'string'))
+        )
+      if (groupAddressing && addressedAgentIds.length && !validReceipt && stillCurrent())
+        setGroupAddressWarning(true)
+      if (groupAddressing && validReceipt && receipt)
+        void groupAddressing.address(
+          created.message.id,
+          receipt.outcomes
+            .filter((entry) => entry.status === 'pending')
+            .map((entry) => entry.agentId)
+        )
       if (!stillCurrent()) return { clearDraft: false }
       if (created.leadTurn)
         setLeadReceipt({
@@ -554,6 +586,14 @@ export function ConversationSurface(props: {
           gutter
           composer={
             <>
+              <Show when={groupAddressWarning()}>
+                <Alert variant="destructive">
+                  <AlertDescription>
+                    The message was posted, but addressing was not confirmed. Check its status
+                    before retrying.
+                  </AlertDescription>
+                </Alert>
+              </Show>
               <Show when={isWorkspaceLeadConversation(channel(), directAgent())}>
                 <Show when={props.client} keyed>
                   {(client) => (
@@ -765,10 +805,13 @@ export function ConversationSurface(props: {
                               : undefined
                           }
                           turns={
-                            addressing()?.activeMessageIds().has(entry.item().message.id) ? (
+                            addressing() &&
+                            (entry.item().message.hasGroupAddressRequest ||
+                              addressing()?.activeMessageIds().has(entry.item().message.id)) ? (
                               <MessageTurns
                                 addressing={addressing()!}
                                 messageId={entry.item().message.id}
+                                hasRequest={entry.item().message.hasGroupAddressRequest}
                               />
                             ) : undefined
                           }

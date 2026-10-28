@@ -395,6 +395,7 @@ export {
   addressedTurnView,
   cancelGroupTurn,
   listAddressedTurnsForUser,
+  readGroupAddressRequest,
   type AddressedTurnPage,
   type AddressedTurnState,
   type AddressedTurnView,

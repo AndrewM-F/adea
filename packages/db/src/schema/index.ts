@@ -106,7 +106,11 @@ export {
   legacyAudienceQuarantine,
 } from './group-participation'
 export { taskSubmissionState, taskSubmissions } from './task-submissions'
-export { addressedAgentTurns, type AddressedAgentTurn } from './addressed-agent-turns'
+export {
+  addressedAgentTurns,
+  groupAddressRequests,
+  type AddressedAgentTurn,
+} from './addressed-agent-turns'
 export {
   coordinationPlanCitations,
   coordinationPlanRevisions,

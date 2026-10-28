@@ -1,6 +1,15 @@
 import type { UserPrincipalRef } from '@adea-ai/types'
 
 import type { AgentHqDatabase } from './connection'
+import { and, eq } from 'drizzle-orm'
+import { groupAddressRequests } from './schema/addressed-agent-turns'
+import {
+  admissionInForce,
+  loadGroupAdmission,
+  loadGroupSharingGrants,
+} from './group-participation-store'
+import { channels } from './schema'
+import { lockWorkspaceMembership } from './workspaces'
 import { getChannelForUser } from './conversations'
 import { getGroupMessageForUser } from './group-channels'
 import {
@@ -84,6 +93,144 @@ export function addressedTurnView(
 
 type Options = Readonly<{ now?: string }>
 
+function isCanonicalUuid(id: unknown): id is string {
+  return (
+    typeof id === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)
+  )
+}
+
+function safeRequestOutcomes(value: unknown): typeof groupAddressRequests.$inferSelect.outcomes {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 64)
+    throw new Error('Message unavailable')
+  const seen = new Set<string>()
+  return value.map((entry: unknown) => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry))
+      throw new Error('Message unavailable')
+    const item = entry as Record<string, unknown>
+    if (!isCanonicalUuid(item.agentId) || seen.has(item.agentId))
+      throw new Error('Message unavailable')
+    seen.add(item.agentId)
+    if (item.status === 'unavailable' && Object.keys(item).length === 2)
+      return { agentId: item.agentId, status: 'unavailable' as const }
+    if (
+      (item.status === 'pending' || item.status === 'not_lead' || item.status === 'admitted') &&
+      isCanonicalUuid(item.turnId) &&
+      Object.keys(item).length === 3
+    )
+      return { agentId: item.agentId, status: item.status, turnId: item.turnId }
+    throw new Error('Message unavailable')
+  })
+}
+
+/** Record only an observed admission outcome for the original sender's exact retained claim. */
+async function recordGroupAddressDisposition(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  channelId: string,
+  messageId: string,
+  principal: UserPrincipalRef,
+  turnId: string,
+  disposition: 'not_lead' | 'admitted'
+) {
+  await database.transaction(async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(groupAddressRequests)
+      .where(
+        and(
+          eq(groupAddressRequests.workspaceId, workspaceId),
+          eq(groupAddressRequests.channelId, channelId),
+          eq(groupAddressRequests.messageId, messageId),
+          eq(groupAddressRequests.actorUserId, principal.userId)
+        )
+      )
+      .limit(1)
+      .for('update')
+    if (!row) return
+    const outcomes = safeRequestOutcomes(row.outcomes).map((outcome) => {
+      if (
+        outcome.status === 'unavailable' ||
+        outcome.turnId !== turnId ||
+        outcome.status === 'admitted'
+      )
+        return outcome
+      return { ...outcome, status: disposition }
+    })
+    await tx
+      .update(groupAddressRequests)
+      .set({ outcomes })
+      .where(eq(groupAddressRequests.messageId, messageId))
+  })
+}
+
+/** Only the original sender may recover their request; message readership is rechecked around the read. */
+export async function readGroupAddressRequest(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  channelId: string,
+  messageId: string,
+  principal: UserPrincipalRef,
+  options: Readonly<{ afterAuthorityLocks?: () => Promise<void>; clock?: () => string }> = {}
+) {
+  return database.transaction(
+    async (snapshot) => {
+      if (!(await lockWorkspaceMembership(snapshot, workspaceId, principal.userId, 'authorize')))
+        throw new Error('Message unavailable')
+      const [channel] = await snapshot
+        .select({ id: channels.id })
+        .from(channels)
+        .where(and(eq(channels.workspaceId, workspaceId), eq(channels.id, channelId)))
+        .limit(1)
+        .for('update')
+      if (!channel) throw new Error('Message unavailable')
+      const admission = await loadGroupAdmission(
+        snapshot,
+        workspaceId,
+        channelId,
+        { kind: 'user', userId: principal.userId },
+        { forUpdate: true }
+      )
+      await loadGroupSharingGrants(snapshot, workspaceId, channelId, { forUpdate: true })
+      const now = () => options.clock?.() ?? new Date().toISOString()
+      if (!admissionInForce(admission, channelId, now())) throw new Error('Message unavailable')
+      await options.afterAuthorityLocks?.()
+      const message = await getGroupMessageForUser(
+        snapshot,
+        workspaceId,
+        channelId,
+        messageId,
+        principal,
+        { now: now() }
+      )
+      if (message.deleted) throw new Error('Message unavailable')
+      const [request] = await snapshot
+        .select()
+        .from(groupAddressRequests)
+        .where(
+          and(
+            eq(groupAddressRequests.workspaceId, workspaceId),
+            eq(groupAddressRequests.channelId, channelId),
+            eq(groupAddressRequests.messageId, messageId),
+            eq(groupAddressRequests.actorUserId, principal.userId)
+          )
+        )
+        .limit(1)
+      await getGroupMessageForUser(snapshot, workspaceId, channelId, messageId, principal, {
+        now: now(),
+      })
+      if (!admissionInForce(admission, channelId, now())) throw new Error('Message unavailable')
+      return request
+        ? {
+            schemaVersion: 'group-address/v1' as const,
+            outcomes: safeRequestOutcomes(request.outcomes),
+          }
+        : null
+    },
+    { isolationLevel: 'repeatable read' }
+  )
+}
+
 /** The group must be an active group the caller can read now; anything else is "unavailable". */
 async function requireReadableGroup(
   database: AgentHqDatabase,
@@ -128,6 +275,31 @@ export async function addressGroupTurn(
   options: Options & Readonly<{ barrier?: GroupTurnDispatchBarrier }> = {}
 ): Promise<AddressGroupTurnResult> {
   await requireReadableGroup(database, workspaceId, channelId, principal)
+  const [request] = await database
+    .select({
+      actorUserId: groupAddressRequests.actorUserId,
+      outcomes: groupAddressRequests.outcomes,
+    })
+    .from(groupAddressRequests)
+    .where(
+      and(
+        eq(groupAddressRequests.workspaceId, workspaceId),
+        eq(groupAddressRequests.channelId, channelId),
+        eq(groupAddressRequests.messageId, input.triggerMessageId)
+      )
+    )
+    .limit(1)
+  // Explicit requests belong to their sender. Workspace management authority
+  // grants cancellation, not recovery or admission on another sender's behalf.
+  if (request && request.actorUserId !== principal.userId)
+    throw new AddressedTurnError('turn_trigger_forged')
+  if (
+    input.dispatchRevision === 1 &&
+    request?.outcomes.some(
+      (entry) => entry.agentId === input.agentId && entry.status === 'unavailable'
+    )
+  )
+    throw new AddressedTurnError('turn_agent_not_enlisted')
   const claimInput = {
     addressedBy: { kind: 'user', userId: principal.userId },
     agentId: input.agentId,
@@ -154,6 +326,15 @@ export async function addressGroupTurn(
   } catch (error) {
     if (error instanceof AddressedTurnError && error.reason === 'turn_not_lead') {
       const retained = (await loadAddressedTurn(database, workspaceId, claim.turn.id)) ?? claim.turn
+      await recordGroupAddressDisposition(
+        database,
+        workspaceId,
+        channelId,
+        input.triggerMessageId,
+        principal,
+        retained.id,
+        'not_lead'
+      )
       return {
         created: claim.status === 'claimed',
         dispatch: 'not_lead',
@@ -163,6 +344,15 @@ export async function addressGroupTurn(
     throw error
   }
   const retained = (await loadAddressedTurn(database, workspaceId, claim.turn.id)) ?? claim.turn
+  await recordGroupAddressDisposition(
+    database,
+    workspaceId,
+    channelId,
+    input.triggerMessageId,
+    principal,
+    retained.id,
+    'admitted'
+  )
   return {
     created: claim.status === 'claimed',
     dispatch: 'admitted',

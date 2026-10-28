@@ -86,13 +86,25 @@ import {
   uint64String,
   uuidPattern,
 } from './dev-runtime-validation-internal'
+import { base64url, decodeError, resourceBinding } from './dev-runtime-decoding-common'
+import {
+  decodeDevRuntimePage,
+  decodeTerminalRecord,
+  decodeTerminalRecordAt,
+  decodeDeviceGesture,
+} from './dev-runtime-terminal'
+import { decodeDevStreamGrant } from './dev-runtime-stream'
+export { decodeTerminalRecord } from './dev-runtime-terminal'
+export {
+  decodeDevStreamGrant,
+  decodeDevStreamAttach,
+  decodeDevStreamFrame,
+} from './dev-runtime-stream'
 import { devErrorCodes, type DevError, type DevErrorCode } from './dev-runtime-errors'
 export { devErrorCodes } from './dev-runtime-errors'
 export type { DevError, DevErrorCode } from './dev-runtime-errors'
-import { decodeDevStreamControlFrame } from './dev-runtime-control'
 export { decodeDevStreamControlFrame } from './dev-runtime-control'
 export type { DevStreamControlFrame } from './dev-runtime-control'
-import { decodeDevStreamVideoFrame } from './dev-runtime-video'
 export {
   BROWSER_VIDEO_DIMENSION_MAX,
   BROWSER_VIDEO_FRAME_BYTES_MAX,
@@ -3211,32 +3223,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
   if (name === "DeviceSession['kind']")
     return literal(value, ['responsive', 'ios_simulator', 'android_emulator', 'physical'], path)
   if (name === "ComputerUseLane['state']") return literal(value, computerUseLaneStates, path)
-  if (name === 'DeviceGesture') {
-    const item = record(value, path)
-    const kind = literal(item.kind, ['tap', 'swipe', 'key', 'text'], `${path}.kind`)
-    if (kind === 'tap') {
-      exactKeys(item, ['kind', 'x', 'y'], [], path)
-      finiteNumber(item.x, `${path}.x`, 0, 1)
-      finiteNumber(item.y, `${path}.y`, 0, 1)
-      return value
-    }
-    if (kind === 'swipe') {
-      exactKeys(item, ['kind', 'fromX', 'fromY', 'toX', 'toY', 'durationMs'], [], path)
-      for (const key of ['fromX', 'fromY', 'toX', 'toY'] as const)
-        finiteNumber(item[key], `${path}.${key}`, 0, 1)
-      integerValue(item.durationMs, `${path}.durationMs`, 10, 10_000)
-      return value
-    }
-    if (kind === 'key') {
-      exactKeys(item, ['kind', 'code', 'action'], [], path)
-      stringValue(item.code, `${path}.code`, 1, 128)
-      literal(item.action, ['down', 'up'], `${path}.action`)
-      return value
-    }
-    exactKeys(item, ['kind', 'text'], [], path)
-    stringValue(item.text, `${path}.text`, 0, 4096)
-    return value
-  }
+  if (name === 'DeviceGesture') return decodeDeviceGesture(value, path)
   if (name === 'CleanupStepKind') return literal(value, cleanupSteps, path)
   if (name === 'LeaseOwnerKind')
     return literal(value, ['terminal', 'harness', 'browser', 'device', 'server', 'editor'], path)
@@ -4114,49 +4101,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     integerValue(item.generation, `${path}.generation`, 0)
     return value
   }
-  if (name === 'TerminalRecord') {
-    const item = record(value, path)
-    exactKeys(
-      item,
-      [
-        'id',
-        'scope',
-        'runtimeSessionId',
-        'worktreeId',
-        'sidecarId',
-        'processRecordId',
-        'state',
-        'health',
-        'lastSeq',
-        'generation',
-      ],
-      ['shellProfileId'],
-      path
-    )
-    if (!uuidPattern.test(stringValue(item.id, `${path}.id`)))
-      fail(`${path}.id`, 'expected lowercase UUID')
-    decodeScope(item.scope, `${path}.scope`)
-    if (!uuidPattern.test(stringValue(item.runtimeSessionId, `${path}.runtimeSessionId`)))
-      fail(`${path}.runtimeSessionId`, 'expected lowercase UUID')
-    if (!uuidPattern.test(stringValue(item.worktreeId, `${path}.worktreeId`)))
-      fail(`${path}.worktreeId`, 'expected lowercase UUID')
-    stringValue(item.sidecarId, `${path}.sidecarId`, 1, 128)
-    stringValue(item.processRecordId, `${path}.processRecordId`, 1, 128)
-    literal(
-      item.state,
-      ['creating', 'running', 'detached', 'terminating', 'exited'],
-      `${path}.state`
-    )
-    literal(item.health, ['healthy', 'degraded', 'replay_required', 'faulted'], `${path}.health`)
-    uint64String(item.lastSeq, `${path}.lastSeq`)
-    integerValue(item.generation, `${path}.generation`, 0)
-    if (
-      item.shellProfileId !== undefined &&
-      !uuidPattern.test(stringValue(item.shellProfileId, `${path}.shellProfileId`))
-    )
-      fail(`${path}.shellProfileId`, 'expected lowercase UUID')
-    return value
-  }
+  if (name === 'TerminalRecord') return decodeTerminalRecordAt(value, path)
   if (name === 'TerminalCheckpoint') {
     const item = record(value, path)
     exactKeys(
@@ -4406,12 +4351,6 @@ function validateType(type: string, value: unknown, path: string): unknown {
   return namedType(trimmed, value, path)
 }
 
-/** Strict decoder for the terminal lifecycle record. */
-export function decodeTerminalRecord(value: unknown): TerminalRecord {
-  namedType('TerminalRecord', value, 'terminalRecord')
-  return value as TerminalRecord
-}
-
 /** Strict decoder for the durable terminal checkpoint record. */
 export function decodeTerminalCheckpoint(value: unknown): TerminalCheckpoint {
   namedType('TerminalCheckpoint', value, 'terminalCheckpoint')
@@ -4545,21 +4484,6 @@ export function decodeProjectScanEntry(value: unknown): ProjectScanEntry {
 export function decodeProjectScanPage(value: unknown): ProjectScanPage {
   namedType('ProjectScanPage', value, 'projectScanPage')
   return value as ProjectScanPage
-}
-
-function decodeDevRuntimePage(
-  decodeItem: (value: unknown, path: string) => unknown,
-  value: unknown,
-  path = 'page'
-): DevRuntimePage<unknown> {
-  const item = record(value, path)
-  exactKeys(item, ['items', 'observedAt'], ['nextCursor'], path)
-  if (!Array.isArray(item.items)) fail(`${path}.items`, 'expected array')
-  if (item.items.length > 500) fail(`${path}.items`, 'page exceeds 500 items')
-  item.items.forEach((entry, index) => decodeItem(entry, `${path}.items[${index}]`))
-  timestamp(item.observedAt, `${path}.observedAt`)
-  if (item.nextCursor !== undefined) stringValue(item.nextCursor, `${path}.nextCursor`, 1, 512)
-  return value as DevRuntimePage<unknown>
 }
 
 function decodeRuntimeSession(value: unknown, path = 'runtimeSession'): RuntimeSession {
@@ -5027,35 +4951,6 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.memory.propose': (value) => namedType('MemoryProposalReceipt', value, 'reply.value'),
 }
 
-function decodeError(value: unknown, path = 'error'): DevError {
-  const item = record(value, path)
-  exactKeys(
-    item,
-    ['code', 'retryable', 'message'],
-    ['remediation', 'currentVersion', 'observedAt'],
-    path
-  )
-  literal(item.code, devErrorCodes, `${path}.code`)
-  if (typeof item.retryable !== 'boolean') fail(`${path}.retryable`, 'expected boolean')
-  stringValue(item.message, `${path}.message`, 1, 4096)
-  if (item.currentVersion !== undefined)
-    integerValue(item.currentVersion, `${path}.currentVersion`, 0)
-  if (item.observedAt !== undefined) timestamp(item.observedAt, `${path}.observedAt`)
-  if (item.remediation !== undefined) {
-    const remediation = record(item.remediation, `${path}.remediation`)
-    exactKeys(remediation, ['action'], ['parameters'], `${path}.remediation`)
-    stringValue(remediation.action, `${path}.remediation.action`, 1, 128)
-    if (remediation.parameters !== undefined) {
-      const parameters = record(remediation.parameters, `${path}.remediation.parameters`)
-      for (const [key, entry] of Object.entries(parameters)) {
-        stringValue(key, `${path}.remediation.parameters key`, 1, 128)
-        stringValue(entry, `${path}.remediation.parameters.${key}`, 0, 4096)
-      }
-    }
-  }
-  return value as DevError
-}
-
 function isPairedCommitOperation(operation: DevOperation): boolean {
   if (!operation.endsWith('Commit')) return false
   return `${operation.slice(0, -'Commit'.length)}Plan` in devOperationDefinitions
@@ -5337,21 +5232,6 @@ export type DevStreamFrame =
       reason?: string
     }>
 
-function base64url(value: unknown, path: string, min: number, max: number): string {
-  const text = stringValue(value, path, min, max)
-  if (!/^[A-Za-z0-9_-]+$/.test(text)) fail(path, 'expected unpadded base64url')
-  return text
-}
-
-function resourceBinding(value: unknown, path: string): DevStreamGrant['resource'] {
-  const item = record(value, path)
-  exactKeys(item, ['kind', 'id', 'generation'], [], path)
-  stringValue(item.kind, `${path}.kind`, 1, 64)
-  stringValue(item.id, `${path}.id`, 1, 256)
-  integerValue(item.generation, `${path}.generation`, 0)
-  return value as DevStreamGrant['resource']
-}
-
 export function decodeDevChannelHandshakeRequest(value: unknown): DevChannelHandshakeRequest {
   const item = record(value, 'handshake request')
   exactKeys(
@@ -5445,127 +5325,6 @@ export function decodeAuthorizedDevFrame<K extends DevOperation = DevOperation>(
   base64url(item.proof, 'authorized frame.proof', 43, 512)
   decodeDevCommand(item.command)
   return value as AuthorizedDevFrame<K>
-}
-
-export function decodeDevStreamGrant(value: unknown): DevStreamGrant {
-  const item = record(value, 'stream grant')
-  exactKeys(
-    item,
-    [
-      'schemaVersion',
-      'grantId',
-      'protocol',
-      'channelId',
-      'scope',
-      'resource',
-      'direction',
-      'fromSequence',
-      'expiresAt',
-      'maxFrameBytes',
-    ],
-    [],
-    'stream grant'
-  )
-  if (item.schemaVersion !== 1) fail('stream grant.schemaVersion', 'expected 1')
-  if (!uuidPattern.test(stringValue(item.grantId, 'stream grant.grantId')))
-    fail('stream grant.grantId', 'expected lowercase UUID')
-  if (typeof item.protocol !== 'string' || !(item.protocol in devStreamProtocolDefinitions))
-    fail('stream grant.protocol', 'unknown protocol')
-  if (!uuidPattern.test(stringValue(item.channelId, 'stream grant.channelId')))
-    fail('stream grant.channelId', 'expected lowercase UUID')
-  decodeScope(item.scope, 'stream grant.scope')
-  resourceBinding(item.resource, 'stream grant.resource')
-  literal(item.direction, ['read', 'write'], 'stream grant.direction')
-  uint64String(item.fromSequence, 'stream grant.fromSequence')
-  timestamp(item.expiresAt, 'stream grant.expiresAt')
-  integerValue(item.maxFrameBytes, 'stream grant.maxFrameBytes', 1, 67_108_864)
-  return value as DevStreamGrant
-}
-
-export function decodeDevStreamAttach(value: unknown): DevStreamAttach {
-  const item = record(value, 'stream attach')
-  exactKeys(
-    item,
-    ['schemaVersion', 'grantId', 'requestId', 'nonce', 'fromSequence', 'proof'],
-    [],
-    'stream attach'
-  )
-  if (item.schemaVersion !== 1) fail('stream attach.schemaVersion', 'expected 1')
-  for (const key of ['grantId', 'requestId'] as const)
-    if (!uuidPattern.test(stringValue(item[key], `stream attach.${key}`)))
-      fail(`stream attach.${key}`, 'expected lowercase UUID')
-  base64url(item.nonce, 'stream attach.nonce', 22, 256)
-  uint64String(item.fromSequence, 'stream attach.fromSequence')
-  base64url(item.proof, 'stream attach.proof', 43, 512)
-  return value as DevStreamAttach
-}
-
-export function decodeDevStreamFrame(value: unknown): DevStreamFrame {
-  const item = record(value, 'stream frame')
-  const type = item.type
-  if (typeof type !== 'string') fail('stream frame.type', 'expected string')
-  if (type === 'opened') {
-    exactKeys(item, ['type', 'protocol', 'generation', 'nextSequence'], [], 'stream frame')
-    if (typeof item.protocol !== 'string' || !(item.protocol in devStreamProtocolDefinitions))
-      fail('stream frame.protocol', 'unknown protocol')
-    integerValue(item.generation, 'stream frame.generation', 0)
-    uint64String(item.nextSequence, 'stream frame.nextSequence')
-    return value as DevStreamFrame
-  }
-  if (type === 'data') {
-    exactKeys(item, ['type', 'sequence', 'bytes'], [], 'stream frame')
-    uint64String(item.sequence, 'stream frame.sequence')
-    if (!(item.bytes instanceof Uint8Array)) fail('stream frame.bytes', 'expected Uint8Array')
-    return value as DevStreamFrame
-  }
-  if (type === 'video') {
-    return decodeDevStreamVideoFrame(value)
-  }
-  if (type === 'input') {
-    exactKeys(item, ['type', 'sequence', 'generation', 'bytes'], [], 'stream frame')
-    uint64String(item.sequence, 'stream frame.sequence')
-    integerValue(item.generation, 'stream frame.generation', 0)
-    if (!(item.bytes instanceof Uint8Array)) fail('stream frame.bytes', 'expected Uint8Array')
-    return value as DevStreamFrame
-  }
-  if (type === 'gesture') {
-    exactKeys(item, ['type', 'sequence', 'generation', 'gesture'], [], 'stream frame')
-    uint64String(item.sequence, 'stream frame.sequence')
-    integerValue(item.generation, 'stream frame.generation', 0)
-    namedType('DeviceGesture', item.gesture, 'stream frame.gesture')
-    return value as DevStreamFrame
-  }
-  if (type === 'resize') {
-    exactKeys(item, ['type', 'sequence', 'generation', 'cols', 'rows'], [], 'stream frame')
-    uint64String(item.sequence, 'stream frame.sequence')
-    integerValue(item.generation, 'stream frame.generation', 0)
-    integerValue(item.cols, 'stream frame.cols', 1, 1000)
-    integerValue(item.rows, 'stream frame.rows', 1, 1000)
-    return value as DevStreamFrame
-  }
-  if (type === 'ack') {
-    exactKeys(item, ['type', 'throughSequence', 'availableCreditBytes'], [], 'stream frame')
-    uint64String(item.throughSequence, 'stream frame.throughSequence')
-    integerValue(item.availableCreditBytes, 'stream frame.availableCreditBytes', 0)
-    return value as DevStreamFrame
-  }
-  if (type === 'heartbeat' || type === 'resync') return decodeDevStreamControlFrame(value)
-  if (type === 'error') {
-    exactKeys(item, ['type', 'error'], [], 'stream frame')
-    decodeError(item.error)
-    return value as DevStreamFrame
-  }
-  if (type === 'close') {
-    exactKeys(item, ['type', 'code'], ['reason'], 'stream frame')
-    literal(
-      item.code,
-      ['normal', 'expired', 'revoked', 'stale_generation', 'backpressure', 'incompatible'],
-      'stream frame.close'
-    )
-    if (item.reason !== undefined) stringValue(item.reason, 'stream frame.reason', 0, 256)
-    return value as DevStreamFrame
-  }
-  fail('stream frame.type', 'unknown frame type')
 }
 
 export function decodeCapabilitySnapshot(value: unknown): CapabilitySnapshot {

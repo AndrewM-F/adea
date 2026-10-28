@@ -22,6 +22,14 @@ anything else, is refused with `400`.
 
 ## What is persisted before dispatch
 
+The group composer sends an explicit `group-address/v1` recipient list with the human message.
+In the group post transaction, the message and its recipient outcomes commit together: eligible
+recipients receive canonical claims, while unavailable recipients retain a generic refusal. The
+request is part of the message idempotency identity. Ordinary mentions, including historical
+mentions, never create requests. A lost response or browser restart cannot erase an accepted
+request. Recovery after a restart is an explicit sender action through the existing authorized
+turn endpoint; it does not start a scheduler or grant execution authority.
+
 One row per `(triggerMessageId, agentId, dispatchRevision)` in `app.addressed_agent_turns`, written in the claim
 transaction before any dispatch: the causal ID (`turn:<trigger>:<agent>:<revision>`), the workspace-qualified
 recipient label, the revision, the depth, the turn budget (default depth 2, 8 turns per trigger tree), and the
@@ -66,7 +74,7 @@ the convergence ledger) and `packages/workspace-ui/src/group-addressing.tsx` (th
 `packages/workspace-ui/src/addressed-turn-model.ts`.
 
 - **Identity, never names.** The recipient picker lists the group's Agents as `Name · Workspace` and sends the
-  chosen Agent IDs as the message's mentions and as the address requests. A same-named Agent from another
+  chosen Agent IDs in the explicit request. A same-named Agent from another
   workspace is a different row. An Agent this client cannot resolve reads `Agent <short id> · <workspace>`; the
   home workspace is learned from the server-bound label on a retained turn. Nothing is addressed unless a
   recipient is chosen, and the choice stays until it is changed; the header says so (`Next message: …`).
@@ -90,8 +98,8 @@ the convergence ledger) and `packages/workspace-ui/src/group-addressing.tsx` (th
   shows `Addressed turns could not be refreshed` with Retry (a 429, 5xx or dropped connection says nothing about access); a replaced audience never shows them. A 401, 403 or the uniform 404 says access is gone: the held turns are cleared and `Addressed turns are no longer available to you, so none are shown.` appears with `Read again`, even when the revocation event has not arrived. Denial is a hard reset: a turn that arrived while the denied read ran does not survive it, a late address or cancel response restores nothing, and a read that began before the denial was recorded cannot bring turns back. Only a read that began after the denial clears it. An incomplete
   read keeps what was shown and offers `Read again`. Replays refetch every 3 seconds
   only while a turn is live, when the conversation's latest message changes, and on reconnect.
-- **Message retries.** The recipients are part of the message's submission identity, because a group message's
-  mentions are its recipients and the message route refuses a reused idempotency key with a different payload. A
+- **Message retries.** The recipients are part of the message's submission identity, and the message route
+  refuses a reused idempotency key with a different payload. A
   retry with the same recipients keeps its key and converges on the committed message; changing recipients after
   a lost response is a changed submission and sends as a new message, as an edited body does.
 - **Proof.** `apps/web/test/integration/addressed-turn-client-convergence.test.ts` drives the real client, the
@@ -108,7 +116,8 @@ the convergence ledger) and `packages/workspace-ui/src/group-addressing.tsx` (th
 - The recipient choice is kept in the open conversation only; it is not persisted across reloads.
 - Cancelling a turn requests runtime cancellation only for the addresser who owns the intent, and only when an
   executor currently holds it (`runtimeCancelRequested`).
-- Reconnected execution resumption is not part of this slice.
+- Reconnected execution resumption is not part of this slice. Pending claims can be explicitly retried by the
+  original sender; retry rechecks current authority and does not imply an execution started.
 - Replay reads bounded windows in `(created_at, id)` order and scans at most 1,000 rows for one page. If unreadable
   turns prevent a complete page within that limit, the read returns retryable `503` (`turns_read_failed`) rather
   than advancing past them. The current `addressed_agent_turns_channel_idx` covers `(workspace_id, channel_id)`

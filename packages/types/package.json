@@ -21,6 +21,16 @@
       "development": "./src/dev-runtime.ts",
       "import": "./dist/dev-runtime.js"
     },
+    "./dev-runtime-terminal": {
+      "types": "./dist/dev-runtime-terminal.d.ts",
+      "development": "./src/dev-runtime-terminal.ts",
+      "import": "./dist/dev-runtime-terminal.js"
+    },
+    "./dev-runtime-stream": {
+      "types": "./dist/dev-runtime-stream.d.ts",
+      "development": "./src/dev-runtime-stream.ts",
+      "import": "./dist/dev-runtime-stream.js"
+    },
     "./dev-runtime-video": {
       "types": "./dist/dev-runtime-video.d.ts",
       "development": "./src/dev-runtime-video.ts",

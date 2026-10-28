@@ -143,7 +143,7 @@ export function turnPresentation(turn: ApiAddressedTurn): TurnPresentation {
           }
         : {
             detail:
-              'Recorded as addressed to this Agent. Nothing has started: only the group’s lead runs turns today.',
+              'Recorded as addressed to this Agent. Nothing has started; admission has not been confirmed.',
             label: 'Not started',
             live: true,
             tone: 'warning',

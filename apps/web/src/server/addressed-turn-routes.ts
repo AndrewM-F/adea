@@ -5,7 +5,12 @@ import type {
   ApiAddressedTurnPage,
   ApiAddressedTurnResponse,
 } from '@adea-ai/api-client'
-import { addressGroupTurn, cancelGroupTurn, listAddressedTurnsForUser } from '@adea-ai/db'
+import {
+  addressGroupTurn,
+  cancelGroupTurn,
+  listAddressedTurnsForUser,
+  readGroupAddressRequest,
+} from '@adea-ai/db'
 
 import {
   addressedTurnErrorResponse,
@@ -94,6 +99,30 @@ export async function listTurnsRequest(request: Request, params: AddressedTurnPa
   const gate = await authorizedPrincipal(request, params, false)
   if ('rejection' in gate) return gate.rejection
   const { resolution } = gate
+  const parameters = new URL(request.url).searchParams
+  if (parameters.has('requestMessageId')) {
+    const values = parameters.getAll('requestMessageId')
+    if (
+      [...parameters.keys()].length !== 1 ||
+      values.length !== 1 ||
+      !isConversationUuid(values[0])
+    )
+      return workspaceInvalidRequestResponse(request)
+    try {
+      const groupAddressRequest = await readGroupAddressRequest(
+        applicationDatabase(),
+        params.workspaceId,
+        params.channelId,
+        values[0]!,
+        resolution.principal
+      )
+      return workspaceJsonResponse({ groupAddressRequest }, resolution, request, {
+        headers: { 'cache-control': 'private, no-store' },
+      })
+    } catch (error) {
+      return addressedTurnReplayErrorResponse(error, resolution, request)
+    }
+  }
   const query = parseAddressedTurnQuery(new URL(request.url))
   if (!query) return workspaceInvalidRequestResponse(request)
   try {

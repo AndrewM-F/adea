@@ -7,7 +7,7 @@ import type {
   Scope,
   TerminalRecord,
 } from '@adea-ai/types/dev-runtime'
-import { decodeDevReply } from '@adea-ai/types/dev-runtime'
+import { decodeTerminalListReply } from '@adea-ai/types/dev-runtime-terminal'
 import { devOperationMetadataFor_dev_terminal_list } from '@adea-ai/types/dev-runtime-operation-metadata'
 import { buildDevCommandFromMetadata } from '../browser/command-core'
 
@@ -77,7 +77,7 @@ export async function resolveSelectedTerminal(options: {
       // Keep a cancellation point before validation publishes a late reply.
       await Promise.resolve()
       if (signal?.aborted) return unavailable('cancelled')
-      const decoded = decodeDevReply(reply)
+      const decoded = decodeTerminalListReply(reply)
       if (!decoded.ok) return unavailable(decoded.error.code)
       const page = decoded.value as DevRuntimePage<TerminalRecord>
       for (const terminal of page.items) {

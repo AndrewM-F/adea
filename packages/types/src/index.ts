@@ -406,6 +406,8 @@ export type MessageSummary = Readonly<{
   executionRef?: string
   externalSessionRef?: string
   id: string
+  /** Sender-only hint that an explicit group-address request can be read. */
+  hasGroupAddressRequest?: true
   mentions: readonly ConversationParticipantRef[]
   replyToMessageId?: string
   sender: MessageSenderRef

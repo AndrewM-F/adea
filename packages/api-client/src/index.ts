@@ -251,6 +251,7 @@ import type {
 
 export type ApiMessageResponse = Readonly<{
   message: MessageSummary
+  groupAddressRequest?: ApiGroupAddressRequest
   /** Canonical persistence is not runtime admission or execution. */
   leadTurn?: Readonly<{
     schemaVersion: 'pi-lead-intent/v1'
@@ -261,6 +262,13 @@ export type ApiMessageResponse = Readonly<{
     reasonCode: 'ADMISSION_SERVICE_UNAVAILABLE'
     handoffTarget?: ApiHandoffTarget
   }>
+}>
+export type ApiGroupAddressRequest = Readonly<{
+  schemaVersion: 'group-address/v1'
+  outcomes: readonly (
+    | Readonly<{ agentId: string; status: 'pending' | 'not_lead' | 'admitted'; turnId: string }>
+    | Readonly<{ agentId: string; status: 'unavailable' }>
+  )[]
 }>
 export type ApiMessagePage = Readonly<{
   messages: readonly MessageSummary[]
@@ -297,6 +305,7 @@ export type ApiHandoffTargetRequest = Readonly<{
 export type ApiMessageCreateInput = Readonly<{
   /** Explicit workspace lead admission; direct sessions remain ordinary messages. */
   leadTurn?: true
+  groupAddressRequest?: Readonly<{ schemaVersion: 'group-address/v1'; agentIds: readonly string[] }>
   /** Structured handoff target; prose never carries the binding. */
   handoffTarget?: ApiHandoffTargetRequest
   requestedModelSelections?: import('./lead-turns').ApiRequestedRoleModelSelections
@@ -1860,6 +1869,19 @@ export class AgentHqApiClient {
         headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
         method: 'POST',
       }
+    )
+  }
+
+  /** The sender's retained explicit group-address request; no execution authority is implied. */
+  async getGroupAddressRequest(
+    workspaceId: string,
+    channelId: string,
+    messageId: string
+  ): Promise<{
+    groupAddressRequest: ApiGroupAddressRequest | null
+  }> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/turns?requestMessageId=${encodeURIComponent(messageId)}`
     )
   }
 

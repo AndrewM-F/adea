@@ -470,6 +470,13 @@
       "when": 1793121235229,
       "tag": "0066_demonic_monster_badoon",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1793141103525,
+      "tag": "0067_tearful_vector",
+      "breakpoints": true
     }
   ]
 }

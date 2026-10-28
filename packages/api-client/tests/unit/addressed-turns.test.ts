@@ -42,6 +42,15 @@ test('replay reads carry the cursor and a bounded limit; cancel names the turn i
   )
 })
 
+test('a sender reads an explicit request by exact message selector', async () => {
+  const { client, seen } = clientRecording()
+  await client.getGroupAddressRequest('ws', 'ch', 'message/1')
+  const url = new URL(seen[0]!.url)
+  expect(seen[0]!.method).toBe('GET')
+  expect(url.pathname).toBe('/api/v1/workspaces/ws/channels/ch/turns')
+  expect(url.searchParams.get('requestMessageId')).toBe('message/1')
+})
+
 const respond = (body: unknown) =>
   new AgentHqApiClient({
     baseUrl: '/api',

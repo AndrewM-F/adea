@@ -6,6 +6,7 @@ import {
   parseHandoffTarget,
   parseRequestedRoleModelSelections,
   postGroupChannelMessage,
+  readGroupAddressRequest,
 } from '@adea-ai/db'
 import { parseLeadTurnMode } from './lead-turn-request'
 
@@ -75,6 +76,27 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
   const mentions = Array.isArray(body?.mentions)
     ? body.mentions.map(parseConversationParticipant)
     : []
+  let groupAddressRequest: { schemaVersion: 'group-address/v1'; agentIds: string[] } | undefined
+  if (body?.groupAddressRequest !== undefined) {
+    const input = body.groupAddressRequest
+    if (!input || typeof input !== 'object' || Array.isArray(input))
+      return workspaceInvalidRequestResponse(request)
+    const candidate = input as Record<string, unknown>
+    if (
+      Object.keys(candidate).some((key) => key !== 'schemaVersion' && key !== 'agentIds') ||
+      candidate.schemaVersion !== 'group-address/v1' ||
+      !Array.isArray(candidate.agentIds) ||
+      candidate.agentIds.length < 1 ||
+      candidate.agentIds.length > 64 ||
+      !candidate.agentIds.every(isConversationUuid) ||
+      new Set(candidate.agentIds.map((id) => id.toLowerCase())).size !== candidate.agentIds.length
+    )
+      return workspaceInvalidRequestResponse(request)
+    groupAddressRequest = {
+      schemaVersion: 'group-address/v1',
+      agentIds: candidate.agentIds.map((id) => id.toLowerCase()),
+    }
+  }
   if (
     !body ||
     leadTurnMode === null ||
@@ -112,6 +134,7 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
       // turn through. Dispatch and orchestration stay with the turn
       // coordinator; this fence only gates.
       if (leadTurnMode === 'lead') {
+        if (groupAddressRequest) return workspaceInvalidRequestResponse(request)
         const payload: ApiMessageResponse = await postGroupChannelMessage(
           applicationDatabase(),
           workspaceId,
@@ -136,40 +159,55 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
         )
         return workspaceJsonResponse(payload, resolution, request, { status: 201 })
       }
+      const message = await postGroupChannelMessage(
+        applicationDatabase(),
+        workspaceId,
+        channelId,
+        resolution.principal,
+        resolution.principal,
+        {
+          message: {
+            ...(Array.isArray(body.artifactIds)
+              ? { artifactIds: body.artifactIds as string[] }
+              : {}),
+            ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
+            ...(hasBodyText ? { bodyText: body.bodyText as string } : {}),
+            ...(typeof body.executionRef === 'string' ? { executionRef: body.executionRef } : {}),
+            ...(typeof body.externalSessionRef === 'string'
+              ? { externalSessionRef: body.externalSessionRef }
+              : {}),
+            idempotencyKey,
+            ...(groupAddressRequest ? { groupAddressRequest } : {}),
+            mentions: mentions as never,
+            ...(isConversationUuid(body.replyToMessageId)
+              ? { replyToMessageId: body.replyToMessageId }
+              : {}),
+            ...(isConversationUuid(body.taskId) ? { taskId: body.taskId } : {}),
+            ...(isConversationUuid(body.threadRootMessageId)
+              ? { threadRootMessageId: body.threadRootMessageId }
+              : {}),
+          },
+          mode: 'direct',
+        }
+      )
       const payload: ApiMessageResponse = {
-        message: await postGroupChannelMessage(
-          applicationDatabase(),
-          workspaceId,
-          channelId,
-          resolution.principal,
-          resolution.principal,
-          {
-            message: {
-              ...(Array.isArray(body.artifactIds)
-                ? { artifactIds: body.artifactIds as string[] }
-                : {}),
-              ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
-              ...(hasBodyText ? { bodyText: body.bodyText as string } : {}),
-              ...(typeof body.executionRef === 'string' ? { executionRef: body.executionRef } : {}),
-              ...(typeof body.externalSessionRef === 'string'
-                ? { externalSessionRef: body.externalSessionRef }
-                : {}),
-              idempotencyKey,
-              mentions: mentions as never,
-              ...(isConversationUuid(body.replyToMessageId)
-                ? { replyToMessageId: body.replyToMessageId }
-                : {}),
-              ...(isConversationUuid(body.taskId) ? { taskId: body.taskId } : {}),
-              ...(isConversationUuid(body.threadRootMessageId)
-                ? { threadRootMessageId: body.threadRootMessageId }
-                : {}),
-            },
-            mode: 'direct',
-          }
-        ),
+        message: groupAddressRequest ? { ...message, hasGroupAddressRequest: true } : message,
+        ...(groupAddressRequest
+          ? {
+              groupAddressRequest:
+                (await readGroupAddressRequest(
+                  applicationDatabase(),
+                  workspaceId,
+                  channelId,
+                  message.id,
+                  resolution.principal
+                )) ?? undefined,
+            }
+          : {}),
       }
       return workspaceJsonResponse(payload, resolution, request, { status: 201 })
     }
+    if (groupAddressRequest) return workspaceInvalidRequestResponse(request)
     if (leadTurnMode === 'lead') {
       const payload: ApiMessageResponse = await createLeadTurn(
         applicationDatabase(),

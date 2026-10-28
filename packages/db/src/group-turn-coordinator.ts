@@ -280,7 +280,7 @@ const liveTurnClock = () => new Date().toISOString()
  * — checked before the budget — still return the retained claim when full.
  */
 export async function claimAddressedTurn(
-  database: AgentHqDatabase,
+  database: AgentHqDatabase | AgentHqTransaction,
   workspaceId: string,
   principal: UserPrincipalRef,
   input: AddressedTurnClaimInput,

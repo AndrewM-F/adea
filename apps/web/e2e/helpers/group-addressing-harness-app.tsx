@@ -54,8 +54,10 @@ type Harness = {
   answer: (turnId: string) => void
   calls: { address: number; cancel: number; list: number; mentions: string[][]; messages: number }
   dropNextAddressResponse: () => void
+  failNextAddressBeforeAdmission: () => void
   /** The next message commits but its response is lost, so the composer retries it. */
   dropNextMessageResponse: () => void
+  omitNextAddressReceipt: () => void
   failReplay: (value: boolean) => void
   /** The server stops listing every turn, as for a reader whose audience was withdrawn. */
   hideTurns: (value: boolean) => void
@@ -79,11 +81,20 @@ const json = (body: unknown, status = 200) =>
 function build() {
   const messages: MessageSummary[] = []
   const turns: ApiAddressedTurn[] = []
+  const addressRequests = new Map<
+    string,
+    {
+      schemaVersion: 'group-address/v1'
+      outcomes: { agentId: string; status: 'pending' | 'not_lead' | 'admitted'; turnId: string }[]
+    }
+  >()
   const calls = { address: 0, cancel: 0, list: 0, mentions: [] as string[][], messages: 0 }
   let sequence = 0
   let tick = 0
   let dropAddress = false
+  let failBeforeAddress = false
   let dropMessage = false
+  let omitReceipt = false
   let replayFails = false
   let turnsHidden = false
   let readerRevoked = false
@@ -114,6 +125,29 @@ function build() {
       if (turn.state === 'claimed' || turn.state === 'dispatching')
         Object.assign(turn, { state: 'superseded', updatedAt: stamp() })
   }
+  const claim = (messageId: string, agentId: string): ApiAddressedTurn => {
+    const turn: ApiAddressedTurn = {
+      addressedLabel: `${agentId === ariaId ? workspaceId : guestWorkspaceId}:${agentId}`,
+      addresserUserId: userId,
+      agentId,
+      budget: { maxDepth: 2, maxTurns: 8 },
+      causalId: `turn:${messageId}:${agentId}:1`,
+      channelId,
+      createdAt: stamp(),
+      depth: 0,
+      dispatchRevision: 1,
+      dispatched: false,
+      id: `77777777-0000-4000-8000-${String(turns.length + 1).padStart(12, '0')}`,
+      leadTurnIntentId: null,
+      parentTurnId: null,
+      responseMessageId: null,
+      state: 'claimed',
+      triggerMessageId: messageId,
+      updatedAt: stamp(),
+    }
+    turns.push(turn)
+    return turn
+  }
 
   const fetchImpl: typeof fetch = async (input, init) => {
     const request = new Request(`http://harness${input}`, init)
@@ -142,6 +176,13 @@ function build() {
       return json({ runtimeCancelRequested: held, turn })
     }
     if (path.endsWith('/turns') && request.method === 'GET') {
+      if (url.searchParams.has('requestMessageId')) {
+        if (readerRevoked) return json({ code: 'unavailable', message: 'Unavailable' }, 404)
+        return json({
+          groupAddressRequest:
+            addressRequests.get(url.searchParams.get('requestMessageId')!) ?? null,
+        })
+      }
       calls.list += 1
       if (readerRevoked) return json({ code: 'unavailable', message: 'Unavailable' }, 404)
       if (replayFails) return json({ code: 'turns_read_failed', message: 'retry' }, 503)
@@ -149,6 +190,10 @@ function build() {
     }
     if (path.endsWith('/turns') && request.method === 'POST') {
       calls.address += 1
+      if (failBeforeAddress) {
+        failBeforeAddress = false
+        throw new TypeError('Failed to fetch')
+      }
       const body = (await request.json()) as {
         agentId: string
         dispatchRevision: number
@@ -164,7 +209,21 @@ function build() {
         return json({ created, dispatch, turn }, created ? 201 : 200)
       }
       const held = turns.find((turn) => turn.causalId === causalId)
-      if (held) return respond(false, held, held.dispatched ? 'admitted' : 'not_lead')
+      if (held) {
+        const lead = body.agentId === ariaId
+        if (held.state === 'claimed' && lead)
+          Object.assign(held, {
+            state: 'dispatching',
+            dispatched: true,
+            leadTurnIntentId: 'intent-1',
+            updatedAt: stamp(),
+          })
+        const outcome = addressRequests
+          .get(body.triggerMessageId)
+          ?.outcomes.find((item) => item.agentId === body.agentId)
+        if (outcome) outcome.status = lead ? 'admitted' : 'not_lead'
+        return respond(false, held, lead ? 'admitted' : 'not_lead')
+      }
       const lead = body.agentId === ariaId
       const home = lead ? workspaceId : guestWorkspaceId
       const turn: ApiAddressedTurn = {
@@ -187,20 +246,35 @@ function build() {
         updatedAt: stamp(),
       }
       turns.push(turn)
+      const outcome = addressRequests
+        .get(body.triggerMessageId)
+        ?.outcomes.find((item) => item.agentId === body.agentId)
+      if (outcome) {
+        outcome.status = lead ? 'admitted' : 'not_lead'
+        outcome.turnId = turn.id
+      }
       return respond(true, turn, lead ? 'admitted' : 'not_lead')
     }
     return json({ code: 'not_found' }, 404)
   }
 
   const client = new AgentHqApiClient({ baseUrl: '/api', fetchImpl })
+  if (sessionStorage.getItem('seed-pending-address') === 'yes') {
+    sessionStorage.removeItem('seed-pending-address')
+    const created = message({ kind: 'user', userId }, 'Recover this request')
+    Object.assign(created, { hasGroupAddressRequest: true })
+    const retained = claim(created.id, ariaId)
+    addressRequests.set(created.id, {
+      schemaVersion: 'group-address/v1',
+      outcomes: [{ agentId: ariaId, status: 'pending', turnId: retained.id }],
+    })
+  }
   client.listMessages = async () => ({ messages: [...messages] })
   // The message route's own rule: a repeated Idempotency-Key with the same payload answers the stored
   // message, and with a different payload is refused.
   const stored = new Map<string, { fingerprint: string; message: MessageSummary }>()
   client.createMessage = async (_workspace, _channel, input) => {
-    const sent = (input.mentions ?? []).map((mention) =>
-      'agentId' in mention ? mention.agentId : ''
-    )
+    const sent = input.groupAddressRequest?.agentIds ?? []
     calls.mentions.push(sent)
     const fingerprint = JSON.stringify([input.bodyText, sent])
     const prior = stored.get(input.idempotencyKey)
@@ -211,17 +285,39 @@ function build() {
           409,
           'idempotency_conflict'
         )
-      return { message: prior.message }
+      return {
+        message: prior.message,
+        ...(addressRequests.has(prior.message.id)
+          ? { groupAddressRequest: addressRequests.get(prior.message.id)! }
+          : {}),
+      }
     }
     const created = message({ kind: 'user', userId }, input.bodyText ?? '')
     stored.set(input.idempotencyKey, { fingerprint, message: created })
     calls.messages += 1
     supersedeLive()
+    if (sent.length && !omitReceipt) {
+      Object.assign(created, { hasGroupAddressRequest: true })
+      addressRequests.set(created.id, {
+        schemaVersion: 'group-address/v1',
+        outcomes: sent.map((agentId) => ({
+          agentId,
+          status: 'pending',
+          turnId: claim(created.id, agentId).id,
+        })),
+      })
+    }
+    omitReceipt = false
     if (dropMessage) {
       dropMessage = false
       throw new TypeError('Failed to fetch')
     }
-    return { message: created }
+    return {
+      message: created,
+      ...(addressRequests.has(created.id)
+        ? { groupAddressRequest: addressRequests.get(created.id)! }
+        : {}),
+    }
   }
 
   const harness: Harness = {
@@ -235,8 +331,14 @@ function build() {
     dropNextAddressResponse: () => {
       dropAddress = true
     },
+    failNextAddressBeforeAdmission: () => {
+      failBeforeAddress = true
+    },
     dropNextMessageResponse: () => {
       dropMessage = true
+    },
+    omitNextAddressReceipt: () => {
+      omitReceipt = true
     },
     failReplay: (value) => {
       replayFails = value

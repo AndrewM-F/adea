@@ -7,7 +7,9 @@ import { createDatabase, type AgentHqDatabase, type DatabaseConnection } from '.
 import {
   createGroupChannelWithGrants,
   groupCreationCandidatesFromGrants,
+  listGroupChannelMessagesForUser,
   postGroupChannelMessage,
+  postGroupChannelMessageInTransaction,
   revokeGroupGrant,
   setGroupChannelParticipantsWithGrants,
 } from '../../src/group-channels'
@@ -16,6 +18,7 @@ import {
   addressGroupTurn,
   cancelGroupTurn,
   listAddressedTurnsForUser,
+  readGroupAddressRequest,
 } from '../../src/group-turn-product'
 import { createTemporaryUserSession } from '../../src/identity'
 import { publishLeadChildTerminal } from '../../src/lead-child-publications'
@@ -163,6 +166,184 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
     ).length
   const claimCount = async (f: Fixture) =>
     (await loadAddressedTurns(connection.db, f.workspace.id, f.channelId)).length
+
+  T('a claim inside a caller transaction rolls back with the enclosing write', async () => {
+    const f = await fixture()
+    const abort = new Error('abort enclosing transaction')
+    await expect(
+      connection.db.transaction(async (tx) => {
+        await claimAddressedTurn(tx, f.workspace.id, f.owner, {
+          ...input(f, f.lead.id),
+          channelId: f.channelId,
+          addressedBy: { kind: 'user', userId: f.owner.userId },
+        })
+        throw abort
+      })
+    ).rejects.toBe(abort)
+    expect(await claimCount(f)).toBe(0)
+  })
+
+  T(
+    'an explicit group request commits the message and retains each admission outcome',
+    async () => {
+      const f = await fixture()
+      const missingAgent = crypto.randomUUID()
+      const request = {
+        message: {
+          bodyText: 'Please review',
+          idempotencyKey: crypto.randomUUID(),
+          groupAddressRequest: {
+            schemaVersion: 'group-address/v1' as const,
+            agentIds: [f.lead.id, missingAgent],
+          },
+        },
+        mode: 'direct' as const,
+      }
+      const posted = await postGroupChannelMessage(
+        connection.db,
+        f.workspace.id,
+        f.channelId,
+        f.owner,
+        f.owner,
+        request
+      )
+      const repeated = await postGroupChannelMessage(
+        connection.db,
+        f.workspace.id,
+        f.channelId,
+        f.owner,
+        f.owner,
+        request
+      )
+      expect(repeated.id).toBe(posted.id)
+      const ownHistory = await listGroupChannelMessagesForUser(
+        connection.db,
+        f.workspace.id,
+        f.channelId,
+        f.owner,
+        {}
+      )
+      const otherHistory = await listGroupChannelMessagesForUser(
+        connection.db,
+        f.workspace.id,
+        f.channelId,
+        f.member,
+        {}
+      )
+      expect(
+        ownHistory.messages.find((item) => item.id === posted.id)?.hasGroupAddressRequest
+      ).toBe(true)
+      expect(
+        otherHistory.messages.find((item) => item.id === posted.id)?.hasGroupAddressRequest
+      ).toBeUndefined()
+      expect(
+        ownHistory.messages.find((item) => item.id === f.trigger.id)?.hasGroupAddressRequest
+      ).toBeUndefined()
+      const records = await connection.db
+        .select()
+        .from(schema.groupAddressRequests)
+        .where(eq(schema.groupAddressRequests.messageId, posted.id))
+      expect(records).toHaveLength(1)
+      expect(records[0]!.outcomes).toEqual([
+        { agentId: f.lead.id, status: 'pending', turnId: expect.any(String) },
+        { agentId: missingAgent, status: 'unavailable' },
+      ])
+      expect(
+        (
+          await readGroupAddressRequest(
+            connection.db,
+            f.workspace.id,
+            f.channelId,
+            posted.id,
+            f.owner
+          )
+        )?.outcomes
+      ).toEqual(records[0]!.outcomes)
+      expect(
+        await readGroupAddressRequest(
+          connection.db,
+          f.workspace.id,
+          f.channelId,
+          posted.id,
+          f.member
+        )
+      ).toBeNull()
+      expect(await claimCount(f)).toBe(1)
+      const admitted = await addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.owner, {
+        agentId: f.lead.id,
+        dispatchRevision: 1,
+        triggerMessageId: posted.id,
+      })
+      expect(admitted.dispatch).toBe('admitted')
+      expect(
+        (
+          await readGroupAddressRequest(
+            connection.db,
+            f.workspace.id,
+            f.channelId,
+            posted.id,
+            f.owner
+          )
+        )?.outcomes[0]
+      ).toMatchObject({ status: 'admitted', turnId: admitted.turn.id })
+      await expect(
+        addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.owner, {
+          agentId: missingAgent,
+          dispatchRevision: 1,
+          triggerMessageId: posted.id,
+        })
+      ).rejects.toMatchObject({ reason: 'turn_agent_not_enlisted' })
+      await expect(
+        postGroupChannelMessage(connection.db, f.workspace.id, f.channelId, f.owner, f.owner, {
+          ...request,
+          message: {
+            ...request.message,
+            groupAddressRequest: { ...request.message.groupAddressRequest, agentIds: [f.lead.id] },
+          },
+        })
+      ).rejects.toThrow('Message idempotency conflict')
+    }
+  )
+
+  T(
+    'aborting the enclosing post leaves neither the message nor its request and claim',
+    async () => {
+      const f = await fixture()
+      let messageId = ''
+      const abort = new Error('abort post')
+      await expect(
+        connection.db.transaction(async (tx) => {
+          const result = await postGroupChannelMessageInTransaction(
+            tx,
+            f.workspace.id,
+            f.channelId,
+            f.owner,
+            f.owner,
+            {
+              mode: 'direct',
+              message: {
+                bodyText: 'atomic',
+                idempotencyKey: crypto.randomUUID(),
+                groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
+              },
+            }
+          )
+          messageId = result.id
+          throw abort
+        })
+      ).rejects.toBe(abort)
+      expect(
+        await connection.db.select().from(schema.messages).where(eq(schema.messages.id, messageId))
+      ).toHaveLength(0)
+      expect(
+        await connection.db
+          .select()
+          .from(schema.groupAddressRequests)
+          .where(eq(schema.groupAddressRequests.messageId, messageId))
+      ).toHaveLength(0)
+      expect(await claimCount(f)).toBe(0)
+    }
+  )
 
   async function addOutsiderAfterTrigger(f: Fixture) {
     const [channel] = await connection.db
@@ -331,6 +512,282 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
     expect(await intentCount(f)).toBe(1)
   })
 
+  T('a revoked recipient is retained as unavailable and a non-lead retry is recorded', async () => {
+    const f = await fixture()
+    await revokeGroupGrant(connection.db, f.workspace.id, f.channelId, f.owner, {
+      grantId: 'gra_lead',
+      kind: 'enlistment',
+      revokedAt: new Date().toISOString(),
+    })
+    const posted = await postGroupChannelMessage(
+      connection.db,
+      f.workspace.id,
+      f.channelId,
+      f.owner,
+      f.owner,
+      {
+        mode: 'direct',
+        message: {
+          bodyText: 'review',
+          idempotencyKey: crypto.randomUUID(),
+          groupAddressRequest: {
+            schemaVersion: 'group-address/v1',
+            agentIds: [f.lead.id, f.helper.id],
+          },
+        },
+      }
+    )
+    const prior = await readGroupAddressRequest(
+      connection.db,
+      f.workspace.id,
+      f.channelId,
+      posted.id,
+      f.owner
+    )
+    expect(prior?.outcomes).toMatchObject([{ status: 'unavailable' }, { status: 'pending' }])
+    const result = await addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.owner, {
+      agentId: f.helper.id,
+      dispatchRevision: 1,
+      triggerMessageId: posted.id,
+    })
+    expect(result.dispatch).toBe('not_lead')
+    expect(
+      (
+        await readGroupAddressRequest(
+          connection.db,
+          f.workspace.id,
+          f.channelId,
+          posted.id,
+          f.owner
+        )
+      )?.outcomes
+    ).toMatchObject([{ status: 'unavailable' }, { status: 'not_lead' }])
+    await revokeGroupGrant(connection.db, f.workspace.id, f.channelId, f.owner, {
+      grantId: 'gra_owner',
+      kind: 'audience',
+      revokedAt: new Date().toISOString(),
+    })
+    await expect(
+      readGroupAddressRequest(connection.db, f.workspace.id, f.channelId, posted.id, f.owner)
+    ).rejects.toThrow()
+  })
+
+  T('request disclosure holds the audience grant until the read completes', async () => {
+    const f = await fixture()
+    const posted = await postGroupChannelMessage(
+      connection.db,
+      f.workspace.id,
+      f.channelId,
+      f.owner,
+      f.owner,
+      {
+        mode: 'direct',
+        message: {
+          bodyText: 'review',
+          idempotencyKey: crypto.randomUUID(),
+          groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
+        },
+      }
+    )
+    const locked = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const read = readGroupAddressRequest(
+      connection.db,
+      f.workspace.id,
+      f.channelId,
+      posted.id,
+      f.owner,
+      {
+        afterAuthorityLocks: async () => {
+          locked.resolve()
+          await release.promise
+        },
+      }
+    )
+    await locked.promise
+    let revoked = false
+    const revoke = revokeGroupGrant(connection.db, f.workspace.id, f.channelId, f.owner, {
+      grantId: 'gra_owner',
+      kind: 'audience',
+      revokedAt: new Date().toISOString(),
+    }).then((result) => {
+      revoked = true
+      return result
+    })
+    try {
+      await Bun.sleep(100)
+      expect(revoked).toBe(false)
+    } finally {
+      release.resolve()
+    }
+    expect((await read)?.outcomes).toMatchObject([{ status: 'pending' }])
+    expect((await revoke).revoked).toBe(true)
+    await expect(
+      readGroupAddressRequest(connection.db, f.workspace.id, f.channelId, posted.id, f.owner)
+    ).rejects.toThrow('Message unavailable')
+  })
+
+  T('request disclosure fails when the sender grant expires during the read', async () => {
+    const f = await fixture()
+    const posted = await postGroupChannelMessage(
+      connection.db,
+      f.workspace.id,
+      f.channelId,
+      f.owner,
+      f.owner,
+      {
+        mode: 'direct',
+        message: {
+          bodyText: 'review',
+          idempotencyKey: crypto.randomUUID(),
+          groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
+        },
+      }
+    )
+    const now = Date.now()
+    await connection.db
+      .update(schema.groupAudienceGrants)
+      .set({ expiresAt: new Date(now + 60_000).toISOString() })
+      .where(
+        and(
+          eq(schema.groupAudienceGrants.channelId, f.channelId),
+          eq(schema.groupAudienceGrants.grantId, 'gra_owner')
+        )
+      )
+    let expired = false
+    await expect(
+      readGroupAddressRequest(connection.db, f.workspace.id, f.channelId, posted.id, f.owner, {
+        clock: () => new Date(now + (expired ? 120_000 : 0)).toISOString(),
+        afterAuthorityLocks: async () => {
+          expired = true
+        },
+      })
+    ).rejects.toThrow('Message unavailable')
+  })
+
+  T(
+    'sender expiry before the final post check rolls back the message, request and claims',
+    async () => {
+      const f = await fixture()
+      const now = Date.now()
+      const expiresAt = new Date(now + 60_000).toISOString()
+      await connection.db
+        .update(schema.groupAudienceGrants)
+        .set({ expiresAt })
+        .where(
+          and(
+            eq(schema.groupAudienceGrants.channelId, f.channelId),
+            eq(schema.groupAudienceGrants.grantId, 'gra_owner')
+          )
+        )
+      let clockReads = 0
+      const idempotencyKey = crypto.randomUUID()
+      await expect(
+        postGroupChannelMessage(
+          connection.db,
+          f.workspace.id,
+          f.channelId,
+          f.owner,
+          f.owner,
+          {
+            mode: 'direct',
+            message: {
+              bodyText: 'expiry',
+              idempotencyKey,
+              groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
+            },
+          },
+          { clock: () => new Date(now + (++clockReads >= 4 ? 120_000 : 0)).toISOString() }
+        )
+      ).rejects.toThrow('Channel unavailable')
+      expect(
+        await connection.db
+          .select()
+          .from(schema.messages)
+          .where(
+            and(
+              eq(schema.messages.channelId, f.channelId),
+              eq(schema.messages.idempotencyKey, idempotencyKey)
+            )
+          )
+      ).toHaveLength(0)
+      expect(await claimCount(f)).toBe(0)
+    }
+  )
+
+  T('recipient expiry before commit preserves the message and records a refusal', async () => {
+    const f = await fixture()
+    const now = Date.now()
+    await connection.db
+      .update(schema.groupEnlistmentGrants)
+      .set({ expiresAt: new Date(now + 60_000).toISOString() })
+      .where(
+        and(
+          eq(schema.groupEnlistmentGrants.channelId, f.channelId),
+          eq(schema.groupEnlistmentGrants.grantId, 'gra_lead')
+        )
+      )
+    let reads = 0
+    const posted = await postGroupChannelMessage(
+      connection.db,
+      f.workspace.id,
+      f.channelId,
+      f.owner,
+      f.owner,
+      {
+        mode: 'direct',
+        message: {
+          bodyText: 'expiry',
+          idempotencyKey: crypto.randomUUID(),
+          groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
+        },
+      },
+      { clock: () => new Date(now + (++reads >= 5 ? 120_000 : 0)).toISOString() }
+    )
+    expect(
+      (
+        await readGroupAddressRequest(
+          connection.db,
+          f.workspace.id,
+          f.channelId,
+          posted.id,
+          f.owner
+        )
+      )?.outcomes
+    ).toEqual([{ agentId: f.lead.id, status: 'unavailable' }])
+    expect(await claimCount(f)).toBe(0)
+  })
+
+  T('a malformed retained request cannot disclose extra stored fields', async () => {
+    const f = await fixture()
+    const posted = await postGroupChannelMessage(
+      connection.db,
+      f.workspace.id,
+      f.channelId,
+      f.owner,
+      f.owner,
+      {
+        mode: 'direct',
+        message: {
+          bodyText: 'review',
+          idempotencyKey: crypto.randomUUID(),
+          groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
+        },
+      }
+    )
+    await connection.db
+      .update(schema.groupAddressRequests)
+      .set({
+        outcomes: [
+          { agentId: f.lead.id, status: 'unavailable', privateDetail: 'do not disclose' },
+        ] as never,
+      })
+      .where(eq(schema.groupAddressRequests.messageId, posted.id))
+    await expect(
+      readGroupAddressRequest(connection.db, f.workspace.id, f.channelId, posted.id, f.owner)
+    ).rejects.toThrow('Message unavailable')
+  })
+
   T('a non-lead Agent keeps its claim but nothing is dispatched', async () => {
     const f = await fixture()
     const result = await address(f, f.helper.id)
@@ -397,6 +854,71 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
     })
     expect(await claimCount(f)).toBe(0)
   })
+
+  T(
+    'only the sender can recover and retry an explicit request, including against managers',
+    async () => {
+      const f = await fixture()
+      const posted = await postGroupChannelMessage(
+        connection.db,
+        f.workspace.id,
+        f.channelId,
+        f.member,
+        f.member,
+        {
+          mode: 'direct',
+          message: {
+            bodyText: 'please review',
+            idempotencyKey: crypto.randomUUID(),
+            groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
+          },
+        }
+      )
+      expect(
+        await readGroupAddressRequest(
+          connection.db,
+          f.workspace.id,
+          f.channelId,
+          posted.id,
+          f.owner
+        )
+      ).toBeNull()
+      const retry = { agentId: f.lead.id, dispatchRevision: 1, triggerMessageId: posted.id }
+      await expect(
+        addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.owner, retry)
+      ).rejects.toMatchObject({ reason: 'turn_trigger_forged' })
+      await expect(
+        readGroupAddressRequest(connection.db, f.workspace.id, f.channelId, posted.id, f.outsider)
+      ).rejects.toThrow()
+      await expect(
+        addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.outsider, retry)
+      ).rejects.toThrow()
+      expect(await intentCount(f)).toBe(0)
+      expect(
+        (
+          await readGroupAddressRequest(
+            connection.db,
+            f.workspace.id,
+            f.channelId,
+            posted.id,
+            f.member
+          )
+        )?.outcomes
+      ).toMatchObject([{ status: 'pending' }])
+      await revokeGroupGrant(connection.db, f.workspace.id, f.channelId, f.owner, {
+        grantId: 'gra_member',
+        kind: 'audience',
+        revokedAt: new Date().toISOString(),
+      })
+      await expect(
+        readGroupAddressRequest(connection.db, f.workspace.id, f.channelId, posted.id, f.member)
+      ).rejects.toThrow()
+      await expect(
+        addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.member, retry)
+      ).rejects.toThrow()
+      expect(await intentCount(f)).toBe(0)
+    }
+  )
 
   T(
     'newer human input supersedes live work, and the stale request dispatches nothing',

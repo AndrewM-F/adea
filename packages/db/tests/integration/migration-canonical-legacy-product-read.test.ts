@@ -692,6 +692,9 @@ describe.skipIf(!provisioned)(
     test('upgrade, before quarantine: the legacy active group reads and publishes for its members, and the about-to-leave user is admitted', () => {
       const legacyHistory = 'value' in before.ownerRead ? before.ownerRead.value : []
       expect(legacyHistory).toHaveLength(3)
+      expect(legacyHistory.every((message) => message.hasGroupAddressRequest === undefined)).toBe(
+        true
+      )
       expect(before.memberRead).toEqual({ value: legacyHistory })
       expect(before.removedRestoredRead).toEqual({ value: legacyHistory })
       expect('value' in before.removedRestoredPublish).toBe(true)

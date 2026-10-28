@@ -1,8 +1,7 @@
+import { decodeDevStreamFrame, decodeDevStreamGrant } from '@adea-ai/types/dev-runtime-stream'
+import { decodeTerminalRecord } from '@adea-ai/types/dev-runtime-terminal'
+import { devErrorCodes } from '@adea-ai/types/dev-runtime-errors'
 import {
-  decodeDevStreamFrame,
-  decodeDevStreamGrant,
-  decodeTerminalRecord,
-  devErrorCodes,
   type DevError,
   type DevErrorCode,
   type DevCommand,

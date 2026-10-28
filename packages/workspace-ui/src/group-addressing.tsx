@@ -1,4 +1,8 @@
-import type { AgentHqApiClient, ApiAddressedTurn } from '@adea-ai/api-client'
+import type {
+  AgentHqApiClient,
+  ApiAddressedTurn,
+  ApiGroupAddressRequest,
+} from '@adea-ai/api-client'
 import {
   settledConversationPage,
   settledData,
@@ -22,6 +26,7 @@ import {
   createComputed,
   createEffect,
   createMemo,
+  createResource,
   createSignal,
   For,
   lazy,
@@ -44,7 +49,6 @@ import {
   qualifyTurnAgent,
   turnOrigin,
   turnPresentation,
-  turnsByTrigger,
   type AddressingIntent,
   type AddressingMode,
   type QualifiedAgent,
@@ -99,6 +103,10 @@ export type GroupAddressing = Readonly<{
   /** Trigger messages that have turns or undelivered requests to show. */
   activeMessageIds: Accessor<ReadonlySet<string>>
   address: (triggerMessageId: string, agentIds: readonly string[]) => Promise<void>
+  retryAdmission: (triggerMessageId: string, agentId: string) => Promise<void>
+  readAddressRequest: (messageId: string) => Promise<ApiGroupAddressRequest | null>
+  audienceEpoch: Accessor<number>
+  requestRevision: Accessor<number>
   cancel: (turnId: string) => Promise<void>
   cancelStates: Accessor<Readonly<Record<string, CancelState>>>
   /** False when the replay stopped at its page cap: newer turns exist that were not read. */
@@ -214,8 +222,12 @@ export function GroupAddressingController(props: {
     addressingMode(roster().filter(({ agentId }) => recipients().includes(agentId)))
   )
   const [intents, setIntents] = createSignal<readonly AddressingIntent[]>([])
+  const [requestRevision, setRequestRevision] = createSignal(0)
   const queue = createAddressingQueue({
-    onChange: setIntents,
+    onChange: (next) => {
+      setIntents(next)
+      setRequestRevision((value) => value + 1)
+    },
     send: (input) => addressMutation.mutateAsync(input),
   })
   const [cancelStates, setCancelStates] = createSignal<Readonly<Record<string, CancelState>>>({})
@@ -231,6 +243,12 @@ export function GroupAddressingController(props: {
   )
   const api: GroupAddressing = {
     activeMessageIds,
+    audienceEpoch: () => props.audienceEpoch,
+    requestRevision,
+    readAddressRequest: (messageId) =>
+      props.client
+        .getGroupAddressRequest(props.workspaceId, props.channel.id, messageId)
+        .then((result) => result.groupAddressRequest),
     address: (triggerMessageId, agentIds) =>
       queue.enqueue(
         agentIds.map((agentId) => ({
@@ -239,6 +257,23 @@ export function GroupAddressingController(props: {
           triggerMessageId,
         }))
       ),
+    retryAdmission: async (triggerMessageId, agentId) => {
+      const existing = queue
+        .intents()
+        .find(
+          (entry) =>
+            entry.triggerMessageId === triggerMessageId &&
+            entry.agentId === agentId &&
+            entry.dispatchRevision === FIRST_DISPATCH_REVISION
+        )
+      if (existing?.status === 'failed') {
+        if (existing.failure?.retryable) await queue.retry(existing.key)
+      } else if (!existing) {
+        await queue.enqueue([
+          { triggerMessageId, agentId, dispatchRevision: FIRST_DISPATCH_REVISION },
+        ])
+      }
+    },
     agentAvatar: (agentId) => context().agents.get(agentId)?.avatarRef,
     audience: () => audienceLabel(props.channel.visibility),
     cancel: async (turnId) => {
@@ -504,10 +539,28 @@ function TurnRow(props: {
   index: number
   of: number
   turn: ApiAddressedTurn
+  requestStatus?: 'pending' | 'not_lead' | 'admitted' | 'unknown'
+  retryAdmission?: () => void
 }) {
-  const view = () => turnPresentation(props.turn)
+  const view = () =>
+    props.turn.state === 'claimed' && props.requestStatus === 'not_lead'
+      ? {
+          ...turnPresentation(props.turn),
+          detail:
+            'Nothing has started: the Agent was not the group lead when admission was last attempted.',
+        }
+      : turnPresentation(props.turn)
   const agent = () => props.addressing.qualify(props.turn)
   const cancelState = () => props.addressing.cancelStates()[props.turn.id]
+  const delivery = () =>
+    props.addressing
+      .intents()
+      .find(
+        (entry) =>
+          entry.triggerMessageId === props.turn.triggerMessageId &&
+          entry.agentId === props.turn.agentId &&
+          entry.dispatchRevision === props.turn.dispatchRevision
+      )
   const canCancel = () =>
     isLiveAddressedTurn(props.turn) &&
     props.addressing.currentUserId() === props.turn.addresserUserId
@@ -520,7 +573,46 @@ function TurnRow(props: {
           </Text>
         </Show>
         <Text variant="label">{agent().label}</Text>
-        <StatusChip tone={view().tone} label={view().label} detail={view().detail} />
+        <Show when={props.turn.state === 'claimed' && props.requestStatus === 'admitted'}>
+          <StatusChip
+            tone="info"
+            label="Admitted"
+            detail="Admission was confirmed; waiting for the turn to refresh."
+          />
+        </Show>
+        <Show
+          when={
+            props.turn.state !== 'claimed' ||
+            (props.requestStatus !== 'unknown' && props.requestStatus !== 'admitted')
+          }
+          fallback={
+            <Show when={props.requestStatus === 'unknown'}>
+              <StatusChip tone="warning" label="Admission status unavailable" />
+            </Show>
+          }
+        >
+          <Show
+            when={props.turn.state === 'claimed' && props.requestStatus === 'pending'}
+            fallback={<StatusChip tone={view().tone} label={view().label} detail={view().detail} />}
+          >
+            <StatusChip
+              tone="pending"
+              label="Pending admission"
+              detail="The request is retained; it has not yet been admitted."
+            />
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={
+                delivery()?.status === 'pending' ||
+                (delivery()?.status === 'failed' && !delivery()?.failure?.retryable)
+              }
+              onClick={() => props.retryAdmission?.()}
+            >
+              Retry admission
+            </Button>
+          </Show>
+        </Show>
         <Show when={props.turn.parentTurnId !== null}>
           <Text variant="micro" tone="muted">
             {turnOrigin(props.turn)}
@@ -538,7 +630,16 @@ function TurnRow(props: {
           </Button>
         </Show>
       </span>
-      <Show when={props.turn.state !== 'responded' && props.turn.state !== 'dispatching'}>
+      <Show
+        when={
+          props.turn.state !== 'responded' &&
+          props.turn.state !== 'dispatching' &&
+          (props.turn.state !== 'claimed' ||
+            (props.requestStatus !== 'pending' &&
+              props.requestStatus !== 'admitted' &&
+              props.requestStatus !== 'unknown'))
+        }
+      >
         <Text variant="caption" tone="muted">
           {view().detail}
         </Text>
@@ -550,14 +651,58 @@ function TurnRow(props: {
           </Text>
         )}
       </Show>
+      <Show when={props.requestStatus === 'pending' && delivery()?.failure?.text}>
+        {(text) => (
+          <Text variant="caption" tone="muted" role="status">
+            {text()}
+          </Text>
+        )}
+      </Show>
     </li>
   )
 }
 
 /** The Agents a human message addressed, in the order the server committed them. */
-export function MessageTurns(props: { addressing: GroupAddressing; messageId: string }) {
-  const turns = createMemo(
-    () => turnsByTrigger(props.addressing.turns()).get(props.messageId) ?? []
+export function MessageTurns(props: {
+  addressing: GroupAddressing
+  messageId: string
+  hasRequest?: boolean
+}) {
+  const [request, { refetch }] = createResource(
+    () =>
+      props.hasRequest && !props.addressing.unavailable()
+        ? {
+            messageId: props.messageId,
+            epoch: props.addressing.audienceEpoch(),
+            revision: props.addressing.requestRevision(),
+          }
+        : false,
+    async ({ messageId, epoch }) => ({
+      epoch,
+      value: await props.addressing.readAddressRequest(messageId),
+    })
+  )
+  const outcomes = () =>
+    !request.loading && !request.error && request()?.epoch === props.addressing.audienceEpoch()
+      ? (request()?.value?.outcomes ?? [])
+      : []
+  const requestStatus = (
+    agentId: string
+  ): 'pending' | 'not_lead' | 'admitted' | 'unknown' | undefined => {
+    if (
+      props.hasRequest &&
+      (request.loading ||
+        request.error ||
+        !request() ||
+        request()?.epoch !== props.addressing.audienceEpoch() ||
+        !request()?.value)
+    )
+      return 'unknown'
+    const match = outcomes().find((entry) => entry.agentId === agentId)
+    return match && match.status !== 'unavailable' ? match.status : undefined
+  }
+  const turns = createMemo(() =>
+    props.addressing.turns().filter((turn) => turn.triggerMessageId === props.messageId)
   )
   // An intent whose turn the server has already retained is delivered; its own row would contradict
   // the turn row beside it (a lost response leaves the intent failed while the replay has the turn).
@@ -573,7 +718,15 @@ export function MessageTurns(props: { addressing: GroupAddressing; messageId: st
       )
   )
   return (
-    <Show when={turns().length || intents().length}>
+    <Show
+      when={
+        !props.addressing.unavailable() &&
+        (turns().length ||
+          intents().length ||
+          outcomes().some((entry) => entry.status === 'unavailable') ||
+          (props.hasRequest && (request.loading || request.error)))
+      }
+    >
       <ul
         class="border-border mt-2 flex flex-col gap-2 border-s-2 ps-3"
         aria-label="Addressed Agents"
@@ -585,12 +738,44 @@ export function MessageTurns(props: { addressing: GroupAddressing; messageId: st
               index={index()}
               of={turns().length}
               turn={turn}
+              requestStatus={requestStatus(turn.agentId)}
+              retryAdmission={() =>
+                void props.addressing
+                  .retryAdmission(props.messageId, turn.agentId)
+                  .then(() => refetch())
+              }
             />
           )}
         </For>
         <For each={intents()}>
           {(intent) => <IntentRow addressing={props.addressing} intent={intent} />}
         </For>
+        <For each={outcomes().filter((entry) => entry.status === 'unavailable')}>
+          {(entry) => (
+            <li>
+              <Text variant="caption" tone="muted">
+                Agent {shortId(entry.agentId)} was unavailable; no turn was admitted.
+              </Text>
+            </li>
+          )}
+        </For>
+        <Show when={props.hasRequest && request.loading}>
+          <li>
+            <Text variant="caption" tone="muted">
+              Loading addressing status…
+            </Text>
+          </li>
+        </Show>
+        <Show when={props.hasRequest && request.error}>
+          <li>
+            <Text variant="caption" tone="muted">
+              Addressing status could not be read.
+            </Text>
+            <Button size="xs" variant="outline" onClick={() => void refetch()}>
+              Read again
+            </Button>
+          </li>
+        </Show>
       </ul>
     </Show>
   )

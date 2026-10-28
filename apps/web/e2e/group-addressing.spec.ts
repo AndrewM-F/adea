@@ -84,6 +84,29 @@ test('a message with no recipient chosen addresses no one', async ({ page }) => 
   expect(await page.evaluate(() => window.addressingHarness.calls.address)).toBe(0)
 })
 
+test('an older server without a receipt does not start an address request', async ({ page }) => {
+  await open(page)
+  await aria(page).click()
+  await page.evaluate(() => window.addressingHarness.omitNextAddressReceipt())
+  await send(page, 'Message without receipt')
+  await expect(
+    page.getByText('The message was posted, but addressing was not confirmed.')
+  ).toBeVisible()
+  expect(await page.evaluate(() => window.addressingHarness.calls.address)).toBe(0)
+})
+
+test('a retained pending request is not dispatched on reload and can be explicitly retried', async ({
+  page,
+}) => {
+  await page.addInitScript(() => sessionStorage.setItem('seed-pending-address', 'yes'))
+  await open(page)
+  await expect(addressed(page)).toContainText('Pending admission')
+  expect(await page.evaluate(() => window.addressingHarness.calls.address)).toBe(0)
+  await addressed(page).getByRole('button', { name: 'Retry admission' }).click()
+  await expect(addressed(page)).toContainText('Dispatched')
+  expect(await page.evaluate(() => window.addressingHarness.calls.address)).toBe(1)
+})
+
 test('two recipients are addressed by identity in committed order, and the non-lead one stays visibly unstarted', async ({
   page,
 }) => {
@@ -100,7 +123,9 @@ test('two recipients are addressed by identity in committed order, and the non-l
   await expect(rows.nth(1)).toContainText('Agent 55555555 · Globex')
   await expect(rows.nth(1)).toContainText('Not started')
   await expect(rows.nth(1)).toContainText('Nothing has started')
-  await expect(rows.nth(1)).toContainText('only the group’s lead runs turns today')
+  await expect(rows.nth(1)).toContainText(
+    'was not the group lead when admission was last attempted'
+  )
   // The recipients travelled as identities on the message, not as typed names.
   expect(await page.evaluate(() => window.addressingHarness.calls.mentions)).toEqual([
     ['44444444-0000-4000-8000-0000000000d4', '55555555-0000-4000-8000-0000000000e5'],
@@ -113,19 +138,17 @@ test('two recipients are addressed by identity in committed order, and the non-l
   ).toBeVisible()
 })
 
-test('a lost response shows Not delivered, and Retry converges on the one turn the server holds', async ({
-  page,
-}) => {
+test('a failed admission leaves a pending claim that can be retried', async ({ page }) => {
   await open(page)
   await aria(page).click()
-  await page.evaluate(() => window.addressingHarness.dropNextAddressResponse())
+  await page.evaluate(() => window.addressingHarness.failNextAddressBeforeAdmission())
   await send(page, 'Please answer')
-  await expect(addressed(page)).toContainText('Not delivered')
+  await expect(addressed(page)).toContainText('Pending admission')
   await expect(addressed(page)).toContainText('Retrying never starts a second turn')
   expect(await page.evaluate(() => window.addressingHarness.turns().length)).toBe(1)
-  await addressed(page).getByRole('button', { name: 'Retry' }).click()
+  await addressed(page).getByRole('button', { name: 'Retry admission' }).click()
   await expect(addressed(page)).toContainText('Dispatched')
-  await expect(addressed(page)).not.toContainText('Not delivered')
+  await expect(addressed(page)).not.toContainText('Pending admission')
   expect(await page.evaluate(() => window.addressingHarness.turns().length)).toBe(1)
   expect(await page.evaluate(() => window.addressingHarness.calls.address)).toBe(2)
 })
@@ -135,11 +158,24 @@ test('coming back online retries what was not delivered without another click', 
 }) => {
   await open(page)
   await aria(page).click()
-  await page.evaluate(() => window.addressingHarness.dropNextAddressResponse())
+  await page.evaluate(() => window.addressingHarness.failNextAddressBeforeAdmission())
   await send(page, 'Please answer')
-  await expect(addressed(page)).toContainText('Not delivered')
+  await expect(addressed(page)).toContainText('Pending admission')
   await page.evaluate(() => window.dispatchEvent(new Event('online')))
   await expect(addressed(page)).toContainText('Dispatched')
+  expect(await page.evaluate(() => window.addressingHarness.turns().length)).toBe(1)
+})
+
+test('a lost response after admission converges on the confirmed turn', async ({ page }) => {
+  await open(page)
+  await aria(page).click()
+  await page.evaluate(() => window.addressingHarness.dropNextAddressResponse())
+  await send(page, 'Please answer')
+  await expect(addressed(page)).toContainText('Dispatched')
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect
+    .poll(() => page.evaluate(() => window.addressingHarness.calls.address))
+    .toBeGreaterThanOrEqual(2)
   expect(await page.evaluate(() => window.addressingHarness.turns().length)).toBe(1)
 })
 

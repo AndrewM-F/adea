@@ -57,6 +57,7 @@ import {
   channelParticipants,
   channels,
   groupAdmissions,
+  groupAddressRequests,
   groupAudienceGrants,
   groupEnlistmentGrants,
   legacyAudienceQuarantine,
@@ -1726,6 +1727,8 @@ type CreateMessageInput = Readonly<{
   idempotencyKey: string
   /** Explicit admission mode participates in retry identity; legacy requests omit it. */
   leadTurn?: true
+  /** Product request identity; only the explicit group-post adapter supplies this. */
+  groupAddressRequest?: Readonly<{ schemaVersion: 'group-address/v1'; agentIds: readonly string[] }>
   mentions?: readonly ConversationParticipantRef[]
   replyToMessageId?: string
   sender: MessageSenderRef
@@ -1810,6 +1813,7 @@ async function createMessageWithTextPolicy(
   preserveText: boolean,
   fenced: boolean
 ) {
+  if (input.groupAddressRequest && !fenced) throw new Error('Message body invalid')
   return database.transaction(async (transaction) => {
     await requireMembership(transaction, workspaceId, principal)
     const channel = await requireChannelAccess(
@@ -2200,8 +2204,43 @@ async function listMessagesForUserInSnapshot(
     options.authorizationRecordLimit,
     options.bodyTextByteBudget
   )
+  let visibleMessages = projection.messages
+  if (channel.kind === 'group' && options.bodyTextByteBudget === undefined) {
+    const ownIds = visibleMessages
+      .filter(
+        (message) =>
+          message.sender.kind === 'user' &&
+          message.sender.userId === principal.userId &&
+          !message.deleted
+      )
+      .map((message) => message.id)
+    if (ownIds.length) {
+      const [addressRequests] = await database.execute(sql`
+        select to_regclass('app.group_address_requests') is not null as available
+      `)
+      if (addressRequests?.available) {
+        const requests = await database
+          .select({ messageId: groupAddressRequests.messageId })
+          .from(groupAddressRequests)
+          .where(
+            and(
+              eq(groupAddressRequests.workspaceId, workspaceId),
+              eq(groupAddressRequests.channelId, channelId),
+              eq(groupAddressRequests.actorUserId, principal.userId),
+              inArray(groupAddressRequests.messageId, ownIds)
+            )
+          )
+        const requested = new Set(requests.map((entry) => entry.messageId))
+        visibleMessages = visibleMessages.map((message) =>
+          requested.has(message.id)
+            ? { ...message, hasGroupAddressRequest: true as const }
+            : message
+        )
+      }
+    }
+  }
   return Object.freeze({
-    messages: Object.freeze(projection.messages),
+    messages: Object.freeze(visibleMessages),
     ...(projection.bodyTextByteBudget === undefined
       ? {}
       : {

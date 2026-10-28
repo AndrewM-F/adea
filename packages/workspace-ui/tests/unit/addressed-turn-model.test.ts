@@ -129,7 +129,7 @@ describe('turn presentation', () => {
     const value = turnPresentation(turn({ state: 'claimed', dispatched: false }))
     expect(value.label).toBe('Not started')
     expect(value.detail).toContain('Nothing has started')
-    expect(value.detail).toContain('lead')
+    expect(value.detail).toContain('admission has not been confirmed')
     expect(value.live).toBe(true)
   })
 

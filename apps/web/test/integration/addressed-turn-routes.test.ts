@@ -268,6 +268,64 @@ describe.skipIf(!connectionUrl)('addressed group turns: product routes', () => {
     expect(mine.turns[0]?.leadTurnIntentId).toBe(created.turn.leadTurnIntentId as string)
   })
 
+  test('explicit message request survives a lost response and is readable only by its sender', async () => {
+    const f = await fixture()
+    const { postChannelMessage } = await import('../../src/server/channel-message-post')
+    const { withRequestScope } = await import('../../src/server/request-scope')
+    const key = randomUUID()
+    const body = {
+      bodyText: 'Please review',
+      groupAddressRequest: {
+        schemaVersion: 'group-address/v1',
+        agentIds: [f.lead.id, f.helper.id],
+      },
+    }
+    const post = () =>
+      withRequestScope(() =>
+        postChannelMessage(
+          new Request(
+            `http://localhost/api/v1/workspaces/${f.workspace.id}/channels/${f.channelId}/messages`,
+            {
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                'idempotency-key': key,
+                'x-test-user-id': f.owner.userId,
+              },
+              body: JSON.stringify(body),
+            }
+          ),
+          { workspaceId: f.workspace.id, channelId: f.channelId }
+        )
+      )
+    const first = await post()
+    expect(first.status).toBe(201)
+    const payload = (await first.json()) as {
+      message: { id: string; hasGroupAddressRequest: boolean }
+      groupAddressRequest: { outcomes: { status: string }[] }
+    }
+    expect(payload.message.hasGroupAddressRequest).toBe(true)
+    expect(payload.groupAddressRequest.outcomes.map((entry) => entry.status)).toEqual([
+      'pending',
+      'pending',
+    ])
+    expect(await intents(f)).toBe(0)
+    const retry = await post()
+    expect(((await retry.json()) as { message: { id: string } }).message.id).toBe(
+      payload.message.id
+    )
+    const own = await list(f, `?requestMessageId=${payload.message.id}`)
+    expect(own.headers.get('cache-control')).toBe('private, no-store')
+    expect(
+      ((await own.json()) as { groupAddressRequest: unknown }).groupAddressRequest
+    ).toBeTruthy()
+    const other = await list(f, `?requestMessageId=${payload.message.id}`, f.member)
+    expect(
+      ((await other.json()) as { groupAddressRequest: unknown }).groupAddressRequest
+    ).toBeNull()
+    expect((await list(f, `?requestMessageId=${payload.message.id}&limit=1`)).status).toBe(400)
+  })
+
   test('a non-lead Agent is retained but never dispatched', async () => {
     const f = await fixture()
     const response = await address(f, request(f, f.helper.id))

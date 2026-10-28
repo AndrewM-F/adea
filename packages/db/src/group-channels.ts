@@ -64,15 +64,18 @@ import { and, eq, isNull, max } from 'drizzle-orm'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { createLeadTurn } from './lead-turns'
 import {
+  AddressedTurnError,
+  claimAddressedTurn,
   requestPendingSupersededTurnCancellations,
   supersedeAddressedTurns,
 } from './group-turn-coordinator'
+import { addressedAgentTurns, groupAddressRequests } from './schema/addressed-agent-turns'
 import { publishLeadTurnResult } from './lead-turn-runtime'
 import { GroupPublicationHoldError } from './lead-turn-runtime'
 import type { LeadTurnRuntimeBinding } from './lead-turn-runtime'
 import type { RequestedRoleModelSelections } from './lead-model-selections'
 import { createMessageInGroupFence, getMessageForUser, listMessagesForUser } from './conversations'
-import { validateGroupCreation } from './group-participation-policy'
+import { evaluateGroupGrantWindow, validateGroupCreation } from './group-participation-policy'
 import {
   admissionForParticipant,
   assertGroupChannelGate,
@@ -398,6 +401,7 @@ export type GroupChannelDirectPostInput = Readonly<{
   executionRef?: string
   externalSessionRef?: string
   idempotencyKey: string
+  groupAddressRequest?: Readonly<{ schemaVersion: 'group-address/v1'; agentIds: readonly string[] }>
   mentions?: readonly ConversationParticipantRef[]
   replyToMessageId?: string
   taskId?: string
@@ -537,6 +541,25 @@ export async function postGroupChannelMessageInTransaction<T extends GroupChanne
   }
   const direct = (input as Readonly<{ message: GroupChannelDirectPostInput; mode: 'direct' }>)
     .message
+  const addressRequest = direct.groupAddressRequest
+  if (addressRequest) {
+    if (
+      sender.kind !== 'user' ||
+      sender.userId !== principal.userId ||
+      addressRequest.schemaVersion !== 'group-address/v1' ||
+      !Array.isArray(addressRequest.agentIds) ||
+      addressRequest.agentIds.length < 1 ||
+      addressRequest.agentIds.length > 64 ||
+      new Set(addressRequest.agentIds).size !== addressRequest.agentIds.length ||
+      !addressRequest.agentIds.every(
+        (id) =>
+          typeof id === 'string' &&
+          id === id.toLowerCase() &&
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)
+      )
+    )
+      throw new Error('Message body invalid')
+  }
   const posted = await createMessageInGroupFence(transaction, workspaceId, channelId, principal, {
     ...direct,
     sender,
@@ -555,6 +578,113 @@ export async function postGroupChannelMessageInTransaction<T extends GroupChanne
   // supersede — only human input prioritizes — and neither does an
   // idempotent retry of a message that already exists.
   if (isNewInput) await supersedeAddressedTurns(transaction, workspaceId, channelId, principal)
+  if (addressRequest && isNewInput) {
+    const outcomes: (
+      | { agentId: string; status: 'pending'; turnId: string }
+      | { agentId: string; status: 'unavailable' }
+    )[] = []
+    const retainedBindings = new Map<string, { grantId: string | null; revision: number | null }>()
+    for (const agentId of addressRequest.agentIds) {
+      try {
+        const agentAdmission = await loadGroupAdmission(
+          transaction,
+          workspaceId,
+          channelId,
+          { kind: 'agent', agentId },
+          { forUpdate: true }
+        )
+        if (
+          !agentAdmission ||
+          evaluateGroupGrantWindow(agentAdmission.grant, readNow()) !== 'effective'
+        ) {
+          outcomes.push({ agentId, status: 'unavailable' })
+          continue
+        }
+        const claimed = await claimAddressedTurn(transaction, workspaceId, principal, {
+          addressedBy: { kind: 'user', userId: principal.userId },
+          agentId,
+          channelId,
+          dispatchRevision: 1,
+          triggerMessageId: posted.id,
+        })
+        if (claimed.status !== 'claimed') throw new Error('Message address claim conflict')
+        retainedBindings.set(claimed.turn.id, {
+          grantId: claimed.turn.authGrantId,
+          revision: claimed.turn.authRevision,
+        })
+        outcomes.push({ agentId, status: 'pending', turnId: claimed.turn.id })
+      } catch (error) {
+        if (
+          !(error instanceof AddressedTurnError) ||
+          ![
+            'turn_agent_not_enlisted',
+            'turn_agent_revoked',
+            'turn_agent_expired',
+            'turn_agent_not_yet_issued',
+            'turn_budget_exhausted',
+            'turn_binding_mismatch',
+            'agent_unknown',
+          ].includes(error.reason)
+        )
+          throw error
+        outcomes.push({ agentId, status: 'unavailable' })
+      }
+    }
+    // Grant rows are held until commit. Time may nevertheless pass while later recipients
+    // are processed, so expire only claims created in this still-uncommitted message.
+    for (let index = 0; index < outcomes.length; index += 1) {
+      const outcome = outcomes[index]!
+      if (outcome.status !== 'pending') continue
+      const agentAdmission = await loadGroupAdmission(
+        transaction,
+        workspaceId,
+        channelId,
+        { kind: 'agent', agentId: outcome.agentId },
+        { forUpdate: true }
+      )
+      const binding = retainedBindings.get(outcome.turnId)
+      if (
+        !agentAdmission ||
+        evaluateGroupGrantWindow(agentAdmission.grant, readNow()) !== 'effective' ||
+        !binding ||
+        agentAdmission.authorization?.grantId !== binding.grantId ||
+        agentAdmission.authorization?.revision !== binding.revision
+      ) {
+        const removed = await transaction
+          .delete(addressedAgentTurns)
+          .where(
+            and(
+              eq(addressedAgentTurns.id, outcome.turnId),
+              eq(addressedAgentTurns.triggerMessageId, posted.id),
+              eq(addressedAgentTurns.workspaceId, workspaceId),
+              eq(addressedAgentTurns.state, 'claimed')
+            )
+          )
+          .returning({ id: addressedAgentTurns.id })
+        if (removed.length !== 1) throw new Error('Message address claim conflict')
+        outcomes[index] = { agentId: outcome.agentId, status: 'unavailable' }
+      }
+    }
+    await transaction.insert(groupAddressRequests).values({
+      messageId: posted.id,
+      workspaceId,
+      channelId,
+      actorUserId: principal.userId,
+      outcomes,
+    })
+    const finalAdmission = await loadGroupAdmission(
+      transaction,
+      workspaceId,
+      channelId,
+      { kind: 'user', userId: principal.userId },
+      { forUpdate: true }
+    )
+    if (
+      authorizeGroupChannelTurn(gate, { admission: finalAdmission, now: readNow() }).action !==
+      'allow'
+    )
+      throw new Error('Channel unavailable')
+  }
   return posted as T extends Readonly<{ mode: 'lead' }>
     ? Awaited<ReturnType<typeof createLeadTurn>>
     : MessageSummary
@@ -649,7 +779,7 @@ export async function listGroupChannelMessagesForUser(
  * like a missing one, so the gate is not a history oracle.
  */
 export async function getGroupMessageForUser(
-  database: AgentHqDatabase,
+  database: AgentHqDatabase | AgentHqTransaction,
   workspaceId: string,
   channelId: string,
   messageId: string,

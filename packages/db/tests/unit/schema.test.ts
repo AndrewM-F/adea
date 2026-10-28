@@ -376,6 +376,20 @@ describe('persistence schema', () => {
     ])
   })
 
+  test('retains group-address requests with restrictive ownership references', () => {
+    const { groupAddressRequests } = schemaIndex
+    const config = getTableConfig(groupAddressRequests)
+
+    expect(config.columns.find(({ name }) => name === 'message_id')?.primary).toBe(true)
+    expect(config.columns.map(({ name }) => name)).toContain('outcomes')
+    expectReferences(groupAddressRequests, [
+      [[groupAddressRequests.messageId], [messages.id], 'restrict'],
+      [[groupAddressRequests.workspaceId], [workspaces.id], 'restrict'],
+      [[groupAddressRequests.channelId], [channels.id], 'restrict'],
+      [[groupAddressRequests.actorUserId], [users.id], 'restrict'],
+    ])
+  })
+
   test('keeps task creator, private objective and execution-node history attached to their identities', () => {
     const { taskExecutionAttempts, runtimeNodes } = schemaIndex
     expectReferences(tasks, [

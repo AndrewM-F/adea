@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, index, integer, text, unique, uuid } from 'drizzle-orm/pg-core'
+import { check, index, integer, jsonb, text, unique, uuid } from 'drizzle-orm/pg-core'
 import { agents } from './agents'
 import { channels, messages } from './conversations'
 import { entityId, timestampColumns } from './conventions'
@@ -125,3 +125,28 @@ export const addressedAgentTurns = appSchema.table(
 )
 
 export type AddressedAgentTurn = typeof addressedAgentTurns.$inferSelect
+
+/** Explicit requests are retained even when an individual recipient cannot be admitted. */
+export const groupAddressRequests = appSchema.table('group_address_requests', {
+  messageId: uuid('message_id')
+    .primaryKey()
+    .references(() => messages.id, { onDelete: 'restrict' }),
+  workspaceId: uuid('workspace_id')
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'restrict' }),
+  channelId: uuid('channel_id')
+    .notNull()
+    .references(() => channels.id, { onDelete: 'restrict' }),
+  actorUserId: uuid('actor_user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'restrict' }),
+  outcomes: jsonb('outcomes')
+    .$type<
+      readonly (
+        | { agentId: string; status: 'pending' | 'not_lead' | 'admitted'; turnId: string }
+        | { agentId: string; status: 'unavailable' }
+      )[]
+    >()
+    .notNull(),
+  ...timestampColumns(),
+})
