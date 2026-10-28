@@ -1192,7 +1192,7 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                       }
                       leading={
                         row.hasChildren ? (
-                          <Folder aria-hidden="true" class="dev-files__icon" />
+                          <Folder aria-hidden="true" class="dev-files__icon dev-files__icon--dir" />
                         ) : (
                           <FileIcon aria-hidden="true" class="dev-files__icon" />
                         )
