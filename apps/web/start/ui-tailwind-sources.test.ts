@@ -133,7 +133,15 @@ export function Button() { return <button class="bg-[#123456] size-8" data-size=
     return undefined
   }
 
-  return { root, entrypoint, uiRoot, uiSourceRoot, linkedUiRoot, cssPath, resolveId }
+  return {
+    root,
+    entrypoint,
+    uiRoot,
+    uiSourceRoot,
+    linkedUiRoot,
+    cssPath,
+    resolveId,
+  }
 }
 
 function resolveFile(path: string): string | undefined {
@@ -186,7 +194,9 @@ async function renderCss(fixture: Fixture, sourceDirectives: string) {
   mkdirSync(dirname(fixture.cssPath), { recursive: true })
   writeFileSync(fixture.cssPath, input)
   return (
-    await postcss([tailwindcss({ base: fixture.root })]).process(input, { from: fixture.cssPath })
+    await postcss([tailwindcss({ base: fixture.root })]).process(input, {
+      from: fixture.cssPath,
+    })
   ).css
 }
 
@@ -354,6 +364,40 @@ export const controls = [engine, Button]
 
     const files = await collect(fixture)
     expect(files.some((file) => file.includes('/components/ui/button/button.tsx'))).toBe(true)
+  })
+
+  test('follows shared views the app framework renders from its published source', async () => {
+    const fixture = makeFixture(`export const help = () => import('@adea-ai/app-framework/app-help')
+`)
+    const frameworkSource = join(fixture.root, 'node_modules/@adea-ai/app-framework/src')
+    write(
+      fixture.root,
+      'node_modules/@adea-ai/app-framework/src/app-help.tsx',
+      `import { Label } from '@adea-ai/ui/components/ui/label'
+export function ApplicationHelp() { return <Label /> }
+`
+    )
+    const resolveId = async (specifier: string, importer: string) =>
+      specifier === '@adea-ai/app-framework/app-help'
+        ? join(frameworkSource, 'app-help.tsx')
+        : fixture.resolveId(specifier, importer)
+    const options = {
+      entrypoint: fixture.entrypoint,
+      repositoryRoot: fixture.root,
+      uiPackageRoot: fixture.uiRoot,
+      uiSourceRoot: fixture.uiSourceRoot,
+      resolveId,
+    }
+
+    // Without the framework root the view stays an opaque dependency.
+    await expect(collectUiSourceFiles(options)).rejects.toThrow(
+      'resolved no shared UI source files'
+    )
+    const files = await collectUiSourceFiles({
+      ...options,
+      sourcePackageRoots: [frameworkSource],
+    })
+    expect(files.some((file) => file.endsWith('/components/ui/label/label.tsx'))).toBe(true)
   })
 
   test('fails closed on opaque dynamic imports in first-party source', async () => {

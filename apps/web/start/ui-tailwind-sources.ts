@@ -6,7 +6,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 
 // TS 7's native compiler removed the classic JS API; the typescript6
 // alias pins it for this tooling while the toolchain compiles with TS 7.
@@ -35,6 +35,8 @@ export interface SourceDiscoveryOptions {
   repositoryRoot: string
   uiPackageRoot: string
   uiSourceRoot: string
+  /** Source roots of installed packages (such as the app framework) whose shared views render UI modules. */
+  sourcePackageRoots?: string[]
   includeDevLucideImports?: boolean
   resolveId(specifier: string, importer: string): Promise<string | undefined>
 }
@@ -133,7 +135,12 @@ function inside(path: string, root: string): boolean {
   )
 }
 
-function isWorkspaceSourceFile(path: string, repositoryRoot: string): boolean {
+function isWorkspaceSourceFile(
+  path: string,
+  repositoryRoot: string,
+  sourcePackageRoots: readonly string[] = []
+): boolean {
+  if (sourcePackageRoots.some((root) => inside(path, root))) return true
   if (!inside(path, repositoryRoot)) return false
   const segments = relative(repositoryRoot, path).split(sep)
   return (
@@ -372,7 +379,10 @@ function runtimeImports(parsed: ParsedModule): RuntimeImport[] {
           `[adea-ui-tailwind-sources] non-literal runtime import in ${sourceFile.fileName}; use a literal import path so shared UI sources remain discoverable`
         )
       }
-      imports.push({ specifier: argument.text, selection: dynamicSelection(node) })
+      imports.push({
+        specifier: argument.text,
+        selection: dynamicSelection(node),
+      })
     } else if (
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
@@ -380,7 +390,10 @@ function runtimeImports(parsed: ParsedModule): RuntimeImport[] {
       node.arguments[0] &&
       ts.isStringLiteral(node.arguments[0])
     ) {
-      imports.push({ specifier: node.arguments[0].text, selection: { kind: 'all' } })
+      imports.push({
+        specifier: node.arguments[0].text,
+        selection: { kind: 'all' },
+      })
     }
     ts.forEachChild(node, visit)
   }
@@ -393,6 +406,7 @@ interface DevLucideCollectionOptions {
   entrypoints: string[]
   repositoryRoot: string
   uiSourceRoot: string
+  sourcePackageRoots: string[]
   resolveId(specifier: string, importer: string): Promise<string | undefined>
   cache: Map<string, ParsedModule>
 }
@@ -426,7 +440,7 @@ async function collectDevLucideImports(
     const inUi = inside(file, options.uiSourceRoot)
     if (
       !isCodeFile(file) ||
-      (!inUi && !isWorkspaceSourceFile(file, options.repositoryRoot)) ||
+      (!inUi && !isWorkspaceSourceFile(file, options.repositoryRoot, options.sourcePackageRoots)) ||
       visited.has(file)
     )
       return
@@ -451,7 +465,7 @@ async function collectDevLucideImports(
       if (
         isCodeFile(target) &&
         (inside(target, options.uiSourceRoot) ||
-          isWorkspaceSourceFile(target, options.repositoryRoot))
+          isWorkspaceSourceFile(target, options.repositoryRoot, options.sourcePackageRoots))
       )
         await visit(target)
     }
@@ -516,7 +530,10 @@ function localRuntimeBinding(
       }
     if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
       if (clause.namedBindings.name.text === localName)
-        return { specifier: statement.moduleSpecifier.text, selection: { kind: 'all' } }
+        return {
+          specifier: statement.moduleSpecifier.text,
+          selection: { kind: 'all' },
+        }
     }
     if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
       const binding = clause.namedBindings.elements.find(
@@ -525,7 +542,10 @@ function localRuntimeBinding(
       if (binding) {
         return {
           specifier: statement.moduleSpecifier.text,
-          selection: { kind: 'named', names: [binding.propertyName?.text ?? binding.name.text] },
+          selection: {
+            kind: 'named',
+            names: [binding.propertyName?.text ?? binding.name.text],
+          },
         }
       }
     }
@@ -567,6 +587,7 @@ export async function collectUiSourceGraph(
 ): Promise<UiSourceGraph> {
   const repositoryRoot = realpathSync(options.repositoryRoot)
   const uiSourceRoot = realpathSync(options.uiSourceRoot)
+  const sourcePackageRoots = (options.sourcePackageRoots ?? []).map((root) => realpathSync(root))
   const entrypoints = (
     Array.isArray(options.entrypoint) ? options.entrypoint : [options.entrypoint]
   ).map((entrypoint) => realpathSync(entrypoint))
@@ -600,7 +621,10 @@ export async function collectUiSourceGraph(
         `[adea-ui-tailwind-sources] '${specifier}' resolved outside published UI source: ${target}`
       )
     }
-    if (inside(target, uiSourceRoot) || isWorkspaceSourceFile(target, repositoryRoot)) {
+    if (
+      inside(target, uiSourceRoot) ||
+      isWorkspaceSourceFile(target, repositoryRoot, sourcePackageRoots)
+    ) {
       await visit(target, selection)
       return
     }
@@ -647,7 +671,11 @@ export async function collectUiSourceGraph(
             continue
           }
           const resolved = await options.resolveId(specifier, file)
-          if (resolved) targets.push({ file: modulePath(resolved), selection: { kind: 'all' } })
+          if (resolved)
+            targets.push({
+              file: modulePath(resolved),
+              selection: { kind: 'all' },
+            })
         }
       } else if (ts.isNamedExports(statement.exportClause)) {
         for (const element of statement.exportClause.elements) {
@@ -681,7 +709,11 @@ export async function collectUiSourceGraph(
         const imported = await localRuntimeBinding(file, localName, cache)
         if (imported) {
           const resolved = await options.resolveId(imported.specifier, file)
-          if (resolved) targets.push({ file: modulePath(resolved), selection: imported.selection })
+          if (resolved)
+            targets.push({
+              file: modulePath(resolved),
+              selection: imported.selection,
+            })
           else if (inside(file, uiSourceRoot))
             throw new Error(
               `[adea-ui-tailwind-sources] unable to resolve local re-export '${imported.specifier}' from ${file}`
@@ -702,7 +734,10 @@ export async function collectUiSourceGraph(
           if (imported) {
             const resolved = await options.resolveId(imported.specifier, file)
             if (resolved)
-              targets.push({ file: modulePath(resolved), selection: imported.selection })
+              targets.push({
+                file: modulePath(resolved),
+                selection: imported.selection,
+              })
           } else {
             targets.push({ file, selection: { kind: 'execute' } })
           }
@@ -760,7 +795,11 @@ export async function collectUiSourceGraph(
   const visit = async (path: string, selection: Selection): Promise<void> => {
     const file = modulePath(path)
     if (!isCodeFile(file)) return
-    if (!inside(file, uiSourceRoot) && !isWorkspaceSourceFile(file, repositoryRoot)) return
+    if (
+      !inside(file, uiSourceRoot) &&
+      !isWorkspaceSourceFile(file, repositoryRoot, sourcePackageRoots)
+    )
+      return
     const key = `${file}\0${selection.kind === 'named' ? selection.names.join(',') : selection.kind}`
     if (visited.has(key)) return
     visited.add(key)
@@ -804,6 +843,7 @@ export async function collectUiSourceGraph(
             entrypoints,
             repositoryRoot,
             uiSourceRoot,
+            sourcePackageRoots,
             resolveId: options.resolveId,
             cache,
           }),
@@ -878,6 +918,7 @@ interface UiSourcePluginOptions {
 function uiSourcePlugin(webRoot: string, options: UiSourcePluginOptions): Plugin {
   let uiRoot = ''
   let uiSourceRoot = ''
+  let sourcePackageRoots: string[] = []
   let repositoryRoot = ''
   let stablePackagePath = ''
   let shimPath = ''
@@ -902,6 +943,20 @@ function uiSourcePlugin(webRoot: string, options: UiSourcePluginOptions): Plugin
         throw new Error('[adea-ui-tailwind-sources] unable to resolve @adea-ai/ui/package.json')
       uiRoot = realpathSync(dirname(modulePath(manifest)))
       uiSourceRoot = realpathSync(resolve(uiRoot, 'src'))
+      // The framework's shared views (Help Center and friends) import shared
+      // UI modules from its published source, so its graph counts as ours.
+      const framework = await resolver(
+        '@adea-ai/app-framework/app-help',
+        entrypoints[0],
+        false,
+        false
+      )
+      const frameworkSource = framework ? realpathSync(dirname(modulePath(framework))) : undefined
+      if (frameworkSource && basename(frameworkSource) !== 'src')
+        throw new Error(
+          `[adea-ui-tailwind-sources] @adea-ai/app-framework resolved outside its published source: ${frameworkSource}`
+        )
+      sourcePackageRoots = frameworkSource ? [frameworkSource] : []
       stablePackagePath = resolve(webRoot, 'node_modules/@adea-ai/ui')
       shimPath = resolve(webRoot, 'start/lucide-solid-dev-shim.jsx')
       // A fresh hoisted install may not materialise apps/web/node_modules at
@@ -924,6 +979,7 @@ function uiSourcePlugin(webRoot: string, options: UiSourcePluginOptions): Plugin
         repositoryRoot,
         uiPackageRoot: uiRoot,
         uiSourceRoot,
+        sourcePackageRoots,
         includeDevLucideImports: checkLucideDevShim,
         resolveId: (specifier, importer) => resolver(specifier, importer, false, false),
       })
@@ -965,6 +1021,7 @@ function uiSourcePlugin(webRoot: string, options: UiSourcePluginOptions): Plugin
         repositoryRoot,
         uiPackageRoot: uiRoot,
         uiSourceRoot,
+        sourcePackageRoots,
         includeDevLucideImports: checkLucideDevShim,
         resolveId: (specifier, importer) => resolver(specifier, importer, false, false),
       })

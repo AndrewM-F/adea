@@ -107,6 +107,7 @@ import { bindDesktopChatPresentation } from '../lib/desktop-chat-presentation'
 import { isDesktopRuntime, openExternalUrl, pickDesktopFolder } from '../lib/desktop-bridge'
 import { adeaFeedbackUrl } from '../lib/feedback'
 import lazyComponent from './lazy-component'
+import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
 import type { WorkspaceShellProps } from './workspace-shell'
 
 // The native updater is available in local development and packaged desktop,
@@ -299,11 +300,8 @@ const WorkspaceAboutDialog = lazyComponent(
   { ssr: false }
 )
 
-const WorkspaceHelpCenter = lazyComponent(
-  () =>
-    import('@adea-ai/workspace-ui/workspace-help-center').then(
-      ({ WorkspaceHelpCenter: HelpCenter }) => HelpCenter
-    ),
+const ApplicationHelp = lazyComponent(
+  () => import('@adea-ai/app-framework/app-help').then((module) => module.ApplicationHelp),
   { ssr: false }
 )
 
@@ -367,7 +365,7 @@ function preloadPanel(panel: 'about' | 'help' | 'plugins' | 'settings') {
   } else if (panel === 'settings') {
     void import('@adea-ai/workspace-ui/workspace-settings')
   } else if (panel === 'help') {
-    void import('@adea-ai/workspace-ui/workspace-help-center')
+    void import('@adea-ai/app-framework/app-help')
   } else {
     void import('@adea-ai/ui/components/composites/about-dialog')
   }
@@ -1792,11 +1790,14 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
         />
       </Show>
       <Show when={globalPanel() === 'help'}>
-        <WorkspaceHelpCenter
+        <ApplicationHelp
           appName={props.services.app?.name ?? 'Adea'}
           open
           restoreFocusRef={helpOpener}
           onClose={() => workspaceStore.getState().setGlobalPanel(null)}
+          shortcuts={workspaceHelpShortcuts()}
+          standard={{ search: true, settings: true }}
+          links={workspaceHelpLinks}
           openExternal={openExternal}
         />
       </Show>

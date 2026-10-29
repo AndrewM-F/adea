@@ -18,7 +18,6 @@ export {
 export { VirtualView } from './virtual-view'
 export { VirtualUnavailable } from './virtual-unavailable'
 export { GlobalWorkspaceRail } from './global-workspace-rail'
-export { WorkspaceHelpCenter } from './workspace-help-center'
 export { PluginsDialog } from './plugins-dialog'
 export {
   createRegistryPluginsProvider,

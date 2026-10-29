@@ -76,13 +76,6 @@
       "import": "./dist/workspace-breadcrumbs.js",
       "default": "./dist/workspace-breadcrumbs.js"
     },
-    "./workspace-help-center": {
-      "types": "./dist/workspace-help-center.d.ts",
-      "solid": "./src/workspace-help-center.tsx",
-      "development": "./src/workspace-help-center.tsx",
-      "import": "./dist/workspace-help-center.js",
-      "default": "./dist/workspace-help-center.js"
-    },
     "./workspace-settings": {
       "types": "./dist/workspace-settings.d.ts",
       "solid": "./src/workspace-settings.tsx",
