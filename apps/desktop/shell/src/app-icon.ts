@@ -34,7 +34,7 @@ export function appIconFile(iconsDir: string, variant: AppIconVariant): string {
 
 /**
  * The native side of changing the Dock icon while the app runs. Electrobun
- * 2.0.1 exposes `Utils.setDockIconVisible` but no setter for the icon image,
+ * 2.0.5 exposes `Utils.setDockIconVisible` but no setter for the icon image,
  * so the shell passes no port today and the applier reports `false`; the
  * choice is still persisted and the web says so. A shell build that gains a
  * setter supplies it here, and nothing else changes.

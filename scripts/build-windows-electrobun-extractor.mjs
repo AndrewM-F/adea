@@ -20,18 +20,18 @@ import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
 import { performance } from 'node:perf_hooks'
 
-export const ELECTROBUN_VERSION = '2.0.1'
-export const ELECTROBUN_SOURCE_COMMIT = '8d09d15db791f346e419efd452d6759750addb62'
-export const ZIG_VERSION = '0.16.0'
+export const ELECTROBUN_VERSION = '2.0.5'
+export const ELECTROBUN_SOURCE_COMMIT = 'd06abc9edf0b4e55116129cabbfe17bf89e11791'
+// The Zig release Electrobun 2.0.5 builds with (its src/shared/build-dependencies.ts),
+// with the archive's SHA-256 and size from ziglang.org's download index.
+export const ZIG_VERSION = '0.17.0'
 export const ZIG_WINDOWS_X64_URL =
-  'https://ziglang.org/download/0.16.0/zig-x86_64-windows-0.16.0.zip'
+  'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip'
 export const ZIG_WINDOWS_X64_SHA256 =
-  '68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e'
-export const ZIG_WINDOWS_X64_SIZE = 97_217_739
+  'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428'
+export const ZIG_WINDOWS_X64_SIZE = 100_268_137
 
 const ELECTROBUN_SOURCE_URL = 'https://github.com/blackboardsh/electrobun.git'
-const sourcePatchPath =
-  'apps/desktop/shell/vendor/electrobun-2.0.1/patches/windows-shortcut-com.patch'
 
 export function validateWindowsDevkitManifest(manifest) {
   if (
@@ -42,7 +42,7 @@ export function validateWindowsDevkitManifest(manifest) {
     manifest?.target?.arch !== 'x64' ||
     manifest?.layout?.runtime?.extractor !== 'extractor.exe'
   ) {
-    throw new Error('Hutch core does not match the pinned Electrobun 2.0.1 Windows x64 devkit')
+    throw new Error('Hutch core does not match the pinned Electrobun 2.0.5 Windows x64 devkit')
   }
   return manifest.layout.runtime.extractor
 }
@@ -249,10 +249,12 @@ export async function buildPatchedWindowsInstaller({
     mkdirSync(zigRoot)
     ensurePinnedUpstream(sourceRoot, runCommand)
 
-    const patchPath = join(repositoryRoot, sourcePatchPath)
-    runCommand('git', ['-C', sourceRoot, 'apply', '--check', patchPath])
-    runCommand('git', ['-C', sourceRoot, 'apply', patchPath])
-    runCommand('git', ['-C', sourceRoot, 'diff', '--check'])
+    // The framework's command (linked by the desktop package) verifies the checkout,
+    // the patch and every patched file against their pinned digests.
+    runCommand('bun', ['x', 'adea-patch-electrobun-shortcuts', sourceRoot], {
+      cwd: join(repositoryRoot, 'apps', 'desktop'),
+      env: childEnv,
+    })
 
     startStage('zig-download-and-verification')
     await downloadPinnedZig(archivePath, {
@@ -268,7 +270,7 @@ export async function buildPatchedWindowsInstaller({
       throw new Error('Windows extractor build requires the qualified system bsdtar')
     }
     runCommand(bsdtar, ['-xf', archivePath, '-C', zigRoot])
-    const zig = join(zigRoot, 'zig-x86_64-windows-0.16.0', 'zig.exe')
+    const zig = join(zigRoot, `zig-x86_64-windows-${ZIG_VERSION}`, 'zig.exe')
     if (runCommand(zig, ['version'], { capture: true }) !== ZIG_VERSION) {
       throw new Error('Downloaded Zig executable does not report the pinned version')
     }
@@ -302,7 +304,7 @@ export async function buildPatchedWindowsInstaller({
     startStage('shortcut-tests')
     runCommand(zig, ['build', 'test', '-Doptimize=ReleaseFast'], {
       cwd: extractorRoot,
-      env: { ...zigEnv, ADEA_WINDOWS_SHORTCUT_TEST_HELPER: shortcutTestHelper },
+      env: { ...zigEnv, ELECTROBUN_WINDOWS_SHORTCUT_TEST_HELPER: shortcutTestHelper },
     })
     startStage('extractor-build')
     runCommand(zig, ['build', '-Doptimize=ReleaseFast'], { cwd: extractorRoot, env: zigEnv })

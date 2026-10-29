@@ -13,11 +13,11 @@ page is the contract to read before touching `apps/desktop/shell/src/commands.ts
 > [Install the bundle as shipped](#install-the-bundle-as-shipped) for why it
 > must not be re-signed.
 
-The shell's vendored Electrobun 2.0.1 SDK source includes a repository-pinned
-`BrowserWindow.partition` forwarding patch for installed-app acceptance. A
-future packaged build must be produced through the normal build and signing
-pipeline from that source; the patch does not alter or qualify an existing
-release archive.
+The shell runs on stock Electrobun 2.0.5. Electrobun's `BrowserWindow` does
+not forward a `partition` to its view, so installed-app acceptance constructs
+the window through the framework's `constructPartitionedWindow`, which fails
+closed unless the window's view reports the requested partition. This does
+not alter or qualify an existing release archive.
 
 ## Install the bundle as shipped
 

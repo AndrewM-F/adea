@@ -1,8 +1,8 @@
 const { writeFileSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 
-const electrobunVersion = '2.0.1'
-const hutchVersion = '0.24.3'
+const electrobunVersion = '2.0.5'
+const hutchVersion = '0.28.2'
 
 function increment(path) {
   let count = 0
@@ -17,7 +17,7 @@ exports.ELECTROBUN_VERSION = electrobunVersion
 exports.PAIRED_HUTCH_VERSION = hutchVersion
 exports.environmentWithPairedDefaults = (environment) => ({ ...environment })
 exports.downloadedHutchRoot = (environment) =>
-  join(environment.HUTCH_HOME, 'npm/electrobun/2.0.1/linux-x64')
+  join(environment.HUTCH_HOME, 'npm/electrobun/2.0.5/linux-x64')
 exports.hutchBinaryVersion = () => hutchVersion
 exports.resolveHutchBinary = async ({ environment, installHutch }) => {
   const mode = process.env.ADEA_TEST_RESOLVER_MODE

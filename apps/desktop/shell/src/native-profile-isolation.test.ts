@@ -55,12 +55,17 @@ describe('the installed native profile partition', () => {
     })
   })
 
-  test('the repository-pinned SDK forwards the option into native BrowserView creation', () => {
-    const browserWindow = readFileSync(
-      join(import.meta.dir, '../vendor/electrobun-2.0.1/api/sdks/main/core/BrowserWindow.ts'),
-      'utf8'
-    )
-    expect(browserWindow).toContain('partition: partition ?? null')
+  test('acceptance mode selects the native renderer; the partition is applied at construction', () => {
+    const mode = nativeProfileMode({
+      environment: { [NATIVE_PROFILE_PARTITION_ENV]: profileId },
+      platform: 'darwin',
+      darwinRelease: '23.0.0',
+    })
+    expect(nativeWindowProfileOptions(mode)).toEqual({ renderer: 'native' })
+    const shell = readFileSync(join(import.meta.dir, 'bun/index.ts'), 'utf8')
+    expect(shell).toContain('constructPartitionedWindow({')
+    expect(shell).toContain('partition: nativeAcceptanceProfile?.partition')
+    expect(shell).toContain('partition: view.partition')
   })
 
   test('SDK evidence requires the native renderer, an SDK view ID and the forwarded partition', () => {

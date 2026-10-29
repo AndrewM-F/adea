@@ -8,10 +8,8 @@ import { serveDesktopClient } from '../client-assets'
 // src/dev-runtime/channel/. The Dev Runtime scope is not injected as a
 // global: it is verified against the cloud from the app's own signed bind
 // request and enforced at the gate before any privileged dispatch.
-import { BrowserWindow } from '../../vendor/electrobun-2.0.1/api/sdks/main/core/BrowserWindow'
-import * as Utils from '../../vendor/electrobun-2.0.1/api/sdks/main/core/Utils'
-import electrobunEventEmitter from '../../vendor/electrobun-2.0.1/api/sdks/main/events/eventEmitter'
-import { bridge } from '../../vendor/electrobun-2.0.1/api/sdks/main/proc/native'
+import { constructPartitionedWindow } from '@adea-ai/app-framework/partitioned-window'
+import { app, BrowserView, BrowserWindow, Utils } from 'electrobun/bun'
 import { promises as dns } from 'node:dns'
 import { existsSync, lstatSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -72,7 +70,6 @@ import {
 } from './boot-credential-store'
 import { appIconFor, createAppIconApplier } from '../app-icon'
 import { windowTransparentFor } from '../window-surface'
-import { createAdeaElectrobunApp } from '../electrobun-app'
 import {
   nativeProfileMode,
   nativeSdkPartitionEvidence,
@@ -96,7 +93,6 @@ const CLIENT_ROOT =
 const DATA_DIR =
   process.env.ADEA_DATA_DIR ?? join(process.env.HOME ?? '.', 'Library/Application Support/Adea')
 const PORT = Number(process.env.ADEA_SHELL_PORT ?? 4789)
-const electrobunApp = createAdeaElectrobunApp(electrobunEventEmitter, bridge)
 const nativeAcceptanceProfile = nativeProfileMode({
   environment: process.env,
   platform: process.platform,
@@ -110,7 +106,7 @@ const SHELL_ORIGIN = `http://127.0.0.1:${PORT}`
 // Subscribe at the top of the entry — before the boot's awaits — so a callback
 // that lands during start-up is buffered rather than dropped; the receiver is
 // attached below once the command surface and gateway exist.
-const authCallbackChannel = createDesktopAuthCallbackChannel(electrobunApp)
+const authCallbackChannel = createDesktopAuthCallbackChannel(app)
 // The native window is created at the end of this module. A callback that
 // arrives before then still reaches the handoff; the reveal is best effort
 // once the window exists.
@@ -240,7 +236,7 @@ const memoryStore = createMemoryStore({
   contentDir: join(DATA_DIR, 'local-content'),
   key: () => loadDeviceKey(join(DATA_DIR, 'desktop-state', 'device.key')),
 })
-// The Dock icon colourway (Settings > Appearance). Electrobun 2.0.1 has no
+// The Dock icon colourway (Settings > Appearance). Electrobun 2.0.5 has no
 // setter for the icon image, so no native port is supplied yet: the pick is
 // persisted and the renderer is told it was not applied (see app-icon.ts).
 const applyAppIcon = createAppIconApplier({
@@ -820,21 +816,28 @@ if (!server) {
 // Electrobun registers the window as a constructor side effect. Keep the
 // reference only to observe native focus; this signal suppresses presentation
 // notifications and never grants session input ownership.
-const nativeWindow = new BrowserWindow({
-  title: 'Adea',
-  // The client draws themed chrome; native macOS controls remain native.
-  titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-  // hiddenInset parks the lights at a 16px center (accessibility-tree check:
-  // y:4 measures a 20px center), while the 48px top bar centers its controls
-  // at 24px; y:8 puts the native buttons on that row.
-  trafficLightOffset: process.platform === 'darwin' ? { x: 0, y: 8 } : undefined,
-  // The appearance sheet's Frosted glass makes the whole window see-through
-  // (macOS); the persisted preference applies at creation, so a change lands
-  // on relaunch.
-  transparent: windowTransparentFor(DATA_DIR, process.platform),
-  ...nativeWindowProfileOptions(nativeAcceptanceProfile),
-  url: `http://127.0.0.1:${PORT}/`,
-  frame: { width: 1280, height: 840, x: 120, y: 90 },
+// Electrobun's BrowserWindow does not forward `partition` to its view, so the
+// acceptance profile's partition is applied while the window is constructed.
+const nativeWindow = constructPartitionedWindow({
+  BrowserView,
+  partition: nativeAcceptanceProfile?.partition,
+  construct: () =>
+    new BrowserWindow({
+      title: 'Adea',
+      // The client draws themed chrome; native macOS controls remain native.
+      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+      // hiddenInset parks the lights at a 16px center (accessibility-tree check:
+      // y:4 measures a 20px center), while the 48px top bar centers its controls
+      // at 24px; y:8 puts the native buttons on that row.
+      trafficLightOffset: process.platform === 'darwin' ? { x: 0, y: 8 } : undefined,
+      // The appearance sheet's Frosted glass makes the whole window see-through
+      // (macOS); the persisted preference applies at creation, so a change lands
+      // on relaunch.
+      transparent: windowTransparentFor(DATA_DIR, process.platform),
+      ...nativeWindowProfileOptions(nativeAcceptanceProfile),
+      url: `http://127.0.0.1:${PORT}/`,
+      frame: { width: 1280, height: 840, x: 120, y: 90 },
+    }),
 })
 if (nativeAcceptanceProfile) {
   const view = nativeWindow.webview

@@ -119,8 +119,8 @@ function makeBuildRunner(
     if (command === 'git' && args.includes('rev-parse')) return upstreamCommit
     if (args[0] === '--version' && command.endsWith('tar.exe')) return tarVersion
     if (args[0] === '-xf' && command.endsWith('tar.exe')) {
-      mkdirSync(join(args[3], 'zig-x86_64-windows-0.16.0'), { recursive: true })
-      writeFileSync(join(args[3], 'zig-x86_64-windows-0.16.0', 'zig.exe'), 'fake zig')
+      mkdirSync(join(args[3], `zig-x86_64-windows-${ZIG_VERSION}`), { recursive: true })
+      writeFileSync(join(args[3], `zig-x86_64-windows-${ZIG_VERSION}`, 'zig.exe'), 'fake zig')
       return ''
     }
     if (args[0] === 'version' && command.endsWith('zig.exe')) return zigVersion
@@ -156,54 +156,17 @@ function makeBuildRunner(
 
 describe('Windows Electrobun extractor source build', () => {
   test('pins upstream source and a Windows GUI toolchain build', () => {
-    expect(ELECTROBUN_SOURCE_COMMIT).toBe('8d09d15db791f346e419efd452d6759750addb62')
-    expect(ZIG_VERSION).toBe('0.16.0')
+    expect(ELECTROBUN_VERSION).toBe('2.0.5')
+    expect(ELECTROBUN_SOURCE_COMMIT).toBe('d06abc9edf0b4e55116129cabbfe17bf89e11791')
+    expect(ZIG_VERSION).toBe('0.17.0')
     expect(repositoryRoot).toBe(resolve(import.meta.dir, '..'))
     const builder = readFileSync(
       resolve(repositoryRoot, 'scripts/build-windows-electrobun-extractor.mjs'),
       'utf8'
     )
-    expect(builder).toContain('68659eb5f1e4eb1437a722f1dd889c5a322c9954607f5edcf337bc3684a75a7e')
-    expect(builder).toContain("'apply', '--check', patchPath")
-  })
-
-  test('bounds shortcut COM work in a helper process and fails closed on timeout', () => {
-    const patch = readFileSync(
-      resolve(
-        repositoryRoot,
-        'apps/desktop/shell/vendor/electrobun-2.0.1/patches/windows-shortcut-com.patch'
-      ),
-      'utf8'
-    )
-    expect(patch).toContain('electrobun_run_windows_shortcut_bounded')
-    expect(patch).toContain('wait_for_shortcut_helper_with_api(')
-    expect(patch).toContain('wait_for_shortcut_helper(')
-    expect(patch).toContain('wait_fn(process, timeout_milliseconds)')
-    expect(patch).toContain('wait_fn(process, 5000)')
-    expect(patch).toContain('terminate_fn(process, exit_code)')
-    expect(patch).toContain('WaitForSingleObject, TerminateProcess')
-    expect(patch).toContain('wait_result == WAIT_FAILED ? GetLastError() : ERROR_PROCESS_ABORTED')
-    expect(patch).toContain('HRESULT_FROM_WIN32(ERROR_TIMEOUT)')
-    expect(patch).toContain('termination_confirmed = 0')
-    expect(patch).toContain('termination_confirmed = 1')
-    expect(patch).toContain('Windows shortcut helper termination could not be confirmed')
-    expect(patch).toContain('electrobun_test_hung_windows_shortcut_helper')
-    expect(patch).toContain('electrobun_test_shortcut_wait_failure_cleanup')
-    expect(patch).toContain('shortcut test round-trip: start')
-    expect(patch).toContain('shortcut test round-trip-timeout: start')
-    expect(patch).toContain('electrobun_test_shortcut_roundtrip_timeout')
-    expect(patch).toContain('shortcut test hung-helper: start')
-    expect(patch).toContain('shortcut test wait-failure: start')
-    expect(patch).toContain('electrobun_test_shortcut_roundtrip_bounded')
-    expect(patch).toContain('windows_shortcut_test_helper.c')
-    expect(patch).toContain('Werror=incompatible-pointer-types')
-    expect(
-      patch.match(/\+    std\.debug\.print\("(?:extractor|subsystem|linux-prompt) test:/g)
-    ).toHaveLength(52)
-    expect(patch).toContain('state.confirmation_wait = WAIT_TIMEOUT')
-    expect(patch).toContain('Start-Sleep -Seconds 60')
-    expect(patch).toContain('--electrobun-create-shortcut')
-    expect(patch).toContain('WINDOWS_SHORTCUT_TIMEOUT_MILLISECONDS: u32 = 30_000')
+    expect(builder).toContain('b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428')
+    expect(builder).toContain('100_268_137')
+    expect(builder).not.toContain("'apply'")
   })
 
   test('accepts only the pinned Windows x64 Electrobun devkit manifest', () => {
@@ -213,7 +176,13 @@ describe('Windows Electrobun extractor source build', () => {
         ...windowsDevkitManifest(),
         target: { os: 'win', arch: 'arm64' },
       })
-    ).toThrow('does not match the pinned Electrobun 2.0.1 Windows x64 devkit')
+    ).toThrow('does not match the pinned Electrobun 2.0.5 Windows x64 devkit')
+    expect(() =>
+      validateWindowsDevkitManifest({
+        ...windowsDevkitManifest(),
+        product: { name: 'electrobun', version: '2.0.1' },
+      })
+    ).toThrow('does not match the pinned Electrobun 2.0.5 Windows x64 devkit')
     expect(() =>
       validateWindowsDevkitManifest({
         ...windowsDevkitManifest(),
@@ -276,7 +245,7 @@ describe('Windows Electrobun extractor source build', () => {
 
     await downloadPinnedZig(archivePath, {
       fetchImpl: async (url, options) => {
-        expect(url).toBe('https://ziglang.org/download/0.16.0/zig-x86_64-windows-0.16.0.zip')
+        expect(url).toBe('https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip')
         expect(options).toEqual({ redirect: 'follow' })
         return fakeZigResponse(bytes)
       },
@@ -342,26 +311,7 @@ describe('Windows Electrobun extractor source build', () => {
     const runnerTemp = join(directory, 'runner-temp')
     const repository = join(directory, 'repository')
     const shellRoot = join(repository, 'apps', 'desktop', 'shell')
-    mkdirSync(join(repository, 'apps', 'desktop', 'shell', 'vendor'), { recursive: true })
-    mkdirSync(
-      join(repository, 'apps', 'desktop', 'shell', 'vendor', 'electrobun-2.0.1', 'patches'),
-      {
-        recursive: true,
-      }
-    )
-    writeFileSync(
-      join(
-        repository,
-        'apps',
-        'desktop',
-        'shell',
-        'vendor',
-        'electrobun-2.0.1',
-        'patches',
-        'windows-shortcut-com.patch'
-      ),
-      'synthetic patch input'
-    )
+    mkdirSync(shellRoot, { recursive: true })
     mkdirSync(runnerTemp)
     const fake = makeBuildRunner(runnerTemp)
     const archive = Buffer.from('synthetic pinned Zig archive')
@@ -402,6 +352,17 @@ describe('Windows Electrobun extractor source build', () => {
         ({ command, args }) => command === 'git' && args.includes(ELECTROBUN_SOURCE_COMMIT)
       )
     ).toBe(true)
+    const patchStep = fake.commands.find(
+      ({ command, args }) => command === 'bun' && args[1] === 'adea-patch-electrobun-shortcuts'
+    )
+    expect(patchStep?.args).toEqual([
+      'x',
+      'adea-patch-electrobun-shortcuts',
+      expect.stringMatching(/electrobun-source$/),
+    ])
+    expect(
+      fake.commands.some(({ command, args }) => command === 'git' && args[0] === 'apply')
+    ).toBe(false)
     const helperIndex = fake.commands.findIndex(
       ({ command, args }) => command.endsWith('zig.exe') && args[0] === 'cc'
     )
@@ -411,7 +372,7 @@ describe('Windows Electrobun extractor source build', () => {
     expect(helperIndex).toBeGreaterThan(-1)
     expect(testIndex).toBeGreaterThan(helperIndex)
     const helperArgs = fake.commands[helperIndex]!.args
-    expect(fake.commands[testIndex]!.env?.ADEA_WINDOWS_SHORTCUT_TEST_HELPER).toBe(
+    expect(fake.commands[testIndex]!.env?.ELECTROBUN_WINDOWS_SHORTCUT_TEST_HELPER).toBe(
       helperArgs[helperArgs.indexOf('-o') + 1]
     )
     expect(
@@ -457,7 +418,10 @@ describe('Windows Electrobun extractor source build', () => {
       { run: { tarVersion: 'tar 3.7.7' }, message: 'requires the qualified system bsdtar' },
       { run: { zigVersion: '0.15.2' }, message: 'does not report the pinned version' },
       { run: { produceInstaller: false }, message: 'did not produce the Windows installer ZIP' },
-      { run: { failAt: 'apply --check' }, message: 'injected command failure: apply --check' },
+      {
+        run: { failAt: 'adea-patch-electrobun-shortcuts' },
+        message: 'injected command failure: adea-patch-electrobun-shortcuts',
+      },
     ]
 
     for (const scenario of cases) {

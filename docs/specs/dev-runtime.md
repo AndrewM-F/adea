@@ -6614,8 +6614,9 @@ uses the one-in-flight/latest-frame bound and sends `video` frames through the
 authenticated `browser-frames-v1` stream; write frames decode only bounded
 CBOR input controls, and Escape invokes the generation-fenced release path.
 
-The current Electrobun 2.0.1 shell declaration exposes only `BrowserWindow`;
-it has no BrowserView/CDP handle for the human embedded CEF context. The
+The current Electrobun 2.0.5 shell declaration exposes only `BrowserWindow`
+and its view's id, renderer and partition; it has no CDP handle for the human
+embedded CEF context. The
 engine therefore keeps that context isolated and does not claim a CEF target
 until the packaged host exposes an authorized BrowserView seam. Packaged
 macOS CEF evidence remains a required #537/#426 acceptance gate.
@@ -7760,7 +7761,7 @@ mirrors the user-facing glass choice into the persisted workspace preferences
 (`windowSurface`, normalized to `theme`/`frosted`/`opaque`), and the shell
 reads that file when it creates the window — `frosted` creates the window
 see-through on macOS so the alpha-mixed background composites over the
-desktop. Electrobun 2.0.1 sets transparency at window creation only, so a
+desktop. Electrobun 2.0.5 sets transparency at window creation only, so a
 change applies on relaunch; `theme` and `opaque` (and reduced transparency)
 stay fully opaque, and a missing or unreadable preference stays opaque.
 

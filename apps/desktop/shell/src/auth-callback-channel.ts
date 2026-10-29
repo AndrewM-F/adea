@@ -1,5 +1,5 @@
 // The native boundary for `adea://auth/callback` (docs/specs/desktop-auth.md
-// "The callback"). Electrobun 2.0.1's main-process `app.on('open-url', ...)`
+// "The callback"). Electrobun 2.0.5's main-process `app.on('open-url', ...)`
 // hands the shell the URL the OS opened, for both a running app (warm delivery,
 // including the single-instance reopen) and a launch that carries the URL
 // (cold start). The native side buffers a URL that arrives before the shell

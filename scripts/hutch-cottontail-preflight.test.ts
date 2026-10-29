@@ -84,7 +84,7 @@ function resolverProject(directory: string, mode: string, statePath: string) {
   writeFileSync(join(directory, 'package.json'), '{"name":"resolver-boundary-test"}\n')
   writeFileSync(
     join(directory, 'node_modules/electrobun/package.json'),
-    '{"name":"electrobun","version":"2.0.1"}\n'
+    '{"name":"electrobun","version":"2.0.5"}\n'
   )
   writeFileSync(join(resolverDirectory, 'resolve-hutch.cjs'), readFileSync(resolverFixture, 'utf8'))
   return {
@@ -107,14 +107,14 @@ function pairedEnvironment(overrides: Record<string, string> = {}) {
 }
 
 function pairedResolver(overrides: Record<string, unknown> = {}) {
-  const root = '/runner/adea-hutch-owned/npm/electrobun/2.0.1/linux-x64'
+  const root = '/runner/adea-hutch-owned/npm/electrobun/2.0.5/linux-x64'
   return {
-    ELECTROBUN_VERSION: '2.0.1',
-    PAIRED_HUTCH_VERSION: '0.24.3',
+    ELECTROBUN_VERSION: '2.0.5',
+    PAIRED_HUTCH_VERSION: '0.28.2',
     environmentWithPairedDefaults: (environment: Record<string, string>) => ({ ...environment }),
     downloadedHutchRoot: () => root,
     resolveHutchBinary: async () => join(root, 'bin', 'hutch'),
-    hutchBinaryVersion: () => '0.24.3',
+    hutchBinaryVersion: () => '0.28.2',
     ...overrides,
   }
 }
@@ -138,20 +138,20 @@ let stderr: string[] = []
 test('preflight uses the exact Cottontail version and a cached paired Hutch executable', async () => {
   const environment = {
     HUTCH_HOME: '/runner/adea-hutch-owned',
-    HUTCH_DEFAULT_CLI: '0.24.3',
-    HUTCH_DEFAULT_ELECTROBUN: '2.0.1',
+    HUTCH_DEFAULT_CLI: '0.28.2',
+    HUTCH_DEFAULT_ELECTROBUN: '2.0.5',
     DASH_ARTIFACTS_BASE_URL: 'https://electrobun-artifacts.blackboard.sh',
     ELECTROBUN_RELEASES_BASE_URL: 'https://github.com/blackboardsh/electrobun/releases/download',
   }
-  const expectedRoot = join(environment.HUTCH_HOME, 'npm/electrobun/2.0.1/linux-x64')
+  const expectedRoot = join(environment.HUTCH_HOME, 'npm/electrobun/2.0.5/linux-x64')
   const resolver = {
-    ELECTROBUN_VERSION: '2.0.1',
-    PAIRED_HUTCH_VERSION: '0.24.3',
+    ELECTROBUN_VERSION: '2.0.5',
+    PAIRED_HUTCH_VERSION: '0.28.2',
     downloadedHutchRoot: () => expectedRoot,
     environmentWithPairedDefaults: (env: Record<string, string>) => ({
       ...env,
-      HUTCH_DEFAULT_CLI: '0.24.3',
-      HUTCH_DEFAULT_ELECTROBUN: '2.0.1',
+      HUTCH_DEFAULT_CLI: '0.28.2',
+      HUTCH_DEFAULT_ELECTROBUN: '2.0.5',
     }),
     resolveHutchBinary: async (options: {
       environment: Record<string, string>
@@ -164,7 +164,7 @@ test('preflight uses the exact Cottontail version and a cached paired Hutch exec
       expect(options.installHutch).toBeFunction()
       return join(expectedRoot, 'bin/hutch')
     },
-    hutchBinaryVersion: () => '0.24.3',
+    hutchBinaryVersion: () => '0.28.2',
   }
   await expect(
     resolvePairedHutch({
@@ -178,8 +178,8 @@ test('preflight uses the exact Cottontail version and a cached paired Hutch exec
     binary: join(expectedRoot, 'bin/hutch'),
     args: cottontailPreflightArgs,
     environment: expect.objectContaining({
-      HUTCH_DEFAULT_CLI: '0.24.3',
-      HUTCH_DEFAULT_ELECTROBUN: '2.0.1',
+      HUTCH_DEFAULT_CLI: '0.28.2',
+      HUTCH_DEFAULT_ELECTROBUN: '2.0.5',
       HUTCH_HOME: environment.HUTCH_HOME,
       DASH_ARTIFACTS_BASE_URL: 'https://electrobun-artifacts.blackboard.sh',
       ELECTROBUN_RELEASES_BASE_URL: 'https://github.com/blackboardsh/electrobun/releases/download',
@@ -195,10 +195,10 @@ test('paired resolution disables the unbounded global Hutch installer fallback',
   }
   let fallbackCalls = 0
   const resolver = {
-    ELECTROBUN_VERSION: '2.0.1',
-    PAIRED_HUTCH_VERSION: '0.24.3',
+    ELECTROBUN_VERSION: '2.0.5',
+    PAIRED_HUTCH_VERSION: '0.28.2',
     environmentWithPairedDefaults: (env: Record<string, string>) => ({ ...env }),
-    downloadedHutchRoot: () => '/runner/adea-hutch-owned/npm/electrobun/2.0.1/linux-x64',
+    downloadedHutchRoot: () => '/runner/adea-hutch-owned/npm/electrobun/2.0.5/linux-x64',
     resolveHutchBinary: async ({
       installHutch,
     }: {
@@ -208,7 +208,7 @@ test('paired resolution disables the unbounded global Hutch installer fallback',
       fallbackCalls += 1
       return '/unreachable'
     },
-    hutchBinaryVersion: () => '0.24.3',
+    hutchBinaryVersion: () => '0.28.2',
   }
   await expect(
     resolvePairedHutch({
@@ -229,10 +229,10 @@ test('paired resolution rejects a noncanonical Electrobun releases source', asyn
     ELECTROBUN_RELEASES_BASE_URL: 'https://example.invalid/releases',
   }
   const resolver = {
-    ELECTROBUN_VERSION: '2.0.1',
-    PAIRED_HUTCH_VERSION: '0.24.3',
+    ELECTROBUN_VERSION: '2.0.5',
+    PAIRED_HUTCH_VERSION: '0.28.2',
     environmentWithPairedDefaults: (env: Record<string, string>) => ({ ...env }),
-    downloadedHutchRoot: () => '/runner/adea-hutch-owned/npm/electrobun/2.0.1/linux-x64',
+    downloadedHutchRoot: () => '/runner/adea-hutch-owned/npm/electrobun/2.0.5/linux-x64',
     resolveHutchBinary: async () => {
       throw new Error('resolver should not run')
     },
@@ -288,7 +288,7 @@ test('the actual resolver child boundary terminates a stalled paired resolution 
       ...bounds,
     })
     expect(result).toMatchObject({
-      binary: join(env.HUTCH_HOME, 'npm/electrobun/2.0.1/linux-x64/bin/hutch'),
+      binary: join(env.HUTCH_HOME, 'npm/electrobun/2.0.5/linux-x64/bin/hutch'),
       attempts: 2,
     })
     expect(readFileSync(state, 'utf8')).toBe('2')
@@ -505,20 +505,20 @@ test('paired resolution rejects unsupported platforms and release versions', asy
   ).rejects.toThrow('Cottontail preflight requires Linux x64')
   await expect(
     resolvePairedHutch({
-      resolver: pairedResolver({ ELECTROBUN_VERSION: '2.0.2' }),
+      resolver: pairedResolver({ ELECTROBUN_VERSION: '2.0.4' }),
       environment: pairedEnvironment(),
       platform: 'linux',
       arch: 'x64',
     })
-  ).rejects.toThrow('Release requires Electrobun 2.0.1')
+  ).rejects.toThrow('Release requires Electrobun 2.0.5')
   await expect(
     resolvePairedHutch({
-      resolver: pairedResolver({ PAIRED_HUTCH_VERSION: '0.24.2' }),
+      resolver: pairedResolver({ PAIRED_HUTCH_VERSION: '0.28.1' }),
       environment: pairedEnvironment(),
       platform: 'linux',
       arch: 'x64',
     })
-  ).rejects.toThrow('Release requires paired Hutch 0.24.3')
+  ).rejects.toThrow('Release requires paired Hutch 0.28.2')
 })
 
 test('paired resolution rejects noncanonical artifact hosts and binary overrides', async () => {
@@ -564,7 +564,7 @@ test('paired resolution requires an absolute run-owned Hutch home', async () => 
       arch: 'x64',
     })
   ).resolves.toMatchObject({
-    binary: '/runner/adea-hutch-owned/npm/electrobun/2.0.1/linux-x64/bin/hutch',
+    binary: '/runner/adea-hutch-owned/npm/electrobun/2.0.5/linux-x64/bin/hutch',
   })
 })
 
@@ -581,12 +581,12 @@ test('paired resolution rejects cache paths and Hutch versions that do not match
   ).rejects.toThrow('Electrobun did not resolve the verified paired Hutch cache executable')
   await expect(
     resolvePairedHutch({
-      resolver: pairedResolver({ hutchBinaryVersion: () => '0.24.2' }),
+      resolver: pairedResolver({ hutchBinaryVersion: () => '0.28.1' }),
       environment: pairedEnvironment(),
       platform: 'linux',
       arch: 'x64',
     })
-  ).rejects.toThrow('Resolved Hutch 0.24.2; expected 0.24.3')
+  ).rejects.toThrow('Resolved Hutch 0.28.1; expected 0.28.2')
   await expect(
     resolvePairedHutch({
       resolver: pairedResolver({ hutchBinaryVersion: () => undefined }),
@@ -594,7 +594,7 @@ test('paired resolution rejects cache paths and Hutch versions that do not match
       platform: 'linux',
       arch: 'x64',
     })
-  ).rejects.toThrow('Resolved Hutch unknown; expected 0.24.3')
+  ).rejects.toThrow('Resolved Hutch unknown; expected 0.28.2')
 })
 
 test('resolveHutchForProcess loads the paired resolver from the project and emits its cache path', async () => {
@@ -609,7 +609,7 @@ test('resolveHutchForProcess loads the paired resolver from the project and emit
       arch: 'x64',
       writeStdout: (chunk) => output.push(chunk),
     })
-    const expectedBinary = join(environment.HUTCH_HOME, 'npm/electrobun/2.0.1/linux-x64/bin/hutch')
+    const expectedBinary = join(environment.HUTCH_HOME, 'npm/electrobun/2.0.5/linux-x64/bin/hutch')
     expect(result.binary).toBe(expectedBinary)
     expect(output).toEqual([`ADEA_HUTCH_BINARY=${expectedBinary}\n`])
   } finally {
@@ -796,7 +796,7 @@ test('runCottontailPreflight validates hosts, resolves only within the run cache
   const signals = new EventEmitter()
   const log: string[] = []
   const resolution = {
-    binary: join(environment.HUTCH_HOME, 'npm/electrobun/2.0.1/linux-x64/bin/hutch'),
+    binary: join(environment.HUTCH_HOME, 'npm/electrobun/2.0.5/linux-x64/bin/hutch'),
   }
   const resolveHutch = async () => resolution
   const runPreflight = async ({ binary, signal }: { binary: string; signal: AbortSignal }) => {
@@ -917,7 +917,7 @@ test('runCottontailPreflight removes listeners when Hutch preflight fails', asyn
   const directory = scratch()
   const environment = ownedEnvironment(directory)
   const signals = new EventEmitter()
-  const binary = join(environment.HUTCH_HOME, 'npm/electrobun/2.0.1/linux-x64/bin/hutch')
+  const binary = join(environment.HUTCH_HOME, 'npm/electrobun/2.0.5/linux-x64/bin/hutch')
   try {
     await expect(
       runCottontailPreflight({

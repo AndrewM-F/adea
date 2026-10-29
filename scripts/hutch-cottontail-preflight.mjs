@@ -10,8 +10,8 @@ export const cottontailPreflightTimeoutMs = 180_000
 export const canonicalArtifactsBaseUrl = 'https://electrobun-artifacts.blackboard.sh'
 export const canonicalReleasesBaseUrl =
   'https://github.com/blackboardsh/electrobun/releases/download'
-const expectedElectrobunVersion = '2.0.1'
-const expectedHutchVersion = '0.24.3'
+const expectedElectrobunVersion = '2.0.5'
+const expectedHutchVersion = '0.28.2'
 const resolverMarker = 'ADEA_HUTCH_BINARY='
 
 function isWithin(parent, candidate) {

@@ -13,6 +13,9 @@ on:
       - 'scripts/desktop-*'
       - 'scripts/build-windows-electrobun-extractor.mjs'
       - 'scripts/build-windows-electrobun-extractor.test.ts'
+      - 'scripts/hutch-cottontail-preflight.mjs'
+      - 'scripts/hutch-cottontail-preflight.test.ts'
+      - 'scripts/fixtures/hutch-preflight-electrobun-resolver.cjs'
       - 'scripts/ci-macos-open-shim.sh'
       - 'apps/desktop/**'
   workflow_dispatch:

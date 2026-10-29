@@ -9,11 +9,16 @@ export default {
     identifier: 'dev.adea.desktop',
     version: desktopPackage.version,
     // The packaged desktop's sign-in callback scheme (macOS only in Electrobun
-    // 2.0.1). This is the source declaration the signed packaging lane reads to
+    // 2.0.5). This is the source declaration the signed packaging lane reads to
     // register `adea://`; the shell's receiver subscribes to the resulting
     // `open-url` event (`src/auth-callback-channel.ts`). See
     // docs/specs/desktop-auth.md "The callback".
     urlSchemes: ['adea'],
+  },
+  scripts: {
+    // The framework's checksum-guarded Windows runtime correction (no-op on
+    // macOS and Linux); it fails the build on unknown Windows runtime bytes.
+    postBuild: 'scripts/secure-windows-build.ts',
   },
   build: {
     mainProcess: 'bun',

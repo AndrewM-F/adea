@@ -574,6 +574,11 @@ describe('test suite boundaries', () => {
     expect(workflow.on.pull_request.paths).toContain(
       'scripts/build-windows-electrobun-extractor.test.ts'
     )
+    // The paired Hutch pins the Linux release preflight enforces.
+    expect(workflow.on.pull_request.paths).toContain('scripts/hutch-cottontail-preflight.mjs')
+    expect(workflow.on.pull_request.paths).toContain(
+      'scripts/fixtures/hutch-preflight-electrobun-resolver.cjs'
+    )
     expect(workflow.on.pull_request.types).toContain('ready_for_review')
     expect(workflow.on.pull_request.types).toContain('synchronize')
     expect(workflow.jobs['validate-release']!.if).toContain(

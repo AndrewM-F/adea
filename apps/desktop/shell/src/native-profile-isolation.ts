@@ -62,10 +62,14 @@ export function nativeSdkPartitionEvidence(input: {
   }
 }
 
-/** Keep ordinary launches on Electrobun's existing default renderer/profile. */
+/**
+ * Keep ordinary launches on Electrobun's existing default renderer. The
+ * acceptance partition is not a window option: Electrobun's BrowserWindow does
+ * not forward it, so the shell applies `mode.partition` through
+ * `constructPartitionedWindow`.
+ */
 export function nativeWindowProfileOptions(mode: NativeProfileMode | null): {
   renderer?: 'native'
-  partition?: string
 } {
-  return mode ? { renderer: 'native', partition: mode.partition } : {}
+  return mode ? { renderer: 'native' } : {}
 }
