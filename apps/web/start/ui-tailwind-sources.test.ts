@@ -421,12 +421,54 @@ export const control = Missing
     )
   })
 
-  test('distinguishes empty imports from side-effect imports despite comments', async () => {
+  test('follows empty runtime imports and ignores explicitly type-only imports', async () => {
     const fixture = makeFixture(
-      `import /* {} */ '@adea-ai/ui/components/ui/button'; import {} from '@adea-ai/ui/components/ui/missing'`
+      `import {} from './setup'; import type {} from '@adea-ai/ui/components/ui/missing'; import type { Missing } from '@adea-ai/ui/components/ui/missing'; import { type Other } from '@adea-ai/ui/components/ui/missing'`
+    )
+    write(
+      fixture.root,
+      'apps/web/src/setup.ts',
+      `import { Button } from '@adea-ai/ui'; globalThis.__ADEA_UI_SIDE_EFFECT__ = Button`
     )
     const files = await collect(fixture)
-    expect(files.some((file) => file.includes('/components/ui/button/index.ts'))).toBe(true)
+    expect(files.some((file) => file.includes('/components/ui/button/button.tsx'))).toBe(true)
+    const javascript = await bundleConsumer(
+      fixture,
+      `import {} from './setup'; export const ready = true`
+    )
+    expect(javascript).toContain('__ADEA_UI_SIDE_EFFECT__')
+    expect(javascript).toContain('#123456')
+    writeFileSync(fixture.entrypoint, `import {} from '@adea-ai/ui/components/ui/missing'`)
+    await expect(collect(fixture)).rejects.toThrow(/unable to resolve runtime import.*missing/)
+  })
+
+  test('unions default and namespace imports, including unused and opaque namespace uses', async () => {
+    const fixture = makeFixture(
+      `import Default, * as UI from '@adea-ai/ui'; export const value = Default`
+    )
+    write(
+      fixture.uiRoot,
+      'src/index.ts',
+      `export { default } from './default'; export { Input } from './components/ui/input'`
+    )
+    write(fixture.uiRoot, 'src/default.ts', `export default function Default() { return 'x' }`)
+    let files = await collect(fixture)
+    expect(files.some((file) => file.endsWith('/src/default.ts'))).toBe(true)
+    expect(files.some((file) => file.includes('/components/ui/input/input.tsx'))).toBe(false)
+    writeFileSync(
+      fixture.entrypoint,
+      `import Default, * as UI from '@adea-ai/ui'; export const value = [Default, UI.Input]`
+    )
+    files = await collect(fixture)
+    expect(files.some((file) => file.endsWith('/src/default.ts'))).toBe(true)
+    expect(files.some((file) => file.includes('/components/ui/input/input.tsx'))).toBe(true)
+    writeFileSync(
+      fixture.entrypoint,
+      `import Default, * as UI from '@adea-ai/ui'; export const value = [Default, Object.values(UI)]`
+    )
+    files = await collect(fixture)
+    expect(files.some((file) => file.endsWith('/src/default.ts'))).toBe(true)
+    expect(files.some((file) => file.includes('/components/ui/input/input.tsx'))).toBe(true)
   })
 
   test('follows renamed re-exports through a star barrel and rejects missing targets', async () => {

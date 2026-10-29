@@ -240,7 +240,6 @@ function readModule(path: string, cache: Map<string, ParsedModule>): ParsedModul
   const extension = extname(file)
   const syntax = parse(source, {
     sourceType: 'unambiguous',
-    tokens: true,
     plugins: [
       ...(['.ts', '.tsx', '.mts', '.cts'].includes(extension) ? ['typescript' as const] : []),
       ...(extension === '.tsx' || extension === '.jsx' ? ['jsx' as const] : []),
@@ -352,30 +351,17 @@ function importSelection(
   declaration: Extract<Node, { type: 'ImportDeclaration' }>,
   sourceFile: File
 ): Selection | undefined {
-  if (!declaration.specifiers.length) {
-    // Babel represents both `import 'x'` and `import {} from 'x'` with an
-    // empty specifier list. Tokens distinguish them even with comments.
-    const tokens = (sourceFile.tokens ?? []) as {
-      start: number
-      end: number
-      type: { label?: string } | string
-    }[]
-    const hasBraces = tokens.some(
-      (token) =>
-        token.start >= declaration.start! &&
-        token.end <= declaration.source.start! &&
-        typeof token.type !== 'string' &&
-        token.type.label === '{'
-    )
-    return hasBraces ? undefined : { kind: 'side-effect' }
-  }
   if (declaration.importKind === 'type') return undefined
+  // Both bare imports and empty value imports execute their module.
+  if (!declaration.specifiers.length) return { kind: 'side-effect' }
   const names = new Set<string>()
   for (const specifier of declaration.specifiers) {
     if (specifier.type === 'ImportDefaultSpecifier') names.add('default')
-    else if (specifier.type === 'ImportNamespaceSpecifier')
-      return namespaceSelection(sourceFile, specifier.local, declaration)
-    else if (specifier.importKind !== 'type')
+    else if (specifier.type === 'ImportNamespaceSpecifier') {
+      const namespace = namespaceSelection(sourceFile, specifier.local, declaration)
+      if (namespace?.kind === 'all') return namespace
+      if (namespace?.kind === 'named') for (const name of namespace.names) names.add(name)
+    } else if (specifier.importKind !== 'type')
       names.add(
         specifier.imported.type === 'Identifier'
           ? specifier.imported.name
