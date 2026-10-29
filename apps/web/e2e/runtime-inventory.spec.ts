@@ -109,7 +109,7 @@ for (const theme of ['light', 'dark'] as const)
       expect(
         await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)
       ).toBe(true)
-      const panel = page.locator('#settings-panel-workspace-connections')
+      const panel = dialog.getByRole('tabpanel', { name: 'Connections', exact: true })
       expect(
         await panel.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)
       ).toBe(true)

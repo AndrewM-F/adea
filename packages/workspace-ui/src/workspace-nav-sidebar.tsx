@@ -58,7 +58,7 @@ import {
 import { WorkspaceNav } from '@adea-ai/workspace-nav/workspace-nav'
 
 import { keyedRows } from './keyed-rows'
-import { platformModifierKey } from './keyboard-shortcuts'
+import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { createProjectShare, ProjectShareHost, type ProjectShareContext } from './project-share'
 import { SidebarToggleButton } from './sidebar-toggle-button'
 import type { WorkspaceBreadcrumb } from './workspace-breadcrumbs'

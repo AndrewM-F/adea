@@ -16,7 +16,7 @@ import type { Plugin } from 'vite'
 
 /** Shared UI the server-rendered pages import; these keep the hydratable compile. */
 const SERVER_RENDERED_UI =
-  /\/components\/(?:appearance-host|ui\/(?:alert|button|field|input|label|text-link|toggle|toggle-group|typography)\/)/
+  /\/components\/ui\/(?:alert|button|field|input|label|text-link|toggle|toggle-group|typography)\//
 
 /** The pages the server renders and the client adopts; they keep the hydratable compile. */
 const SERVER_RENDERED_PAGE = /\/(?:sign-in-form|accept-invitation|desktop-auth-complete)\.tsx$/

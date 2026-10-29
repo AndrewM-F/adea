@@ -1,8 +1,10 @@
 import '../../src/start/globals.css'
-import { ThemeProvider } from '@adea-ai/app-ui/components/theme-provider'
+import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { workspaceQueryOptions } from '@adea-ai/data'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
-import { WorkspaceSettingsDialog } from '@adea-ai/workspace-ui/workspace-settings'
+import { ApplicationSettings, defineSettingsSections } from '@adea-ai/app-framework/app-settings'
+import { WorkspaceSettingsPanel } from '@adea-ai/workspace-ui/workspace-settings'
+import { workspaceSettingsSections } from '@adea-ai/workspace-ui/workspace-settings-sections'
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import type { WorkspaceSummary } from '@adea-ai/types'
@@ -102,26 +104,48 @@ const workspaceFor = (id: string) =>
     updatedAt: '2026-10-02T00:00:00.000Z',
   }) as unknown as WorkspaceSummary
 
-render(
-  () => (
-    <ThemeProvider>
-      <QueryClientProvider client={queryClient}>
-        <WorkspaceSettingsDialog
+// The selected section follows the `#settings/<section>` link the spec opens.
+const [section, setSection] = createSignal(
+  window.location.hash.replace(/^#settings\/?/, '') || 'account'
+)
+
+render(() => {
+  // Built once, as the frame builds it: the dialog mounts one panel per section
+  // object, so an identity switch reaches the mounted panel through its props
+  // instead of remounting it.
+  const sections = defineSettingsSections(
+    workspaceSettingsSections({
+      workspaceName: workspaceId,
+      render: (panel) => (
+        <WorkspaceSettingsPanel
+          section={panel}
           accountAuthenticated={principal() !== null}
           accountLabel="Account"
           accountPrincipalId={principal}
           agents={[]}
           busy={false}
-          open
           client={client()}
           onClose={() => undefined}
+          onSelectSection={setSection}
           onOpenAgents={() => undefined}
           onSignIn={() => undefined}
           onSignOut={() => undefined}
           workspace={workspaceFor(workspaceId())}
         />
+      ),
+    })
+  )
+  return (
+    <ThemeProvider>
+      <QueryClientProvider client={queryClient}>
+        <ApplicationSettings
+          open
+          onClose={() => undefined}
+          section={section()}
+          onSectionChange={setSection}
+          sections={sections}
+        />
       </QueryClientProvider>
     </ThemeProvider>
-  ),
-  root
-)
+  )
+}, root)

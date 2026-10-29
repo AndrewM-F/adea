@@ -7,6 +7,26 @@ import {
   workspaceSettingsSections,
 } from '../../../packages/workspace-ui/src/settings-section'
 
+/** A section's panel in the shared Settings dialog, which names each panel by its tab. */
+const settingsPanel = (page: Page, label: string) =>
+  page
+    .getByRole('dialog', { name: 'Settings', exact: true })
+    .getByRole('tabpanel', { name: label, exact: true })
+
+/** The tab and the panel it controls name each other, so the panel is reachable from its tab. */
+async function expectTabControlsPanel(
+  page: Page,
+  tab: ReturnType<Page['getByRole']>,
+  label: string
+) {
+  const panel = settingsPanel(page, label)
+  await expect(panel).toBeVisible()
+  const panelId = await panel.getAttribute('id')
+  expect(panelId).toBeTruthy()
+  await expect(tab).toHaveAttribute('aria-controls', panelId!)
+  await expect(panel).toHaveAttribute('aria-labelledby', (await tab.getAttribute('id'))!)
+}
+
 /**
  * Pins the Input & notifications regression (round 4): mounting that section
  * used to throw `useSound must be used within <SoundProvider>` from the
@@ -81,16 +101,7 @@ test('every settings section survives missing desktop services and repeated navi
     })
     await tab.click()
     await expect(tab).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator(`#settings-panel-${section}`)).toBeVisible()
-    await expect(tab).toHaveAttribute('aria-controls', `settings-panel-${section}`)
-    await expect(page.locator(`#settings-panel-${section}`)).toHaveAttribute(
-      'aria-labelledby',
-      (await tab.getAttribute('id'))!
-    )
-    if (section === 'appearance')
-      await expect(dialog.getByRole('status')).toHaveText(
-        'Appearance settings are unavailable in this view.'
-      )
+    await expectTabControlsPanel(page, tab, settingsSectionLabels[section])
     await expect(dialog).toBeVisible()
     expect(errors).toEqual([])
   }
@@ -99,21 +110,23 @@ test('every settings section survives missing desktop services and repeated navi
   await page.getByRole('button', { name: 'Open settings fixture', exact: true }).click()
   await expect(dialog).toBeVisible()
   await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
-  await expect(page.locator('#settings-panel-input-notifications')).toBeVisible()
+  await expect(settingsPanel(page, 'Input & notifications')).toBeVisible()
   expect(errors).toEqual([])
 })
 
-test('the appearance fallback updates its host theme when a provider is present', async ({
-  page,
-}) => {
+test('the Appearance section updates its host theme through the provider', async ({ page }) => {
   const errors = await openSettingsHarness(page, undefined, false, false, false, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await dialog.getByRole('tab', { name: 'Appearance', exact: true }).click()
-  await dialog.getByLabel('Dark', { exact: true }).click()
+  // The framework's appearance editor previews a mode on the host as soon as it is picked.
+  const modes = settingsPanel(page, 'Appearance').getByRole('radiogroup', {
+    name: 'Appearance mode',
+    exact: true,
+  })
+  await modes.getByText('Dark', { exact: true }).click()
   await expect(page.locator('html')).toHaveClass(/dark/)
-  await dialog.getByLabel('Light', { exact: true }).click()
+  await modes.getByText('Light', { exact: true }).click()
   await expect(page.locator('html')).not.toHaveClass(/dark/)
-  await expect(dialog.getByText('Appearance settings are unavailable in this view.')).toHaveCount(0)
   expect(errors).toEqual([])
 })
 
@@ -130,7 +143,7 @@ test('a rejected microphone permission check stays recoverable and retries', asy
   await expect(dialog.getByRole('button', { name: 'granted', exact: true })).toBeVisible()
   await expect(dialog.getByRole('alert')).toHaveCount(0)
   await dialog.getByRole('tab', { name: 'Privacy & data' }).click()
-  await expect(page.locator('#settings-panel-privacy-data')).toBeVisible()
+  await expect(settingsPanel(page, 'Privacy & data')).toBeVisible()
   expect(errors).toEqual([])
 })
 
@@ -165,7 +178,7 @@ test('the Input & notifications section renders without the app sound providers'
     'aria-selected',
     'true'
   )
-  const panel = page.locator('#settings-panel-input-notifications')
+  const panel = settingsPanel(page, 'Input & notifications')
   await expect(panel).toBeVisible()
   await expect(panel.getByText('Composer dictation')).toBeVisible()
   await expect(panel.getByText('Dictation language')).toBeVisible()
@@ -185,10 +198,10 @@ test('leaving and re-entering the section keeps the dialog operable', async ({ p
   const errors = await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await page.getByRole('tab', { name: 'Privacy & data' }).click()
-  await expect(page.locator('#settings-panel-privacy-data')).toBeVisible()
+  await expect(settingsPanel(page, 'Privacy & data')).toBeVisible()
   await page.getByRole('tab', { name: 'Input & notifications' }).click()
   await expect(dialog).toBeVisible()
-  await expect(page.locator('#settings-panel-input-notifications')).toBeVisible()
+  await expect(settingsPanel(page, 'Input & notifications')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Check microphone' })).toBeVisible()
   expect(errors).toEqual([])
 })
@@ -198,7 +211,7 @@ test('desktop settings stay operable with a missing preferences file and null sa
 }) => {
   const errors = await openSettingsHarness(page, undefined, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
-  const inputPanel = page.locator('#settings-panel-input-notifications')
+  const inputPanel = settingsPanel(page, 'Input & notifications')
   const locale = inputPanel.getByRole('textbox', { name: 'Dictation language' })
   await expect(locale).toHaveValue('')
   const mentions = inputPanel.getByRole('switch', { name: 'Mention notifications' })
@@ -251,7 +264,7 @@ test('missing desktop bridge degrades private health and System Settings actions
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('tab', { name: 'Privacy & data', exact: true }).click()
-  await expect(page.locator('#settings-panel-privacy-data')).toContainText(
+  await expect(settingsPanel(page, 'Privacy & data')).toContainText(
     'Unavailable in this app or on this device.'
   )
   await dialog.getByRole('tab', { name: 'Permissions', exact: true }).click()
@@ -266,17 +279,21 @@ test('missing desktop bridge degrades private health and System Settings actions
   )
   await expect(openSystemSettings).toBeEnabled()
   await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
-  await expect(page.locator('#settings-panel-input-notifications')).toBeVisible()
+  await expect(settingsPanel(page, 'Input & notifications')).toBeVisible()
   expect(errors).toEqual([])
 })
 
 test('Settings holds a Workspaces group between Account and Workflows', async ({ page }) => {
-  const errors = await openSettingsHarness(page)
+  // With the theme provider the framework's Appearance section is listed too, after Account.
+  const errors = await openSettingsHarness(page, undefined, false, false, false, true)
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
   const tablist = dialog.getByRole('tablist', { name: 'Settings sections' })
-  await expect(tablist.getByRole('tab')).toHaveText(
-    settingsSections.map((section) => settingsSectionLabels[section])
-  )
+  const adeaLabels = settingsSections.map((section) => settingsSectionLabels[section])
+  await expect(tablist.getByRole('tab')).toHaveText([
+    adeaLabels[0]!,
+    'Appearance',
+    ...adeaLabels.slice(1),
+  ])
   const labels = await tablist.getByRole('tab').allTextContents()
   expect(labels.indexOf('Your workspaces')).toBeGreaterThan(labels.indexOf('Appearance'))
   expect(labels.indexOf('Your workspaces')).toBeLessThan(labels.indexOf('Agents'))
@@ -328,18 +345,13 @@ test('every workspace settings section renders standalone and keeps its deep lin
     })
     await tab.click()
     await expect(tab).toHaveAttribute('aria-selected', 'true')
-    await expect(page.locator(`#settings-panel-workspace-${section}`)).toBeVisible()
-    await expect(tab).toHaveAttribute('aria-controls', `settings-panel-workspace-${section}`)
-    await expect(page.locator(`#settings-panel-workspace-${section}`)).toHaveAttribute(
-      'aria-labelledby',
-      (await tab.getAttribute('id'))!
-    )
+    await expectTabControlsPanel(page, tab, workspaceSettingsSectionLabels[section])
+    // Each workspace section names the workspace it configures.
     await expect(
-      dialog.getByRole('heading', {
-        name: workspaceSettingsSectionLabels[section],
-        level: 3,
-        exact: true,
-      })
+      settingsPanel(page, workspaceSettingsSectionLabels[section]).getByText(
+        'Settings for Settings harness',
+        { exact: true }
+      )
     ).toBeVisible()
     await expect(page).toHaveURL(new RegExp(`#settings/workspace-${section}$`))
     expect(errors).toEqual([])
@@ -360,7 +372,7 @@ test('every workspace settings section renders standalone and keeps its deep lin
 test('General saves workspace identity changes as they are made', async ({ page }) => {
   const errors = await openWorkspaceSettingsHarness(page, 'general')
   await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible()
-  const panel = page.locator('#settings-panel-workspace-general')
+  const panel = settingsPanel(page, 'General')
   await expect(panel.getByRole('status', { name: 'Workspace identity save status' })).toHaveText(
     'Changes save as you make them.'
   )
@@ -405,7 +417,7 @@ test('General saves workspace identity changes as they are made', async ({ page 
 
 test('a host without workspace updates renders General read-only', async ({ page }) => {
   const errors = await openWorkspaceSettingsHarness(page, 'general', true)
-  const panel = page.locator('#settings-panel-workspace-general')
+  const panel = settingsPanel(page, 'General')
   await expect(panel.getByRole('textbox', { name: 'Workspace name' })).toBeDisabled()
   await expect(panel.getByText('Changes save as you make them.')).toHaveCount(0)
   await expect(panel.getByRole('group', { name: 'Virtual world' })).toBeVisible()
@@ -497,7 +509,7 @@ test('Cloud connections adds a connection with a write-only secret, rotates and 
   page,
 }) => {
   const errors = await openControlPlaneHarness(page, 'scoped', 'connections')
-  const panel = page.locator('#settings-panel-workspace-connections')
+  const panel = settingsPanel(page, 'Connections')
   await expect(panel.getByRole('heading', { name: 'Cloud' })).toBeVisible()
   await expect(panel.getByText('connector:github · revision 1 · added 2026-10-06')).toBeVisible()
 
@@ -547,7 +559,7 @@ test('an unconfigured deployment explains why cloud connections are unavailable'
   page,
 }) => {
   const errors = await openControlPlaneHarness(page, 'unavailable', 'connections')
-  const connections = page.locator('#settings-panel-workspace-connections')
+  const connections = settingsPanel(page, 'Connections')
   await expect(connections.getByText(/The Control Plane is unavailable right now/u)).toBeVisible()
   await expect(connections.getByRole('button', { name: 'Add cloud connection…' })).toHaveCount(0)
   expect(errors).toEqual([])
@@ -572,14 +584,14 @@ function parseColor(value: string): number[] {
   return (value.match(/\d+(\.\d+)?/g) ?? []).map(Number).slice(0, 3)
 }
 
-test('settings headers and notes keep the shared palette and sized marks', async ({ page }) => {
+test('settings notes keep the shared palette and sized marks', async ({ page }) => {
   await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog).toBeVisible()
   // The Input & notifications section ships a note with a leading mark. It is
   // the library Alert in a non-urgent `note` role, so it must not add to the
   // page's `alert` count.
-  const panelLocator = page.locator('#settings-panel-input-notifications')
+  const panelLocator = settingsPanel(page, 'Input & notifications')
   const noteLocator = panelLocator.getByRole('note').filter({
     hasText: 'Notification clicks will use canonical Project',
   })
@@ -589,25 +601,24 @@ test('settings headers and notes keep the shared palette and sized marks', async
   const iconLocator = noteLocator.locator('[data-slot="alert-icon"] svg')
   await expect(iconLocator).toBeVisible()
   const probe = await page.evaluate(() => {
-    const panel = document.querySelector('#settings-panel-input-notifications')
-    const header = panel?.querySelector('.conventional-settings-panel > header')
-    const headerIcon = header?.querySelector('svg')
+    const panel = document.querySelector('[role="dialog"] [role="tabpanel"]')
     const noteIcon = panel?.querySelector(
       '[data-slot="alert"][role="note"] [data-slot="alert-icon"] svg'
     )
     const root = getComputedStyle(document.documentElement)
     return {
       primaryToken: root.getPropertyValue('--primary').trim(),
-      headerIconColor: headerIcon ? getComputedStyle(headerIcon).color : null,
+      accentAlias: panel ? getComputedStyle(panel).getPropertyValue('--cw-accent-strong') : null,
       noteIconWidth: noteIcon ? getComputedStyle(noteIcon).width : null,
       noteIconHeight: noteIcon ? getComputedStyle(noteIcon).height : null,
     }
   })
   // The settings dialogs portal beside the workspace frame, so the palette
   // must resolve where the portaled content can see it: the shared --cw-*
-  // aliases resolve at :root (#1115). An alias that resolves empty leaves the
-  // header mark foreground-toned.
-  expect(parseColor(probe.headerIconColor!)).toEqual(parseColor(probe.primaryToken))
+  // aliases resolve at :root (#1115). An alias that resolves empty inside the
+  // portaled panel leaves its accent marks foreground-toned.
+  expect(probe.accentAlias?.trim()).toBeTruthy()
+  expect(parseColor(probe.accentAlias!)).toEqual(parseColor(probe.primaryToken))
   // The note's mark is sized by the Alert, not lucide's 24px default.
   const noteIconWidth = Number.parseFloat(probe.noteIconWidth!)
   expect(noteIconWidth).toBeGreaterThan(0)
@@ -658,7 +669,8 @@ test('opening another workspace settings section resets its panel scroll positio
   await page.setViewportSize({ width: 390, height: 540 })
   const errors = await openControlPlaneHarness(page, 'scoped', 'connections')
   const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
-  const scrollport = dialog.locator('.conventional-settings-panel')
+  // The shared settings layout scrolls its panels in one viewport beside the navigation.
+  const scrollport = dialog.locator('[data-slot="settings-layout-panels"]')
   await expect
     .poll(() => scrollport.evaluate((element) => element.scrollHeight - element.clientHeight))
     .toBeGreaterThan(100)
@@ -667,10 +679,13 @@ test('opening another workspace settings section resets its panel scroll positio
   })
   await expect.poll(() => scrollport.evaluate((element) => element.scrollTop)).toBe(100)
   await dialog.getByRole('tab', { name: 'General', exact: true }).click()
-  await expect(page.locator('#settings-panel-workspace-general')).toBeVisible()
+  await expect(settingsPanel(page, 'General')).toBeVisible()
   await expect.poll(() => scrollport.evaluate((element) => element.scrollTop)).toBe(0)
-  await expect(dialog.getByRole('heading', { name: 'General', exact: true })).toBeInViewport({
-    ratio: 0.99,
-  })
+  // The panel opens at its top: its opening description is in view.
+  await expect(
+    settingsPanel(page, 'General').getByText('How this workspace looks and where it opens.', {
+      exact: true,
+    })
+  ).toBeInViewport({ ratio: 0.99 })
   expect(errors).toEqual([])
 })

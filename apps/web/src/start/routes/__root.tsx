@@ -1,7 +1,7 @@
 import { createRootRoute, HeadContent, Outlet, Scripts } from '@tanstack/solid-router'
 import { HydrationScript } from 'solid-js/web'
 import type { JSX } from 'solid-js'
-import { ThemeScript } from '@adea-ai/app-ui/components/theme-provider'
+import { ThemeScript } from '@adea-ai/app-framework/appearance-host'
 import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 import '../globals.css'

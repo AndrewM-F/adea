@@ -1,9 +1,6 @@
 import type { Accessor } from 'solid-js'
 import { createEffect, createSignal, Show } from 'solid-js'
-import type {
-  VersionDialogAdapter,
-  VersionDialogChannelActions,
-} from '@adea-ai/app-ui/components/version-dialog'
+import { nativeUpdateAdapter } from '@adea-ai/app-framework/update-adapter'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
 import type { UpdatesService } from '@adea-ai/workspace-ui/platform'
 import lazyComponent from './lazy-component'
@@ -13,56 +10,19 @@ import {
   getDesktopUpdateStatus,
   installDesktopUpdate,
   isDesktopRuntime,
-  type DesktopUpdate,
 } from '../lib/desktop-update'
 import { withSyntheticDownloadProgress } from '../lib/desktop-update-progress'
 import { version as packageVersion } from '../../package.json'
 
-const SharedVersionDialog = lazyComponent(() =>
-  import('@adea-ai/app-ui/components/version-dialog').then((module) => module.VersionDialog)
+// Deferred like the dialog itself: the boot graph only carries the badge seed
+// until the user first opens Version & updates.
+const ApplicationUpdateSurface = lazyComponent(() =>
+  import('@adea-ai/app-framework/update-surface').then((module) => module.ApplicationUpdateSurface)
 )
 
-// Deferred like the dialog itself: a static import of the update-dialog barrel
-// would pull the visual updater module into the boot graph, and the boot graph
-// must only carry the badge seed until the user first opens the dialog.
-const SharedUpdateChannelControl = lazyComponent(() =>
-  import('@adea-ai/ui/components/composites/update-dialog').then(
-    (module) => module.UpdateChannelControl
-  )
-)
-
-/**
- * Mirror every updater answer into the shared update-pending state the rail
- * and the account menu read for their dot badge. The version dialog owns the
- * only update-checker; mirroring here keeps exactly one source of truth and
- * never issues a second check on its own.
- */
-function noteUpdatePending(update: DesktopUpdate): void {
-  noteUpdatePhase(update.phase)
-}
-
-function mirrorUpdatePending(adapter: VersionDialogAdapter): VersionDialogAdapter {
-  return {
-    ...adapter,
-    check: async () => {
-      const update = await adapter.check()
-      noteUpdatePending(update)
-      return update
-    },
-    getStatus: async () => {
-      const update = await adapter.getStatus()
-      noteUpdatePending(update)
-      return update
-    },
-    install: async (expectedVersion) => {
-      const update = await adapter.install(expectedVersion)
-      noteUpdatePending(update)
-      return update
-    },
-  }
-}
-
-const desktopUpdateAdapter: VersionDialogAdapter = mirrorUpdatePending({
+// The shell answers in snake_case; the framework bridge maps it to the shared
+// dialog's state and drops per-release notes, so that section stays hidden.
+const desktopUpdateAdapter = nativeUpdateAdapter({
   ...withSyntheticDownloadProgress({
     check: checkDesktopUpdate,
     getStatus: getDesktopUpdateStatus,
@@ -73,6 +33,9 @@ const desktopUpdateAdapter: VersionDialogAdapter = mirrorUpdatePending({
   // it never learns about progress between install start and end.
   pollIntervalMs: 400,
 })
+
+/** Adea's names for the release channels: the pre-release feed ships daily. */
+const channelLabels = { 'pre-release': 'Daily' } as const
 
 export function VersionDialog(props: {
   channelService?: UpdatesService
@@ -89,31 +52,18 @@ export function VersionDialog(props: {
     if (props.open) setHasOpened(true)
   })
 
-  const channelService = props.channelService
-  // The dialog stays mounted after its first open, so reloadOn re-reads the
-  // stored channel whenever it reopens — the channel can move outside the
-  // dialog (a CLI writing the same setting) while it sits closed.
-  const channelControl = channelService
-    ? (actions: VersionDialogChannelActions) => (
-        <SharedUpdateChannelControl
-          controls={actions}
-          labels={{ 'pre-release': 'Daily' }}
-          read={() => channelService.channel()}
-          persist={(value) => channelService.setChannel(value)}
-          reloadOn={() => props.open}
-        />
-      )
-    : undefined
-
   return (
     <Show when={hasOpened()}>
-      <SharedVersionDialog
+      <ApplicationUpdateSurface
         adapter={desktopUpdateAdapter}
-        appIcon="/icon.svg"
-        channelControl={channelControl}
-        fallbackVersion={packageVersion}
+        identity={{ name: 'Adea', icon: '/icon.svg', version: packageVersion }}
+        channel={props.channelService}
+        channelLabels={channelLabels}
+        // Every updater answer feeds the rail's pending-update dot: the dialog
+        // owns the only update-checker, so the badge never runs a second one.
+        onUpdateState={(state) => noteUpdatePhase(state.phase)}
+        open={props.open ?? false}
         onOpenChange={props.onOpenChange}
-        open={props.open}
         restoreFocusRef={props.restoreFocusRef}
       />
     </Show>

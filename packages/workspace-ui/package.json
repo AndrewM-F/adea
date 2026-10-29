@@ -83,12 +83,12 @@
       "import": "./dist/workspace-settings.js",
       "default": "./dist/workspace-settings.js"
     },
-    "./workspace-settings-section": {
-      "types": "./dist/workspace-settings-section.d.ts",
-      "solid": "./src/workspace-settings-section.ts",
-      "development": "./src/workspace-settings-section.ts",
-      "import": "./dist/workspace-settings-section.js",
-      "default": "./dist/workspace-settings-section.js"
+    "./workspace-settings-sections": {
+      "types": "./dist/workspace-settings-sections.d.ts",
+      "solid": "./src/workspace-settings-sections.tsx",
+      "development": "./src/workspace-settings-sections.tsx",
+      "import": "./dist/workspace-settings-sections.js",
+      "default": "./dist/workspace-settings-sections.js"
     },
     "./conventional-workspace-shell": {
       "types": "./dist/conventional-workspace-shell.d.ts",
@@ -198,6 +198,7 @@
   },
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
+    "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.12.0/adea-ai-app-framework-0.12.0.tgz",
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/audio": "workspace:*",
     "@adea-ai/data": "workspace:*",

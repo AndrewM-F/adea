@@ -1,8 +1,8 @@
 import '../../src/start/globals.css'
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
-import { ThemeProvider } from '@adea-ai/app-ui/components/theme-provider'
-import { AppearanceControl } from '@adea-ai/dev-view/appearance'
+import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
+import { AppearanceControl } from '@adea-ai/app-framework/appearance-surface'
 
 function Harness() {
   const [open, setOpen] = createSignal(false)

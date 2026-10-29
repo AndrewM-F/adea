@@ -110,9 +110,9 @@ test('a guest can use a workspace before opening the optional persistence flow',
   // shortcuts-and-resources dialog; both are available to guests.
   await expect(accountMenu.getByRole('menuitem', { name: 'Send Feedback' })).toBeEnabled()
   await expect(accountMenu.getByRole('menuitem', { name: 'Updates' })).toHaveCount(0)
-  // The settings chord follows the running OS — ⌘, on Apple platforms, Ctrl,
+  // The settings chord follows the running OS — ⌘, on Apple platforms, Ctrl+,
   // elsewhere — so the glyph is matched, not spelled.
-  await expect(accountMenu.getByRole('menuitem', { name: 'Settings' })).toContainText(/(⌘|Ctrl),/)
+  await expect(accountMenu.getByRole('menuitem', { name: 'Settings' })).toContainText(/(⌘|Ctrl\+),/)
   await accountMenu.getByRole('menuitem', { name: 'About' }).click()
   const about = page.getByRole('dialog', { name: 'About Adea' })
   await expect(about).toBeVisible()
@@ -157,8 +157,6 @@ test('a guest can use a workspace before opening the optional persistence flow',
   const settings = page.getByRole('dialog', { name: 'Settings' })
   await expect(settings).toBeVisible()
   await expect(page).toHaveURL(/view=chat/)
-  // The mark is two images, one per appearance; only the one for this appearance is shown.
-  await expect(settings.locator('[data-slot="dialog-header"] img:visible')).toHaveCount(1)
   const signInButton = settings.getByRole('button', { name: 'Sign in', exact: true })
   await expect(signInButton).toBeVisible()
 

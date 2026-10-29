@@ -278,8 +278,9 @@ describe('desktop packaging and single-UI client boundary', () => {
     expect(desktop).toContain('account: {')
     expect(desktop).toContain('onSignIn:')
     expect(desktop).toContain('onSignOut:')
-    expect(navigation).toContain("openSettings('account')")
-    expect(rail).toContain('<AccountMenu')
+    // The framework's account menu opens Settings on Adea's Account section.
+    expect(navigation).toContain("defaultSection: 'account'")
+    expect(rail).toContain('{props.accountMenu}')
     // Notifications lives in the top bar now; the rail must not grow a second
     // disabled entry for it.
     expect(rail).not.toContain('Notifications (coming soon)')
@@ -336,19 +337,14 @@ describe('desktop packaging and single-UI client boundary', () => {
       join(root, 'apps/web/src/components/version-dialog.tsx'),
       'utf8'
     )
-    const sharedVersion = await readFile(
-      join(root, 'packages/ui/src/components/version-dialog.tsx'),
-      'utf8'
-    )
 
-    // One dialog: the desktop update surface is the flag-guarded adapter on the
-    // same component the web app renders.
-    expect(webVersion).toContain('@adea-ai/app-ui/components/version-dialog')
+    // One dialog: the desktop update surface is the framework's shared update
+    // surface over the native snake_case bridge, behind the desktop flag.
+    expect(webVersion).toContain('@adea-ai/app-framework/update-surface')
+    expect(webVersion).toContain('nativeUpdateAdapter')
     expect(webVersion).toContain('isDesktopRuntime')
+    expect(webVersion).toContain("'pre-release': 'Daily'")
     expect(navigation).toContain('<VersionDialog')
-    expect(sharedVersion).toContain('@adea-ai/ui/components/composites/update-dialog')
-    expect(sharedVersion).toContain('<UpdateDialog')
-    expect(sharedVersion).toContain('createUpdateDialogAdapter')
     // The public component now owns the complete presentation. Keep the same
     // changelog/release assertions against the actual installed consumer entry.
     const consumerEntry = Bun.resolveSync(
@@ -388,10 +384,6 @@ describe('desktop packaging and single-UI client boundary', () => {
       join(root, 'packages/workspace-ui/src/global-workspace-rail.tsx'),
       'utf8'
     )
-    const accountMenu = await readFile(
-      join(root, 'packages/workspace-ui/src/account-menu.tsx'),
-      'utf8'
-    )
     const settings = await readFile(
       join(root, 'packages/workspace-ui/src/workspace-settings.tsx'),
       'utf8'
@@ -399,24 +391,30 @@ describe('desktop packaging and single-UI client boundary', () => {
 
     expect(workspaceMount).toContain('<SoundProvider>')
     expect(workspaceMount).toContain('<ThemeProvider>')
-    expect(navigation).toContain('WorkspaceSettingsOverlay')
+    expect(navigation).toContain('<ApplicationUtilities')
+    // Settings attaches self-hosted hosts to the account the lane's own session
+    // names, never to the shell's bootstrap cache, which can outlive a sign-out.
+    const settingsMount =
+      /<WorkspaceSettingsSection[\s\S]*?accountPrincipalId=\{([\s\S]*?)\}\s+busy=/.exec(navigation)
+    expect(settingsMount?.[1]).toContain('props.accountPrincipalId')
+    expect(settingsMount?.[1]).not.toContain('bootstrap')
     expect(globalRail).toContain('aria-label="Global navigation"')
     expect(globalRail).toContain("'Virtual view'")
     expect(globalRail).toContain("'Chat view'")
     // Appearance is a settings section, not a rail entry (#425): the rail
-    // keeps the App Library, and the appearance editor is injected into the
-    // settings dialog instead.
+    // keeps the App Library, and the framework's appearance editor renders in
+    // the shared settings dialog instead.
     expect(globalRail).not.toContain('label="Appearance"')
     expect(globalRail).toContain('label="App Library"')
-    expect(settings).toContain('appearancePanel')
-    // The account trigger is a SideRailButton that receives the accessible
-    // label through its `label` prop, rendered as the trigger's aria-label.
-    expect(accountMenu).toContain('label="User settings"')
-    // The updates item stays reachable: the adapter forwards the updates
-    // handoff into the shared composite's after-close support — and keeps the
-    // row enabled when no handoff exists — so the updates dialog still reopens
-    // from its stable trigger.
-    expect(accountMenu).toContain('onUpdates: props.onOpenUpdates')
+    expect(settings).toContain('@adea-ai/app-framework/appearance-surface')
+    // The framework's account menu is the rail's account trigger, named
+    // "User settings"; the menu draws no Appearance item of its own.
+    expect(navigation).toContain("label: 'User settings'")
+    expect(navigation).toContain('appearance: false')
+    // Updates are desktop-only: desktop hands the item to Adea's own update
+    // surface, and the web menu leaves it out.
+    expect(navigation).toContain("updates: props.platform === 'desktop' ? 'always' : 'updater'")
+    expect(navigation).toContain('props.account.onOpenUpdates?.(opener)')
     expect(desktopEntry).toContain('onOpenUpdates: () => props.onUpdatesOpenChange(true)')
     expect(webStyles).not.toContain('max-width: calc(100vw - 2.5rem)')
   })

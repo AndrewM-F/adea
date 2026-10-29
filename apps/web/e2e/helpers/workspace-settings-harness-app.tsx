@@ -3,8 +3,17 @@ import { createSignal, Show, onCleanup, onMount } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { render } from 'solid-js/web'
-import { WorkspaceSettingsDialog } from '@adea-ai/workspace-ui/workspace-settings'
-import { ThemeProvider } from '@adea-ai/app-ui/components/theme-provider'
+import { ApplicationSettings, defineSettingsSections } from '@adea-ai/app-framework/app-settings'
+import {
+  WorkspaceSettingsPanel,
+  type WorkspaceSettingsPanelProps,
+} from '@adea-ai/workspace-ui/workspace-settings'
+import {
+  appearanceSettingsPlacement,
+  settingsSectionHash,
+  workspaceSettingsSections,
+} from '@adea-ai/workspace-ui/workspace-settings-sections'
+import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { AgentHqQueryProvider } from '@adea-ai/data/provider'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
@@ -216,13 +225,17 @@ const initialWorkspace: WorkspaceSummary = {
 
 /**
  * Mounts the settings dialog with no application providers above it —
- * deliberately: the harness pins the dialog's contract that every section
- * renders standalone. The deep link (#settings/<section>) the dialog reads on
+ * deliberately: the harness pins the dialog's contract that every Adea section
+ * renders standalone. The framework's Appearance section is the exception: it
+ * needs the theme provider the app always mounts, so it is listed only when the
+ * spec asks for that provider. The deep link (#settings/<section>) the dialog reads on
  * open decides the active tab, so the spec opens this page straight onto the
  * section it exercises. The workspace sections (`#settings/workspace-*`, and the
  * retired `#workspace-settings/<section>` links) open in this same dialog.
  */
 function Harness() {
+  const themeProvider =
+    document.querySelector('#harness-root')?.hasAttribute('data-theme-provider') ?? false
   const missingDesktopBridge = document
     .querySelector('#harness-root')
     ?.hasAttribute('data-missing-desktop-bridge')
@@ -230,6 +243,22 @@ function Harness() {
   const [open, setOpen] = createSignal(
     !document.querySelector('#harness-root')?.hasAttribute('data-plugins-skills')
   )
+  // The framework dialog renders Adea's sections; like the frame, the harness keeps the
+  // selected section on the `#settings/<section>` link.
+  const [section, setSection] = createSignal(
+    window.location.hash.replace(/^#settings\/?/, '') || 'account'
+  )
+  // Closing drops the `#settings/<section>` link, as the frame does.
+  const closeSettings = () => {
+    setOpen(false)
+    if (window.location.hash.startsWith('#settings'))
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+  }
+  const selectSection = (next: string) => {
+    setSection(next)
+    if (window.location.hash !== settingsSectionHash(next))
+      window.history.replaceState(null, '', settingsSectionHash(next))
+  }
   const [workspace, setWorkspace] = createSignal({
     ...initialWorkspace,
     isPersonal: document.querySelector('#harness-root')?.hasAttribute('data-personal') ?? false,
@@ -293,6 +322,76 @@ function Harness() {
     window.addEventListener('runtime-fixture-switch-scope', switchScope)
     onCleanup(() => window.removeEventListener('runtime-fixture-switch-scope', switchScope))
   })
+  const panelProps = (): Omit<WorkspaceSettingsPanelProps, 'section'> => ({
+    accountAuthenticated: false,
+    accountLabel: 'Guest',
+    agents: [],
+    busy: false,
+    client: client(),
+    onClose: closeSettings,
+    onSelectSection: selectSection,
+    onOpenAgents: () => undefined,
+    onSignIn: () => undefined,
+    onSignOut: () => undefined,
+    workspace: workspace(),
+    workspaces: workspaceOrder(),
+    onSwitchWorkspace: (next) => {
+      const root = document.querySelector('#harness-root')!
+      root.setAttribute('data-switched-workspace', next.id)
+      setWorkspace(next)
+    },
+    onCreateWorkspace: () => {
+      document.querySelector('#harness-root')!.setAttribute('data-create-workspace', '')
+    },
+    onOpenWorkspace: async (id) => {
+      const root = document.querySelector('#harness-root')!
+      openCalls += 1
+      root.setAttribute('data-open-calls', String(openCalls))
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      // A staged failure covers the first attempt only, so the retry is reachable.
+      if (root.hasAttribute('data-open-failure') && openCalls === 1) return false
+      root.setAttribute('data-opened-workspace', id)
+      return true
+    },
+    ...(document.querySelector('#harness-root')?.hasAttribute('data-read-only')
+      ? {}
+      : { onUpdateWorkspace: updateWorkspace }),
+    permissionsService: missingDesktopBridge ? desktopMacPermissionsService : undefined,
+    services: {
+      ...(missingDesktopBridge ? { privateContent: localContentAuthority } : {}),
+      ...(document
+        .querySelector('#harness-root')
+        ?.matches('[data-microphone-retry], [data-microphone-delayed]')
+        ? { transcription }
+        : {}),
+      ...(document.querySelector('#harness-root')?.hasAttribute('data-desktop-preferences')
+        ? { settings: desktopSettings }
+        : {}),
+    },
+  })
+  // Built once, as the frame builds it: the dialog mounts one panel per section
+  // object, so the list follows the workspace through accessors instead of being
+  // rebuilt when it changes.
+  const adeaSections = workspaceSettingsSections({
+    workspaceName: () => workspace().name,
+    render: (panel) => <WorkspaceSettingsPanel {...panelProps()} section={panel} />,
+  })
+  // The framework's Appearance section needs its theme provider, which the app always
+  // mounts; with one present the harness lists it where the frame places it.
+  const sections = defineSettingsSections(
+    themeProvider
+      ? [
+          ...adeaSections.slice(0, appearanceSettingsPlacement.position),
+          {
+            id: 'appearance',
+            label: 'Appearance',
+            group: appearanceSettingsPlacement.group,
+            render: () => <WorkspaceSettingsPanel {...panelProps()} section="appearance" />,
+          },
+          ...adeaSections.slice(appearanceSettingsPlacement.position),
+        ]
+      : adeaSections
+  )
   return (
     <>
       <Button onClick={() => setOpen(true)}>Open settings fixture</Button>
@@ -323,52 +422,12 @@ function Harness() {
           skills={{ client: client(), workspaceId: workspace().id }}
         />
       </Show>
-      <WorkspaceSettingsDialog
+      <ApplicationSettings
         open={open()}
-        accountAuthenticated={false}
-        accountLabel="Guest"
-        agents={[]}
-        busy={false}
-        client={client()}
-        onClose={() => setOpen(false)}
-        onOpenAgents={() => undefined}
-        onSignIn={() => undefined}
-        onSignOut={() => undefined}
-        workspace={workspace()}
-        workspaces={workspaceOrder()}
-        onSwitchWorkspace={(next) => {
-          const root = document.querySelector('#harness-root')!
-          root.setAttribute('data-switched-workspace', next.id)
-          setWorkspace(next)
-        }}
-        onCreateWorkspace={() => {
-          document.querySelector('#harness-root')!.setAttribute('data-create-workspace', '')
-        }}
-        onOpenWorkspace={async (id) => {
-          const root = document.querySelector('#harness-root')!
-          openCalls += 1
-          root.setAttribute('data-open-calls', String(openCalls))
-          await new Promise((resolve) => setTimeout(resolve, 100))
-          // A staged failure covers the first attempt only, so the retry is reachable.
-          if (root.hasAttribute('data-open-failure') && openCalls === 1) return false
-          root.setAttribute('data-opened-workspace', id)
-          return true
-        }}
-        {...(document.querySelector('#harness-root')?.hasAttribute('data-read-only')
-          ? {}
-          : { onUpdateWorkspace: updateWorkspace })}
-        permissionsService={missingDesktopBridge ? desktopMacPermissionsService : undefined}
-        services={{
-          ...(missingDesktopBridge ? { privateContent: localContentAuthority } : {}),
-          ...(document
-            .querySelector('#harness-root')
-            ?.matches('[data-microphone-retry], [data-microphone-delayed]')
-            ? { transcription }
-            : {}),
-          ...(document.querySelector('#harness-root')?.hasAttribute('data-desktop-preferences')
-            ? { settings: desktopSettings }
-            : {}),
-        }}
+        onClose={closeSettings}
+        section={section()}
+        onSectionChange={selectSection}
+        sections={sections}
       />
     </>
   )

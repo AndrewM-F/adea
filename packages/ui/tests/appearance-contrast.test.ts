@@ -9,7 +9,7 @@ import {
   tokensAsHex,
 } from '@adea-ai/ui/lib/themes'
 
-import { APPEARANCE_ACCENT_CONTRAST_FLOOR } from '../src/components/appearance-codec'
+import { APPEARANCE_ACCENT_CONTRAST_FLOOR } from '@adea-ai/app-framework/appearance-preferences'
 
 /** The hex the document is written with, which is what a contrast gate measures. */
 function hex(value: string): string {

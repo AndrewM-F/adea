@@ -20,7 +20,6 @@ export function ConventionalWorkspaceEntry(props: {
   taskBoardOnly?: boolean
   /** Chat surfaces without the workspace sidebar; the host renders its own. */
   embedded?: boolean
-  manageSettings?: boolean
   onConsumeDeepLink?: () => void
   /** Forwards the shell's bootstrap-fallback state to the frame's top bar. */
   onBootstrapFallbackChange?: (fallback: boolean) => void
@@ -38,7 +37,6 @@ export function ConventionalWorkspaceEntry(props: {
         restoreFocusRef={props.restoreFocusRef}
         createProjectFlow={props.createProjectFlow}
         deepLink={props.deepLink}
-        manageSettings={props.manageSettings ?? true}
         onBootstrapFallbackChange={props.onBootstrapFallbackChange}
         onConsumeDeepLink={props.onConsumeDeepLink}
         onOpenTaskBoard={props.onOpenTaskBoard}

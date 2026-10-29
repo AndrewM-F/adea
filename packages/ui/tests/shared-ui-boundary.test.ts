@@ -7,21 +7,10 @@ const repositoryFile = (path: string) =>
   readFileSync(join(import.meta.dir, '../../..', path), 'utf8')
 
 describe('private application UI boundary', () => {
-  test('delegates mode selection and roving focus to the published controlled toggle', () => {
-    const toggle = source('components/theme-toggle.tsx')
-    expect(toggle).toContain(
-      "import { ThemeModeToggle, useTheme } from '@adea-ai/ui/components/theme/lazy'"
-    )
-    expect(toggle).toContain('mode={theme.selection().appearance}')
-    expect(toggle).toContain('theme.setSelection({ appearance })')
-    expect(toggle).not.toContain('role="radio"')
-  })
-
   test('shell code reads the shared theme context, not a host copy of it', () => {
     const consumers = [
       'apps/web/src/components/workspace-navigation.tsx',
       'packages/workspace-nav/src/workspace-nav.tsx',
-      'packages/workspace-ui/src/workspace-settings.tsx',
       'packages/ui/src/components/workspace-identity-mark.tsx',
     ]
     for (const path of consumers) {
@@ -34,18 +23,6 @@ describe('private application UI boundary', () => {
     expect(
       repositoryFile('packages/workspace-ui/src/workspace-identity-settings.tsx')
     ).not.toContain('components/theme-provider')
-    // The host view keeps only the V2 seam the appearance editor writes through.
-    const host = source('components/appearance-host.tsx')
-    for (const name of [
-      'resolvedTheme',
-      'setTheme',
-      'variantId',
-      'resolvedMode',
-      'preferences: Accessor',
-    ]) {
-      expect(host).not.toContain(name)
-    }
-    expect(host).not.toContain('export function useOptionalTheme')
     expect(source('components/workspace-accent.ts')).not.toContain('variantId')
   })
 

@@ -37,18 +37,6 @@ const LeadModelPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.LeadModelPane }))
 )
 
-/** What each workspace-scoped settings section says about itself. */
-export function workspaceSectionDescription(
-  section: WorkspaceSettingsSection,
-  workspaceName: string
-): string {
-  return {
-    general: 'How this workspace looks and where it opens.',
-    memory: `Notes for agents working in ${workspaceName}. Nothing becomes memory until you accept it.`,
-    connections: 'Where agents run and how they sign in.',
-  }[section]
-}
-
 /**
  * The body of one workspace-scoped settings section (identity, Memory
  * or Connections) for one workspace. The app Settings dialog mounts it under

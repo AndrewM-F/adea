@@ -9,7 +9,7 @@ import type {
   ApiModelDefaultsSetInput,
 } from '@adea-ai/api-client/model-connections'
 import type { ApiCloudConnectionsResponse } from '@adea-ai/api-client'
-import { ThemeProvider } from '@adea-ai/app-ui/components/theme-provider'
+import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'

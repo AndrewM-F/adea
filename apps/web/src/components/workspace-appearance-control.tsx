@@ -4,7 +4,8 @@ import { createSignal, Show } from 'solid-js'
 import lazyComponent from './lazy-component'
 
 const AppearanceControl = lazyComponent(
-  () => import('@adea-ai/dev-view/appearance').then((module) => module.AppearanceControl),
+  () =>
+    import('@adea-ai/app-framework/appearance-surface').then((module) => module.AppearanceControl),
   { ssr: false, loading: () => <AppearanceLoading /> }
 )
 

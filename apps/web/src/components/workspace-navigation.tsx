@@ -49,7 +49,21 @@ import {
   writeRailPreferences,
 } from '@adea-ai/workspace-ui/rail-preferences'
 import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
-import { isSettingsHash } from '@adea-ai/workspace-ui/workspace-settings-section'
+import {
+  appearanceSettingsPlacement,
+  settingsSectionAlias,
+  settingsSectionHash,
+  workspaceSettingsSections,
+  type SettingsSection,
+} from '@adea-ai/workspace-ui/workspace-settings-sections'
+import type { WorkspaceSettingsPanelProps } from '@adea-ai/workspace-ui/workspace-settings'
+import { updatePending } from '@adea-ai/workspace-ui/update-pending'
+import {
+  ApplicationUtilities,
+  detectShortcutPlatform,
+  settingsShortcutLabel,
+  type ApplicationSettingsConfig,
+} from '@adea-ai/app-framework/app-utilities'
 import {
   createSharedDevUtilityOwner,
   createUnavailableDevUtilityRuntime,
@@ -294,35 +308,19 @@ const RoomDesignerWorkspace = lazyComponent(
   { loading: () => <WorkspaceEntryLoading /> }
 )
 
-const WorkspaceAboutDialog = lazyComponent(
-  () =>
-    import('@adea-ai/ui/components/composites/about-dialog').then(({ AboutDialog }) => AboutDialog),
-  { ssr: false }
-)
-
-const ApplicationHelp = lazyComponent(
-  () => import('@adea-ai/app-framework/app-help').then((module) => module.ApplicationHelp),
-  { ssr: false }
-)
-
 const PluginsDialog = lazyComponent(
   () => import('@adea-ai/workspace-ui/plugins-dialog').then((module) => module.PluginsDialog),
   { ssr: false }
 )
 
-// The appearance surface is a dev-view subpath so opening it never pulls the
-// Dev workspace chunk into Chat/Virtual.
-const AppearancePanel = lazyComponent(
-  () => import('@adea-ai/dev-view/appearance').then((module) => module.AppearancePanel),
-  { ssr: false }
-)
-
-const WorkspaceSettingsDialog = lazyComponent(
+// Each Settings panel is Adea-owned content inside the framework's settings
+// dialog; its chunk loads when Settings first shows a section.
+const WorkspaceSettingsPanel = lazyComponent(
   () =>
     import('@adea-ai/workspace-ui/workspace-settings').then(
-      ({ WorkspaceSettingsDialog: SettingsDialog }) => SettingsDialog
+      ({ WorkspaceSettingsPanel: Panel }) => Panel
     ),
-  { ssr: false }
+  { ssr: false, loading: () => <p role="status">Loading settings…</p> }
 )
 
 // The name-only create dialog the top bar's workspace switcher and Settings
@@ -357,67 +355,34 @@ function preloadView(nextView: WorkspaceView) {
 
 // Same trick for the overlay panels: hovering the rail button or the account
 // menu trigger downloads the dialog chunk before the click lands.
-function preloadPanel(panel: 'about' | 'help' | 'plugins' | 'settings') {
+function preloadPanel(panel: 'plugins' | 'settings') {
   if (panel === 'plugins') {
     void import('@adea-ai/workspace-ui/plugins-dialog')
     // The dialog's catalog provider resolves through the same deferred import.
     void import('@adea-ai/workspace-ui/plugins')
-  } else if (panel === 'settings') {
-    void import('@adea-ai/workspace-ui/workspace-settings')
-  } else if (panel === 'help') {
-    void import('@adea-ai/app-framework/app-help')
   } else {
-    void import('@adea-ai/ui/components/composites/about-dialog')
+    void import('@adea-ai/workspace-ui/workspace-settings')
   }
 }
 
-function WorkspaceSettingsOverlay(props: {
-  accountAuthenticated: boolean
-  accountLabel: string
-  accountPrincipalId?: () => string | null | undefined
-  busy: boolean
-  client: AgentHqApiClient
-  onClose: () => void
-  onCreateWorkspace: () => void
-  onOpenAgents: () => void
-  /** Opens a workspace the dialog just restored; false leaves the dialog open to try again. */
-  onOpenWorkspace: (workspaceId: string) => Promise<boolean>
-  onSignIn: () => void
-  onSignOut: () => void
-  onSwitchWorkspace: (workspace: WorkspaceSummary) => void | Promise<unknown>
-  open: boolean
-  restoreFocusRef?: Accessor<HTMLButtonElement | undefined>
-  services: WorkspacePlatformServices
-  workspace: WorkspaceSummary
-  workspaces: readonly WorkspaceSummary[]
-}) {
+/**
+ * One Settings section's panel, with the workspace data it needs. It mounts only
+ * while the framework's settings dialog shows that section.
+ */
+function WorkspaceSettingsSection(
+  props: Omit<WorkspaceSettingsPanelProps, 'agents' | 'client' | 'onUpdateWorkspace'> & {
+    client: AgentHqApiClient
+  }
+) {
   const agentsQuery = useAgentListQuery(props.client, () => props.workspace.id)
   const updateWorkspace = useUpdateWorkspaceMutation(props.client)
   return (
-    <WorkspaceSettingsDialog
-      accountAuthenticated={props.accountAuthenticated}
-      accountPrincipalId={props.accountPrincipalId}
-      appearancePanel={() => <AppearancePanel />}
-      accountLabel={props.accountLabel}
+    <WorkspaceSettingsPanel
+      {...props}
       agents={settledData(agentsQuery) ?? []}
-      busy={props.busy}
-      client={props.client}
-      onClose={props.onClose}
-      onCreateWorkspace={props.onCreateWorkspace}
-      onOpenAgents={props.onOpenAgents}
-      onOpenWorkspace={props.onOpenWorkspace}
-      onSignIn={props.onSignIn}
-      onSignOut={props.onSignOut}
-      onSwitchWorkspace={props.onSwitchWorkspace}
       onUpdateWorkspace={async (update) => {
         await updateWorkspace.mutateAsync({ update, workspaceId: props.workspace.id })
       }}
-      open={props.open}
-      restoreFocusRef={props.restoreFocusRef}
-      permissionsService={isDesktopRuntime() ? desktopMacPermissionsService : undefined}
-      services={props.services}
-      workspace={props.workspace}
-      workspaces={props.workspaces}
     />
   )
 }
@@ -501,6 +466,13 @@ export type WorkspaceNavigationProps = Readonly<{
   utilityOwner?: SharedDevUtilityOwner
   workspaces: readonly WorkspaceSummary[]
 }>
+
+/** Whether a location hash addresses Settings, canonically or through a retired link. */
+function isSettingsLink(hash: string): boolean {
+  return (
+    hash === '#settings' || hash.startsWith('#settings/') || Boolean(settingsSectionAlias(hash))
+  )
+}
 
 /** The rail's live-region announcement for one applied move of `id`. */
 function railMoveAnnouncementFor(
@@ -604,18 +576,6 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // trailing slot, which hides when no view supplies it).
   const [chatShellBootstrapFallback, setChatShellBootstrapFallback] = createSignal(false)
   const [utilityOpener, setUtilityOpener] = createSignal<HTMLButtonElement>()
-  // The Help Center closes imperatively (its panel mounts through a Show, not
-  // a trigger), so Kobalte's own focus restoration never runs — without the
-  // recorded opener, Escape drops keyboard focus to <body> (WCAG 2.4.3).
-  const [helpOpener, setHelpOpener] = createSignal<HTMLButtonElement>()
-  // The settings/about overlays open from the account menu's post-close cycle
-  // (the menu hands over the trigger after suppressing its own focus
-  // restore), from keyboard chords, and from deep links. The menu path
-  // records its opener so the dialog restores focus to the trigger instead of
-  // racing the closing menu; the other paths leave the signal undefined and
-  // the shared dialog falls back to capturing the then-focused element.
-  const [settingsOpener, setSettingsOpener] = createSignal<HTMLButtonElement>()
-  const [aboutOpener, setAboutOpener] = createSignal<HTMLButtonElement>()
   const [characterDesignerEnabled, setCharacterDesignerEnabled] = createSignal(
     props.characterDesigner ?? false
   )
@@ -1067,8 +1027,18 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     if (typeof document !== 'undefined') paintWorkspaceAccent(document.body, null, undefined)
   })
 
+  // Settings is the framework's shared dialog, controlled from here: the account
+  // menu, the settings chord and `#settings/<section>` links ask it to open, and
+  // the top bar and Chat's search open it through the same state.
   const [hashSettingsOpen, setHashSettingsOpen] = createSignal(false)
+  const [settingsSection, setSettingsSection] = createSignal<string>('account')
   const settingsOpen = () => globalPanel() === 'settings' || hashSettingsOpen()
+  const closeSettings = () => {
+    setHashSettingsOpen(false)
+    workspaceStore.getState().setGlobalPanel(null)
+    if (isSettingsLink(window.location.hash))
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
+  }
   const [creatingWorkspace, setCreatingWorkspace] = createSignal(false)
   const createWorkspace = useCreateWorkspaceMutation(props.client)
   const reorderWorkspaces = useReorderWorkspacesMutation(props.client)
@@ -1083,10 +1053,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       const current = props.activeWorkspace?.id
       return current ? props.onAuthorizeWorkspace?.(current) : undefined
     },
-    onOpened: () => {
-      setHashSettingsOpen(false)
-      workspaceStore.getState().setGlobalPanel(null)
-    },
+    onOpened: closeSettings,
   })
   createEffect(
     on(settingsOpen, (isOpen) => {
@@ -1118,21 +1085,23 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     if (currentScene !== activeWorkspace.scene) void setScene(activeWorkspace.scene)
   })
 
+  // While Settings is open the address names its section on the canonical
+  // `#settings/<section>` link (a retired link is rewritten). Re-writing an
+  // already-current hash makes the router re-resolve the route, so only a
+  // changed link is written.
   createEffect(() => {
-    // Captures the component's settings-open signal and the workspace store setter.
+    if (!settingsOpen() || !props.activeWorkspace) return
+    const canonical = settingsSectionHash(settingsSection())
+    if (window.location.hash !== canonical) window.history.replaceState(null, '', canonical)
+  })
+  // Leaving the settings link (history back) closes a link-opened dialog.
+  createEffect(() => {
     // oxlint-disable-next-line unicorn/consistent-function-scoping
-    const openDeepLinkedSettings = () => {
-      // Workspace settings are Settings sections now: `#settings/<section>`
-      // opens Settings, and the retired `#workspace-settings/<section>` and
-      // `#settings/workspace|memory|skills|connections` links open it too (the
-      // dialog rewrites them to the canonical hash).
-      const appSettings = isSettingsHash(window.location.hash)
-      setHashSettingsOpen(appSettings)
-      if (appSettings) workspaceStore.getState().setGlobalPanel('settings')
+    const closeOnLinkExit = () => {
+      if (!isSettingsLink(window.location.hash)) setHashSettingsOpen(false)
     }
-    openDeepLinkedSettings()
-    window.addEventListener('hashchange', openDeepLinkedSettings)
-    return () => window.removeEventListener('hashchange', openDeepLinkedSettings)
+    window.addEventListener('hashchange', closeOnLinkExit)
+    onCleanup(() => window.removeEventListener('hashchange', closeOnLinkExit))
   })
 
   const changeApp = (id: WorkspaceAppId, replace = false) => {
@@ -1207,7 +1176,6 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       client={props.client}
       createProjectFlow={devProjectFlowHost}
       deepLink={deepLink}
-      manageSettings={false}
       onConsumeDeepLink={consumeDeepLink}
       onOpenTaskBoard={activeAppId() === 'kanban' ? undefined : openTaskBoard()}
       onBootstrapFallbackChange={setChatShellBootstrapFallback}
@@ -1334,10 +1302,8 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     window.dispatchEvent(new PopStateEvent('popstate'))
     if (enabled && view() !== 'virtual') void setViewParam('virtual')
   }
-  const openSettings = (
-    section: 'account' | 'input-notifications' | 'integrations' | 'workspaces' | 'workspace-general'
-  ) => {
-    window.history.replaceState(null, '', `#settings/${section}`)
+  const openSettings = (section: SettingsSection) => {
+    setSettingsSection(section)
     setHashSettingsOpen(true)
     // Settings is a global overlay. Keep the current surface mounted so the
     // virtual scene does not disappear before its dialog can open.
@@ -1388,6 +1354,119 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     if (navigation.kind === 'open-library') openAppLibrary(navigation.replace)
     else if (navigation.kind === 'open-app') changeApp(navigation.appId, navigation.replace)
   })
+  const settingsSectionPanel = (section: SettingsSection | 'appearance') => (
+    <Show when={props.activeWorkspace}>
+      {(workspace) => (
+        <Suspense fallback={<p role="status">Loading settings…</p>}>
+          <WorkspaceSettingsSection
+            section={section}
+            accountAuthenticated={props.account.authenticated}
+            accountLabel={props.account.label}
+            accountPrincipalId={() =>
+              props.account.authenticated ? props.accountPrincipalId?.() : null
+            }
+            busy={props.account.busy}
+            client={props.client}
+            onClose={closeSettings}
+            onSelectSection={openSettings}
+            onCreateWorkspace={() => setCreatingWorkspace(true)}
+            onOpenAgents={() => {
+              workspaceStore.getState().setActiveSurface('agents')
+              closeSettings()
+              changeView('chat')
+            }}
+            onOpenWorkspace={(workspaceId) => {
+              const owner = props.activeWorkspace?.id
+              return restoredWorkspaceOpener.open(
+                workspaceId,
+                () => settingsOpen() && props.activeWorkspace?.id === owner
+              )
+            }}
+            onSignIn={props.account.onSignIn}
+            onSignOut={() => void props.account.onSignOut()}
+            onSwitchWorkspace={(next) => switchToWorkspace(next)}
+            permissionsService={isDesktopRuntime() ? desktopMacPermissionsService : undefined}
+            services={props.services}
+            workspace={workspace()}
+            workspaces={orderedWorkspaces()}
+          />
+        </Suspense>
+      )}
+    </Show>
+  )
+  // One settings config for the frame's lifetime. The framework rebuilds its
+  // section list whenever this prop is read again with new values, which remounts
+  // the open panel, so the config is a stable object: the section list is built
+  // once and reads the active workspace through accessors, and the controlled
+  // state is read through getters.
+  const settingsConfig: ApplicationSettingsConfig = {
+    sections: workspaceSettingsSections({
+      workspaceName: () => props.activeWorkspace?.name ?? '',
+      render: settingsSectionPanel,
+    }),
+    appearance: appearanceSettingsPlacement,
+    defaultSection: 'account',
+    hashAlias: settingsSectionAlias,
+    get open() {
+      return settingsOpen() && Boolean(props.activeWorkspace)
+    },
+    get section() {
+      return settingsSection()
+    },
+    onOpenChange: (open) => {
+      if (!open) {
+        closeSettings()
+        return
+      }
+      setHashSettingsOpen(true)
+      workspaceStore.getState().setGlobalPanel('settings')
+    },
+    onSectionChange: setSettingsSection,
+  }
+  // The framework's account menu and the application dialogs it opens: About,
+  // the Help Center, Settings (with Adea's sections) and Updates.
+  const applicationUtilities = (
+    <ApplicationUtilities
+      identity={{
+        name: props.services.app?.name ?? 'Adea',
+        icon: '/icon.svg',
+        version: props.services.app?.version,
+        platform: props.platform,
+        copyright: 'Copyright © 2026 0xPlayerOne',
+        sourceUrl: 'https://github.com/adea-ai/adea',
+      }}
+      runtime={props.platform}
+      authenticated={props.account.authenticated}
+      showSession
+      onSignIn={props.account.onSignIn}
+      onSignOut={() => void props.account.onSignOut()}
+      updateAvailable={updatePending()}
+      openExternal={openExternal}
+      primaryItem={{ id: 'mobile', label: 'Get Adea mobile', disabled: true }}
+      onFeedback={openFeedback}
+      {...(props.account.onOpenUpdates
+        ? {
+            onUpdates: (opener: HTMLButtonElement | undefined) => {
+              setUpdatesOpener(opener)
+              props.account.onOpenUpdates?.(opener)
+            },
+          }
+        : {})}
+      accountMenu={{
+        label: 'User settings',
+        busy: props.account.busy,
+        // The menu is the path to Settings: warm its panels when the user reaches for it.
+        onIntent: () => preloadPanel('settings'),
+        settingsShortcut: settingsShortcutLabel(detectShortcutPlatform()),
+        appearance: false,
+        // Updates are desktop-only; the web menu leaves the item out.
+        updates: props.platform === 'desktop' ? 'always' : 'updater',
+      }}
+      appearance={settingsSectionPanel('appearance')}
+      settings={settingsConfig}
+      help={{ links: workspaceHelpLinks, shortcuts: workspaceHelpShortcuts(), search: true }}
+    />
+  )
   return (
     <div
       class={`workspace-frame workspace-frame--${view()}`}
@@ -1480,39 +1559,11 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
         )}
       </Show>
       <GlobalWorkspaceRail
-        account={{
-          authenticated: props.account.authenticated,
-          busy: props.account.busy,
-          label: props.account.label,
-          onSignIn: props.account.onSignIn,
-          onSignOut: () => void props.account.onSignOut(),
-          ...(props.account.onOpenUpdates
-            ? {
-                onOpenUpdates: (opener: HTMLButtonElement | undefined) => {
-                  setUpdatesOpener(opener)
-                  props.account.onOpenUpdates?.(opener)
-                },
-              }
-            : {}),
-          onOpenHelp: (opener: HTMLButtonElement | undefined) => {
-            setHelpOpener(opener)
-            workspaceStore.getState().setGlobalPanel('help')
-          },
-          onOpenFeedback: openFeedback,
-          platform: props.platform,
-        }}
-        onOpenAbout={(opener) => {
-          setAboutOpener(opener)
-          workspaceStore.getState().setGlobalPanel('about')
-        }}
+        accountMenu={applicationUtilities}
         onOpenPlugins={() => workspaceStore.getState().setGlobalPanel('plugins')}
         onOpenAppLibrary={() => openAppLibrary()}
         libraryActive={libraryOpen()}
         onOpenSearch={openSearch}
-        onOpenSettings={(opener) => {
-          setSettingsOpener(opener)
-          openSettings('account')
-        }}
         activeWorkspace={props.activeWorkspace}
         onViewChange={(id) => changeApp(id)}
         onViewIntent={(nextView) => {
@@ -1715,42 +1766,6 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
           </Show>
         </div>
       </div>
-      <Show when={props.activeWorkspace && settingsOpen()}>
-        <WorkspaceSettingsOverlay
-          accountAuthenticated={props.account.authenticated}
-          accountLabel={props.account.label}
-          accountPrincipalId={() =>
-            props.account.authenticated ? props.accountPrincipalId?.() : null
-          }
-          busy={props.account.busy}
-          client={props.client}
-          onClose={() => {
-            setHashSettingsOpen(false)
-            workspaceStore.getState().setGlobalPanel(null)
-          }}
-          onCreateWorkspace={() => setCreatingWorkspace(true)}
-          onOpenAgents={() => {
-            workspaceStore.getState().setActiveSurface('agents')
-            workspaceStore.getState().setGlobalPanel(null)
-            changeView('chat')
-          }}
-          onOpenWorkspace={(workspaceId) => {
-            const owner = props.activeWorkspace?.id
-            return restoredWorkspaceOpener.open(
-              workspaceId,
-              () => settingsOpen() && props.activeWorkspace?.id === owner
-            )
-          }}
-          onSignIn={props.account.onSignIn}
-          onSignOut={() => void props.account.onSignOut()}
-          onSwitchWorkspace={(workspace) => switchToWorkspace(workspace)}
-          open
-          restoreFocusRef={settingsOpener}
-          services={props.services}
-          workspace={props.activeWorkspace!}
-          workspaces={orderedWorkspaces()}
-        />
-      </Show>
       <Show when={creatingWorkspace()}>
         <CreateWorkspaceDialog
           busy={createWorkspace.isPending}
@@ -1772,34 +1787,6 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
             skills={{ client: props.client, workspaceId: workspace().id }}
           />
         )}
-      </Show>
-      <Show when={globalPanel() === 'about'}>
-        <WorkspaceAboutDialog
-          appName={props.services.app?.name ?? 'Adea'}
-          appIcon="/icon.svg"
-          copyright="Copyright © 2026 0xPlayerOne"
-          open
-          onOpenChange={(next) => {
-            if (!next) workspaceStore.getState().setGlobalPanel(null)
-          }}
-          restoreFocusRef={aboutOpener}
-          openExternal={openExternal}
-          platform={props.platform}
-          sourceUrl="https://github.com/adea-ai/adea"
-          version={props.services.app?.version}
-        />
-      </Show>
-      <Show when={globalPanel() === 'help'}>
-        <ApplicationHelp
-          appName={props.services.app?.name ?? 'Adea'}
-          open
-          restoreFocusRef={helpOpener}
-          onClose={() => workspaceStore.getState().setGlobalPanel(null)}
-          shortcuts={workspaceHelpShortcuts()}
-          standard={{ search: true, settings: true }}
-          links={workspaceHelpLinks}
-          openExternal={openExternal}
-        />
       </Show>
       <Show when={props.updates}>
         {(updates) => (

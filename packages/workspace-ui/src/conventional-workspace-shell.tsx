@@ -25,7 +25,6 @@ import { WorkspaceError, WorkspaceSkeleton } from './workspace-states'
 import type { SearchResult } from './workspace-utility-dialogs'
 import type { WorkspacePlatformServices } from './platform'
 import type { WorkspaceView } from './workspace-view-toggle'
-import { isSettingsHash } from './workspace-settings-section'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 
@@ -66,9 +65,6 @@ const WorkspaceSearchDialog = lazy(() =>
     default: module.WorkspaceSearchDialog,
   }))
 )
-const WorkspaceSettingsDialog = lazy(() =>
-  import('./workspace-settings').then((module) => ({ default: module.WorkspaceSettingsDialog }))
-)
 
 type DialogId =
   | 'conversation-search'
@@ -76,7 +72,6 @@ type DialogId =
   | 'create-project'
   | 'details'
   | 'search'
-  | 'settings'
   | null
 
 export type { WorkspaceNavHost } from './workspace-nav-sidebar'
@@ -107,7 +102,6 @@ export function ConventionalWorkspaceShell(props: {
    * deep links to a Task go there; without it the board opens in place.
    */
   onOpenTaskBoard?: () => void
-  manageSettings?: boolean
   /** Called after a deep link applies — the host removes its params. */
   onConsumeDeepLink?: () => void
   /**
@@ -139,7 +133,6 @@ export function ConventionalWorkspaceShell(props: {
     () => controller.workspaceId
   )
   const [dialog, setDialog] = createSignal<DialogId>(null)
-  const [accountBusy, setAccountBusy] = createSignal(false)
   const [online, setOnline] = createSignal(true)
   const [searchTargetMessageId, setSearchTargetMessageId] = createSignal<string | null>(null)
   const [selectedArtifactId, setSelectedArtifactId] = createSignal<string | null>(null)
@@ -165,12 +158,6 @@ export function ConventionalWorkspaceShell(props: {
   const threadRootMessageId = useWorkspaceState((state) => state.threadRootMessageId)
   const sessionRotated = () => settledData(controller.bootstrap)?.sessionRotated ?? false
   const sessionIdentity = () => settledData(controller.bootstrap)?.principal.userId
-  const principal = () => settledData(controller.bootstrap)?.principal
-  const accountAuthenticated = () =>
-    services()?.account?.authenticated ?? Boolean(principal() && !principal()?.temporary)
-  const accountLabel = () =>
-    services()?.account?.label ??
-    (accountAuthenticated() ? (principal()?.displayName ?? 'Account') : 'Sign in')
 
   createEffect(on(sessionIdentity, () => setSessionNoticeDismissed(false), { defer: true }))
 
@@ -198,25 +185,10 @@ export function ConventionalWorkspaceShell(props: {
   }
 
   createEffect(() => {
-    const panel = globalPanel()
-    if (panel === 'settings' && !(props.manageSettings ?? true)) return
-    if (panel !== 'search' && panel !== 'settings') return
-    setDialog(panel)
+    // Settings is the host's shared dialog; the shell owns only search.
+    if (globalPanel() !== 'search') return
+    setDialog('search')
     workspaceStore.getState().setGlobalPanel(null)
-  })
-
-  createEffect(() => {
-    if (!(props.manageSettings ?? true)) return
-    // Captures setDialog from the component scope.
-    // oxlint-disable-next-line unicorn/consistent-function-scoping
-    const openDeepLinkedSettings = () => {
-      // Settings holds the workspace sections too; the retired
-      // `#workspace-settings/<section>` links land on them.
-      if (isSettingsHash(window.location.hash)) setDialog('settings')
-    }
-    openDeepLinkedSettings()
-    window.addEventListener('hashchange', openDeepLinkedSettings)
-    onCleanup(() => window.removeEventListener('hashchange', openDeepLinkedSettings))
   })
 
   createEffect(() => {
@@ -371,7 +343,7 @@ export function ConventionalWorkspaceShell(props: {
 
   const selectSearchResult = (result: SearchResult) => {
     if (result.kind === 'settings') {
-      setDialog('settings')
+      workspaceStore.getState().setGlobalPanel('settings')
       return
     }
     if (result.kind === 'action' && result.id === 'mark-all-read') {
@@ -406,15 +378,6 @@ export function ConventionalWorkspaceShell(props: {
   }
 
   const workspaceHost = (): WorkspaceNavHost => props.workspaceHost ?? {}
-
-  const signOut = async () => {
-    setAccountBusy(true)
-    try {
-      await services()?.account?.onSignOut()
-    } finally {
-      setAccountBusy(false)
-    }
-  }
 
   return (
     <Show
@@ -776,30 +739,6 @@ export function ConventionalWorkspaceShell(props: {
                   }
                   tasks={controller.tasks}
                   workspaceId={controller.workspaceId!}
-                />
-              </Show>
-              <Show when={(props.manageSettings ?? true) && dialog() === 'settings'}>
-                <WorkspaceSettingsDialog
-                  accountAuthenticated={accountAuthenticated()}
-                  accountPrincipalId={() =>
-                    accountAuthenticated() ? (services()?.account?.principalId?.() ?? null) : null
-                  }
-                  accountLabel={accountLabel()}
-                  agents={controller.agents}
-                  busy={services()?.account?.busy ?? accountBusy()}
-                  onClose={() => setDialog(null)}
-                  onOpenAgents={() => {
-                    setSelectedArtifactId(null)
-                    setSurface('agents')
-                  }}
-                  onSignIn={() => services()?.account?.onSignIn()}
-                  onSignOut={() => void signOut()}
-                  open
-                  services={services()}
-                  workspace={controller.activeWorkspace!}
-                  workspaces={settledData(controller.bootstrap)?.workspaces}
-                  onSwitchWorkspace={(workspace) => controller.selectWorkspace(workspace.id)}
-                  client={controller.client}
                 />
               </Show>
               <Show when={dialog() === 'details'}>

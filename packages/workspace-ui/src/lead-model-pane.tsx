@@ -391,7 +391,7 @@ function ModelDefaultRow(props: {
           <SelectItem item={item.item}>{item.item.rawValue.label}</SelectItem>
         )}
       >
-        <SelectTrigger class="w-64" aria-label={props.label}>
+        <SelectTrigger class="w-64 max-w-full" aria-label={props.label}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent />

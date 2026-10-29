@@ -14,7 +14,7 @@ import type {
 
 import { normalizeWorkspacePreferences } from '@adea-ai/workspace-ui/preferences'
 
-import { registerWindowSurfaceMirror } from '@adea-ai/dev-view/appearance/window-surface'
+import { registerWindowSurfaceMirror } from '@adea-ai/app-framework/window-surface'
 import { Channel, invoke } from './desktop-bridge'
 
 /**

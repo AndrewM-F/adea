@@ -1,11 +1,11 @@
 import '../../src/start/globals.css'
 import { createSignal, onMount } from 'solid-js'
 import { render } from 'solid-js/web'
-import { AccountMenu } from '../../../../packages/workspace-ui/src/account-menu'
+import { ApplicationUtilities } from '@adea-ai/app-framework/app-utilities'
 import { VersionDialog } from '../../src/components/version-dialog'
 import { getDesktopUpdateStatus } from '../../src/lib/desktop-update'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
+import { noteUpdatePhase, updatePending } from '@adea-ai/workspace-ui/update-pending'
 import type { UpdateChannelSetting } from '@adea-ai/workspace-ui/platform'
 
 /**
@@ -129,21 +129,31 @@ function Harness() {
           off-screen instead of opening beside the icon. */}
       <div class="w-14">
         <div class="h-96" />
-        <AccountMenu
+        <ApplicationUtilities
+          identity={{
+            name: 'Adea',
+            icon: '/icon.svg',
+            version: '1.0.0',
+            platform: 'desktop',
+            copyright: 'Copyright © 2026 0xPlayerOne',
+            sourceUrl: 'https://github.com/adea-ai/adea',
+          }}
+          runtime="desktop"
           authenticated
-          platform="desktop"
-          onOpenAbout={() => undefined}
-          onOpenHelp={() => undefined}
-          onOpenSettings={() => undefined}
-          onOpenUpdates={
-            updatesEnabled()
-              ? (trigger) => {
+          showSession
+          updateAvailable={updatePending()}
+          primaryItem={{ id: 'mobile', label: 'Get Adea mobile', disabled: true }}
+          onFeedback={() => undefined}
+          onHelp={() => undefined}
+          {...(updatesEnabled()
+            ? {
+                onUpdates: (trigger: HTMLButtonElement | undefined) => {
                   setOpener(trigger)
                   setOpen(true)
-                }
-              : undefined
-          }
-          onOpenFeedback={() => undefined}
+                },
+              }
+            : {})}
+          accountMenu={{ label: 'User settings', appearance: false, updates: 'always' }}
           onSignIn={() => undefined}
           onSignOut={() => undefined}
         />

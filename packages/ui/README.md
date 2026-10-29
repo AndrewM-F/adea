@@ -123,24 +123,22 @@ the selected catalogue palette with a hand-authored light/dark palette.
 A scanner regression rejects palette literals in consumer properties and
 direct overrides of shared color roles.
 
-Adea runs the published ThemeProvider (ADR 0014). This package keeps the host
-seams only: `appearance-codec.ts` (the stored V2 document, its keys and legacy
-migration, and the boot script rendered from the same schema),
-`custom-theme-library.ts` (imported themes and their own recovery key), and
-`appearance-host.tsx` (the provider configuration plus the V2 `update`/`preview`
-seam the appearance editor writes through). Shell code reads the shared context
-(`useOptionalTheme` from `@adea-ai/ui/components/theme/lazy`), and a workspace accent
-is derived by its `accentRolesFor`. The mode selector uses the published
-controlled `ThemeModeToggle`, driven by the shared selection. The pre-paint script resolves the saved theme attribute
+Adea runs the published ThemeProvider (ADR 0014) through the host seams that
+`@adea-ai/app-framework` ships: `appearance-preferences` (the stored V2
+document, its keys and legacy migration, and the boot script rendered from the
+same schema), `custom-theme-library` (imported themes and their own recovery
+key), `appearance-host` (the provider configuration plus the V2
+`update`/`preview` seam the appearance editor writes through) and
+`theme-registry`, which keeps the 34-theme catalogue in the lazy editor chunk
+rather than start-up. This package no longer carries copies of them. Shell code
+reads the shared context (`useOptionalTheme` from
+`@adea-ai/ui/components/theme/lazy`), and a workspace accent is derived by its
+`accentRolesFor`. The pre-paint script resolves the saved theme attribute
 without embedding palette data. Native surface capability and reduced
 transparency are provider options. Unknown or removed catalogue IDs resolve to
 the default of the same appearance and the original stored record is preserved.
-The shell imports the provider from the published lazy entry
-(`@adea-ai/ui/components/theme/lazy`) so the 34-theme catalogue is a chunk of its
-own rather than part of start-up; `theme-registry.ts` exists to keep it there
-(ADR 0014).
 
-The unused AccountDrawer, SceneSettings, and OnScreenControls copies and their test-only harnesses are removed. The global account menu composes the published AccountMenu. The external Agent Sim scene engine owns its live scene settings and movement controls and depends on published UI, not this private package. The app retains its `data-agent-hq-on-screen-controls` viewport positioning hook for that engine. Do not restore these unused copies or add generic controls to the host adapter package.
+The unused AccountDrawer, SceneSettings, and OnScreenControls copies and their test-only harnesses are removed. The global account menu is the framework's shared account menu (`@adea-ai/app-framework/app-utilities`). The external Agent Sim scene engine owns its live scene settings and movement controls and depends on published UI, not this private package. The app retains its `data-agent-hq-on-screen-controls` viewport positioning hook for that engine. Do not restore these unused copies or add generic controls to the host adapter package.
 
 The appearance adapter opts into published `@adea-ai/ui/fonts.css` so every offered non-System family has a self-hosted face. System remains the default for UI, content, and code; browser evidence must show it downloads no font assets and that selecting a bundled family loads that actual face. The host does not copy font files or declarations.
 

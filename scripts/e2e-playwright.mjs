@@ -54,7 +54,6 @@ const specs = [
   'apps/web/e2e/source-control-shell.spec.ts',
   'apps/web/e2e/workspace-updates.spec.ts',
   'apps/web/e2e/workspace-platform-boundary.spec.ts',
-  'apps/web/e2e/version-dialog.spec.ts',
   // Synthetic auth-route verification recovery: pending, rate-limit and
   // privacy-preserving errors, with desktop/mobile focus and layout coverage.
   'apps/web/e2e/auth-verification-resend.spec.ts',
@@ -163,7 +162,6 @@ const measuredSeconds = {
   'sidebar-resize.spec.ts': 8,
   'source-control-app.spec.ts': 65,
   'source-control-shell.spec.ts': 27,
-  'version-dialog.spec.ts': 21,
   'workspace-archive-lifecycle.spec.ts': 24,
   'workspace-archive-settings.spec.ts': 29,
   'workspace-creation-owner.spec.ts': 8,

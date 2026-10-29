@@ -33,9 +33,10 @@ describe('isClientOnlySolidSource', () => {
         )
       ).toBe(false)
     }
-    expect(isClientOnlySolidSource('/repo/packages/ui/src/components/appearance-host.tsx')).toBe(
-      false
-    )
+    // The framework's appearance host renders the server's theme script.
+    expect(
+      isClientOnlySolidSource('/repo/node_modules/@adea-ai/app-framework/src/appearance-host.tsx')
+    ).toBe(false)
   })
 
   test('the other shared UI components are browser-only', () => {

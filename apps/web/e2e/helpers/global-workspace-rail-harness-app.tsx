@@ -57,22 +57,13 @@ function Harness() {
       <Button onClick={() => setMode('dev')}>Use Dev view</Button>
       <Button onClick={() => setMode('chat', true)}>Use App Library</Button>
       <GlobalWorkspaceRail
-        account={{
-          authenticated: false,
-          label: 'Sign in',
-          onSignIn: () => {},
-          onSignOut: () => {},
-          onOpenFeedback: () => {},
-          platform: 'web',
-        }}
+        accountMenu={null}
         activeWorkspace={work}
         views={['virtual', 'chat', 'dev']}
-        onOpenAbout={() => {}}
         onOpenPlugins={() => {}}
         onOpenAppLibrary={() => setMode('chat', true)}
         libraryActive={libraryActive()}
         onOpenSearch={() => setSearchRequests((count) => count + 1)}
-        onOpenSettings={() => {}}
         onViewChange={(next) => setMode(next)}
         view={view()}
       />

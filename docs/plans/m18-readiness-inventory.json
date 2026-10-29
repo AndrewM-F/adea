@@ -225,12 +225,9 @@
       "threshold": "primary vs background >= 3:1; primary foreground vs primary >= 4.5:1; editor roles >= 4.5:1",
       "method": {
         "kind": "unit",
-        "files": [
-          "packages/ui/tests/appearance-contrast.test.ts",
-          "packages/ui/tests/custom-theme-library.test.ts"
-        ],
-        "command": "bun test --conditions=browser packages/ui/tests/appearance-contrast.test.ts packages/ui/tests/custom-theme-library.test.ts",
-        "limit": "covers presets and editor roles only; does not scan every rendered text pair"
+        "files": ["packages/ui/tests/appearance-contrast.test.ts"],
+        "command": "bun test --conditions=browser packages/ui/tests/appearance-contrast.test.ts",
+        "limit": "covers presets only; the canonical editor-role checks run with the theme library in adea-ai/app-framework; does not scan every rendered text pair"
       }
     },
     {

@@ -7825,20 +7825,22 @@ The built-in registry is the published `@adea-ai/themes` catalogue, projected
 by the shared `@adea-ai/ui` ThemeProvider into CSS, terminal, editor, and chart
 roles, led by the `adea-light`/`adea-dark` default pair; all published themes
 clear the editor floor. The provider is shared, not forked: Adea runs the
-published provider and keeps three host-owned seams in
-`packages/ui/src/components` (ADR 0014). `appearance-codec.ts` owns the stored
-document: the keys `appearance`, `appearance.library`, `appearance.recovery`
-and the legacy `theme`, the V2 field set and its normalization, the legacy
-migration, and the fresh-install defaults (the Violet accent). `custom-theme-library.ts`
-owns the imported-theme library and its own recovery key,
+published provider through the host seams `@adea-ai/app-framework` ships
+(ADR 0014; one shared copy under the `solid` condition). The framework's
+`appearance-preferences` owns the stored document: the keys `appearance`,
+`appearance.library`, `appearance.recovery` and the legacy `theme`, the V2
+field set and its normalization, the legacy migration, and the fresh-install
+defaults (the Violet accent). Its `custom-theme-library` owns the
+imported-theme library and its own recovery key,
 `appearance.library.recovery`, so a corrupt library can no longer overwrite the
-preference's quarantine. `appearance-host.tsx` configures the provider
+preference's quarantine. Its `appearance-host` configures the provider
 (`persistence`, imported `themes`, the surface policy and native-translucency
 capability, `accentContrastFloor: 3`, `editorRoles: 'floor'`, hex tokens, font
-zoom) and exposes the V2 `update`/`preview` seam the appearance editor writes
-through; the shell (workspace accent, identity marks, the mode toggle) reads the
-shared context directly, and `accentRolesFor` derives a workspace accent over
-the active variant.
+zoom) and exposes the V2 `update`/`preview` seam the appearance editor
+(`appearance-surface`) writes through; the shell (workspace accent, identity
+marks) reads the shared context directly, and `accentRolesFor` derives a
+workspace accent over the active variant. The appearance editor is the
+framework settings dialog's Appearance section, placed after Account.
 Preference IDs and the stored document remain Adea-owned; the pre-paint script
 is the shared `themeScript` rendered from the same storage schema as the
 persistence, so first paint and the mounted provider read one document.
@@ -9578,10 +9580,10 @@ files in the same commit:
   host-matched credential authorization, offline-safe refresh (`stale` /
   `unavailable` typed truth, version kept when nothing moved), and remote
   redaction;
-  `packages/ui/tests/appearance-codec.test.ts` and
-  `packages/ui/tests/custom-theme-library.test.ts` pin the stored bytes, the
-  storage-level recovery envelope round-trips, the legacy-key order, and the
-  pre-paint script; `packages/workspace-ui/tests/unit/app-library.test.ts`
+  the stored bytes, the storage-level recovery envelope round-trips, the
+  legacy-key order, and the pre-paint script are pinned by the appearance tests
+  in `adea-ai/app-framework`, which owns those modules;
+  `packages/workspace-ui/tests/unit/app-library.test.ts`
   pins the compiled trusted entry registry and every activation rejection;
   `apps/web/e2e/dev-view.spec.ts` and `apps/web/e2e/appearance.spec.ts` pin the
   deep-link recovery, flat project list (no reorder affordance), shelf,

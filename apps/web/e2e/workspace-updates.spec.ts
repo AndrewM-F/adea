@@ -112,13 +112,18 @@ for (const selection of ['pointer', 'keyboard'] as const) {
   }
 }
 
-test('an unavailable Updates handler keeps normal menu focus restoration', async ({ page }) => {
+test('without the desktop handoff, Updates opens the desktop-only explanation', async ({
+  page,
+}) => {
   await page.getByRole('button', { name: 'Disable updates handoff' }).click()
   const trigger = page.getByRole('button', { name: 'User settings' })
   await trigger.click()
   await page.getByRole('menuitem', { name: 'Updates', exact: true }).click()
   await expect(page.getByRole('menu')).toHaveCount(0)
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  const dialog = page.getByRole('dialog', { name: 'Version & updates', exact: true })
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
   await expect(trigger).toBeFocused()
 })
 

@@ -4,16 +4,14 @@ import {
 } from './workspace-settings-section'
 
 /**
- * The Settings dialog's sections. App-wide and account settings come first;
- * the Workspaces group holds the directory of the member's workspaces and the
- * selected workspace's own settings (identity, Memory, Connections),
- * which used to live in a separate dialog. Which settings apply to the
- * account, the workspace, a project or the device is unchanged: only where
- * they are reached moved.
+ * Adea's Settings sections. The shared framework dialog owns the layout,
+ * navigation, `#settings/<section>` deep links and the Appearance section; these
+ * are the app-owned destinations it lists. App-wide and account settings come
+ * first; the Workspaces group holds the directory of the member's workspaces and
+ * the selected workspace's own settings (identity, Memory, Connections).
  */
 export const settingsSections = [
   'account',
-  'appearance',
   'workspaces',
   'workspace-general',
   'workspace-memory',
@@ -26,6 +24,9 @@ export const settingsSections = [
 ] as const
 
 export type SettingsSection = (typeof settingsSections)[number]
+
+/** Where the framework's Appearance section sits: after Account, in the Account group. */
+export const appearanceSettingsPlacement = { position: 1, group: 'Account' } as const
 
 /** The sections that configure the selected workspace, and the workspace section each opens. */
 export const workspaceScopedSettingsSections = {
@@ -42,23 +43,22 @@ export function isWorkspaceScopedSection(
   return Object.hasOwn(workspaceScopedSettingsSections, section)
 }
 
-export const settingsSectionGroups = [
-  { label: 'Account', items: ['account', 'appearance'] },
-  {
-    label: 'Workspaces',
-    items: ['workspaces', 'workspace-general', 'workspace-memory', 'workspace-connections'],
-  },
-  { label: 'Workflows', items: ['agents', 'input-notifications'] },
-  { label: 'Data & access', items: ['privacy-data', 'integrations', 'permissions'] },
-] as const satisfies ReadonlyArray<{
-  label: string
-  items: readonly SettingsSection[]
-}>
+export const settingsSectionGroups: Readonly<Record<SettingsSection, string>> = {
+  account: 'Account',
+  workspaces: 'Workspaces',
+  'workspace-general': 'Workspaces',
+  'workspace-memory': 'Workspaces',
+  'workspace-connections': 'Workspaces',
+  agents: 'Workflows',
+  'input-notifications': 'Workflows',
+  'privacy-data': 'Data & access',
+  integrations: 'Data & access',
+  permissions: 'Data & access',
+}
 
 export const settingsSectionLabels: Readonly<Record<SettingsSection, string>> = {
   account: 'Account & app',
   agents: 'Agents',
-  appearance: 'Appearance',
   'input-notifications': 'Input & notifications',
   integrations: 'Integrations & capabilities',
   'privacy-data': 'Privacy & data',
@@ -77,41 +77,21 @@ export function settingsSectionForWorkspaceSection(
 }
 
 /**
- * The section a hash addresses. `#settings/<section>` is canonical; the retired
- * `#workspace-settings/<section>` links and the older `#settings/workspace|
- * memory|connections` links land on the matching Workspaces section.
+ * The section a retired link addresses: `#workspace-settings/<section>` and the
+ * older `#settings/workspace|memory|connections` land on the matching Workspaces
+ * section. Every other hash is left to the framework's `#settings/<section>`.
  */
-export function settingsSectionFromHash(hash: string): SettingsSection {
+export function settingsSectionAlias(hash: string): WorkspaceScopedSettingsSection | undefined {
   const workspaceSection = workspaceSettingsSectionFromHash(hash)
-  if (workspaceSection) return settingsSectionForWorkspaceSection(workspaceSection)
-  const candidate = hash.replace(/^#settings\/?/, '')
-  return settingsSections.includes(candidate as SettingsSection)
-    ? (candidate as SettingsSection)
-    : 'account'
+  return workspaceSection ? settingsSectionForWorkspaceSection(workspaceSection) : undefined
 }
 
 /** The canonical deep link for a Settings section. */
-export function settingsSectionHash(section: SettingsSection): string {
+export function settingsSectionHash(section: string): string {
   return `#settings/${section}`
 }
 
-export function nextSettingsSection(
-  section: SettingsSection,
-  key: 'ArrowDown' | 'ArrowUp' | 'End' | 'Home'
-) {
-  if (key === 'Home') return settingsSections[0]
-  if (key === 'End') return settingsSections.at(-1)!
-  const current = settingsSections.indexOf(section)
-  const direction = key === 'ArrowDown' ? 1 : -1
-  return settingsSections[
-    (current + direction + settingsSections.length) % settingsSections.length
-  ]!
-}
-
 export {
-  isSettingsHash,
-  workspaceSettingsHash,
-  workspaceSettingsHashPrefix,
   workspaceSettingsSectionFromHash,
   workspaceSettingsSectionLabels,
   workspaceSettingsSections,

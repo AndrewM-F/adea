@@ -48,7 +48,8 @@ export {
   parseCatalog,
   verifyRegistryArtifacts,
 } from './marketplace-catalog'
-export { WorkspaceSettingsDialog } from './workspace-settings'
+export { WorkspaceSettingsPanel } from './workspace-settings'
+export { workspaceSettingsSections } from './workspace-settings-sections'
 export { CapabilityCard, CapabilityList } from './capability-card'
 export {
   capabilitiesNeedingAttention,

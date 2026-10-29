@@ -13,10 +13,9 @@ import {
   Plug,
   SquareKanban,
 } from 'lucide-solid'
-import { createEffect, createSignal, For, onCleanup } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, type JSX } from 'solid-js'
 
-import { AccountMenu } from './account-menu'
-import { platformModifierKey } from './keyboard-shortcuts'
+import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import type { WorkspaceView } from './workspace-view-toggle'
 import type { WorkspaceAppId } from './workspace-apps'
 
@@ -74,31 +73,23 @@ function railReorderKeyDown(
 }
 
 export function GlobalWorkspaceRail(props: {
-  account: Readonly<{
-    authenticated: boolean
-    busy?: boolean
-    label: string
-    onOpenUpdates?: (opener: HTMLButtonElement | undefined) => void
-    onOpenHelp?: (opener: HTMLButtonElement | undefined) => void
-    onOpenFeedback: (opener: HTMLButtonElement | undefined) => void
-    onSignIn: () => void
-    onSignOut: () => void
-    platform: 'desktop' | 'web'
-  }>
+  /**
+   * The account menu at the foot of the rail: the framework's shared account menu
+   * and the application dialogs it opens, composed by the host.
+   */
+  accountMenu: JSX.Element
   activeWorkspace?: WorkspaceSummary
   /** The visible view entries, already ordered and filtered by rail preferences. */
   views: readonly WorkspaceAppId[]
-  onOpenAbout: (opener: HTMLButtonElement | undefined) => void
   onOpenPlugins: () => void
   onOpenAppLibrary: () => void
   libraryActive?: boolean
   onOpenSearch: () => void
-  onOpenSettings: (opener: HTMLButtonElement | undefined) => void
   onViewChange: (view: WorkspaceAppId) => void
   /** Fires when the user hovers or focuses a view button — prefetch the target. */
   onViewIntent?: (view: WorkspaceView) => void
   /** Fires on hover/focus of a panel's entry point — prefetch its dialog chunk. */
-  onPanelIntent?: (panel: 'about' | 'help' | 'plugins' | 'settings') => void
+  onPanelIntent?: (panel: 'plugins') => void
   /** Present when the host persists rail order changes: drag and Alt+Arrow reorder. */
   reorder?: RailReorderHandlers
   view: WorkspaceAppId
@@ -110,9 +101,8 @@ export function GlobalWorkspaceRail(props: {
   const [dropPosition, setDropPosition] = createSignal<'after' | 'before'>()
   const [announcement, setAnnouncement] = createSignal('')
   const reorderable = () => Boolean(props.reorder) && props.views.length > 1
-  // The search chord's advertised modifier follows the running OS, the same
-  // helper the account menu and the Help Center draw from; the binding itself
-  // accepts Meta and Ctrl alike (`keyshortcuts` below declares both).
+  // The search chord's advertised modifier follows the running OS; the binding
+  // itself accepts Meta and Ctrl alike (`keyshortcuts` below declares both).
   const searchModifier = platformModifierKey()
 
   createEffect(() => {
@@ -130,34 +120,9 @@ export function GlobalWorkspaceRail(props: {
       event.preventDefault()
       props.onOpenSearch()
     }
-    // Captures props.onOpenSettings from the component scope.
-    // oxlint-disable-next-line unicorn/consistent-function-scoping
-    const openSettingsWithShortcut = (event: KeyboardEvent) => {
-      if (
-        !(event.metaKey || event.ctrlKey) ||
-        event.shiftKey ||
-        event.altKey ||
-        event.key !== ','
-      ) {
-        return
-      }
-      const target = event.target
-      const isEditable =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        (target instanceof HTMLElement && target.isContentEditable)
-      if (isEditable) return
-      event.preventDefault()
-      // The chord has no menu trigger to restore to; the dialog falls back to
-      // capturing the then-focused element.
-      props.onOpenSettings(undefined)
-    }
-
     window.addEventListener('keydown', openSearchWithShortcut, { capture: true })
-    window.addEventListener('keydown', openSettingsWithShortcut, { capture: true })
     onCleanup(() => {
       window.removeEventListener('keydown', openSearchWithShortcut, { capture: true })
-      window.removeEventListener('keydown', openSettingsWithShortcut, { capture: true })
     })
   })
 
@@ -193,25 +158,7 @@ export function GlobalWorkspaceRail(props: {
               <Plug aria-hidden="true" />
             </SideRailItem>
           </div>
-          <AccountMenu
-            authenticated={props.account.authenticated}
-            busy={props.account.busy}
-            onIntent={() => {
-              // The menu is the path to settings, about, and help: warm every
-              // dialog it can open when the user reaches for it.
-              props.onPanelIntent?.('settings')
-              props.onPanelIntent?.('about')
-              props.onPanelIntent?.('help')
-            }}
-            onOpenUpdates={props.account.onOpenUpdates}
-            onOpenHelp={props.account.onOpenHelp}
-            onOpenFeedback={props.account.onOpenFeedback}
-            onOpenAbout={props.onOpenAbout}
-            onOpenSettings={props.onOpenSettings}
-            onSignIn={props.account.onSignIn}
-            onSignOut={props.account.onSignOut}
-            platform={props.account.platform}
-          />
+          {props.accountMenu}
         </>
       }
     >

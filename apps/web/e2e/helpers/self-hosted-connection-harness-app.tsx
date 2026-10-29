@@ -1,5 +1,5 @@
 import '../../src/start/globals.css'
-import { ThemeProvider } from '@adea-ai/app-ui/components/theme-provider'
+import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { createWorkspaceEventSubscription } from '@adea-ai/data/events'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { createMemo, createSignal, onCleanup, Suspense } from 'solid-js'

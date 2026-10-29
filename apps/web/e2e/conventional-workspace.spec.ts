@@ -2718,7 +2718,8 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await page.goto('/#settings/privacy-data')
   const settings = page.getByRole('dialog', { name: 'Settings' })
   await expect(settings).toBeVisible()
-  await expect(settings.getByRole('heading', { name: 'Privacy & data' })).toBeVisible()
+  // The framework dialog names each section's panel by its tab; the panel has no heading of its own.
+  await expect(settings.getByRole('tabpanel', { name: 'Privacy & data' })).toBeVisible()
   await expect(settings.getByText('Unavailable in this app or on this device.')).toBeVisible()
 
   await settings.getByRole('tab', { name: 'Input & notifications' }).click()
@@ -3041,9 +3042,13 @@ for (const { width, fontSize } of [
   { width: 1440, fontSize: '100%' },
   { width: 320, fontSize: '200%' },
 ]) {
-  test(`settings tabs keep shared vertical keyboard focus at ${width}px and ${fontSize}`, async ({
+  test(`settings tabs keep shared keyboard focus at ${width}px and ${fontSize}`, async ({
     page,
   }) => {
+    // The shared settings layout is a vertical rail from 48rem of viewport width up and a
+    // horizontal strip of tabs below it, with the arrow keys following the axis shown.
+    const rail = width >= 768
+    const next = rail ? 'ArrowDown' : 'ArrowRight'
     await page.setViewportSize({ width, height: 900 })
     await mockWorkspace(page)
     await page.goto('/#settings/account')
@@ -3060,25 +3065,25 @@ for (const { width, fontSize } of [
     const agentsTab = tablist.getByRole('tab', { name: 'Agents', exact: true })
     const permissions = tablist.getByRole('tab', { name: 'Permissions', exact: true })
     await expect(tablist).toHaveAttribute('data-slot', 'settings-navigation')
-    await expect(tablist).toHaveAttribute('aria-orientation', 'vertical')
+    await expect(tablist).toHaveAttribute('aria-orientation', rail ? 'vertical' : 'horizontal')
 
     await account.focus()
-    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press(next)
     await expect(appearance).toBeFocused()
     await expect(appearance).toHaveAttribute('aria-selected', 'true')
     await expect(page).toHaveURL(/#settings\/appearance$/)
 
     // The Workspaces group (directory, then the selected workspace's own
     // sections) sits between Account and Workflows in the same tab order.
-    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press(next)
     await expect(workspacesTab).toBeFocused()
     await expect(workspacesTab).toHaveAttribute('aria-selected', 'true')
     await expect(page).toHaveURL(/#settings\/workspaces$/)
     for (const section of ['workspace-general', 'workspace-memory', 'workspace-connections']) {
-      await page.keyboard.press('ArrowDown')
+      await page.keyboard.press(next)
       await expect(page).toHaveURL(new RegExp(`#settings/${section}$`))
     }
-    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press(next)
     await expect(agentsTab).toBeFocused()
     await expect(agentsTab).toHaveAttribute('aria-selected', 'true')
     await expect(page).toHaveURL(/#settings\/agents$/)
@@ -3092,13 +3097,30 @@ for (const { width, fontSize } of [
     // Font metrics shift fractional line heights at the narrow widths, so the
     // scrolled-in tab can sit a sub-pixel outside the viewport; require the
     // focus target to be visible, not pixel-exact.
-    await expect(permissions).toBeInViewport({ ratio: 0.99 })
+    if (rail) await expect(permissions).toBeInViewport({ ratio: 0.99 })
+    else {
+      // At 200% on a phone one tab can be wider than the whole strip, so the
+      // strip shows as much of the focused tab as it can hold.
+      const [tabBox, stripBox] = await Promise.all([
+        permissions.boundingBox(),
+        tablist.boundingBox(),
+      ])
+      if (!tabBox || !stripBox)
+        throw new Error('The Permissions tab and its strip must be laid out')
+      const shown =
+        Math.min(tabBox.x + tabBox.width, stripBox.x + stripBox.width) -
+        Math.max(tabBox.x, stripBox.x)
+      expect(shown).toBeGreaterThanOrEqual(Math.min(tabBox.width, stripBox.width) * 0.99)
+    }
+    // The selected panel opens at its top: its opening description is in view.
     await expect(
-      settings.getByRole('heading', { name: 'Permissions', level: 3, exact: true })
+      settings
+        .getByRole('tabpanel', { name: 'Permissions' })
+        .getByText('macOS capabilities this app is granted', { exact: false })
     ).toBeInViewport({ ratio: 0.99 })
     await expect(page).toHaveURL(/#settings\/permissions$/)
 
-    await page.keyboard.press('ArrowDown')
+    await page.keyboard.press(next)
     await expect(account).toBeFocused()
     await expect(account).toHaveAttribute('aria-selected', 'true')
     await expect(page).toHaveURL(/#settings\/account$/)
@@ -4861,7 +4883,7 @@ test('themed shell and Library remain usable across desktop and narrow layouts',
   await page.screenshot({ path: testInfo.outputPath('library-light-desktop.png') })
   await page.getByRole('button', { name: 'User settings', exact: true }).click()
   // Not `exact`: the shared account item appends the platform chord glyph
-  // (`⌘,` or `Ctrl,`) to the accessible name, which workspace-guest.spec.ts
+  // (`⌘,` or `Ctrl+,`) to the accessible name, which workspace-guest.spec.ts
   // asserts is displayed.
   await page.getByRole('menuitem', { name: 'Settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Settings', exact: true })

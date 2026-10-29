@@ -31,7 +31,7 @@ export type WorkspaceState = {
   conversationAudienceEpochs: Readonly<Record<string, number>>
   invalidateConversationAudience: (workspaceId: string) => void
   mobileSidebarOpen: boolean
-  globalPanel: 'about' | 'help' | 'plugins' | 'search' | 'settings' | 'workspace-settings' | null
+  globalPanel: 'plugins' | 'search' | 'settings' | null
   setCameraViewMode: (mode: WorkspaceViewMode) => void
   setSelectedWorkspaceId: (workspaceId: string | null) => void
   switchWorkspace: (
