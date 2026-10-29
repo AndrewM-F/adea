@@ -71,7 +71,7 @@
     "solid-js": "^1.9.15"
   },
   "devDependencies": {
-    "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.15.4/adea-ai-app-framework-0.15.4.tgz",
+    "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.15.5/adea-ai-app-framework-0.15.5.tgz",
     "vite": "^8.3.3",
     "vite-plugin-solid": "^2.11.14"
   }
