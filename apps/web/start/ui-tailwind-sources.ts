@@ -7,10 +7,9 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { parse } from '@babel/parser'
+import { VISITOR_KEYS, type File, type Identifier, type Node } from '@babel/types'
 
-// TS 7's native compiler removed the classic JS API; the typescript6
-// alias pins it for this tooling while the toolchain compiles with TS 7.
-import ts from 'typescript6'
 import type { Plugin, ResolvedConfig } from 'vite'
 
 type Selection = { kind: 'execute' | 'side-effect' | 'all' } | { kind: 'named'; names: string[] }
@@ -26,8 +25,9 @@ interface ExportTarget {
 }
 
 interface ParsedModule {
-  sourceFile: ts.SourceFile
-  source: string
+  fileName: string
+  syntax: File
+  parents: Map<Node, Node>
 }
 
 export interface SourceDiscoveryOptions {
@@ -63,26 +63,19 @@ export function missingLucideDevShimExports(
   shimSource: string
 ): LucideImportRequirement[] {
   const shimExports = new Set<string>()
-  const shim = ts.createSourceFile(
-    'lucide-solid-dev-shim.jsx',
-    shimSource,
-    ts.ScriptTarget.Latest,
-    true,
-    ts.ScriptKind.JSX
-  )
-  for (const statement of shim.statements) {
+  const shim = parse(shimSource, { sourceType: 'module', plugins: ['jsx'] })
+  for (const statement of shim.program.body) {
     if (
-      !ts.isExportDeclaration(statement) ||
-      statement.isTypeOnly ||
-      !statement.moduleSpecifier ||
-      !ts.isStringLiteral(statement.moduleSpecifier) ||
-      !statement.moduleSpecifier.text.startsWith('lucide-solid/icons/') ||
-      !statement.exportClause ||
-      !ts.isNamedExports(statement.exportClause)
+      statement.type !== 'ExportNamedDeclaration' ||
+      !statement.source?.value.startsWith('lucide-solid/icons/')
     )
       continue
-    for (const element of statement.exportClause.elements) {
-      if (!element.isTypeOnly) shimExports.add(moduleExportName(element.name))
+    for (const element of statement.specifiers) {
+      if (element.type === 'ExportSpecifier') {
+        shimExports.add(
+          element.exported.type === 'Identifier' ? element.exported.name : element.exported.value
+        )
+      }
     }
   }
 
@@ -154,61 +147,89 @@ function isCodeFile(path: string): boolean {
   return ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'].includes(extname(path))
 }
 
-function isTypeOnlyStatement(statement: ts.Statement): boolean {
-  return (
-    ts.isInterfaceDeclaration(statement) ||
-    ts.isTypeAliasDeclaration(statement) ||
-    (ts.canHaveModifiers(statement) &&
-      (ts
-        .getModifiers(statement)
-        ?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword) ??
-        false))
-  )
+type ExportEntry = {
+  kind: 'star' | 'namespace' | 'named' | 'link'
+  source?: string
+  exported?: string
+  local?: string
 }
 
-function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
-  return (
-    ts.canHaveModifiers(node) &&
-    (ts.getModifiers(node)?.some((modifier) => modifier.kind === kind) ?? false)
-  )
+function exportEntries(parsed: ParsedModule): ExportEntry[] {
+  const entries: ExportEntry[] = []
+  for (const statement of parsed.syntax.program.body) {
+    if (statement.type === 'ExportAllDeclaration' && statement.exportKind !== 'type') {
+      entries.push({ kind: 'star', source: statement.source.value })
+    } else if (statement.type === 'ExportNamedDeclaration' && statement.exportKind !== 'type') {
+      const before = entries.length
+      for (const specifier of statement.specifiers) {
+        if (specifier.type === 'ExportNamespaceSpecifier') {
+          entries.push({
+            kind: 'namespace',
+            source: statement.source?.value,
+            exported: exportName(specifier.exported),
+          })
+        } else if (specifier.type === 'ExportSpecifier' && specifier.exportKind !== 'type') {
+          entries.push({
+            kind: 'named',
+            source: statement.source?.value,
+            exported: exportName(specifier.exported),
+            local: exportName(specifier.local),
+          })
+        }
+      }
+      if (statement.source && entries.length === before)
+        entries.push({ kind: 'link', source: statement.source.value })
+    }
+  }
+  return entries
 }
 
-function exportedNames(statement: ts.Statement): string[] {
-  if (isTypeOnlyStatement(statement)) return []
-  if (
-    ts.isFunctionDeclaration(statement) ||
-    ts.isClassDeclaration(statement) ||
-    ts.isEnumDeclaration(statement) ||
-    ts.isModuleDeclaration(statement)
-  ) {
-    if (
-      !hasModifier(statement, ts.SyntaxKind.ExportKeyword) &&
-      !hasModifier(statement, ts.SyntaxKind.DefaultKeyword)
+function exportName(
+  node: { type: 'Identifier'; name: string } | { type: 'StringLiteral'; value: string }
+): string {
+  return node.type === 'Identifier' ? node.name : node.value
+}
+
+function bindingNames(node: Node): string[] {
+  if (node.type === 'Identifier') return [node.name]
+  if (node.type === 'RestElement') return bindingNames(node.argument)
+  if (node.type === 'AssignmentPattern') return bindingNames(node.left)
+  if (node.type === 'ObjectPattern')
+    return node.properties.flatMap((p) =>
+      p.type === 'RestElement' ? bindingNames(p.argument) : bindingNames(p.value)
     )
-      return []
-    return [
-      ...(statement.name ? [statement.name.text] : []),
-      ...(hasModifier(statement, ts.SyntaxKind.DefaultKeyword) ? ['default'] : []),
-    ]
-  }
-  if (ts.isVariableStatement(statement) && hasModifier(statement, ts.SyntaxKind.ExportKeyword)) {
-    return statement.declarationList.declarations.flatMap((declaration) =>
-      bindingNames(declaration.name)
-    )
-  }
-  if (ts.isExportAssignment(statement)) return statement.isExportEquals ? ['default'] : ['default']
+  if (node.type === 'ArrayPattern')
+    return node.elements.flatMap((element) => (element ? bindingNames(element) : []))
   return []
 }
 
-function bindingNames(name: ts.BindingName): string[] {
-  if (ts.isIdentifier(name)) return [name.text]
-  return name.elements.flatMap((element) =>
-    ts.isOmittedExpression(element) ? [] : bindingNames(element.name)
+function declarationNames(node: Node | null | undefined): string[] {
+  if (!node || ('declare' in node && node.declare)) return []
+  if (
+    node.type === 'FunctionDeclaration' ||
+    node.type === 'ClassDeclaration' ||
+    node.type === 'TSEnumDeclaration' ||
+    node.type === 'TSModuleDeclaration'
   )
+    return node.id?.type === 'Identifier' ? [node.id.name] : []
+  if (node.type === 'VariableDeclaration')
+    return node.declarations.flatMap((declaration) => bindingNames(declaration.id))
+  return []
 }
 
-function moduleExportName(name: ts.ModuleExportName): string {
-  return ts.isIdentifier(name) ? name.text : name.text
+function exportedNames(statement: Node): string[] {
+  if (
+    statement.type === 'ExportDefaultDeclaration' &&
+    (statement.declaration.type === 'TSInterfaceDeclaration' ||
+      ('declare' in statement.declaration && statement.declaration.declare))
+  )
+    return []
+  if (statement.type === 'ExportDefaultDeclaration')
+    return [...declarationNames(statement.declaration), 'default']
+  if (statement.type === 'TSExportAssignment') return ['default']
+  if (statement.type === 'ExportNamedDeclaration' && statement.exportKind !== 'type')
+    return declarationNames(statement.declaration)
+  return []
 }
 
 function readModule(path: string, cache: Map<string, ParsedModule>): ParsedModule {
@@ -217,188 +238,222 @@ function readModule(path: string, cache: Map<string, ParsedModule>): ParsedModul
   if (cached) return cached
   const source = readFileSync(file, 'utf8')
   const extension = extname(file)
-  const scriptKind =
-    extension === '.tsx' || extension === '.jsx'
-      ? ts.ScriptKind.TSX
-      : ['.js', '.jsx', '.mjs', '.cjs'].includes(extension)
-        ? ts.ScriptKind.JS
-        : ts.ScriptKind.TS
+  const syntax = parse(source, {
+    sourceType: 'unambiguous',
+    tokens: true,
+    plugins: [
+      ...(['.ts', '.tsx', '.mts', '.cts'].includes(extension) ? ['typescript' as const] : []),
+      ...(extension === '.tsx' || extension === '.jsx' ? ['jsx' as const] : []),
+    ],
+  })
+  const parents = new Map<Node, Node>()
+  walkSyntax(syntax, (node, parent) => {
+    if (parent) parents.set(node, parent)
+  })
   const parsed: ParsedModule = {
-    source,
-    sourceFile: ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKind),
+    fileName: file,
+    syntax,
+    parents,
   }
   cache.set(file, parsed)
   return parsed
 }
 
+function walkSyntax(root: Node, visit: (node: Node, parent?: Node) => void): void {
+  const walk = (node: Node, parent?: Node) => {
+    visit(node, parent)
+    for (const key of VISITOR_KEYS[node.type] ?? []) {
+      const value = (node as unknown as Record<string, unknown>)[key]
+      for (const child of Array.isArray(value) ? value : [value]) {
+        if (child && typeof child === 'object' && 'type' in child) walk(child as Node, node)
+      }
+    }
+  }
+  walk(root)
+}
+
+function staticString(node: Node | undefined): string | undefined {
+  if (node?.type === 'StringLiteral') return node.value
+  if (node?.type === 'TemplateLiteral' && node.expressions.length === 0)
+    return node.quasis[0]?.value.cooked ?? undefined
+  return undefined
+}
+
 function namespaceSelection(
-  sourceFile: ts.Node,
-  binding: ts.Identifier,
-  excludedNode?: ts.Node
+  root: Node,
+  binding: Identifier,
+  excludedNode?: Node
 ): Selection | undefined {
   const names = new Set<string>()
   let opaqueUse = false
   let used = false
   let shadowed = false
-
-  const isShadowBinding = (node: ts.Identifier): boolean => {
-    if (node === binding || node.text !== binding.text) return false
-    const parent = node.parent
+  walkSyntax(root, (node, parent) => {
     if (
-      (ts.isVariableDeclaration(parent) && parent.name === node) ||
-      (ts.isParameter(parent) && parent.name === node) ||
-      ((ts.isFunctionDeclaration(parent) ||
-        ts.isFunctionExpression(parent) ||
-        ts.isClassDeclaration(parent) ||
-        ts.isClassExpression(parent) ||
-        ts.isEnumDeclaration(parent) ||
-        ts.isInterfaceDeclaration(parent) ||
-        ts.isTypeAliasDeclaration(parent) ||
-        ts.isModuleDeclaration(parent)) &&
-        parent.name === node) ||
-      (ts.isCatchClause(parent) && parent.variableDeclaration?.name === node)
+      node === excludedNode ||
+      !parent ||
+      (node.type !== 'Identifier' && node.type !== 'JSXIdentifier') ||
+      node.name !== binding.name ||
+      node === binding
     )
-      return true
-    return false
-  }
-
-  const visit = (node: ts.Node) => {
-    if (node === excludedNode) return
-    if (ts.isIdentifier(node) && isShadowBinding(node)) shadowed = true
-    if (ts.isIdentifier(node) && node.text === binding.text && node !== binding) {
-      const parent = node.parent
-      if (ts.isPropertyAccessExpression(parent) && parent.expression === node) {
-        names.add(parent.name.text)
-        used = true
-      } else if (ts.isElementAccessExpression(parent) && parent.expression === node) {
-        const argument = parent.argumentExpression
-        if (
-          argument &&
-          (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument))
-        ) {
-          names.add(argument.text)
-          used = true
-        } else {
-          opaqueUse = true
-          used = true
-        }
-      } else if (ts.isPropertyAccessExpression(parent) && parent.name === node) {
-        // This identifier is the property name, not a reference to the namespace.
-      } else {
-        opaqueUse = true
-        used = true
-      }
+      return
+    // Any same-named declaration makes selection conservative, including shadowed parameters.
+    if (
+      node.type === 'Identifier' &&
+      ((parent.type === 'VariableDeclarator' && parent.id === node) ||
+        ((parent.type === 'FunctionDeclaration' ||
+          parent.type === 'FunctionExpression' ||
+          parent.type === 'ClassDeclaration' ||
+          parent.type === 'ClassExpression') &&
+          parent.id === node) ||
+        ((parent.type === 'FunctionDeclaration' ||
+          parent.type === 'FunctionExpression' ||
+          parent.type === 'ArrowFunctionExpression') &&
+          parent.params.includes(node)) ||
+        (parent.type === 'CatchClause' && parent.param === node))
+    )
+      shadowed = true
+    // Ignore identifiers inside the import declaration containing the binding.
+    if (parent.type === 'ImportNamespaceSpecifier') return
+    if (parent.type === 'JSXMemberExpression' && parent.object === node) {
+      names.add(parent.property.name)
+      used = true
+    } else if (parent.type === 'JSXMemberExpression' && parent.property === node) {
+      // This is a JSX property name, not the namespace binding.
+    } else if (
+      (parent.type === 'MemberExpression' || parent.type === 'OptionalMemberExpression') &&
+      parent.object === node
+    ) {
+      const name = parent.computed
+        ? staticString(parent.property)
+        : parent.property.type === 'Identifier'
+          ? parent.property.name
+          : undefined
+      if (name === undefined) opaqueUse = true
+      else names.add(name)
+      used = true
+    } else if (
+      (parent.type === 'MemberExpression' || parent.type === 'OptionalMemberExpression') &&
+      parent.property === node &&
+      !parent.computed
+    ) {
+      // Property names are not references to the binding.
+    } else {
+      opaqueUse = true
+      used = true
     }
-    ts.forEachChild(node, visit)
-  }
-
-  visit(sourceFile)
+  })
   if (!used) return undefined
-  if (shadowed) return { kind: 'all' }
-  return opaqueUse ? { kind: 'all' } : { kind: 'named', names: [...names].toSorted() }
+  if (shadowed || opaqueUse) return { kind: 'all' }
+  return { kind: 'named', names: [...names].toSorted() }
 }
 
 function importSelection(
-  declaration: ts.ImportDeclaration,
-  sourceFile: ts.SourceFile
+  declaration: Extract<Node, { type: 'ImportDeclaration' }>,
+  sourceFile: File
 ): Selection | undefined {
-  const clause = declaration.importClause
-  if (!clause) return { kind: 'side-effect' }
-  if (clause.isTypeOnly) return undefined
-
-  const names = new Set<string>()
-  if (clause.name) names.add('default')
-  if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
-    return namespaceSelection(sourceFile, clause.namedBindings.name, declaration)
+  if (!declaration.specifiers.length) {
+    // Babel represents both `import 'x'` and `import {} from 'x'` with an
+    // empty specifier list. Tokens distinguish them even with comments.
+    const tokens = (sourceFile.tokens ?? []) as {
+      start: number
+      end: number
+      type: { label?: string } | string
+    }[]
+    const hasBraces = tokens.some(
+      (token) =>
+        token.start >= declaration.start! &&
+        token.end <= declaration.source.start! &&
+        typeof token.type !== 'string' &&
+        token.type.label === '{'
+    )
+    return hasBraces ? undefined : { kind: 'side-effect' }
   }
-  if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-    for (const element of clause.namedBindings.elements) {
-      if (!element.isTypeOnly) names.add(element.propertyName?.text ?? element.name.text)
-    }
+  if (declaration.importKind === 'type') return undefined
+  const names = new Set<string>()
+  for (const specifier of declaration.specifiers) {
+    if (specifier.type === 'ImportDefaultSpecifier') names.add('default')
+    else if (specifier.type === 'ImportNamespaceSpecifier')
+      return namespaceSelection(sourceFile, specifier.local, declaration)
+    else if (specifier.importKind !== 'type')
+      names.add(
+        specifier.imported.type === 'Identifier'
+          ? specifier.imported.name
+          : specifier.imported.value
+      )
   }
   return names.size ? { kind: 'named', names: [...names].toSorted() } : undefined
 }
 
-function dynamicSelection(call: ts.CallExpression): Selection {
-  let current: ts.Node = call
-  while (current.parent) {
-    current = current.parent
+function dynamicSelection(call: Node, parsed: ParsedModule): Selection {
+  let current: Node | undefined = call
+  while ((current = parsed.parents.get(current))) {
     if (
-      ts.isCallExpression(current) &&
-      ts.isPropertyAccessExpression(current.expression) &&
-      current.expression.name.text === 'then'
+      current.type === 'CallExpression' &&
+      current.callee.type === 'MemberExpression' &&
+      !current.callee.computed &&
+      current.callee.property.type === 'Identifier' &&
+      current.callee.property.name === 'then'
     ) {
       const callback = current.arguments[0]
       const parameter =
         callback &&
-        (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) &&
-        callback.parameters[0]
-      if (parameter && ts.isIdentifier(parameter.name)) {
-        const selection = namespaceSelection(callback, parameter.name)
+        (callback.type === 'ArrowFunctionExpression' || callback.type === 'FunctionExpression')
+          ? callback.params[0]
+          : undefined
+      if (parameter?.type === 'Identifier' && callback) {
+        const selection = namespaceSelection(callback, parameter)
         if (selection) return selection
-      } else if (parameter && ts.isObjectBindingPattern(parameter.name)) {
-        if (
-          parameter.name.elements.some(
-            (element) => element.dotDotDotToken || ts.isObjectBindingPattern(element.name)
-          )
-        )
-          return { kind: 'all' }
+      } else if (parameter?.type === 'ObjectPattern') {
         const names: string[] = []
-        for (const element of parameter.name.elements) {
-          const name = element.propertyName ?? element.name
-          if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNumericLiteral(name)) {
-            names.push(name.text)
-          } else {
+        for (const element of parameter.properties) {
+          if (
+            element.type !== 'ObjectProperty' ||
+            element.computed ||
+            element.value.type === 'ObjectPattern'
+          )
             return { kind: 'all' }
-          }
+          const key = element.key
+          const name =
+            key.type === 'Identifier'
+              ? key.name
+              : key.type === 'StringLiteral' || key.type === 'NumericLiteral'
+                ? String(key.value)
+                : undefined
+          if (name === undefined) return { kind: 'all' }
+          names.push(name)
         }
         if (names.length) return { kind: 'named', names: names.toSorted() }
       }
       return { kind: 'all' }
     }
-    if (ts.isStatement(current) || ts.isSourceFile(current)) break
+    if (current.type.endsWith('Statement') || current.type === 'Program') break
   }
   return { kind: 'all' }
 }
 
 function runtimeImports(parsed: ParsedModule): RuntimeImport[] {
   const imports: RuntimeImport[] = []
-  const sourceFile = parsed.sourceFile
-
-  const visit = (node: ts.Node) => {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      const selection = importSelection(node, sourceFile)
-      if (selection) imports.push({ specifier: node.moduleSpecifier.text, selection })
-    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      const argument = node.arguments[0]
-      if (
-        !argument ||
-        (!ts.isStringLiteral(argument) && !ts.isNoSubstitutionTemplateLiteral(argument))
-      ) {
+  walkSyntax(parsed.syntax, (node) => {
+    if (node.type === 'ImportDeclaration') {
+      const selection = importSelection(node, parsed.syntax)
+      if (selection) imports.push({ specifier: node.source.value, selection })
+    } else if (node.type === 'ImportExpression') {
+      const specifier = staticString(node.source)
+      if (specifier === undefined)
         throw new Error(
-          `[adea-ui-tailwind-sources] non-literal runtime import in ${sourceFile.fileName}; use a literal import path so shared UI sources remain discoverable`
+          `[adea-ui-tailwind-sources] non-literal runtime import in ${parsed.fileName}; use a literal import path so shared UI sources remain discoverable`
         )
-      }
-      imports.push({
-        specifier: argument.text,
-        selection: dynamicSelection(node),
-      })
+      imports.push({ specifier, selection: dynamicSelection(node, parsed) })
     } else if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === 'require' &&
-      node.arguments[0] &&
-      ts.isStringLiteral(node.arguments[0])
+      node.type === 'CallExpression' &&
+      node.callee.type === 'Identifier' &&
+      node.callee.name === 'require' &&
+      node.arguments[0]?.type === 'StringLiteral'
     ) {
-      imports.push({
-        specifier: node.arguments[0].text,
-        selection: { kind: 'all' },
-      })
+      imports.push({ specifier: node.arguments[0].value, selection: { kind: 'all' } })
     }
-    ts.forEachChild(node, visit)
-  }
-
-  visit(sourceFile)
+  })
   return imports
 }
 
@@ -475,29 +530,13 @@ async function collectDevLucideImports(
       else await visitDependency(dependency.specifier)
     }
 
-    for (const statement of parsed.sourceFile.statements) {
-      if (
-        !ts.isExportDeclaration(statement) ||
-        statement.isTypeOnly ||
-        !statement.moduleSpecifier ||
-        !ts.isStringLiteral(statement.moduleSpecifier)
-      )
-        continue
-      const specifier = statement.moduleSpecifier.text
-      if (specifier === 'lucide-solid') {
-        if (!statement.exportClause || ts.isNamespaceExport(statement.exportClause)) {
-          record(file, { kind: 'all' })
-        } else if (ts.isNamedExports(statement.exportClause)) {
-          record(file, {
-            kind: 'named',
-            names: statement.exportClause.elements
-              .filter((element) => !element.isTypeOnly)
-              .map((element) => moduleExportName(element.propertyName ?? element.name)),
-          })
-        }
-      } else {
-        await visitDependency(specifier, true)
-      }
+    for (const entry of exportEntries(parsed)) {
+      if (!entry.source) continue
+      if (entry.source === 'lucide-solid') {
+        if (entry.kind === 'link') record(file, { kind: 'named', names: [] })
+        else if (entry.kind !== 'named') record(file, { kind: 'all' })
+        else record(file, { kind: 'named', names: [entry.local!] })
+      } else await visitDependency(entry.source, true)
     }
   }
 
@@ -517,37 +556,22 @@ function localRuntimeBinding(
   localName: string,
   cache: Map<string, ParsedModule>
 ): RuntimeImport | undefined {
-  const parsed = readModule(file, cache)
-  for (const statement of parsed.sourceFile.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
-      continue
-    const clause = statement.importClause
-    if (!clause || clause.isTypeOnly) continue
-    if (clause.name?.text === localName)
-      return {
-        specifier: statement.moduleSpecifier.text,
-        selection: { kind: 'named', names: ['default'] },
-      }
-    if (clause.namedBindings && ts.isNamespaceImport(clause.namedBindings)) {
-      if (clause.namedBindings.name.text === localName)
+  for (const statement of readModule(file, cache).syntax.program.body) {
+    if (statement.type !== 'ImportDeclaration' || statement.importKind === 'type') continue
+    for (const binding of statement.specifiers) {
+      if (binding.local.name !== localName) continue
+      if (binding.type === 'ImportDefaultSpecifier')
         return {
-          specifier: statement.moduleSpecifier.text,
-          selection: { kind: 'all' },
+          specifier: statement.source.value,
+          selection: { kind: 'named', names: ['default'] },
         }
-    }
-    if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
-      const binding = clause.namedBindings.elements.find(
-        (element) => !element.isTypeOnly && element.name.text === localName
-      )
-      if (binding) {
+      if (binding.type === 'ImportNamespaceSpecifier')
+        return { specifier: statement.source.value, selection: { kind: 'all' } }
+      if (binding.importKind !== 'type')
         return {
-          specifier: statement.moduleSpecifier.text,
-          selection: {
-            kind: 'named',
-            names: [binding.propertyName?.text ?? binding.name.text],
-          },
+          specifier: statement.source.value,
+          selection: { kind: 'named', names: [exportName(binding.imported)] },
         }
-      }
     }
   }
   return undefined
@@ -558,26 +582,15 @@ function hasLocalRuntimeBinding(
   localName: string,
   cache: Map<string, ParsedModule>
 ): boolean {
-  const parsed = readModule(file, cache)
-  return parsed.sourceFile.statements.some((statement) => {
-    if (isTypeOnlyStatement(statement)) return false
-    if (
-      (ts.isFunctionDeclaration(statement) ||
-        ts.isClassDeclaration(statement) ||
-        ts.isEnumDeclaration(statement)) &&
-      statement.name?.text === localName
-    )
-      return true
-    if (ts.isVariableStatement(statement))
-      return statement.declarationList.declarations.some((declaration) =>
-        bindingNames(declaration.name).includes(localName)
-      )
-    return false
-  })
+  return readModule(file, cache).syntax.program.body.some((statement) =>
+    declarationNames(
+      statement.type === 'ExportNamedDeclaration' ? statement.declaration : statement
+    ).includes(localName)
+  )
 }
 
 function modifierExport(file: string, name: string, cache: Map<string, ParsedModule>): boolean {
-  return readModule(file, cache).sourceFile.statements.some((statement) =>
+  return readModule(file, cache).syntax.program.body.some((statement) =>
     exportedNames(statement).includes(name)
   )
 }
@@ -643,107 +656,66 @@ export async function collectUiSourceGraph(
 
     if (modifierExport(file, name, cache)) targets.push({ file, selection: { kind: 'execute' } })
 
-    for (const statement of parsed.sourceFile.statements) {
-      if (!ts.isExportDeclaration(statement) || statement.isTypeOnly || !statement.moduleSpecifier)
-        continue
-      const specifier = ts.isStringLiteral(statement.moduleSpecifier)
-        ? statement.moduleSpecifier.text
-        : undefined
-      if (!specifier) continue
-
-      if (!statement.exportClause) {
-        if (name === 'default') continue
-        if (specifier === 'lucide-solid') {
-          targets.push({ file, selection: { kind: 'execute' } })
-          continue
-        }
-        const resolved = await options.resolveId(specifier, file)
-        if (resolved)
-          targets.push(...(await resolveExportTargets(modulePath(resolved), name, nextChain)))
-        else if (inside(file, uiSourceRoot))
-          throw new Error(
-            `[adea-ui-tailwind-sources] unable to resolve re-export '${specifier}' from ${file}`
-          )
-      } else if (ts.isNamespaceExport(statement.exportClause)) {
-        if (statement.exportClause.name.text === name) {
+    for (const entry of exportEntries(parsed)) {
+      const specifier = entry.source
+      if (specifier) {
+        if (entry.kind === 'star') {
+          if (name === 'default') continue
           if (specifier === 'lucide-solid') {
             targets.push({ file, selection: { kind: 'execute' } })
             continue
           }
           const resolved = await options.resolveId(specifier, file)
           if (resolved)
-            targets.push({
-              file: modulePath(resolved),
-              selection: { kind: 'all' },
-            })
-        }
-      } else if (ts.isNamedExports(statement.exportClause)) {
-        for (const element of statement.exportClause.elements) {
-          if (element.isTypeOnly || moduleExportName(element.name) !== name) continue
-          const importedName = moduleExportName(element.propertyName ?? element.name)
-          if (specifier === 'lucide-solid') {
-            targets.push({ file, selection: { kind: 'execute' } })
-            continue
-          }
-          const resolved = await options.resolveId(specifier, file)
-          if (resolved)
-            targets.push({
-              file: modulePath(resolved),
-              selection: { kind: 'named', names: [importedName] },
-            })
+            targets.push(...(await resolveExportTargets(modulePath(resolved), name, nextChain)))
           else if (inside(file, uiSourceRoot))
             throw new Error(
               `[adea-ui-tailwind-sources] unable to resolve re-export '${specifier}' from ${file}`
             )
-        }
-      }
-    }
-
-    for (const statement of parsed.sourceFile.statements) {
-      if (!ts.isExportDeclaration(statement) || statement.isTypeOnly || statement.moduleSpecifier)
-        continue
-      if (!statement.exportClause || !ts.isNamedExports(statement.exportClause)) continue
-      for (const element of statement.exportClause.elements) {
-        if (element.isTypeOnly || moduleExportName(element.name) !== name) continue
-        const localName = moduleExportName(element.propertyName ?? element.name)
-        const imported = await localRuntimeBinding(file, localName, cache)
-        if (imported) {
-          const resolved = await options.resolveId(imported.specifier, file)
+        } else if (entry.exported === name) {
+          if (specifier === 'lucide-solid') {
+            targets.push({ file, selection: { kind: 'execute' } })
+            continue
+          }
+          const resolved = await options.resolveId(specifier, file)
           if (resolved)
             targets.push({
               file: modulePath(resolved),
-              selection: imported.selection,
+              selection:
+                entry.kind === 'namespace'
+                  ? { kind: 'all' }
+                  : { kind: 'named', names: [entry.local!] },
             })
+          else if (entry.kind === 'named' && inside(file, uiSourceRoot))
+            throw new Error(
+              `[adea-ui-tailwind-sources] unable to resolve re-export '${specifier}' from ${file}`
+            )
+        }
+      } else if (entry.kind === 'named' && entry.exported === name) {
+        const imported = localRuntimeBinding(file, entry.local!, cache)
+        if (imported) {
+          const resolved = await options.resolveId(imported.specifier, file)
+          if (resolved) targets.push({ file: modulePath(resolved), selection: imported.selection })
           else if (inside(file, uiSourceRoot))
             throw new Error(
               `[adea-ui-tailwind-sources] unable to resolve local re-export '${imported.specifier}' from ${file}`
             )
-        } else if (hasLocalRuntimeBinding(file, localName, cache)) {
+        } else if (hasLocalRuntimeBinding(file, entry.local!, cache))
           targets.push({ file, selection: { kind: 'execute' } })
-        }
       }
     }
-
     if (name === 'default') {
-      for (const statement of parsed.sourceFile.statements) {
-        if (!ts.isExportAssignment(statement)) continue
-        if (statement.isExportEquals) {
-          targets.push({ file, selection: { kind: 'execute' } })
-        } else if (ts.isIdentifier(statement.expression)) {
-          const imported = await localRuntimeBinding(file, statement.expression.text, cache)
-          if (imported) {
-            const resolved = await options.resolveId(imported.specifier, file)
-            if (resolved)
-              targets.push({
-                file: modulePath(resolved),
-                selection: imported.selection,
-              })
-          } else {
-            targets.push({ file, selection: { kind: 'execute' } })
-          }
-        } else {
-          targets.push({ file, selection: { kind: 'execute' } })
-        }
+      for (const statement of parsed.syntax.program.body) {
+        if (
+          statement.type !== 'ExportDefaultDeclaration' ||
+          statement.declaration.type !== 'Identifier'
+        )
+          continue
+        const imported = localRuntimeBinding(file, statement.declaration.name, cache)
+        if (imported) {
+          const resolved = await options.resolveId(imported.specifier, file)
+          if (resolved) targets.push({ file: modulePath(resolved), selection: imported.selection })
+        } else targets.push({ file, selection: { kind: 'execute' } })
       }
     }
 
@@ -754,40 +726,25 @@ export async function collectUiSourceGraph(
     if (chain.has(file)) return []
     const nextChain = new Set(chain).add(file)
     const parsed = readModule(file, cache)
-    const names = new Set(parsed.sourceFile.statements.flatMap(exportedNames))
-    for (const statement of parsed.sourceFile.statements) {
-      if (!ts.isExportDeclaration(statement) || statement.isTypeOnly) continue
-      if (!statement.moduleSpecifier) {
-        if (statement.exportClause && ts.isNamedExports(statement.exportClause)) {
-          for (const element of statement.exportClause.elements) {
-            if (!element.isTypeOnly) names.add(moduleExportName(element.name))
-          }
-        }
+    const names = new Set(parsed.syntax.program.body.flatMap(exportedNames))
+    for (const entry of exportEntries(parsed)) {
+      if (!entry.source) {
+        if (entry.exported) names.add(entry.exported)
         continue
       }
-      if (!ts.isStringLiteral(statement.moduleSpecifier)) continue
-      if (statement.moduleSpecifier.text === 'lucide-solid' && !statement.exportClause) {
-        continue
-      }
-      const resolved = await options.resolveId(statement.moduleSpecifier.text, file)
+      if (entry.source === 'lucide-solid' && entry.kind === 'star') continue
+      const resolved = await options.resolveId(entry.source, file)
       if (!resolved) {
         if (inside(file, uiSourceRoot))
           throw new Error(
-            `[adea-ui-tailwind-sources] unable to resolve re-export '${statement.moduleSpecifier.text}' from ${file}`
+            `[adea-ui-tailwind-sources] unable to resolve re-export '${entry.source}' from ${file}`
           )
         continue
       }
-      if (statement.exportClause && ts.isNamespaceExport(statement.exportClause)) {
-        names.add(statement.exportClause.name.text)
-      } else if (statement.exportClause && ts.isNamedExports(statement.exportClause)) {
-        for (const element of statement.exportClause.elements) {
-          if (!element.isTypeOnly) names.add(moduleExportName(element.name))
-        }
-      } else if (!statement.exportClause) {
-        for (const name of await runtimeExportNames(modulePath(resolved), nextChain)) {
+      if (entry.kind === 'star') {
+        for (const name of await runtimeExportNames(modulePath(resolved), nextChain))
           if (name !== 'default') names.add(name)
-        }
-      }
+      } else if (entry.exported) names.add(entry.exported)
     }
     return [...names].toSorted()
   }

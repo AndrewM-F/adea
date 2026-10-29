@@ -7,7 +7,7 @@
 // nothing crossed the boundary between a pane and the registry it is written
 // against. This check is that boundary.
 //
-// It parses with the TypeScript compiler that is already a dependency, not with
+// It parses syntax trees, not with
 // regular expressions: a brace-counting regex version produced false positives
 // on multi-line bodies and had to be debugged several times, and a guard that
 // cries wolf is a guard that gets deleted.
@@ -18,12 +18,10 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { createRequire } from 'node:module'
+import { parse } from '@babel/parser'
+import { traverseFast, type Node } from '@babel/types'
 
 import { devOperationDefinitions } from '../packages/types/src/dev-runtime-registry'
-
-// TS 7's native compiler removed the classic JS API; typescript6 pins it.
-const ts = createRequire(import.meta.url)('typescript6') as typeof import('typescript6')
 
 const root = resolve(import.meta.dir, '..')
 
@@ -82,16 +80,17 @@ function contractBodyKeys(
 }
 
 /** The statically-known keys of an object literal, or null if any is dynamic. */
-function literalKeys(node: import('typescript6').Node): string[] | null {
-  if (!ts.isObjectLiteralExpression(node)) return null
+function literalKeys(node: Node, source: string): string[] | null {
+  if (node.type !== 'ObjectExpression') return null
   const keys: string[] = []
   for (const property of node.properties) {
-    if (ts.isSpreadAssignment(property)) return null
-    if (ts.isPropertyAssignment(property) && ts.isIdentifier(property.name))
-      keys.push(property.name.text)
-    else if (ts.isShorthandPropertyAssignment(property)) keys.push(property.name.text)
-    else if (ts.isMethodDeclaration(property) || ts.isGetAccessor(property))
-      keys.push(property.name.getText())
+    if (property.type === 'SpreadElement') return null
+    if (property.type === 'ObjectMethod') {
+      if (property.kind === 'set') return null
+      const spelling = source.slice(property.key.start!, property.key.end!)
+      keys.push(property.computed ? `[${spelling}]` : spelling)
+    } else if (!property.computed && property.key.type === 'Identifier')
+      keys.push(property.key.name)
     else return null
   }
   return keys
@@ -99,41 +98,42 @@ function literalKeys(node: import('typescript6').Node): string[] | null {
 
 type Finding = { file: string; line: number; operation: string; problem: string }
 
-function scanFile(file: string): Finding[] {
-  const text = readFileSync(file, 'utf8')
-  const source = ts.createSourceFile(
-    file,
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-    file.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
-  )
+function scanSource(file: string, text: string): Finding[] {
+  const source = parse(text, {
+    sourceType: 'unambiguous',
+    plugins: file.endsWith('.tsx') ? ['typescript', 'jsx'] : ['typescript'],
+  })
   const findings: Finding[] = []
-  const report = (node: import('typescript6').Node, operation: string, problem: string) => {
-    const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))
+  const report = (node: Node, operation: string, problem: string) => {
     findings.push({
       file: file.slice(root.length + 1),
-      line: line + 1,
+      line: node.loc!.start.line,
       operation,
       problem,
     })
   }
 
-  const visit = (node: import('typescript6').Node) => {
-    if (ts.isCallExpression(node) && node.arguments.length > 0) {
-      const callee = node.expression
-      const name = ts.isIdentifier(callee)
-        ? callee.text
-        : ts.isPropertyAccessExpression(callee)
-          ? callee.name.text
-          : undefined
+  traverseFast(source, (node) => {
+    if (
+      (node.type === 'CallExpression' || node.type === 'OptionalCallExpression') &&
+      node.arguments.length > 0
+    ) {
+      const callee = node.callee
+      const name =
+        callee.type === 'Identifier'
+          ? callee.name
+          : (callee.type === 'MemberExpression' || callee.type === 'OptionalMemberExpression') &&
+              !callee.computed &&
+              callee.property.type === 'Identifier'
+            ? callee.property.name
+            : undefined
       const operationArgument = node.arguments[0]!
       if (
         name === 'execute' &&
-        ts.isStringLiteral(operationArgument) &&
-        operationArgument.text.startsWith('dev.')
+        operationArgument.type === 'StringLiteral' &&
+        operationArgument.value.startsWith('dev.')
       ) {
-        const operation = operationArgument.text
+        const operation = operationArgument.value
         const definition = (
           devOperationDefinitions as Record<string, OperationDefinition | undefined>
         )[operation]
@@ -141,14 +141,13 @@ function scanFile(file: string): Finding[] {
           report(node, operation, 'is not in the generated operation registry')
         } else {
           const resourceArgument = node.arguments[2]
-          const hasResource =
-            resourceArgument !== undefined && !ts.isOmittedExpression(resourceArgument)
+          const hasResource = resourceArgument !== undefined
           if (definition.resource && !hasResource)
             report(node, operation, 'binds a resource but the call passes none')
           if (!definition.resource && hasResource)
             report(node, operation, 'binds no resource but the call passes one')
           const contract = contractBodyKeys(definition.body)
-          const keys = node.arguments[1] ? literalKeys(node.arguments[1]) : null
+          const keys = node.arguments[1] ? literalKeys(node.arguments[1], text) : null
           if (contract && keys) {
             for (const key of keys)
               if (!contract.required.includes(key) && !contract.optional.includes(key))
@@ -160,15 +159,40 @@ function scanFile(file: string): Finding[] {
         }
       }
     }
-    ts.forEachChild(node, visit)
-  }
-  visit(source)
+  })
   return findings
+}
+
+function scanFile(file: string): Finding[] {
+  return scanSource(file, readFileSync(file, 'utf8'))
 }
 
 const allFindings = SCANNED_ROOTS.flatMap((dir) => sourceFiles(dir).flatMap(scanFile))
 
 describe('Dev Runtime command conformance', () => {
+  test('detects invalid operations, bodies and resources while skipping opaque bodies', () => {
+    const findings = scanSource(
+      resolve(root, 'fixture.tsx'),
+      `
+      execute('dev.browser.laneCreate', { runtimeSessionId: 's', kind: 'task_owned', profilePolicyId: 'p' })
+      execute('dev.browser.laneCreate', { runtimeSessionId: 's', kind: 'task_owned', extra: 1 })
+      client.execute('dev.browser.targets', { browserLaneId: 'x' })
+      execute('dev.unknown', {})
+      client?.execute('dev.unknownOptional', {})
+      execute('dev.browser.laneCreate', { ...unknown })
+      const text = "execute('dev.unknown', {})"
+      `
+    )
+    expect(findings.map((finding) => [finding.line, finding.problem])).toEqual([
+      [3, "body key 'extra' is not in the contract"],
+      [3, "is missing required body key 'profilePolicyId'"],
+      [4, 'binds a resource but the call passes none'],
+      [5, 'is not in the generated operation registry'],
+      [6, 'is not in the generated operation registry'],
+    ])
+    expect(() => scanSource(resolve(root, 'broken.ts'), "execute('dev.unknown', {")).toThrow()
+  })
+
   test('the surfaces scanned actually issue Dev Runtime commands', () => {
     // A silently-empty scan would make every assertion below vacuous, so pin
     // that the scanner is looking at a real population of call sites.

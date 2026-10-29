@@ -421,6 +421,32 @@ export const control = Missing
     )
   })
 
+  test('distinguishes empty imports from side-effect imports despite comments', async () => {
+    const fixture = makeFixture(
+      `import /* {} */ '@adea-ai/ui/components/ui/button'; import {} from '@adea-ai/ui/components/ui/missing'`
+    )
+    const files = await collect(fixture)
+    expect(files.some((file) => file.includes('/components/ui/button/index.ts'))).toBe(true)
+  })
+
+  test('follows renamed re-exports through a star barrel and rejects missing targets', async () => {
+    const fixture = makeFixture(
+      `import { Primary } from '@adea-ai/ui'; export const control = Primary`
+    )
+    write(fixture.uiRoot, 'src/index.ts', `export * from './barrel'`)
+    write(
+      fixture.uiRoot,
+      'src/barrel.ts',
+      `export { Button as Primary } from './components/ui/button'`
+    )
+    const files = await collect(fixture)
+    expect(files.some((file) => file.includes('/components/ui/button/button.tsx'))).toBe(true)
+    expect(files.some((file) => file.includes('/components/ui/input/input.tsx'))).toBe(false)
+
+    write(fixture.uiRoot, 'src/barrel.ts', `export { Button as Primary } from './missing'`)
+    await expect(collect(fixture)).rejects.toThrow(/unable to resolve re-export.*missing/)
+  })
+
   test('keeps static namespace property use selective and treats opaque namespace use conservatively', async () => {
     const fixture = makeFixture(`import * as UI from '@adea-ai/ui'
 export const control = UI.Button
@@ -444,6 +470,27 @@ export const allControls = Object.values(UI)
 export const control = UI.Button
 function shadow(UI: { Input: unknown }) { return UI.Input }
 `
+    )
+    const shadowedFiles = await collect(fixture)
+    expect(shadowedFiles.some((file) => file.includes('/components/ui/input/input.tsx'))).toBe(true)
+  })
+
+  test('tracks JSX namespace members and remains conservative when the binding is shadowed', async () => {
+    const fixture = makeFixture(
+      `import * as UI from '@adea-ai/ui'; export const control = <UI.Button />`
+    )
+    const staticFiles = await collect(fixture)
+    expect(staticFiles.some((file) => file.includes('/components/ui/button/button.tsx'))).toBe(true)
+    expect(staticFiles.some((file) => file.includes('/components/ui/input/input.tsx'))).toBe(false)
+    writeFileSync(
+      fixture.entrypoint,
+      `import * as UI from '@adea-ai/ui'; export const control = <UI />`
+    )
+    const opaqueFiles = await collect(fixture)
+    expect(opaqueFiles.some((file) => file.includes('/components/ui/input/input.tsx'))).toBe(true)
+    writeFileSync(
+      fixture.entrypoint,
+      `import * as UI from '@adea-ai/ui'; export const control = <UI.Button />; function shadow(UI: { Input: any }) { return <UI.Input /> }`
     )
     const shadowedFiles = await collect(fixture)
     expect(shadowedFiles.some((file) => file.includes('/components/ui/input/input.tsx'))).toBe(true)
@@ -475,6 +522,42 @@ export const controls = Object.values(UI)
     const opaqueFiles = await collect(fixture)
     expect(opaqueFiles.some((file) => file.includes('/components/ui/button/button.tsx'))).toBe(true)
     expect(opaqueFiles.some((file) => file.includes('/components/ui/input/input.tsx'))).toBe(true)
+  })
+
+  test('resolves a local alias of an exported declaration and links empty re-exports', async () => {
+    const fixture = makeFixture(`import { Alias } from '@adea-ai/ui'; export const control = Alias`)
+    write(
+      fixture.uiRoot,
+      'src/index.ts',
+      `export const Primary = 'x'; export { Primary as Alias }; export {} from './side'`
+    )
+    write(
+      fixture.uiRoot,
+      'src/side.ts',
+      `import { Calendar } from 'lucide-solid'; export const icon = Calendar`
+    )
+    const graph = await collectUiSourceGraph({
+      entrypoint: fixture.entrypoint,
+      repositoryRoot: fixture.root,
+      uiPackageRoot: fixture.uiRoot,
+      uiSourceRoot: fixture.uiSourceRoot,
+      resolveId: fixture.resolveId,
+    })
+    expect(graph.uiSourceFiles.some((file) => file.endsWith('/src/index.ts'))).toBe(true)
+    expect(graph.devLucideImports.flatMap((entry) => entry.names)).toContain('Calendar')
+  })
+
+  test('does not treat a default interface as a runtime export', async () => {
+    const fixture = makeFixture(
+      `import * as UI from '@adea-ai/ui'; export const all = Object.values(UI)`
+    )
+    write(
+      fixture.uiRoot,
+      'src/index.ts',
+      `export default interface Shape { value: string }; export { Button } from './components/ui/button'`
+    )
+    const files = await collect(fixture)
+    expect(files.some((file) => file.includes('/components/ui/button/button.tsx'))).toBe(true)
   })
 
   test('separates ESM dev barrel links from selected-export CSS discovery', async () => {

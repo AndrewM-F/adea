@@ -2,9 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
-// TS 7's native compiler removed the classic JS API; the typescript6
-// alias pins it for this tooling while the toolchain compiles with TS 7.
-import ts from 'typescript6'
+import { parse } from '@babel/parser'
 
 const root = resolve(import.meta.dirname, '..')
 
@@ -35,37 +33,32 @@ sourceRoots.push('apps/web/src')
 
 const localFiles = sourceRoots.flatMap((directory) => filesUnder(join(root, directory), /\.tsx?$/))
 
-function runtimeLucideNames(source: string): string[] {
-  const parsed = ts.createSourceFile(
-    'icons.tsx',
-    source,
-    ts.ScriptTarget.Latest,
-    false,
-    ts.ScriptKind.TSX
-  )
-  return parsed.statements.flatMap((statement) => {
+function runtimeLucideNames(source: string, file = 'icons.tsx'): string[] {
+  const parsed = parse(source, {
+    sourceType: 'module',
+    plugins:
+      file.endsWith('.tsx') || file.endsWith('.jsx') ? ['typescript', 'jsx'] : ['typescript'],
+  })
+  return parsed.program.body.flatMap((statement) => {
     if (
-      !ts.isImportDeclaration(statement) ||
-      !ts.isStringLiteral(statement.moduleSpecifier) ||
-      statement.moduleSpecifier.text !== 'lucide-solid'
+      statement.type !== 'ImportDeclaration' ||
+      statement.source.value !== 'lucide-solid' ||
+      statement.importKind === 'type'
     )
       return []
-    const clause = statement.importClause
-    if (
-      !clause ||
-      clause.isTypeOnly ||
-      !clause.namedBindings ||
-      !ts.isNamedImports(clause.namedBindings)
-    )
-      return []
-    return clause.namedBindings.elements
-      .filter((element) => !element.isTypeOnly)
-      .map((element) => (element.propertyName ?? element.name).text)
+    return statement.specifiers.flatMap((specifier) => {
+      if (specifier.type !== 'ImportSpecifier' || specifier.importKind === 'type') return []
+      return [
+        specifier.imported.type === 'Identifier'
+          ? specifier.imported.name
+          : specifier.imported.value,
+      ]
+    })
   })
 }
 
 const importedNames = new Set(
-  localFiles.flatMap((file) => runtimeLucideNames(readFileSync(file, 'utf8')))
+  localFiles.flatMap((file) => runtimeLucideNames(readFileSync(file, 'utf8'), file))
 )
 
 function resolveSourceFile(base: string): string | undefined {
@@ -166,10 +159,11 @@ const unresolvedPublishedEntries = resolvedPublishedEntries.filter(
   (entry): entry is { specifier: string; publishedSourceRoot: string; file: undefined } =>
     !entry.file
 )
-const pendingPublishedFiles = resolvedPublishedEntries.filter(
-  (entry): entry is { specifier: string; publishedSourceRoot: string; file: string } =>
-    Boolean(entry.file)
-)
+const pendingPublishedFiles: { file: string; publishedSourceRoot: string }[] =
+  resolvedPublishedEntries.filter(
+    (entry): entry is { specifier: string; publishedSourceRoot: string; file: string } =>
+      Boolean(entry.file)
+  )
 
 while (pendingPublishedFiles.length > 0) {
   const entry = pendingPublishedFiles.pop()
@@ -177,7 +171,7 @@ while (pendingPublishedFiles.length > 0) {
   if (!file || publishedSourceFiles.has(file)) continue
   publishedSourceFiles.add(file)
   const source = readFileSync(file, 'utf8')
-  for (const name of runtimeLucideNames(source)) publishedImportedNames.add(name)
+  for (const name of runtimeLucideNames(source, file)) publishedImportedNames.add(name)
   for (const [, specifier] of source.matchAll(/(?:from\s+|import\s*\(\s*)['"]([^'"]+)['"]/g)) {
     const dependency = publishedDependency(file, specifier, entry.publishedSourceRoot)
     if (dependency) {
@@ -210,6 +204,18 @@ describe('lucide-solid dev shim', () => {
       } from 'lucide-solid'
     `)
     ).toEqual(['ArrowUp', 'ArrowDown'])
+  })
+
+  test('ignores non-import lookalikes and rejects malformed source', () => {
+    expect(
+      runtimeLucideNames(`
+      const text = "import { Fake } from 'lucide-solid'"
+      // import { Commented } from 'lucide-solid'
+      import { "ArrowUp" as Up } from 'lucide-solid'
+      import { ArrowDown } from 'other-package'
+    `)
+    ).toEqual(['ArrowUp'])
+    expect(() => runtimeLucideNames("import { Broken from 'lucide-solid'")).toThrow()
   })
 
   test('resolves every imported published UI entry', () => {

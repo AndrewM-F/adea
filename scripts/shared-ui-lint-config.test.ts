@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import ts from 'typescript6'
+import { parse } from '@babel/parser'
 
 const root = resolve(import.meta.dir, '..')
 const fixtures: string[] = []
@@ -12,57 +12,17 @@ afterEach(() => {
   for (const fixture of fixtures.splice(0)) rmSync(fixture, { recursive: true, force: true })
 })
 
-function hasConsumerSuppression(
-  source: string,
-  scriptKind: ts.ScriptKind = ts.ScriptKind.TSX
-): boolean {
-  // Most consumer files contain no suppression directive. Avoid parsing those
-  // files; candidate comments still take the full syntax-aware path below.
+function hasConsumerSuppression(source: string, fileName = 'consumer.tsx'): boolean {
+  // Avoid parsing files that cannot contain a directive.
   if (!/(?:oxlint|eslint)-disable\b/.test(source)) return false
-  const fileName =
-    scriptKind === ts.ScriptKind.TS
-      ? 'consumer.ts'
-      : scriptKind === ts.ScriptKind.TSX
-        ? 'consumer.tsx'
-        : scriptKind === ts.ScriptKind.JS
-          ? 'consumer.js'
-          : 'consumer.jsx'
-  const sourceFile = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, true, scriptKind)
-  const literalRanges: { end: number; start: number }[] = []
-  const collectLiteralRanges = (node: ts.Node) => {
-    if (
-      node.kind === ts.SyntaxKind.JsxText ||
-      node.kind === ts.SyntaxKind.StringLiteral ||
-      node.kind === ts.SyntaxKind.RegularExpressionLiteral ||
-      node.kind === ts.SyntaxKind.NoSubstitutionTemplateLiteral ||
-      node.kind === ts.SyntaxKind.TemplateHead ||
-      node.kind === ts.SyntaxKind.TemplateMiddle ||
-      node.kind === ts.SyntaxKind.TemplateTail
-    ) {
-      literalRanges.push({ start: node.getStart(sourceFile), end: node.end })
-    }
-    ts.forEachChild(node, collectLiteralRanges)
-  }
-  collectLiteralRanges(sourceFile)
-
-  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, ts.LanguageVariant.JSX, source)
-  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
-    const tokenStart = scanner.getTokenPos()
-    const literalRange = literalRanges.find(
-      ({ start, end }) => tokenStart >= start && tokenStart < end
-    )
-    if (literalRange) {
-      // The plain scanner can treat literal text as comments and consume past
-      // the syntax boundary. Resume at the parsed boundary before scanning on.
-      scanner.setTextPos(literalRange.end)
-      continue
-    }
-    if (
-      token !== ts.SyntaxKind.SingleLineCommentTrivia &&
-      token !== ts.SyntaxKind.MultiLineCommentTrivia
-    )
-      continue
-    const comment = scanner.getTokenText()
+  const isTypescript = /\.(?:ts|tsx|mts|cts)$/.test(fileName)
+  const isJsx = /\.(?:tsx|jsx)$/.test(fileName)
+  const parsed = parse(source, {
+    sourceType: 'unambiguous',
+    plugins: [...(isTypescript ? ['typescript' as const] : []), ...(isJsx ? ['jsx' as const] : [])],
+  })
+  for (const commentNode of parsed.comments ?? []) {
+    const comment = commentNode.value
     const directives = [...comment.matchAll(/(?:oxlint|eslint)-disable(?:-next-line|-line)?\b/g)]
     for (const [index, directive] of directives.entries()) {
       const directiveBody = comment
@@ -82,13 +42,6 @@ function hasConsumerSuppression(
     }
   }
   return false
-}
-
-function scriptKindForFile(file: string): ts.ScriptKind {
-  if (file.endsWith('.tsx')) return ts.ScriptKind.TSX
-  if (file.endsWith('.jsx')) return ts.ScriptKind.JSX
-  if (/\.(?:mts|cts|ts)$/.test(file)) return ts.ScriptKind.TS
-  return ts.ScriptKind.JS
 }
 
 describe('shared UI lint configuration', () => {
@@ -123,7 +76,7 @@ describe('shared UI lint configuration', () => {
       )
         continue
       const source = readFileSync(resolve(root, file), 'utf8')
-      if (hasConsumerSuppression(source, scriptKindForFile(file))) suppressed.push(file)
+      if (hasConsumerSuppression(source, file)) suppressed.push(file)
     }
     expect(suppressed).toEqual([])
   })
@@ -198,6 +151,16 @@ describe('shared UI lint configuration', () => {
         '// oxlint-disable no-console -- unrelated rule\n// eslint-disable-next-line adea/no-inline-styles'
       )
     ).toBe(true)
+  })
+
+  test('parses TypeScript generics without JSX and fails closed on malformed candidates', () => {
+    expect(
+      hasConsumerSuppression(
+        'const identity = <T>(value: T) => value; // oxlint-disable adea/no-inline-styles',
+        'consumer.ts'
+      )
+    ).toBe(true)
+    expect(() => hasConsumerSuppression('const = ; // oxlint-disable')).toThrow()
   })
 
   test('Oxlint rejects control, class, inline-style, and icon-tooltip drift', () => {
