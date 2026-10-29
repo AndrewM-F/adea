@@ -60,19 +60,31 @@ async function readBoundedJson(
   const declared = request.headers.get('content-length')
   if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > limit))
     return { ok: false, status: 413 }
-  if (!request.body) return { ok: false, status: 400 }
+  if (!request.body || request.signal.aborted) return { ok: false, status: 400 }
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []
   let total = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    total += value.byteLength
-    if (total > limit) {
-      await reader.cancel()
-      return { ok: false, status: 413 }
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined)
+  }
+  request.signal.addEventListener('abort', onAbort, { once: true })
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (request.signal.aborted) return { ok: false, status: 400 }
+      if (done) break
+      total += value.byteLength
+      if (total > limit) {
+        void reader.cancel().catch(() => undefined)
+        return { ok: false, status: 413 }
+      }
+      chunks.push(value)
     }
-    chunks.push(value)
+  } catch {
+    return { ok: false, status: 400 }
+  } finally {
+    request.signal.removeEventListener('abort', onAbort)
+    reader.releaseLock()
   }
   const bytes = new Uint8Array(total)
   let offset = 0
