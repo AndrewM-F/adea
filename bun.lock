@@ -14,7 +14,7 @@
         "axe-core": "^4.13.0",
         "babel-preset-solid": "^1.9.15",
         "bun-types": "^1.4.3",
-        "code-foundry": "1.48.4",
+        "code-foundry": "1.48.8",
         "oxfmt": "^0.71.0",
         "oxlint": "^1.86.0",
         "release-please": "17.11.2",
@@ -322,7 +322,7 @@
 
     "@adea-ai/state": ["@adea-ai/state@workspace:packages/state"],
 
-    "@adea-ai/themes": ["@adea-ai/themes@0.10.10", "", {}, "sha512-4FYHJUhnRlTbZC5plMRI3MTC4tGgH3GjiQmumeUUWDlMemv546ITnmw/1RwG1zfdjP747uPtwV81TG2Kc6yMTA=="],
+    "@adea-ai/themes": ["@adea-ai/themes@0.10.18", "", {}, "sha512-iNI/r3ScAqpjR87Ex2NLnh/b2iMIQ4yQJJV88wrxZewxKE9myn68UQ/2RH0PORtSiaeSU+v0VOfaYg6KYuhFdQ=="],
 
     "@adea-ai/types": ["@adea-ai/types@workspace:packages/types"],
 
@@ -1242,7 +1242,7 @@
 
     "cn": ["cn@0.4.0", "", { "bin": { "cn": "bin/cn.mjs" } }, "sha512-qOAeUhPwPzBxx6jaeQdo646XIKliKHc2j1ZF7Ngb1o0pJZKH5gq8FkA0aVdUdPFUDXNXyUCXpCtoJISo6dhizg=="],
 
-    "code-foundry": ["code-foundry@1.48.4", "", { "bin": { "code-foundry": "src/cli.mjs" } }, "sha512-4Jt49Qx1NwdIWuE9oYRSkh1CjaQJUUfMwoeHPbn648CbApK29ZZ5/62BzDQvNUrT4o5mHqWevVMZlwSLqTEmDQ=="],
+    "code-foundry": ["code-foundry@1.48.8", "", { "bin": { "code-foundry": "src/cli.mjs" } }, "sha512-Psg6A2G5UiqPSVO2Kaah99UbkVDRZ0uYk0sEq3RWeZVOrjN0W1w/WXniaRDeL75pSDWDY3ox1xCeJ4MxZbQnaA=="],
 
     "color-convert": ["color-convert@2.0.1", "", { "dependencies": { "color-name": "~1.1.4" } }, "sha512-RRECPsj7iu/xb5oKYcsFHSppFNnsj/52OVTRKb4zP5onXwVF3zVmmToNcOfGC+CRDpfK/U584fMg38ZHCaElKQ=="],
 

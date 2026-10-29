@@ -12,7 +12,7 @@ codeql: auto
 dependency_review: auto
 package_manager: bun
 runtime_repository: 0xPlayerOne/code-foundry
-runtime_ref: ad1123ff3bb9654bfbdaef4219490cca3e7e3d20
+runtime_ref: v1.49.0
 runner: ubuntu-latest
 ci_runner: ubuntu-latest
 test_runner: ubuntu-latest
@@ -58,11 +58,10 @@ codeql_rust_shards: '["all"]'
 codeql_rust_threads: 1
 codeql_rust_max_parallel: 1
 
-# Daily release window and four-day batch soak for the stable update channel.
+# Daily release window; Adea keeps its exact-payload stable promotion policy
+# in an app-specific workflow because it validates immutable qualification receipts.
 release_batching_schedule: '23 12 * * *'
 release_batching_prerelease: true
-release_batching_soak_hours: 96
-release_batching_qualification_workflow: release-assets.yml
 turbo_remote: false
 
 # Preserve the existing application formatter explicitly.

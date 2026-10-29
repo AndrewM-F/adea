@@ -156,3 +156,25 @@ test('a successful macOS-only workflow never qualifies the all-platform policy',
     validateQualificationRun({ ...run, run_attempt: 2 }, jobs, runProof, 'adea-ai/adea')
   ).toThrow('attempt')
 })
+
+test('Release Please package drafts cannot bypass the qualified calendar promotion path', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const workflow = await readFile('.github/workflows/release.yml', 'utf8')
+  const config = JSON.parse(await readFile('release-please-config.json', 'utf8'))
+  // Check the caller contract as well as the promotion behavior: the upstream
+  // reusable workflow otherwise publishes batched drafts, including on dispatch.
+  expect(workflow).toMatch(/^      prerelease: true$/m)
+  expect(workflow).toMatch(/^      defer-publication: true$/m)
+  expect(config.packages['.'].draft).toBe(true)
+  expect(config.packages['.']['force-tag-creation']).toBe(true)
+
+  const packageDraft = {
+    ...qualified,
+    tag_name: 'v1.2.3',
+    draft: true,
+    assets: [],
+    body: '',
+  }
+  expect(promotionPlan([packageDraft], '2027-01-01T00:00:00Z')).toBeNull()
+  expect(() => validateQualification(packageDraft, receipt, sha)).toThrow()
+})
