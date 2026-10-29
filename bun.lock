@@ -29,6 +29,7 @@
       "name": "@adea-ai/desktop",
       "version": "0.109.0",
       "dependencies": {
+        "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.8.0/adea-ai-app-framework-0.8.0.tgz",
         "@adea-ai/auth": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
       },
@@ -291,6 +292,8 @@
     "@adea-ai/api-client": ["@adea-ai/api-client@workspace:packages/api-client"],
 
     "@adea-ai/app-core": ["@adea-ai/app-core@workspace:packages/app-core"],
+
+    "@adea-ai/app-framework": ["@adea-ai/app-framework@https://github.com/adea-ai/app-framework/releases/download/v0.8.0/adea-ai-app-framework-0.8.0.tgz", { "dependencies": { "tar": "^7.5.22" }, "peerDependencies": { "@adea-ai/ui": "^0.146.10 || ^0.147.0", "lucide-solid": "^1.51.0", "solid-js": "^1.9.15" }, "bin": { "adea-cut-release": "./dist/release-cut-cli.js", "adea-finalize-release": "./dist/release-finalize-cli.js", "adea-patch-windows-runtime": "./dist/windows-runtime-patch-cli.js", "adea-plan-release-assets": "./dist/release-assets-plan-cli.js", "adea-promote-release": "./dist/release-promote-cli.js", "adea-publish-release": "./dist/release-publish-cli.js", "adea-qualify-installer": "./dist/installer-qualification-cli.js", "adea-select-retained-build": "./dist/retained-release-build-cli.js", "adea-sign-release": "./dist/release-sign-cli.js", "adea-sign-release-descriptors": "./dist/release-descriptor-staging-cli.js", "create-adea-app": "./dist/create-application-cli.js" } }, "sha512-qk53R3dwaz3hkCItsjWVotSyPWBycOS0/MOePCdup2Vy4FUFz+/UUCmxS/YP0CTOXU2IGiQPOim1kX/ExNf9pQ=="],
 
     "@adea-ai/app-ui": ["@adea-ai/app-ui@workspace:packages/ui"],
 

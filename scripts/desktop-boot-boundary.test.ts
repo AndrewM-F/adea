@@ -139,8 +139,9 @@ describe('desktop shell boot', () => {
   test('confines the served client root to the bundled client directory', async () => {
     const source = await readFile(entry, 'utf8')
 
-    // Request-level stale-tree, encoded-path and confinement regressions run
-    // in apps/desktop/tests/client-assets.test.ts against this exact handler.
+    // Encoded-path and confinement regressions run in adea-ai/app-framework's
+    // serveClient suite; apps/desktop/tests/client-assets.test.ts checks
+    // Adea's stale Agent Sim policy against this exact handler.
     expect(source).toContain('serveDesktopClient(request, CLIENT_ROOT, injectBridge)')
   })
 

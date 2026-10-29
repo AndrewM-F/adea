@@ -125,9 +125,12 @@ describe('desktop packaging and single-UI client boundary', () => {
 
     expect(manifest.scripts['shell:client:build']).toBe('bun scripts/client.mjs')
     expect(manifest.scripts['shell:build']).toBe('bun scripts/shell.mjs build')
-    // The desktop host depends on the shared runtime contract and auth package,
-    // but it does not own a separate client dependency graph.
+    // The desktop host depends on the shared app framework, runtime contract and
+    // auth package, but it does not own a separate client dependency graph.
     expect(manifest.dependencies).toEqual({
+      '@adea-ai/app-framework': expect.stringMatching(
+        /^https:\/\/github\.com\/adea-ai\/app-framework\/releases\/download\/v\d+\.\d+\.\d+\/adea-ai-app-framework-\d+\.\d+\.\d+\.tgz$/
+      ),
       '@adea-ai/auth': 'workspace:*',
       '@adea-ai/dev-view': 'workspace:*',
     })
