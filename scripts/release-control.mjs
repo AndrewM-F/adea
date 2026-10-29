@@ -24,6 +24,8 @@ export function githubApi(endpoint, method = 'GET', body) {
       execFileSync('gh', ['api', endpoint, '--method', method, ...(body ? ['--input', '-'] : [])], {
         input: body ? JSON.stringify(body) : undefined,
         encoding: 'utf8',
+        // Bound each API response (including stderr) to 64 MiB; oversized pages fail closed.
+        maxBuffer: 64 * 1024 * 1024,
         stdio: ['pipe', 'pipe', 'pipe'],
       })
     )
