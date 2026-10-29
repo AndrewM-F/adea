@@ -18,7 +18,7 @@ add role privileges. Build the ordinary DB dependency closure before the fixture
 
 ```sh
 bun install --frozen-lockfile
-bunx --no-install turbo run build --filter=@adea-ai/db --concurrency=2
+bun run vp run orch:db:build
 ```
 
 Obtain a reviewed, clean CP candidate checkout with
@@ -48,7 +48,7 @@ Supply absolute local paths through environment variables, not product manifests
 ```sh
 export DATABASE_URL='<owned restricted-role database URL>'
 export PI_FACTORY_CP_ROOT='<clean reviewed CP checkout>'
-export PI_FACTORY_BUN='<pinned Bun 1.4.2 executable>'
+export PI_FACTORY_BUN='<pinned Bun 1.4.4 executable>'
 export PI_FACTORY_MANIFEST='<verified candidate manifest.json>'
 export PI_FACTORY_EXPECTED_HEAD='<independently confirmed full 40-character head>'
 bun --conditions=react-server packages/db/tests/fixtures/lead-production-factory-consumer-proof.mjs
