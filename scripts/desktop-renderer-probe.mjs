@@ -123,7 +123,6 @@ export function installRendererProbe(
       const requestHeaders = new Headers(input instanceof Request ? input.headers : undefined)
       const initHeaders = new Headers(init.headers)
       const expectedReads = new Set([
-        'https://github.com/adea-ai/adea/releases/latest/download/latest.json',
         'https://api.github.com/repos/adea-ai/adea/releases/latest',
         'https://releases.adea.ai/managed-pi/0.1.42/managed-pi-0.1.42.archive',
       ])

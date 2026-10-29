@@ -911,6 +911,30 @@ function writeIfChanged(path: string, content: string) {
   writeFileSync(path, content)
 }
 
+/**
+ * The framework package's published `src` directory holding `file`: the
+ * nearest `src` ancestor whose parent is the @adea-ai/app-framework package.
+ * Its views live in subdirectories (`src/views`) and import across `src`.
+ */
+function frameworkSourceRoot(file: string): string {
+  for (
+    let directory = dirname(file);
+    dirname(directory) !== directory;
+    directory = dirname(directory)
+  ) {
+    if (basename(directory) !== 'src') continue
+    try {
+      const manifest = JSON.parse(readFileSync(resolve(directory, '../package.json'), 'utf8')) as {
+        name?: unknown
+      }
+      if (manifest.name === '@adea-ai/app-framework') return directory
+    } catch {
+      // Not the package root; keep walking up.
+    }
+  }
+  return dirname(file)
+}
+
 interface UiSourcePluginOptions {
   checkLucideDevShim?: boolean
 }
@@ -951,7 +975,9 @@ function uiSourcePlugin(webRoot: string, options: UiSourcePluginOptions): Plugin
         false,
         false
       )
-      const frameworkSource = framework ? realpathSync(dirname(modulePath(framework))) : undefined
+      const frameworkSource = framework
+        ? frameworkSourceRoot(realpathSync(modulePath(framework)))
+        : undefined
       if (frameworkSource && basename(frameworkSource) !== 'src')
         throw new Error(
           `[adea-ui-tailwind-sources] @adea-ai/app-framework resolved outside its published source: ${frameworkSource}`

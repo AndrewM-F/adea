@@ -52,6 +52,8 @@ declare module 'electrobun/bun' {
   }
   export const Utils: {
     showNotification(request: { title: string; body: string }): void
+    /** Quits the app; the update handoff calls it once the helper is armed. */
+    quit(): void
     /**
      * Native open panel; resolves the picked absolute paths, `[]` when the
      * user cancels. Verified against the pinned 2.0.5 `Utils.openFileDialog`;

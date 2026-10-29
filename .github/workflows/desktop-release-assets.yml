@@ -1,0 +1,57 @@
+name: Desktop release assets
+run-name: framework-release-assets:${{ inputs.tag }}
+
+# Builds, qualifies, signs and publishes one cut release's desktop assets
+# through the framework's reusable workflow (apps/desktop/release-config.json
+# names this file as `releaseWorkflows.assets`). desktop-release-control.yml
+# dispatches it for every dev and daily tag; the framework CLIs verify this
+# trigger and run name. Per platform (macOS arm64, Windows x64, Linux x64) it
+# runs `bun run build:release` in apps/desktop, stages the installer and app
+# archive under their release asset names, executes and qualifies the installer
+# on a matching hosted runner, then signs the channel descriptors with the
+# desktop update key and publishes the tested bytes.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing dev or daily release tag cut by desktop-release-control.yml
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: desktop-release-assets-${{ github.repository }}-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  assets:
+    name: Desktop assets
+    uses: adea-ai/app-framework/.github/workflows/desktop-release-assets.yml@4447de5ac78dbf01a8c81c659235d5a7e8b346ad # v0.15.1
+    permissions:
+      contents: write
+      actions: read
+    with:
+      tag: ${{ inputs.tag }}
+      app-directory: apps/desktop
+      renderer: cef
+      bun-version: 1.4.4
+      node-version: 24.21.0
+      # The CEF bundle and disk image need room on the macOS image, and the
+      # Linux build links against the desktop display libraries. The Windows
+      # extractor's pinned Zig toolchain is fetched and verified by the build.
+      prepare-command: |
+        set -euo pipefail
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          rm -rf ~/Library/Android/sdk /usr/local/.ghcup ~/.dotnet /usr/local/share/dotnet \
+            /usr/local/lib/android /opt/hostedtoolcache/CodeQL 2>/dev/null || true
+          df -h /
+        elif [[ "$RUNNER_OS" == Linux ]]; then
+          sudo apt-get install -y libx11-dev libxrandr-dev libxfixes-dev libxi-dev libxcursor-dev \
+            libxcomposite-dev libxdamage-dev libxext-dev libxrender-dev libxtst-dev libasound2-dev \
+            libnss3 libgbm1
+        fi
+      build-timeout-minutes: 60
+      release-signing-key-id: adea-desktop-2026
+    secrets:
+      ADEA_RELEASE_SIGNING_KEY: ${{ secrets.DESKTOP_UPDATE_SIGNING_KEY }}

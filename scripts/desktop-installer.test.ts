@@ -577,7 +577,9 @@ test('Windows qualification workflow is branch-scoped, cache-disabled and read-o
   expect(workflow).toContain('contents: read')
   expect(workflow).toContain('no-cache: true')
   expect(workflow).toContain("PUBLISH_RELEASE: 'false'")
-  expect(workflow).toContain('scripts/build-windows-electrobun-extractor.mjs')
+  // The release build (apps/desktop build:release) and staging, not a copy of them.
+  expect(workflow).toContain('bun run build:release')
+  expect(workflow).toContain('bun run release:stage-build windows-x64')
   expect(workflow).toContain('scripts/test-desktop-release-install.mjs')
   expect(workflow).not.toContain('workflow_dispatch:')
   expect(workflow).not.toContain('pull_request:')

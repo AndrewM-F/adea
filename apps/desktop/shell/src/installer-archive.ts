@@ -1,11 +1,12 @@
 // The Electrobun installer keeps the decompressed app payload it just
 // installed (`self-extraction/<hash>.tar`, roughly 700 MB) so Electrobun's own
-// updater can build delta patches against it. Adea updates through its own
-// signed feed (updates.ts, updater.ts) and never calls Electrobun's updater,
-// so that copy is dead weight for the life of the install. Neither Electrobun
-// 2.0.x's `electrobun.config.ts` nor its extractor has an option to skip it
-// (`release.generatePatch` only controls patch generation at build time), so
-// the shell retires the one copy the installer wrote for the running build.
+// updater can build delta patches against it. Adea updates through the
+// framework's signed release descriptors (desktop-updates.ts) and never calls
+// Electrobun's updater, so that copy is dead weight for the life of the
+// install. Neither Electrobun 2.0.x's `electrobun.config.ts` nor its extractor
+// has an option to skip it (`release.generatePatch` only controls patch
+// generation at build time), so the shell retires the one copy the installer
+// wrote for the running build.
 //
 // The rule is deliberately narrow:
 // - only `<hash>.tar`, where `<hash>` is the hash in the running bundle's own

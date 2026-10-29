@@ -240,9 +240,10 @@ plain checkouts build and test with zero setup.
 
 - **Local dev:** nothing to fetch. `bun run dev` syncs manifests automatically.
 - **Cloudflare Builds:** no asset variables needed.
-- **GitHub release lanes:** `release-assets.yml` builds the desktop bundle
-  without the engine and runs `scripts/check-desktop-sim-payload.mjs --archive`
-  on the installed archive before publication.
+- **GitHub release lanes:** `desktop-release-assets.yml` builds the desktop
+  bundle without the engine, and its contents gate
+  (`apps/desktop/scripts/verify-release-payload.mjs`) rejects Agent Sim payload
+  in the app archive before publication.
 
 ## Release attribution (telemetry)
 

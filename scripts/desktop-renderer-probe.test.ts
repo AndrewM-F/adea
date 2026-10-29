@@ -344,9 +344,6 @@ test('preload observes native-renderer acknowledgement without changing protecte
     globals.fetch('https://releases.adea.ai/managed-pi/0.1.42/managed-pi-0.1.42.archive')
   ).rejects.toThrow('non-loopback')
   await expect(
-    globals.fetch('https://github.com/adea-ai/adea/releases/latest/download/latest.json')
-  ).rejects.toThrow('non-loopback')
-  await expect(
     globals.fetch('https://api.github.com/repos/adea-ai/adea/releases/latest')
   ).rejects.toThrow('non-loopback')
   expect(calls).toEqual([])
@@ -598,7 +595,6 @@ test('bootstrap omission, terminal execution and provider activity fail closed',
 
 test('only credential-free GETs to exact expected update and managed archive URLs are classified as denied startup reads', async () => {
   const urls = [
-    'https://github.com/adea-ai/adea/releases/latest/download/latest.json',
     'https://api.github.com/repos/adea-ai/adea/releases/latest',
     'https://releases.adea.ai/managed-pi/0.1.42/managed-pi-0.1.42.archive',
   ]

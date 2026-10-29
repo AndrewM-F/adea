@@ -7,16 +7,6 @@ const root = resolve(import.meta.dir, '..')
 const packageJson = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as {
   scripts: Record<string, string>
 }
-type ReleaseWorkflow = {
-  jobs: Record<
-    string,
-    {
-      needs?: string | string[]
-      if?: string
-      steps?: { run?: string; uses?: string; 'continue-on-error'?: boolean }[]
-    }
-  >
-}
 
 describe('test suite boundaries', () => {
   test('builds the data consumer state dependency before integration route-flow tests', () => {
@@ -562,217 +552,152 @@ describe('test suite boundaries', () => {
     expect(visualLane).toContain('RUN_CHAT: ${{ needs.changes.outputs.chat }}')
   })
 
-  test('selects the native release proof for Windows extractor changes', () => {
-    const workflow = Bun.YAML.parse(
-      readFileSync(resolve(root, '.github/workflows/release-assets.yml'), 'utf8')
-    ) as ReleaseWorkflow & {
-      on: { pull_request: { paths: string[]; types: string[] } }
+  test('releases the desktop app through the framework workflows pinned at one commit', () => {
+    const framework = 'adea-ai/app-framework/.github/workflows/'
+    const pin = '@4447de5ac78dbf01a8c81c659235d5a7e8b346ad'
+    const releaseConfig = JSON.parse(
+      readFileSync(resolve(root, 'apps/desktop/release-config.json'), 'utf8')
+    )
+    expect(releaseConfig.releaseWorkflows).toEqual({
+      control: '.github/workflows/desktop-release-control.yml',
+      assets: '.github/workflows/desktop-release-assets.yml',
+    })
+    type Caller = {
+      on: Record<string, any>
+      'run-name'?: string
+      jobs: Record<
+        string,
+        { if?: string; uses?: string; with?: Record<string, unknown>; secrets?: unknown }
+      >
     }
-    expect(workflow.on.pull_request.paths).toContain(
-      'scripts/build-windows-electrobun-extractor.mjs'
+    const read = (name: string) => {
+      const source = readFileSync(resolve(root, '.github/workflows', name), 'utf8')
+      return { source, workflow: Bun.YAML.parse(source) as Caller }
+    }
+    const control = read('desktop-release-control.yml')
+    const assets = read('desktop-release-assets.yml')
+    for (const { source, workflow } of [control, assets]) {
+      expect(source).not.toContain('secrets: inherit')
+      expect(source).not.toContain('self-hosted')
+      for (const job of Object.values(workflow.jobs)) {
+        expect(job.uses?.startsWith(framework)).toBeTrue()
+        expect(job.uses?.endsWith(pin)).toBeTrue()
+        expect(job.with).toMatchObject({ 'app-directory': 'apps/desktop', 'bun-version': '1.4.4' })
+      }
+    }
+
+    // Every main push cuts dev, the schedule cuts daily then promotes stable,
+    // and an operator can dispatch any of the three.
+    expect(control.workflow.on.push.branches).toEqual(['main'])
+    expect(control.workflow.on.workflow_dispatch.inputs.operation.options).toEqual([
+      'dev',
+      'daily',
+      'stable',
+    ])
+    const [dailyCron, stableCron] = control.workflow.on.schedule.map(
+      (entry: { cron: string }) => entry.cron
     )
-    expect(workflow.on.pull_request.paths).toContain(
-      'scripts/build-windows-electrobun-extractor.test.ts'
-    )
-    // The paired Hutch pins the Linux release preflight enforces.
-    expect(workflow.on.pull_request.paths).toContain('scripts/hutch-cottontail-preflight.mjs')
-    expect(workflow.on.pull_request.paths).toContain(
-      'scripts/fixtures/hutch-preflight-electrobun-resolver.cjs'
-    )
-    expect(workflow.on.pull_request.types).toContain('ready_for_review')
-    expect(workflow.on.pull_request.types).toContain('synchronize')
-    expect(workflow.jobs['validate-release']!.if).toContain(
-      'github.event.pull_request.draft == false'
-    )
-    expect(workflow.jobs['validate-release']!.if).toContain(
-      'github.event.pull_request.head.repo.full_name == github.repository'
-    )
-    expect(workflow.jobs.native!.needs).toBe('validate-release')
-    expect(workflow.jobs.native!.if).toContain("needs.validate-release.outputs.native == 'true'")
-    expect(workflow.jobs.publish!.if).not.toContain("github.event_name == 'pull_request'")
+    const jobs = control.workflow.jobs
+    expect(Object.keys(jobs)).toEqual(['dev', 'daily', 'stable'])
+    for (const channel of ['dev', 'daily', 'stable'])
+      expect(jobs[channel]!.with!.channel).toBe(channel)
+    const runs = (
+      job: string,
+      event: string,
+      { schedule = '', operation = '', paused = 'false' } = {}
+    ) =>
+      runInNewContext(jobs[job]!.if!, {
+        github: { event_name: event, event: { schedule } },
+        inputs: { operation },
+        vars: { CI_BILLING_PAUSED: paused },
+      })
+    expect(runs('dev', 'push')).toBeTrue()
+    expect(runs('dev', 'push', { paused: 'true' })).toBeFalse()
+    expect(runs('dev', 'schedule', { schedule: dailyCron })).toBeFalse()
+    expect(runs('daily', 'schedule', { schedule: dailyCron })).toBeTrue()
+    expect(runs('daily', 'schedule', { schedule: dailyCron, paused: 'true' })).toBeFalse()
+    expect(runs('daily', 'schedule', { schedule: stableCron })).toBeFalse()
+    expect(runs('stable', 'schedule', { schedule: stableCron })).toBeTrue()
+    expect(runs('stable', 'push')).toBeFalse()
+    for (const operation of ['dev', 'daily', 'stable'])
+      for (const job of ['dev', 'daily', 'stable'])
+        expect(runs(job, 'workflow_dispatch', { operation, paused: 'true' })).toBe(
+          job === operation
+        )
+
+    // The assets caller: the run name the framework CLIs verify, the CEF
+    // renderer, and only the desktop update key under the framework's name.
+    expect(assets.workflow['run-name']).toBe('framework-release-assets:${{ inputs.tag }}')
+    expect(Object.keys(assets.workflow.on)).toEqual(['workflow_dispatch'])
+    const build = assets.workflow.jobs.assets!
+    expect(build.with).toMatchObject({
+      tag: '${{ inputs.tag }}',
+      renderer: 'cef',
+      'release-signing-key-id': 'adea-desktop-2026',
+    })
+    expect(Object.keys(releaseConfig.releaseSigningKeys)).toEqual(['adea-desktop-2026'])
+    expect(build.secrets).toEqual({
+      ADEA_RELEASE_SIGNING_KEY: '${{ secrets.DESKTOP_UPDATE_SIGNING_KEY }}',
+    })
+
+    // The old Adea-owned lane is gone.
+    for (const removed of [
+      '.github/workflows/release-assets.yml',
+      '.github/workflows/dev-build.yml',
+      '.github/workflows/adea-daily-release.yml',
+      '.github/workflows/adea-stable-promotion.yml',
+      '.github/workflows/draft-installer-qualification.yml',
+      'scripts/release-control.mjs',
+      'scripts/sign-desktop-update.mjs',
+      'apps/desktop/shell/src/updater.ts',
+      'apps/desktop/shell/src/updates.ts',
+    ])
+      expect(existsSync(resolve(root, removed))).toBeFalse()
   })
 
-  test('builds desktop releases entirely on GitHub-hosted runners', () => {
-    const workflow = readFileSync(resolve(root, '.github/workflows/release-assets.yml'), 'utf8')
-    expect(workflow).not.toContain('self-hosted')
-    expect(workflow).not.toContain('self_hosted')
-    expect(workflow).not.toContain('CI_BILLING_PAUSED')
-    expect(workflow).not.toContain('cargo-xwin')
-    expect(workflow).not.toContain('CI_BILLING_GATE_BACKUP')
-    // Bash-syntax steps must not fall back to the Windows default shell.
-    expect(workflow).toContain('defaults:')
-    expect(workflow).toContain('shell: bash')
-    // Every public daily requires real installers on matching hosted operating systems.
-    expect(workflow).toContain('runs-on: macos-14')
-    expect(workflow).toContain('runner: ubuntu-24.04')
-    expect(workflow).toContain('runner: windows-2025')
-    expect(workflow).toContain('node ../../../scripts/build-windows-electrobun-extractor.mjs')
-    expect(workflow).toContain('if [[ "${{ runner.os }}" == Windows ]]; then')
-    expect(workflow).toContain('test-desktop-release-install.mjs')
-    expect(workflow).toContain('max-parallel: 2')
-    expect(workflow).toContain('bun run --cwd packages/types build')
-    expect(workflow).toContain('bun run shell:client:build')
-    const releaseVersionStep = workflow.indexOf('name: Set desktop version from release tag')
-    const installDependenciesStep = workflow.indexOf('name: Install dependencies')
-    const installShellDependenciesStep = workflow.indexOf('name: Install shell dependencies')
-    const buildBundleStep = workflow.indexOf('name: Build shell bundle (unsigned, stable)')
-    expect(releaseVersionStep).toBeGreaterThan(workflow.indexOf('name: Checkout release'))
-    expect(installDependenciesStep).toBeLessThan(installShellDependenciesStep)
-    expect(installShellDependenciesStep).toBeLessThan(releaseVersionStep)
-    expect(releaseVersionStep).toBeLessThan(buildBundleStep)
-    expect(workflow).toContain("if: steps.reuse.outputs.reused != 'true'")
-    expect(workflow).toContain(
-      'RELEASE_VERSION: ${{ needs.validate-release.outputs.release_version }}'
-    )
-    expect(workflow).toContain('node scripts/set-desktop-release-version.mjs "$RELEASE_VERSION"')
-    expect(workflow).toContain('packaged_version')
-    expect(workflow).toContain(
-      'node ../../../scripts/check-desktop-payload-version.mjs "$payload" "$RELEASE_VERSION"'
-    )
-    expect(workflow).not.toContain('readFileSync(process.argv[1], "utf8")')
+  test('builds release bundles in stable mode at the planned release version', () => {
+    const build = readFileSync(resolve(root, 'apps/desktop/scripts/build-release.ts'), 'utf8')
+    const desktopScripts = (
+      JSON.parse(readFileSync(resolve(root, 'apps/desktop/package.json'), 'utf8')) as {
+        scripts: Record<string, string>
+      }
+    ).scripts
+    expect(desktopScripts['build:release']).toBe('bun scripts/build-release.ts')
+    expect(desktopScripts['release:finalize']).toBeUndefined()
+    // Release bundles build in stable mode; the default dev env only ever
+    // produces build/dev-* bundles, which must never reach a release.
+    expect(build).toContain("'build', '--env=stable'")
+    expect(build).toContain('ADEA_APP_RELEASE_VERSION')
+    expect(build).toContain('build-windows-electrobun-extractor.mjs')
+    expect(build).toContain('hutch-cottontail-preflight.mjs')
+    expect(build).toContain('verify-release-toolchain.mjs')
+    // The supervised terminal sidecar and the framework's update helper are
+    // staged before Electrobun's copy stage picks them up.
+    expect(build).toContain('stageShellBuildInputs()')
+    const stage = readFileSync(resolve(root, 'apps/desktop/scripts/stage-shell.mjs'), 'utf8')
+    expect(stage).toContain('src/dev-runtime/terminal/sidecar/entry.ts')
+    expect(stage).toContain('@adea-ai/app-framework/update-helper.js')
     const electrobunConfig = readFileSync(
       resolve(root, 'apps/desktop/shell/electrobun.config.ts'),
       'utf8'
     )
     expect(electrobunConfig).toContain("import desktopPackage from '../package.json'")
-    expect(electrobunConfig).toContain('version: desktopPackage.version')
-    // Release bundles build in stable mode; the default dev env only ever
-    // produces build/dev-* bundles, which must never reach a release.
-    expect(workflow).toContain('bunx --bun electrobun build --env=stable')
-    // The supervised terminal sidecar is a bundled component: the release
-    // build must stage its bundle before electrobun's copy stage picks it up
-    // (apps/desktop/scripts/shell.mjs is the dev-side source of truth), and
-    // the verify gate must assert the staged artifact reached the payload —
-    // without it the packaged shell boots truthfully without supervision.
-    expect(workflow).toContain('bun build src/dev-runtime/terminal/sidecar/entry.ts')
-    expect(workflow).toContain(
-      "grep -qx 'Adea.app/Contents/Resources/app/dev-runtime-sidecar/entry.js'"
+    expect(electrobunConfig).toContain(
+      'process.env.ADEA_APP_RELEASE_VERSION ?? desktopPackage.version'
     )
-    expect(workflow).toContain('apps/desktop/shell/artifacts/')
-    // The payload must keep rejecting Electrobun's own unsigned
-    // `*-update.json`; the update channel is the signed `latest.json` this
-    // lane publishes beside the archives, so the gate is the contract rather
-    // than any TODO marker.
-    expect(workflow).toContain('The bundle payload must not carry an updater manifest')
-    // A failed shell build fails the lane; no retry-and-continue pattern may
-    // soften it back into shipping asset-free releases.
-    const jobs = (Bun.YAML.parse(workflow) as ReleaseWorkflow).jobs
-    for (const job of [jobs.desktop!, jobs.native!]) {
-      for (const step of job.steps ?? []) {
-        if (step['continue-on-error']) expect(step.uses).toContain('actions/download-artifact@')
-        if (step.run?.includes('electrobun build'))
-          expect(step['continue-on-error']).toBeUndefined()
-      }
+    expect(electrobunConfig).toContain("'build/update-helper.js': 'update-helper.js'")
+    // The Rust lane and its hosts stay gone.
+    for (const name of ['desktop-release-control.yml', 'desktop-release-assets.yml']) {
+      const workflow = readFileSync(resolve(root, '.github/workflows', name), 'utf8')
+      expect(workflow).not.toContain('tauri')
+      expect(workflow).not.toContain('cargo')
+      expect(workflow).not.toContain('r2.cloudflarestorage.com')
+      expect(workflow).not.toContain('updates.adea.dev')
     }
-    expect(workflow).not.toContain('Retry desktop bundle build')
-    // The verify gate asserts the bundle structure, not just an asset count.
-    expect(workflow).toContain('Chromium Embedded Framework.framework/Chromium Embedded Framework')
-    expect(workflow).toContain('Adea.app/Contents/Resources/app/client/index.html')
-    expect(workflow).toContain('Adea.app/Contents/Resources/AppIcon.icns')
-    expect(workflow).toContain('Verify the signed update feed is published')
-    // The Rust lane is gone: no tauri action, signing secrets, or updater
-    // channel may come back. The lane publishes and signs the latest.json
-    // feed, but it must not poll it (the shell does that at runtime).
-    expect(workflow).not.toContain('tauri')
-    expect(workflow).not.toContain('cargo')
-    expect(workflow).not.toContain('Verify updater channel')
-    expect(workflow).not.toContain('releases/latest/download/latest.json')
-    expect(workflow).not.toContain('r2.cloudflarestorage.com')
-    expect(workflow).not.toContain('updates.adea.dev')
-    expect(workflow).not.toContain('name: desktop-updater-pages')
-    expect(workflow).not.toContain('deploy-pages')
-    expect(workflow).not.toContain('name: github-pages')
-    expect(workflow).not.toContain('brew install awscli')
-    expect(workflow).not.toContain('release-runner')
     expect(existsSync(resolve(root, '.github/release-runner'))).toBeFalse()
     expect(existsSync(resolve(root, 'scripts/manual-release.mjs'))).toBeFalse()
     expect(existsSync(resolve(root, 'scripts/release-runners.mjs'))).toBeFalse()
     expect(existsSync(resolve(root, 'scripts/native-smoke.mjs'))).toBeFalse()
-  })
-
-  test('publishes only after native jobs succeed and verifies both daily and dev uploads', () => {
-    const workflow = Bun.YAML.parse(
-      readFileSync(resolve(root, '.github/workflows/release-assets.yml'), 'utf8')
-    ) as ReleaseWorkflow
-    const publish = workflow.jobs.publish!
-    const nativeJob = workflow.jobs.native!
-    expect(nativeJob.needs).toBe('validate-release')
-    const nativeGuard = nativeJob.if!.replaceAll(
-      'needs.validate-release',
-      "needs['validate-release']"
-    )
-    const nativeAllowed = (result: string, native: string) =>
-      runInNewContext(nativeGuard, {
-        needs: { 'validate-release': { result, outputs: { native } } },
-      })
-    expect(nativeAllowed('success', 'true')).toBe(true)
-    expect(nativeAllowed('failure', 'true')).toBe(false)
-    expect(nativeAllowed('success', 'false')).toBe(false)
-    const guard = publish
-      .if!.replace(/^\$\{\{\s*|\s*\}\}$/g, '')
-      .replaceAll('needs.validate-release', "needs['validate-release']")
-    const allowed = (
-      event: string,
-      ref = 'refs/heads/main',
-      tag = 'v2026.10.26',
-      nativeResult = 'success',
-      native = 'true',
-      desktopResult = 'success',
-      isCancelled = false
-    ) =>
-      runInNewContext(guard, {
-        cancelled: () => isCancelled,
-        github: { event_name: event, ref },
-        inputs: { tag },
-        needs: {
-          'validate-release': { outputs: { publish: 'true', native } },
-          desktop: { result: desktopResult },
-          native: { result: nativeResult },
-        },
-      })
-    expect(allowed('pull_request')).toBe(false)
-    expect(allowed('workflow_dispatch', 'refs/heads/unreviewed')).toBe(false)
-    expect(allowed('workflow_dispatch', 'refs/heads/main', '')).toBe(false)
-    expect(allowed('release')).toBe(true)
-    expect(allowed('workflow_dispatch')).toBe(true)
-    expect(allowed('workflow_dispatch', 'refs/heads/main', 'v2026.10.26', 'failure')).toBe(false)
-    expect(allowed('workflow_dispatch', 'refs/heads/main', 'v2026.10.26', 'skipped')).toBe(false)
-    expect(allowed('release', 'refs/heads/main', 'v2026.10.26', 'success', 'true', 'failure')).toBe(
-      false
-    )
-    expect(
-      allowed('release', 'refs/heads/main', 'v2026.10.26', 'success', 'true', 'success', true)
-    ).toBe(false)
-    expect(
-      allowed('workflow_dispatch', 'refs/heads/main', 'v2026.10.26-dev.900', 'skipped', 'false')
-    ).toBe(true)
-    expect(publish.needs).toEqual(['validate-release', 'desktop', 'native'])
-    expect(publish.if).toContain("needs.desktop.result == 'success'")
-    expect(publish.if).toContain("needs.native.result == 'success'")
-    expect(publish.if).toContain("needs.validate-release.outputs.native == 'false'")
-    expect(workflow.jobs['verify-assets']!.needs).toEqual(['validate-release', 'publish'])
-    expect(workflow.jobs['verify-assets']!.if).toBe("needs.publish.result == 'success'")
-    expect(
-      publish.steps!.find((step: any) => step.run?.includes('release-control.mjs publish'))
-    ).toBeDefined()
-  })
-
-  test('every main commit uses immutable SHA identity and never prunes history', () => {
-    const source = readFileSync(resolve(root, '.github/workflows/dev-build.yml'), 'utf8')
-    const workflow = Bun.YAML.parse(source)
-    expect(workflow.on.push.branches).toEqual(['main'])
-    expect(workflow.concurrency['cancel-in-progress']).toBe(false)
-    expect(workflow.concurrency.group).toContain('github.sha')
-    expect(source).toContain('fetch-depth: 0')
-    expect(source).toContain('SOURCE_SHA: ${{ github.sha }}')
-    expect(source).toContain('node scripts/release-control.mjs cut dev')
-    expect(source).not.toContain('chore(main): release')
-    expect(source).not.toContain('gh release delete')
-    const helper = readFileSync(resolve(root, 'scripts/release-control.mjs'), 'utf8')
-    expect(helper).toContain("'--first-parent'")
-    expect(helper).toContain("'release-assets.yml'")
-    expect(helper).toContain('qualificationFor')
-    expect(helper).not.toContain('--clobber')
   })
 
   test('keeps the Electrobun icon source the release lane builds from', () => {

@@ -1,7 +1,6 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { extractUpdateArchive } from '../src/updater'
 
 /** Electrobun's stable build is an extractor; the smoke must run its installed payload. */
 export async function resolveSmokeAppBundle(appBundle: string): Promise<{
@@ -17,7 +16,13 @@ export async function resolveSmokeAppBundle(appBundle: string): Promise<{
   const directory = mkdtempSync(join(tmpdir(), 'adea-supervision-payload-'))
   const cleanup = () => rmSync(directory, { recursive: true, force: true })
   try {
-    const installed = await extractUpdateArchive(join(resources, archives[0]!), directory)
+    const tar = Bun.spawnSync(
+      ['tar', '--zstd', '-xf', join(resources, archives[0]!), '-C', directory],
+      { stdout: 'ignore', stderr: 'pipe' }
+    )
+    if (tar.exitCode !== 0)
+      throw new Error(`installed payload could not be extracted: ${tar.stderr.toString().trim()}`)
+    const installed = join(directory, 'Adea.app')
     if (!existsSync(join(installed, 'Contents/MacOS/bun')))
       throw new Error('installed payload has no bundled Bun runtime')
     return { appBundle: installed, cleanup }

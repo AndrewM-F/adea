@@ -55,31 +55,21 @@ jobs:
         with:
           node-version: 24.21.0
 
-      - name: Build the exact Windows release installer
+      - name: Install dependencies
+        working-directory: apps/desktop
+        run: bun install --frozen-lockfile
+
+      # The same build and staging the release workflow runs
+      # (desktop-release-assets.yml), under a qualification-only tag.
+      - name: Build and stage the exact Windows release installer
+        working-directory: apps/desktop
         env:
-          ADEA_DESKTOP_RELEASE_BUILD: 'true'
+          ADEA_APP_RELEASE_VERSION: ${{ env.RELEASE_VERSION }}
         run: |
           set -euo pipefail
-          bun install --frozen-lockfile
-          bun run --cwd packages/types build
-          (cd apps/desktop && bun run shell:client:build)
-          (cd apps/desktop/shell && bun install --frozen-lockfile)
-          (cd apps/desktop && bun run typecheck)
-          node scripts/set-desktop-release-version.mjs "$RELEASE_VERSION"
-          (
-            cd apps/desktop/shell
-            bun build src/dev-runtime/terminal/sidecar/entry.ts \
-              --outdir build/sidecar-dist \
-              --target=bun \
-              --minify
-            node ../../../scripts/verify-release-toolchain.mjs
-            node ../../../scripts/build-windows-electrobun-extractor.mjs
-          )
-          mkdir -p "$RUNNER_TEMP/staged"
-          cp apps/desktop/shell/artifacts/win-x64-Adea-Setup.zip \
-            "$RUNNER_TEMP/staged/Adea-${RELEASE_TAG}-windows-x64-Setup.zip"
-          cp apps/desktop/shell/artifacts/stable-win-x64-Adea.tar.zst \
-            "$RUNNER_TEMP/staged/Adea-${RELEASE_TAG}-windows-x64.tar.zst"
+          bun run build:release
+          bun run release:stage-build windows-x64 "$RUNNER_TEMP/staged"
+          bun run release:inspect windows-x64 "$RUNNER_TEMP/staged"
 
       - name: Run native installer shortcut qualification
         env:

@@ -67,5 +67,5 @@ test('the extracted installed app is disposable and its source is preserved', as
 test('a corrupt payload fails rather than relabeling the run as dev evidence', async () => {
   const f = fixture()
   writeFileSync(join(f.resources, 'payload.tar.zst'), 'corrupt')
-  await expect(resolveSmokeAppBundle(f.bundle)).rejects.toThrow('could not be decompressed')
+  await expect(resolveSmokeAppBundle(f.bundle)).rejects.toThrow('could not be extracted')
 })

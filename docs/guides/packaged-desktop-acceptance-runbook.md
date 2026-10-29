@@ -114,8 +114,9 @@ Working directory: **repository root**.
 bun test scripts/release-target-verifier.test.ts
 ```
 
-It runs the **actual** `release-assets.yml` verify snippets against a
-synthetic payload. It proves the gate's logic, not the gate against a real
+It runs the **actual** contents gate the release workflow calls through
+`release:inspect` (`apps/desktop/scripts/verify-release-payload.mjs`) against
+synthetic app archives. It proves the gate's logic, not the gate against a real
 release artifact. Run on this head.
 
 ### A4 — Installer archive retention `SOURCE-VERIFIED`

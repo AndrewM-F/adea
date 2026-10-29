@@ -1,13 +1,19 @@
 import type { ElectrobunConfig } from 'electrobun'
 import desktopPackage from '../package.json'
 
+// The release workflow builds with the planned release version (a calendar
+// version, `-dev.N` for dev builds); every other build uses the package version.
+const version = process.env.ADEA_APP_RELEASE_VERSION ?? desktopPackage.version
+if (version.length > 64 || !/^\d+\.\d+\.\d+(?:-dev\.\d+)?$/.test(version))
+  throw new Error('Invalid desktop release version')
+
 // Adea desktop shell: Bun main process with bundled CEF
 // (docs/decisions/0006-browser-lanes-and-desktop-shell.md).
 export default {
   app: {
     name: 'Adea',
     identifier: 'dev.adea.desktop',
-    version: desktopPackage.version,
+    version,
     // The packaged desktop's sign-in callback scheme (macOS only in Electrobun
     // 2.0.5). This is the source declaration the signed packaging lane reads to
     // register `adea://`; the shell's receiver subscribes to the resulting
@@ -46,11 +52,14 @@ export default {
       // The three Dock icon colourways the user can pick in Settings. The
       // bundle's own icon is the white one (`icon.iconset`).
       'resources/app-icons': 'app-icons',
+      // The framework's post-exit update helper (src/desktop-updates.ts runs
+      // it), staged from @adea-ai/app-framework by apps/desktop/scripts.
+      'build/update-helper.js': 'update-helper.js',
     },
     mac: {
       bundleCEF: true,
-      // The automatic release lane constructs the same required DMG with an
-      // explicit logical-byte capacity; local builds keep Hutch's default.
+      // The release build (apps/desktop/scripts/build-release.ts) creates the
+      // DMG with the framework's sized disk image; local builds keep Hutch's.
       createDmg: process.env.ADEA_RELEASE_EXTERNAL_DMG !== '1',
     },
     linux: {

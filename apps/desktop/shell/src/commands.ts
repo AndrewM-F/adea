@@ -29,15 +29,11 @@ import {
   createMemoryStore,
   type MemoryStore,
 } from './memory/store'
-import { createUpdateManager, isUpdateChannel, type UpdateChannel } from './updates'
+import { createUpdater, type DesktopUpdates } from './desktop-updates'
 
-// Update flow: compare this build against the signed `latest.json` feed the
-// release lane publishes on GitHub Releases and install newer releases in
-// place (see updates.ts); when no signed feed exists (forks, releases older
-// than the lane), fall back to reporting availability via the GitHub API with
-// a releases-page handoff. Release Please bumps the desktop lane's package
-// version with every release, so the running version is never restated by hand.
-const APP_VERSION = process.env.ADEA_APP_VERSION ?? packagedVersion
+// The version this shell reports; the packaged entry passes the version
+// Electrobun recorded in the bundle (bun/index.ts).
+const PACKAGE_VERSION = process.env.ADEA_APP_VERSION ?? packagedVersion
 
 // Local content identifiers are identities, never paths: the spec pins
 // canonical UUIDs (docs/specs/local-content.md) and the transitional store
@@ -176,8 +172,16 @@ export function createCommandSurface(
      * used and an unavailable store fails closed (never a file fallback).
      */
     authKeychain?: DesktopAuthKeychainPort
+    /** The running app version (`adea_app_version`); defaults to the package version. */
+    appVersion?: string
+    /**
+     * Signed updates (`desktop_update_*`, see desktop-updates.ts). Absent, the
+     * update commands report that updates are unavailable for this build.
+     */
+    updates?: DesktopUpdates
   }
 ) {
+  const APP_VERSION = options?.appVersion ?? PACKAGE_VERSION
   const isAcceptableAuthorizationUrl = (url: string): boolean =>
     options?.cloudOrigin !== undefined && isAuthorizationUrlOn(url, options.cloudOrigin)
   const stateDir = join(dataDir, 'desktop-state')
@@ -192,20 +196,10 @@ export function createCommandSurface(
     port: options?.authKeychain ?? createSystemKeychainPort(),
   })
 
-  const updates = createUpdateManager({
-    appVersion: APP_VERSION,
-    dataDir,
-    channel: readUpdateChannel,
-  })
+  const updates =
+    options?.updates ??
+    createUpdater({ currentVersion: APP_VERSION, manager: null, restart: async () => {} })
 
-  // The update channel persists in the shell's file-backed state (never the
-  // web client's preferences): the update manager reads it from the shell
-  // process at each check, so a settings change takes effect without a
-  // restart and without trusting the page to pass it through.
-  function readUpdateChannel(): UpdateChannel {
-    const stored = readJson('update-channel.json') as { channel?: unknown } | null
-    return isUpdateChannel(stored?.channel) ? stored.channel : 'stable'
-  }
   // macOS permission probes (issue #471). Injected in tests; production
   // measures the real host through fixed-argv commands (see
   // desktop-permissions.ts).
@@ -491,12 +485,8 @@ export function createCommandSurface(
     desktop_update_check: () => updates.check(),
     desktop_update_status: () => updates.status(),
     desktop_update_install: (args) => updates.install(args),
-    desktop_update_channel: () => readUpdateChannel(),
-    desktop_update_channel_save: (args) => {
-      if (!isUpdateChannel(args?.channel)) throw new Error('unknown update channel')
-      writeJson('update-channel.json', { channel: args.channel })
-      return args.channel
-    },
+    desktop_update_channel: () => updates.channel(),
+    desktop_update_channel_save: (args) => updates.saveChannel(args?.channel),
     desktop_transcription_permission: () => 'denied',
     desktop_transcription_start: () => {
       throw new Error('transcription is not available in this shell yet')

@@ -127,7 +127,7 @@ if ($version) {
     # The promoter marks only a qualified all-platform daily as Latest.
     "stable" { $release = Get-Release "$apiUrl/releases/latest" "could not find the latest Stable release" }
     "daily" {
-      # Dailies carry plain calendar tags; per-commit -dev.N builds are macOS-only
+      # Dailies carry plain calendar tags; per-commit builds carry -dev.N tags,
       # and source versions such as v0.108.0 are not app releases.
       $releases = Invoke-RestMethod -Uri "$apiUrl/releases?per_page=50" -Headers $headers
       $release = $releases | Where-Object { -not $_.draft -and $_.tag_name -match '^v\d{4}\.\d+\.\d+$' } | Select-Object -First 1

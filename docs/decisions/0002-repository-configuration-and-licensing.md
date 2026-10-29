@@ -34,8 +34,9 @@ Code Foundry's standard validation and release callers are active under
 `.github/workflows/`. The draft-PR caller remains disabled because this private
 repository has no configured automation token or Actions permission to create
 pull requests. The older files under `.github/workflows-disabled/` remain as
-inactive reference copies. Desktop release packaging is owned by the
-repository-specific `release-assets.yml` extension. GLB model assets are
+inactive reference copies. Desktop release packaging runs on the shared
+app-framework release workflows through the repository's
+`desktop-release-control.yml` and `desktop-release-assets.yml` callers. GLB model assets are
 explicitly treated as binary by Git attributes.
 
 ## Alternatives considered

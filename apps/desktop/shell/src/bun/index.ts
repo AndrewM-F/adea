@@ -22,6 +22,9 @@ import {
   type DesktopAuthorizationAttempt,
 } from '../auth-callback'
 import { createCommandSurface, type BridgeResult } from '../commands'
+import { createDesktopUpdater, createUpdater } from '../desktop-updates'
+import { readPackagedVersion } from '@adea-ai/app-framework/app-bundle'
+import desktopPackage from '../../../package.json'
 import { loadDeviceKey } from '../device-key'
 import { retireInstallerArchive } from '../installer-archive'
 import { createMemoryStore } from '../memory/store'
@@ -92,7 +95,25 @@ const CLIENT_ROOT =
     : join(import.meta.dir, '../../../../web/dist-desktop/client'))
 const DATA_DIR =
   process.env.ADEA_DATA_DIR ?? join(process.env.HOME ?? '.', 'Library/Application Support/Adea')
-const PORT = Number(process.env.ADEA_SHELL_PORT ?? 4789)
+const PORT = Number(process.env.ADEA_SHELL_PORT ?? installerQualificationPort() ?? 4789)
+
+/**
+ * The loopback port the framework's installer qualification assigns on a
+ * disposable GitHub-hosted runner (the release-assets workflow launches the
+ * installed app with only its own environment). Never set elsewhere.
+ */
+function installerQualificationPort(): string | undefined {
+  const env = process.env
+  if (
+    env.CI !== 'true' ||
+    env.GITHUB_ACTIONS !== 'true' ||
+    env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
+    !env.FRAMEWORK_CI_ORIGIN
+  )
+    return undefined
+  const match = /^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})$/.exec(env.FRAMEWORK_CI_ORIGIN)
+  return match?.[1]
+}
 const nativeAcceptanceProfile = nativeProfileMode({
   environment: process.env,
   platform: process.platform,
@@ -122,7 +143,8 @@ function presentDesktopShellWindow(): void {
 // Optional Agent Sim engine pack directory (scripts/pack-agent-sim.mjs layout).
 
 // The installer's retained payload tar is only for Electrobun's own delta
-// updater, which Adea does not use (installer-archive.ts). Retire the one the
+// updater, which Adea does not use (installer-archive.ts; updates go through
+// the framework update system in desktop-updates.ts). Retire the one the
 // installer wrote for this build; archives left by earlier installs are not
 // this build's and stay put. Best effort and silent on skip.
 retireInstallerArchive({
@@ -246,7 +268,31 @@ const applyAppIcon = createAppIconApplier({
   platform: process.platform,
 })
 void applyAppIcon(appIconFor(DATA_DIR))
+// The version Electrobun recorded in the bundle: the release version for a
+// release build, the package version otherwise.
+let APP_VERSION = process.env.ADEA_APP_VERSION ?? desktopPackage.version
+if (!process.env.ADEA_APP_VERSION) {
+  try {
+    APP_VERSION = readPackagedVersion(import.meta.dir).version
+  } catch {
+    /* not running from a packaged bundle */
+  }
+}
+// An updater that cannot start must not stop the shell: it reports updates as
+// unavailable for this run instead.
+const updates = await createDesktopUpdater({
+  entryDirectory: import.meta.dir,
+  dataDirectory: DATA_DIR,
+  currentVersion: APP_VERSION,
+  quit: () => Utils.quit(),
+  log: (line) => console.error(`desktop shell: ${line}`),
+}).catch((error: unknown) => {
+  console.error(`desktop shell: updates unavailable: ${String(error)}`)
+  return createUpdater({ currentVersion: APP_VERSION, manager: null, restart: async () => {} })
+})
 const baseInvoke = createCommandSurface(DATA_DIR, {
+  appVersion: APP_VERSION,
+  updates,
   cloudOrigin: CLOUD_ORIGIN,
   onChatPresentation: (candidate) => presentedRuntimeSession.set(candidate),
   memory: memoryStore,

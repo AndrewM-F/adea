@@ -87,62 +87,27 @@ describe('desktop cloud-origin pin', () => {
     expect(proxy).not.toContain('DEFAULT_CLOUD_ORIGIN')
     expect(proxy).not.toMatch(/packaged/)
 
-    // The production release workflow marks its bundled client as a release.
-    // The branch-only native installer qualification uses the same marker for
-    // an exact disposable build; its independent boundary test pins that
-    // workflow to a read-only, non-publishing, cache-disabled scope.
+    // Only the release build (apps/desktop/scripts/build-release.ts, run by
+    // the framework's release-assets workflow and the branch-only Windows
+    // installer qualification) marks its bundled client as a release.
     const workflows = join(root, '.github/workflows')
     for (const name of await readdir(workflows)) {
       if (!/\.ya?ml$/.test(name)) continue
       const workflow = await readFile(join(workflows, name), 'utf8')
       expect(workflow).not.toContain('ADEA_ALLOW_HOSTED_CLOUD')
-      if (
-        ![
-          'release-assets.yml',
-          'draft-installer-qualification.yml',
-          'windows-shortcut-qualification.yml',
-        ].includes(name)
-      )
-        expect(workflow).not.toContain('ADEA_DESKTOP_RELEASE_BUILD')
+      expect(workflow).not.toContain('ADEA_DESKTOP_RELEASE_BUILD')
     }
-    const release = await readFile(join(workflows, 'release-assets.yml'), 'utf8')
-    const step = release.slice(release.indexOf('- name: Build bundled client'))
-    expect(step.slice(0, step.indexOf('\n      - name:', 10))).toContain(
-      "ADEA_DESKTOP_RELEASE_BUILD: 'true'"
-    )
-
-    // A trusted main-only workflow can build the same release-targeted client
-    // for a pinned same-repository draft head. Its candidate build remains
-    // non-publishing and never receives the hosted-origin opt-in.
-    const qualificationText = await readFile(
-      join(workflows, 'draft-installer-qualification.yml'),
-      'utf8'
-    )
-    const qualification = Bun.YAML.parse(qualificationText) as any
-    expect(Object.keys(qualification.on)).toEqual(['workflow_dispatch'])
-    expect(qualification.jobs.build.needs).toBe('plan')
-    expect(qualification.jobs.build.env.PUBLISH_RELEASE).toBe('false')
-    expect(qualification.jobs.build.env.ADEA_DESKTOP_RELEASE_BUILD).toBeUndefined()
-    const candidateBuild = qualification.jobs.build.steps.find(
-      (candidate: any) => candidate.name === 'Build pinned candidate installer'
-    )
-    expect(candidateBuild.run).toContain(
-      'ADEA_DESKTOP_RELEASE_BUILD=true bun run shell:client:build'
-    )
-    expect(candidateBuild.run).toContain('ADEA_RELEASE_EXTERNAL_DMG=1 bunx --bun electrobun build')
-    expect(qualificationText).not.toContain('ADEA_ALLOW_HOSTED_CLOUD')
+    const releaseBuild = await readFile(join(root, 'apps/desktop/scripts/build-release.ts'), 'utf8')
+    expect(releaseBuild).toContain("ADEA_DESKTOP_RELEASE_BUILD: 'true'")
+    expect(releaseBuild).not.toContain('ADEA_ALLOW_HOSTED_CLOUD')
+    const assets = await readFile(join(workflows, 'desktop-release-assets.yml'), 'utf8')
+    expect(assets).toContain('app-directory: apps/desktop')
 
     const windowsQualification = await readFile(
       join(workflows, 'windows-shortcut-qualification.yml'),
       'utf8'
     )
-    const windowsQualificationBuild = windowsQualification.slice(
-      windowsQualification.indexOf('- name: Build the exact Windows release installer')
-    )
-    expect(
-      windowsQualificationBuild.slice(0, windowsQualificationBuild.indexOf('\n      - name:', 10))
-    ).toContain("ADEA_DESKTOP_RELEASE_BUILD: 'true'")
-    expect(windowsQualification.match(/ADEA_DESKTOP_RELEASE_BUILD/g)).toHaveLength(1)
+    expect(windowsQualification).toContain('bun run build:release')
     expect(windowsQualification).toContain('branches: [fix/windows-shortcut-creation-20261027]')
     expect(windowsQualification).toContain(
       "github.repository == 'adea-ai/adea' && github.ref == 'refs/heads/fix/windows-shortcut-creation-20261027'"
@@ -151,9 +116,16 @@ describe('desktop cloud-origin pin', () => {
     expect(windowsQualification).toContain('cache-mode: none')
     expect(windowsQualification).not.toMatch(/\$\{\{\s*secrets\./)
 
-    // ...and the packaged bundle is checked for it before anything publishes.
-    expect(release).toContain('adea-desktop-target.json')
-    expect(release).toContain('verify-release-target.mjs')
+    // ...and the staged app archive is checked for it before its installer is
+    // qualified (release:inspect).
+    const payloadGate = await readFile(
+      join(root, 'apps/desktop/scripts/verify-release-payload.mjs'),
+      'utf8'
+    )
+    expect(payloadGate).toContain('adea-desktop-target.json')
+    expect(payloadGate).toContain("from './verify-release-target.mjs'")
+    const inspect = await readFile(join(root, 'apps/desktop/scripts/inspect-staged.ts'), 'utf8')
+    expect(inspect).toContain('verifyReleasePayload(platform')
   })
 
   test('the release gate accepts only a release build for the hosted origin', async () => {

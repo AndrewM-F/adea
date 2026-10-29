@@ -173,7 +173,7 @@ else
       fetch "${api_url}/releases/latest" "$release" application/vnd.github+json || fail "could not find the latest Stable release"
       ;;
     daily)
-      # Dailies carry plain calendar tags; per-commit -dev.N builds are macOS-only.
+      # Dailies carry plain calendar tags; per-commit builds carry -dev.N tags.
       index="${staging}/releases.json"
       fetch "${api_url}/releases?per_page=50" "$index" application/vnd.github+json || fail "could not list Adea releases"
       version="$(json_lines "$index" | sed -n "s/^ *\"tag_name\": *\"\(${plain_tag}\)\" *\$/\1/p" | head -n 1)"

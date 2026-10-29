@@ -1,0 +1,107 @@
+{
+  "appName": "Adea",
+  "appId": "dev.adea.desktop",
+  "soakHours": 96,
+  "versionSource": {
+    "kind": "calendar"
+  },
+  "releaseWorkflows": {
+    "control": ".github/workflows/desktop-release-control.yml",
+    "assets": ".github/workflows/desktop-release-assets.yml"
+  },
+  "offlinePolicy": {
+    "kind": "local-bootstrap",
+    "marker": "Adea could not reach the workspace service.",
+    "path": "/api/workspaces/bootstrap"
+  },
+  "offlineExpectedReads": [
+    "https://api.github.com/repos/adea-ai/adea/releases/latest",
+    "https://releases.adea.ai/managed-pi/0.1.42/managed-pi-0.1.42.archive"
+  ],
+  "platforms": {
+    "macos-arm64": ["Adea-{tag}-macos-arm64.dmg", "Adea-{tag}-macos-arm64.app.tar.zst"],
+    "windows-x64": ["Adea-{tag}-windows-x64-Setup.zip", "Adea-{tag}-windows-x64.tar.zst"],
+    "linux-x64": ["Adea-{tag}-linux-x64-Setup.tar.gz", "Adea-{tag}-linux-x64.tar.zst"]
+  },
+  "releaseAssets": [
+    "daily-macos-arm64.json",
+    "daily-windows-x64.json",
+    "daily-linux-x64.json",
+    "stable-macos-arm64.json",
+    "stable-windows-x64.json",
+    "stable-linux-x64.json",
+    "dev-macos-arm64.json",
+    "dev-windows-x64.json",
+    "dev-linux-x64.json"
+  ],
+  "dailyDiscoveryAssets": [
+    "daily-macos-arm64.json",
+    "daily-windows-x64.json",
+    "daily-linux-x64.json"
+  ],
+  "stableDiscoveryAssets": [
+    "stable-macos-arm64.json",
+    "stable-windows-x64.json",
+    "stable-linux-x64.json"
+  ],
+  "devDiscoveryAssets": ["dev-macos-arm64.json", "dev-windows-x64.json", "dev-linux-x64.json"],
+  "releaseSigningKeys": {
+    "adea-desktop-2026": "oNz1xzur8JmPA/fv4m2FI/HWEhju372i/e21aiq0cDs="
+  },
+  "descriptors": {
+    "dev-macos-arm64.json": {
+      "channel": "dev",
+      "platform": "darwin",
+      "arch": "arm64",
+      "allowedPayloads": ["Adea-{tag}-macos-arm64.app.tar.zst"]
+    },
+    "dev-windows-x64.json": {
+      "channel": "dev",
+      "platform": "win32",
+      "arch": "x64",
+      "allowedPayloads": ["Adea-{tag}-windows-x64.tar.zst"]
+    },
+    "dev-linux-x64.json": {
+      "channel": "dev",
+      "platform": "linux",
+      "arch": "x64",
+      "allowedPayloads": ["Adea-{tag}-linux-x64.tar.zst"]
+    },
+    "daily-macos-arm64.json": {
+      "channel": "daily",
+      "platform": "darwin",
+      "arch": "arm64",
+      "allowedPayloads": ["Adea-{tag}-macos-arm64.app.tar.zst"]
+    },
+    "daily-windows-x64.json": {
+      "channel": "daily",
+      "platform": "win32",
+      "arch": "x64",
+      "allowedPayloads": ["Adea-{tag}-windows-x64.tar.zst"]
+    },
+    "daily-linux-x64.json": {
+      "channel": "daily",
+      "platform": "linux",
+      "arch": "x64",
+      "allowedPayloads": ["Adea-{tag}-linux-x64.tar.zst"]
+    },
+    "stable-macos-arm64.json": {
+      "channel": "stable",
+      "platform": "darwin",
+      "arch": "arm64",
+      "allowedPayloads": ["Adea-{tag}-macos-arm64.app.tar.zst"]
+    },
+    "stable-windows-x64.json": {
+      "channel": "stable",
+      "platform": "win32",
+      "arch": "x64",
+      "allowedPayloads": ["Adea-{tag}-windows-x64.tar.zst"]
+    },
+    "stable-linux-x64.json": {
+      "channel": "stable",
+      "platform": "linux",
+      "arch": "x64",
+      "allowedPayloads": ["Adea-{tag}-linux-x64.tar.zst"]
+    }
+  }
+}

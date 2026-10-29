@@ -11,7 +11,7 @@
 // This module is a strict decoder plus pure planners: no filesystem, clock,
 // or process access, so every decision is unit-testable (Dev Runtime spec,
 // "Test contract": host unit tests with injected clocks).
-import { versionLessThan } from '../updates'
+import { versionLessThan } from '@adea-ai/app-framework/release-version'
 
 export const COMPONENT_MANIFEST_VERSION = 1
 

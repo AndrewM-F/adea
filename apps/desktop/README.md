@@ -1,9 +1,9 @@
 # Adea Desktop
 
 The supervision smoke accepts installed app bundles and Electrobun outer
-extractors. For an extractor, it uses the existing update extractor to stage
-the embedded installed app in a disposable directory, then runs the same
-component containment, digest, bundled-runtime, and real-process proofs.
+extractors. For an extractor, it extracts the embedded installed app into a
+disposable directory, then runs the same component containment, digest,
+bundled-runtime, and real-process proofs.
 A malformed detected payload fails the lane; it never becomes dev evidence.
 
 The desktop target is an **Electrobun (Bun + CEF) shell around the single web
@@ -129,13 +129,16 @@ fails with a migration error. The loopback server refuses the former
 lane no longer downloads the private engine archive.
 
 The client build runs `node scripts/check-desktop-sim-payload.mjs --client
-apps/web/dist-desktop/client`. The release lane checks the inner installed
-archive with `--archive`, rejecting engine paths and scene binaries before
-publication. These checks prove payload exclusion for the artifact inspected;
+apps/web/dist-desktop/client`. The release workflow's contents gate
+(`scripts/verify-release-payload.mjs`) checks the app archive, rejecting engine
+paths and scene binaries before publication. These checks prove payload exclusion for the artifact inspected;
 they do not prove that a hosted service is deployed or entitled.
 
-The shell updates itself through the signed release feed. The version surface
-verifies each archive's digest and Ed25519 signature before installing it and
-relaunching. See [the updater spec](../../docs/specs/updater.md). Apple signing
+The shell updates itself through the shared app-framework update system: it
+discovers its channel's Ed25519-signed release descriptor, verifies the archive
+against it, stages the swap and relaunches through the framework's post-exit
+helper. See [the updater spec](../../docs/specs/updater.md) and
+[the releasing guide](../../docs/releasing.md) for the release workflows
+(`bun run build:release` and the `release:*` scripts here). Apple signing
 and notarization are still pending, and the live `adea://` URL-scheme
 registration for the auth callback still needs an installed bundle.

@@ -21,9 +21,21 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { installedAssets } from './release-policy.mjs'
 import { assertReleaseTarget } from '../apps/desktop/scripts/verify-release-target.mjs'
 import { validateRendererEvidence } from './desktop-renderer-probe.mjs'
+
+const releaseConfig = JSON.parse(
+  readFileSync(new URL('../apps/desktop/release-config.json', import.meta.url), 'utf8')
+)
+/** The installer and app archive names apps/desktop/release-config.json gives a platform. */
+export function installedAssets(tag, platform) {
+  const assets = Object.hasOwn(releaseConfig.platforms, platform)
+    ? releaseConfig.platforms[platform]
+    : undefined
+  if (!Array.isArray(assets) || assets.length !== 2)
+    throw new Error('Unsupported installer platform')
+  return assets.map((name) => name.replaceAll('{tag}', tag))
+}
 
 export function assertCiInstallerContext(env, platform, host, arch) {
   if (
