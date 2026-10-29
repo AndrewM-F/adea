@@ -19,6 +19,17 @@ test('parses under the framework schema and names the app the shell builds', () 
   expect(releaseConfig.versionSource).toEqual({ kind: 'calendar' })
 })
 
+test('builds the CEF renderer the release workflow qualifies on every platform', () => {
+  // Installer qualification rejects a package whose build.json default
+  // renderer is not the workflow's `renderer: cef`.
+  const assets = readFileSync(resolve(root, '.github/workflows/desktop-release-assets.yml'), 'utf8')
+  expect(assets).toContain('renderer: cef')
+  for (const platform of [shellConfig.build.mac, shellConfig.build.linux, shellConfig.build.win]) {
+    expect(platform.bundleCEF).toBe(true)
+    expect(platform.defaultRenderer).toBe('cef')
+  }
+})
+
 test('keeps the installer asset names the install scripts download', () => {
   const installers = Object.values(releaseConfig.platforms).map((assets) => assets[0])
   expect(installers).toEqual([

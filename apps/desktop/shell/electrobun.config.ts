@@ -1,3 +1,4 @@
+import { createRendererProfile } from '@adea-ai/app-framework/renderer-profile'
 import type { ElectrobunConfig } from 'electrobun'
 import desktopPackage from '../package.json'
 
@@ -8,7 +9,12 @@ if (version.length > 64 || !/^\d+\.\d+\.\d+(?:-dev\.\d+)?$/.test(version))
   throw new Error('Invalid desktop release version')
 
 // Adea desktop shell: Bun main process with bundled CEF
-// (docs/decisions/0006-browser-lanes-and-desktop-shell.md).
+// (docs/decisions/0006-browser-lanes-and-desktop-shell.md). The framework's CEF
+// profile bundles CEF, makes it the default renderer (installer qualification
+// checks the packaged build.json for exactly this) and keeps Chromium's
+// security-relaxing flags off.
+const cef = createRendererProfile('cef')
+
 export default {
   app: {
     name: 'Adea',
@@ -57,16 +63,12 @@ export default {
       'build/update-helper.js': 'update-helper.js',
     },
     mac: {
-      bundleCEF: true,
+      ...cef.build.mac,
       // The release build (apps/desktop/scripts/build-release.ts) creates the
       // DMG with the framework's sized disk image; local builds keep Hutch's.
       createDmg: process.env.ADEA_RELEASE_EXTERNAL_DMG !== '1',
     },
-    linux: {
-      bundleCEF: true,
-    },
-    win: {
-      bundleCEF: true,
-    },
+    linux: cef.build.linux,
+    win: cef.build.win,
   },
 } satisfies ElectrobunConfig
