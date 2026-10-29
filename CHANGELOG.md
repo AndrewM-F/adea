@@ -1,5 +1,43 @@
 # Changelog
 
+## [0.110.0](https://github.com/adea-ai/adea/compare/v0.109.0...v0.110.0) (2026-10-29)
+
+
+### Features
+
+* **desktop:** move updates and releases onto the shared app framework ([#1734](https://github.com/adea-ai/adea/issues/1734)) ([aa3c5c2](https://github.com/adea-ai/adea/commit/aa3c5c274f24bae16ffe8f11470df5a2d2f2e4e7))
+
+
+### Bug Fixes
+
+* **ci:** scan main release commits with CodeQL ([#1726](https://github.com/adea-ai/adea/issues/1726)) ([2a0a007](https://github.com/adea-ai/adea/commit/2a0a007c893c8707e8e3d3be3b2bbcf85d29bb10))
+* **ci:** sync release workspace lock versions ([#1723](https://github.com/adea-ai/adea/issues/1723)) ([731ca31](https://github.com/adea-ai/adea/commit/731ca31e7f603cabb1e7b0cc76f8a84e63f4e628))
+* **desktop:** make CEF the packaged default renderer ([#1735](https://github.com/adea-ai/adea/issues/1735)) ([51af6ea](https://github.com/adea-ai/adea/commit/51af6eaa7b006be057b76502ad76e16ad1d7104d))
+* handle large release API responses ([#1728](https://github.com/adea-ai/adea/issues/1728)) ([c2baad4](https://github.com/adea-ai/adea/commit/c2baad4b106ac19c1adbd4673bd2e12d092f6000))
+* serialize artifact retrieval with revocation ([#1739](https://github.com/adea-ai/adea/issues/1739)) ([8ffc5dd](https://github.com/adea-ai/adea/commit/8ffc5dd57a8683bf10d212ea9c3d6f7f40f6654b))
+
+
+### Tests
+
+* order management effect snapshots deterministically ([#1724](https://github.com/adea-ai/adea/issues/1724)) ([0ce9c6f](https://github.com/adea-ai/adea/commit/0ce9c6f4475f236b1cda77241de65e08006d5160))
+
+
+### CI
+
+* time Windows installer preparation phases ([#1718](https://github.com/adea-ai/adea/issues/1718)) ([2f7db4c](https://github.com/adea-ai/adea/commit/2f7db4cc8f4456ff7e471d9f1393ab256431702e))
+
+
+### Maintenance
+
+* **ci:** pin Code Foundry 1.51.1 and preserve Adea release policy ([#1738](https://github.com/adea-ai/adea/issues/1738)) ([6c7b594](https://github.com/adea-ai/adea/commit/6c7b594279d1aa7f5ecf6435012e1fe490104160))
+* **deps:** pin app-framework v0.15.2 ([#1736](https://github.com/adea-ai/adea/issues/1736)) ([d53ca15](https://github.com/adea-ai/adea/commit/d53ca152e72001a0c93117ef212e28541679f6c5))
+* **deps:** pin app-framework v0.15.4 ([#1737](https://github.com/adea-ai/adea/issues/1737)) ([762c5ac](https://github.com/adea-ai/adea/commit/762c5aca2000cd298b257c54b8b71a3bdbd71eb6))
+* **desktop:** serve the client through the shared framework ([#1729](https://github.com/adea-ai/adea/issues/1729)) ([7c4466c](https://github.com/adea-ai/adea/commit/7c4466c5d6ace911df74e84456eb6be2c65ac0e8))
+* **desktop:** use the shared framework's update version ordering ([#1730](https://github.com/adea-ai/adea/issues/1730)) ([a19772a](https://github.com/adea-ai/adea/commit/a19772a5ab4ebb2b95cac1bff3ed6db168ef0c5d))
+* sync Code Foundry and preserve release qualification ([#1725](https://github.com/adea-ai/adea/issues/1725)) ([f904d27](https://github.com/adea-ai/adea/commit/f904d2791a1f6d01eec9ed512b9a40295c45e85e))
+* **web:** adopt the framework's settings, account menu, about and update views ([#1732](https://github.com/adea-ai/adea/issues/1732)) ([c2237fe](https://github.com/adea-ai/adea/commit/c2237fef9c68dc0167eb2db1452a553272e9793f))
+* **web:** use the framework's shared Help Center ([#1731](https://github.com/adea-ai/adea/issues/1731)) ([ab88d0a](https://github.com/adea-ai/adea/commit/ab88d0a24cb0107601fb5e4ca0b34efc518c2ea5))
+
 ## [0.109.0](https://github.com/adea-ai/adea/compare/v0.108.0...v0.109.0) (2026-10-28)
 
 
