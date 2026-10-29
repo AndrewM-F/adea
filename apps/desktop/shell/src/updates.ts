@@ -4,6 +4,11 @@
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  isUpdateChannel,
+  versionLessThan,
+  type UpdateChannel,
+} from '@adea-ai/app-framework/release-version'
+import {
   downloadUpdateArchive,
   extractUpdateArchive,
   installedRuntimeSha256,
@@ -16,6 +21,9 @@ import {
   verifyUpdateSignature,
   type UpdateManifest,
 } from './updater'
+
+// Channel and version ordering are owned and tested by the shared framework.
+export { isUpdateChannel, versionLessThan, type UpdateChannel }
 
 export type UpdatePhase =
   | 'idle'
@@ -75,13 +83,6 @@ function installedChangelog(): string {
   }
   installedChangelogCache = ''
   return installedChangelogCache
-}
-
-/** The update channel an installation follows. */
-export type UpdateChannel = 'stable' | 'pre-release' | 'dev'
-
-export function isUpdateChannel(value: unknown): value is UpdateChannel {
-  return value === 'stable' || value === 'pre-release' || value === 'dev'
 }
 
 const RELEASES_API_URL = 'https://api.github.com/repos/adea-ai/adea/releases?per_page=30'
@@ -145,69 +146,6 @@ export async function resolveChannelFeedUrl(
     if (releases.length < 30) break
   }
   throw new Error(`no ${channel} release is published yet`)
-}
-
-/**
- * Parse a version in the update grammar into `[major, minor, patch, dev]`,
- * where a release carries no dev counter and sorts after every dev build of
- * its own triple (Infinity makes that ordering fall out of the tuple compare).
- * Unparseable versions return null so the caller can fall back.
- */
-function parseUpdateVersion(version: string): [number, number, number, number] | null {
-  const match = /^v?(\d+)\.(\d+)\.(\d+)(?:-dev\.(\d+))?$/.exec(version.trim())
-  if (!match) return null
-  return [
-    Number(match[1]),
-    Number(match[2]),
-    Number(match[3]),
-    match[4] === undefined ? Infinity : Number(match[4]),
-  ]
-}
-
-/**
- * Semver ordering for everything the update grammar produces: `x.y.z` and the
- * dev builds `x.y.z-dev.N`. A dev build sorts below its own release
- * (`0.75.0-dev.1 < 0.75.0`) and above every earlier build of its anchor, so
- * the next stable always wins over the dev line anchored at its predecessor.
- * Unparseable versions fall back to the historic numeric-triple comparison —
- * a malformed version must never wedge the state machine.
- */
-export function versionLessThan(a: string, b: string, channel: UpdateChannel = 'stable'): boolean {
-  const pa = parseUpdateVersion(a)
-  const pb = parseUpdateVersion(b)
-  if (pa && pb) {
-    // A user who explicitly opts into dev can move from the stable release to
-    // the first dev build of that same core version. Keep the normal ordering
-    // for stable and pre-release channels, and still reject older dev counters
-    // or dev builds anchored at an older core version.
-    if (
-      channel === 'dev' &&
-      pa[3] === Infinity &&
-      pb[3] !== Infinity &&
-      pa[0] === pb[0] &&
-      pa[1] === pb[1] &&
-      pa[2] === pb[2]
-    ) {
-      return true
-    }
-    for (let i = 0; i < 4; i++) {
-      if (pa[i] !== pb[i]) return pa[i]! < pb[i]!
-    }
-    return false
-  }
-  const fallbackA = a
-    .replace(/^v/, '')
-    .split('.')
-    .map((n) => parseInt(n, 10) || 0)
-  const fallbackB = b
-    .replace(/^v/, '')
-    .split('.')
-    .map((n) => parseInt(n, 10) || 0)
-  for (let i = 0; i < 3; i++) {
-    if ((fallbackB[i] ?? 0) !== (fallbackA[i] ?? 0))
-      return (fallbackB[i] ?? 0) > (fallbackA[i] ?? 0)
-  }
-  return false
 }
 
 function releaseTagUrl(version: string): string {

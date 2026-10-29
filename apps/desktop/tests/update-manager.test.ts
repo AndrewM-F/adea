@@ -6,12 +6,7 @@
 // checks share one flight.
 import { afterEach, describe, expect, mock, test } from 'bun:test'
 
-import {
-  createUpdateManager,
-  isUpdateChannel,
-  resolveChannelFeedUrl,
-  versionLessThan,
-} from '../shell/src/updates'
+import { createUpdateManager, resolveChannelFeedUrl } from '../shell/src/updates'
 
 type FetchCall = { url: string; userAgent: string | null }
 
@@ -200,47 +195,6 @@ describe('update manager', () => {
     expect(status.changelog).toMatch(/## \[\d+\.\d+\.\d+\]/)
     expect(status.changelog.match(/## \[\d+\.\d+\.\d+\]/g)?.length).toBeGreaterThan(1)
     expect(status.changelog.length).toBeGreaterThan((status.release_notes ?? '').length)
-  })
-})
-
-describe('update version ordering', () => {
-  test('a dev build sorts below its own release and above earlier dev builds', () => {
-    expect(versionLessThan('0.75.0-dev.1', '0.75.0')).toBe(true)
-    expect(versionLessThan('0.75.0-dev.9', '0.75.0-dev.10')).toBe(true)
-    expect(versionLessThan('0.75.0-dev.10', '0.75.0-dev.10')).toBe(false)
-    // The next stable always wins over the dev line anchored at its
-    // predecessor, so a dev install is never stuck on the anchor.
-    expect(versionLessThan('0.75.0-dev.99', '0.75.1')).toBe(true)
-    expect(versionLessThan('0.75.1', '0.75.0-dev.99')).toBe(false)
-    // A dev build of the new stable supersedes the previous stable release.
-    expect(versionLessThan('0.75.0', '0.75.1-dev.1')).toBe(true)
-    // v prefixes and the release ordering fall out of the same compare.
-    expect(versionLessThan('v0.75.0-dev.1', 'v0.75.0')).toBe(true)
-    expect(versionLessThan('0.74.9', '0.75.0-dev.1')).toBe(true)
-  })
-
-  test('unparseable versions keep the historic fallback instead of wedging', () => {
-    expect(versionLessThan('0.65.2', 'not-a-version')).toBe(false)
-    expect(versionLessThan('0.65.2', '99.0.0')).toBe(true)
-  })
-
-  test('dev opt-in can advance a same-core stable install to a dev build', () => {
-    expect(versionLessThan('0.66.0', '0.66.0-dev.3', 'dev')).toBe(true)
-    expect(versionLessThan('0.66.0-dev.2', '0.66.0-dev.3', 'dev')).toBe(true)
-    expect(versionLessThan('0.66.0-dev.3', '0.66.0-dev.2', 'dev')).toBe(false)
-    expect(versionLessThan('0.66.1', '0.66.0-dev.99', 'dev')).toBe(false)
-    // Stable and pre-release ordering must continue to treat a release as
-    // newer than a dev build with the same numeric version.
-    expect(versionLessThan('0.66.0', '0.66.0-dev.3')).toBe(false)
-    expect(versionLessThan('0.66.0-dev.3', '0.66.0')).toBe(true)
-  })
-
-  test('the channel guard accepts exactly the three channels', () => {
-    expect(isUpdateChannel('stable')).toBe(true)
-    expect(isUpdateChannel('pre-release')).toBe(true)
-    expect(isUpdateChannel('dev')).toBe(true)
-    expect(isUpdateChannel('beta')).toBe(false)
-    expect(isUpdateChannel(undefined)).toBe(false)
   })
 })
 
