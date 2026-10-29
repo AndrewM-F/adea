@@ -12,7 +12,7 @@ codeql: auto
 dependency_review: auto
 package_manager: bun
 runtime_repository: 0xPlayerOne/code-foundry
-runtime_ref: v1.49.0
+runtime_ref: 4996ad444708d578612069c6f96e8d13d7030c4f
 runner: ubuntu-latest
 ci_runner: ubuntu-latest
 test_runner: ubuntu-latest
@@ -62,7 +62,11 @@ codeql_rust_max_parallel: 1
 # in an app-specific workflow because it validates immutable qualification receipts.
 release_batching_schedule: '23 12 * * *'
 release_batching_prerelease: true
+release_defer_publication: true
+release_prerelease: true
 turbo_remote: false
 
 # Preserve the existing application formatter explicitly.
 formatter: oxfmt
+release_qualification_receipts: false
+npm_publish_auth: auto

@@ -91,6 +91,7 @@ eval-results/
 .zcode/
 .kiro/
 .goose/
+.fleet-wt/
 # Operating system
 .DS_Store
 Thumbs.db

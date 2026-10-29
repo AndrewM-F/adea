@@ -457,7 +457,7 @@ describe('test suite boundaries', () => {
     ])
   })
 
-  test('scans every main push, including release commits, for CodeQL', () => {
+  test('runs CodeQL for every main push, including release commits', () => {
     const workflow = Bun.YAML.parse(
       readFileSync(resolve(root, '.github/workflows/validation.yml'), 'utf8')
     ) as {
@@ -465,7 +465,6 @@ describe('test suite boundaries', () => {
       jobs: { 'default-branch-codeql': { if: string } }
     }
     expect(workflow.on.push.branches).toEqual(['main'])
-    // No commit-message filter: Release Please pushes need results too.
     expect(workflow.jobs['default-branch-codeql'].if).toBe(
       "vars.CI_BILLING_PAUSED != 'true' && github.event_name == 'push'"
     )

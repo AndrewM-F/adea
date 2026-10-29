@@ -25,11 +25,11 @@ jobs:
       issues: read
       packages: read
       security-events: write
-    uses: 0xPlayerOne/code-foundry/.github/workflows/validation.yml@v1.49.0
+    uses: 0xPlayerOne/code-foundry/.github/workflows/validation.yml@4996ad444708d578612069c6f96e8d13d7030c4f
     with:
       mode: audit
       runtime-repository: 0xPlayerOne/code-foundry
-      runtime-ref: v1.49.0
+      runtime-ref: 4996ad444708d578612069c6f96e8d13d7030c4f
       ci-runner: ubuntu-latest
       test-runner: ubuntu-latest
       unit-runner: ubuntu-latest

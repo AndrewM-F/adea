@@ -46,7 +46,7 @@ jobs:
         with:
           persist-credentials: false
           repository: 0xPlayerOne/code-foundry
-          ref: v1.49.0
+          ref: 4996ad444708d578612069c6f96e8d13d7030c4f
           path: .github/.code-foundry
           sparse-checkout: |
             src/lib
@@ -80,15 +80,16 @@ jobs:
       contents: read
       issues: read
       packages: read
+      pull-requests: read
       security-events: write
-    uses: 0xPlayerOne/code-foundry/.github/workflows/validation.yml@v1.49.0
+    uses: 0xPlayerOne/code-foundry/.github/workflows/validation.yml@4996ad444708d578612069c6f96e8d13d7030c4f
     with:
       mode: ${{ needs.mode.outputs.mode }}
       runtime-repository: 0xPlayerOne/code-foundry
-      # Pull requests validate the proposed runtime commit. Scheduled and
-      # manually dispatched audits use a separate default-branch-pinned caller,
-      # so this caller-selected ref never runs with default-branch cache access.
-      runtime-ref: v1.49.0
+      # Source PRs validate their proposed runtime commit. A Release Please PR
+      # uses its main base, keeping version-only metadata out of the runtime
+      # content identity. Scheduled audits use a separate default-branch caller.
+      runtime-ref: 4996ad444708d578612069c6f96e8d13d7030c4f
       ci-runner: ubuntu-latest
       test-runner: ubuntu-latest
       unit-runner: ubuntu-latest
@@ -108,20 +109,23 @@ jobs:
       TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
       NEXTAUTH_SECRET: ${{ secrets.NEXTAUTH_SECRET }}
 
-  # Scan every main push, including release commits, so the protected branch
-  # has current code-scanning results. Keep the full validation gate PR-only.
+  # CodeQL requires a push analysis to populate default-branch code-scanning
+  # alerts. Keep the full validation gate pull-request-only so main pushes do
+  # not duplicate CI, test, or security work. Run CodeQL for every main push:
+  # commit subjects do not prove that a push contains only release metadata.
   default-branch-codeql:
     name: CodeQL (default branch)
-    if: vars.CI_BILLING_PAUSED != 'true' && github.event_name == 'push'
+    if: >-
+      vars.CI_BILLING_PAUSED != 'true' && github.event_name == 'push'
     permissions:
       actions: read
       contents: read
       packages: read
       security-events: write
-    uses: 0xPlayerOne/code-foundry/.github/workflows/codeql.yml@v1.49.0
+    uses: 0xPlayerOne/code-foundry/.github/workflows/codeql.yml@4996ad444708d578612069c6f96e8d13d7030c4f
     with:
       runtime-repository: 0xPlayerOne/code-foundry
-      runtime-ref: v1.49.0
+      runtime-ref: 4996ad444708d578612069c6f96e8d13d7030c4f
       runner: ubuntu-latest
       rust-shards: '["all"]'
       rust-threads: '1'

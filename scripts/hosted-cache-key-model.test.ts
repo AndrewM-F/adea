@@ -214,11 +214,11 @@ describe('the qualification lane’s own key under a prefix restore', () => {
 
 /**
  * How the pinned Code Foundry setup action names its Vite+ namespace and restore keys, restated from
- * `.github/actions/setup/action.yml` at the pinned Code Foundry release tag `v1.49.0` (file blob `2846cd2d`).
- * The setup action file is byte-identical to its prior pinned revision. The validation readers use this contract.
+ * `.github/actions/setup/action.yml` at the pinned Code Foundry release commit `4996ad444708d578612069c6f96e8d13d7030c4f`.
+ * The setup action file is byte-identical to v1.49.0. The validation readers use this contract.
  */
 const FOUNDRY_READER = {
-  pinnedRef: 'v1.49.0',
+  pinnedRef: '4996ad444708d578612069c6f96e8d13d7030c4f',
   clean: (value: string) => value.replace(/[^A-Za-z0-9._-]/g, '_'),
   namespace(os: string, arch: string, node: string, bun: string, vitePlus: string): string {
     return ['vite-plus-v1', os, arch, `node${node}`, `bun${bun}`, `vp${vitePlus}`]
