@@ -220,6 +220,7 @@ test('withheld events preserve authorized caches and audience frames reject iden
   try {
     transport.send(1, 'workspace.withheld')
     transport.send(2, 'workspace.audience_changed', { channelId })
+    transport.send(3, 'workspace.withheld')
     await new Promise((done) => setTimeout(done, 0))
     expect(subscription.appliedSequence()).toBe(1)
     expect([...stored.values()]).toContain('signed.cursor1')

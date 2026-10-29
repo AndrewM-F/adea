@@ -314,7 +314,8 @@ desktop sessions share one path, and the cursor travels explicitly.
 
 - Events apply by `workspace_sequence`; duplicates and replays are ignored and
   the cursor is persisted, so a reload resumes where the previous session
-  stopped.
+  stopped. Malformed event frames stop the stream before their cursor or any
+  later cursor is accepted; reconnect starts from the last applied frame.
 - Each event family maps to the query groups it changes; an unknown family
   refreshes the workspace rather than being dropped. The `workspace` family
   (including `workspace.updated`, emitted when a member changes the name, logo,
@@ -327,7 +328,9 @@ desktop sessions share one path, and the cursor travels explicitly.
   the keys a stream chunk produces are deduplicated and invalidated once per
   chunk, so a burst of events costs one refetch per group, not one per event.
 - A sequence gap or `resync_required` refetches authoritative current state
-  while still advancing the cursor. The client never invents missing events.
+  while still advancing the cursor. A server resync resets the local sequence
+  baseline so live events after an ahead-of-head cursor are not ignored. The
+  client never invents missing events.
 - `runtime_node` events refresh the registered-host and connection-discovery
   group under `['workspaces', workspaceId, 'runtime-nodes']`. They do not imply
   execution acceptance or change canonical Message/history availability.

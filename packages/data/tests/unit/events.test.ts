@@ -119,6 +119,17 @@ describe('workspace event client', () => {
     ])
   })
 
+  test('passes terminated empty and missing-data workspace frames to validation', () => {
+    expect(
+      parseEventFrames(
+        'event: workspace.event\ndata:\n\nevent: workspace.event\nid: bad.cursor\n\n'
+      )
+    ).toEqual([
+      { data: '', event: 'workspace.event', id: null, retryMs: null },
+      { data: '', event: 'workspace.event', id: 'bad.cursor', retryMs: null },
+    ])
+  })
+
   test('maps each event family to the query groups it changes', () => {
     expect(queryKeysForEvent(workspaceId, 'message.created')).toContainEqual([
       'workspaces',
@@ -211,6 +222,77 @@ describe('workspace event client', () => {
     expect(diagnostics).toContain('applied')
   })
 
+  test('reconnects from the last applied cursor after a malformed event', async () => {
+    const { client } = fakeQueryClient()
+    const storage = memoryStorage()
+    const scheduler = manualScheduler()
+    const requests: string[] = []
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      requests.push(String(input))
+      return streamFetch(
+        requests.length === 1
+          ? [
+              frame(envelope(1), 'first.cursor'),
+              frame({ workspaceSequence: '2', eventType: 'message.created' }, 'bad.cursor'),
+              frame(envelope(3), 'third.cursor'),
+            ]
+          : [frame(envelope(2), 'second.cursor')]
+      )()
+    }) as typeof fetch
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl,
+      queryClient: client,
+      schedule: scheduler.schedule,
+      storage,
+      url,
+      workspaceId,
+    })
+
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(subscription.appliedSequence()).toBe(1)
+    expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('first.cursor')
+    await scheduler.fire()
+    expect(requests[1]).toBe(`${url}?cursor=first.cursor`)
+    expect(subscription.appliedSequence()).toBe(2)
+    subscription.stop()
+  })
+
+  for (const dataLine of ['data:\n', '']) {
+    test(`retains the last cursor when an event has ${dataLine ? 'empty' : 'missing'} data`, async () => {
+      const { client } = fakeQueryClient()
+      const storage = memoryStorage()
+      const scheduler = manualScheduler()
+      const requests: string[] = []
+      const fetchImpl = (async (input: RequestInfo | URL) => {
+        requests.push(String(input))
+        return streamFetch(
+          requests.length === 1
+            ? [
+                frame(envelope(1), 'first.cursor'),
+                `id: bad.cursor\nevent: workspace.event\n${dataLine}\n`,
+                frame(envelope(3), 'third.cursor'),
+              ]
+            : [frame(envelope(2), 'second.cursor')]
+        )()
+      }) as typeof fetch
+      const subscription = createWorkspaceEventSubscription({
+        fetchImpl,
+        queryClient: client,
+        schedule: scheduler.schedule,
+        storage,
+        url,
+        workspaceId,
+      })
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(subscription.appliedSequence()).toBe(1)
+      expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('first.cursor')
+      await scheduler.fire()
+      expect(requests[1]).toBe(`${url}?cursor=first.cursor`)
+      expect(subscription.appliedSequence()).toBe(2)
+      subscription.stop()
+    })
+  }
+
   test('Agent and conversation events refresh their account-wide pages', async () => {
     const { client, invalidated } = fakeQueryClient()
     const subscription = createWorkspaceEventSubscription({
@@ -301,7 +383,7 @@ describe('workspace event client', () => {
         (key) => JSON.stringify(key)
       )
     )
-    expect(diagnostics.some((entry) => entry.event === 'gap')).toBe(true)
+    expect(diagnostics.find((entry) => entry.event === 'gap')?.reason).toBe('missing 3')
   })
 
   test('a withheld event advances the cursor without a refresh or a gap', async () => {
@@ -411,6 +493,29 @@ describe('workspace event client', () => {
     // server can accept it instead of rejecting the same token again.
     expect(requested[1]).toContain(encodeURIComponent('RlJFU0g.Q1VSUg=='))
     expect(requested[1]).not.toContain(encodeURIComponent('U1NNTEw.QVRF'))
+  })
+
+  test('accepts live events after the server resyncs a cursor ahead of its head', async () => {
+    const { client, invalidated } = fakeQueryClient()
+    const storage = memoryStorage()
+    storage.setItem(`adea:workspace-events-cursor:${workspaceId}`, '100')
+    storage.setItem(`adea:workspace-events-resume:${workspaceId}`, 'old.cursor')
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl: streamFetch([
+        frame({ reason: 'cursor-ahead-of-head' }, 'fresh.cursor', 'resync_required'),
+        frame(envelope(11, 'message.created'), 'next.cursor'),
+      ]),
+      queryClient: client,
+      schedule: immediateScheduler([]),
+      storage,
+      url,
+      workspaceId,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    subscription.stop()
+    expect(subscription.appliedSequence()).toBe(11)
+    expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('next.cursor')
+    expect(invalidated).toContain(JSON.stringify(['workspaces', workspaceId, 'messages']))
   })
 
   test('appends the cursor to a relative stream URL without parsing it as absolute', async () => {

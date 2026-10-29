@@ -215,7 +215,14 @@ export function parseEventFrames(chunk: string): ReadonlyArray<{
         retryMs = Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null
       }
     }
-    if (data.length > 0 || retryMs !== null) frames.push({ data, event, id, retryMs })
+    if (
+      data.length > 0 ||
+      retryMs !== null ||
+      event === 'workspace.event' ||
+      event === 'workspace.withheld' ||
+      event === 'workspace.audience_changed'
+    )
+      frames.push({ data, event, id, retryMs })
   }
   return frames
 }
@@ -357,7 +364,7 @@ export function createWorkspaceEventSubscription(
   }
 
   function applyEvent(
-    envelope: WorkspaceEventEnvelope,
+    envelope: Pick<WorkspaceEventEnvelope, 'eventType' | 'workspaceSequence'>,
     withheld = false,
     audienceChanged = false
   ): void {
@@ -373,8 +380,9 @@ export function createWorkspaceEventSubscription(
     if (envelope.workspaceSequence > appliedSequence + 1 && appliedSequence > 0) {
       // A gap means an event was missed; refreshing authoritative state is the
       // only safe recovery, and the cursor still advances so the stream resumes.
+      const missing = envelope.workspaceSequence - appliedSequence - 1
       persistCursor(envelope.workspaceSequence)
-      diagnostics('gap', `missing ${envelope.workspaceSequence - appliedSequence - 1}`)
+      diagnostics('gap', `missing ${missing}`)
       refresh([
         ...workspaceScopeKeys(workspaceId),
         accountQueryKeys.directoryAll,
@@ -403,6 +411,9 @@ export function createWorkspaceEventSubscription(
       // expired or out-of-window cursor produced a resync on every reconnect,
       // forever — the exact failure the cursor fix was meant to end.
       if (frame.id) persistCursorToken(frame.id)
+      // The new cursor is anchored at the server head, which can be behind
+      // our retained sequence. Await the next event to establish a baseline.
+      persistCursor(0)
       resync('server')
       return
     }
@@ -412,39 +423,58 @@ export function createWorkspaceEventSubscription(
       throw new StreamUnavailable(frame.data)
     }
     if (frame.event === 'workspace.withheld' || frame.event === 'workspace.audience_changed') {
+      let payload: unknown
       try {
-        const payload = JSON.parse(frame.data) as Record<string, unknown>
-        const workspaceSequence = payload.workspaceSequence
-        if (
-          Object.keys(payload).length === 1 &&
-          typeof workspaceSequence === 'number' &&
-          Number.isSafeInteger(workspaceSequence) &&
-          workspaceSequence > 0
-        ) {
-          applyEvent(
-            { eventType: 'withheld', workspaceSequence } as WorkspaceEventEnvelope,
-            true,
-            frame.event === 'workspace.audience_changed'
-          )
-          if (frame.id) persistCursorToken(frame.id)
-        }
+        payload = JSON.parse(frame.data)
       } catch {
-        // Unparseable: the next reconnect replays it.
+        throw new StreamUnavailable('invalid sequence frame')
       }
+      if (
+        typeof payload !== 'object' ||
+        payload === null ||
+        Object.keys(payload).length !== 1 ||
+        !('workspaceSequence' in payload) ||
+        typeof payload.workspaceSequence !== 'number' ||
+        !Number.isSafeInteger(payload.workspaceSequence) ||
+        payload.workspaceSequence <= 0
+      ) {
+        throw new StreamUnavailable('invalid sequence frame')
+      }
+      const previousSequence = appliedSequence
+      applyEvent(
+        { eventType: 'withheld', workspaceSequence: payload.workspaceSequence },
+        true,
+        frame.event === 'workspace.audience_changed'
+      )
+      if (frame.id && payload.workspaceSequence >= previousSequence) persistCursorToken(frame.id)
       return
     }
     if (frame.event !== 'workspace.event') return
-    // The frame's `id:` is the signed replay cursor. Record it before applying
-    // so a drop between the two still resumes from a position the route
-    // accepts; replaying one already-applied event is harmless because the
-    // client discards sequences it has seen (`workspaceSequence <= applied`).
-    if (frame.id) persistCursorToken(frame.id)
+    let payload: unknown
     try {
-      applyEvent(JSON.parse(frame.data) as WorkspaceEventEnvelope)
+      payload = JSON.parse(frame.data)
     } catch {
-      // A frame this client cannot parse is not authoritative state; the next
-      // reconnect replays it.
+      throw new StreamUnavailable('invalid event frame')
     }
+    if (
+      typeof payload !== 'object' ||
+      payload === null ||
+      !('workspaceSequence' in payload) ||
+      typeof payload.workspaceSequence !== 'number' ||
+      !Number.isSafeInteger(payload.workspaceSequence) ||
+      payload.workspaceSequence <= 0 ||
+      !('eventType' in payload) ||
+      typeof payload.eventType !== 'string' ||
+      payload.eventType.length === 0
+    ) {
+      throw new StreamUnavailable('invalid event frame')
+    }
+    // Stop on malformed frames before accepting a later cursor: otherwise a
+    // reconnect would skip the unapplied event. Replayed older frames must not
+    // move the signed cursor backwards either.
+    const previousSequence = appliedSequence
+    applyEvent({ eventType: payload.eventType, workspaceSequence: payload.workspaceSequence })
+    if (frame.id && payload.workspaceSequence >= previousSequence) persistCursorToken(frame.id)
   }
 
   async function connect(): Promise<void> {
@@ -496,6 +526,7 @@ export function createWorkspaceEventSubscription(
         reader.releaseLock()
       }
     } catch {
+      controller.abort()
       // Falls through to the reconnect schedule below.
     } finally {
       // Anything queued before the stream dropped still applies: the cursor
