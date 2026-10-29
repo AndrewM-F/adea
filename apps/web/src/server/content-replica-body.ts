@@ -10,22 +10,30 @@ export async function readContentReplicaRequest(
   const declaredLength = Number(request.headers.get('content-length') ?? '0')
   if (!Number.isFinite(declaredLength) || declaredLength > CONTENT_REPLICA_MAX_REQUEST_BYTES)
     return null
-  if (!request.body) return null
+  if (!request.body || request.signal.aborted) return null
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []
   let total = 0
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined)
+  }
+  request.signal.addEventListener('abort', onAbort, { once: true })
   try {
     while (true) {
       const next = await reader.read()
+      if (request.signal.aborted) return null
       if (next.done) break
       total += next.value.byteLength
       if (total > CONTENT_REPLICA_MAX_REQUEST_BYTES) {
-        await reader.cancel()
+        void reader.cancel().catch(() => undefined)
         return null
       }
       chunks.push(next.value)
     }
+  } catch {
+    return null
   } finally {
+    request.signal.removeEventListener('abort', onAbort)
     reader.releaseLock()
   }
   const body = new Uint8Array(total)

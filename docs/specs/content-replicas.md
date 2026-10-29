@@ -18,7 +18,8 @@ schema, and key-epoch identity.
 Ciphertext decodes to at least a 16-byte authentication tag and at most 2 MiB.
 The HTTP request body is bounded to the encoded ciphertext plus a fixed metadata
 allowance before JSON parsing; the database boundary repeats the decoded-size
-and canonical-base64url checks. The PostgreSQL schema also rejects noncanonical
+and canonical-base64url checks. An aborted or failed upload is refused before
+storage, and an aborted read is cancelled. The PostgreSQL schema also rejects noncanonical
 unused tail bits and bounds the encoded length.
 
 Replica kinds are `local_authority`, `self_hosted_authority`, and

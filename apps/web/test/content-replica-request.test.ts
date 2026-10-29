@@ -82,3 +82,111 @@ describe('ContentReplica request boundary', () => {
     )
   })
 })
+
+test('a failed request stream is refused rather than escaping the handler', async () => {
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.error(new Error('connection reset'))
+    },
+  })
+  const request = new Request('http://localhost/replicas', {
+    method: 'POST',
+    body,
+    duplex: 'half',
+  } as RequestInit)
+  await expect(readContentReplicaRequest(request)).resolves.toBeNull()
+})
+
+test('aborting a stalled replica body cancels its reader', async () => {
+  const abort = new AbortController()
+  let cancelled = false
+  const body = new ReadableStream<Uint8Array>({
+    cancel() {
+      cancelled = true
+    },
+  })
+  const request = new Request('http://localhost/replicas', {
+    method: 'POST',
+    body,
+    signal: abort.signal,
+    duplex: 'half',
+  } as RequestInit)
+  const pending = readContentReplicaRequest(request)
+  abort.abort()
+  const result = await Promise.race([
+    pending,
+    new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 100)),
+  ])
+  expect(result).toBeNull()
+  expect(cancelled).toBe(true)
+})
+
+test('a partial HTTP upload disconnected by the client settles without storage work', async () => {
+  const { createConnection } = await import('node:net')
+  let finish!: (value: unknown) => void
+  const settled = new Promise<unknown>((resolve) => {
+    finish = resolve
+  })
+  let started!: () => void
+  const reading = new Promise<void>((resolve) => {
+    started = resolve
+  })
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(request) {
+      started()
+      try {
+        finish(await readContentReplicaRequest(request))
+      } catch (error) {
+        finish(error)
+      }
+      return new Response(null, { status: 400 })
+    },
+  })
+  const socket = createConnection({ host: '127.0.0.1', port: server.port! })
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.once('connect', resolve)
+      socket.once('error', reject)
+    })
+    socket.write('POST /replicas HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\n{')
+    await reading
+    socket.destroy()
+    const result = await Promise.race([
+      settled,
+      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 1000)),
+    ])
+    expect(result).toBeNull()
+  } finally {
+    socket.destroy()
+    server.stop(true)
+  }
+})
+
+test('an oversized replica body is refused even if cancellation stalls', async () => {
+  let cancelled = false
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        controller.enqueue(new Uint8Array(CONTENT_REPLICA_MAX_REQUEST_BYTES + 1))
+      },
+      cancel() {
+        cancelled = true
+        return new Promise<void>(() => {})
+      },
+    },
+    { highWaterMark: 0 }
+  )
+  const input = new Request('http://localhost', {
+    method: 'POST',
+    body,
+    duplex: 'half',
+  } as RequestInit)
+  const result = await Promise.race([
+    readContentReplicaRequest(input),
+    new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 100)),
+  ])
+  expect(result).toBeNull()
+  expect(cancelled).toBe(true)
+})
