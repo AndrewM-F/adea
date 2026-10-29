@@ -75,11 +75,27 @@ function rejectionResponse(error: unknown): Response {
 }
 
 async function readBody(request: Request, maxBytes: number): Promise<string> {
-  const body = await request.text()
-  if (body.length > maxBytes) {
-    throw new ChannelRejection('limit_exceeded', 'request body exceeds the control limit', 413)
+  if (!request.body) return ''
+  const reader = request.body.getReader()
+  const decoder = new TextDecoder()
+  const parts: string[] = []
+  let total = 0
+  try {
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      total += chunk.value.byteLength
+      if (total > maxBytes) {
+        void reader.cancel().catch(() => undefined)
+        throw new ChannelRejection('limit_exceeded', 'request body exceeds the control limit', 413)
+      }
+      parts.push(decoder.decode(chunk.value, { stream: true }))
+    }
+    parts.push(decoder.decode())
+    return parts.join('')
+  } finally {
+    reader.releaseLock()
   }
-  return body
 }
 
 function parseJson(body: string): unknown {

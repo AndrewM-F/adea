@@ -2565,7 +2565,8 @@ Defaults:
   revoked reference during a downgrade or crash recovery.
 - attach/input tokens: single-use where possible, at most 60 seconds;
 - control payload: 256 KiB; bulk operations use bounded streaming, not a larger
-  control message;
+  control message. The loopback gateway counts streamed UTF-8 bytes before
+  decoding and cancels a body that crosses its route-specific limit;
 - idempotency key: 1–128 printable ASCII characters, scoped to operation +
   account + workspace + node + resource;
 - completed mutation result retention: 24 hours minimum, 7 days maximum;

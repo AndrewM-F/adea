@@ -592,6 +592,104 @@ describe('channel gateway', () => {
     rmSync(dataDir, { force: true, recursive: true })
   })
 
+  test('bounds handshake bodies in streamed UTF-8 bytes before reading the rest', async () => {
+    let cancelled = false
+    let pulls = 0
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls += 1
+          if (pulls === 1) controller.enqueue(new TextEncoder().encode('é'.repeat(33_000)))
+        },
+        cancel() {
+          cancelled = true
+        },
+      },
+      { highWaterMark: 0 }
+    )
+    const request = new Request(`${origin}/__adea/handshake`, {
+      method: 'POST',
+      headers: { origin, host: `${SHELL_HOST}:${server!.port}` },
+      body,
+      duplex: 'half',
+    } as RequestInit)
+    const result = await Promise.race([
+      gateway.handle(request, () => false),
+      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 100)),
+    ])
+    expect(result).not.toBe('timeout')
+    if (result === 'timeout') return
+    expect(result.status).toBe(413)
+    expect(cancelled).toBe(true)
+    expect(pulls).toBe(1)
+  })
+
+  test('returns 413 even when an oversized body cancellation never settles', async () => {
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          controller.enqueue(new Uint8Array(65_537))
+        },
+        cancel() {
+          cancelled = true
+          return new Promise<void>(() => {})
+        },
+      },
+      { highWaterMark: 0 }
+    )
+    const request = new Request(`${origin}/__adea/handshake`, {
+      method: 'POST',
+      headers: { origin, host: `${SHELL_HOST}:${server!.port}` },
+      body,
+      duplex: 'half',
+    } as RequestInit)
+    const result = await Promise.race([
+      gateway.handle(request, () => false),
+      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 100)),
+    ])
+    expect(result).not.toBe('timeout')
+    if (result === 'timeout') return
+    expect(result.status).toBe(413)
+    expect(cancelled).toBe(true)
+  })
+
+  test('returns 413 when oversized-body cancellation rejects', async () => {
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          controller.enqueue(new Uint8Array(65_537))
+        },
+        cancel() {
+          return Promise.reject(new Error('cancel failed'))
+        },
+      },
+      { highWaterMark: 0 }
+    )
+    const request = new Request(`${origin}/__adea/handshake`, {
+      method: 'POST',
+      headers: { origin, host: `${SHELL_HOST}:${server!.port}` },
+      body,
+      duplex: 'half',
+    } as RequestInit)
+    expect((await gateway.handle(request, () => false)).status).toBe(413)
+  })
+
+  test('rejects multibyte handshake and invoke bodies beyond their byte limits', async () => {
+    for (const [path, count] of [
+      ['handshake', 33_000],
+      ['invoke', 132_000],
+    ] as const) {
+      const response = await fetch(`${origin}/__adea/${path}`, {
+        method: 'POST',
+        headers: { origin },
+        body: 'é'.repeat(count),
+      })
+      expect(response.status).toBe(413)
+      expect(await response.json()).toMatchObject({ error: { code: 'limit_exceeded' } })
+    }
+  })
+
   test('serves the bridge script without embedding secrets', async () => {
     const response = await fetch(`${origin}/__adea/bridge.js`, { headers: { origin } })
     expect(response.status).toBe(200)
@@ -647,6 +745,13 @@ describe('channel gateway', () => {
     expect(accepted.status).toBe(200)
     expect(await accepted.json()).toEqual({ ok: true, value: null })
     expect(presentationHints).toEqual(['session-1'])
+
+    const unicode = await signedInvoke(identity, 'desktop_chat_presentation', {
+      focusedSessionId: 'séance-🦊',
+    })
+    expect(unicode.status).toBe(200)
+    expect(await unicode.json()).toEqual({ ok: true, value: null })
+    expect(presentationHints).toEqual(['session-1', 'séance-🦊'])
   })
 
   test('round-trips the pinned command families over the guarded invoke path', async () => {
