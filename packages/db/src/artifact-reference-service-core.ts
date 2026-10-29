@@ -151,6 +151,7 @@ export async function retrieveArtifactReferenceWithReaders(
       workspaceId: string,
       artifactId: string
     ) => Promise<ArtifactReferenceEvidence | null>
+    lock?: () => Promise<void>
   }>
 ): Promise<ArtifactReferenceServiceResult<ArtifactReferenceRetrievalDecision>> {
   const { target, grant, requestingWorkspaceId } = request
@@ -176,6 +177,12 @@ export async function retrieveArtifactReferenceWithReaders(
   }
   const initial = await readers.grant(database, grant)
   if (!authorized(initial, clock())) return retrievalDenied
+  // The production reader holds artifact-then-grant locks until the transaction ends.
+  // Recheck after waiting for them, before reading source evidence.
+  if (readers.lock) {
+    await readers.lock()
+    if (!authorized(await readers.grant(database, grant), clock())) return retrievalDenied
+  }
   const evidence = await readers.evidence(database, target.sourceWorkspaceId, target.artifactId)
   const state = await readers.grant(database, grant)
   // Sampled after the reads: the decision time is the current time, not the

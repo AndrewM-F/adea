@@ -142,3 +142,40 @@ test('publication holds missing evidence and uses the registered grant', async (
     expect(result.decision).toMatchObject({ action: 'hold', reason: 'evidence_unavailable' })
   }
 })
+
+test('a grant revoked while the artifact and grant locks are awaited does not read evidence', async () => {
+  let reads = 0
+  let evidenceReads = 0
+  let locks = 0
+  const result = await retrieveArtifactReference(database, request, now, {
+    grant: async () => (++reads === 1 ? state : { ...state, revoked: true }),
+    lock: async () => {
+      locks++
+    },
+    evidence: async () => {
+      evidenceReads++
+      return evidence
+    },
+  })
+  expect(result).toEqual({ decision: denied, evidence: null })
+  expect({ reads, locks, evidenceReads }).toEqual({ reads: 2, locks: 1, evidenceReads: 0 })
+})
+
+test('a live grant is rechecked after the lock and before evidence is read', async () => {
+  const steps: string[] = []
+  const result = await retrieveArtifactReference(database, request, now, {
+    grant: async () => {
+      steps.push('grant')
+      return state
+    },
+    lock: async () => {
+      steps.push('lock')
+    },
+    evidence: async () => {
+      steps.push('evidence')
+      return evidence
+    },
+  })
+  expect(result.decision).toEqual({ action: 'deliver', ok: true, stage: 'retrieval', target })
+  expect(steps).toEqual(['grant', 'lock', 'grant', 'evidence', 'grant'])
+})

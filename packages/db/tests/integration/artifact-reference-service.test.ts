@@ -1,15 +1,16 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { eq, inArray } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 
 import {
   registerArtifactReferenceGrant,
+  readCurrentArtifactReferenceGrant,
   revokeArtifactReferenceGrant,
 } from '../../src/artifact-reference-grants'
 import {
   publishArtifactReference,
   retrieveArtifactReference,
 } from '../../src/artifact-reference-service'
-import { createArtifact } from '../../src/artifacts'
+import { createArtifact, readArtifactReferenceEvidenceById } from '../../src/artifacts'
 import { createDatabase, type AgentHqDatabase, type DatabaseConnection } from '../../src/connection'
 import { createTemporaryUserSession } from '../../src/identity'
 import {
@@ -61,6 +62,11 @@ function databaseThatMarksReads(database: AgentHqDatabase, onRead: () => void): 
   return new Proxy(database, {
     get(databaseTarget, property, receiver) {
       const value = Reflect.get(databaseTarget, property, receiver)
+      if (property === 'transaction')
+        return (callback: (transaction: AgentHqDatabase) => unknown) =>
+          databaseTarget.transaction((transaction) =>
+            callback(databaseThatMarksReads(transaction as AgentHqDatabase, onRead))
+          )
       if (property !== 'select') return value
       return (...args: unknown[]) => {
         onRead()
@@ -202,6 +208,74 @@ describe('artifact-reference publication and retrieval wiring', () => {
     expect(serialized).not.toContain('object_store')
     expect(serialized).not.toContain('result.txt')
     expect(serialized).not.toContain('outputs/')
+  })
+
+  test('retrieval holds the grant lock through its decision and later revocation denies', async () => {
+    const { destination, owner, source } = await fixture('retrieval-lock')
+    const artifact = await availableArtifact(source.id, owner)
+    const grantId = `grant-${crypto.randomUUID()}`
+    await registerGrant(source.id, owner, artifact.id, destination.id, grantId)
+    const exact = target(artifact.id, source.id, destination.id)
+    const other = createDatabase(connectionUrl!)
+    let entered!: () => void
+    let release!: () => void
+    const started = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    const proceed = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const reading = retrieveArtifactReference(
+      connection.db,
+      {
+        grant: presentation(grantId),
+        requestingWorkspaceId: destination.id,
+        target: exact,
+      },
+      () => new Date().toISOString(),
+      {
+        grant: readCurrentArtifactReferenceGrant,
+        evidence: async (transaction, workspaceId, id) => {
+          const evidence = await readArtifactReferenceEvidenceById(transaction, workspaceId, id)
+          entered()
+          await proceed
+          return evidence
+        },
+      }
+    )
+    try {
+      try {
+        await Promise.race([
+          started,
+          reading.then(() => {
+            throw new Error('read did not reach evidence')
+          }),
+        ])
+        const failure = await other.db
+          .transaction((transaction) =>
+            transaction.execute(sql`
+        select id from artifact_reference_grants where grant_id = ${grantId} for update nowait
+      `)
+          )
+          .catch((error: unknown) => error)
+        expect((failure as { cause?: { code?: string } }).cause?.code).toBe('55P03')
+      } finally {
+        release()
+      }
+      expect((await reading).decision).toMatchObject({ action: 'deliver', ok: true })
+      await revokeArtifactReferenceGrant(other.db, source.id, owner, grantId)
+      const denied = await retrieveArtifactReference(connection.db, {
+        grant: presentation(grantId),
+        requestingWorkspaceId: destination.id,
+        target: exact,
+      })
+      expect(denied).toMatchObject({
+        decision: { action: 'deny', reason: 'audience_not_authorized' },
+        evidence: null,
+      })
+    } finally {
+      await other.close()
+    }
   })
 
   test('an unregistered grant is held at publication and denied at retrieval', async () => {

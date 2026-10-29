@@ -173,7 +173,12 @@ key to tasks, so a citation neither moves the job nor constrains it.
 ## Artifact-reference retrieval denials
 
 Retrieval checks a current grant for the requesting audience and bound source
-artifact before reading artifact evidence, and checks it again after that read.
+artifact before reading artifact evidence. It then takes shared locks on the
+artifact and grant, in that order, and rechecks the grant before reading evidence
+and again before the transaction ends. A concurrent revocation waits until that
+decision commits; a revocation that commits before the locks are acquired is
+observed by the recheck. The route constructs its response after the transaction,
+so this orders the decision against revocation rather than the network delivery.
 Unknown, foreign, expired, stale or revoked grants all return the existing
 `artifact_reference_denied` envelope with `audience_not_authorized`. Previously
 retrieval returned reasons such as `grant_revoked`; callers must treat the denial
