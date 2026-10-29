@@ -91,6 +91,17 @@ async function requireMembershipManager(
   if (!membership || membership.role === 'member') throw new Error('Invitation unavailable')
 }
 
+/** Invitation mutations take the lifecycle fence before invitation or event locks. */
+async function lockInvitationWorkspace(transaction: AgentHqTransaction, workspaceId: string) {
+  const [workspace] = await transaction
+    .select({ id: workspaces.id })
+    .from(workspaces)
+    .where(and(eq(workspaces.id, workspaceId), isNull(workspaces.deletedAt)))
+    .for('update')
+    .limit(1)
+  if (!workspace) throw new Error('Invitation unavailable')
+}
+
 /** Every member of a workspace, for other members to pick from. No emails. */
 export async function listWorkspaceMembersForUser(
   database: AgentHqDatabase,
@@ -139,6 +150,7 @@ export async function createWorkspaceInvitation(
   const email = normalizeInvitationEmail(input.email)
   if (!email || !isWorkspaceInvitationRole(input.role)) throw new Error('Invitation invalid')
   return database.transaction(async (transaction) => {
+    await lockInvitationWorkspace(transaction, workspaceId)
     await requireMembershipManager(transaction, workspaceId, principal)
     const replaced = await transaction
       .update(workspaceInvitations)
@@ -205,6 +217,7 @@ export async function revokeWorkspaceInvitation(
   now = new Date()
 ): Promise<WorkspaceInvitationSummary> {
   return database.transaction(async (transaction) => {
+    await lockInvitationWorkspace(transaction, workspaceId)
     await requireMembershipManager(transaction, workspaceId, principal)
     const [existing] = await transaction
       .select()
@@ -335,10 +348,31 @@ export async function acceptWorkspaceInvitation(
   const email = normalizeInvitationEmail(input.email)
   const tokenDigest = digestInvitationToken(input.token)
   return database.transaction(async (transaction) => {
+    // Discover the workspace without taking the invitation lock. Management
+    // effects lock the workspace first, so keep that order before re-reading
+    // the invitation under lock and making any acceptance decision.
+    const [target] = await transaction
+      .select({ workspaceId: workspaceInvitations.workspaceId })
+      .from(workspaceInvitations)
+      .where(eq(workspaceInvitations.tokenDigest, tokenDigest))
+      .limit(1)
+    if (!target) throw new Error('Invitation unavailable')
+    const [workspace] = await transaction
+      .select({ id: workspaces.id, deletedAt: workspaces.deletedAt })
+      .from(workspaces)
+      .where(eq(workspaces.id, target.workspaceId))
+      .for('update')
+      .limit(1)
+    if (!workspace) throw new Error('Invitation unavailable')
     const [invitation] = await transaction
       .select()
       .from(workspaceInvitations)
-      .where(eq(workspaceInvitations.tokenDigest, tokenDigest))
+      .where(
+        and(
+          eq(workspaceInvitations.tokenDigest, tokenDigest),
+          eq(workspaceInvitations.workspaceId, workspace.id)
+        )
+      )
       .for('update')
       .limit(1)
     if (!invitation) throw new Error('Invitation unavailable')
@@ -354,12 +388,7 @@ export async function acceptWorkspaceInvitation(
       email !== invitation.email
     )
       throw new Error('Invitation unavailable')
-    const [workspace] = await transaction
-      .select({ id: workspaces.id })
-      .from(workspaces)
-      .where(and(eq(workspaces.id, invitation.workspaceId), isNull(workspaces.deletedAt)))
-      .limit(1)
-    if (!workspace) throw new Error('Invitation unavailable')
+    if (workspace.deletedAt) throw new Error('Invitation unavailable')
 
     const inserted = await transaction
       .insert(workspaceMemberships)

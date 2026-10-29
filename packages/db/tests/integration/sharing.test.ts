@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 
 import { createArtifact } from '../../src/artifacts'
 import { createContentRef, getContentRefForUser } from '../../src/content-refs'
@@ -52,8 +52,10 @@ import {
 } from '../../src/workspace-invitations'
 import {
   addWorkspaceMembership,
+  archiveWorkspace,
   createWorkspaceWithOwner,
   removeWorkspaceMembership,
+  reopenWorkspace,
   updateWorkspace,
 } from '../../src/workspaces'
 
@@ -83,6 +85,90 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
         owner,
       })
     ).workspace
+
+  test('an archive committed before invitation acceptance prevents a new membership', async () => {
+    const owner = await user('archive-invitation-owner')
+    const joiner = await user('archive-invitation-joiner')
+    const workspace = await workspaceFor(owner, 'Archive invitation')
+    const email = `join-${crypto.randomUUID()}@example.com`
+    const invitation = await createWorkspaceInvitation(connection.db, workspace.id, owner, {
+      email,
+      role: 'member',
+    })
+    let release!: () => void
+    let ready!: (pid: number) => void
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const locked = new Promise<number>((resolve) => {
+      ready = resolve
+    })
+    const archiving = connection.db.transaction(async (tx) => {
+      await archiveWorkspace(tx, workspace.id, owner)
+      const rows = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)
+      ready(rows[0]!.pid)
+      await barrier
+    })
+    const archivePid = await locked
+    const acceptance = Promise.allSettled([
+      acceptWorkspaceInvitation(connection.db, joiner, { email, token: invitation.token }),
+    ])
+    try {
+      let waiting = false
+      for (let i = 0; i < 500; i++) {
+        const rows = await connection.db.execute<{ waiting: boolean }>(sql`
+          select exists (
+            select 1 from pg_stat_activity
+            where datname = current_database() and ${archivePid} = any(pg_blocking_pids(pid))
+          ) as waiting
+        `)
+        if (rows[0]?.waiting) {
+          waiting = true
+          break
+        }
+        await Bun.sleep(10)
+      }
+      expect(waiting).toBe(true)
+    } finally {
+      release()
+      await archiving
+    }
+    const [result] = await acceptance
+    expect(result!.status).toBe('rejected')
+    if (result!.status === 'rejected') expect(result.reason.message).toBe('Invitation unavailable')
+    const memberships = await connection.db
+      .select()
+      .from(workspaceMemberships)
+      .where(
+        and(
+          eq(workspaceMemberships.workspaceId, workspace.id),
+          eq(workspaceMemberships.userId, joiner.userId)
+        )
+      )
+    expect(memberships).toHaveLength(0)
+    const [stored] = await connection.db
+      .select()
+      .from(workspaceInvitations)
+      .where(eq(workspaceInvitations.id, invitation.invitation.id))
+    expect(stored!.acceptedAt).toBeNull()
+    expect(stored!.acceptedByUserId).toBeNull()
+    const events = await connection.db
+      .select({ type: workspaceEvents.eventType })
+      .from(workspaceEvents)
+      .where(eq(workspaceEvents.workspaceId, workspace.id))
+    expect(events.filter(({ type }) => type === 'workspace.member_joined')).toHaveLength(0)
+    expect(events.filter(({ type }) => type === 'workspace.archived')).toHaveLength(1)
+
+    // A later reopen permits acceptance; an already-settled replay remains idempotent even after archive.
+    await reopenWorkspace(connection.db, workspace.id, owner)
+    expect(
+      await acceptWorkspaceInvitation(connection.db, joiner, { email, token: invitation.token })
+    ).toEqual({ joined: true, workspaceId: workspace.id })
+    await archiveWorkspace(connection.db, workspace.id, owner)
+    expect(
+      await acceptWorkspaceInvitation(connection.db, joiner, { email, token: invitation.token })
+    ).toEqual({ joined: false, workspaceId: workspace.id })
+  })
 
   test('an invitee previews the workspace, owner, audience and role under the acceptance gates, changing nothing', async () => {
     const owner = await user('preview-owner')
