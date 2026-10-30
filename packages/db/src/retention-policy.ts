@@ -133,6 +133,24 @@ export const UNSET_RETENTION_PERIODS: RetentionPeriods = Object.freeze({
 
 export const MAX_RETENTION_PERIOD_DAYS = 36_500
 
+/**
+ * The periods selected for general release (docs/decisions/0017-retention-periods.md).
+ * Messages and contexts keep 30 days, receipts and logs 90, backups expire after 35.
+ * Native transcripts, artifacts and memory are user-owned and stay unset, so the
+ * gate keeps refusing their deletion by period. An active hold, including a legal
+ * hold, refuses deletion before any period is read.
+ */
+export const APPROVED_RETENTION_PERIODS: RetentionPeriods = Object.freeze({
+  messages: 30,
+  contexts: 30,
+  native_transcripts: null,
+  receipts: 90,
+  artifacts: null,
+  memory: null,
+  logs: 90,
+  backups: 35,
+})
+
 const DAY_MS = 86_400_000
 const OPAQUE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/

@@ -73,6 +73,7 @@ export {
   type RetentionReceiptDraft,
 } from './retention-cleanup-executor'
 export {
+  APPROVED_RETENTION_PERIODS,
   CLEANUP_COVERAGE_KINDS,
   evaluateRetentionDeletion,
   MAX_RETENTION_PERIOD_DAYS,
