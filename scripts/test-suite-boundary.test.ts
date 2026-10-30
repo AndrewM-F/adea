@@ -553,7 +553,13 @@ describe('test suite boundaries', () => {
 
   test('releases the desktop app through the framework workflows pinned at one commit', () => {
     const framework = 'adea-ai/app-framework/.github/workflows/'
-    const pin = '@52872d24a467f5a7a8f7a924b5fb9affd2a77b11'
+    // The workflows run the same framework release the desktop package installs:
+    // one commit, labelled with the tarball's version (adea-update-app-framework).
+    const version = /app-framework-(\d+\.\d+\.\d+)\.tgz/.exec(
+      readFileSync(resolve(root, 'apps/desktop/package.json'), 'utf8')
+    )?.[1]
+    expect(version).toBeDefined()
+    const pins = new Set<string>()
     const releaseConfig = JSON.parse(
       readFileSync(resolve(root, 'apps/desktop/release-config.json'), 'utf8')
     )
@@ -578,12 +584,15 @@ describe('test suite boundaries', () => {
     for (const { source, workflow } of [control, assets]) {
       expect(source).not.toContain('secrets: inherit')
       expect(source).not.toContain('self-hosted')
+      for (const line of source.match(/uses: adea-ai\/app-framework\/.*/g) ?? [])
+        expect(line).toMatch(new RegExp(`@[0-9a-f]{40} # v${version!.replaceAll('.', '\\.')}$`))
       for (const job of Object.values(workflow.jobs)) {
         expect(job.uses?.startsWith(framework)).toBeTrue()
-        expect(job.uses?.endsWith(pin)).toBeTrue()
+        pins.add(job.uses!.slice(job.uses!.indexOf('@')))
         expect(job.with).toMatchObject({ 'app-directory': 'apps/desktop', 'bun-version': '1.4.4' })
       }
     }
+    expect(pins.size).toBe(1)
 
     // Every main push cuts dev, the schedule cuts daily then promotes stable,
     // and an operator can dispatch any of the three.
