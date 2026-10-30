@@ -65,6 +65,7 @@ test('legacy read/update/delete cannot disguise the stored owner to bypass a del
   let paused = false
   try {
     const invoke = createCommandSurface(dir, {
+      authorizedWorkspaceId: () => scope.workspaceId,
       assertWorkspaceActive: (id) => {
         if (paused && id === scope.workspaceId) throw new Error('workspace_cleanup_pending')
       },
@@ -87,9 +88,18 @@ test('legacy read/update/delete cannot disguise the stored owner to bypass a del
             plaintext: 'must not replace',
           },
         })
-      ).toEqual({ ok: false, error: 'workspace_cleanup_pending' })
+      ).toEqual({ ok: false, error: 'local_content_unavailable' })
+    expect(
+      invoke('local_content_read', {
+        input: { contentId: created.value.id, workspaceId: scope.workspaceId },
+      })
+    ).toEqual({ ok: false, error: 'workspace_cleanup_pending' })
     paused = false
-    expect(invoke('local_content_read', { input: { contentId: created.value.id } })).toMatchObject({
+    expect(
+      invoke('local_content_read', {
+        input: { contentId: created.value.id, workspaceId: scope.workspaceId },
+      })
+    ).toMatchObject({
       ok: true,
       value: { plaintext: 'private fixture content' },
     })

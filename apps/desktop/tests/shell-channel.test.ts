@@ -581,6 +581,7 @@ describe('channel gateway', () => {
     gateway = createChannelGateway({
       authority,
       invoke: createCommandSurface(dataDir, {
+        authorizedWorkspaceId: () => 'workspace-1',
         onChatPresentation: (sessionId) => presentationHints.push(sessionId),
       }) as (cmd: string, args?: Record<string, unknown>) => BridgeResult | Promise<BridgeResult>,
       shellOrigin,
@@ -793,6 +794,40 @@ describe('channel gateway', () => {
       await signedInvoke(identity, 'desktop_surprise')
     ).json()) as BridgeResult
     expect(unknown).toMatchObject({ ok: false })
+  })
+
+  test('concurrent signed content mutations admit only one per revision', async () => {
+    const { reply } = await handshake(bootstrap())
+    const identity = reply as unknown as {
+      channelId: string
+      clientCredentialId: string
+      clientSecret: string
+    }
+    for (const operation of ['update', 'delete']) {
+      const created = (await (
+        await signedInvoke(identity, 'local_content_create', {
+          input: {
+            workspaceId: 'workspace-1',
+            plaintext: 'synthetic content',
+            contentType: 'private_field',
+          },
+        })
+      ).json()) as { ok: true; value: { id: string } }
+      expect(created.ok).toBe(true)
+      const input = {
+        workspaceId: 'workspace-1',
+        contentId: created.value.id,
+        expectedRevision: 1,
+        plaintext: 'new content',
+      }
+      const responses = await Promise.all([
+        signedInvoke(identity, `local_content_${operation}`, { input }),
+        signedInvoke(identity, `local_content_${operation}`, { input }),
+      ])
+      const results = await Promise.all(responses.map((response) => response.json()))
+      expect(results.filter((result: { ok: boolean }) => result.ok)).toHaveLength(1)
+      expect(results.filter((result: { ok: boolean }) => !result.ok)).toHaveLength(1)
+    }
   })
 
   test('event tokens are single use on the SSE path', async () => {

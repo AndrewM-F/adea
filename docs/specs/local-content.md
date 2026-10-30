@@ -24,12 +24,25 @@ testing. Cookie and website-storage isolation remains unverified until an
 installed-artifact run proves it. This browser partition does not relocate this
 app-owned `local-content` store or its shared `device.key`.
 
-The signed shell channel checks the calling window. In this command registry,
-`local_content_authorize_workspace` is a no-op, and reads, updates, and deletes
-look up the content ID without a workspace-membership check. Content ID
-validation is present, but it is not proof of workspace authorization. Record
-creation currently leaves `digestSha256` empty, and `local_content_health`
-returns a constant successful result rather than checking the repository and key.
+The signed shell channel checks the calling window. `local_content_authorize_workspace`
+is a compatibility no-op; it does not grant authority. Create, read, update,
+delete and search require the requested workspace to match the shell's current
+workspace scope and retain the workspace cleanup fence. The shell supplies the
+retained identity selection, not a fresh membership check on each local-content
+command. Selection can use a cached membership while offline; a later revocation
+or expired cache does not itself clear the retained scope for this command family.
+This scope match is therefore not proof of current cloud membership. Dev Runtime
+commands have a separate membership gate; see [desktop authentication](./desktop-auth.md#device-workspace-scope).
+Reads, updates and deletes also require the stored record to belong to that workspace; updates
+and deletes require the current positive revision; a missing record is a revision
+conflict for those mutations. In one shell process the check and file writes
+are synchronous, so another command cannot interleave between them. This is not
+a cross-process lock or a crash-atomic storage transaction. Create refuses an existing
+content ID rather than replacing it; an existing orphaned ciphertext file also
+blocks creation. If scope selection is
+unavailable, those operations fail closed. Record creation currently leaves
+`digestSha256` empty, and `local_content_health` returns a constant successful
+result rather than checking the repository and key.
 
 `local_content_rotate_key` deletes the shared key file without re-encrypting
 existing content, user sessions, pending auth attempts, or temporary workspace

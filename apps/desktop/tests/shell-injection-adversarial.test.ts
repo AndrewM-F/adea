@@ -70,7 +70,9 @@ describe('command surface: injection-shaped names and arguments stay inert', () 
   test('metacharacter payloads in arguments round-trip as verbatim data', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-inject-'))
     try {
-      const invoke = createCommandSurface(dataDir)
+      const invoke = createCommandSurface(dataDir, {
+        authorizedWorkspaceId: () => "ws'; rm -rf /tmp/adea-never-created",
+      })
       const evil = payload('local_content_read')
       const created = invoke('local_content_create', {
         input: {
@@ -97,7 +99,10 @@ describe('command surface: injection-shaped names and arguments stay inert', () 
       }
       // A metacharacter search query cannot coerce the store into execution.
       const searched = invoke('local_content_search', {
-        input: { query: "'; DROP TABLE messages; --", workspaceId: 'ws' },
+        input: {
+          query: "'; DROP TABLE messages; --",
+          workspaceId: "ws'; rm -rf /tmp/adea-never-created",
+        },
       })
       expect(searched.ok).toBe(true)
     } finally {

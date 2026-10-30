@@ -80,7 +80,7 @@ describe('desktop shell command surface', () => {
   test('round-trips the local content and preferences families', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {
-      const invoke = createCommandSurface(dataDir)
+      const invoke = createCommandSurface(dataDir, { authorizedWorkspaceId: () => 'workspace-1' })
       const created = invoke('local_content_create', {
         input: {
           contentType: 'task_objective',

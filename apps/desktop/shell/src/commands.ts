@@ -276,6 +276,23 @@ export function createCommandSurface(
     options?.assertWorkspaceActive?.(requested)
     return requested
   }
+  function localContentWorkspace(value: unknown): string {
+    const authorized = options?.authorizedWorkspaceId?.()
+    if (typeof value !== 'string' || !value || !authorized || value !== authorized)
+      throw new Error('local_content_unavailable')
+    options?.assertWorkspaceActive?.(value)
+    return value
+  }
+
+  function localContentRefInWorkspace(ref: ContentRef, workspaceId: string): void {
+    if (ref.workspaceId !== workspaceId) throw new Error('local_content_unavailable')
+  }
+
+  function requireContentRevision(ref: ContentRef, expected: unknown): void {
+    if (!Number.isSafeInteger(expected) || (expected as number) < 1 || ref.revision !== expected)
+      throw new Error('local_content_revision_conflict')
+  }
+
   const handlers: Record<string, (args?: Record<string, unknown>) => unknown> = {
     desktop_user_session_load: () => authStore.loadUserSession(),
     desktop_user_session_save: (args) => {
@@ -352,13 +369,15 @@ export function createCommandSurface(
     local_content_authorize_workspace: () => null,
     local_content_create: (args) => {
       const input = (args?.input ?? {}) as Record<string, unknown>
-      options?.assertWorkspaceActive?.(String(input.workspaceId ?? ''))
+      const workspaceId = localContentWorkspace(input.workspaceId)
       const id =
         input.contentId === undefined ? randomBytes(16).toString('hex') : contentId(input.contentId)
+      const index = contentIndex()
+      if (Object.hasOwn(index, id)) throw new Error('local_content_revision_conflict')
       const now = new Date().toISOString()
       const ref = {
         id,
-        workspaceId: String(input.workspaceId ?? ''),
+        workspaceId,
         contentType: input.contentType,
         taskId: input.taskId,
         messageId: input.messageId,
@@ -375,28 +394,33 @@ export function createCommandSurface(
       }
       writeFileSync(join(contentDir, `${id}.sealed`), seal(String(input.plaintext ?? '')), {
         mode: 0o600,
+        flag: 'wx',
       })
-      const index = contentIndex()
       index[id] = ref
       writeContentIndex(index)
       return ref
     },
     local_content_read: (args) => {
       const input = (args?.input ?? {}) as Record<string, unknown>
+      const workspaceId = localContentWorkspace(input.workspaceId)
       const id = contentId(input.contentId)
       const ref = contentIndex()[id]
       if (!ref) return null
-      options?.assertWorkspaceActive?.(String(ref.workspaceId))
+      localContentRefInWorkspace(ref, workspaceId)
       const plaintext = open(readFileSync(join(contentDir, `${id}.sealed`), 'utf8'))
       return { contentRef: ref, plaintext }
     },
+    // These handlers perform the revision check and all file writes synchronously
+    // in one shell process; no await can interleave another command between them.
     local_content_update: (args) => {
       const input = (args?.input ?? {}) as Record<string, unknown>
+      const workspaceId = localContentWorkspace(input.workspaceId)
       const id = contentId(input.contentId)
       const index = contentIndex()
       const ref = index[id]
-      if (!ref) return null
-      options?.assertWorkspaceActive?.(String(ref.workspaceId))
+      if (!ref) throw new Error('local_content_revision_conflict')
+      localContentRefInWorkspace(ref, workspaceId)
+      requireContentRevision(ref, input.expectedRevision)
       if (typeof input.plaintext === 'string') {
         writeFileSync(join(contentDir, `${id}.sealed`), seal(input.plaintext), { mode: 0o600 })
       }
@@ -407,9 +431,13 @@ export function createCommandSurface(
     },
     local_content_delete: (args) => {
       const input = (args?.input ?? {}) as Record<string, unknown>
+      const workspaceId = localContentWorkspace(input.workspaceId)
       const id = contentId(input.contentId)
       const index = contentIndex()
-      if (index[id]) options?.assertWorkspaceActive?.(String(index[id].workspaceId))
+      const ref = index[id]
+      if (!ref) throw new Error('local_content_revision_conflict')
+      localContentRefInWorkspace(ref, workspaceId)
+      requireContentRevision(ref, input.expectedRevision)
       delete index[id]
       writeContentIndex(index)
       rmSync(join(contentDir, `${id}.sealed`), { force: true })
@@ -417,11 +445,11 @@ export function createCommandSurface(
     },
     local_content_search: (args) => {
       const input = (args?.input ?? {}) as Record<string, unknown>
+      const workspaceId = localContentWorkspace(input.workspaceId)
       const query = String(input.query ?? '').toLowerCase()
       const results: Array<Record<string, unknown>> = []
       for (const ref of Object.values(contentIndex())) {
-        if (input.workspaceId && ref.workspaceId !== input.workspaceId) continue
-        options?.assertWorkspaceActive?.(String(ref.workspaceId))
+        if (ref.workspaceId !== workspaceId) continue
         try {
           const plaintext = open(readFileSync(join(contentDir, `${ref.id}.sealed`), 'utf8'))
           if (!query || plaintext.toLowerCase().includes(query)) {
