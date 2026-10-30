@@ -1,5 +1,60 @@
 # Changelog
 
+## [0.111.0](https://github.com/adea-ai/adea/compare/v0.110.0...v0.111.0) (2026-10-30)
+
+
+### Features
+
+* **db:** select retention periods for general release ([#1221](https://github.com/adea-ai/adea/issues/1221)) ([#1766](https://github.com/adea-ai/adea/issues/1766)) ([30291e6](https://github.com/adea-ai/adea/commit/30291e620bd1ec34aaaa2afeeb4a2745c6489e16))
+* **web:** current execution scope reader for the hosted Control Plane ([#1768](https://github.com/adea-ai/adea/issues/1768)) ([12eac9f](https://github.com/adea-ai/adea/commit/12eac9f7eddfebd376e3bd641fa1205ec51a43ed))
+* **web:** route Pi Durable surfaces to CONTROL_PLANE_PI_ORIGIN ([#1771](https://github.com/adea-ai/adea/issues/1771)) ([2e88b71](https://github.com/adea-ai/adea/commit/2e88b71bf82272d763308ae84ab16cc0885fe910))
+
+
+### Bug Fixes
+
+* bound streamed desktop control request bodies ([#1749](https://github.com/adea-ai/adea/issues/1749)) ([ec08220](https://github.com/adea-ai/adea/commit/ec0822094ea8907e415adc446a882540894d8151))
+* cancel aborted node request body reads ([#1748](https://github.com/adea-ai/adea/issues/1748)) ([91f9344](https://github.com/adea-ai/adea/commit/91f934494e6e53cd0a39e690e90b2bda35894b7c))
+* **ci:** forward validated variables to Cloudflare preview build ([#1765](https://github.com/adea-ai/adea/issues/1765)) ([8306ceb](https://github.com/adea-ai/adea/commit/8306ceb9edbed7937fb35cf53537946d2fb22856))
+* enforce native content scope and revision boundaries ([#1753](https://github.com/adea-ai/adea/issues/1753)) ([6833be2](https://github.com/adea-ai/adea/commit/6833be25d6050b5455bdcf1175c5f093849b7cdb))
+* guard review policy on draft pull requests ([#1755](https://github.com/adea-ai/adea/issues/1755)) ([4d38594](https://github.com/adea-ai/adea/commit/4d385947bca218776737cf79eb452faa7cd05725))
+* preserve mixed and empty runtime import selections ([#1750](https://github.com/adea-ai/adea/issues/1750)) ([e64862a](https://github.com/adea-ai/adea/commit/e64862a83cfbd766b07298ba6cba3f66dab4aa39))
+* refuse interrupted replica uploads before storage ([#1751](https://github.com/adea-ai/adea/issues/1751)) ([66a16e0](https://github.com/adea-ai/adea/commit/66a16e037217f723ff92d454e1aeae64c9ca2430))
+* refuse unsafe native content key rotation ([#1754](https://github.com/adea-ai/adea/issues/1754)) ([c66c1ce](https://github.com/adea-ai/adea/commit/c66c1ce08ad5c9c877c3cff2dca68e6ee27bdb88))
+* validate replay frames before updating stream cursors ([#1746](https://github.com/adea-ai/adea/issues/1746)) ([e7f9f4f](https://github.com/adea-ai/adea/commit/e7f9f4ff6aa0e1e65822af40469a912037af7f81))
+* **web:** handle interrupted portable imports ([#1752](https://github.com/adea-ai/adea/issues/1752)) ([5ee984c](https://github.com/adea-ai/adea/commit/5ee984c5c03187b423141524d4e6b44b121ef230))
+* **workspaces:** fence invitation acceptance against archive ([#1742](https://github.com/adea-ai/adea/issues/1742)) ([7e5ffef](https://github.com/adea-ai/adea/commit/7e5ffefc803c634eb929888d1f1c068ad5654b23))
+
+
+### Documentation
+
+* update production factory proof toolchain ([#1756](https://github.com/adea-ai/adea/issues/1756)) ([093d497](https://github.com/adea-ai/adea/commit/093d497a144df5bb79d00c647f7a9eac1a4c9a59))
+
+
+### Tests
+
+* cover restored layouts and native update offers ([#1747](https://github.com/adea-ai/adea/issues/1747)) ([05f4431](https://github.com/adea-ai/adea/commit/05f443105b0b032984799bf95c40dad17532620e))
+* **db:** prove persona, saved messages and direct sessions work while lead setup is blocked (CP [#931](https://github.com/adea-ai/adea/issues/931)) ([#1767](https://github.com/adea-ai/adea/issues/1767)) ([da73f67](https://github.com/adea-ai/adea/commit/da73f6727b29f3e3add7d631b75fe9a92e0e0396))
+
+
+### CI
+
+* **release:** run the shared framework release schedule on app-framework 0.20.0 ([#1763](https://github.com/adea-ai/adea/issues/1763)) ([3daeb26](https://github.com/adea-ai/adea/commit/3daeb26fae10050e7829fc3b79fcf3f59a8ee0c2))
+
+
+### Maintenance
+
+* **deps:** keep the app-framework pins on one release ([#1762](https://github.com/adea-ai/adea/issues/1762)) ([c99523d](https://github.com/adea-ai/adea/commit/c99523df94b813e2a294f40b25a4a3b315f34f79))
+* **deps:** pin the framework to v0.17.1 ([#1760](https://github.com/adea-ai/adea/issues/1760)) ([e1f1986](https://github.com/adea-ai/adea/commit/e1f198610bc60a1d40ead0eb17bda8a20939a546))
+* **desktop:** pin app-framework v0.16.4 and qualify upgrades ([#1757](https://github.com/adea-ai/adea/issues/1757)) ([8a8ca3a](https://github.com/adea-ai/adea/commit/8a8ca3a2c075ecffd99d635ba35b2ff04491499f))
+* **desktop:** pin app-framework v0.16.6 ([#1758](https://github.com/adea-ai/adea/issues/1758)) ([d6dbc34](https://github.com/adea-ai/adea/commit/d6dbc34838faa38ffdf4a543df375267665df6b8))
+* **desktop:** use shared window options ([#1705](https://github.com/adea-ai/adea/issues/1705)) ([776dd4d](https://github.com/adea-ai/adea/commit/776dd4dfddf1fb23f00198dc5043089f5b6804f0))
+* migrate classic compiler API consumers ([#1744](https://github.com/adea-ai/adea/issues/1744)) ([9ca0946](https://github.com/adea-ai/adea/commit/9ca09461626f65a2d8e4bb6749a1a04c7d35073a))
+* remove parked Dependabot configuration ([#1759](https://github.com/adea-ai/adea/issues/1759)) ([d0f2e6b](https://github.com/adea-ai/adea/commit/d0f2e6bfaa6ce0735a395f9bfa617bcdddb210a5))
+* **test:** use the shared Solid test transform from ui 0.148.0 ([#1770](https://github.com/adea-ai/adea/issues/1770)) ([dadc037](https://github.com/adea-ai/adea/commit/dadc03754b2582e75b70f441d7db78c1edec3089))
+* update bun type definitions ([#1741](https://github.com/adea-ai/adea/issues/1741)) ([88086a6](https://github.com/adea-ai/adea/commit/88086a60f570af9e138a3b9e786339cf24749ef8))
+* use the framework updater, toolchain identity and release steps ([#1769](https://github.com/adea-ai/adea/issues/1769)) ([d0e2598](https://github.com/adea-ai/adea/commit/d0e259811fca483aae223718fc10ba978b627679))
+* **web:** render the workspace frame with the framework ApplicationShell ([#1761](https://github.com/adea-ai/adea/issues/1761)) ([8454d5f](https://github.com/adea-ai/adea/commit/8454d5f781519fbbb389d2f0beba1712f25ba98e))
+
 ## [0.110.0](https://github.com/adea-ai/adea/compare/v0.109.0...v0.110.0) (2026-10-29)
 
 
