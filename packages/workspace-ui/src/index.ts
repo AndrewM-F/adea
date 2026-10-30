@@ -17,7 +17,7 @@ export {
 } from './agent-sim-engine'
 export { VirtualView } from './virtual-view'
 export { VirtualUnavailable } from './virtual-unavailable'
-export { GlobalWorkspaceRail } from './global-workspace-rail'
+export { globalWorkspaceRailSlots } from './global-workspace-rail'
 export { PluginsDialog } from './plugins-dialog'
 export {
   createRegistryPluginsProvider,

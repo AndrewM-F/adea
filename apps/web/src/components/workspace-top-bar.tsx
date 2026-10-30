@@ -1,14 +1,12 @@
 import { useRouter } from '@tanstack/solid-router'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { TopBar, TopBarSection, TopBarTitle } from '@adea-ai/ui/components/layout/top-bar'
 import { Separator } from '@adea-ai/ui/components/ui/separator'
 import { WorkspaceSwitcher } from '@adea-ai/ui/components/composites/workspace-switcher'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { ArrowLeft, ArrowRight, Bell, PanelLeftClose, PanelLeftOpen } from 'lucide-solid'
+import { ArrowLeft, ArrowRight, Bell } from 'lucide-solid'
 import type { JSX } from 'solid-js'
 import { createSignal, onCleanup, onMount, Show } from 'solid-js'
-import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import {
   WorkspaceBreadcrumbs,
   type WorkspaceBreadcrumb,
@@ -24,9 +22,12 @@ function revealFocusedViewAction(event: FocusEvent) {
   }
 }
 
-/** Host navigation and native chrome around the published shared TopBar. */
-export function WorkspaceTopBar(props: {
-  platform: 'desktop' | 'web'
+/**
+ * Adea's controls in the framework shell's top bar: history and the workspace switcher in
+ * the leading half, the active view's actions and title after the divider, and the
+ * workspace-wide actions at the trailing edge. The shell owns the bar and the sidebar toggle.
+ */
+export function workspaceTopBarSlots(props: {
   /** The member's workspaces, in their own order, for the switcher beside the sidebar toggle. */
   workspaces: readonly WorkspaceSummary[]
   activeWorkspaceId?: string
@@ -43,72 +44,32 @@ export function WorkspaceTopBar(props: {
    * in place: same slot, same truncation, no extra row.
    */
   breadcrumbs?: readonly WorkspaceBreadcrumb[]
-  onOpenNotifications(): void
   actionsMount(element: HTMLDivElement): void
   /** Mount Dev pane controls only while Dev owns the active surface. */
   showDevActions: boolean
-  sidebarToggleRef?: (element: HTMLButtonElement | undefined) => void
-  /** Edit views run without a contextual sidebar, so the toggle has nothing to control. */
-  hideSidebarToggle?: boolean
   /** Workspace-wide actions rendered before the appearance control. */
   resources?: JSX.Element
   /**
    * Mount for the active view's title-slot control: the source-control view
-   * portals its pull-request search here so it sits where the plain title
-   * (the workspace name) would, centered in the bar. Rendered only while
-   * `showTitleControls` is set, which also suppresses the plain title and
-   * breadcrumbs for that view.
+   * portals its pull-request search here in place of the plain title. Rendered
+   * only while `showTitleControls` is set, which also suppresses the plain title
+   * and breadcrumbs for that view.
    */
   titleMount?(element: HTMLDivElement): void
   /** Whether the active view owns the title slot with its own control. */
   showTitleControls?: boolean
   /**
-   * Mount for the active view's sidebar toggle: the top bar's trailing icon,
+   * Mount for the active view's right-sidebar toggle: the bar's trailing icon,
    * separated from the workspace actions by a divider.
    */
   sidebarMount(element: HTMLDivElement): void
   /**
    * Whether the active view mounts a right-sidebar control into the trailing
-   * slot. Views without one leave the slot empty, and an empty slot renders
-   * no divider either — a divider ahead of nothing just reads as noise.
+   * slot. Views without one leave the slot out, divider included.
    */
   showSidebarDivider: boolean
 }) {
-  let topbar: HTMLElement | undefined
-  // The frame's surface and viewport-height calculations share this offset.
-  // Measure the host bar when text sizing wraps its existing control groups.
-  onMount(() => {
-    const frame = topbar?.closest<HTMLElement>('.workspace-frame')
-    if (!frame || !topbar) return
-    const property = '--workspace-topbar-height'
-    const previous = frame.style.getPropertyValue(property)
-    const priority = frame.style.getPropertyPriority(property)
-    const measure = () => {
-      const height = topbar!.getBoundingClientRect().height
-      if (height > 0) frame.style.setProperty(property, `${height}px`)
-    }
-    const observer = new ResizeObserver(measure)
-    observer.observe(topbar)
-    measure()
-    onCleanup(() => {
-      observer.disconnect()
-      if (previous) frame.style.setProperty(property, previous, priority)
-      else frame.style.removeProperty(property)
-    })
-  })
-
   const router = useRouter()
-  const sidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
-  // The workspace mount is browser-only, so navigator is readable at first
-  // render. Deriving the inset eagerly (not in onMount) reserves the traffic
-  // light column on the first paint; deriving it late let the back/forward
-  // controls render under the macOS window buttons for a frame or forever,
-  // depending on hydration.
-  const [macos] = createSignal(
-    props.platform === 'desktop' &&
-      typeof navigator !== 'undefined' &&
-      /Mac/.test(navigator.platform)
-  )
   const [position, setPosition] = createSignal(workspaceHistoryPosition(undefined, 'REPLACE', 0))
 
   onMount(() => {
@@ -159,127 +120,95 @@ export function WorkspaceTopBar(props: {
     })
   })
 
-  return (
-    <TopBar
-      ref={(element) => {
-        topbar = element
-      }}
-      data-workspace-topbar=""
-      data-dev-actions={props.showDevActions ? '' : undefined}
-      draggable={props.platform === 'desktop'}
-      macosInset={macos()}
-      aria-label="Workspace toolbar"
-    >
-      <TopBarSection
-        data-topbar-navigation=""
+  return {
+    navigation: (
+      <>
+        <ActionButton
+          variant="ghost"
+          size="icon-sm"
+          tooltip="Back"
+          tooltipIcon={<ArrowLeft aria-hidden="true" />}
+          aria-label="Back"
+          disabled={!position().canGoBack}
+          onClick={() => router.history.back()}
+        >
+          <ArrowLeft aria-hidden="true" />
+        </ActionButton>
+        <ActionButton
+          variant="ghost"
+          size="icon-sm"
+          tooltip="Forward"
+          tooltipIcon={<ArrowRight aria-hidden="true" />}
+          aria-label="Forward"
+          disabled={!position().canGoForward}
+          onClick={() => router.history.forward()}
+        >
+          <ArrowRight aria-hidden="true" />
+        </ActionButton>
+      </>
+    ),
+    // Switching only changes what the window shows: it never restarts durable agents,
+    // moves records or discards work (the host funnels it through the same helper
+    // `?workspace=` links use).
+    workspace: (
+      <WorkspaceSwitcher
+        value={props.activeWorkspaceId}
+        workspaces={props.workspaces.map((workspace) => ({
+          id: workspace.id,
+          name: workspace.name,
+          // The server pins the personal root first, so it never offers to move it.
+          fixed: workspace.isPersonal,
+          mark: (
+            <WorkspaceIdentityMark
+              accent={workspace.accent}
+              logo={workspace.logo}
+              name={workspace.name}
+              size="xs"
+            />
+          ),
+        }))}
+        onValueChange={(id) => {
+          const workspace = props.workspaces.find((candidate) => candidate.id === id)
+          if (workspace) props.onSwitchWorkspace(workspace)
+        }}
+        onCreate={props.onCreateWorkspace}
+        onReorder={props.onReorderWorkspaces}
+        onManage={props.onManageWorkspace}
+        label="Workspaces"
+      />
+    ),
+    // The view's own controls lead the content half: Dev portals its pane actions here,
+    // then the title, breadcrumbs or the view's title-slot control.
+    title: (
+      <div
+        class="workspace-topbar__content"
         data-dev-actions={props.showDevActions ? '' : undefined}
       >
-        <div class="workspace-topbar__navigation-controls">
-          <ActionButton
-            variant="ghost"
-            size="icon-sm"
-            tooltip="Back"
-            tooltipIcon={<ArrowLeft aria-hidden="true" />}
-            aria-label="Back"
-            disabled={!position().canGoBack}
-            onClick={() => router.history.back()}
-          >
-            <ArrowLeft aria-hidden="true" />
-          </ActionButton>
-          <ActionButton
-            variant="ghost"
-            size="icon-sm"
-            tooltip="Forward"
-            tooltipIcon={<ArrowRight aria-hidden="true" />}
-            aria-label="Forward"
-            disabled={!position().canGoForward}
-            onClick={() => router.history.forward()}
-          >
-            <ArrowRight aria-hidden="true" />
-          </ActionButton>
-          <Show when={!props.hideSidebarToggle}>
-            <ActionButton
-              ref={props.sidebarToggleRef}
-              variant="toolbar"
-              size="icon-sm"
-              data-expanded={sidebarOpen() ? '' : undefined}
-              tooltip={sidebarOpen() ? 'Collapse contextual sidebar' : 'Expand contextual sidebar'}
-              tooltipIcon={
-                <Show when={sidebarOpen()} fallback={<PanelLeftOpen aria-hidden="true" />}>
-                  <PanelLeftClose aria-hidden="true" />
-                </Show>
-              }
-              class="min-h-6 min-w-6"
-              data-context-toggle=""
-              aria-label={
-                sidebarOpen() ? 'Collapse contextual sidebar' : 'Expand contextual sidebar'
-              }
-              aria-expanded={sidebarOpen()}
-              onClick={() => workspaceStore.getState().setMobileSidebarOpen(!sidebarOpen())}
-            >
-              <Show when={sidebarOpen()} fallback={<PanelLeftOpen aria-hidden="true" />}>
-                <PanelLeftClose aria-hidden="true" />
+        <div
+          class="workspace-topbar__view-actions"
+          ref={props.actionsMount}
+          // Portal events follow their logical owner for delegated handlers.
+          // Listen at the physical mount so focused pane actions scroll too.
+          on:focusin={revealFocusedViewAction}
+          role={props.showDevActions ? 'toolbar' : undefined}
+          aria-label={props.showDevActions ? 'Developer workspace actions' : undefined}
+        />
+        <div class="workspace-topbar__title" data-topbar-title="">
+          <Show
+            when={props.showTitleControls}
+            fallback={
+              <Show when={props.breadcrumbs?.length} fallback={props.title}>
+                <WorkspaceBreadcrumbs crumbs={props.breadcrumbs ?? []} />
               </Show>
-            </ActionButton>
+            }
+          >
+            <div class="workspace-topbar__title-mount" ref={props.titleMount} />
           </Show>
-          {/* Switching only changes what the window shows: it never restarts
-              durable agents, moves records or discards work (the host funnels it
-              through the same helper `?workspace=` links use). */}
-          <WorkspaceSwitcher
-            value={props.activeWorkspaceId}
-            workspaces={props.workspaces.map((workspace) => ({
-              id: workspace.id,
-              name: workspace.name,
-              // The server pins the personal root first, so it never offers to move it.
-              fixed: workspace.isPersonal,
-              mark: (
-                <WorkspaceIdentityMark
-                  accent={workspace.accent}
-                  logo={workspace.logo}
-                  name={workspace.name}
-                  size="xs"
-                />
-              ),
-            }))}
-            onValueChange={(id) => {
-              const workspace = props.workspaces.find((candidate) => candidate.id === id)
-              if (workspace) props.onSwitchWorkspace(workspace)
-            }}
-            onCreate={props.onCreateWorkspace}
-            onReorder={props.onReorderWorkspaces}
-            onManage={props.onManageWorkspace}
-            label="Workspaces"
-          />
         </div>
-        <div class="workspace-topbar__view-action-group">
-          {/* The divider renders on every view so the left side of the bar has
-              one shape: back/forward/contextual toggle, divider, then the
-              Dev-only pane section (empty everywhere else). */}
-          <Separator orientation="vertical" data-topbar-view-divider="" aria-hidden="true" />
-          <div
-            class="workspace-topbar__view-actions"
-            ref={props.actionsMount}
-            // Portal events follow their logical owner for delegated handlers.
-            // Listen at the physical mount so focused pane actions scroll too.
-            on:focusin={revealFocusedViewAction}
-            role={props.showDevActions ? 'toolbar' : undefined}
-            aria-label={props.showDevActions ? 'Developer workspace actions' : undefined}
-          />
-        </div>
-      </TopBarSection>
-      <TopBarTitle data-topbar-title="">
-        <Show
-          when={props.showTitleControls}
-          fallback={
-            <Show when={props.breadcrumbs?.length} fallback={props.title}>
-              <WorkspaceBreadcrumbs crumbs={props.breadcrumbs ?? []} />
-            </Show>
-          }
-        >
-          <div class="workspace-topbar__title-mount" ref={props.titleMount} />
-        </Show>
-      </TopBarTitle>
-      <TopBarSection align="end" data-topbar-actions="">
+      </div>
+    ),
+    actions: (
+      <>
         {props.resources}
         <WorkspaceAppearanceControl />
         <ActionButton
@@ -293,20 +222,17 @@ export function WorkspaceTopBar(props: {
         >
           <Bell aria-hidden="true" />
         </ActionButton>
-        {/* The trailing slot mirrors the leading one: divider first, then the
-            active view's right-sidebar toggle (Dev portals its utility-pane
-            control). Views without a right pane render no slot at all — the
-            empty wrapper would still take its share of the section's gap and
-            read as extra right padding after the notifications bell — and own
-            the contextual sidebar through the leading toggle, so exactly one
-            control speaks for each side on every view. */}
+        {/* The trailing slot mirrors the leading one: divider first, then the active
+            view's right-sidebar toggle (Dev portals its utility-pane control). Views
+            without a right pane render no slot at all, so exactly one control speaks
+            for each side on every view. */}
         <Show when={props.showSidebarDivider}>
           <div class="workspace-topbar__sidebar">
             <Separator orientation="vertical" data-topbar-sidebar-divider="" />
             <div class="workspace-topbar__sidebar-mount" ref={props.sidebarMount} />
           </div>
         </Show>
-      </TopBarSection>
-    </TopBar>
-  )
+      </>
+    ),
+  }
 }

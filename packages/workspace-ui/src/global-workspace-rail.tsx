@@ -1,8 +1,6 @@
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { Separator } from '@adea-ai/ui/components/ui/separator'
 import { SideRailItem, SideRailSection } from '@adea-ai/ui/components/layout/side-rail'
-import { ShellRail } from '@adea-ai/ui/components/layout/shell-rail'
-import { WorkspaceLogo } from '@adea-ai/app-ui/components/workspace-logo'
 import {
   Code2,
   Home,
@@ -13,9 +11,8 @@ import {
   Plug,
   SquareKanban,
 } from 'lucide-solid'
-import { createEffect, createSignal, For, onCleanup, type JSX } from 'solid-js'
+import { createSignal, For, type JSX } from 'solid-js'
 
-import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import type { WorkspaceView } from './workspace-view-toggle'
 import type { WorkspaceAppId } from './workspace-apps'
 
@@ -72,7 +69,12 @@ function railReorderKeyDown(
   })
 }
 
-export function GlobalWorkspaceRail(props: {
+/**
+ * Adea's sections of the framework shell's rail: the reorderable workspace views and the
+ * App Library, plus the rail footer (Plugins and the account menu). The shell owns the rail
+ * itself, its product mark and the search entry.
+ */
+export function globalWorkspaceRailSlots(props: {
   /**
    * The account menu at the foot of the rail: the framework's shared account menu
    * and the application dialogs it opens, composed by the host.
@@ -84,7 +86,6 @@ export function GlobalWorkspaceRail(props: {
   onOpenPlugins: () => void
   onOpenAppLibrary: () => void
   libraryActive?: boolean
-  onOpenSearch: () => void
   onViewChange: (view: WorkspaceAppId) => void
   /** Fires when the user hovers or focuses a view button — prefetch the target. */
   onViewIntent?: (view: WorkspaceView) => void
@@ -101,163 +102,130 @@ export function GlobalWorkspaceRail(props: {
   const [dropPosition, setDropPosition] = createSignal<'after' | 'before'>()
   const [announcement, setAnnouncement] = createSignal('')
   const reorderable = () => Boolean(props.reorder) && props.views.length > 1
-  // The search chord's advertised modifier follows the running OS; the binding
-  // itself accepts Meta and Ctrl alike (`keyshortcuts` below declares both).
-  const searchModifier = platformModifierKey()
-
-  createEffect(() => {
-    // Captures props.onOpenSearch from the component scope.
-    // oxlint-disable-next-line unicorn/consistent-function-scoping
-    const openSearchWithShortcut = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        !(event.metaKey || event.ctrlKey) ||
-        event.shiftKey ||
-        event.key.toLowerCase() !== 'k'
-      ) {
-        return
-      }
-      event.preventDefault()
-      props.onOpenSearch()
-    }
-    window.addEventListener('keydown', openSearchWithShortcut, { capture: true })
-    onCleanup(() => {
-      window.removeEventListener('keydown', openSearchWithShortcut, { capture: true })
-    })
-  })
-
-  return (
-    <ShellRail
-      data-global-rail=""
-      aria-label="Global navigation"
-      // The product mark, not a control: workspaces are switched from the top
-      // bar's switcher.
-      mark={<WorkspaceLogo aria-hidden="true" class="size-9" />}
-      onSearch={props.onOpenSearch}
-      searchLabel="Search workspace"
-      searchKeyshortcuts="Meta+K Control+K"
-      searchKeys={[searchModifier, 'K']}
-      footer={
-        <>
-          <div
-            class="global-rail__intent"
-            onPointerEnter={() => props.onPanelIntent?.('plugins')}
-            onFocusIn={() => props.onPanelIntent?.('plugins')}
-          >
-            <SideRailItem
-              as="button"
-              type="button"
-              disabled={!props.activeWorkspace}
-              label={props.activeWorkspace ? 'Plugins' : 'Plugins (select a workspace first)'}
-              aria-label="Plugins"
-              aria-description={
-                !props.activeWorkspace ? 'Select a workspace to browse plugins.' : undefined
-              }
-              onClick={props.onOpenPlugins}
-            >
-              <Plug aria-hidden="true" />
-            </SideRailItem>
-          </div>
-          {props.accountMenu}
-        </>
-      }
-    >
-      <SideRailSection
-        label="Workspace views"
-        role="group"
-        aria-label="Workspace views"
-        data-reordering={draggingId() !== undefined || undefined}
-      >
-        <For each={props.views}>
-          {(view) => {
-            const Icon = VIEW_ICONS[view] ?? Map
-            const active = () => !props.libraryActive && props.view === view
-            const onIntent = () => {
-              if (view === 'virtual' || view === 'chat' || view === 'dev')
-                props.onViewIntent?.(view)
+  return {
+    footer: (
+      <>
+        <div
+          class="global-rail__intent"
+          onPointerEnter={() => props.onPanelIntent?.('plugins')}
+          onFocusIn={() => props.onPanelIntent?.('plugins')}
+        >
+          <SideRailItem
+            as="button"
+            type="button"
+            disabled={!props.activeWorkspace}
+            label={props.activeWorkspace ? 'Plugins' : 'Plugins (select a workspace first)'}
+            aria-label="Plugins"
+            aria-description={
+              !props.activeWorkspace ? 'Select a workspace to browse plugins.' : undefined
             }
-            const rowId = `rail-view:${view}`
-            return (
-              <div
-                class="global-rail__intent global-rail__slot"
-                data-drop-position={dropTargetId() === view ? dropPosition() : undefined}
-                data-drop-target={dropTargetId() === view || undefined}
-                onPointerEnter={onIntent}
-                onFocusIn={onIntent}
-                onDragOver={(event) => {
-                  if (draggingId() === undefined || draggingId() === view) return
-                  event.preventDefault()
-                  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-                  setDropTargetId(view)
-                  const rect = event.currentTarget.getBoundingClientRect()
-                  setDropPosition(event.clientY < rect.top + rect.height / 2 ? 'before' : 'after')
-                }}
-                onDrop={(event) => {
-                  const dragged = draggingId()
-                  if (dragged === undefined || dragged === view || !props.reorder) return
-                  event.preventDefault()
-                  const rect = event.currentTarget.getBoundingClientRect()
-                  const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
-                  setAnnouncement(props.reorder.onDrop(dragged, view, position))
-                  setDraggingId(undefined)
-                  setDropTargetId(undefined)
-                  setDropPosition(undefined)
-                }}
-              >
-                <SideRailItem
-                  as="button"
-                  type="button"
-                  active={active()}
-                  aria-pressed={active() || undefined}
-                  label={VIEW_LABELS[view] ?? view}
-                  aria-label={VIEW_LABELS[view] ?? view}
-                  aria-description={reorderable() ? RAIL_REORDER_HINT : undefined}
-                  data-row-id={rowId}
-                  draggable={reorderable()}
-                  onClick={() => props.onViewChange(view)}
-                  onKeyDown={(event) =>
-                    props.reorder &&
-                    railReorderKeyDown(event, rowId, (direction) =>
-                      setAnnouncement(props.reorder!.onMove(view, direction))
-                    )
-                  }
-                  onDragStart={(event) => {
-                    setDraggingId(view)
-                    setDropTargetId(undefined)
-                    setDropPosition(undefined)
-                    event.dataTransfer?.setData('text/plain', VIEW_LABELS[view] ?? view)
-                    if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+            onClick={props.onOpenPlugins}
+          >
+            <Plug aria-hidden="true" />
+          </SideRailItem>
+        </div>
+        {props.accountMenu}
+      </>
+    ),
+    rail: (
+      <>
+        <SideRailSection
+          label="Workspace views"
+          role="group"
+          aria-label="Workspace views"
+          data-reordering={draggingId() !== undefined || undefined}
+        >
+          <For each={props.views}>
+            {(view) => {
+              const Icon = VIEW_ICONS[view] ?? Map
+              const active = () => !props.libraryActive && props.view === view
+              const onIntent = () => {
+                if (view === 'virtual' || view === 'chat' || view === 'dev')
+                  props.onViewIntent?.(view)
+              }
+              const rowId = `rail-view:${view}`
+              return (
+                <div
+                  class="global-rail__intent global-rail__slot"
+                  data-drop-position={dropTargetId() === view ? dropPosition() : undefined}
+                  data-drop-target={dropTargetId() === view || undefined}
+                  onPointerEnter={onIntent}
+                  onFocusIn={onIntent}
+                  onDragOver={(event) => {
+                    if (draggingId() === undefined || draggingId() === view) return
+                    event.preventDefault()
+                    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+                    setDropTargetId(view)
+                    const rect = event.currentTarget.getBoundingClientRect()
+                    setDropPosition(event.clientY < rect.top + rect.height / 2 ? 'before' : 'after')
                   }}
-                  onDragEnd={() => {
+                  onDrop={(event) => {
+                    const dragged = draggingId()
+                    if (dragged === undefined || dragged === view || !props.reorder) return
+                    event.preventDefault()
+                    const rect = event.currentTarget.getBoundingClientRect()
+                    const position = event.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+                    setAnnouncement(props.reorder.onDrop(dragged, view, position))
                     setDraggingId(undefined)
                     setDropTargetId(undefined)
                     setDropPosition(undefined)
                   }}
                 >
-                  <Icon aria-hidden="true" />
-                </SideRailItem>
-              </div>
-            )
-          }}
-        </For>
-        {/* App Library is the gateway to installed apps, not a workspace view;
+                  <SideRailItem
+                    as="button"
+                    type="button"
+                    active={active()}
+                    aria-pressed={active() || undefined}
+                    label={VIEW_LABELS[view] ?? view}
+                    aria-label={VIEW_LABELS[view] ?? view}
+                    aria-description={reorderable() ? RAIL_REORDER_HINT : undefined}
+                    data-row-id={rowId}
+                    draggable={reorderable()}
+                    onClick={() => props.onViewChange(view)}
+                    onKeyDown={(event) =>
+                      props.reorder &&
+                      railReorderKeyDown(event, rowId, (direction) =>
+                        setAnnouncement(props.reorder!.onMove(view, direction))
+                      )
+                    }
+                    onDragStart={(event) => {
+                      setDraggingId(view)
+                      setDropTargetId(undefined)
+                      setDropPosition(undefined)
+                      event.dataTransfer?.setData('text/plain', VIEW_LABELS[view] ?? view)
+                      if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+                    }}
+                    onDragEnd={() => {
+                      setDraggingId(undefined)
+                      setDropTargetId(undefined)
+                      setDropPosition(undefined)
+                    }}
+                  >
+                    <Icon aria-hidden="true" />
+                  </SideRailItem>
+                </div>
+              )
+            }}
+          </For>
+          {/* App Library is the gateway to installed apps, not a workspace view;
               the divider keeps the two groups apart like the search separator. */}
-        <Separator class="my-1" />
-        <SideRailItem
-          as="button"
-          type="button"
-          active={props.libraryActive}
-          aria-pressed={props.libraryActive || undefined}
-          label="App Library"
-          aria-label="App Library"
-          onClick={props.onOpenAppLibrary}
-        >
-          <LayoutGrid aria-hidden="true" />
-        </SideRailItem>
-      </SideRailSection>
-      <p class="sr-only" role="status" aria-live="polite">
-        {announcement()}
-      </p>
-    </ShellRail>
-  )
+          <Separator class="my-1" />
+          <SideRailItem
+            as="button"
+            type="button"
+            active={props.libraryActive}
+            aria-pressed={props.libraryActive || undefined}
+            label="App Library"
+            aria-label="App Library"
+            onClick={props.onOpenAppLibrary}
+          >
+            <LayoutGrid aria-hidden="true" />
+          </SideRailItem>
+        </SideRailSection>
+        <p class="sr-only" role="status" aria-live="polite">
+          {announcement()}
+        </p>
+      </>
+    ),
+  }
 }

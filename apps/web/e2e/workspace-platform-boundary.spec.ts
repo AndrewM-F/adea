@@ -8,7 +8,7 @@ test('web navigation does not request the native workspace entry', async ({ page
     if (request.url().includes('/desktop-workspace-entry.tsx')) nativeRequests.push(request.url())
   })
   await page.goto('/?view=chat')
-  await expect(page.getByRole('navigation', { name: 'Global navigation' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Adea navigation' })).toBeVisible()
   await expect(page.getByRole('button', { name: 'User settings' })).toBeVisible()
   expect(nativeRequests).toEqual([])
 })

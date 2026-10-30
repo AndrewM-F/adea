@@ -7,6 +7,7 @@ import {
   createSignal,
   on,
   onCleanup,
+  onMount,
   Show,
   Suspense,
   type Accessor,
@@ -69,7 +70,10 @@ import {
   createUnavailableDevUtilityRuntime,
   type SharedDevUtilityOwner,
 } from '@adea-ai/dev-view/utility-owner'
-import { GlobalWorkspaceRail } from '@adea-ai/workspace-ui/global-workspace-rail'
+import { globalWorkspaceRailSlots } from '@adea-ai/workspace-ui/global-workspace-rail'
+import { ApplicationShell } from '@adea-ai/app-framework/app-shell'
+import { WorkspaceLogo } from '@adea-ai/app-ui/components/workspace-logo'
+import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import type {
   WorkspaceDeepLink,
   WorkspaceNavHost,
@@ -96,7 +100,7 @@ import {
   type DevBreadcrumbSelection,
   type WorkspaceBreadcrumb,
 } from '@adea-ai/workspace-ui/workspace-breadcrumbs'
-import { WorkspaceTopBar } from './workspace-top-bar'
+import { workspaceTopBarSlots } from './workspace-top-bar'
 import { watchAccountIdentity } from '../lib/account-directory'
 import { createRestoredWorkspaceOpener } from '../lib/open-restored-workspace'
 import { createDeepLinkAttempts } from '../lib/workspace-deep-link'
@@ -135,6 +139,12 @@ const AppLibraryPage = lazyComponent(
   () => import('@adea-ai/workspace-ui/app-library-page').then((module) => module.AppLibraryPage),
   { loading: () => <WorkspaceEntryLoading /> }
 )
+
+// The shell's sidebar toggle, where a closing contextual sidebar returns focus.
+const sidebarOpener = () =>
+  document.querySelector<HTMLButtonElement>(
+    '.workspace-frame [data-slot="shell-top-bar-toggle"] button'
+  ) ?? undefined
 
 const DevWorkspace = lazyComponent(
   () =>
@@ -569,7 +579,6 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   const pickFolder = isDesktopRuntime() ? () => pickDesktopFolder() : undefined
   const [sidebarActionMount, setSidebarActionMount] = createSignal<HTMLDivElement>()
   const [toolbarMount, setToolbarMount] = createSignal<HTMLDivElement>()
-  const [sidebarOpener, setSidebarOpener] = createSignal<HTMLButtonElement>()
   // The chat shell reports its bootstrap fallback: while it renders the
   // skeleton or the error state, no contextual sidebar is mounted, so the top
   // bar's contextual toggle has nothing to control and hides (mirroring the
@@ -1467,337 +1476,409 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       help={{ links: workspaceHelpLinks, shortcuts: workspaceHelpShortcuts(), search: true }}
     />
   )
+  const topBar = workspaceTopBarSlots({
+    get workspaces() {
+      return orderedWorkspaces()
+    },
+    get activeWorkspaceId() {
+      return props.activeWorkspace?.id
+    },
+    onSwitchWorkspace: (workspace) => void switchToWorkspace(workspace),
+    onCreateWorkspace: () => setCreatingWorkspace(true),
+    onReorderWorkspaces: async (ids) => {
+      await reorderWorkspaces.mutateAsync(ids)
+    },
+    onManageWorkspace: () => openSettings('workspace-general'),
+    get title() {
+      return libraryOpen() ? 'App Library' : (props.activeWorkspace?.name ?? 'Adea')
+    },
+    get breadcrumbs() {
+      return topBarBreadcrumbs()
+    },
+    actionsMount: setToolbarMount,
+    get showDevActions() {
+      return activeAppId() === 'dev'
+    },
+    get resources() {
+      return (
+        <>
+          <Show when={!(view() === 'dev' && props.remoteDevActive?.())}>
+            <RuntimeResourcesControl
+              runtime={props.services.devRuntime}
+              openExternal={openExternal}
+              onOpenSession={openDevSession}
+            />
+          </Show>
+        </>
+      )
+    },
+    get showTitleControls() {
+      return activeAppId() === 'source-control'
+    },
+    sidebarMount: setSidebarActionMount,
+    get showSidebarDivider() {
+      return contextualUtilitiesAvailable()
+    },
+  })
+  const railSlots = globalWorkspaceRailSlots({
+    get accountMenu() {
+      return applicationUtilities
+    },
+    onOpenPlugins: () => workspaceStore.getState().setGlobalPanel('plugins'),
+    onOpenAppLibrary: () => openAppLibrary(),
+    get libraryActive() {
+      return libraryOpen()
+    },
+    get activeWorkspace() {
+      return props.activeWorkspace
+    },
+    onViewChange: (id) => changeApp(id),
+    onViewIntent: (nextView) => {
+      if (resolveWorkspaceApp(railPreferences(), nextView)?.id === nextView) preloadView(nextView)
+    },
+    onPanelIntent: preloadPanel,
+    reorder: {
+      onDrop: (id, targetId, position) => {
+        const previous = railPreferences()
+        const next = reorderRailItemsRelativeTo(previous, id, targetId, position)
+        persistRailPreferences(next)
+        return railMoveAnnouncementFor(id, previous, next)
+      },
+      onMove: (id, direction) => {
+        const previous = railPreferences()
+        const next = reorderRailItems(previous, id, direction, orderedViews())
+        persistRailPreferences(next)
+        return railMoveAnnouncementFor(id, previous, next)
+      },
+    },
+    get view() {
+      return activeAppId()
+    },
+    get views() {
+      return orderedViews()
+    },
+  })
+  // The desktop shell draws no title bar on macOS, so the bar reserves the traffic
+  // lights. The workspace mount is browser-only, so navigator is readable at first render.
+  const macosInset =
+    props.platform === 'desktop' &&
+    typeof navigator !== 'undefined' &&
+    /Mac/.test(navigator.platform)
+  const sidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
+  // The views size themselves below the bar: publish its height, which grows when text
+  // sizing wraps its control groups.
+  onMount(() => {
+    const bar = document.querySelector<HTMLElement>('.workspace-frame [data-slot="shell-top-bar"]')
+    const frame = bar?.closest<HTMLElement>('.workspace-frame')
+    if (!bar || !frame) return
+    const measure = () => {
+      const height = bar.getBoundingClientRect().height
+      if (height > 0) frame.style.setProperty('--workspace-topbar-height', `${height}px`)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    measure()
+    onCleanup(() => observer.disconnect())
+  })
   return (
-    <div
+    <ApplicationShell
       class={`workspace-frame workspace-frame--${view()}`}
-      data-designer-mode={designerActive() ? 'true' : undefined}
-    >
-      {/* The bypass mechanism must be the frame's first tabbable element: from
-          here the repeated top bar, global rail, and contextual sidebar are
-          all skippable in one Enter (WCAG 2.4.1). The per-view mains were too
-          late — the skip link sat behind ~21 repeated controls. */}
-      <a class="workspace-skip-link" href={view() === 'dev' ? '#dev-center' : '#workspace-main'}>
-        Skip to workspace content
-      </a>
-      {/* The frame's one default toast stack. It sits above every view and the global workspace
-          overlay, so a notice raised in Chat, Virtual or Dev is shown wherever the person is.
-          SourceControlApp, embedded in the Source Control app, sends its notices here (hostToaster) rather
-          than mounting a second stack. Portalled so no view's stacking context can bury it. */}
-      <Portal>
-        <Toaster position="bottom-right" />
-      </Portal>
-      <WorkspaceTopBar
-        hideSidebarToggle={designerActive() || chatShellBootstrapFallback()}
-        platform={props.platform}
-        workspaces={orderedWorkspaces()}
-        activeWorkspaceId={props.activeWorkspace?.id}
-        onSwitchWorkspace={(workspace) => void switchToWorkspace(workspace)}
-        onCreateWorkspace={() => setCreatingWorkspace(true)}
-        onReorderWorkspaces={async (ids) => {
-          await reorderWorkspaces.mutateAsync(ids)
-        }}
-        onManageWorkspace={() => openSettings('workspace-general')}
-        title={libraryOpen() ? 'App Library' : (props.activeWorkspace?.name ?? 'Adea')}
-        breadcrumbs={topBarBreadcrumbs()}
-        onOpenNotifications={() => openSettings('input-notifications')}
-        actionsMount={setToolbarMount}
-        showDevActions={activeAppId() === 'dev'}
-        resources={
-          <>
-            <Show when={!(view() === 'dev' && props.remoteDevActive?.())}>
-              <RuntimeResourcesControl
-                runtime={props.services.devRuntime}
-                openExternal={openExternal}
-                onOpenSession={openDevSession}
-              />
-            </Show>
-          </>
-        }
-        showTitleControls={activeAppId() === 'source-control'}
-        sidebarMount={setSidebarActionMount}
-        showSidebarDivider={contextualUtilitiesAvailable()}
-        sidebarToggleRef={setSidebarOpener}
-      />
-      <Show when={contextualUtilitiesAvailable() && sidebarActionMount()}>
-        {(mount) => (
-          <Portal mount={mount()}>
-            <ActionButton
-              ref={setUtilityOpener}
-              type="button"
-              variant="toolbar"
-              size="icon-sm"
-              data-expanded={utilityOwner.rightUtilityOpen() ? '' : undefined}
-              tooltip={
-                utilityOwner.rightUtilityOpen()
-                  ? 'Collapse utility sidebar'
-                  : 'Expand utility sidebar'
-              }
-              tooltipIcon={
-                <Show
-                  when={utilityOwner.rightUtilityOpen()}
-                  fallback={<PanelRightOpen aria-hidden="true" />}
-                >
-                  <PanelRightClose aria-hidden="true" />
-                </Show>
-              }
-              aria-label={
-                utilityOwner.rightUtilityOpen()
-                  ? 'Collapse utility sidebar'
-                  : 'Expand utility sidebar'
-              }
-              aria-expanded={utilityOwner.rightUtilityOpen()}
-              onClick={() => utilityOwner.toggleRightUtility()}
-            >
-              <Show
-                when={utilityOwner.rightUtilityOpen()}
-                fallback={<PanelRightOpen aria-hidden="true" />}
-              >
-                <PanelRightClose aria-hidden="true" />
-              </Show>
-            </ActionButton>
+      name="Adea"
+      // The product mark, not a control: workspaces are switched from the top bar's switcher.
+      mark={<WorkspaceLogo aria-hidden="true" class="size-9" />}
+      destinations={[]}
+      activeDestination={activeAppId()}
+      onNavigate={(id) => changeApp(id as WorkspaceAppId)}
+      rail={railSlots.rail}
+      footer={railSlots.footer}
+      onSearch={openSearch}
+      searchLabel="Search workspace"
+      searchKeys={[platformModifierKey(), 'K']}
+      draggable={props.platform === 'desktop'}
+      macosInset={macosInset}
+      // Edit views run without a contextual sidebar, so the toggle has nothing to control.
+      pane={
+        designerActive() || chatShellBootstrapFallback()
+          ? undefined
+          : {
+              open: sidebarOpen(),
+              onOpenChange: (open) => workspaceStore.getState().setMobileSidebarOpen(open),
+              label: 'contextual sidebar',
+            }
+      }
+      // Each view renders its own main; the skip link lands on the active one.
+      viewLandmark={view() === 'dev' ? 'dev-center' : 'workspace-main'}
+      navigation={topBar.navigation}
+      workspace={topBar.workspace}
+      title={topBar.title}
+      actions={topBar.actions}
+      content={
+        <>
+          <Portal>
+            <Toaster position="bottom-right" />
           </Portal>
-        )}
-      </Show>
-      <GlobalWorkspaceRail
-        accountMenu={applicationUtilities}
-        onOpenPlugins={() => workspaceStore.getState().setGlobalPanel('plugins')}
-        onOpenAppLibrary={() => openAppLibrary()}
-        libraryActive={libraryOpen()}
-        onOpenSearch={openSearch}
-        activeWorkspace={props.activeWorkspace}
-        onViewChange={(id) => changeApp(id)}
-        onViewIntent={(nextView) => {
-          if (resolveWorkspaceApp(railPreferences(), nextView)?.id === nextView)
-            preloadView(nextView)
-        }}
-        onPanelIntent={preloadPanel}
-        reorder={{
-          onDrop: (id, targetId, position) => {
-            const previous = railPreferences()
-            const next = reorderRailItemsRelativeTo(previous, id, targetId, position)
-            persistRailPreferences(next)
-            return railMoveAnnouncementFor(id, previous, next)
-          },
-          onMove: (id, direction) => {
-            const previous = railPreferences()
-            const next = reorderRailItems(previous, id, direction, orderedViews())
-            persistRailPreferences(next)
-            return railMoveAnnouncementFor(id, previous, next)
-          },
-        }}
-        view={activeAppId()}
-        views={orderedViews()}
-      />
-      <div class="workspace-frame__surface" aria-busy={switchingWorkspaceId() ? true : undefined}>
-        <Show when={feedbackError()}>
-          {(message) => (
-            <div class="workspace-feedback-error">
-              <Alert variant="destructive" role="alert">
-                <AlertDescription>{message()}</AlertDescription>
-              </Alert>
-            </div>
-          )}
-        </Show>
-        <Show when={switchingWorkspaceId()}>
-          <p class="workspace-switching" role="status">
-            Switching workspace…
-          </p>
-        </Show>
-        <div
-          class={cn('workspace-contextual-utility-frame', {
-            'workspace-contextual-utility-frame--utility-full':
-              contextualUtilitiesVisible() &&
-              Boolean(
-                utilityOwner
-                  .utilityPreferences()
-                  .some((item) => item.side === 'right' && item.visible && item.fullWidth)
-              ),
-          })}
-        >
-          <div class="workspace-contextual-utility-frame__view">
-            <Suspense fallback={<WorkspaceEntryLoading />}>
-              <Show
-                when={!libraryOpen()}
-                fallback={
-                  <AppLibraryPage
-                    focusSearchRequest={librarySearchRequest()}
-                    focusSearchRequestHandled={librarySearchRequestHandled()}
-                    onFocusSearchRequestHandled={(request) =>
-                      setLibrarySearchRequestHandled((handled) => Math.max(handled, request))
-                    }
-                    preferences={railPreferences()}
-                    search={librarySearch()}
-                    onSearchChange={setLibrarySearch}
-                    enabledOnly={libraryEnabledOnly()}
-                    onEnabledOnlyChange={setLibraryEnabledOnly}
-                    onReorder={(id, targetId, position) => {
-                      const previous = railPreferences()
-                      const next = reorderWorkspaceAppsRelativeTo(previous, id, targetId, position)
-                      if (next !== previous) persistRailPreferences(next)
-                      return appLibraryMoveAnnouncementFor(id, previous, next)
-                    }}
-                    onSetEnabled={(id, enabled) =>
-                      persistRailPreferences(setWorkspaceAppEnabled(railPreferences(), id, enabled))
-                    }
-                    onOpen={(id) => changeApp(id)}
-                    onReset={() => persistRailPreferences(defaultRailPreferences)}
-                  />
-                }
-              >
-                <Show
-                  when={view() !== 'dev'}
-                  fallback={
-                    <Show when={toolbarMount()} fallback={<WorkspaceEntryLoading />}>
-                      {(mount) => (
-                        <Show
-                          when={activeAppId() === 'source-control'}
-                          fallback={
-                            <Show
-                              when={props.remoteDevActive?.()}
-                              fallback={
-                                <DevWorkspace
-                                  fixture={
-                                    import.meta.env.DEV &&
-                                    Reflect.get(currentSearch(), 'devE2e') === 'preserved'
-                                  }
-                                  runtime={utilityRuntime}
-                                  toolbarMount={mount()}
-                                  sidebarActionMount={sidebarActionMount()}
-                                  sidebarOpener={sidebarOpener}
-                                  utilityOwner={utilityOwner}
-                                  utilityHostOwnedByShell
-                                  deepLinkSelection={devDeepLinkSelection}
-                                  onSelectionChange={applyDevSelection}
-                                  onBreadcrumbChange={setDevBreadcrumb}
-                                  workspaceNav={devNavHost}
-                                  pickFolder={pickFolder}
-                                />
-                              }
-                            >
-                              {props.remoteDevEntry?.()}
-                            </Show>
-                          }
-                        >
-                          <SourceControlView
-                            runtime={utilityRuntime}
-                            toolbarMount={mount()}
-                            onOpenDev={() => changeApp('dev')}
-                          />
-                        </Show>
-                      )}
+          <Show when={contextualUtilitiesAvailable() && sidebarActionMount()}>
+            {(mount) => (
+              <Portal mount={mount()}>
+                <ActionButton
+                  ref={setUtilityOpener}
+                  type="button"
+                  variant="toolbar"
+                  size="icon-sm"
+                  data-expanded={utilityOwner.rightUtilityOpen() ? '' : undefined}
+                  tooltip={
+                    utilityOwner.rightUtilityOpen()
+                      ? 'Collapse utility sidebar'
+                      : 'Expand utility sidebar'
+                  }
+                  tooltipIcon={
+                    <Show
+                      when={utilityOwner.rightUtilityOpen()}
+                      fallback={<PanelRightOpen aria-hidden="true" />}
+                    >
+                      <PanelRightClose aria-hidden="true" />
                     </Show>
                   }
+                  aria-label={
+                    utilityOwner.rightUtilityOpen()
+                      ? 'Collapse utility sidebar'
+                      : 'Expand utility sidebar'
+                  }
+                  aria-expanded={utilityOwner.rightUtilityOpen()}
+                  onClick={() => utilityOwner.toggleRightUtility()}
                 >
                   <Show
-                    when={view() === 'virtual'}
+                    when={utilityOwner.rightUtilityOpen()}
+                    fallback={<PanelRightOpen aria-hidden="true" />}
+                  >
+                    <PanelRightClose aria-hidden="true" />
+                  </Show>
+                </ActionButton>
+              </Portal>
+            )}
+          </Show>
+          <div
+            class="workspace-frame__surface"
+            aria-busy={switchingWorkspaceId() ? true : undefined}
+          >
+            <Show when={feedbackError()}>
+              {(message) => (
+                <div class="workspace-feedback-error">
+                  <Alert variant="destructive" role="alert">
+                    <AlertDescription>{message()}</AlertDescription>
+                  </Alert>
+                </div>
+              )}
+            </Show>
+            <Show when={switchingWorkspaceId()}>
+              <p class="workspace-switching" role="status">
+                Switching workspace…
+              </p>
+            </Show>
+            <div
+              class={cn('workspace-contextual-utility-frame', {
+                'workspace-contextual-utility-frame--utility-full':
+                  contextualUtilitiesVisible() &&
+                  Boolean(
+                    utilityOwner
+                      .utilityPreferences()
+                      .some((item) => item.side === 'right' && item.visible && item.fullWidth)
+                  ),
+              })}
+            >
+              <div class="workspace-contextual-utility-frame__view">
+                <Suspense fallback={<WorkspaceEntryLoading />}>
+                  <Show
+                    when={!libraryOpen()}
                     fallback={
-                      <Show
-                        when={import.meta.env.DEV && currentSearch().chatE2e === 'visual'}
-                        fallback={
-                          props.chatEntry && activeAppId() !== 'kanban'
-                            ? props.chatEntry(
-                                conventionalWorkspace(),
-                                archiveAction,
-                                sidebarOpener,
-                                devNavHost,
-                                {
-                                  active: teamChatActive,
-                                  onRuntimeSelection: () => setTeamChatActive(false),
-                                  surface: () => conventionalWorkspace(true),
-                                }
-                              )
-                            : conventionalWorkspace()
+                      <AppLibraryPage
+                        focusSearchRequest={librarySearchRequest()}
+                        focusSearchRequestHandled={librarySearchRequestHandled()}
+                        onFocusSearchRequestHandled={(request) =>
+                          setLibrarySearchRequestHandled((handled) => Math.max(handled, request))
                         }
-                      >
-                        <ChatVisualFixture state={chatVisualState()} />
-                      </Show>
+                        preferences={railPreferences()}
+                        search={librarySearch()}
+                        onSearchChange={setLibrarySearch}
+                        enabledOnly={libraryEnabledOnly()}
+                        onEnabledOnlyChange={setLibraryEnabledOnly}
+                        onReorder={(id, targetId, position) => {
+                          const previous = railPreferences()
+                          const next = reorderWorkspaceAppsRelativeTo(
+                            previous,
+                            id,
+                            targetId,
+                            position
+                          )
+                          if (next !== previous) persistRailPreferences(next)
+                          return appLibraryMoveAnnouncementFor(id, previous, next)
+                        }}
+                        onSetEnabled={(id, enabled) =>
+                          persistRailPreferences(
+                            setWorkspaceAppEnabled(railPreferences(), id, enabled)
+                          )
+                        }
+                        onOpen={(id) => changeApp(id)}
+                        onReset={() => persistRailPreferences(defaultRailPreferences)}
+                      />
                     }
                   >
                     <Show
-                      when={designerActive()}
+                      when={view() !== 'dev'}
                       fallback={
-                        <SpatialWorkspace
-                          {...props.virtualProps}
-                          initialCharacter={currentCharacter()}
-                          archiveAction={archiveAction}
-                          restoreFocusRef={sidebarOpener}
-                          apiClient={props.client}
-                          createProjectFlow={devProjectFlowHost}
-                          initialScene={scene()}
-                          onOpenRoomDesigner={() => setRoomDesignerRoute(true)}
-                          onWorkspaceViewChange={changeView}
-                          services={props.services}
-                          workspaceHost={workspaceHost}
-                          workspaceView={view()}
-                        />
+                        <Show when={toolbarMount()} fallback={<WorkspaceEntryLoading />}>
+                          {(mount) => (
+                            <Show
+                              when={activeAppId() === 'source-control'}
+                              fallback={
+                                <Show
+                                  when={props.remoteDevActive?.()}
+                                  fallback={
+                                    <DevWorkspace
+                                      fixture={
+                                        import.meta.env.DEV &&
+                                        Reflect.get(currentSearch(), 'devE2e') === 'preserved'
+                                      }
+                                      runtime={utilityRuntime}
+                                      toolbarMount={mount()}
+                                      sidebarActionMount={sidebarActionMount()}
+                                      sidebarOpener={sidebarOpener}
+                                      utilityOwner={utilityOwner}
+                                      utilityHostOwnedByShell
+                                      deepLinkSelection={devDeepLinkSelection}
+                                      onSelectionChange={applyDevSelection}
+                                      onBreadcrumbChange={setDevBreadcrumb}
+                                      workspaceNav={devNavHost}
+                                      pickFolder={pickFolder}
+                                    />
+                                  }
+                                >
+                                  {props.remoteDevEntry?.()}
+                                </Show>
+                              }
+                            >
+                              <SourceControlView
+                                runtime={utilityRuntime}
+                                toolbarMount={mount()}
+                                onOpenDev={() => changeApp('dev')}
+                              />
+                            </Show>
+                          )}
+                        </Show>
                       }
                     >
                       <Show
-                        when={characterDesignerEnabled()}
+                        when={view() === 'virtual'}
                         fallback={
-                          <RoomDesignerWorkspace
-                            client={props.client}
-                            restoreFocusRef={sidebarOpener}
-                            onOpenChat={() => changeView('chat')}
-                            initialCharacter={currentCharacter()}
-                            initialScene={scene()}
-                            onClose={() => setRoomDesignerRoute(false)}
-                          />
+                          <Show
+                            when={import.meta.env.DEV && currentSearch().chatE2e === 'visual'}
+                            fallback={
+                              props.chatEntry && activeAppId() !== 'kanban'
+                                ? props.chatEntry(
+                                    conventionalWorkspace(),
+                                    archiveAction,
+                                    sidebarOpener,
+                                    devNavHost,
+                                    {
+                                      active: teamChatActive,
+                                      onRuntimeSelection: () => setTeamChatActive(false),
+                                      surface: () => conventionalWorkspace(true),
+                                    }
+                                  )
+                                : conventionalWorkspace()
+                            }
+                          >
+                            <ChatVisualFixture state={chatVisualState()} />
+                          </Show>
                         }
                       >
-                        <CharacterDesignerWorkspace
-                          client={props.client}
-                          initialCharacter={currentCharacter()}
-                          onClose={() => changeApp('virtual')}
-                        />
+                        <Show
+                          when={designerActive()}
+                          fallback={
+                            <SpatialWorkspace
+                              {...props.virtualProps}
+                              initialCharacter={currentCharacter()}
+                              archiveAction={archiveAction}
+                              restoreFocusRef={sidebarOpener}
+                              apiClient={props.client}
+                              createProjectFlow={devProjectFlowHost}
+                              initialScene={scene()}
+                              onOpenRoomDesigner={() => setRoomDesignerRoute(true)}
+                              onWorkspaceViewChange={changeView}
+                              services={props.services}
+                              workspaceHost={workspaceHost}
+                              workspaceView={view()}
+                            />
+                          }
+                        >
+                          <Show
+                            when={characterDesignerEnabled()}
+                            fallback={
+                              <RoomDesignerWorkspace
+                                client={props.client}
+                                restoreFocusRef={sidebarOpener}
+                                onOpenChat={() => changeView('chat')}
+                                initialCharacter={currentCharacter()}
+                                initialScene={scene()}
+                                onClose={() => setRoomDesignerRoute(false)}
+                              />
+                            }
+                          >
+                            <CharacterDesignerWorkspace
+                              client={props.client}
+                              initialCharacter={currentCharacter()}
+                              onClose={() => changeApp('virtual')}
+                            />
+                          </Show>
+                        </Show>
                       </Show>
                     </Show>
                   </Show>
-                </Show>
+                </Suspense>
+              </div>
+              <Show when={contextualUtilitiesVisible() && utilityOwner.rightUtilityOpen()}>
+                <SharedDevUtilityHost
+                  owner={utilityOwner}
+                  restoreFocusRef={utilityOpener}
+                  onOpenSession={openHistorySession}
+                />
               </Show>
-            </Suspense>
+            </div>
           </div>
-          <Show when={contextualUtilitiesVisible() && utilityOwner.rightUtilityOpen()}>
-            <SharedDevUtilityHost
-              owner={utilityOwner}
-              restoreFocusRef={utilityOpener}
-              onOpenSession={openHistorySession}
+          <Show when={creatingWorkspace()}>
+            <CreateWorkspaceDialog
+              busy={createWorkspace.isPending}
+              context={creationOwner()}
+              onClose={() => setCreatingWorkspace(false)}
+              onCreate={createNamedWorkspace}
+              open
             />
           </Show>
-        </div>
-      </div>
-      <Show when={creatingWorkspace()}>
-        <CreateWorkspaceDialog
-          busy={createWorkspace.isPending}
-          context={creationOwner()}
-          onClose={() => setCreatingWorkspace(false)}
-          onCreate={createNamedWorkspace}
-          open
-        />
-      </Show>
-      {/* Both dialogs mount only when their panel opens: an always-mounted
-          lazyComponent fetches its chunk at startup, which silently defeats
-          the code split these boundaries exist to create. */}
-      <Show when={globalPanel() === 'plugins' && props.activeWorkspace}>
-        {(workspace) => (
-          <PluginsDialog
-            open
-            onClose={() => workspaceStore.getState().setGlobalPanel(null)}
-            provider={props.services.plugins}
-            skills={{ client: props.client, workspaceId: workspace().id }}
-          />
-        )}
-      </Show>
-      <Show when={props.updates}>
-        {(updates) => (
-          <VersionDialog
-            channelService={props.services.updates}
-            open={updates().open}
-            onOpenChange={updates().onOpenChange}
-            restoreFocusRef={updatesOpener}
-          />
-        )}
-      </Show>
-    </div>
+          {/* Both dialogs mount only when their panel opens: an always-mounted
+              lazyComponent fetches its chunk at startup, which silently defeats
+              the code split these boundaries exist to create. */}
+          <Show when={globalPanel() === 'plugins' && props.activeWorkspace}>
+            {(workspace) => (
+              <PluginsDialog
+                open
+                onClose={() => workspaceStore.getState().setGlobalPanel(null)}
+                provider={props.services.plugins}
+                skills={{ client: props.client, workspaceId: workspace().id }}
+              />
+            )}
+          </Show>
+          <Show when={props.updates}>
+            {(updates) => (
+              <VersionDialog
+                channelService={props.services.updates}
+                open={updates().open}
+                onOpenChange={updates().onOpenChange}
+                restoreFocusRef={updatesOpener}
+              />
+            )}
+          </Show>
+        </>
+      }
+    />
   )
 }

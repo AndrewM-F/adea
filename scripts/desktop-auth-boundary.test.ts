@@ -247,7 +247,8 @@ describe('desktop packaging and single-UI client boundary', () => {
     expect(client).toContain('<DesktopStartSurface')
     expect(client).toContain('setSession(activeSession)')
     expect(client).toContain('Try again')
-    expect(navigation).toContain('<GlobalWorkspaceRail')
+    expect(navigation).toContain('<ApplicationShell')
+    expect(navigation).toContain('globalWorkspaceRailSlots(')
     expect(navigation).toContain('<SpatialWorkspace')
     expect(workspace).toContain('<HostedSimEntry')
     expect(workspace).toContain('<VirtualRoomControls')
@@ -285,7 +286,6 @@ describe('desktop packaging and single-UI client boundary', () => {
     // disabled entry for it.
     expect(rail).not.toContain('Notifications (coming soon)')
     expect(topBar).toContain('aria-label="Notifications"')
-    expect(navigation).toContain("openSettings('input-notifications')")
     expect(bootstrapRoute).toContain('getUserDisplayName')
   })
 
@@ -398,7 +398,8 @@ describe('desktop packaging and single-UI client boundary', () => {
       /<WorkspaceSettingsSection[\s\S]*?accountPrincipalId=\{([\s\S]*?)\}\s+busy=/.exec(navigation)
     expect(settingsMount?.[1]).toContain('props.accountPrincipalId')
     expect(settingsMount?.[1]).not.toContain('bootstrap')
-    expect(globalRail).toContain('aria-label="Global navigation"')
+    // The framework shell draws the rail, labelled after the application.
+    expect(navigation).toContain('name="Adea"')
     expect(globalRail).toContain("'Virtual view'")
     expect(globalRail).toContain("'Chat view'")
     // Appearance is a settings section, not a rail entry (#425): the rail

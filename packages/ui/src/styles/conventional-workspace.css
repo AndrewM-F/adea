@@ -5,11 +5,8 @@
      stored width into --conventional-sidebar-width on this frame, and the Dev
      sidebar plus the Dev top-bar section alignment follow it. */
   --dev-context-sidebar-width: var(--conventional-sidebar-width, 17rem);
-  position: fixed;
-  inset: 0;
-  display: grid;
-  grid-template-columns: var(--workspace-rail-width) minmax(0, 1fr);
-  grid-template-rows: var(--workspace-topbar-height) minmax(0, 1fr);
+  /* The shared top bar's divider lands on the contextual sidebar's edge. */
+  --shell-sidebar-width: var(--dev-context-sidebar-width);
   min-width: 0;
   height: 100svh;
   overflow: clip;
@@ -31,9 +28,8 @@
 }
 
 .workspace-frame__surface {
-  position: absolute;
-  inset-block: var(--workspace-topbar-height) 0;
-  inset-inline: var(--workspace-rail-width) 0;
+  position: relative;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
@@ -119,7 +115,7 @@
   z-index: var(--z-menu);
 }
 
-[data-global-rail] {
+.workspace-frame [data-slot='shell-rail'] {
   position: relative;
   z-index: var(--z-sticky);
   min-width: 0;
@@ -156,19 +152,6 @@
 }
 .global-rail__slot[data-drop-target] {
   background: var(--surface-hover);
-}
-
-/*
- * The collapsed rail keeps one vertical rhythm. The header carries the app
- * mark with the same top gap the App Library divider uses, and the content
- * starts one item gap below it, so every row sits on the same 2px rhythm.
- */
-[data-global-rail][data-collapsed='true'] [data-global-rail-header] {
-  height: auto;
-  padding: 0.25rem 0 0;
-}
-[data-global-rail][data-collapsed='true'] [data-global-rail-content] {
-  padding-block-start: 0.125rem;
 }
 
 /*
@@ -868,57 +851,20 @@
   visibility: hidden;
 }
 
-/* The common header is above every view and its collapsed outer rail. */
-[data-workspace-topbar] {
-  /* A full rem of inline padding keeps the bar's first and last controls
-     clear of the window edges (and reads as breathing room next to the
-     macOS traffic lights). The padding restate keeps the Dev section's
-     alignment calc exact: it subtracts this inset from the sidebar edge, so
-     the painted padding must follow the var, not the shared px-3. */
-  --workspace-topbar-inline-start-inset: 1rem;
-  grid-column: 1 / -1;
-  grid-row: 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(15rem, 22vw, 30rem) minmax(0, 1fr);
-  align-items: center;
-  gap: 0.75rem;
-  position: relative;
-  z-index: var(--z-sticky);
-  /* Its intrinsic size must not depend on the frame offset measured from it. */
-  height: 3rem;
-  padding-inline-start: var(--workspace-topbar-inline-start-inset);
-  padding-inline-end: 1rem;
-  background: var(--card);
-  color: var(--card-foreground);
-}
-[data-workspace-topbar][data-dev-actions] {
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
-}
-.workspace-topbar__navigation-controls {
+/* The content half of the bar: the active view's actions, then its title. */
+.workspace-topbar__content {
   display: flex;
   min-width: 0;
+  flex: 1 1 auto;
   align-items: center;
   gap: 0.5rem;
-  /* Fixed-width controls never give up width to a sibling group: below the
-     shared 48rem breakpoint a shrinking group once painted over the last
-     control's edge (WCAG 2.5.8 target size), and with source control's
-     search row living in the leading group the same squeeze is possible at
-     any width. The section's own scroller owns the overflow instead. */
-  flex-shrink: 0;
 }
-[data-topbar-navigation][data-dev-actions] {
-  display: grid;
-  grid-template-columns: max-content max-content;
-  gap: 0.5rem;
-  overflow: visible;
-}
-.workspace-topbar__view-action-group {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
+.workspace-topbar__content > .workspace-topbar__view-actions:empty {
+  display: none;
 }
 [data-topbar-title] {
   min-width: 0;
+  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -939,22 +885,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/*
- * Restate the shared TopBar's macOS inset as a host rule. The shared rule is a
- * Tailwind utility, so it shares a layer (and a tie-break-by-order contest)
- * with `px-3`; when a build ordered them the other way the traffic-light
- * column collapsed and the back/forward controls rendered behind the macOS
- * window buttons. Unlayered host CSS wins that contest for good.
- */
-[data-workspace-topbar].window-inset-macos {
-  /* Clears the traffic-light column (lights end ≈76px) with a little air. */
-  --workspace-topbar-inline-start-inset: 88px;
-  padding-inline-start: 88px;
-}
-.workspace-frame > [data-global-rail] {
-  grid-column: 1;
-  grid-row: 2;
-}
 .workspace-topbar__view-actions {
   -webkit-app-region: no-drag;
   app-region: no-drag;
@@ -964,82 +894,52 @@
   align-items: center;
   gap: 0.375rem;
 }
-[data-topbar-view-divider][data-orientation='vertical'] {
-  height: 1.25rem;
-}
-@media (min-width: 48.001rem) {
-  .workspace-frame:has(
-      .dev-workspace:not(.dev-workspace--focus):not(.dev-workspace--left-full):not(
-          .dev-workspace--right-full
-        )
-        .dev-sidebar.dev-sidebar--open
-    )
-    [data-topbar-navigation],
-  .workspace-frame:has([data-conventional-sidebar][data-open='true']) [data-topbar-navigation],
-  /* Source control shares the Dev sidebar frame inside its own .dev-scm root,
-     so its branch names the view root directly: the divider must land on the
-     same sidebar edge, with the sync status, sync control and title-slot
-     search strictly right of it. No focus/full-width modes exist there. */
-  .workspace-frame:has(.dev-scm .dev-sidebar.dev-sidebar--open) [data-topbar-navigation] {
-    display: grid;
-    grid-template-columns: calc(
-        var(--workspace-rail-width) + var(--dev-context-sidebar-width) -
-          var(--workspace-topbar-inline-start-inset)
-      ) max-content;
-    column-gap: 0;
+
+/* Below the shared 48rem breakpoint the title gives its room to the controls, and
+   Dev's pane actions keep their focus-aware horizontal scroller (focusing an
+   action scrolls it into view) instead of squeezing their targets. */
+@media (max-width: 48rem) {
+  [data-topbar-title] {
+    display: none;
+  }
+  .workspace-topbar__content[data-dev-actions] {
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .workspace-topbar__content > .workspace-topbar__view-actions {
+    flex-shrink: 0;
+    gap: 0.25rem;
+  }
+  /* With the title gone, a view without Dev actions has nothing in the content
+     half: drop it and pack both halves tightly so the bar keeps one row. */
+  [data-slot='shell-top-bar-breadcrumb']:not(:has([data-dev-actions])) {
+    display: none;
+  }
+  [data-slot='shell-top-bar-actions'] {
+    margin-inline-start: auto;
+    gap: 0.25rem;
+  }
+  [data-slot='shell-top-bar-leading'] {
+    column-gap: 0.25rem;
+    padding-inline-end: 0.25rem;
   }
 }
-@media (min-width: 48.001rem) {
-  /* Ordinary navigation may yield the workspace name, never its fixed chrome
-     or icon controls. One gap follows each fixed leading icon. */
-  [data-topbar-navigation]:not([data-dev-actions]) {
-    --workspace-switcher-chrome-min: calc(2.875rem + 2 * var(--control-padding-sm));
-    --workspace-leading-icon-count: 2;
-    --workspace-leading-min: calc(
-      var(--workspace-leading-icon-count) * (var(--control-height-sm) + 0.5rem) +
-        var(--workspace-switcher-chrome-min)
-    );
+
+/* At phone widths with enlarged text the trailing actions cannot share one row:
+   wrap them instead of letting the shared bar's scroller clip the last control
+   (WCAG 2.5.8). The host measures the wrapped bar, so the surface follows it. */
+@media (max-width: 30rem) {
+  [data-slot='shell-top-bar-actions'] {
+    height: auto;
+    min-height: calc(var(--topbar-height) - 1px);
+    flex-wrap: wrap;
+    overflow: visible;
+  } /* Dev's pane actions take their own last row so their scroller has the full
+     width rather than the sliver left beside the trailing actions. */
+  [data-slot='shell-top-bar-breadcrumb']:has(> [data-dev-actions]) {
+    order: 1;
+    flex-basis: 100%;
   }
-  [data-topbar-navigation]:not([data-dev-actions]):has([data-context-toggle]) {
-    --workspace-leading-icon-count: 3;
-  }
-  [data-topbar-navigation]:not([data-dev-actions]) .workspace-topbar__navigation-controls {
-    flex-shrink: 1;
-    min-inline-size: var(--workspace-leading-min);
-  }
-  [data-topbar-navigation]:not([data-dev-actions]) [data-slot='workspace-switcher'] {
-    min-inline-size: var(--workspace-switcher-chrome-min);
-  }
-  /* Native scroll offsets round to integer pixels, while this grid can have
-     fractional edges. Leave room to reveal the complete search border. */
-  [data-topbar-navigation]:not([data-dev-actions]) [data-scm-search] input {
-    scroll-margin-inline: 1px;
-  }
-  /* Keep the divider at the sidebar edge when space permits. A wide sidebar
-     cannot exceed the nav viewport, and a narrow one cannot put the divider
-     through the fixed controls. The existing scroller owns smaller viewports;
-     Keep this column fixed: an overflowing scene group must scroll instead
-     of shrinking the sidebar alignment. Reserve the divider and its gap.
-     Source control uses the Dev sidebar frame with these ordinary controls;
-     view-owned Dev action tracks retain their independent layout above. */
-  .workspace-frame:has([data-conventional-sidebar][data-open='true'])
-    [data-topbar-navigation]:not([data-dev-actions]),
-  .workspace-frame:has(.dev-scm .dev-sidebar.dev-sidebar--open)
-    [data-topbar-navigation]:not([data-dev-actions]) {
-    grid-template-columns:
-      clamp(
-        var(--workspace-leading-min),
-        calc(
-          var(--workspace-rail-width) + var(--dev-context-sidebar-width) -
-            var(--workspace-topbar-inline-start-inset)
-        ),
-        calc(100% - 1px - 0.5rem)
-      )
-      max-content;
-  }
-}
-[data-topbar-title] {
-  text-align: center;
 }
 
 /* A view-owned title-slot control (source control's pull-request search)
@@ -1248,91 +1148,11 @@
   }
 }
 @media (max-width: 48rem) {
-  [data-workspace-topbar] {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-  [data-workspace-topbar][data-dev-actions] {
-    grid-template-columns: minmax(0, 1fr) 0 auto;
-  }
-  [data-topbar-title] {
-    display: none;
-  }
-  [data-topbar-actions] {
-    grid-column: 3;
-  }
-  [data-workspace-topbar] {
-    gap: 0.25rem;
-  }
-  [data-topbar-navigation],
-  [data-topbar-actions] {
-    gap: 0.25rem;
-  }
-  [data-topbar-navigation][data-dev-actions] {
-    display: flex;
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-  .workspace-topbar__navigation-controls,
-  .workspace-topbar__view-action-group {
-    gap: 0.25rem;
-    /* The fixed-width controls cannot shrink with their group: a squeezed
-       group lets the next group paint over the last control's edge, leaving
-       it partially obscured (WCAG 2.5.8 target-size). The scroller owns the
-       overflow, so the groups keep their content width. */
-    flex-shrink: 0;
-  }
   .workspace-app-library {
     padding: 1rem;
   }
   .workspace-app-library__header {
     flex-direction: column;
-  }
-}
-@media (max-width: 30rem) {
-  /* At phone widths (320px) `auto` start and end columns shrink below their
-     controls' content, so Back/Forward and the context toggle overlap: size
-     both ends to their content and let only the middle give. The phone
-     reflow below replaces these tracks while retaining the Dev scroller. */
-  [data-workspace-topbar] {
-    grid-template-columns: max-content minmax(0, 1fr) max-content;
-  }
-  /* At enlarged text sizes the fixed controls cannot share one row. Keep
-     their published sizes and DOM order; the host measures the resulting
-     border-box so the content surface follows every wrapped row. */
-  [data-workspace-topbar] {
-    display: flex;
-    flex-wrap: wrap;
-    align-self: start;
-    height: auto;
-    min-height: 3rem;
-    padding-block: 0.5rem;
-  }
-  [data-topbar-navigation],
-  [data-topbar-actions] {
-    max-width: 100%;
-    overflow: visible;
-  }
-  [data-topbar-actions] {
-    flex-wrap: wrap;
-  }
-  .workspace-topbar__navigation-controls {
-    max-width: 100%;
-    flex-wrap: wrap;
-    flex-shrink: 1;
-  }
-  /* Developer view actions retain their existing focus-aware scroller. */
-  [data-topbar-navigation][data-dev-actions] {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overflow-y: hidden;
-  }
-  .workspace-topbar__navigation-controls [data-slot='workspace-switcher'] {
-    /* Reserve the seven fixed controls plus the bar's gaps and padding.
-       Only the published selector's name yields; its mark/caret retain space. */
-    /* The fixed xs mark, caret and two gaps total 2.875rem. Keep both
-       shared density-aware paddings too, even when the width cap is smaller. */
-    min-inline-size: calc(2.875rem + 2 * var(--control-padding-sm));
-    max-width: max(3.625rem, calc(100vw - 7 * var(--control-height-sm) - 5rem));
   }
 }
 

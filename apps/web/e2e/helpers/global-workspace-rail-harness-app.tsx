@@ -2,7 +2,9 @@ import '../../src/start/globals.css'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { createSignal, onCleanup, onMount } from 'solid-js'
 import { render } from 'solid-js/web'
-import { GlobalWorkspaceRail } from '../../../../packages/workspace-ui/src/global-workspace-rail'
+import { ApplicationShell } from '@adea-ai/app-framework/app-shell'
+import { WorkspaceLogo } from '@adea-ai/app-ui/components/workspace-logo'
+import { globalWorkspaceRailSlots } from '../../../../packages/workspace-ui/src/global-workspace-rail'
 import type { WorkspaceAppId } from '../../../../packages/workspace-ui/src/workspace-apps'
 import { Button } from '@adea-ai/ui/components/ui/button'
 
@@ -49,6 +51,20 @@ function Harness() {
     setView(nextView)
     setLibraryActive(inLibrary)
   }
+  const rail = globalWorkspaceRailSlots({
+    accountMenu: null,
+    activeWorkspace: work,
+    views: ['virtual', 'chat', 'dev'],
+    onOpenPlugins: () => {},
+    onOpenAppLibrary: () => setMode('chat', true),
+    get libraryActive() {
+      return libraryActive()
+    },
+    onViewChange: (next) => setMode(next),
+    get view() {
+      return view()
+    },
+  })
 
   return (
     <>
@@ -56,16 +72,18 @@ function Harness() {
       <Button onClick={() => setMode('chat')}>Use Chat view</Button>
       <Button onClick={() => setMode('dev')}>Use Dev view</Button>
       <Button onClick={() => setMode('chat', true)}>Use App Library</Button>
-      <GlobalWorkspaceRail
-        accountMenu={null}
-        activeWorkspace={work}
-        views={['virtual', 'chat', 'dev']}
-        onOpenPlugins={() => {}}
-        onOpenAppLibrary={() => setMode('chat', true)}
-        libraryActive={libraryActive()}
-        onOpenSearch={() => setSearchRequests((count) => count + 1)}
-        onViewChange={(next) => setMode(next)}
-        view={view()}
+      <ApplicationShell
+        name="Adea"
+        mark={<WorkspaceLogo aria-hidden="true" class="size-9" />}
+        destinations={[]}
+        activeDestination={view()}
+        onNavigate={() => {}}
+        rail={rail.rail}
+        footer={rail.footer}
+        onSearch={() => setSearchRequests((count) => count + 1)}
+        searchLabel="Search workspace"
+        title="Harness"
+        content={null}
       />
       <output aria-label="Global search requests">{searchRequests()}</output>
       <output aria-label="Chat search requests">{chatSearchRequests()}</output>

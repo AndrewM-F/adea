@@ -39,7 +39,7 @@ async function openShellHarness(page: Page) {
 
 async function openShellWithSourceControl(page: Page) {
   await openShellHarness(page)
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   await rail.getByRole('button', { name: 'App Library', exact: true }).click()
   await page.getByRole('button', { name: 'Enable Source control', exact: true }).click()
   await page.getByRole('button', { name: 'Open Source control', exact: true }).click()
@@ -55,10 +55,10 @@ async function bounds(locator: Locator, label: string) {
 }
 
 async function expectBoundary(page: Page, width: number) {
-  const navigation = page.locator('[data-topbar-navigation]')
-  const divider = navigation.locator('[data-topbar-view-divider]')
+  const navigation = page.locator('[data-slot="shell-top-bar-leading"]')
+  const divider = page.locator('[data-slot="shell-top-bar-divider"]')
   const sidebar = page.locator('.dev-scm .dev-sidebar')
-  const rail = page.locator('[data-global-rail]')
+  const rail = page.locator('[data-slot="shell-rail"]')
   const leadingControls = [
     navigation.getByRole('button', { name: 'Back', exact: true }),
     navigation.getByRole('button', { name: 'Forward', exact: true }),
@@ -215,17 +215,17 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
             )
         )
         .toBe(`${rememberedWidth}px`)
-      const rail = page.getByRole('navigation', { name: 'Global navigation' })
+      const rail = page.getByRole('navigation', { name: 'Adea navigation' })
       await rail.getByRole('button', { name: 'App Library', exact: true }).click()
       await page.getByRole('button', { name: 'Enable Source control', exact: true }).click()
       await page.getByRole('button', { name: 'Open Source control', exact: true }).click()
       await expect(page.getByRole('complementary', { name: 'Accounts and projects' })).toBeVisible()
-      const toolbar = page.getByLabel('Workspace toolbar')
-      const navigation = toolbar.locator('[data-topbar-navigation]')
+      const toolbar = page.getByLabel('Adea toolbar')
+      const navigation = toolbar.locator('[data-slot="shell-top-bar-leading"]')
       const selector = navigation.locator('[data-slot="workspace-switcher"]')
       const sidebar = page.locator('.dev-scm .dev-sidebar')
       const toggle = toolbar.getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ })
-      const searchGroup = navigation.locator('[data-scm-search]')
+      const searchGroup = toolbar.locator('[data-scm-search]')
       const search = searchGroup.getByRole('searchbox', {
         name: 'Search pull requests and branches',
       })
@@ -263,13 +263,13 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
               () =>
                 selector.evaluate((element) => {
                   const button = element.getBoundingClientRect()
-                  const nav = element.closest('[data-topbar-navigation]')!
+                  const nav = element.closest('[data-slot="shell-top-bar-leading"]')!
                   const port = nav.getBoundingClientRect()
-                  const divider = nav
-                    .querySelector('[data-topbar-view-divider]')!
+                  const divider = document
+                    .querySelector('[data-slot="shell-top-bar-divider"]')!
                     .getBoundingClientRect()
                   const title = element
-                    .closest('[data-workspace-topbar]')!
+                    .closest('[data-slot="shell-top-bar"]')!
                     .querySelector('[data-topbar-title]')!
                     .getBoundingClientRect()
                   const mark = element
@@ -302,7 +302,7 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
           // SCM owns the actual search in the view-actions Portal, after the
           // divider. When that group overflows, the shared focus bridge reveals it.
           const divider = await bounds(
-            navigation.locator('[data-topbar-view-divider]'),
+            page.locator('[data-slot="shell-top-bar-divider"]'),
             'SCM divider'
           )
           const searchBox = await bounds(searchGroup, 'SCM search group')
@@ -314,7 +314,9 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
               () =>
                 search.evaluate((element) => {
                   const box = element.getBoundingClientRect()
-                  const port = element.closest('[data-topbar-navigation]')!.getBoundingClientRect()
+                  const port = element
+                    .closest('[data-slot="shell-top-bar"]')!
+                    .getBoundingClientRect()
                   const hit = document.elementFromPoint(
                     box.x + box.width / 2,
                     box.y + box.height / 2

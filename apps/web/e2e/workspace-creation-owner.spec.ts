@@ -19,7 +19,7 @@ const workspace = {
 
 /** Opens the switcher in the top bar and chooses New workspace. */
 async function openNewWorkspaceDialog(page: Page) {
-  const toolbar = page.locator('[data-workspace-topbar]')
+  const toolbar = page.locator('[data-slot="shell-top-bar"]')
   await expect(toolbar.getByRole('button', { name: /^Switch workspace/ })).toBeVisible({
     timeout: 30_000,
   })

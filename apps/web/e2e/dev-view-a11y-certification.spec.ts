@@ -52,7 +52,7 @@ test('cert 2.4.1/2.4.3: the skip link is the first tab stop and bypasses the fra
   await page.keyboard.press('Tab')
   const firstStop = await describeActiveElement(page)
   expect(firstStop.tag).toBe('a')
-  expect(firstStop.name).toBe('Skip to workspace content')
+  expect(firstStop.name).toBe('Skip to content')
 
   // Activating it moves focus past the top bar, rail, and sidebar into the
   // dev center panes.
@@ -66,11 +66,11 @@ test('cert 2.4.1/2.4.3: the skip link is the first tab stop and bypasses the fra
   // the frame, so wait for it too before measuring the Enter.
   await page.goto('/?view=chat')
   await expect(page.getByRole('main')).toBeVisible({ timeout: 60_000 })
-  await page.locator('.workspace-skip-link').waitFor({ state: 'attached' })
+  await page.locator('[data-slot="skip-link"]').waitFor({ state: 'attached' })
   await page.locator('#workspace-main').waitFor({ state: 'attached' })
   await page.keyboard.press('Tab')
   const chatFirstStop = await describeActiveElement(page)
-  expect(chatFirstStop.name).toBe('Skip to workspace content')
+  expect(chatFirstStop.name).toBe('Skip to content')
   await page.keyboard.press('Enter')
   await expect(page.locator('#workspace-main')).toBeFocused()
 })
@@ -172,7 +172,7 @@ test('cert 2.5.8: narrow-viewport controls keep 24px targets without overlap', a
   // Close the sheet and measure the topbar context toggle in the base state.
   await page.keyboard.press('Escape')
   await expect(sidebar).toBeHidden()
-  const toggle = page.locator('[data-context-toggle]')
+  const toggle = page.locator('[data-slot="shell-top-bar-toggle"] button')
   await expect(toggle).toBeVisible()
   const box = await toggle.boundingBox()
   expect(box, 'topbar context toggle should render').not.toBeNull()
@@ -395,7 +395,7 @@ test('cert 4.1.3: the workspace rail announces keyboard reorder moves', async ({
   // announces the new position. Reorderable rows carry the documented
   // aria-description (App Library does not), and the target is the last
   // reorderable row so an upward move always exists.
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   const viewRows = rail.getByRole('button', {
     description: 'Press Alt with Arrow Up or Arrow Down to move this view.',
   })

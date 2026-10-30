@@ -20,7 +20,7 @@ test('the rail carries a static product mark and the global shortcut dispatches 
 
   // Workspaces are switched from the top bar's switcher: the rail header is
   // the Adea mark only, with no switcher button or menu.
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   const mark = rail.locator('[data-slot="shell-rail-mark"]')
   await expect(mark).toBeVisible()
   await expect(mark.locator('button, [role="button"], [tabindex]')).toHaveCount(0)

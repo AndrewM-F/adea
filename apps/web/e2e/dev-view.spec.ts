@@ -173,7 +173,7 @@ async function expectPointerHitsButton(page: Page, button: Locator, name: string
         point: { x, y },
         viewport: { width: innerWidth, height: innerHeight },
         frame: describe(document.querySelector('.workspace-frame')),
-        topbar: describe(document.querySelector('[data-workspace-topbar]')),
+        topbar: describe(document.querySelector('[data-slot="shell-top-bar"]')),
         surface: describe(document.querySelector('.workspace-frame__surface')),
         workspace: describe(document.querySelector('.dev-workspace')),
         devToolbar: describe(document.querySelector('.dev-toolbar')),
@@ -261,9 +261,9 @@ test('Dev mobile sidebar closes after leaf selection and restores the global ope
     { timeout: 20_000 }
   )
 
-  const rail = page.locator('[data-global-rail]')
+  const rail = page.locator('[data-slot="shell-rail"]')
   const opener = page
-    .getByLabel('Workspace toolbar')
+    .getByLabel('Adea toolbar')
     .getByRole('button', { name: 'Expand contextual sidebar', exact: true })
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
 
@@ -308,9 +308,9 @@ test('the global shell owns exactly one right utility host across Dev, Chat, and
   await retainOptionalWorkspaceViews(page)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/?view=dev&devE2e=preserved')
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   const host = page.getByRole('complementary', { name: 'Shared developer utilities' })
-  const toolbar = page.getByLabel('Workspace toolbar')
+  const toolbar = page.getByLabel('Adea toolbar')
   for (const view of ['Dev', 'Chat', 'Virtual', 'Dev']) {
     await rail.getByRole('button', { name: `${view} view`, exact: true }).click()
     await expect(rail).toBeVisible()
@@ -332,12 +332,12 @@ test('the global shell owns exactly one right utility host across Dev, Chat, and
 })
 
 async function expectDevTopbarBoundary(page: Page, width: number) {
-  const navigation = page.locator('[data-topbar-navigation]')
-  const divider = navigation.locator('[data-topbar-view-divider]')
+  const navigation = page.locator('[data-slot="shell-top-bar-leading"]')
+  const divider = page.locator('[data-slot="shell-top-bar-divider"]')
   const actionGroup = devToolbarControl(page, 'Split pane').locator('..').locator('..')
   const rightUtilityToggle = devSidebarControl(page, 'Expand utility sidebar')
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
-  const rail = page.locator('[data-global-rail]')
+  const rail = page.locator('[data-slot="shell-rail"]')
 
   const assertBoundary = async (boundary: Locator) => {
     const leadingControls = [
@@ -558,7 +558,7 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   await expect(rowSeparator).toHaveAttribute('aria-valuenow', '55')
   await expect(rowSeparator).toBeFocused()
 
-  const globalNavigation = page.getByRole('navigation', { name: 'Global navigation' })
+  const globalNavigation = page.getByRole('navigation', { name: 'Adea navigation' })
   const projectsSidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   const leftUtilities = page.getByRole('complementary', { name: 'Developer utilities (left)' })
   // Utility slots start collapsed; the deterministic checks below need the
@@ -1073,8 +1073,8 @@ test('the Dev shell stays keyboard-operable at 200% zoom with reduced motion', a
   await exerciseContextualSidebarToggle(page)
 
   // Keyboard-only path: the skip link and utility rail buttons are focusable.
-  await page.getByRole('link', { name: 'Skip to workspace' }).focus()
-  await expect(page.getByRole('link', { name: 'Skip to workspace' })).toBeFocused()
+  await page.getByRole('link', { name: 'Skip to content' }).focus()
+  await expect(page.getByRole('link', { name: 'Skip to content' })).toBeFocused()
   await devSidebarControl(page, 'Expand utility sidebar').click()
   const rightUtilities = page.getByRole('complementary', { name: 'Shared developer utilities' })
   await expect(rightUtilities.getByRole('heading', { name: 'Browser' })).toBeVisible()
@@ -1248,7 +1248,7 @@ test('Dev surfaces expose an aria snapshot and run under an eval-blocking CSP', 
   // The labelled pane-action host rides the global top bar, outside main, so
   // snapshot the whole workspace frame to cover both mount points.
   const snapshot = await page.locator('.workspace-frame').ariaSnapshot()
-  expect(snapshot).toContain('Skip to workspace')
+  expect(snapshot).toContain('Skip to content')
   expect(snapshot).toContain('Developer workspace actions')
   expect(snapshot).toContain('Workspace navigation')
 

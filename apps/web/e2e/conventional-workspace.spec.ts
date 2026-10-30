@@ -1426,7 +1426,7 @@ test('the top-bar title slot shows Project › Leaf without adding a row', async
         : route.fallback()
   )
   await page.goto('/')
-  const toolbar = page.getByLabel('Workspace toolbar')
+  const toolbar = page.getByLabel('Adea toolbar')
   const title = toolbar.locator('[data-topbar-title]')
   await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
   const barBefore = await toolbar.boundingBox()
@@ -1471,7 +1471,10 @@ test('the top-bar title slot shows Project › Leaf without adding a row', async
   await workspaceNav(page)
     .getByRole('treeitem', { name: /Roadmap/, level: 2 })
     .click()
-  await page.locator('[data-global-rail]').getByRole('button', { name: 'Virtual view' }).click()
+  await page
+    .locator('[data-slot="shell-rail"]')
+    .getByRole('button', { name: 'Virtual view' })
+    .click()
   await expect(page).toHaveURL(/view=virtual/)
   await expect(
     workspaceNav(page).getByRole('button', { name: 'Add room', exact: true })
@@ -1562,7 +1565,7 @@ test('toggles chat and virtual Project views without losing shared selection or 
   test.setTimeout(180_000)
   await mockConnectedWorkspace(page)
   await page.goto('/')
-  const globalNavigation = page.getByRole('navigation', { name: 'Global navigation' })
+  const globalNavigation = page.getByRole('navigation', { name: 'Adea navigation' })
   await expect(globalNavigation).toBeVisible()
   // The global rail renders permanently collapsed, where the shared rail draws
   // no chord glyph; the chord reaches assistive technology through
@@ -1654,7 +1657,7 @@ test('keeps Plugins unavailable until workspace bootstrap completes', async ({ p
     })
   })
   await page.goto('/?view=chat')
-  const globalNavigation = page.getByRole('navigation', { name: 'Global navigation' })
+  const globalNavigation = page.getByRole('navigation', { name: 'Adea navigation' })
   const pluginsButton = globalNavigation.getByRole('button', { name: 'Plugins' })
   await expect(pluginsButton).toBeVisible()
   await expect(pluginsButton).toBeDisabled()
@@ -1704,7 +1707,7 @@ test('browses the verified registry marketplace and submits an exact install req
     })
   })
   await page.goto('/?view=chat')
-  const globalNavigation = page.getByRole('navigation', { name: 'Global navigation' })
+  const globalNavigation = page.getByRole('navigation', { name: 'Adea navigation' })
   await globalNavigation.getByRole('button', { name: 'Plugins' }).click()
   const plugins = page.getByRole('dialog', { name: 'Plugins' })
   await expect(plugins).toBeVisible()
@@ -1917,7 +1920,7 @@ test('opens the Task panel beside the board and restores focus on dismissal', as
   ).toBeCloseTo(32 * rootFontSize, 1)
   // Docked inside the main view: below the top bar, one equal gap from the top
   // bar, the end edge and the bottom of the window.
-  const topBar = await page.getByLabel('Workspace toolbar').boundingBox()
+  const topBar = await page.getByLabel('Adea toolbar').boundingBox()
   // Measure the settled panel, not a frame of its slide-in.
   await detail.evaluate((element) =>
     Promise.all(element.getAnimations().map((animation) => animation.finished))
@@ -2294,7 +2297,7 @@ test('supports narrow navigation, keyboard search, and dark mode', async ({ page
   // contextual-sidebar label while its group is display:none below 48rem.
   await expect(
     page
-      .locator('.workspace-topbar__navigation-controls')
+      .locator('[data-slot="shell-top-bar-leading"]')
       .locator('[aria-label="Collapse contextual sidebar"]')
   ).toHaveAttribute('aria-expanded', 'true')
   await expect(navigation.getByRole('heading', { level: 1 })).toBeVisible()
@@ -2438,9 +2441,9 @@ test('shared sidebar reports failed mark-all-read actions and preserves Virtual 
     'Unread conversations could not be marked as read.'
   )
 
-  const toolbar = page.getByLabel('Workspace toolbar')
+  const toolbar = page.getByLabel('Adea toolbar')
   await page
-    .getByRole('navigation', { name: 'Global navigation' })
+    .getByRole('navigation', { name: 'Adea navigation' })
     .getByRole('button', { name: 'Virtual view', exact: true })
     .click()
   const virtualSidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
@@ -3203,19 +3206,19 @@ test('integrated chrome keeps the global rail while Virtual navigation collapses
 }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/?view=virtual')
-  const toolbar = page.getByLabel('Workspace toolbar')
+  const toolbar = page.getByLabel('Adea toolbar')
   await expect(toolbar).toBeVisible()
   const navigation = page.getByRole('complementary', { name: 'Workspace navigation' })
   await expect(navigation).toBeVisible()
   await expect(page.getByRole('main')).toHaveCount(1)
   await toolbar.getByRole('button', { name: 'Collapse contextual sidebar' }).click()
   await expect(navigation).toBeHidden()
-  await expect(page.getByRole('navigation', { name: 'Global navigation' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Adea navigation' })).toBeVisible()
   await toolbar.getByRole('button', { name: 'Expand contextual sidebar' }).click()
   await expect(navigation).toBeVisible()
   const bounds = await page.locator('.workspace-frame').evaluate((frame) => {
-    const bar = frame.querySelector('[data-slot="top-bar"]')!.getBoundingClientRect()
-    const rail = frame.querySelector('[data-global-rail]')!.getBoundingClientRect()
+    const bar = frame.querySelector('[data-slot="shell-top-bar"]')!.getBoundingClientRect()
+    const rail = frame.querySelector('[data-slot="shell-rail"]')!.getBoundingClientRect()
     return {
       sameWidth: bar.width === frame.getBoundingClientRect().width,
       below: rail.top >= bar.bottom,
@@ -3250,17 +3253,17 @@ for (const designer of ['roomDesigner', 'characterDesigner'] as const) {
     expect(
       await fallback.evaluate((element) => element.getBoundingClientRect().height)
     ).toBeGreaterThan(600)
-    const rail = page.getByRole('navigation', { name: 'Global navigation' })
+    const rail = page.getByRole('navigation', { name: 'Adea navigation' })
     await expect(rail).toBeVisible()
     await expect(
       page.getByRole('complementary', { name: 'Shared developer utilities' })
     ).toHaveCount(0)
-    const toolbar = page.getByLabel('Workspace toolbar')
+    const toolbar = page.getByLabel('Adea toolbar')
     await expect(
       toolbar.getByRole('button', { name: /(?:Collapse|Expand) (?:contextual|utility) sidebar/ })
     ).toHaveCount(0)
     const bounds = await page.locator('.workspace-frame').evaluate((frame) => {
-      const railBounds = frame.querySelector('[data-global-rail]')!.getBoundingClientRect()
+      const railBounds = frame.querySelector('[data-slot="shell-rail"]')!.getBoundingClientRect()
       const surface = frame.querySelector('.workspace-frame__surface')!.getBoundingClientRect()
       return { railWidth: railBounds.width, gap: Math.abs(surface.left - railBounds.right) }
     })
@@ -3288,8 +3291,8 @@ test('Chat and Virtual use the same resizable sidebar and preserve selection and
   await page.setViewportSize({ width: 1280, height: 840 })
   await page.goto('/?view=chat')
 
-  const toolbar = page.getByLabel('Workspace toolbar')
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
+  const toolbar = page.getByLabel('Adea toolbar')
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   const chatSidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   const expectAlignedDivider = async () => {
     for (const width of [1024, 1280]) {
@@ -3297,7 +3300,7 @@ test('Chat and Virtual use the same resizable sidebar and preserve selection and
       await expect
         .poll(async () => {
           const sidebar = await chatSidebar.boundingBox()
-          const divider = await toolbar.locator('[data-topbar-view-divider]').boundingBox()
+          const divider = await toolbar.locator('[data-slot="shell-top-bar-divider"]').boundingBox()
           if (!sidebar || !divider) return Number.POSITIVE_INFINITY
           return Math.abs(divider.x - (sidebar.x + sidebar.width))
         })
@@ -3436,7 +3439,7 @@ test('Virtual sidebar actions create a project and group conversation through wo
 }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/?view=virtual')
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
   // Virtual names projects as rooms (ADR 0011); the dialog is the same.
   const newRoom = sidebar.getByRole('button', { name: 'Add room', exact: true })
@@ -3542,7 +3545,7 @@ test.describe('touch workspace sidebar actions', () => {
     })
 
     await page.goto('/?view=chat')
-    const toolbar = page.getByLabel('Workspace toolbar')
+    const toolbar = page.getByLabel('Adea toolbar')
     const navigationToggle = toolbar.getByRole('button', {
       name: /^(Expand|Collapse) contextual sidebar$/,
     })
@@ -3585,7 +3588,7 @@ test.describe('touch workspace sidebar actions', () => {
       document.documentElement.style.fontSize = '200%'
     })
 
-    const toolbar = page.getByLabel('Workspace toolbar')
+    const toolbar = page.getByLabel('Adea toolbar')
     const navigationToggle = toolbar.getByRole('button', {
       name: /^(Expand|Collapse) contextual sidebar$/,
     })
@@ -3684,7 +3687,7 @@ test.describe('touch workspace sidebar actions', () => {
     // The published sheet owns the close chrome next to the navigation aside.
     await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).tap()
     await page
-      .getByRole('navigation', { name: 'Global navigation' })
+      .getByRole('navigation', { name: 'Adea navigation' })
       .getByRole('button', { name: 'Virtual view', exact: true })
       .tap()
     const expandVirtualNavigation = toolbar.getByRole('button', {
@@ -3711,7 +3714,7 @@ test.describe('touch workspace sidebar actions', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/?view=chat')
 
-    const toolbar = page.getByLabel('Workspace toolbar')
+    const toolbar = page.getByLabel('Adea toolbar')
     const navigationToggle = toolbar.getByRole('button', {
       name: /^(Expand|Collapse) contextual sidebar$/,
     })
@@ -3801,7 +3804,7 @@ test.describe('touch workspace sidebar actions', () => {
 
     for (const view of ['chat', 'virtual'] as const) {
       await page.goto(`/?view=${view}`)
-      const toolbar = page.getByLabel('Workspace toolbar')
+      const toolbar = page.getByLabel('Adea toolbar')
       const navigationToggle = toolbar.getByRole('button', {
         name: /^(Expand|Collapse) contextual sidebar$/,
       })
@@ -3836,7 +3839,7 @@ test.describe('touch workspace sidebar actions', () => {
 
     await page.goto('/?view=virtual')
     const navigationToggle = page
-      .getByLabel('Workspace toolbar')
+      .getByLabel('Adea toolbar')
       .getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ })
     await navigationToggle.press('Enter')
     const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
@@ -3884,7 +3887,8 @@ test.describe('touch workspace sidebar actions', () => {
           for (const node of record.removedNodes)
             if (
               node instanceof Element &&
-              (node.matches('[data-context-toggle]') || node.querySelector('[data-context-toggle]'))
+              (node.matches('[data-slot="shell-top-bar-toggle"] button') ||
+                node.querySelector('[data-slot="shell-top-bar-toggle"] button'))
             )
               detached.push(`${node.tagName.toLowerCase()}.${String(node.className)}`)
       }).observe(document, { childList: true, subtree: true })
@@ -3894,10 +3898,10 @@ test.describe('touch workspace sidebar actions', () => {
 
     await page.goto('/?view=virtual')
     const navigationToggle = page
-      .getByLabel('Workspace toolbar')
+      .getByLabel('Adea toolbar')
       .getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ })
     const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
-    const globalNavigation = page.getByRole('navigation', { name: 'Global navigation' })
+    const globalNavigation = page.getByRole('navigation', { name: 'Adea navigation' })
     const virtualRoom = page.getByRole('region', { name: 'Virtual Room' })
     const engineFallback = page.getByText('Agent Sim is not set up here', { exact: true })
     await expect(virtualRoom.or(engineFallback)).toBeVisible({ timeout: 30_000 })
@@ -3956,7 +3960,7 @@ test.describe('touch workspace sidebar actions', () => {
     })
     await page.goto('/?view=chat')
 
-    const toolbar = page.getByLabel('Workspace toolbar')
+    const toolbar = page.getByLabel('Adea toolbar')
     const navigationToggle = toolbar.getByRole('button', {
       name: /^(Expand|Collapse) contextual sidebar$/,
     })
@@ -3986,7 +3990,7 @@ test('collapsed Chat navigation is absent from keyboard and accessibility naviga
   await page.goto('/?view=chat')
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 840 })
-    const toolbar = page.getByLabel('Workspace toolbar')
+    const toolbar = page.getByLabel('Adea toolbar')
     const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
     const toggle = toolbar.getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ })
     if (width < 768) {
@@ -4026,7 +4030,7 @@ test('App Library enables views separately from Plugins and remains reachable wi
 }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/?view=chat')
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   await rail.getByRole('button', { name: 'App Library', exact: true }).click()
   const library = page.getByRole('main', { name: 'App Library' })
   await expect(library).toBeVisible()
@@ -4060,8 +4064,8 @@ test('top bar history traverses app destinations and truncates a forward branch'
 }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/?view=chat')
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
-  const toolbar = page.getByLabel('Workspace toolbar')
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+  const toolbar = page.getByLabel('Adea toolbar')
   await rail.getByRole('button', { name: 'App Library', exact: true }).click()
   await expect(page.getByRole('main', { name: 'App Library' })).toBeVisible()
   await toolbar.getByRole('button', { name: 'Back', exact: true }).click()
@@ -4080,8 +4084,8 @@ test('top bar Back, Forward and the context toggle each take their own hits at 3
 }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/?view=chat')
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
-  const toolbar = page.getByLabel('Workspace toolbar')
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
+  const toolbar = page.getByLabel('Adea toolbar')
   const back = toolbar.getByRole('button', { name: 'Back', exact: true })
   const forward = toolbar.getByRole('button', { name: 'Forward', exact: true })
   // Chat -> Virtual -> App Library, then Back to Virtual: both history
@@ -4165,7 +4169,7 @@ test('top bar keeps the workspace selector and trailing controls inside a 390px 
   )
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/?view=chat')
-  const toolbar = page.getByLabel('Workspace toolbar')
+  const toolbar = page.getByLabel('Adea toolbar')
   const workspaceSelector = toolbar.locator('[data-slot="workspace-switcher"]')
   const contextToggle = toolbar.getByRole('button', {
     name: /^(Expand|Collapse) contextual sidebar$/,
@@ -4274,8 +4278,8 @@ test('desktop workspace selector fits its navigation track before focus', async 
   )
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/?view=chat')
-  const toolbar = page.getByLabel('Workspace toolbar')
-  const navigation = toolbar.locator('[data-topbar-navigation]')
+  const toolbar = page.getByLabel('Adea toolbar')
+  const navigation = toolbar.locator('[data-slot="shell-top-bar-leading"]')
   const selector = toolbar.locator('[data-slot="workspace-switcher"]')
   const toggle = toolbar.getByRole('button', { name: /^(Expand|Collapse) contextual sidebar$/ })
   const sidebar = page.locator('[data-conventional-sidebar][data-contextual-sidebar="desktop"]')
@@ -4303,7 +4307,6 @@ test('desktop workspace selector fits its navigation track before focus', async 
       await page.evaluate((size) => {
         document.documentElement.style.fontSize = size
       }, fontSize)
-      let closedTitle: { x: number; width: number } | undefined
       for (const open of [false, true]) {
         if ((await toggle.getAttribute('aria-expanded')) !== String(open)) await toggle.click()
         await expect(toggle).toHaveAttribute('aria-expanded', String(open))
@@ -4321,15 +4324,15 @@ test('desktop workspace selector fits its navigation track before focus', async 
             () =>
               selector.evaluate((element) => {
                 const button = element.getBoundingClientRect()
-                const nav = element.closest('[data-topbar-navigation]')!
+                const nav = element.closest('[data-slot="shell-top-bar-leading"]')!
                 const port = nav.getBoundingClientRect()
                 const titleBox = element
-                  .closest('[data-workspace-topbar]')!
+                  .closest('[data-slot="shell-top-bar"]')!
                   .querySelector('[data-topbar-title]')!
                   .getBoundingClientRect()
                 const caret = element.querySelector(':scope > svg')!.getBoundingClientRect()
-                const divider = nav
-                  .querySelector('[data-topbar-view-divider]')!
+                const divider = document
+                  .querySelector('[data-slot="shell-top-bar-divider"]')!
                   .getBoundingClientRect()
                 return (
                   nav.scrollLeft === 0 &&
@@ -4356,13 +4359,16 @@ test('desktop workspace selector fits its navigation track before focus', async 
           'aria-label',
           `Switch workspace, current: ${currentWorkspace.name}`
         )
-        const rect = await title.boundingBox()
-        expect(rect).not.toBeNull()
-        if (!open) closedTitle = { x: rect!.x, width: rect!.width }
-        else {
-          expect(rect!.x).toBe(closedTitle!.x)
-          expect(rect!.width).toBe(closedTitle!.width)
-        }
+        // The shared bar's divider sits on the sidebar's edge while it is open, so the
+        // title follows the divider rather than holding one position.
+        expect(
+          await title.evaluate((element) => {
+            const divider = document
+              .querySelector('[data-slot="shell-top-bar-divider"]')!
+              .getBoundingClientRect()
+            return element.getBoundingClientRect().left >= divider.right
+          })
+        ).toBe(true)
       }
       await selector.focus()
       await page.keyboard.press('Enter')
@@ -4377,7 +4383,7 @@ test('desktop workspace selector fits its navigation track before focus', async 
 test('top bar reflows every control at phone widths with enlarged text', async ({ page }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/?view=chat')
-  const toolbar = page.getByLabel('Workspace toolbar')
+  const toolbar = page.getByLabel('Adea toolbar')
   const controls = [
     toolbar.getByRole('button', { name: 'Back', exact: true }),
     toolbar.getByRole('button', { name: 'Forward', exact: true }),
@@ -4410,7 +4416,7 @@ test('top bar reflows every control at phone widths with enlarged text', async (
           () =>
             control.evaluate((element) => {
               const rect = element.getBoundingClientRect()
-              const bar = element.closest('[data-workspace-topbar]')!.getBoundingClientRect()
+              const bar = element.closest('[data-slot="shell-top-bar"]')!.getBoundingClientRect()
               return (
                 rect.left >= 0 &&
                 rect.right <= window.innerWidth &&
@@ -4488,8 +4494,8 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
 }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/?view=dev&devE2e=preserved')
-  const toolbar = page.getByLabel('Workspace toolbar')
-  const navigation = toolbar.locator('[data-topbar-navigation][data-dev-actions]')
+  const toolbar = page.getByLabel('Adea toolbar')
+  const navigation = toolbar.locator('.workspace-topbar__content[data-dev-actions]')
   const paneMount = toolbar.locator('.workspace-topbar__view-actions')
   const closeAll = paneMount.locator('button[data-close-all]')
   const paneActions = [
@@ -4532,8 +4538,10 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
           () =>
             control.evaluate((element) => {
               const rect = element.getBoundingClientRect()
-              const bar = element.closest('[data-workspace-topbar]')!.getBoundingClientRect()
-              const port = element.closest('[data-topbar-navigation]')?.getBoundingClientRect()
+              const bar = element.closest('[data-slot="shell-top-bar"]')!.getBoundingClientRect()
+              const port = element
+                .closest('[data-slot="shell-top-bar-leading"]')
+                ?.getBoundingClientRect()
               return (
                 rect.left >= 0 &&
                 rect.right <= window.innerWidth &&
@@ -4603,7 +4611,7 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
   expect(
     await reopen.evaluate((element) => {
       const rect = element.getBoundingClientRect()
-      const port = element.closest('[data-topbar-navigation]')!.getBoundingClientRect()
+      const port = element.closest('.workspace-topbar__content')!.getBoundingClientRect()
       return rect.right > port.right
     }),
     'Enabled Reopen starts clipped in a real overflow case'
@@ -4615,7 +4623,7 @@ test('phone Dev toolbar retains its focus-aware action scroller with enlarged te
     .poll(() =>
       reopen.evaluate((element) => {
         const rect = element.getBoundingClientRect()
-        const port = element.closest('[data-topbar-navigation]')!.getBoundingClientRect()
+        const port = element.closest('.workspace-topbar__content')!.getBoundingClientRect()
         return (
           rect.left >= port.left &&
           rect.right <= port.right &&
@@ -4637,7 +4645,7 @@ test('optional apps open actual task and source control views without hiding the
 }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/?view=chat')
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   await rail.getByRole('button', { name: 'App Library', exact: true }).click()
   const library = page.getByRole('main', { name: 'App Library' })
   // This returning-user fixture explicitly enables Kanban for task navigation.
@@ -4673,7 +4681,7 @@ test('optional apps open actual task and source control views without hiding the
 test('all-off stale links remain in Library while enabling the first app', async ({ page }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/?view=chat')
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   await rail.getByRole('button', { name: 'App Library', exact: true }).click()
   const library = page.getByRole('main', { name: 'App Library' })
   for (const name of ['Virtual', 'Chat', 'Dev', 'Kanban'])
@@ -4692,7 +4700,7 @@ test('Kanban leaves the prior Chat surface intact and rail keyboard reorders per
 }) => {
   await mockConnectedWorkspace(page)
   await page.goto('/?view=chat')
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   const views = rail.getByRole('group', { name: 'Workspace views' })
   await page.getByRole('button', { name: 'Agents', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
@@ -4728,7 +4736,7 @@ test('App Library drag and keyboard ordering shares rail placements and persists
   await page.goto('/?view=chat&app=library')
   const library = page.getByRole('main', { name: 'App Library' })
   const views = page
-    .getByRole('navigation', { name: 'Global navigation' })
+    .getByRole('navigation', { name: 'Adea navigation' })
     .getByRole('group', { name: 'Workspace views' })
 
   const appOrder = () =>
@@ -4846,7 +4854,7 @@ test('Rail drag-and-drop reorders views across disabled apps and persists after 
   await page.goto('/?view=chat&app=library')
   const library = page.getByRole('main', { name: 'App Library' })
   const views = page
-    .getByRole('navigation', { name: 'Global navigation' })
+    .getByRole('navigation', { name: 'Adea navigation' })
     .getByRole('group', { name: 'Workspace views' })
   await expect(
     library.getByRole('button', { name: 'Move Virtual left', exact: true })
@@ -4877,7 +4885,7 @@ test('themed shell and Library remain usable across desktop and narrow layouts',
   await mockConnectedWorkspace(page)
   await page.goto('/?view=chat&app=library')
   const library = page.getByRole('main', { name: 'App Library' })
-  const toolbar = page.getByLabel('Workspace toolbar')
+  const toolbar = page.getByLabel('Adea toolbar')
   await expect(library).toBeVisible()
   const light = await toolbar.evaluate((element) => getComputedStyle(element).backgroundColor)
   await page.screenshot({ path: testInfo.outputPath('library-light-desktop.png') })
@@ -4907,7 +4915,7 @@ test('themed shell and Library remain usable across desktop and narrow layouts',
   await page.mouse.move(0, 0)
   await page.screenshot({ path: testInfo.outputPath('library-dark-mobile.png') })
   await page
-    .getByRole('navigation', { name: 'Global navigation' })
+    .getByRole('navigation', { name: 'Adea navigation' })
     .getByRole('button', { name: 'Virtual view', exact: true })
     .click()
   // The shared navigation stays closed across view switches below 48rem —
@@ -4934,7 +4942,7 @@ test('integrated chrome stays keyboard-operable under reduced motion and transpa
   // not pixel baselines: the visual lane owns regression baselines.
   await page.emulateMedia({ reducedMotion: 'reduce', reducedTransparency: 'reduce' })
   await page.goto('/?view=chat')
-  const toolbar = page.getByLabel('Workspace toolbar')
+  const toolbar = page.getByLabel('Adea toolbar')
   await expect(toolbar).toBeVisible()
   // The OS backstops hold: frost clamps to an opaque surface and the
   // workspace surface collapses its motion to the near-zero duration the
@@ -4968,7 +4976,7 @@ test('integrated chrome stays keyboard-operable under reduced motion and transpa
 
   // The Library opens from the rail by keyboard and stays operable.
   const libraryButton = page
-    .getByRole('navigation', { name: 'Global navigation' })
+    .getByRole('navigation', { name: 'Adea navigation' })
     .getByRole('button', { name: 'App Library', exact: true })
   await libraryButton.focus()
   await page.keyboard.press('Enter')
@@ -5043,7 +5051,7 @@ test('repeated Chat and Library transitions release workspace event listeners', 
   })
   await mockWorkspace(page)
   await page.goto('/?view=chat')
-  const rail = page.getByRole('navigation', { name: 'Global navigation' })
+  const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   const cycle = async () => {
     await rail.getByRole('button', { name: 'App Library', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'App Library', exact: true })).toBeVisible()
@@ -5070,7 +5078,7 @@ test('App Library tiles retain readable content and actions in narrow and enlarg
   await mockConnectedWorkspace(page)
   await page.goto('/?view=chat')
   await page
-    .getByRole('navigation', { name: 'Global navigation' })
+    .getByRole('navigation', { name: 'Adea navigation' })
     .getByRole('button', { name: 'App Library', exact: true })
     .click()
   const library = page.getByRole('main', { name: 'App Library' })

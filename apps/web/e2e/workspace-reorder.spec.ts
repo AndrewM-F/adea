@@ -112,7 +112,7 @@ const menuOrder = async (page: Page) => {
 test('moving a workspace saves the whole order and the menu follows it', async ({ page }) => {
   const { saved } = await mockWorkspaces(page)
   await page.goto('/', { timeout: 60_000 })
-  await expect(page.getByRole('navigation', { name: 'Global navigation' })).toBeVisible({
+  await expect(page.getByRole('navigation', { name: 'Adea navigation' })).toBeVisible({
     timeout: 60_000,
   })
   expect(await menuOrder(page)).toEqual(['Home', 'Alpha', 'Beta'])
@@ -147,7 +147,7 @@ test('a failed save shows an error and keeps the order', async ({ page }) => {
     route.fulfill({ status: 503, contentType: 'application/json', json: { code: 'unavailable' } })
   )
   await page.goto('/', { timeout: 60_000 })
-  await expect(page.getByRole('navigation', { name: 'Global navigation' })).toBeVisible({
+  await expect(page.getByRole('navigation', { name: 'Adea navigation' })).toBeVisible({
     timeout: 60_000,
   })
   await switcher(page).click()
@@ -165,7 +165,7 @@ test('a stale reorder is refused, the membership refreshes, and the retry succee
 }) => {
   const { saved, server, listRequests } = await mockWorkspaces(page)
   await page.goto('/', { timeout: 60_000 })
-  await expect(page.getByRole('navigation', { name: 'Global navigation' })).toBeVisible({
+  await expect(page.getByRole('navigation', { name: 'Adea navigation' })).toBeVisible({
     timeout: 60_000,
   })
   await switcher(page).click()

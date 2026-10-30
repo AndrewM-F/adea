@@ -79,7 +79,7 @@ html {
   transition: background 200ms ease;
 }
 
-[data-workspace-topbar],
+[data-slot='shell-top-bar'],
 .workspace-scene-caption {
   pointer-events: auto;
 }

@@ -48,7 +48,7 @@ test('a ?workspace= link selects the target, and a later revisit by ID selects i
 
   // First visit: the link selects the target and is consumed.
   await page.goto(`/?workspace=${encodeURIComponent(targetId)}`, { timeout: 120_000 })
-  await expect(page.getByRole('navigation', { name: 'Global navigation' })).toBeVisible({
+  await expect(page.getByRole('navigation', { name: 'Adea navigation' })).toBeVisible({
     timeout: 120_000,
   })
   await expect(page).toHaveTitle(targetTitle, { timeout: 60_000 })
@@ -63,7 +63,7 @@ test('a ?workspace= link selects the target, and a later revisit by ID selects i
 
   // Navigate away to the default entry, then come back with the same workspace ID.
   await page.goto('/', { timeout: 120_000 })
-  await expect(page.getByRole('navigation', { name: 'Global navigation' })).toBeVisible({
+  await expect(page.getByRole('navigation', { name: 'Adea navigation' })).toBeVisible({
     timeout: 120_000,
   })
   await page.goto(`/?workspace=${encodeURIComponent(targetId)}`, { timeout: 120_000 })

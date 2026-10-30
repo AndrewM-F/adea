@@ -30,7 +30,7 @@ test('a guest can use a workspace before opening the optional persistence flow',
   await expect(userMenu).toBeVisible({ timeout: 20_000 })
   await expect(userMenu.locator('svg.lucide-user-round')).toHaveCount(1)
   // A fresh guest requesting a disabled optional view lands in Chat.
-  const freshRail = page.getByRole('navigation', { name: 'Global navigation' })
+  const freshRail = page.getByRole('navigation', { name: 'Adea navigation' })
   await expect(freshRail.getByRole('button', { name: 'Chat view', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true'
@@ -41,7 +41,7 @@ test('a guest can use a workspace before opening the optional persistence flow',
   await expect(page.getByRole('button', { name: 'Open character designer' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Open user menu for Sign in' })).toHaveCount(0)
   await expect(page.locator('.workspace-statusbar')).toHaveCount(0)
-  await expect(page.getByLabel('Workspace toolbar')).toBeVisible()
+  await expect(page.getByLabel('Adea toolbar')).toBeVisible()
 
   // Workspaces are switched from the top bar's switcher; the rail keeps only
   // the static product mark.
@@ -59,7 +59,7 @@ test('a guest can use a workspace before opening the optional persistence flow',
   ]) {
     await page.setViewportSize(viewport)
     const layout = await page.evaluate(() => {
-      const rail = document.querySelector<HTMLElement>('[data-global-rail]')!
+      const rail = document.querySelector<HTMLElement>('[data-slot="shell-rail"]')!
       const surface = document.querySelector<HTMLElement>('.workspace-frame__surface')!
       const railBox = rail.getBoundingClientRect()
       const surfaceBox = surface.getBoundingClientRect()
@@ -244,7 +244,7 @@ test('workspace search shortcut repeatedly focuses the disabled-chat App Library
     timeout: 20_000,
   })
   await page
-    .getByRole('navigation', { name: 'Global navigation' })
+    .getByRole('navigation', { name: 'Adea navigation' })
     .getByRole('button', { name: 'App Library', exact: true })
     .click()
   await expect(library).toBeVisible()
