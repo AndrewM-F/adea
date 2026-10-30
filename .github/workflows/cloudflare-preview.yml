@@ -24,8 +24,8 @@ permissions:
 #
 # `scripts/preview-availability.mjs` applies the same rules as `previewEnv` in
 # apps/web/cloudflare.config.ts. The selection is read from repository variables.
-# The shared deploy workflow does not forward them to the build yet, so a `configured` run fails
-# closed at the build until a reviewed change passes them in (see apps/web/CLOUDFLARE.md).
+# The configured preview job passes them through `build-env`, which the shared workflow
+# scopes to the Worker build process; the unavailable path still verifies fail-closed behavior.
 jobs:
   availability:
     name: Cloudflare Preview / availability
@@ -141,7 +141,7 @@ jobs:
     if: >-
       github.event.pull_request.draft == false &&
       needs.availability.outputs.state == 'configured'
-    uses: 0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@v1.49.0
+    uses: 0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@v1.52.0
     permissions:
       contents: read
       deployments: write
@@ -153,6 +153,15 @@ jobs:
       build-script: build:cloudflare
       bun-version: 1.4.4
       environment: Preview - adea-web
+      build-env: >-
+        {
+          "ADEA_PREVIEW_HYPERDRIVE_ID": ${{ toJSON(vars.ADEA_PREVIEW_HYPERDRIVE_ID || '') }},
+          "ADEA_PREVIEW_SECRETS_STORE_ID": ${{ toJSON(vars.ADEA_PREVIEW_SECRETS_STORE_ID || '') }},
+          "ADEA_PREVIEW_DATABASE_URL_SECRET": ${{ toJSON(vars.ADEA_PREVIEW_DATABASE_URL_SECRET || '') }},
+          "ADEA_PREVIEW_AUTH_BASE_URL_SECRET": ${{ toJSON(vars.ADEA_PREVIEW_AUTH_BASE_URL_SECRET || '') }},
+          "ADEA_PREVIEW_AUTH_COOKIE_SECRET_NAME": ${{ toJSON(vars.ADEA_PREVIEW_AUTH_COOKIE_SECRET_NAME || '') }},
+          "ADEA_PREVIEW_AUTH_TRUSTED_ORIGINS_SECRET": ${{ toJSON(vars.ADEA_PREVIEW_AUTH_TRUSTED_ORIGINS_SECRET || '') }}
+        }
     secrets:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

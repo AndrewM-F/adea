@@ -46,11 +46,13 @@ blocked: no isolated preview resources are configured`). It does not fall back
 to production bindings, and it does not publish an assets-only Worker: that
 Worker serves the static client but answers every API route with a 500, and a
 green Preview check for it would claim a working preview that does not exist.
-Today the shared `cloudflare-deploy.yml@v1.47.1` workflow takes no selection,
-so a deployment attempt fails at the build until isolated preview resources
-exist and a reviewed change passes them in. Creating those resources is a
-separate decision. The Preview check is not a required status check, so
-merging is not blocked by it.
+The Preview caller uses `cloudflare-deploy.yml@v1.52.0` and passes the six
+selected values through its `build-env` input. Code Foundry restricts that
+input to the six `ADEA_PREVIEW_*` names and exposes them only to the Worker
+build process. The caller still runs the `unavailable` guard path when no
+selection is configured; it does not create preview resources. Creating those
+resources is a separate decision. The Preview check is not a required status
+check, so merging is not blocked by it.
 
 `cloudflare-preview.yml` reports one of three outcomes, decided by
 `scripts/preview-availability.mjs` with the same rules as `previewEnv`:
@@ -89,10 +91,11 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
 2. **GitHub Actions deployment.** The repository-owned
    `.github/workflows/cloudflare-preview.yml` and
    `.github/workflows/cloudflare-production.yml` call the shared Code Foundry
-   Cloudflare workflow at `v1.39.3`. This release packages the production Build
-   Output before the prebuilt upload; `v1.36.4` omitted that step and failed
-   with "no root config found" despite a successful Vite build. Configure these
-   repository secrets:
+   Cloudflare workflow. The Preview caller pins `v1.52.0` to pass the validated
+   preview selection only to the build; the production caller currently pins
+   `v1.49.0`. Earlier release `v1.36.4` omitted the production Build Output
+   before prebuilt upload and failed with "no root config found" despite a
+   successful Vite build. Configure these repository secrets:
    - `CLOUDFLARE_API_TOKEN`: scoped to deploy the `octy-web` Worker
    - `CLOUDFLARE_ACCOUNT_ID`: `aa2dc82d7e02aff12b77800a8201df3f`
      The workflows pass `deploy-tool: cf`: production runs

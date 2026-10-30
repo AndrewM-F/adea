@@ -96,12 +96,12 @@ describe('cloudflare-preview.yml outcomes', () => {
     expect(workflowText).not.toMatch(/\bexit 0\b/)
   })
 
-  test('the deploy job is the unchanged shared workflow with the credentials, and only it', () => {
+  test('the preview job passes only the validated selection to the shared build workflow', () => {
     const preview = workflow.jobs.preview
     expect(preview.uses).toBe(
-      '0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@v1.49.0'
+      '0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@v1.52.0'
     )
-    expect(preview.with).toEqual({
+    expect(preview.with).toMatchObject({
       mode: 'preview',
       'deploy-tool': 'cf',
       'working-directory': 'apps/web',
@@ -110,14 +110,30 @@ describe('cloudflare-preview.yml outcomes', () => {
       'bun-version': '1.4.4',
       environment: 'Preview - adea-web',
     })
+    expect(Object.keys(preview.with).toSorted()).toEqual([
+      'build-env',
+      'build-script',
+      'bun-version',
+      'deploy-tool',
+      'environment',
+      'install-working-directory',
+      'mode',
+      'working-directory',
+    ])
+    const buildEnv = preview.with['build-env'] as string
+    const buildEnvNames = [...buildEnv.matchAll(/"(ADEA_PREVIEW_[A-Z_]+)":/g)].map(
+      ([, name]) => name
+    )
+    expect(buildEnvNames.toSorted()).toEqual(Object.values(PREVIEW_SELECTION).toSorted())
+    for (const name of Object.values(PREVIEW_SELECTION)) {
+      const expression = '${{ toJSON(vars.' + name + " || '') }}"
+      expect(buildEnv).toContain(`"${name}": ${expression}`)
+    }
     expect(Object.keys(preview.secrets).toSorted()).toEqual([
       'CLOUDFLARE_ACCOUNT_ID',
       'CLOUDFLARE_API_TOKEN',
     ])
-    // The selection is not forwarded to the build, so a configured run still fails closed at it.
-    expect(JSON.stringify(preview.with) + JSON.stringify(preview.secrets)).not.toContain(
-      'ADEA_PREVIEW_'
-    )
+    expect(JSON.stringify(preview.secrets)).not.toContain('ADEA_PREVIEW_')
     expect(preview.permissions).toEqual({ contents: 'read', deployments: 'write' })
   })
 
