@@ -6,9 +6,10 @@ import { cloudflare } from '@cloudflare/vite-plugin'
 import { tanstackStart } from '@tanstack/solid-start/plugin/vite'
 import tailwindcss from '@tailwindcss/postcss'
 import { forbiddenClientModule, PUBLIC_ENV_NAMES } from './start/client-policy.mjs'
-import { selectiveUiSourcePlugin } from './start/ui-tailwind-sources'
 import { publicFontAssetDirectories } from './start/public-font-assets'
 import { solidPlugins } from './start/solid-compile'
+import { lucideDevShimCheck } from './start/lucide-dev-shim-check'
+import { adeaTailwindSources } from './start/tailwind-sources'
 
 const root = fileURLToPath(new URL('.', import.meta.url))
 const repositoryRoot = fileURLToPath(new URL('../../', import.meta.url)).replaceAll('\\', '/')
@@ -357,7 +358,10 @@ export default defineConfig(({ command }) => ({
     betterAuthBrowserEnv(),
     // The same reachable source graph checks the curated dev shim before the
     // web server starts, and again when source or shim files change.
-    selectiveUiSourcePlugin(root, { checkLucideDevShim: true }),
+    adeaTailwindSources(root, {
+      watch: ['start/lucide-solid-dev-shim.jsx'],
+      check: lucideDevShimCheck(root),
+    }),
     protectClientGraph(),
   ],
 }))

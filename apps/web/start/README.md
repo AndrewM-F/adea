@@ -112,9 +112,8 @@ bun run --cwd apps/web start:test:auth-worker # Local auth Worker test without b
 `start:verify` builds first because the tracked route tree is generated; rebuild
 it after adding a route before running typecheck. `start:check-bundle` reads the compiled client output plus the build
 plugin's module evidence and fails rather than reporting success without them.
-Web and canonical desktop builds also run `start:check-ui-sources` (the desktop
-build passes `--desktop`) to verify selective UI source coverage against the
-rendered-module report.
+Web and canonical desktop client builds fail if they render a shared UI module
+the selective Tailwind sources missed (`@adea-ai/ui/vite` checks the bundle).
 The client graph disallows database, auth-server, and Worker-entry modules;
 only four explicitly public environment variables are substituted (no blanket
 `process.env` or `VITE_*` export).
