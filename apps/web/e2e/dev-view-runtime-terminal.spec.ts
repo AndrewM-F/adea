@@ -158,6 +158,17 @@ test('later unbound terminal splits do not duplicate the primary terminal', asyn
   ])
 })
 
+test('restoring a split-node focus repairs it before the next user split', async ({ page }) => {
+  await openHarness(page, 'restore-split-focus')
+  await expect(page.locator('[data-pane-id="explicit-terminal"]')).toBeVisible({ timeout: 30_000 })
+  await expect(page.locator('[data-pane-id="primary-terminal"]')).toBeVisible()
+  await expect(page.locator('[data-pane-id]')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Split pane', exact: true }).click()
+  await expect(page.locator('[data-pane-id]')).toHaveCount(3)
+  await expect(page.locator('[data-pane-id="explicit-terminal"]')).toBeVisible()
+  await expect(page.locator('[data-pane-id="primary-terminal"]')).toBeVisible()
+})
+
 test('reopening a closed terminal pane reattaches the same live terminal in this window', async ({
   page,
 }) => {

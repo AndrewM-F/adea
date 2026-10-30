@@ -21,6 +21,39 @@ test.beforeEach(async ({ page }) => {
   await mountWorkspaceUpdatesHarness(page)
 })
 
+test('a nullable native offer cannot install until a later check supplies its version', async ({
+  page,
+}) => {
+  await mountWorkspaceUpdatesHarness(page, '?initial=incomplete')
+  await page.getByRole('button', { name: 'User settings, update available' }).click()
+  await page.getByRole('menuitem', { name: 'Updates, update available' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Version & updates' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Check latest version' })).toBeEnabled()
+  await expect(dialog.getByRole('button', { name: 'Install and restart' })).toHaveCount(0)
+  await expect(dialog.getByText('Adea is up to date.')).toHaveCount(0)
+  const harness = () =>
+    page.evaluate(() =>
+      (
+        window as unknown as {
+          updatesHarness: { installs(): unknown[] }
+        }
+      ).updatesHarness.installs()
+    )
+  expect(await harness()).toEqual([])
+  await page.evaluate(() =>
+    (
+      window as unknown as {
+        updatesHarness: { completeOffer(): void }
+      }
+    ).updatesHarness.completeOffer()
+  )
+  await dialog.getByRole('button', { name: 'Check latest version' }).click()
+  await expect(dialog.getByText('Version 9.9.9 is ready')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Install and restart' }).click()
+  await expect.poll(harness).toEqual([{ expectedVersion: '9.9.9', approved: true, restart: true }])
+})
+
 test('keeps the boot badge seed while delaying the visual dialog until first open', async ({
   page,
 }) => {

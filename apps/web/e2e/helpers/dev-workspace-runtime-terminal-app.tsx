@@ -316,7 +316,7 @@ const runtime: DevRuntimeService = {
 }
 
 const storage = new Map<string, string>()
-if (scenario === 'explicit') {
+if (scenario === 'explicit' || scenario === 'restore-split-focus') {
   const key = layoutStorageKeyV2(scope, projectId, primarySessionId)
   storage.set(
     key,
@@ -395,6 +395,11 @@ if (scenario === 'explicit') {
       focusTargetId: 'primary-terminal',
     })
   )
+  if (scenario === 'restore-split-focus') {
+    const saved = JSON.parse(storage.get(key)!)
+    saved.focusTargetId = 'explicit-split'
+    storage.set(key, JSON.stringify(saved))
+  }
 }
 
 const harness = {
@@ -431,7 +436,7 @@ function mount() {
       <DevWorkspaceEntry
         runtime={runtime}
         projectNames={new Map([[projectId, 'Terminal integration project']])}
-        {...(scenario === 'explicit'
+        {...(scenario === 'explicit' || scenario === 'restore-split-focus'
           ? {
               storage: {
                 getItem: (key: string) => storage.get(key) ?? null,

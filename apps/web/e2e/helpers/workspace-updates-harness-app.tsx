@@ -17,12 +17,15 @@ import type { UpdateChannelSetting } from '@adea-ai/workspace-ui/platform'
  * this way for its fast downloads) until the harness settles it.
  */
 const updaterState = {
-  phase:
-    new URLSearchParams(window.location.search).get('initial') === 'available'
-      ? 'available'
-      : 'current',
+  phase: ['available', 'incomplete'].includes(
+    new URLSearchParams(window.location.search).get('initial') ?? ''
+  )
+    ? 'available'
+    : 'current',
   channel: 'stable' as UpdateChannelSetting,
   channelCheckMode: false,
+  incomplete: new URLSearchParams(window.location.search).get('initial') === 'incomplete',
+  installs: [] as unknown[],
   releaseInstall: undefined as (() => void) | undefined,
 }
 let statusReads = 0
@@ -41,11 +44,12 @@ function updateSnapshot() {
   const available = updaterState.phase === 'available'
   return {
     current_version: '1.0.0',
-    available_version: available
-      ? updaterState.channel === 'dev'
-        ? '9.9.9-dev.17'
-        : '9.9.9'
-      : null,
+    available_version:
+      available && !updaterState.incomplete
+        ? updaterState.channel === 'dev'
+          ? '9.9.9-dev.17'
+          : '9.9.9'
+        : null,
     release_date: null,
     release_notes: null,
     changelog: '',
@@ -59,7 +63,7 @@ function updateSnapshot() {
 }
 
 ;(window as unknown as { __adeaDesktop?: unknown }).__adeaDesktop = {
-  invoke: async (command: string) => {
+  invoke: async (command: string, args: unknown) => {
     if (command === 'adea_app_version') return '1.0.0'
     if (command === 'desktop_update_status') {
       statusReads += 1
@@ -72,6 +76,7 @@ function updateSnapshot() {
       return updateSnapshot()
     }
     if (command === 'desktop_update_install') {
+      updaterState.installs.push(args)
       updaterState.phase = 'downloading'
       return new Promise((resolve) => {
         updaterState.releaseInstall = () => {
@@ -94,6 +99,12 @@ function updateSnapshot() {
 ;(window as unknown as { updatesHarness?: unknown }).updatesHarness = {
   statusReads() {
     return statusReads
+  },
+  completeOffer() {
+    updaterState.incomplete = false
+  },
+  installs() {
+    return updaterState.installs
   },
   settleInstall() {
     const release = updaterState.releaseInstall
