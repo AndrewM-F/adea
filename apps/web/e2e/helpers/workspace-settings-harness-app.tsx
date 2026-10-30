@@ -230,8 +230,8 @@ const initialWorkspace: WorkspaceSummary = {
  * needs the theme provider the app always mounts, so it is listed only when the
  * spec asks for that provider. The deep link (#settings/<section>) the dialog reads on
  * open decides the active tab, so the spec opens this page straight onto the
- * section it exercises. The workspace sections (`#settings/workspace-*`, and the
- * retired `#workspace-settings/<section>` links) open in this same dialog.
+ * section it exercises. The workspace sections (`#settings/workspace-*`) open in
+ * this same dialog.
  */
 function Harness() {
   const themeProvider =

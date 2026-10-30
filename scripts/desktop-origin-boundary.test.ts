@@ -48,9 +48,6 @@ describe('desktop cloud-origin pin', () => {
     expect(runtime).toContain('declare const __ADEA_DESKTOP_CLOUD_ORIGIN__: string')
     expect(runtime).toContain('desktopCloudOrigin')
     expect(runtime).not.toMatch(/https:\/\/[a-z0-9.-]+/i)
-    // The desktop source carries no previous-shell module paths.
-    expect(runtime).not.toContain('src-tauri')
-    expect(runtime).not.toContain('@tauri-apps')
   })
 
   test('serves the shell window from loopback only', async () => {

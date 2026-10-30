@@ -4,13 +4,11 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 import {
   appearanceSettingsPlacement,
   isWorkspaceScopedSection,
-  settingsSectionAlias,
   settingsSectionForWorkspaceSection,
   settingsSectionGroups,
   settingsSectionHash,
   settingsSections,
   workspaceScopedSettingsSections,
-  workspaceSettingsSectionFromHash,
   workspaceSettingsSectionLabels,
   workspaceSettingsSections,
 } from '../../src/settings-section'
@@ -90,45 +88,11 @@ describe('Adea settings sections', () => {
   })
 })
 
-describe('retired settings deep links', () => {
-  test('the retired workspace-settings links land on the matching Workspaces section', () => {
-    expect(settingsSectionAlias('#workspace-settings/memory')).toBe('workspace-memory')
-    expect(settingsSectionAlias('#workspace-settings')).toBe('workspace-general')
-    expect(settingsSectionAlias('#workspace-settings/not-a-section')).toBe('workspace-general')
-    expect(settingsSectionAlias('#settings/workspace')).toBe('workspace-general')
-    expect(settingsSectionAlias('#settings/connections')).toBe('workspace-connections')
-  })
-
-  test('leaves canonical Settings links to the framework', () => {
-    for (const hash of ['', '#settings', '#settings/account', '#settings/privacy-data', '#dev'])
-      expect(settingsSectionAlias(hash)).toBeUndefined()
-  })
-
+describe('workspace settings sections', () => {
   test('lists General, Memory and Connections in order', () => {
     expect(workspaceSettingsSections).toEqual(['general', 'memory', 'connections'])
     expect(
       workspaceSettingsSections.map((section) => workspaceSettingsSectionLabels[section])
     ).toEqual(['General', 'Memory', 'Connections'])
-  })
-
-  test('maps the retired app Settings links onto the matching section', () => {
-    expect(workspaceSettingsSectionFromHash('#settings/workspace')).toBe('general')
-    expect(workspaceSettingsSectionFromHash('#settings/memory')).toBe('memory')
-    expect(workspaceSettingsSectionFromHash('#settings/skills')).toBeUndefined()
-    expect(workspaceSettingsSectionFromHash('#settings/connections')).toBe('connections')
-  })
-
-  test('leaves app Settings and unrelated hashes alone', () => {
-    for (const hash of [
-      '',
-      '#settings',
-      '#settings/account',
-      '#settings/privacy-data',
-      '#settings/constructor',
-      '#settings/memory/extra',
-      '#workspace-settingsx',
-      '#dev-center',
-    ])
-      expect(workspaceSettingsSectionFromHash(hash)).toBeUndefined()
   })
 })

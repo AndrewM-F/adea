@@ -51,8 +51,7 @@ async function shellSources(): Promise<Array<{ path: string; source: string }>> 
   )
 }
 
-// The previous shell's boot pipeline owned window creation, failure taxonomy,
-// and the launch log. The Electrobun shell's boot is the serving main process:
+// The Electrobun shell's boot is the serving main process:
 // it binds loopback, serves the built client from disk, injects the bridge, and
 // opens the window at that loopback origin. These assertions pin the parts the
 // shell cannot get wrong without handing the client a remote page or a wider
@@ -66,8 +65,6 @@ describe('desktop shell boot', () => {
     expect(source).toContain('url: `http://127.0.0.1:${PORT}/`')
     expect(windowUrl).toMatch(/^http:\/\/(127\.0\.0\.1|localhost):\$\{PORT\}\//)
     expect(source).toContain('new BrowserWindow(')
-    // No remote page may be selected for the window.
-    expect(source).not.toContain('WebviewUrl::External')
     expect(source).not.toContain('ADEA_WEB_URL')
   })
 

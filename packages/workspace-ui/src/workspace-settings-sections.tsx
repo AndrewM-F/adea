@@ -111,7 +111,6 @@ export function workspaceSettingsSections(options: {
 
 export {
   appearanceSettingsPlacement,
-  settingsSectionAlias,
   settingsSectionHash,
   type SettingsSection,
 } from './settings-section'

@@ -32,7 +32,6 @@ import {
   desktopCapabilityProvider,
   desktopSettingsProvider,
   registerDesktopWindowSurfaceMirror,
-  systemTranscriptionProvider,
 } from '../lib/desktop-platform-services'
 
 // The glass appearance setting drives the native window's transparency
@@ -542,7 +541,6 @@ function DesktopWorkspace(props: {
     privateContent: localContentAuthority,
     plugins: props.plugins,
     settings: desktopSettingsProvider,
-    transcription: systemTranscriptionProvider,
     updates: {
       channel: () => invoke<UpdateChannelSetting>('desktop_update_channel'),
       setChannel: (channel) =>

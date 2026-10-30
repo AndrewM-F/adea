@@ -527,11 +527,6 @@ export function createCommandSurface(
     desktop_update_install: (args) => updates.install(parseUpdateInstall(args)),
     desktop_update_channel: () => updates.channel(),
     desktop_update_channel_save: (args) => updates.saveChannel(parseUpdateChannel(args)),
-    desktop_transcription_permission: () => 'denied',
-    desktop_transcription_start: () => {
-      throw new Error('transcription is not available in this shell yet')
-    },
-    desktop_transcription_cancel: () => null,
     // Local capability health. The shell has no native prerequisites to probe
     // in this lane yet, so the snapshot is an honest empty result.
     capability_snapshot: () => ({

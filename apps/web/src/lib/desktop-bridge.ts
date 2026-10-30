@@ -81,16 +81,3 @@ export async function pickDesktopFolder(): Promise<string | null> {
   const path = result?.paths?.[0]
   return typeof path === 'string' && path !== '' ? path : null
 }
-
-/** Streaming channel stub for transcription parity with the previous shell. */
-export class Channel<T> {
-  onmessage: ((message: T) => void) | null = null
-  constructor(onmessage?: (message: T) => void) {
-    // `onmessage` mirrors the DOM channel API this class shims; it is not an event target.
-    // oxlint-disable-next-line prefer-add-event-listener
-    this.onmessage = onmessage ?? null
-  }
-  send(): void {
-    throw new Error('channels are not supported by this shell yet')
-  }
-}

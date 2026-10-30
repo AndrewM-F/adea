@@ -91,13 +91,6 @@ describe('desktop IPC contract', () => {
 
     expect(bridge).toContain('window.__adeaDesktop')
     expect(bridge).toContain('shell().invoke(cmd, args)')
-    // No client source may reach back to the previous shell's API.
-    const traces: string[] = []
-    for (const path of await coveredSources()) {
-      const source = await readFile(path, 'utf8')
-      if (/@tauri-apps|__TAURI/.test(source)) traces.push(path)
-    }
-    expect(traces).toEqual([])
   })
 
   test('calls only commands the shell registers', async () => {

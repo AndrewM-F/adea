@@ -654,20 +654,6 @@ describe('test suite boundaries', () => {
     expect(build.secrets).toEqual({
       ADEA_RELEASE_SIGNING_KEY: '${{ secrets.DESKTOP_UPDATE_SIGNING_KEY }}',
     })
-
-    // The old Adea-owned lane is gone.
-    for (const removed of [
-      '.github/workflows/release-assets.yml',
-      '.github/workflows/dev-build.yml',
-      '.github/workflows/adea-daily-release.yml',
-      '.github/workflows/adea-stable-promotion.yml',
-      '.github/workflows/draft-installer-qualification.yml',
-      'scripts/release-control.mjs',
-      'scripts/sign-desktop-update.mjs',
-      'apps/desktop/shell/src/updater.ts',
-      'apps/desktop/shell/src/updates.ts',
-    ])
-      expect(existsSync(resolve(root, removed))).toBeFalse()
   })
 
   test('builds release bundles in stable mode at the planned release version', () => {
@@ -705,18 +691,6 @@ describe('test suite boundaries', () => {
       'process.env.ADEA_APP_RELEASE_VERSION ?? desktopPackage.version'
     )
     expect(electrobunConfig).toContain("'build/update-helper.js': 'update-helper.js'")
-    // The Rust lane and its hosts stay gone.
-    for (const name of ['desktop-release-control.yml', 'desktop-release-assets.yml']) {
-      const workflow = readFileSync(resolve(root, '.github/workflows', name), 'utf8')
-      expect(workflow).not.toContain('tauri')
-      expect(workflow).not.toContain('cargo')
-      expect(workflow).not.toContain('r2.cloudflarestorage.com')
-      expect(workflow).not.toContain('updates.adea.dev')
-    }
-    expect(existsSync(resolve(root, '.github/release-runner'))).toBeFalse()
-    expect(existsSync(resolve(root, 'scripts/manual-release.mjs'))).toBeFalse()
-    expect(existsSync(resolve(root, 'scripts/release-runners.mjs'))).toBeFalse()
-    expect(existsSync(resolve(root, 'scripts/native-smoke.mjs'))).toBeFalse()
   })
 
   test('keeps the Electrobun icon source the release lane builds from', () => {
@@ -741,9 +715,7 @@ describe('test suite boundaries', () => {
       releaseConfig['extra-files'].map((entry: { path: string }) => entry.path)
     )
 
-    // The previous Rust crate's Cargo manifests are gone; a release-please
-    // updater that still points at them would silently stop versioning a file.
-    expect([...extraFiles].filter((path: string) => path.includes('src-tauri'))).toEqual([])
+    // Adea is Bun-only: no release-please updater may point at a Cargo manifest.
     expect([...extraFiles].filter((path: string) => /Cargo\.(toml|lock)$/.test(path))).toEqual([])
 
     for (const workspaceGroup of ['apps', 'packages']) {

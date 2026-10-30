@@ -1,7 +1,4 @@
-import {
-  workspaceSettingsSectionFromHash,
-  type WorkspaceSettingsSection,
-} from './workspace-settings-section'
+import type { WorkspaceSettingsSection } from './workspace-settings-section'
 
 /**
  * Adea's Settings sections. The shared framework dialog owns the layout,
@@ -76,23 +73,12 @@ export function settingsSectionForWorkspaceSection(
   return `workspace-${section}`
 }
 
-/**
- * The section a retired link addresses: `#workspace-settings/<section>` and the
- * older `#settings/workspace|memory|connections` land on the matching Workspaces
- * section. Every other hash is left to the framework's `#settings/<section>`.
- */
-export function settingsSectionAlias(hash: string): WorkspaceScopedSettingsSection | undefined {
-  const workspaceSection = workspaceSettingsSectionFromHash(hash)
-  return workspaceSection ? settingsSectionForWorkspaceSection(workspaceSection) : undefined
-}
-
 /** The canonical deep link for a Settings section. */
 export function settingsSectionHash(section: string): string {
   return `#settings/${section}`
 }
 
 export {
-  workspaceSettingsSectionFromHash,
   workspaceSettingsSectionLabels,
   workspaceSettingsSections,
   type WorkspaceSettingsSection,

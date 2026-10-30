@@ -1,6 +1,5 @@
-// The workspace-scoped settings sections and their retired deep links. Kept apart
-// from the app Settings sections so the navigation entry, which reads these links
-// at startup, does not carry the app Settings section tables with it.
+// The workspace-scoped settings sections, kept apart from the app Settings
+// section tables.
 
 /** The workspace-scoped settings sections, listed under Settings' Workspaces group. */
 export const workspaceSettingsSections = ['general', 'memory', 'connections'] as const
@@ -11,37 +10,4 @@ export const workspaceSettingsSectionLabels: Readonly<Record<WorkspaceSettingsSe
   general: 'General',
   memory: 'Memory',
   connections: 'Connections',
-}
-
-const workspaceSettingsHashPrefix = '#workspace-settings'
-
-/**
- * App Settings sections that moved into the workspace sections, keyed by their
- * old `#settings/<section>` deep link so those links keep working.
- */
-const legacyWorkspaceSettingsSections: Readonly<Record<string, WorkspaceSettingsSection>> = {
-  workspace: 'general',
-  memory: 'memory',
-  connections: 'connections',
-}
-
-/**
- * The workspace settings section a retired hash addresses:
- * `#workspace-settings/<section>` (an unknown section falls back to General), or
- * one of the retired `#settings/workspace|memory|connections` links. `undefined`
- * when the hash is not a workspace settings link at all.
- */
-export function workspaceSettingsSectionFromHash(
-  hash: string
-): WorkspaceSettingsSection | undefined {
-  if (hash === workspaceSettingsHashPrefix || hash.startsWith(`${workspaceSettingsHashPrefix}/`)) {
-    const candidate = hash.slice(workspaceSettingsHashPrefix.length + 1)
-    return workspaceSettingsSections.includes(candidate as WorkspaceSettingsSection)
-      ? (candidate as WorkspaceSettingsSection)
-      : 'general'
-  }
-  const legacy = /^#settings\/([^/?#]+)$/.exec(hash)?.[1]
-  return legacy && Object.hasOwn(legacyWorkspaceSettingsSections, legacy)
-    ? legacyWorkspaceSettingsSections[legacy]
-    : undefined
 }

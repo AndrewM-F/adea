@@ -122,7 +122,7 @@ export const PACKAGE_RULES = {
     buildUnsetEnv: ['VP_RUN_NODE_CLIENT_PATH'],
     test: [
       'scripts/setup-source-contract-tests.mjs',
-      // `desktop-local-content.test.ts` and `desktop-transcription.test.ts` read the desktop shell source;
+      // `desktop-local-content.test.ts` reads the desktop shell source;
       // `cloudflare-config.test.ts` reads the preview and production workflows.
       'apps/desktop/shell/src/**',
       '.github/workflows/cloudflare-preview.yml',

@@ -3166,28 +3166,6 @@ test('the top-bar switcher opens the Settings Workspaces sections for the select
   expect(pageErrors).toEqual([])
 })
 
-for (const [legacy, section, tab] of [
-  ['workspace', 'workspace-general', 'General'],
-  ['memory', 'workspace-memory', 'Memory'],
-  ['connections', 'workspace-connections', 'Connections'],
-  ['workspace-settings/general', 'workspace-general', 'General'],
-] as const) {
-  test(`the retired #${legacy.includes('/') ? '' : 'settings/'}${legacy} link opens Settings at ${tab}`, async ({
-    page,
-  }) => {
-    await mockWorkspace(page)
-    await page.goto(legacy.includes('/') ? `/#${legacy}` : `/#settings/${legacy}`)
-    const details = page.getByRole('dialog', { name: 'Settings', exact: true })
-    await expect(details).toBeVisible()
-    await expect(details.getByRole('tab', { name: tab, exact: true })).toHaveAttribute(
-      'aria-selected',
-      'true'
-    )
-    // The retired link is rewritten to the canonical Settings hash.
-    await expect(page).toHaveURL(new RegExp(`#settings/${section}$`))
-  })
-}
-
 test('the appearance section keeps the ported Zeron composition', async ({ page }) => {
   await mockWorkspace(page)
   // The appearance editor is the settings section now (the rail entry is gone,

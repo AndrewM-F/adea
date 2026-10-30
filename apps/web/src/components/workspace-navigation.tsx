@@ -52,7 +52,6 @@ import {
 import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
 import {
   appearanceSettingsPlacement,
-  settingsSectionAlias,
   settingsSectionHash,
   workspaceSettingsSections,
   type SettingsSection,
@@ -477,11 +476,9 @@ export type WorkspaceNavigationProps = Readonly<{
   workspaces: readonly WorkspaceSummary[]
 }>
 
-/** Whether a location hash addresses Settings, canonically or through a retired link. */
+/** Whether a location hash addresses Settings. */
 function isSettingsLink(hash: string): boolean {
-  return (
-    hash === '#settings' || hash.startsWith('#settings/') || Boolean(settingsSectionAlias(hash))
-  )
+  return hash === '#settings' || hash.startsWith('#settings/')
 }
 
 /** The rail's live-region announcement for one applied move of `id`. */
@@ -1415,7 +1412,6 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     }),
     appearance: appearanceSettingsPlacement,
     defaultSection: 'account',
-    hashAlias: settingsSectionAlias,
     get open() {
       return settingsOpen() && Boolean(props.activeWorkspace)
     },

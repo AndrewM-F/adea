@@ -25,8 +25,6 @@ describe('desktop workspace HTTP boundary', () => {
     // The Electrobun shell's page origin comes first as the live desktop origin.
     expect(origins[0]).toBe(SHELL_ORIGIN)
     expect(origins).toContain('http://127.0.0.1:1420')
-    // The previous shell's URL scheme is a clean slate.
-    expect(origins).not.toContain('tauri://localhost')
     expect(
       desktopTrustedOrigins({
         DESKTOP_AUTH_TRUSTED_ORIGINS: SHELL_ORIGIN,
@@ -63,10 +61,10 @@ describe('desktop workspace HTTP boundary', () => {
     )
   })
 
-  test('refuses the previous shell URL scheme in configured origins', () => {
+  test('refuses a non-HTTP scheme in configured origins', () => {
     expect(() =>
       desktopTrustedOrigins({
-        DESKTOP_AUTH_TRUSTED_ORIGINS: 'tauri://localhost',
+        DESKTOP_AUTH_TRUSTED_ORIGINS: 'app://localhost',
         NODE_ENV: 'production',
       })
     ).toThrow('Desktop auth trusted origins are invalid')
