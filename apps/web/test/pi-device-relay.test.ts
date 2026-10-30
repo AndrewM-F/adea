@@ -15,6 +15,8 @@ import {
   type RelayNamespace,
 } from '../src/server/pi-device-relay'
 import { handlePiDeviceRelayConnect } from '../src/server/pi-device-relay-connect'
+import { readEnvelope } from '../src/server/control-plane-client'
+import { installedModelMetadataPort } from '../src/server/model-connections-sdk'
 
 const workspaceId = `wsp_${'0'.repeat(26)}`
 const runtimeNodeRefId = `rnr_${'2'.repeat(26)}`
@@ -309,4 +311,68 @@ test('a machine connects only with its own node key, for its own workspace, on t
   ])
     expect(response.status).toBe(404)
   expect(forwarded).toHaveLength(1)
+})
+
+test('model connections go to the machine; credentials never cross the relay', async () => {
+  const credential = { token: 'cp-credential', workspaceId }
+  const body = readEnvelope(
+    credential,
+    { requestId: `req_${'3'.repeat(26)}`, traceId: `trc_${'4'.repeat(26)}` },
+    'model-defaults.get',
+    {},
+    Date.parse('2026-10-30T15:00:00.000Z')
+  )
+  const answer = {
+    requestId: body.requestId,
+    correlation: body.correlation,
+    contractVersion: body.contractVersion,
+    data: { defaults: null },
+  }
+  const machine = namespace(
+    (request) =>
+      new Response(
+        JSON.stringify({
+          type: 'response',
+          id: request.id,
+          status: 200,
+          body: JSON.stringify(answer),
+        })
+      )
+  )
+  const origin: string[] = []
+  const originFetch = (async (input: RequestInfo | URL) => {
+    origin.push(String(input instanceof Request ? input.url : input))
+    return Response.json(answer)
+  }) as typeof fetch
+  const environment = { CONTROL_PLANE_ORIGIN: 'https://cp.example.test' }
+  await installedModelMetadataPort
+    .invoke('getModelDefaults', credential, body, {
+      environment,
+      fetch: originFetch,
+      piDeviceRelay: machine.relay,
+    } as never)
+    .catch(() => undefined)
+  expect(machine.seen.map((sent) => sent.path)).toEqual(['/v1/model-connections/defaults/get'])
+  expect(origin).toEqual([])
+
+  // No machine connected: the call goes to the Control Plane origin instead.
+  const offline = namespace(() => new Response(null, { status: 409 }))
+  await installedModelMetadataPort
+    .invoke('getModelDefaults', credential, body, {
+      environment,
+      fetch: originFetch,
+      piDeviceRelay: offline.relay,
+    } as never)
+    .catch(() => undefined)
+  expect(origin).toHaveLength(1)
+  expect(new URL(origin[0]!).pathname).toBe('/v1/model-connections/defaults/get')
+
+  // A key is only ever entered on the machine itself.
+  for (const path of ['create', 'rotate', 'revoke', 'list'])
+    await expect(
+      piDeviceRelayFetch(machine.relay, workspaceId)(
+        `https://pi-device-relay.invalid/v1/credentials/${path}`,
+        { method: 'POST', body: '{"secret":"sk-x"}' }
+      )
+    ).rejects.toThrow('PI_DEVICE_RELAY_REQUEST_REFUSED')
 })

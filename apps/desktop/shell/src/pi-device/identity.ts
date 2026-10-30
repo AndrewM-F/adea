@@ -7,6 +7,8 @@
 //   encryption  X25519, the node's command-encryption key (pairing requires one, distinct).
 //   hostSecret  the Pi host's CONTROL_PLANE_SECRET_ENCRYPTION_KEY, which seals the provider keys
 //               the user enters on this machine inside its local vault.
+//   localService Ed25519, the key the shell signs its own loopback calls to the Pi host with
+//               (local-credentials.ts); only this machine's host trusts it, and Adea never sees it.
 //
 // Each key is an HKDF expansion of the seed under its own label, so no derived key reveals another.
 import {
@@ -34,6 +36,9 @@ export type PiDeviceIdentity = Readonly<{
   encryptionPublicKey: string
   /** The Pi host's vault key, base64. */
   hostSecret: string
+  localServiceKey: KeyObject
+  /** Raw Ed25519 public key, base64url: the host's trusted key for `localServiceKey`. */
+  localServicePublicKey: string
 }>
 
 /** Reads the seed, minting it on first use. A store that cannot answer fails closed. */
@@ -72,10 +77,17 @@ export function derivePiDeviceIdentity(seed: Buffer): PiDeviceIdentity {
     format: 'der',
     type: 'pkcs8',
   })
+  const localServiceKey = createPrivateKey({
+    key: Buffer.concat([ED25519_PKCS8, derive(seed, 'local-service-v1')]),
+    format: 'der',
+    type: 'pkcs8',
+  })
   return Object.freeze({
     signingKey,
     signingPublicKey: rawPublic(createPublicKey(signingKey)),
     encryptionPublicKey: rawPublic(createPublicKey(encryptionKey)),
     hostSecret: derive(seed, 'host-secret-v1').toString('base64'),
+    localServiceKey,
+    localServicePublicKey: rawPublic(createPublicKey(localServiceKey)),
   })
 }

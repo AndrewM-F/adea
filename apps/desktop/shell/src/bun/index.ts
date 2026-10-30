@@ -89,6 +89,7 @@ import {
 } from './boot-supervision'
 import { devSidecarPlan, packagedSidecarPlan, type ShellSidecarPlan } from './boot-sidecar-plan'
 import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
+import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
 
 // The client is copied into the bundle (`electrobun.config.ts` build.copy), so
 // the packaged app serves `Resources/app/client`. Running from the repo
@@ -901,7 +902,15 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
           // The client's cloud traffic rides the same-origin proxy; the cloud's
           // desktop lane sees the trusted shell origin on every forwarded call.
           if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
-            return proxyCloudRequest(request, CLOUD_ORIGIN, SHELL_ORIGIN)
+            const cloud = (forwarded: Request) =>
+              proxyCloudRequest(forwarded, CLOUD_ORIGIN, SHELL_ORIGIN)
+            // Keys for this machine's Pi host are answered here and never reach the cloud.
+            const local = await handlePiDeviceCredentialRequest(request, {
+              host: () => piDevice.localHost(),
+              session: () => readSealedDesktopSession(DATA_DIR),
+              cloud,
+            })
+            return local ?? cloud(request)
           }
           return serveDesktopClient(request, CLIENT_ROOT, injectBridge)
         } catch {

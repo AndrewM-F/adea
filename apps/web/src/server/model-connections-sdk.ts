@@ -8,6 +8,8 @@ import {
 } from './control-plane-client'
 import { modelReadiness } from './model-selection-readiness'
 import { controlPlaneOrigin } from './control-plane-origin'
+import { PI_DEVICE_RELAY_BASE_URL, PiDeviceOffline, piDeviceRelayFetch } from './pi-device-relay'
+import { workerBindings } from './worker-bindings'
 
 export const MODEL_METADATA_METHODS = [
   'createModelConnection',
@@ -55,15 +57,35 @@ export const installedModelMetadataPort: ModelMetadataPort = {
   async invoke(method, credential, body, dependencies) {
     const operation = operationFor(method)
     const environment = dependencies.environment ?? process.env
-    const origin = controlPlaneOrigin(environment, 'pi')
     try {
       if (
         !operation ||
         body.operation !== operation.operation ||
-        body.workspaceId !== credential.workspaceId ||
-        !origin
+        body.workspaceId !== credential.workspaceId
       )
         throw new Error('Unavailable')
+      // A machine serving this workspace holds its Pi model connections, so the call goes over the
+      // relay. Only when the relay could not hand it to any machine does it go to the origin.
+      const relay =
+        dependencies.piDeviceRelay === undefined
+          ? workerBindings()?.PI_DEVICE_RELAY
+          : dependencies.piDeviceRelay
+      if (relay) {
+        try {
+          return await callModelSdk(
+            operation,
+            method,
+            credential,
+            body,
+            new URL(PI_DEVICE_RELAY_BASE_URL),
+            piDeviceRelayFetch(relay, credential.workspaceId)
+          )
+        } catch (error) {
+          if (!(error instanceof PiDeviceOffline)) throw error
+        }
+      }
+      const origin = controlPlaneOrigin(environment, 'pi')
+      if (!origin) throw new Error('Unavailable')
       const url = new URL(origin)
       if (
         url.username ||
@@ -77,26 +99,14 @@ export const installedModelMetadataPort: ModelMetadataPort = {
             !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
       )
         throw new Error('Unavailable')
-      const client = new ControlPlaneClient({
-        baseUrl: url,
-        credential: credential.token,
-        fetch: dependencies.fetch ?? fetch,
-        timeoutMs: 5_000,
-      })
-      const requestSchema: unknown = operation.requestSchema
-      const responseSchema: unknown = operation.responseSchema
-      if (
-        !isRecord(requestSchema) ||
-        !isRecord(responseSchema) ||
-        typeof requestSchema.parse !== 'function' ||
-        typeof responseSchema.parse !== 'function'
+      return await callModelSdk(
+        operation,
+        method,
+        credential,
+        body,
+        url,
+        dependencies.fetch ?? fetch
       )
-        throw new Error('Unavailable')
-      const request = Reflect.apply(requestSchema.parse, requestSchema, [body])
-      const invoke: unknown = Reflect.get(client, method)
-      if (typeof invoke !== 'function') throw new Error('Unavailable')
-      const response: unknown = await Reflect.apply(invoke, client, [request])
-      return Reflect.apply(responseSchema.parse, responseSchema, [response])
     } catch (error) {
       // SDK/validation errors may contain echoed input or provider text.
       const reasonCode =
@@ -112,4 +122,35 @@ export const installedModelMetadataPort: ModelMetadataPort = {
       throw new ControlPlaneProxyError(reasonCode, 'Model metadata is unavailable', status)
     }
   },
+}
+
+/** One model metadata SDK call against a base URL, validated both ways by the SDK's schemas. */
+async function callModelSdk(
+  operation: NonNullable<ReturnType<typeof operationFor>>,
+  method: ModelMetadataMethod,
+  credential: ControlPlaneCredential,
+  body: Record<string, unknown>,
+  url: URL,
+  fetchImpl: typeof fetch
+): Promise<unknown> {
+  const client = new ControlPlaneClient({
+    baseUrl: url,
+    credential: credential.token,
+    fetch: fetchImpl,
+    timeoutMs: 5_000,
+  })
+  const requestSchema: unknown = operation.requestSchema
+  const responseSchema: unknown = operation.responseSchema
+  if (
+    !isRecord(requestSchema) ||
+    !isRecord(responseSchema) ||
+    typeof requestSchema.parse !== 'function' ||
+    typeof responseSchema.parse !== 'function'
+  )
+    throw new Error('Unavailable')
+  const request = Reflect.apply(requestSchema.parse, requestSchema, [body])
+  const invoke: unknown = Reflect.get(client, method)
+  if (typeof invoke !== 'function') throw new Error('Unavailable')
+  const response: unknown = await Reflect.apply(invoke, client, [request])
+  return Reflect.apply(responseSchema.parse, responseSchema, [response])
 }

@@ -17,7 +17,11 @@ export const PI_DEVICE_RELAY_AUDIENCE = 'adea-pi-relay'
 /** The worker route a machine opens its relay socket on. */
 export const PI_DEVICE_RELAY_CONNECT_PATH = '/api/v1/pi-relay/connect'
 
-/** The Control Plane lead SDK paths a relayed request may name. Nothing else crosses. */
+/**
+ * The Control Plane SDK paths a relayed request may name: the lead calls, and the machine's model
+ * connections and defaults, which carry references only. Credential calls never cross: keys are
+ * entered on the machine itself. Nothing else crosses.
+ */
 export const PI_DEVICE_RELAY_PATHS = Object.freeze([
   '/v3/pi-durable/lead-dispatches/prepare',
   '/v3/pi-durable/lead-dispatches/lookup',
@@ -30,6 +34,12 @@ export const PI_DEVICE_RELAY_PATHS = Object.freeze([
   '/v1/pi-durable/lead-publication/current',
   '/v1/pi-durable/child-publication/current',
   '/v1/model-connections/selection/funding/get',
+  '/v1/model-connections/create',
+  '/v1/model-connections/revoke',
+  '/v1/model-connections/list',
+  '/v1/model-connections/defaults/get',
+  '/v1/model-connections/defaults/set',
+  '/v1/model-connections/selection/resolve',
 ] as const)
 
 export type PiDeviceRelayPath = (typeof PI_DEVICE_RELAY_PATHS)[number]

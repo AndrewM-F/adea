@@ -494,6 +494,7 @@ describe('Pi device host', () => {
       port: 3210,
       cloudOrigin: 'https://octy.ink',
       pairing,
+      localServicePublicKey: identity.localServicePublicKey,
       inherited: {
         PATH: '/usr/bin',
         HOME: '/Users/a',
@@ -518,6 +519,7 @@ describe('Pi device host', () => {
     })
     expect(JSON.parse(env.CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS!)).toEqual([
       { keyId: trust.keyId, publicKey: trust.publicKey },
+      { keyId: 'pi-device-local-v1', publicKey: identity.localServicePublicKey },
     ])
     const text = JSON.stringify(env)
     for (const secret of [identity.hostSecret, 'PRIVATE KEY', 'AWS_SECRET', 'OPENAI_API_KEY'])

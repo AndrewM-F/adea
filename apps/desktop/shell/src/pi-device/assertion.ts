@@ -17,6 +17,8 @@ export function signPiDeviceAssertion(
     issuer: string
     controlPlaneWorkspaceId: string
     signingKey: KeyObject
+    /** Defaults to the product read the Pi host makes back to Adea. */
+    scopes?: readonly string[]
     now: number
     lifetimeMs: number
   }>
@@ -34,7 +36,7 @@ export function signPiDeviceAssertion(
     keyId: input.keyId,
     principalId: PI_DEVICE_PRINCIPAL_ID,
     projectIds: [],
-    scopes: ['execution:read'],
+    scopes: [...(input.scopes ?? ['execution:read'])],
     workspaceIds: [input.controlPlaneWorkspaceId],
   }
   const signed = `${encode({ alg: 'EdDSA', typ: 'JWT', kid: input.keyId })}.${encode(claims)}`

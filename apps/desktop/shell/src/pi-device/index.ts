@@ -10,6 +10,7 @@ import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { startPiHost, piHostDataDir, verifyPiHostBundle, type PiHostBundle } from './host'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
+import type { PiDeviceLocalHost } from './local-credentials'
 import { pairPiDevice, PiDevicePairingError } from './pairing'
 import piHostPin from './pi-host-pin.json'
 import { startPiDeviceRelay } from './relay-client'
@@ -66,11 +67,16 @@ export function createPiDeviceManager(
     fetchImpl?: typeof fetch
     start?: Readonly<{ host?: typeof startPiHost; relay?: typeof startPiDeviceRelay }>
   }>
-): { reconcile(): Promise<PiDeviceStatus>; stop(): void } {
+): {
+  reconcile(): Promise<PiDeviceStatus>
+  /** The Pi host running for the current workspace, for the keys entered on this machine. */
+  localHost(): PiDeviceLocalHost | undefined
+  stop(): void
+} {
   const port = options.port ?? PI_HOST_DEFAULT_PORT
   const startHost = options.start?.host ?? startPiHost
   const startRelay = options.start?.relay ?? startPiDeviceRelay
-  let running: { key: string; stop(): void } | undefined
+  let running: { key: string; local: PiDeviceLocalHost; stop(): void } | undefined
   let queue: Promise<PiDeviceStatus> = Promise.resolve('idle')
 
   const stopRunning = () => {
@@ -132,6 +138,12 @@ export function createPiDeviceManager(
     })
     running = {
       key,
+      local: Object.freeze({
+        workspaceId,
+        hostOrigin: `http://127.0.0.1:${port}`,
+        pairing,
+        identity,
+      }),
       stop() {
         relay.stop()
         host.stop()
@@ -149,6 +161,7 @@ export function createPiDeviceManager(
       })
       return queue
     },
+    localHost: () => running?.local,
     stop: stopRunning,
   }
 }

@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { buildComponentEnv } from '../supervision/process-adapter'
 import { PI_DEVICE_PRINCIPAL_ID } from './assertion'
 import type { PiDeviceIdentity } from './identity'
+import { PI_DEVICE_LOCAL_KEY_ID } from './local-credentials'
 import type { PiDevicePairing } from './pairing'
 
 /** The local spend limits, per workspace, enforced by the host itself. */
@@ -36,6 +37,7 @@ export function piHostEnvironment(
     port: number
     cloudOrigin: string
     pairing: PiDevicePairing
+    localServicePublicKey: string
     inherited?: Record<string, string | undefined>
   }>
 ): Record<string, string> {
@@ -55,8 +57,10 @@ export function piHostEnvironment(
     PI_HOST_SPEND_CAP_USD,
     PI_HOST_SPEND_ALERT_USD,
     CONTROL_PLANE_SERVICE_AUTH_ISSUER: pairing.serviceTrust.issuer,
+    // Adea's key for the calls it relays, and this machine's own for the keys entered here.
     CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS: JSON.stringify([
       { keyId: pairing.serviceTrust.keyId, publicKey: pairing.serviceTrust.publicKey },
+      { keyId: PI_DEVICE_LOCAL_KEY_ID, publicKey: input.localServicePublicKey },
     ]),
     CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS: '[]',
   })
@@ -104,7 +108,10 @@ export function startPiHost(
   const setTimer = input.setTimer ?? ((callback, ms) => setTimeout(callback, ms))
   const clearTimer =
     input.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>))
-  const env = piHostEnvironment(input)
+  const env = piHostEnvironment({
+    ...input,
+    localServicePublicKey: input.identity.localServicePublicKey,
+  })
   let child: PiHostProcess | undefined
   let timer: unknown
   let attempt = 0
