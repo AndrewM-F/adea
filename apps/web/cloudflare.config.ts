@@ -9,10 +9,16 @@ import { bindings, defineConfig } from 'cf/config'
 // value that only exists as a dashboard secret silently disappears on the
 // next `cf deploy`. That is how the 2026-10-01 migration lost the Control
 // Plane proxy configuration and took the Plugins marketplace down with it.
-// The account Secrets Store is the source of truth for secret values (see
-// CLOUDFLARE.md); plain identifiers stay in `text` bindings because they are
-// not secrets.
+// Production secrets come from the account Secrets Store; the isolated Sim rehearsal app
+// declares its own per-script AUTH_SECRET binding. Plain identifiers stay in `text` bindings.
 const productionAuthHyperdriveId = '9a8c286d8b374a8c83cf05534195a53a'
+export const SIM_REHEARSAL_APP_WORKER = 'agent-sim-rehearsal-app'
+export const SIM_REHEARSAL_APP_ORIGIN = 'https://agent-sim-rehearsal-app.adea-ai.workers.dev'
+export const SIM_REHEARSAL_FRAME_ORIGIN = 'https://agent-sim-rehearsal.adea-ai.workers.dev'
+export const SIM_REHEARSAL_APP_SELECTION = {
+  appHyperdriveId: 'ADEA_SIM_REHEARSAL_APP_HYPERDRIVE_ID',
+  authHyperdriveId: 'ADEA_SIM_REHEARSAL_AUTH_HYPERDRIVE_ID',
+} as const
 const productionHyperdriveId = '5faad934a0a14a29bbb4780ca2f53fa6'
 const ACCOUNT_ID = 'aa2dc82d7e02aff12b77800a8201df3f'
 const controlPlaneStore = 'b3a1b4e8427a4d23ac7925cc18a7a2ac'
@@ -119,6 +125,48 @@ export function previewEnv(source: EnvSource = process.env) {
   }
 }
 
+/**
+ * Isolated Adea API Worker used only by the hosted Sim rehearsal desktop client.
+ * It intentionally has no Secrets Store or direct database URL binding: the two dedicated
+ * scratch Hyperdrives are the only database paths, while AUTH_SECRET is a script-scoped secret.
+ */
+export function simRehearsalAppEnv(source: EnvSource = process.env) {
+  const appHyperdriveId = source[SIM_REHEARSAL_APP_SELECTION.appHyperdriveId]?.trim()
+  const authHyperdriveId = source[SIM_REHEARSAL_APP_SELECTION.authHyperdriveId]?.trim()
+  if (!appHyperdriveId || !authHyperdriveId) {
+    throw new Error(
+      `Sim rehearsal app needs both ${Object.values(SIM_REHEARSAL_APP_SELECTION).join(', ')}`
+    )
+  }
+  for (const [name, id] of Object.entries({ appHyperdriveId, authHyperdriveId })) {
+    if (!/^[a-f0-9]{32}$/u.test(id)) {
+      throw new Error(`Sim rehearsal app ${name} must be a Hyperdrive ID`)
+    }
+  }
+  if (
+    appHyperdriveId === productionHyperdriveId ||
+    appHyperdriveId === productionAuthHyperdriveId ||
+    authHyperdriveId === productionHyperdriveId ||
+    authHyperdriveId === productionAuthHyperdriveId
+  ) {
+    throw new Error('Sim rehearsal app must not use a production Hyperdrive')
+  }
+  if (appHyperdriveId === authHyperdriveId) {
+    throw new Error('Sim rehearsal app and auth Hyperdrives must be distinct')
+  }
+  return {
+    ASSETS: bindings.assets(),
+    HYPERDRIVE: bindings.hyperdrive({ id: appHyperdriveId }),
+    AUTH_HYPERDRIVE: bindings.hyperdrive({ id: authHyperdriveId }),
+    AUTH_BASE_URL: bindings.text(SIM_REHEARSAL_APP_ORIGIN),
+    AUTH_SECRET: bindings.secret(),
+    AUTH_TRUSTED_ORIGINS: bindings.text(`${SIM_REHEARSAL_APP_ORIGIN},http://127.0.0.1:4789`),
+    DESKTOP_AUTH_TRUSTED_ORIGINS: bindings.text('http://127.0.0.1:4789'),
+    ADEA_SIM_REHEARSAL_APP: bindings.text('true'),
+    ADEA_SIM_ORIGIN: bindings.text(SIM_REHEARSAL_FRAME_ORIGIN),
+  }
+}
+
 export function productionEnv() {
   return {
     AUTH_EMAIL: bindings.sendEmail({ allowedSenderAddresses: ['team@adea.dev'] }),
@@ -180,36 +228,42 @@ export function productionEnv() {
   }
 }
 
-export default defineConfig(({ isPreview, mode }) => ({
-  accountId: ACCOUNT_ID,
-  worker: {
-    name: 'octy-web',
-    compatibilityDate: '2026-08-01',
-    compatibilityFlags: ['nodejs_compat', 'global_fetch_strictly_public', 'enable_request_signal'],
-    entrypoint: 'dist/server/index.js',
-    // No workers.dev hostname: the account Access application covers preview URLs only, so a
-    // workers.dev route would publish the Worker with its production bindings unprotected. The
-    // product is reached through its Custom Domain.
-    workersDev: false,
-    // The live `octy.ink` Custom Domain. `cf deploy --prebuilt` runs in strict mode and aborts when
-    // the live Worker has a route the source does not declare (production run 40144533223 on the
-    // #1616 merge commit did exactly that), so the domain is declared here, unchanged. A preview
-    // build never carries it: a Preview must not claim the production hostname.
-    domains: isPreview || mode === 'preview' ? undefined : ['octy.ink'],
-    // Preview URLs are on for the live Worker (behind the "All preview URLs" Access application).
-    // Wrangler's local default is `preview_urls = (no routes declared)`, so declaring the domain
-    // above flipped it to false against the live true and strict mode aborted (production run
-    // 40145978457). Declare the live value; this enables nothing new and omitting it would turn
-    // Preview URLs off at deploy.
-    previewUrls: isPreview || mode === 'preview' ? undefined : true,
-    observability: {
-      enabled: true,
-      headSamplingRate: 1,
+export default defineConfig(({ isPreview, mode }) => {
+  const isSimRehearsalApp = mode === 'sim-rehearsal-app'
+  return {
+    accountId: ACCOUNT_ID,
+    worker: {
+      name: isSimRehearsalApp ? SIM_REHEARSAL_APP_WORKER : 'octy-web',
+      compatibilityDate: '2026-08-01',
+      compatibilityFlags: [
+        'nodejs_compat',
+        'global_fetch_strictly_public',
+        'enable_request_signal',
+      ],
+      entrypoint: 'dist/server/index.js',
+      // The dedicated rehearsal script is intentionally reachable on workers.dev so the
+      // loopback desktop shell can proxy its authenticated API requests. The product Worker
+      // remains on octy.ink with no workers.dev hostname.
+      workersDev: isSimRehearsalApp,
+      // The live product Custom Domain is declared only for production. Neither rehearsal nor
+      // Preview may claim the production hostname.
+      domains: isPreview || mode === 'preview' || isSimRehearsalApp ? undefined : ['octy.ink'],
+      // Keep production's existing Preview URL setting. The rehearsal uses only its fixed
+      // workers.dev name, with no per-deployment preview URL.
+      previewUrls: isSimRehearsalApp ? false : isPreview || mode === 'preview' ? undefined : true,
+      observability: {
+        enabled: true,
+        headSamplingRate: 1,
+      },
+      assets: {
+        notFoundHandling: 'none',
+        runWorkerFirst: ['/api/*'],
+      },
+      env: isSimRehearsalApp
+        ? simRehearsalAppEnv()
+        : isPreview || mode === 'preview'
+          ? previewEnv()
+          : productionEnv(),
     },
-    assets: {
-      notFoundHandling: 'none',
-      runWorkerFirst: ['/api/*'],
-    },
-    env: isPreview || mode === 'preview' ? previewEnv() : productionEnv(),
-  },
-}))
+  }
+})

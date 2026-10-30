@@ -57,6 +57,21 @@ jobs:
           node scripts/write-sim-host-wrangler-config.mjs
       - name: Build hosted Worker
         run: bun scripts/build-sim-host.ts apps/web/dist-sim-host
+      - name: Build isolated app Worker assets
+        run: bun run build:cloudflare
+      - name: Build isolated desktop API Worker with synthetic bindings
+        working-directory: apps/web
+        env:
+          ADEA_SIM_REHEARSAL_APP_HYPERDRIVE_ID: '00000000000000000000000000000003'
+          ADEA_SIM_REHEARSAL_AUTH_HYPERDRIVE_ID: '00000000000000000000000000000004'
+        run: |
+          binpath="$PWD"
+          while [ "$binpath" != / ]; do
+            [ -d "$binpath/node_modules/.bin" ] && PATH="$binpath/node_modules/.bin:$PATH"
+            binpath=$(dirname "$binpath")
+          done
+          export PATH
+          cf-wrangler build --mode sim-rehearsal-app
       - name: Dry-run the generated Wrangler config
         run: bunx --bun wrangler deploy --config sim-host.deploy.wrangler.json --dry-run --outdir "$RUNNER_TEMP/sim-host-dry-run"
         working-directory: apps/web
@@ -94,6 +109,8 @@ jobs:
         run: node scripts/write-sim-host-wrangler-config.mjs
       - name: Build hosted Worker
         run: bun scripts/build-sim-host.ts apps/web/dist-sim-host
+      - name: Build isolated app Worker assets
+        run: bun run build:cloudflare
       - name: Deploy rehearsal Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -2,11 +2,14 @@ import { afterEach, expect, test } from 'bun:test'
 import { createSimLaunchService } from '../src/server/sim-launch-service'
 import { createSimApiRouteHandlers, simConfiguration, simLaunch } from '../src/server/sim-api'
 import { registerRequestCleanup } from '../src/server/request-scope'
+import { desktopTrustedOrigins } from '../src/server/desktop-workspace'
 
 // Production loads its database-backed issuer only after the HTTP boundary admits a valid request.
 // These tests pin the unconfigured default and exercise the same route boundary with disposable authority.
 const app = 'https://app.example.test'
 const savedOrigin = process.env.ADEA_SIM_ORIGIN
+const savedRehearsalMode = process.env.ADEA_SIM_REHEARSAL_APP
+const savedDesktopOrigins = process.env.DESKTOP_AUTH_TRUSTED_ORIGINS
 const body = {
   schemaVersion: 1,
   workspaceId: 'workspace-one',
@@ -54,6 +57,10 @@ function disposableRoutes(entitled: boolean) {
 afterEach(() => {
   if (savedOrigin === undefined) delete process.env.ADEA_SIM_ORIGIN
   else process.env.ADEA_SIM_ORIGIN = savedOrigin
+  if (savedRehearsalMode === undefined) delete process.env.ADEA_SIM_REHEARSAL_APP
+  else process.env.ADEA_SIM_REHEARSAL_APP = savedRehearsalMode
+  if (savedDesktopOrigins === undefined) delete process.env.DESKTOP_AUTH_TRUSTED_ORIGINS
+  else process.env.DESKTOP_AUTH_TRUSTED_ORIGINS = savedDesktopOrigins
 })
 
 test('without ADEA_SIM_ORIGIN the production launch is not configured and issues no grant', async () => {
@@ -128,6 +135,47 @@ test('an untrusted caller is rejected before the route invokes its issuer', asyn
   expect(await response.json()).toEqual({ status: 'denied', reason: 'unauthenticated' })
   expect(issued).toEqual([])
   expect(issueCalls()).toBe(0)
+})
+
+test('the rehearsal launch boundary rejects the dev origin and authenticates the exact shell origin', async () => {
+  const shellOrigin = 'http://127.0.0.1:4789'
+  const devOrigin = 'http://127.0.0.1:1420'
+  process.env.ADEA_SIM_REHEARSAL_APP = 'true'
+  process.env.DESKTOP_AUTH_TRUSTED_ORIGINS = shellOrigin
+  process.env.ADEA_SIM_ORIGIN = 'https://sim.example.test'
+
+  const trustedOrigins = desktopTrustedOrigins()
+  expect(trustedOrigins).toEqual([shellOrigin])
+  const issued: string[] = []
+  let issuerCalls = 0
+  const issue = createSimLaunchService({
+    frameOrigin: process.env.ADEA_SIM_ORIGIN,
+    ports: {
+      resolvePrincipal: () => null,
+      authorizeWorkspace: () => true,
+      policy: () => 'entitled',
+    },
+    createStore: () => ({
+      issue: (code) => issued.push(code),
+      redeem: () => ({ ok: false as const, reason: 'unknown' as const }),
+    }),
+  })
+  const routes = createSimApiRouteHandlers({
+    frameOrigin: () => process.env.ADEA_SIM_ORIGIN,
+    trustedHostOrigins: (request) => [new URL(request.url).origin, ...desktopTrustedOrigins()],
+    issue: (request, payload) => {
+      issuerCalls += 1
+      return issue(request, payload)
+    },
+  })
+
+  const dev = await routes.launch(launch(body, devOrigin))
+  expect(dev.status).toBe(403)
+  expect(issuerCalls).toBe(0)
+  const shell = await routes.launch(launch(body, shellOrigin))
+  expect(await shell.json()).toEqual({ status: 'denied', reason: 'unauthenticated' })
+  expect(issuerCalls).toBe(1)
+  expect(issued).toEqual([])
 })
 
 test('launch request resources are closed after successful and failed issuance', async () => {
