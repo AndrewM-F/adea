@@ -255,6 +255,7 @@ export {
   PROOF_CHALLENGE_LIFETIME_MS,
   pruneRuntimeNodeCredentials,
   readRuntimeNode,
+  readRuntimeNodeServiceTrust,
   recordRuntimeNodeProof,
   registerRuntimeNode,
   renameRuntimeNode,

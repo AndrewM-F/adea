@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test'
 import { ServiceCredentialClaimsSchema } from '@adea-ai/contracts'
-import { createLeadProductServiceVerifier } from '../src/server/lead-product-service-auth'
+import {
+  createLeadProductServiceVerifier,
+  runtimeNodeServiceIssuer,
+  runtimeNodeServiceTrust,
+} from '../src/server/lead-product-service-auth'
 
 const workspaceId = `wsp_${'0'.repeat(26)}`
 const otherWorkspaceId = `wsp_${'1'.repeat(26)}`
@@ -325,4 +329,133 @@ test('each internal route accepts only its own audience from the same trusted se
   expect(await scopeVerifier(f.request(scopeToken), workspaceId, principalId)).toBe(true)
   expect(await scopeVerifier(f.request(productToken), workspaceId, principalId)).toBe(false)
   expect(await f.verify(f.request(scopeToken), workspaceId, principalId)).toBe(false)
+})
+
+test('a paired machine reads only its own workspace with its current signing key', async () => {
+  const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])
+  const publicKey = (await crypto.subtle.exportKey('jwk', pair.publicKey)).x!
+  const nodeKeyId = '6f1c2f9e-5d4b-4c3a-9b8a-7f6e5d4c3b2a'
+  const runtimeNodeRefId = `rnr_${'2'.repeat(26)}`
+  const nodes = new Map([
+    [nodeKeyId, { publicKey, runtimeNodeRefId, controlPlaneWorkspaceId: workspaceId }],
+  ])
+  const reads: string[] = []
+  const verify = createLeadProductServiceVerifier(
+    {},
+    () => at,
+    audience,
+    runtimeNodeServiceTrust(async (lookup) => {
+      reads.push(lookup)
+      return nodes.get(lookup) ?? null
+    })
+  )
+  const machine = 'svc_agent-hq'
+  async function signed(overrides: Record<string, unknown> = {}, kid = nodeKeyId) {
+    const claims = ServiceCredentialClaimsSchema.parse({
+      audience,
+      credentialId: 'synthetic-node-credential',
+      credentialKind: 'service',
+      expiresAt: new Date(at + 300_000).toISOString(),
+      issuedAt: new Date(at).toISOString(),
+      issuer: runtimeNodeServiceIssuer(runtimeNodeRefId),
+      keyId: kid,
+      principalId: machine,
+      projectIds: [],
+      scopes: ['execution:read'],
+      workspaceIds: [workspaceId],
+      ...overrides,
+    })
+    const input = `${base64url(JSON.stringify({ alg: 'EdDSA', typ: 'JWT', kid }))}.${base64url(JSON.stringify(claims))}`
+    const signature = await crypto.subtle.sign(
+      'Ed25519',
+      pair.privateKey,
+      new TextEncoder().encode(input)
+    )
+    return `${input}.${base64url(new Uint8Array(signature))}`
+  }
+
+  expect(await verify(request(await signed()), workspaceId, machine)).toBe(true)
+  // The key is looked up again after the signature verifies.
+  expect(reads).toEqual([nodeKeyId, nodeKeyId])
+  // Another workspace, another principal, another node's issuer or an unknown key are refused.
+  expect(
+    await verify(
+      request(await signed({ workspaceIds: [otherWorkspaceId] })),
+      otherWorkspaceId,
+      machine
+    )
+  ).toBe(false)
+  expect(
+    await verify(request(await signed({ principalId: principalId })), workspaceId, principalId)
+  ).toBe(false)
+  expect(
+    await verify(
+      request(await signed({ issuer: runtimeNodeServiceIssuer(`rnr_${'3'.repeat(26)}`) })),
+      workspaceId,
+      machine
+    )
+  ).toBe(false)
+  expect(
+    await verify(
+      request(
+        await signed(
+          { keyId: '00000000-0000-4000-8000-000000000000' },
+          '00000000-0000-4000-8000-000000000000'
+        )
+      ),
+      workspaceId,
+      machine
+    )
+  ).toBe(false)
+  // A different key registered under the same id does not verify this signature.
+  const other = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])
+  nodes.set(nodeKeyId, {
+    publicKey: (await crypto.subtle.exportKey('jwk', other.publicKey)).x!,
+    runtimeNodeRefId,
+    controlPlaneWorkspaceId: workspaceId,
+  })
+  expect(await verify(request(await signed()), workspaceId, machine)).toBe(false)
+  // Revoking the node (the read answers nothing) ends access on the next call.
+  nodes.set(nodeKeyId, { publicKey, runtimeNodeRefId, controlPlaneWorkspaceId: workspaceId })
+  expect(await verify(request(await signed()), workspaceId, machine)).toBe(true)
+  nodes.delete(nodeKeyId)
+  expect(await verify(request(await signed()), workspaceId, machine)).toBe(false)
+})
+
+test('a machine revoked while its signature is being verified is denied', async () => {
+  const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])
+  const publicKey = (await crypto.subtle.exportKey('jwk', pair.publicKey)).x!
+  const nodeKeyId = '6f1c2f9e-5d4b-4c3a-9b8a-7f6e5d4c3b2a'
+  const runtimeNodeRefId = `rnr_${'2'.repeat(26)}`
+  let calls = 0
+  const verify = createLeadProductServiceVerifier(
+    {},
+    () => at,
+    audience,
+    runtimeNodeServiceTrust(async () =>
+      calls++ === 0 ? { publicKey, runtimeNodeRefId, controlPlaneWorkspaceId: workspaceId } : null
+    )
+  )
+  const claims = {
+    audience,
+    credentialId: 'synthetic-node-credential',
+    credentialKind: 'service',
+    expiresAt: new Date(at + 300_000).toISOString(),
+    issuedAt: new Date(at).toISOString(),
+    issuer: runtimeNodeServiceIssuer(runtimeNodeRefId),
+    keyId: nodeKeyId,
+    principalId: 'svc_agent-hq',
+    projectIds: [],
+    scopes: ['execution:read'],
+    workspaceIds: [workspaceId],
+  }
+  const input = `${base64url(JSON.stringify({ alg: 'EdDSA', typ: 'JWT', kid: nodeKeyId }))}.${base64url(JSON.stringify(claims))}`
+  const signature = await crypto.subtle.sign(
+    'Ed25519',
+    pair.privateKey,
+    new TextEncoder().encode(input)
+  )
+  const token = `${input}.${base64url(new Uint8Array(signature))}`
+  expect(await verify(request(token), workspaceId, 'svc_agent-hq')).toBe(false)
+  expect(calls).toBe(2)
 })

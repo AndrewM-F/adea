@@ -1,4 +1,5 @@
 import { ServiceCredentialClaimsSchema, type ServiceCredentialClaims } from '@adea-ai/contracts'
+import { CONTROL_PLANE_SERVICE_PRINCIPAL_ID } from './control-plane-credential'
 
 export type LeadProductServiceEnvironment = Readonly<{ PI_LEAD_PRODUCT_TRUST?: string }>
 export type LeadProductServiceVerifier = (
@@ -44,17 +45,27 @@ const claimKeys = [
   'workspaceIds',
 ] as const
 
+/** Resolves the trust a key id carries when it is not the operator-configured key. */
+export type LeadProductServiceTrustResolver = (
+  keyId: string
+) => Promise<LeadProductServiceTrust | null>
+
 /** Fresh trust/revocation and time checks surround asynchronous verification. */
 export function createLeadProductServiceVerifier(
   environment: LeadProductServiceEnvironment,
   now: () => number = Date.now,
   /** The same trusted CP service signs one audience per internal route. */
-  expectedAudience: string = audience
+  expectedAudience: string = audience,
+  /** A paired machine's key, for the Pi host running on that machine (`runtimeNodeServiceTrust`). */
+  resolveTrust?: LeadProductServiceTrustResolver
 ): LeadProductServiceVerifier {
+  const trustFor = async (keyId: string) => {
+    const configured = readTrust(environment)
+    if (configured?.keyId === keyId) return configured
+    return resolveTrust ? await resolveTrust(keyId) : null
+  }
   return async (request, workspaceId, principalId) => {
     try {
-      const trust = readTrust(environment)
-      if (!trust) return false
       const authorization = request.headers.get('authorization')
       if (!authorization || authorization.length > maxTokenLength + 7) return false
       const bearer = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.exec(
@@ -76,7 +87,7 @@ export function createLeadProductServiceVerifier(
         !exactKeys(header, ['alg', 'typ', 'kid']) ||
         header.alg !== 'EdDSA' ||
         header.typ !== 'JWT' ||
-        header.kid !== trust.keyId ||
+        typeof header.kid !== 'string' ||
         !rawClaims ||
         !exactKeys(rawClaims, claimKeys) ||
         !signature ||
@@ -84,8 +95,12 @@ export function createLeadProductServiceVerifier(
       )
         return false
       const parsed = ServiceCredentialClaimsSchema.safeParse(rawClaims)
+      if (!parsed.success) return false
+      const keyId = header.kid
+      const trust = await trustFor(keyId)
       if (
-        !parsed.success ||
+        !trust ||
+        trust.keyId !== keyId ||
         !authorized(parsed.data, trust, workspaceId, principalId, now(), expectedAudience)
       )
         return false
@@ -103,7 +118,7 @@ export function createLeadProductServiceVerifier(
         new TextEncoder().encode(`${encodedHeader}.${encodedClaims}`)
       )
       if (!valid) return false
-      const currentTrust = readTrust(environment)
+      const currentTrust = await trustFor(keyId)
       return Boolean(
         currentTrust &&
         currentTrust.publicJwk.x === trust.publicJwk.x &&
@@ -114,6 +129,38 @@ export function createLeadProductServiceVerifier(
       return false
     }
   }
+}
+
+/**
+ * The trust a paired machine's current signing key carries: the Pi host on that machine reading
+ * the one workspace the machine is paired to. The key id is the node key's id and the issuer names
+ * the node. A revoked node or a retired key resolves to nothing.
+ */
+export function runtimeNodeServiceTrust(
+  read: (keyId: string) => Promise<Readonly<{
+    publicKey: string
+    runtimeNodeRefId: string
+    controlPlaneWorkspaceId: string
+  }> | null>
+): LeadProductServiceTrustResolver {
+  return async (keyId) => {
+    const node = await read(keyId)
+    if (!node || decodeCanonical(node.publicKey, 43)?.byteLength !== 32) return null
+    return {
+      issuer: runtimeNodeServiceIssuer(node.runtimeNodeRefId),
+      keyId,
+      publicJwk: { kty: 'OKP', crv: 'Ed25519', x: node.publicKey },
+      // A machine's Pi host reads Adea as the principal Adea calls it as.
+      principalId: CONTROL_PLANE_SERVICE_PRINCIPAL_ID,
+      workspaceIds: [node.controlPlaneWorkspaceId],
+      revokedCredentialIds: [],
+    }
+  }
+}
+
+/** The issuer a machine's Pi host names in its assertions (`PI_HOST_ASSERTION_ISSUER`). */
+export function runtimeNodeServiceIssuer(runtimeNodeRefId: string): string {
+  return `https://runtime-nodes.adea.invalid/${runtimeNodeRefId}`
 }
 
 function authorized(

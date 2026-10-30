@@ -1,19 +1,27 @@
 import 'server-only'
-import { withCurrentLeadTurnProduct } from '@adea-ai/db'
+import { readRuntimeNodeServiceTrust, withCurrentLeadTurnProduct } from '@adea-ai/db'
 import { applicationDatabase } from './database'
 import { createLeadChildReconcileHandler } from './lead-child-reconcile'
-import { createLeadProductServiceVerifier } from './lead-product-service-auth'
+import {
+  createLeadProductServiceVerifier,
+  runtimeNodeServiceTrust,
+} from './lead-product-service-auth'
 import { configuredLeadTurnProductDependencies, createLeadTurnProduct } from './lead-turn-product'
 
 /** Existing workspace-scoped CP service proof is only a wake-up. It cannot supply a
  * user, audience, result or artifact grant; the transaction resolves those afresh. */
 export async function handleLeadChildReconcileRequest(request: Request): Promise<Response> {
   const handler = createLeadChildReconcileHandler({
-    verify: createLeadProductServiceVerifier({
-      get PI_LEAD_PRODUCT_TRUST() {
-        return process.env.PI_LEAD_PRODUCT_TRUST
+    verify: createLeadProductServiceVerifier(
+      {
+        get PI_LEAD_PRODUCT_TRUST() {
+          return process.env.PI_LEAD_PRODUCT_TRUST
+        },
       },
-    }),
+      Date.now,
+      undefined,
+      runtimeNodeServiceTrust((keyId) => readRuntimeNodeServiceTrust(applicationDatabase(), keyId))
+    ),
     current: async (workspaceId, intentId) => {
       const database = applicationDatabase()
       const product = await withCurrentLeadTurnProduct(

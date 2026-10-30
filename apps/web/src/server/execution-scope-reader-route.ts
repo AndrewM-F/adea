@@ -1,8 +1,11 @@
 import 'server-only'
-import { readCurrentExecutionScopeGrant } from '@adea-ai/db'
+import { readCurrentExecutionScopeGrant, readRuntimeNodeServiceTrust } from '@adea-ai/db'
 import { applicationDatabase } from './database'
 import { createExecutionScopeReaderHandler } from './execution-scope-reader'
-import { createLeadProductServiceVerifier } from './lead-product-service-auth'
+import {
+  createLeadProductServiceVerifier,
+  runtimeNodeServiceTrust,
+} from './lead-product-service-auth'
 
 /** Private CP callback for the hosted Pi execution-scope authority. Same trusted CP service as the
  * lead-product reader, under its own audience. */
@@ -15,9 +18,11 @@ export async function handleExecutionScopeReaderRequest(request: Request): Promi
         },
       },
       Date.now,
-      'adea-execution-scope'
+      'adea-execution-scope',
+      runtimeNodeServiceTrust((keyId) => readRuntimeNodeServiceTrust(applicationDatabase(), keyId))
     ),
-    // The database is opened only after strict selectors and the signed service proof pass.
+    // The product database is read only after strict selectors and the signed service proof pass;
+    // a machine's key id is looked up first to find the key that proof must verify against.
     read: (input) => readCurrentExecutionScopeGrant(applicationDatabase(), input),
   })
   return handler(request)

@@ -6,7 +6,7 @@
 
 import { createHash } from 'node:crypto'
 
-import { and, asc, desc, eq, inArray, isNull, lt, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { mintControlPlaneIdentifier } from './control-plane-identifiers'
@@ -16,6 +16,7 @@ import {
   runtimeNodeExchangeCredentials,
   runtimeNodeKeys,
   runtimeNodes,
+  workspaces,
 } from './schema'
 import type { JsonObject } from './schema'
 import { inTransaction } from './transactions'
@@ -710,6 +711,44 @@ export async function requireEligibleRuntimeNode(
   if (!signing)
     throw new RuntimeNodeError('unauthorized', 'Runtime node has no verified signing key')
   return { id: node.id, kind: node.kind, signingKeyFingerprint: signing.fingerprint }
+}
+
+/**
+ * What a node's signing key may authenticate as a Pi service caller: its machine's own reads of
+ * the workspace it is paired to. Only a verified, unretired signing key of a paired, unrevoked node
+ * answers; anything else is absent, so revoking a node or rotating its key ends its access at once.
+ */
+export async function readRuntimeNodeServiceTrust(
+  database: AgentHqDatabase,
+  keyId: string
+): Promise<Readonly<{
+  publicKey: string
+  runtimeNodeRefId: string
+  controlPlaneWorkspaceId: string
+}> | null> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(keyId)) return null
+  const [row] = await database
+    .select({
+      publicKey: runtimeNodeKeys.publicKey,
+      runtimeNodeRefId: runtimeNodes.controlPlaneRuntimeNodeRefId,
+      controlPlaneWorkspaceId: workspaces.controlPlaneWorkspaceId,
+    })
+    .from(runtimeNodeKeys)
+    .innerJoin(runtimeNodes, eq(runtimeNodes.id, runtimeNodeKeys.runtimeNodeId))
+    .innerJoin(workspaces, eq(workspaces.id, runtimeNodes.workspaceId))
+    .where(
+      and(
+        eq(runtimeNodeKeys.id, keyId),
+        eq(runtimeNodeKeys.role, 'signing'),
+        eq(runtimeNodeKeys.algorithm, 'ed25519'),
+        isNotNull(runtimeNodeKeys.verifiedAt),
+        isNull(runtimeNodeKeys.retiredAt),
+        eq(runtimeNodes.pairingState, 'paired'),
+        isNull(runtimeNodes.revokedAt)
+      )
+    )
+    .limit(1)
+  return row ?? null
 }
 
 /** Issue and store a one-time registration credential for a `remote_host`. */

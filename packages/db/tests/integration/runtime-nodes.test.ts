@@ -31,6 +31,7 @@ import {
   workspaceHostRenameLock,
   pruneRuntimeNodeCredentials,
   readRuntimeNode,
+  readRuntimeNodeServiceTrust,
   recordRuntimeNodeProof,
   registerRuntimeNode,
   requireEligibleRuntimeNode,
@@ -44,6 +45,7 @@ import {
   runtimeNodeKeys,
   runtimeNodes,
   temporaryUserSessions,
+  workspaces,
 } from '../../src/schema'
 import { inTransaction } from '../../src/transactions'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
@@ -728,6 +730,68 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
     expect(revokedEvent?.payload).toMatchObject({ reason: 'device lost' })
     expect(revokedEvent?.aggregateType).toBe('runtime_node')
     expect(events.some((event) => event.eventType === 'workspace.created')).toBe(true)
+  })
+
+  test("only a paired node's verified signing key carries Pi service trust", async () => {
+    const { owner, workspace } = await fixture('runtime-service-trust')
+    const node = await registerRuntimeNode(connection.db, {
+      challengeId: (await challenge(workspace.id, owner.principal.userId, 'local_device'))
+        .challengeId,
+      displayName: 'Pi machine',
+      keys: keys('signing-pi', 'encryption-pi'),
+      kind: 'local_device',
+      ownerUserId: owner.principal.userId,
+      platform: 'macOS 26.0 arm64',
+      softwareVersion: '0.20.0',
+      workspaceId: workspace.id,
+    })
+    const stored = await connection.db
+      .select()
+      .from(runtimeNodeKeys)
+      .where(eq(runtimeNodeKeys.runtimeNodeId, node.id))
+    const signing = stored.find((key) => key.role === 'signing')!
+    const encryption = stored.find((key) => key.role === 'command_encryption')!
+
+    expect(await readRuntimeNodeServiceTrust(connection.db, signing.id)).toEqual({
+      publicKey: fakeKey('signing-pi'),
+      runtimeNodeRefId: node.controlPlaneRuntimeNodeRefId,
+      controlPlaneWorkspaceId: (
+        await connection.db
+          .select({ id: workspaces.controlPlaneWorkspaceId })
+          .from(workspaces)
+          .where(eq(workspaces.id, workspace.id))
+      )[0]!.id,
+    })
+    // The encryption key, a malformed id and an unknown id carry nothing.
+    expect(await readRuntimeNodeServiceTrust(connection.db, encryption.id)).toBeNull()
+    expect(await readRuntimeNodeServiceTrust(connection.db, 'not-a-key')).toBeNull()
+    expect(await readRuntimeNodeServiceTrust(connection.db, crypto.randomUUID())).toBeNull()
+
+    // An unverified or retired key carries nothing.
+    await connection.db
+      .update(runtimeNodeKeys)
+      .set({ verifiedAt: null })
+      .where(eq(runtimeNodeKeys.id, signing.id))
+    expect(await readRuntimeNodeServiceTrust(connection.db, signing.id)).toBeNull()
+    await connection.db
+      .update(runtimeNodeKeys)
+      .set({ verifiedAt: new Date(), retiredAt: new Date() })
+      .where(eq(runtimeNodeKeys.id, signing.id))
+    expect(await readRuntimeNodeServiceTrust(connection.db, signing.id)).toBeNull()
+    await connection.db
+      .update(runtimeNodeKeys)
+      .set({ retiredAt: null })
+      .where(eq(runtimeNodeKeys.id, signing.id))
+    expect(await readRuntimeNodeServiceTrust(connection.db, signing.id)).not.toBeNull()
+
+    // Revoking the node ends its trust.
+    await revokeRuntimeNode(connection.db, {
+      actorUserId: owner.principal.userId,
+      reason: 'machine retired',
+      runtimeNodeId: node.id,
+      workspaceId: workspace.id,
+    })
+    expect(await readRuntimeNodeServiceTrust(connection.db, signing.id)).toBeNull()
   })
 
   test('a node is invisible from another workspace', async () => {
