@@ -12,10 +12,13 @@ called from three files in this repository and pinned to one framework commit:
 
 - `.github/workflows/desktop-release-control.yml` cuts and promotes. Every push to
   main cuts a dev prerelease `vYYYY.M.D-dev.N` (N is the main first-parent commit
-  count); the 12:23 UTC schedule cuts the day's daily prerelease `vYYYY.M.D`; the
-  12:53 UTC schedule promotes to stable. A manual dispatch picks one operation
-  (`dev`, `daily` or `stable`). While the `CI_BILLING_PAUSED` repository variable
-  is `true`, the push and schedule cuts are skipped; a dispatch still runs.
+  count); the 12:23 UTC schedule cuts the day's daily prerelease `vYYYY.M.D` and
+  then promotes the newest qualified daily once 96 hours have passed since the
+  last stable, so stable moves about every four days. This is the schedule every
+  framework app shares; the framework workflow plans it. A manual dispatch picks
+  one operation (`dev`, `daily` or `stable`). While the `CI_BILLING_PAUSED`
+  repository variable is `true`, the push and schedule cuts are skipped; a
+  dispatch still runs. `STABLE_PROMOTION_HELD=true` holds promotion.
 - `.github/workflows/desktop-release-assets.yml` (dispatched by each cut, run
   name `framework-release-assets:<tag>`) builds, qualifies, signs and publishes
   one tag's assets for macOS ARM64, Windows x64 and Linux x64.

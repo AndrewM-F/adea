@@ -594,44 +594,21 @@ describe('test suite boundaries', () => {
     }
     expect(pins.size).toBe(1)
 
-    // Every main push cuts dev, the schedule cuts daily then promotes stable,
-    // and an operator can dispatch any of the three.
+    // The shared framework schedule: every main push cuts dev, the 12:23 UTC
+    // schedule cuts daily then promotes stable, and an operator can dispatch any
+    // of the three. The framework workflow plans the operations from the event.
     expect(control.workflow.on.push.branches).toEqual(['main'])
+    expect(control.workflow.on.schedule).toEqual([{ cron: '23 12 * * *' }])
     expect(control.workflow.on.workflow_dispatch.inputs.operation.options).toEqual([
       'dev',
       'daily',
       'stable',
     ])
-    const [dailyCron, stableCron] = control.workflow.on.schedule.map(
-      (entry: { cron: string }) => entry.cron
-    )
-    const jobs = control.workflow.jobs
-    expect(Object.keys(jobs)).toEqual(['dev', 'daily', 'stable'])
-    for (const channel of ['dev', 'daily', 'stable'])
-      expect(jobs[channel]!.with!.channel).toBe(channel)
-    const runs = (
-      job: string,
-      event: string,
-      { schedule = '', operation = '', paused = 'false' } = {}
-    ) =>
-      runInNewContext(jobs[job]!.if!, {
-        github: { event_name: event, event: { schedule } },
-        inputs: { operation },
-        vars: { CI_BILLING_PAUSED: paused },
-      })
-    expect(runs('dev', 'push')).toBeTrue()
-    expect(runs('dev', 'push', { paused: 'true' })).toBeFalse()
-    expect(runs('dev', 'schedule', { schedule: dailyCron })).toBeFalse()
-    expect(runs('daily', 'schedule', { schedule: dailyCron })).toBeTrue()
-    expect(runs('daily', 'schedule', { schedule: dailyCron, paused: 'true' })).toBeFalse()
-    expect(runs('daily', 'schedule', { schedule: stableCron })).toBeFalse()
-    expect(runs('stable', 'schedule', { schedule: stableCron })).toBeTrue()
-    expect(runs('stable', 'push')).toBeFalse()
-    for (const operation of ['dev', 'daily', 'stable'])
-      for (const job of ['dev', 'daily', 'stable'])
-        expect(runs(job, 'workflow_dispatch', { operation, paused: 'true' })).toBe(
-          job === operation
-        )
+    expect(Object.keys(control.workflow.jobs)).toEqual(['release'])
+    expect(control.workflow.jobs.release!.with).toEqual({
+      'app-directory': 'apps/desktop',
+      'bun-version': '1.4.4',
+    })
 
     // The assets caller: the run name the framework CLIs verify, the CEF
     // renderer, and only the desktop update key under the framework's name.

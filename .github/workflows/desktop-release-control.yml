@@ -1,24 +1,23 @@
 name: Desktop release control
 
-# Cuts Adea's desktop releases and promotes them, through the framework's
-# reusable release workflows (apps/desktop/release-config.json names this file
-# as `releaseWorkflows.control`; the framework CLIs accept cuts only from it):
+# The shared framework release schedule (apps/desktop/release-config.json names
+# this file as `releaseWorkflows.control`; the framework CLIs accept cuts only
+# from it):
 #
 # - every main push cuts a dev release (vYYYY.M.D-dev.N);
-# - the 12:23 UTC schedule cuts the day's daily release (vYYYY.M.D);
-# - the 12:53 UTC schedule promotes the newest qualified daily that has soaked
-#   for 96 hours to stable (STABLE_PROMOTION_HELD=true holds it).
+# - the 12:23 UTC schedule cuts the day's daily release (vYYYY.M.D) and then
+#   promotes the newest qualified daily once 96 hours have passed since the
+#   last stable, so stable moves about every four days.
 #
 # Each cut dispatches desktop-release-assets.yml, which builds, qualifies,
-# signs and publishes that tag's installers and update archives. While
-# CI_BILLING_PAUSED is set, the push and schedule cuts are skipped; a manual
-# dispatch still runs.
+# signs and publishes that tag's installers and update archives.
+# CI_BILLING_PAUSED=true skips the push and schedule cuts (a manual dispatch
+# still runs); STABLE_PROMOTION_HELD=true holds promotion.
 on:
   push:
     branches: [main]
   schedule:
     - cron: '23 12 * * *'
-    - cron: '53 12 * * *'
   workflow_dispatch:
     inputs:
       operation:
@@ -35,39 +34,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  dev:
-    name: Cut dev release
-    if: (github.event_name == 'push' && vars.CI_BILLING_PAUSED != 'true') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'dev')
-    uses: adea-ai/app-framework/.github/workflows/desktop-release-control.yml@52872d24a467f5a7a8f7a924b5fb9affd2a77b11 # v0.17.1
+  release:
+    uses: adea-ai/app-framework/.github/workflows/desktop-release-control.yml@07cbf14c25296c35e3f4cd3f4d8ba1f238ccb623 # v0.20.0
     permissions:
       contents: write
       actions: write
     with:
-      channel: dev
       app-directory: apps/desktop
       bun-version: 1.4.4
-
-  daily:
-    name: Cut daily release
-    if: (github.event_name == 'schedule' && github.event.schedule == '23 12 * * *' && vars.CI_BILLING_PAUSED != 'true') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'daily')
-    uses: adea-ai/app-framework/.github/workflows/desktop-release-control.yml@52872d24a467f5a7a8f7a924b5fb9affd2a77b11 # v0.17.1
-    permissions:
-      contents: write
-      actions: write
-    with:
-      channel: daily
-      app-directory: apps/desktop
-      bun-version: 1.4.4
-
-  stable:
-    name: Promote stable release
-    if: (github.event_name == 'schedule' && github.event.schedule == '53 12 * * *') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'stable')
-    uses: adea-ai/app-framework/.github/workflows/desktop-release-control.yml@52872d24a467f5a7a8f7a924b5fb9affd2a77b11 # v0.17.1
-    permissions:
-      contents: write
-      actions: write
-    with:
-      channel: stable
-      app-directory: apps/desktop
-      bun-version: 1.4.4
-      stable-promotion-held: ${{ vars.STABLE_PROMOTION_HELD == 'true' }}
