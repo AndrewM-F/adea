@@ -30,10 +30,16 @@ describe('review policy workflow', () => {
   })
 
   test('the policy evaluation, triggers, permissions and required context are unchanged', () => {
-    expect(triggers.pull_request_target!.types).toEqual(['ready_for_review', 'synchronize'])
+    expect(triggers.pull_request_target!.types).toEqual([
+      'opened',
+      'reopened',
+      'ready_for_review',
+      'synchronize',
+    ])
     expect(triggers.pull_request_review!.types).toEqual(['submitted', 'dismissed'])
     expect(workflow.permissions).toEqual({ 'pull-requests': 'read' })
     expect(workflow.jobs.gate.name).toBe('Review Policy / Gate')
+    expect(workflow.jobs.gate.if).toBe('github.event.pull_request.draft != true')
     expect(workflow.jobs.gate['runs-on']).toBe('ubuntu-latest')
     expect(workflow.jobs.gate['timeout-minutes']).toBe(5)
     expect(Object.keys(workflow.jobs)).toEqual(['gate'])
