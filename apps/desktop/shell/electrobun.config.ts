@@ -58,7 +58,7 @@ export default {
       // The three Dock icon colourways the user can pick in Settings. The
       // bundle's own icon is the white one (`icon.iconset`).
       'resources/app-icons': 'app-icons',
-      // The framework's post-exit update helper (src/desktop-updates.ts runs
+      // The framework's post-exit update helper (shell/src/bun/index.ts runs
       // it), staged from @adea-ai/app-framework by apps/desktop/scripts.
       'build/update-helper.js': 'update-helper.js',
     },

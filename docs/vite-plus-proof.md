@@ -30,7 +30,7 @@ removed from 'apps/web/public'"); the files in them stay inputs. Source
 files, `VITE_*` variables, `bun.lock` and the toolchain id still invalidate; a source edit and a `VITE_*` change both
 still miss.
 
-Every task already fingerprints `ORCH_TOOLCHAIN` (`scripts/orch-toolchain.mjs`), computed from the node and bun that `vp`
+Every task already fingerprints `ORCH_TOOLCHAIN` (the framework's `toolchain-identity`), computed from the node and bun that `vp`
 runs, so the proof adds no toolchain identity of its own. `vp` runs the Bun named by `packageManager`, which can differ
 from the first `bun` on `PATH`; the id in the run summary is the one the tasks used.
 

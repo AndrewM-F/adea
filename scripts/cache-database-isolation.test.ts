@@ -18,7 +18,6 @@ const scope = [
   'scripts/vp-r2-cache-transfer-fixtures.mjs',
   'scripts/vite-plus-proof.mjs',
   'scripts/orch-graph.mjs',
-  'scripts/orch-toolchain.mjs',
   '.github/workflows/task-cache-qualification.yml',
   '.github/workflows/vite-plus-proof.yml',
 ]

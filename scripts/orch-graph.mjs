@@ -297,7 +297,7 @@ export function checkoutIdentity(root) {
 const hasViteBuild = (workspace) => /\bvite build\b/.test(workspace.scripts.build ?? '')
 
 /**
- * `toolchainId` names Node, Bun and the platform (see orch-toolchain.mjs): it is written into every cached command so
+ * `toolchainId` names Node, Bun and the platform (the framework's `toolchain-identity`): it is written into every cached command so
  * a different toolchain is a different key. `orch:toolchain` checks it on every invocation.
  */
 export function buildTasks(root, toolchainId, env = process.env, platform = process.platform) {
@@ -333,7 +333,7 @@ export function buildTasks(root, toolchainId, env = process.env, platform = proc
     // Not cached: it runs on every invocation with the PATH the tasks get, and fails unless that PATH holds the
     // `node`, `bun` and platform named in the other tasks' commands. Then no dependent task runs or touches the cache.
     'orch:toolchain': {
-      command: `node scripts/orch-toolchain.mjs --expect ${toolchainId}`,
+      command: `node node_modules/@adea-ai/app-framework/dist/cli/toolchain-identity-cli.js --expect ${toolchainId}`,
       cache: false,
     },
   }

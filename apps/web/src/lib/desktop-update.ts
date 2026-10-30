@@ -1,7 +1,7 @@
 // Desktop update surface for the browser app. On desktop the page is served by
 // the Adea shell, which injects `window.__adeaDesktop` before the client boots
 // (see apps/desktop/shell/src/bun/index.ts). The shell's command surface
-// serves the framework update system (apps/desktop/shell/src/desktop-updates.ts):
+// serves the framework update system (the framework desktop updater wired in apps/desktop/shell/src/bun/index.ts):
 // signed channel descriptors, verified download and a staged swap.
 import { invoke, isDesktopRuntime } from './desktop-bridge'
 

@@ -2,7 +2,8 @@
 
 How the desktop shell keeps itself current: signed in-app updates on the shared
 app-framework update system (`@adea-ai/app-framework`). This page is the
-contract to read before touching `apps/desktop/shell/src/desktop-updates.ts`,
+contract to read before touching the updater wiring in
+`apps/desktop/shell/src/bun/index.ts` (the framework's `desktop-updater`),
 the `desktop_update_*` command family in `apps/desktop/shell/src/commands.ts`,
 `apps/desktop/release-config.json` or the desktop release workflows. The release
 lane itself is described in [the releasing guide](../releasing.md).
@@ -219,10 +220,10 @@ same commit as the update to this page (see `.github/CONTRIBUTING.md`).
 
 ## Pinned by
 
-- `apps/desktop/tests/desktop-updates.test.ts`: platform mapping, install tree,
-  each channel's configured descriptor, the trust key, the single status-started
-  check and phase mapping, install approval and restart hand-off, and the
-  unavailable build.
+- `apps/desktop/tests/desktop-updates.test.ts`: each channel's configured
+  descriptor and the trust key. Platform mapping, install tree, the single
+  status-started check, phase mapping, install approval, restart hand-off and
+  the unavailable build are pinned by the framework's `desktop-updater` tests.
 - `apps/desktop/tests/shell-commands.test.ts`: the `desktop_update_*` commands
   served from the injected updater.
 - `apps/desktop/tests/release-config.test.ts`: release identity, installer asset

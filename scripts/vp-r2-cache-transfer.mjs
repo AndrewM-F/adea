@@ -13,7 +13,7 @@
 //
 //   <platform>-<arch>.<libc>.node<version>-<sha>.bun<version>-<sha>
 //
-// (scripts/orch-toolchain.mjs), and it holds a version and a hash of each binary, the platform and the libc, but
+// (the framework's toolchain-identity), and it holds a version and a hash of each binary, the platform and the libc, but
 // **never a path**: the same bytes at another path (another checkout, another runner) keep their entries.
 //
 // So the qualification's boundaries follow from that:

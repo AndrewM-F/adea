@@ -12,7 +12,7 @@
 // The environment part is the build-relevant environment (see `environmentKey`), so A, B, A replays the A entries.
 //
 // Sharing across checkouts is only as safe as the outputs are portable. Vite Task fingerprints the inputs of every task,
-// including `ORCH_TOOLCHAIN` (scripts/orch-toolchain.mjs), and a task whose output embeds the absolute path of the checkout
+// including `ORCH_TOOLCHAIN` (the framework's toolchain-identity), and a task whose output embeds the absolute path of the checkout
 // that built it carries that checkout's canonical path in its command (`ORCH_CHECKOUT`, see scripts/orch-graph.mjs). A
 // different checkout therefore misses and rebuilds rather than replaying a path that is not its own. The directory only
 // decides which entries are visible, never whether an entry is valid.

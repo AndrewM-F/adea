@@ -29,10 +29,17 @@ import {
   createMemoryStore,
   type MemoryStore,
 } from './memory/store'
-import { createUpdater, type DesktopUpdates } from './desktop-updates'
+import {
+  createUpdater,
+  parseUpdateChannel,
+  parseUpdateInstall,
+  type DesktopUpdater,
+} from '@adea-ai/app-framework/desktop-updater'
 
 // The version this shell reports; the packaged entry passes the version
 // Electrobun recorded in the bundle (bun/index.ts).
+/** Where Adea's signed desktop releases are published. */
+export const ADEA_REPOSITORY = 'adea-ai/adea'
 const PACKAGE_VERSION = process.env.ADEA_APP_VERSION ?? packagedVersion
 
 // Local content identifiers are identities, never paths: the spec pins
@@ -175,10 +182,10 @@ export function createCommandSurface(
     /** The running app version (`adea_app_version`); defaults to the package version. */
     appVersion?: string
     /**
-     * Signed updates (`desktop_update_*`, see desktop-updates.ts). Absent, the
+     * Signed updates (`desktop_update_*`, the framework's desktop updater). Absent, the
      * update commands report that updates are unavailable for this build.
      */
-    updates?: DesktopUpdates
+    updates?: DesktopUpdater
   }
 ) {
   const APP_VERSION = options?.appVersion ?? PACKAGE_VERSION
@@ -198,7 +205,13 @@ export function createCommandSurface(
 
   const updates =
     options?.updates ??
-    createUpdater({ currentVersion: APP_VERSION, manager: null, restart: async () => {} })
+    createUpdater({
+      appName: 'Adea',
+      repository: ADEA_REPOSITORY,
+      currentVersion: APP_VERSION,
+      manager: null,
+      restart: async () => {},
+    })
 
   // macOS permission probes (issue #471). Injected in tests; production
   // measures the real host through fixed-argv commands (see
@@ -511,9 +524,9 @@ export function createCommandSurface(
       })),
     desktop_update_check: () => updates.check(),
     desktop_update_status: () => updates.status(),
-    desktop_update_install: (args) => updates.install(args),
+    desktop_update_install: (args) => updates.install(parseUpdateInstall(args)),
     desktop_update_channel: () => updates.channel(),
-    desktop_update_channel_save: (args) => updates.saveChannel(args?.channel),
+    desktop_update_channel_save: (args) => updates.saveChannel(parseUpdateChannel(args)),
     desktop_transcription_permission: () => 'denied',
     desktop_transcription_start: () => {
       throw new Error('transcription is not available in this shell yet')

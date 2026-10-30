@@ -61,7 +61,8 @@ GitHub-hosted runners:
   Hutch; the Linux build runs the Hutch/Cottontail preflight, the Windows build
   rebuilds the pinned extractor), then builds the stable Electrobun bundle and,
   on macOS, the framework's disk image.
-- `release:stage-build` stages the installer and archive under their asset names.
+- `release:stage-build` (the framework's `release-step-cli.js`) stages the installer and
+  archive under their asset names.
 - `release:inspect` checks the staged files, that the installer embeds the staged
   archive, and Adea's contents gate (`scripts/verify-release-payload.mjs`: the
   client and its release build target, the sidecar, the update helper, the

@@ -7,7 +7,7 @@
 //     --fresh                   assert no workspace has a `dist` before the run
 //     --expect-manifest <sha>   assert the sha256 over every workspace's `dist` afterwards
 //
-// The toolchain identity is the graph's own: every task fingerprints `ORCH_TOOLCHAIN` (scripts/orch-toolchain.mjs),
+// The toolchain identity is the graph's own: every task fingerprints `ORCH_TOOLCHAIN` (the framework's toolchain-identity),
 // computed from the node and bun that `vp` runs, so this script adds none.
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
@@ -16,7 +16,7 @@ import { join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { buildTasks, discoverWorkspaces } from './orch-graph.mjs'
-import { expectedId } from './orch-toolchain.mjs'
+import { expectedId } from '@adea-ai/app-framework/toolchain-identity'
 
 const callerRoot = resolve(fileURLToPath(import.meta.url), '../..')
 export const TASK = 'orch:build'

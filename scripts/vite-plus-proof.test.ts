@@ -31,7 +31,7 @@ import {
   parseVpOutput,
   recordedManifest,
 } from './vite-plus-proof.mjs'
-import { expectedId } from './orch-toolchain.mjs'
+import { expectedId } from '@adea-ai/app-framework/toolchain-identity'
 
 const repoRoot = resolve(import.meta.dir, '..')
 const coldManifest = 'a'.repeat(64)

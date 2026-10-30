@@ -12,7 +12,7 @@ import { constructPartitionedWindow } from '@adea-ai/app-framework/partitioned-w
 import { createWindowOptions } from '@adea-ai/app-framework/window-options'
 import { app, BrowserView, BrowserWindow, Utils } from 'electrobun/bun'
 import { promises as dns } from 'node:dns'
-import { existsSync, lstatSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { proxyCloudRequest, resolveCloudOrigin } from '../cloud-proxy'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
@@ -22,10 +22,11 @@ import {
   writeDesktopAuthCallback,
   type DesktopAuthorizationAttempt,
 } from '../auth-callback'
-import { createCommandSurface, type BridgeResult } from '../commands'
-import { createDesktopUpdater, createUpdater } from '../desktop-updates'
+import { ADEA_REPOSITORY, createCommandSurface, type BridgeResult } from '../commands'
+import { createDesktopUpdater, createUpdater } from '@adea-ai/app-framework/desktop-updater'
 import { readPackagedVersion } from '@adea-ai/app-framework/app-bundle'
 import desktopPackage from '../../../package.json'
+import releaseConfig from '../../../release-config.json' with { type: 'json' }
 import { loadDeviceKey } from '../device-key'
 import { retireInstallerArchive } from '../installer-archive'
 import { createMemoryStore } from '../memory/store'
@@ -145,7 +146,7 @@ function presentDesktopShellWindow(): void {
 
 // The installer's retained payload tar is only for Electrobun's own delta
 // updater, which Adea does not use (installer-archive.ts; updates go through
-// the framework update system in desktop-updates.ts). Retire the one the
+// the framework's desktop updater). Retire the one the
 // installer wrote for this build; archives left by earlier installs are not
 // this build's and stay put. Best effort and silent on skip.
 retireInstallerArchive({
@@ -279,17 +280,46 @@ if (!process.env.ADEA_APP_VERSION) {
     /* not running from a packaged bundle */
   }
 }
+/**
+ * The installed changelog: the repository's release history, which
+ * electrobun.config.ts copies next to the bundled main process. A missing or
+ * unreadable file degrades to an empty changelog.
+ */
+function installedChangelog(entryDirectory: string): string {
+  const path = join(entryDirectory, '..', 'CHANGELOG.md')
+  try {
+    return existsSync(path) ? readFileSync(path, 'utf8') : ''
+  } catch {
+    return ''
+  }
+}
+
 // An updater that cannot start must not stop the shell: it reports updates as
 // unavailable for this run instead.
 const updates = await createDesktopUpdater({
+  release: releaseConfig,
+  repository: ADEA_REPOSITORY,
+  renderer: 'cef',
   entryDirectory: import.meta.dir,
   dataDirectory: DATA_DIR,
+  // The channel lives with the shell's other file-backed state (commands.ts).
+  stateDirectory: join(DATA_DIR, 'desktop-state'),
   currentVersion: APP_VERSION,
+  changelog: installedChangelog(import.meta.dir),
+  // Where electrobun.config.ts ships the framework's update helper, under `Resources/app`.
+  helperScript: 'update-helper.js',
+  checkWhenIdle: true,
   quit: () => Utils.quit(),
   log: (line) => console.error(`desktop shell: ${line}`),
 }).catch((error: unknown) => {
   console.error(`desktop shell: updates unavailable: ${String(error)}`)
-  return createUpdater({ currentVersion: APP_VERSION, manager: null, restart: async () => {} })
+  return createUpdater({
+    appName: releaseConfig.appName,
+    repository: ADEA_REPOSITORY,
+    currentVersion: APP_VERSION,
+    manager: null,
+    restart: async () => {},
+  })
 })
 const baseInvoke = createCommandSurface(DATA_DIR, {
   appVersion: APP_VERSION,

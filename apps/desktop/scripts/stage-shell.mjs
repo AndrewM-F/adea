@@ -27,7 +27,7 @@ export function stageShellBuildInputs(env = process.env) {
     { cwd: shellRoot, stdio: 'inherit', env }
   )
   if (sidecar.status !== 0) throw new Error('The terminal sidecar bundle failed')
-  // The framework's post-exit update helper (shell/src/desktop-updates.ts).
+  // The framework's post-exit update helper (run by shell/src/bun/index.ts).
   mkdirSync(join(shellRoot, 'build'), { recursive: true })
   copyFileSync(
     createRequire(join(desktopRoot, 'package.json')).resolve(

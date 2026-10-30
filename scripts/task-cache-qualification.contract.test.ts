@@ -21,7 +21,7 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { buildTasks } from './orch-graph.mjs'
-import { expectedId } from './orch-toolchain.mjs'
+import { expectedId } from '@adea-ai/app-framework/toolchain-identity'
 
 const root = resolve(import.meta.dir, '..')
 const workflow = readFileSync(join(root, '.github/workflows/task-cache-qualification.yml'), 'utf8')

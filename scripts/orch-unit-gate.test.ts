@@ -24,12 +24,8 @@ for (const mode of ['success', 'package', 'coverage', 'signal'] as const) {
       const directoryLink = process.platform === 'win32' ? 'junction' : 'dir'
       symlinkSync(join(root, 'node_modules'), join(fixture, 'node_modules'), directoryLink)
       symlinkSync(join(root, 'scripts'), join(fixture, 'source-scripts'), directoryLink)
-      for (const file of ['vite.config.mjs', 'probe.mjs'])
+      for (const file of ['vite.config.mjs', 'probe.mjs', 'toolchain-pass.mjs'])
         copyFileSync(join(root, 'scripts/unit-gate-fixtures', file), join(fixture, file))
-      copyFileSync(
-        join(root, 'scripts/unit-gate-fixtures/orch-toolchain.mjs'),
-        join(fixture, 'scripts/orch-toolchain.mjs')
-      )
       writeFileSync(
         join(fixture, 'package.json'),
         JSON.stringify({

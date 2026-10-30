@@ -13,18 +13,18 @@
     "typecheck": "bun check -p shell/tsconfig.json",
     "build:release": "bun scripts/build-release.ts",
     "release:plan": "bun node_modules/@adea-ai/app-framework/dist/cli/release-assets-plan-cli.js",
-    "release:select-retained": "bun scripts/select-retained.ts",
-    "release:stage-build": "bun scripts/stage-build.ts",
+    "release:select-retained": "bun node_modules/@adea-ai/app-framework/dist/cli/release-step-cli.js select-retained",
+    "release:stage-build": "bun node_modules/@adea-ai/app-framework/dist/cli/release-step-cli.js stage-build --artifacts shell/artifacts",
     "release:inspect": "bun scripts/inspect-staged.ts",
-    "release:qualify": "bun scripts/qualify-installer.ts",
-    "release:qualify-upgrade": "bun scripts/qualify-upgrade.ts",
+    "release:qualify": "bun node_modules/@adea-ai/app-framework/dist/cli/release-step-cli.js qualify",
+    "release:qualify-upgrade": "bun node_modules/@adea-ai/app-framework/dist/cli/release-step-cli.js qualify-upgrade",
     "release:sign-descriptors": "bun node_modules/@adea-ai/app-framework/dist/cli/release-descriptor-staging-cli.js",
     "release:publish": "bun node_modules/@adea-ai/app-framework/dist/cli/release-publish-cli.js",
     "release:cut": "bun node_modules/@adea-ai/app-framework/dist/cli/release-cut-cli.js",
     "release:promote": "bun node_modules/@adea-ai/app-framework/dist/cli/release-promote-cli.js"
   },
   "dependencies": {
-    "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.20.0/adea-ai-app-framework-0.20.0.tgz",
+    "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.21.0/adea-ai-app-framework-0.21.0.tgz",
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/dev-view": "workspace:*"
   }

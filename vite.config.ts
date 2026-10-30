@@ -2,7 +2,7 @@ import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite-plus'
 import { buildTasks, taskCacheSetting } from './scripts/orch-graph.mjs'
-import { expectedId } from './scripts/orch-toolchain.mjs'
+import { expectedId } from '@adea-ai/app-framework/toolchain-identity'
 
 // Task graph for `vp run`: `build`, `typecheck`, `lint` and `test` over every workspace, generated from the package
 // manifests (scripts/orch-graph.mjs). The root `package.json` scripts call the aggregates (`orch:build`,
