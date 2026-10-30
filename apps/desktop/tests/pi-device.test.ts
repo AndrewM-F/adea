@@ -681,7 +681,7 @@ describe('Pi device manager', () => {
       path: '/tmp/pi-host.js',
       sha256: 'a'.repeat(64),
     })
-    expect(resolvePiHostBundle(environment, '/Applications/Adea.app/pi-host.js', true)).toBe(
+    expect(resolvePiHostBundle(environment, '/Applications/Adea.app/pi-host.js', true)).toEqual(
       PI_HOST_BUNDLE_PIN
         ? { path: '/Applications/Adea.app/pi-host.js', sha256: PI_HOST_BUNDLE_PIN.sha256 }
         : undefined
