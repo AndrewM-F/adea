@@ -376,3 +376,99 @@ test('model connections go to the machine; credentials never cross the relay', a
       )
     ).rejects.toThrow('PI_DEVICE_RELAY_REQUEST_REFUSED')
 })
+
+test('an end-to-end envelope reaches only the machine it names, and is answered unchanged', async () => {
+  const hub = new PiDeviceRelayHub(state(), 1_000, () => 0)
+  const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request(`https://pi-device-relay.invalid${path}`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+      }),
+      accept
+    )
+  const envelope = { type: 'envelope', id: 'e'.repeat(32), envelope: '{"opaque":"sealed"}' }
+  // No machine connected: nothing was delivered.
+  expect(
+    (await post('/envelope', envelope, { 'x-pi-relay-device': runtimeNodeRefId })).status
+  ).toBe(409)
+  const socket = new FakeSocket()
+  hub.connect(socket, runtimeNodeRefId, 60_000)
+  // Another machine's envelope is never handed to this one.
+  expect(
+    (await post('/envelope', envelope, { 'x-pi-relay-device': `rnr_${'9'.repeat(26)}` })).status
+  ).toBe(409)
+  expect(socket.sent).toHaveLength(0)
+  const answered = post('/envelope', envelope, { 'x-pi-relay-device': runtimeNodeRefId })
+  await Bun.sleep(0)
+  expect(JSON.parse(socket.sent[0]!)).toEqual(envelope)
+  hub.message(
+    socket,
+    JSON.stringify({ type: 'response', id: envelope.id, status: 401, body: '{"code":"X"}' })
+  )
+  expect(await (await answered).json()).toEqual({
+    type: 'response',
+    id: envelope.id,
+    status: 401,
+    body: '{"code":"X"}',
+  })
+})
+
+test('the relay keeps the newest keyring and hands it to a machine when it connects', async () => {
+  const stored = new Map<string, unknown>()
+  const relayState = {
+    ...state(),
+    storage: {
+      get: async (key: string) => stored.get(key),
+      put: async (key: string, value: unknown) => {
+        stored.set(key, value)
+      },
+    },
+  }
+  const hub = new PiDeviceRelayHub(relayState, 1_000, () => 0)
+  const publish = (revision: number) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request('https://pi-device-relay.invalid/keyring', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'keyring',
+          id: `${revision}`.repeat(32).slice(0, 32),
+          keyring: JSON.stringify({ workspaceId, revision }),
+        }),
+      }),
+      accept
+    )
+  expect((await publish(2)).status).toBe(409)
+  expect((await publish(1)).status).toBe(409)
+  // An older revision never replaces a newer one.
+  expect(JSON.parse(stored.get('sender-keyring') as string).revision).toBe(2)
+  const connected = await handleRelayObjectRequest(
+    hub,
+    new Request('https://pi-device-relay.invalid/connect', {
+      headers: {
+        upgrade: 'websocket',
+        'x-pi-relay-node': runtimeNodeRefId,
+        'x-pi-relay-expires': new Date(60_000).toISOString(),
+      },
+    }),
+    accept
+  ).catch(() => undefined)
+  void connected
+  const socket = relayState.sockets[0]!
+  const sent = JSON.parse(socket.sent[0]!)
+  expect(sent.type).toBe('keyring')
+  expect(JSON.parse(sent.keyring).revision).toBe(2)
+  // A keyring that is not one is refused before it is kept.
+  const invalid = await handleRelayObjectRequest(
+    hub,
+    new Request('https://pi-device-relay.invalid/keyring', {
+      method: 'POST',
+      body: JSON.stringify({ type: 'keyring', id: 'k'.repeat(32), keyring: '{}' }),
+    }),
+    accept
+  )
+  expect(invalid.status).toBe(400)
+})

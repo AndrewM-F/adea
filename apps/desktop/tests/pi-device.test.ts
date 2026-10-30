@@ -35,6 +35,7 @@ import {
 import {
   RELAY_ASSERTION_LIFETIME_MS,
   RELAY_ROTATE_BEFORE_MS,
+  answerRelayEnvelope,
   answerRelayRequest,
   relayConnectUrl,
   startPiDeviceRelay,
@@ -446,6 +447,48 @@ describe('Pi device relay client', () => {
     })
     const huge = (async () => new Response('x'.repeat(1_048_577))) as unknown as typeof fetch
     expect((await answerRelayRequest(request, 'http://127.0.0.1:3210', huge)).status).toBe(502)
+  })
+
+  test('hands sealed envelopes and keyrings to the Pi host unchanged', async () => {
+    const seen: { url: string; method: string; body: string }[] = []
+    const host = (async (url: URL, init: RequestInit) => {
+      seen.push({ url: String(url), method: String(init.method), body: String(init.body) })
+      return new Response('{"sealed":"result"}', { status: 200 })
+    }) as unknown as typeof fetch
+    const envelope = '{"opaque":"sealed"}'
+    expect(
+      await answerRelayEnvelope(
+        { type: 'envelope', id: 'envelope-0123456789ab', envelope },
+        'http://127.0.0.1:3210',
+        host
+      )
+    ).toEqual({
+      type: 'response',
+      id: 'envelope-0123456789ab',
+      status: 200,
+      body: '{"sealed":"result"}',
+    })
+    await answerRelayEnvelope(
+      { type: 'keyring', id: 'keyring-0123456789ab', keyring: '{"revision":2}' },
+      'http://127.0.0.1:3210',
+      host
+    )
+    expect(seen).toEqual([
+      { url: 'http://127.0.0.1:3210/v1/relay/envelopes', method: 'POST', body: envelope },
+      { url: 'http://127.0.0.1:3210/v1/relay/keyring', method: 'PUT', body: '{"revision":2}' },
+    ])
+    const down = (async () => {
+      throw new Error('down')
+    }) as unknown as typeof fetch
+    expect(
+      (
+        await answerRelayEnvelope(
+          { type: 'envelope', id: 'envelope-0123456789ab', envelope },
+          'http://127.0.0.1:3210',
+          down
+        )
+      ).status
+    ).toBe(502)
   })
 
   test('opens the next socket before the assertion expires and drops the old one', () => {

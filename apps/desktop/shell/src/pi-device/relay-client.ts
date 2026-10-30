@@ -2,6 +2,10 @@
 // the Control Plane lead calls for this machine's workspace. Each request frame is forwarded to
 // the loopback Pi host and its answer returned. Nothing listens on the network.
 //
+// End-to-end frames carry a sealed envelope from one of the user's approved sessions, or the
+// primary device's signed sender keyring. The client hands each to the Pi host unchanged: it never
+// decrypts an envelope or judges a keyring. The Pi host verifies both.
+//
 // The socket is opened with a connect assertion signed by the node key and lives only until that
 // assertion expires, so the client opens the next socket before then; Adea replaces the old one.
 // A dropped socket reconnects with capped backoff. The client enforces the relay's own surface
@@ -10,9 +14,13 @@
 import {
   PI_DEVICE_RELAY_AUDIENCE,
   PI_DEVICE_RELAY_CONNECT_PATH,
+  PI_DEVICE_RELAY_HOST_ENVELOPES_PATH,
+  PI_DEVICE_RELAY_HOST_KEYRING_PATH,
   PI_DEVICE_RELAY_MAX_BODY,
+  PI_DEVICE_RELAY_MAX_ENVELOPE,
   PI_DEVICE_RELAY_TIMEOUT_MS,
-  parsePiDeviceRelayRequest,
+  parsePiDeviceRelayFrame,
+  type PiDeviceRelayFrame,
   type PiDeviceRelayRequest,
   type PiDeviceRelayResponse,
 } from '../../../../../packages/types/src/pi-device-relay'
@@ -94,6 +102,41 @@ export async function answerRelayRequest(
   }
 }
 
+/** Answers one end-to-end frame from the loopback Pi host's relay routes. Never throws. */
+export async function answerRelayEnvelope(
+  frame: Exclude<PiDeviceRelayFrame, PiDeviceRelayRequest>,
+  hostOrigin: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<PiDeviceRelayResponse> {
+  const failed: PiDeviceRelayResponse = { type: 'response', id: frame.id, status: 502, body: '' }
+  try {
+    const keyring = frame.type === 'keyring'
+    const response = await fetchImpl(
+      new URL(
+        keyring ? PI_DEVICE_RELAY_HOST_KEYRING_PATH : PI_DEVICE_RELAY_HOST_ENVELOPES_PATH,
+        hostOrigin
+      ),
+      {
+        method: keyring ? 'PUT' : 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: keyring ? frame.keyring : frame.envelope,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(PI_DEVICE_RELAY_TIMEOUT_MS - 500),
+      }
+    )
+    const body = await response.text()
+    if (
+      body.length > PI_DEVICE_RELAY_MAX_ENVELOPE ||
+      response.status < 200 ||
+      response.status > 599
+    )
+      return failed
+    return { type: 'response', id: frame.id, status: response.status, body }
+  } catch {
+    return failed
+  }
+}
+
 export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void } {
   const now = options.now ?? Date.now
   const open = options.open ?? defaultOpen
@@ -146,14 +189,18 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
     })
     socket.addEventListener('message', (event) => {
       if (socket !== current) return
-      const request = parsePiDeviceRelayRequest(event.data)
+      const request = parsePiDeviceRelayFrame(event.data)
       if (!request) return
       if (inFlight >= RELAY_MAX_IN_FLIGHT) {
         socket.send(JSON.stringify({ type: 'response', id: request.id, status: 503, body: '' }))
         return
       }
       inFlight += 1
-      void answerRelayRequest(request, options.hostOrigin, options.fetchImpl)
+      void (
+        request.type === 'request'
+          ? answerRelayRequest(request, options.hostOrigin, options.fetchImpl)
+          : answerRelayEnvelope(request, options.hostOrigin, options.fetchImpl)
+      )
         .then((response) => {
           // A frame answered after its socket closed is dropped: Adea has already failed it.
           if (socket === current) socket.send(JSON.stringify(response))

@@ -4,8 +4,8 @@ import { handleRelayObjectRequest, PiDeviceRelayHub } from '../server/pi-device-
 
 /**
  * One per Control Plane workspace: the hibernatable socket of the machine serving that workspace's
- * Pi turns, and the requests waiting on it. It stores nothing beyond the socket's node and expiry,
- * and never logs a frame.
+ * Pi turns, and the requests waiting on it. Beyond the socket's node and expiry it stores only the
+ * primary device's newest signed sender keyring (public keys), and it never logs a frame.
  */
 export class PiDeviceRelay extends DurableObject {
   readonly #hub = new PiDeviceRelayHub(this.ctx)

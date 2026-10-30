@@ -1,10 +1,12 @@
 import {
+  parsePiDeviceRelayFrame,
   parsePiDeviceRelayRequest,
   parsePiDeviceRelayResponse,
   PI_DEVICE_RELAY_HEADERS,
   PI_DEVICE_RELAY_MAX_BODY,
   PI_DEVICE_RELAY_PATHS,
   PI_DEVICE_RELAY_TIMEOUT_MS,
+  type PiDeviceRelayFrame,
   type PiDeviceRelayPath,
   type PiDeviceRelayRequest,
 } from '@adea-ai/types/pi-device-relay'
@@ -28,7 +30,17 @@ export interface RelaySocket {
 export interface RelayState<Socket extends RelaySocket = RelaySocket> {
   getWebSockets(): Socket[]
   acceptWebSocket(socket: Socket, tags?: string[]): void
+  /**
+   * Holds only the newest sender keyring the primary device published: public keys and their
+   * approvals, signed by that device. A machine that connects later receives it then.
+   */
+  storage?: {
+    get(key: string): Promise<unknown>
+    put(key: string, value: unknown): Promise<void>
+  }
 }
+
+const KEYRING_KEY = 'sender-keyring'
 
 /** Close code sent to a machine whose socket was replaced or whose authority expired. */
 export const RELAY_REPLACED_CLOSE_CODE = 4000
@@ -56,6 +68,41 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     this.state.acceptWebSocket(socket, [runtimeNodeRefId])
   }
 
+  /** Hands a newly connected machine the newest keyring, without waiting for its answer. */
+  async sendStoredKeyring(socket: Socket): Promise<void> {
+    const keyring = await this.state.storage?.get(KEYRING_KEY)
+    if (typeof keyring !== 'string') return
+    try {
+      socket.send(JSON.stringify({ type: 'keyring', id: frameId(), keyring }))
+    } catch {
+      // The socket closed; the next connection receives it.
+    }
+  }
+
+  /**
+   * Keeps the newest keyring and hands it to the connected machine. Returns the machine's answer,
+   * or undefined when no machine is connected (it receives the keyring when it connects). The
+   * machine verifies the primary device's signature; the relay never decides what a keyring says.
+   */
+  async publishKeyring(
+    keyring: string,
+    revision: number
+  ): Promise<{ status: number; body: string } | null | undefined> {
+    const stored = await this.state.storage?.get(KEYRING_KEY)
+    if (typeof stored !== 'string' || keyringRevision(stored) <= revision)
+      await this.state.storage?.put(KEYRING_KEY, keyring)
+    return this.forward({ type: 'keyring', id: frameId(), keyring })
+  }
+
+  /** The machine connected now, as its Control Plane runtime node reference. */
+  connectedDevice(): string | undefined {
+    const socket = this.current()
+    const attachment = socket?.deserializeAttachment() as { runtimeNodeRefId?: unknown } | null
+    return typeof attachment?.runtimeNodeRefId === 'string'
+      ? attachment.runtimeNodeRefId
+      : undefined
+  }
+
   /** The socket that serves this workspace now, closing any whose authority has expired. */
   current(): Socket | undefined {
     let live: Socket | undefined
@@ -73,7 +120,7 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
    * the request was never delivered, and null when it was sent but no valid answer came back.
    */
   async forward(
-    request: PiDeviceRelayRequest
+    request: PiDeviceRelayFrame
   ): Promise<{ status: number; body: string } | null | undefined> {
     const socket = this.current()
     if (!socket) return undefined
@@ -214,18 +261,115 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
       return new Response(null, { status: 400 })
     const { client, server } = accept()
     hub.connect(server, runtimeNodeRefId, expiresAt)
+    await hub.sendStoredKeyring(server)
     return new Response(null, { status: 101, webSocket: client } as ResponseInit)
+  }
+  if (url.pathname === '/envelope' && request.method === 'POST') {
+    const frame = parsePiDeviceRelayFrame(await request.text())
+    const device = request.headers.get('x-pi-relay-device')
+    if (!frame || frame.type !== 'envelope' || !device) return new Response(null, { status: 400 })
+    // An envelope for another machine is never handed to this one.
+    if (hub.connectedDevice() !== device) return new Response(null, { status: 409 })
+    return answered(frame.id, await hub.forward(frame))
+  }
+  if (url.pathname === '/keyring' && request.method === 'POST') {
+    const frame = parsePiDeviceRelayFrame(await request.text())
+    const revision = frame?.type === 'keyring' ? keyringRevision(frame.keyring) : 0
+    if (!frame || frame.type !== 'keyring' || revision < 1)
+      return new Response(null, { status: 400 })
+    return answered(frame.id, await hub.publishKeyring(frame.keyring, revision))
   }
   if (url.pathname === '/forward' && request.method === 'POST') {
     const frame = parsePiDeviceRelayRequest(await request.text())
     if (!frame) return new Response(null, { status: 400 })
-    const answer = await hub.forward(frame)
-    if (answer === undefined) return new Response(null, { status: 409 })
-    if (answer === null) return new Response(null, { status: 502 })
-    return new Response(JSON.stringify({ type: 'response', id: frame.id, ...answer }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    })
+    return answered(frame.id, await hub.forward(frame))
   }
   return new Response(null, { status: 404 })
+}
+
+function answered(id: string, answer: { status: number; body: string } | null | undefined) {
+  if (answer === undefined) return new Response(null, { status: 409 })
+  if (answer === null) return new Response(null, { status: 502 })
+  return new Response(JSON.stringify({ type: 'response', id, ...answer }), {
+    status: 200,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+function frameId(): string {
+  return crypto.randomUUID().replaceAll('-', '')
+}
+
+/** A keyring's revision, read for ordering only; 0 when the text is not a keyring. */
+export function keyringRevision(text: string): number {
+  try {
+    const value: unknown = JSON.parse(text)
+    const revision =
+      value !== null && typeof value === 'object' && !Array.isArray(value)
+        ? (value as { revision?: unknown }).revision
+        : undefined
+    return typeof revision === 'number' && Number.isSafeInteger(revision) && revision > 0
+      ? revision
+      : 0
+  } catch {
+    return 0
+  }
+}
+
+/** Sends one frame to the workspace's relay object and returns the machine's answer. */
+async function relayFrame(
+  namespace: RelayNamespace,
+  workspaceId: string,
+  path: '/envelope' | '/keyring',
+  frame: PiDeviceRelayFrame,
+  headers: Record<string, string> = {}
+): Promise<{ status: number; body: string } | undefined> {
+  const response = await relayStub(namespace, workspaceId).fetch(
+    new Request(`${RELAY_ORIGIN}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(frame),
+    })
+  )
+  if (response.status === 409) return undefined
+  if (response.status !== 200) throw new Error('PI_DEVICE_RELAY_UNAVAILABLE')
+  const answer = parsePiDeviceRelayResponse(await response.text())
+  if (!answer || answer.id !== frame.id) throw new Error('PI_DEVICE_RELAY_UNAVAILABLE')
+  return { status: answer.status, body: answer.body }
+}
+
+/**
+ * Hands one sealed envelope to the machine it names and returns that machine's answer: the sealed
+ * result, or the Pi host's rejection code. Undefined means that machine is not connected, so the
+ * envelope was not delivered.
+ */
+export function relayEnvelope(
+  namespace: RelayNamespace,
+  workspaceId: string,
+  targetDeviceId: string,
+  envelope: string
+) {
+  return relayFrame(
+    namespace,
+    workspaceId,
+    '/envelope',
+    { type: 'envelope', id: frameId(), envelope },
+    { 'x-pi-relay-device': targetDeviceId }
+  )
+}
+
+/**
+ * Keeps the primary device's newest signed keyring for the workspace and hands it to the connected
+ * machine. Undefined means no machine is connected now; it receives the keyring when it connects.
+ */
+export function publishRelayKeyring(
+  namespace: RelayNamespace,
+  workspaceId: string,
+  keyring: string
+) {
+  return relayFrame(namespace, workspaceId, '/keyring', {
+    type: 'keyring',
+    id: frameId(),
+    keyring,
+  })
 }

@@ -18,6 +18,19 @@ export const PI_DEVICE_RELAY_AUDIENCE = 'adea-pi-relay'
 export const PI_DEVICE_RELAY_CONNECT_PATH = '/api/v1/pi-relay/connect'
 
 /**
+ * End-to-end relay (device relay v2). A browser, phone or another of the user's devices seals each
+ * command to the target machine's own key and signs it; the machine verifies, opens and answers it
+ * with a result only the sender can open. Adea forwards the envelope text and the primary device's
+ * signed sender keyring unchanged and reads only the routing fields: it cannot read, forge, replay
+ * or redirect a command. The Pi host serves both at these loopback paths.
+ */
+export const PI_DEVICE_RELAY_HOST_ENVELOPES_PATH = '/v1/relay/envelopes'
+export const PI_DEVICE_RELAY_HOST_KEYRING_PATH = '/v1/relay/keyring'
+
+/** Largest envelope or keyring text a frame carries: a 1 MiB sealed payload in base64url, plus header. */
+export const PI_DEVICE_RELAY_MAX_ENVELOPE = 1_441_792
+
+/**
  * The Control Plane SDK paths a relayed request may name: the lead calls, and the machine's model
  * connections and defaults, which carry references only. Credential calls never cross: keys are
  * entered on the machine itself. Nothing else crosses.
@@ -64,6 +77,21 @@ export type PiDeviceRelayRequest = Readonly<{
   headers: Readonly<Partial<Record<(typeof PI_DEVICE_RELAY_HEADERS)[number], string>>>
   body: string
 }>
+
+/** An opaque sealed command for the machine's Pi host. */
+export type PiDeviceRelayEnvelopeFrame = Readonly<{
+  type: 'envelope'
+  id: string
+  envelope: string
+}>
+
+/** The primary device's newest signed sender keyring, for the machine's Pi host to verify. */
+export type PiDeviceRelayKeyringFrame = Readonly<{ type: 'keyring'; id: string; keyring: string }>
+
+export type PiDeviceRelayFrame =
+  | PiDeviceRelayRequest
+  | PiDeviceRelayEnvelopeFrame
+  | PiDeviceRelayKeyringFrame
 
 export type PiDeviceRelayResponse = Readonly<{
   type: 'response'
@@ -119,6 +147,26 @@ export function parsePiDeviceRelayRequest(text: unknown): PiDeviceRelayRequest |
   }
 }
 
+/** Parses any frame Adea sends a machine, or returns null for anything outside the surface. */
+export function parsePiDeviceRelayFrame(text: unknown): PiDeviceRelayFrame | null {
+  const value = parseFrame(text)
+  if (!value) return null
+  if (value.type === 'request') return parsePiDeviceRelayRequest(text)
+  const field = value.type === 'envelope' ? 'envelope' : value.type === 'keyring' ? 'keyring' : null
+  if (
+    !field ||
+    !exactKeys(value, ['type', 'id', field]) ||
+    typeof value.id !== 'string' ||
+    !ID.test(value.id) ||
+    typeof value[field] !== 'string' ||
+    value[field].length > PI_DEVICE_RELAY_MAX_ENVELOPE
+  )
+    return null
+  return field === 'envelope'
+    ? { type: 'envelope', id: value.id, envelope: value[field] }
+    : { type: 'keyring', id: value.id, keyring: value[field] }
+}
+
 /** Parses a response frame, or returns null for anything outside the relay's surface. */
 export function parsePiDeviceRelayResponse(text: unknown): PiDeviceRelayResponse | null {
   const value = parseFrame(text)
@@ -133,14 +181,14 @@ export function parsePiDeviceRelayResponse(text: unknown): PiDeviceRelayResponse
     value.status < 200 ||
     value.status > 599 ||
     typeof value.body !== 'string' ||
-    value.body.length > PI_DEVICE_RELAY_MAX_BODY
+    value.body.length > PI_DEVICE_RELAY_MAX_ENVELOPE
   )
     return null
   return { type: 'response', id: value.id, status: value.status, body: value.body }
 }
 
 function parseFrame(text: unknown): Record<string, unknown> | null {
-  if (typeof text !== 'string' || text.length > PI_DEVICE_RELAY_MAX_BODY + 16_384) return null
+  if (typeof text !== 'string' || text.length > PI_DEVICE_RELAY_MAX_ENVELOPE + 16_384) return null
   try {
     const value: unknown = JSON.parse(text)
     return isRecord(value) ? value : null
