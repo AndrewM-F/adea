@@ -17,13 +17,14 @@
     "release:stage-build": "bun scripts/stage-build.ts",
     "release:inspect": "bun scripts/inspect-staged.ts",
     "release:qualify": "bun scripts/qualify-installer.ts",
+    "release:qualify-upgrade": "bun scripts/qualify-upgrade.ts",
     "release:sign-descriptors": "bun node_modules/@adea-ai/app-framework/dist/cli/release-descriptor-staging-cli.js",
     "release:publish": "bun node_modules/@adea-ai/app-framework/dist/cli/release-publish-cli.js",
     "release:cut": "bun node_modules/@adea-ai/app-framework/dist/cli/release-cut-cli.js",
     "release:promote": "bun node_modules/@adea-ai/app-framework/dist/cli/release-promote-cli.js"
   },
   "dependencies": {
-    "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.15.5/adea-ai-app-framework-0.15.5.tgz",
+    "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.16.4/adea-ai-app-framework-0.16.4.tgz",
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/dev-view": "workspace:*"
   }
