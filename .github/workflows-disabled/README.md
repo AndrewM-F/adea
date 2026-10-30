@@ -1,9 +1,8 @@
 # Temporarily disabled workflows
 
-Repository-owned workflows and Dependabot configuration are parked here while Adea is brought
-to production readiness. GitHub Actions only loads workflow definitions from `.github/workflows`,
-and Dependabot only loads `.github/dependabot.yml`, so these files are inactive but preserved for
-later re-enablement. Code Foundry's generated callers remain active and sync-managed in
+Repository-owned workflows are parked here while Adea is brought to production readiness.
+GitHub Actions only loads workflow definitions from `.github/workflows`, so these files are inactive
+but preserved for later re-enablement. Code Foundry's generated callers remain active and sync-managed in
 `.github/workflows`; obsolete disabled copies are not retained here.
 
 When the app is ready, move the desired repository-owned workflow files back into
