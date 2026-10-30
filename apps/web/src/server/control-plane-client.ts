@@ -186,11 +186,10 @@ export async function postControlPlane(
   path: string,
   body: Record<string, unknown>,
   dependencies: ControlPlaneHopDependencies,
-  operation: string,
-  surface: 'general' | 'pi' = 'general'
+  operation: string
 ): Promise<unknown> {
   const environment = dependencies.environment ?? process.env
-  const origin = controlPlaneOrigin(environment, surface)
+  const origin = controlPlaneOrigin(environment, 'general')
   const requestId =
     typeof body.requestId === 'string' &&
     body.requestId.startsWith('req_') &&
