@@ -22,7 +22,7 @@ function replies({
         name: 'adea-sim-rehearsal',
         caching: { disabled: cachingDisabled },
         origin: {
-          database: 'adea-sim-rehearsal',
+          database: 'sim_rehearsal',
           host: 'tokaido.proxy.rlwy.net',
           port: 23573,
           scheme: 'postgresql',
@@ -68,13 +68,13 @@ test('requires the dedicated uncached database and a populated R2 prefix with no
   assert(!requests.some((request) => request.url.includes('test-token')))
 })
 
-test('rejects the production database and an enabled query cache', async () => {
+test('rejects an unexpected Hyperdrive configuration name and an enabled query cache', async () => {
   await assert.rejects(
     verifySimHostDeploymentPrerequisites(
       environment,
-      fetchQueue([{ result: { name: 'adea-db', caching: { disabled: true } } }])
+      fetchQueue([{ result: { name: 'adea-production', caching: { disabled: true } } }])
     ),
-    /dedicated adea-sim-rehearsal/
+    /config must be named adea-sim-rehearsal/
   )
   await assert.rejects(
     verifySimHostDeploymentPrerequisites(
@@ -92,7 +92,7 @@ test('rejects the production database and an enabled query cache', async () => {
             name: 'adea-sim-rehearsal',
             caching: { disabled: true },
             origin: {
-              database: 'adea-sim-rehearsal',
+              database: 'sim_rehearsal',
               user: 'sim_host',
               host: 'production.proxy.rlwy.net',
               port: 5432,
@@ -108,8 +108,9 @@ test('rejects the production database and an enabled query cache', async () => {
 
 test('requires the exact rehearsal database and dedicated host role identities', async () => {
   for (const [database, user, expectedError] of [
-    ['adea-production', 'sim_host', /rehearsal PostgreSQL database/],
-    ['adea-sim-rehearsal', 'postgres', /least-privilege sim_host/],
+    ['adea-sim-rehearsal', 'sim_host', /sim_rehearsal PostgreSQL database/],
+    ['adea-production', 'sim_host', /sim_rehearsal PostgreSQL database/],
+    ['sim_rehearsal', 'postgres', /least-privilege sim_host/],
   ]) {
     await assert.rejects(
       verifySimHostDeploymentPrerequisites(

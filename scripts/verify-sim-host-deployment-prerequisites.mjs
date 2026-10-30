@@ -3,7 +3,8 @@ import { fileURLToPath } from 'node:url'
 
 const API = 'https://api.cloudflare.com/client/v4'
 const BUCKET = 'adea-sim-rehearsal'
-const DATABASE_NAME = 'adea-sim-rehearsal'
+const HYPERDRIVE_CONFIG_NAME = 'adea-sim-rehearsal'
+const DATABASE_NAME = 'sim_rehearsal'
 const DATABASE_USER = 'sim_host'
 const RAILWAY_PROXY_HOST = 'tokaido.proxy.rlwy.net'
 const RAILWAY_PROXY_PORT = 23573
@@ -50,11 +51,11 @@ export async function verifySimHostDeploymentPrerequisites(environment, fetchImp
   ])
 
   const config = database.result
-  if (config?.name !== DATABASE_NAME) {
-    throw new Error('Hyperdrive must be the dedicated adea-sim-rehearsal database configuration')
+  if (config?.name !== HYPERDRIVE_CONFIG_NAME) {
+    throw new Error('Hyperdrive config must be named adea-sim-rehearsal')
   }
   if (config.origin?.database !== DATABASE_NAME) {
-    throw new Error('Hyperdrive must target the adea-sim-rehearsal PostgreSQL database')
+    throw new Error('Hyperdrive must target the sim_rehearsal PostgreSQL database')
   }
   if (config.origin?.user !== DATABASE_USER) {
     throw new Error('Hyperdrive must use the dedicated least-privilege sim_host database role')
@@ -89,6 +90,6 @@ export async function verifySimHostDeploymentPrerequisites(environment, fetchImp
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   await verifySimHostDeploymentPrerequisites(process.env)
   console.log(
-    'Read-only preflight passed: Hyperdrive targets the rehearsal database and sim_host role with caching disabled; R2 is private and the export prefix is populated.'
+    'Read-only preflight passed: Hyperdrive targets sim_rehearsal through the sim_host role with caching disabled; R2 is private and the export prefix is populated.'
   )
 }

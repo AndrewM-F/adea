@@ -1,25 +1,34 @@
 # Hosted Agent Sim: non-production rehearsal plan
 
-Status: deployment path prepared; live qualification remains pending. Read-only inventory on
-2026-10-30 found existing scratch resources: empty Cloudflare R2 bucket `adea-sim-rehearsal` (no
-custom domain and its managed public domain is disabled), plus Railway project `adea-sim-rehearsal`,
-environment `rehearsal-7d`, and a live PostgreSQL service. That Railway environment is not marked
-ephemeral and has a 5 GB volume, so its name is not a TTL guarantee. No Sim Worker or Hyperdrive
-configuration exists, and no application-origin variable points at a Sim host. No resource was
-created or changed during this inventory. The deploy workflow is manual, defaults to validation
-only, refuses production embedding origins, verifies the dedicated Hyperdrive has query caching
-disabled, checks the bucket still has no public alias, and refuses to deploy while the export
-prefix is empty. The Railway rehearsal database already has a public TCP proxy; the deploy
-preflight pins Hyperdrive to that existing endpoint, the `adea-sim-rehearsal` database, and the
-`sim_host` login, and will not create or widen network exposure. These are configuration
-identity checks only; they do not prove the PostgreSQL role's grants, which must be qualified on
-the isolated database before live launch/save acceptance.
+Status: source path and credential-free qualification are complete; live hosting and authenticated
+in-app acceptance remain pending. Read-only inventory on 2026-10-30 confirmed the existing Railway
+project `adea-sim-rehearsal`, environment `rehearsal-7d`, PostgreSQL service and database
+`sim_rehearsal`. The Cloudflare Hyperdrive configuration name remains
+`adea-sim-rehearsal`; it is a config name, not the PostgreSQL database name. The existing service
+endpoint is `tokaido.proxy.rlwy.net:23573`. No Sim Worker or Hyperdrive config exists. The empty
+Cloudflare R2 bucket `adea-sim-rehearsal` has no custom domain and its managed public domain is
+disabled. The Railway environment is not marked ephemeral and its PostgreSQL service has a 5 GB
+volume, so the environment name is not a TTL guarantee. The rehearsal has a $5 cost ceiling and a
+fixed teardown deadline of 2026-11-04 03:09:10 UTC; do not reset or extend that window.
 
-The existing resources may be reused for rehearsal after their isolation, cost and teardown window
-are confirmed. The existing Hyperdrive configurations in the Adea app account target the live app
-databases and must not be reused. Creating the least-privilege database role and a cache-disabled
-Hyperdrive connection requires the exact scoped credential and connection actions to be approved
-before they are performed.
+Read-only SQL inventory found 68 rows in `app.__drizzle_migrations`. The last row is migration
+`0067_tearful_vector`, and its stored hash
+`77ca0488895c27ad4f8a5f952e4b8faa52d573b4459b4cd88d0a58a11335ddf6` matches SHA-256 of the
+canonical `packages/db/drizzle/0067_tearful_vector.sql` in main. Treat migrations `0059` and
+`0064` as already present on this rehearsal database; verify the ordered ledger and required
+tables read-only before acceptance, and do not reapply them. The existing `sim_launch_runtime`
+NOLOGIN role has no role memberships; `sim_host` does not yet exist. Its verified grants are
+CONNECT and TEMPORARY on the database (no database CREATE), USAGE on schema `app` (no schema
+CREATE), SELECT on `app.sim_launch_codes`, `app.sim_sessions`, and
+`app.sim_workspace_allowlist`, UPDATE on `app.sim_launch_codes`, and INSERT on
+`app.sim_sessions`; it has no sequence or routine grants. Give the new `sim_host` login
+membership in this existing group role so it inherits these privileges. Do not grant tables
+directly to `sim_host` or widen `sim_launch_runtime`. No credential or database grants were changed.
+
+The deployment workflow is manual and defaults to validation only. Its read-only preflight checks
+the Hyperdrive configuration name, actual PostgreSQL database and login separately, disabled query
+caching, and private R2 alias/prefix state. These identity checks do not prove SQL grants. Existing
+Adea production Hyperdrive configs target live app databases and must not be reused.
 
 ## Purpose
 
@@ -35,7 +44,7 @@ L10 of the readiness plan. It uses no production data and no real customer works
 - The existing private R2 rehearsal bucket and Railway rehearsal database only. No production
   database and no production schema change.
 - Adea-owned assets only (`scenes/sim/assets/`). The third-party packs stay withheld (G4).
-- A named teardown owner and a time limit, set before the first step.
+- A named teardown owner, the existing $5 cap, and the fixed teardown deadline above; do not reset the seven-day clock.
 
 ## Preconditions (all source work, no live step)
 
@@ -47,16 +56,16 @@ L10 of the readiness plan. It uses no production data and no real customer works
 
 ## Steps, in order, each separately authorized
 
-| #   | Step                                                                                                                                                            | Gated as                             | Teardown                                       |
-| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | ---------------------------------------------- |
-| 1   | Confirm the existing Railway rehearsal DB is disposable, apply migrations `0059` and `0064` only there                                                          | schema change, scratch only          | drop the database or restore its pre-run state |
-| 2   | Create `sim_host` with `SELECT` on `app.sim_workspace_allowlist`, `SELECT`/`UPDATE` on `app.sim_launch_codes`, and `SELECT`/`INSERT` on `app.sim_sessions` only | credential                           | drop the role                                  |
-| 3   | Confirm the existing R2 rehearsal bucket contents and ACL; upload only the approved Adea-owned export                                                           | asset upload, access change          | delete objects added for the run               |
-| 4   | Confirm no public alias for the same objects                                                                                                                    | read-only check                      | none                                           |
-| 5   | Create a cache-disabled Hyperdrive config, then deploy the Worker with the bindings from steps 1 to 3                                                           | database access, deployment, binding | delete the Hyperdrive config and Worker        |
-| 6   | Use the account's existing `workers.dev` subdomain; no custom DNS record is planned                                                                             | none                                 | delete the Worker                              |
-| 7   | Add one test workspace row to the allowlist and set `ADEA_SIM_ORIGIN` on a non-production app                                                                   | entitlement grant, configuration     | delete the row, unset the variable             |
-| 8   | Run L1 to L10                                                                                                                                                   | live acceptance                      | evidence kept, resources torn down             |
+| #   | Step                                                                                                                                                                                                                                                            | Gated as                               | Teardown                                   |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- | ------------------------------------------ |
+| 1   | Read-only verify the ordered migration ledger, the canonical latest hash, and required `app` tables on `sim_rehearsal`; do not rerun migrations `0059` or `0064`                                                                                                | read-only check                        | none                                       |
+| 2   | Create dedicated `sim_host` LOGIN with no elevated role attributes and membership in existing `sim_launch_runtime`; verify effective privileges remain limited to its existing grants on the three Sim tables                                                   | credential                             | revoke membership and drop `sim_host`      |
+| 3   | Confirm the R2 rehearsal bucket contents and ACL; upload only the provenance-approved Adea-owned export after its exact file manifest is approved                                                                                                               | asset upload, access change            | delete objects added for the run           |
+| 4   | Confirm no public alias for the same objects                                                                                                                                                                                                                    | read-only check                        | none                                       |
+| 5   | Create cache-disabled Hyperdrive config named `adea-sim-rehearsal` whose origin database is `sim_rehearsal`, user is `sim_host`, and endpoint is the existing Railway proxy; bind it as `SIM_DATABASE` and bind private R2 as `SIM_EXPORT` before Worker deploy | database access, deployment, binding   | delete the Hyperdrive config and Worker    |
+| 6   | Use the account's existing `workers.dev` subdomain; no custom DNS record is planned                                                                                                                                                                             | none                                   | delete the Worker                          |
+| 7   | Deploy a non-production Adea app whose normal application database binding points to the same isolated `sim_rehearsal` database; set `ADEA_SIM_ORIGIN` to the Worker origin and grant one test workspace/surface allowlist row                                  | isolated app config, entitlement grant | delete the row and rehearsal app resources |
+| 8   | Run L1 to L10 through that app and verify authorized launch, private engine delivery, save/reload, and denied replay/expiry/unentitled cases                                                                                                                    | live acceptance                        | evidence kept, resources torn down         |
 
 ## Evidence to keep
 
@@ -80,7 +89,28 @@ rechecks the live, read-only prerequisites before deploying the named non-produc
 workflow's public smoke check proves the hosted frame responds and an unauthenticated engine request
 is denied; it does not qualify authenticated launch, real export delivery, or character save. Those
 still require the isolated database and app setup above, the real non-production app origin, and
-L1–L10 acceptance.
+L1-L10 acceptance.
+
+## Non-production app issuer and shared database
+
+The app issuer and the Worker must use the same physical database. The app route's
+`issueConfiguredSimLaunch()` obtains its issuer store from `applicationDatabase()`; that store
+writes the one-use launch code and checks membership plus `app.sim_workspace_allowlist`. The
+Worker redeems that code and persists the Sim session through its own Postgres adapter. Point the
+non-production app's normal database connection (its `HYPERDRIVE` binding on Workers, or
+`DATABASE_URL` outside Workers) at this same Railway `sim_rehearsal` database. Do not point a
+production app at the rehearsal DB, and do not put the Worker-only `sim_host` credential in the
+app. The app needs its normal isolated non-production application database role and its existing
+application schema privileges; do not widen `sim_launch_runtime` for issuer reads or writes.
+
+The Worker deployment config uses these exact bindings: `SIM_DATABASE` for the cache-disabled
+Hyperdrive connection as `sim_host`; `SIM_EXPORT` for the private R2 bucket; and the
+`SIM_ORIGIN`, `SIM_PARENT_ORIGINS`, `SIM_EXPORT_PREFIX`, and `SIM_EXPORT_LOCATION` vars.
+The non-production app needs `ADEA_SIM_ORIGIN=https://agent-sim-rehearsal.adea-ai.workers.dev`
+and its normal database binding pointed to `sim_rehearsal`. The configured parent origin must be
+the exact HTTPS origin of that non-production app. If no isolated non-production app DB role or
+app deployment exists, that access/deployment must be arranged before authenticated acceptance;
+the current app and Worker fixture tests do not supply it.
 
 ## Secure launch and save acceptance
 
