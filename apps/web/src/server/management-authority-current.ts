@@ -27,6 +27,7 @@ import {
 
 import { adminCorrelation, readEnvelope } from './control-plane-client'
 import type { ControlPlaneCredential } from './control-plane-credential'
+import { controlPlaneOrigin } from './control-plane-origin'
 
 export const PI_DURABLE_MANAGEMENT_CURRENT_OPERATION = 'pi-durable.management-current.assert'
 export const PI_DURABLE_MANAGEMENT_CURRENT_PATH = '/v1/pi-durable/management-current/assert'
@@ -112,7 +113,7 @@ export function createControlPlaneManagementCurrentAuthority(
     } catch {
       refuse()
     }
-    const origin = (dependencies.environment ?? process.env).CONTROL_PLANE_ORIGIN?.trim()
+    const origin = controlPlaneOrigin(dependencies.environment ?? process.env, 'pi')
     if (!origin) refuse()
     let url: URL
     try {

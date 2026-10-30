@@ -11,6 +11,13 @@
  * an allow-list of metadata fields, so even an upstream echo cannot reach the
  * browser.
  *
+ * When `CONTROL_PLANE_PI_ORIGIN` names a separate Pi Control Plane, the vault is split by
+ * provider: new model-provider credentials (`PI_MODEL_CREDENTIAL_PROVIDERS`) are created there,
+ * because the Pi model connections select them; every other credential, and every credential
+ * that already exists in the general vault, stays where it is and keeps resolving. Listing reads
+ * the general vault and then the Pi vault; rotation and revocation go to whichever vault holds
+ * the id, so a secret is only ever sent to the Control Plane that owns it.
+ *
  * No `server-only` marker: Bun-run unit tests import this module directly.
  */
 import type { ApiCloudConnection, ApiCloudConnectionStatus } from '@adea-ai/api-client'
@@ -25,6 +32,7 @@ import {
   type AdminCorrelation,
   type ControlPlaneHopDependencies,
 } from './control-plane-client'
+import { PI_MODEL_CREDENTIAL_PROVIDERS, separatePiControlPlane } from './control-plane-origin'
 
 /** Request fields that carry write-only secret material; never log or echo. */
 export const CLOUD_CONNECTION_SECRET_FIELDS = Object.freeze(['secret'] as const)
@@ -36,13 +44,62 @@ const STATUSES = new Set<ApiCloudConnectionStatus>([
   'secret_required',
 ])
 const CREDENTIAL_PAGE_LIMIT = 100
+/** Pi vault cursors are marked so a page never resumes on the wrong vault. */
+const PI_CURSOR_PREFIX = 'pi:'
+/** Locating an id in the Pi vault reads at most this many pages before failing closed. */
+const PI_LOOKUP_PAGE_LIMIT = 20
+
+type Surface = 'general' | 'pi'
+type CredentialPage = Readonly<{ connections: ApiCloudConnection[]; nextCursor?: string }>
 
 export async function listCloudConnections(
   input: Readonly<{ cursor?: string }>,
   correlation: AdminCorrelation,
   dependencies: ControlPlaneHopDependencies
-): Promise<Readonly<{ connections: ApiCloudConnection[]; nextCursor?: string }>> {
+): Promise<CredentialPage> {
   const credential = await scopedAdminCredential(['credential:read'], dependencies)
+  const environment = dependencies.environment ?? process.env
+  if (!separatePiControlPlane(environment))
+    return listPage(credential, correlation, dependencies, 'general', input.cursor)
+  if (input.cursor?.startsWith(PI_CURSOR_PREFIX))
+    return piPage(
+      credential,
+      correlation,
+      dependencies,
+      input.cursor.slice(PI_CURSOR_PREFIX.length) || undefined
+    )
+  const general = await listPage(credential, correlation, dependencies, 'general', input.cursor)
+  if (general.nextCursor) {
+    if (general.nextCursor.startsWith(PI_CURSOR_PREFIX)) throw invalidResponse()
+    return general
+  }
+  const pi = await piPage(credential, correlation, dependencies, undefined)
+  return {
+    connections: [...general.connections, ...pi.connections],
+    ...(pi.nextCursor ? { nextCursor: pi.nextCursor } : {}),
+  }
+}
+
+async function piPage(
+  credential: ScopedCredential,
+  correlation: AdminCorrelation,
+  dependencies: ControlPlaneHopDependencies,
+  cursor: string | undefined
+): Promise<CredentialPage> {
+  const page = await listPage(credential, correlation, dependencies, 'pi', cursor)
+  return {
+    connections: page.connections,
+    ...(page.nextCursor ? { nextCursor: `${PI_CURSOR_PREFIX}${page.nextCursor}` } : {}),
+  }
+}
+
+async function listPage(
+  credential: ScopedCredential,
+  correlation: AdminCorrelation,
+  dependencies: ControlPlaneHopDependencies,
+  surface: Surface,
+  cursor: string | undefined
+): Promise<CredentialPage> {
   const now = dependencies.now?.() ?? Date.now()
   const data = await postControlPlane(
     credential,
@@ -51,11 +108,12 @@ export async function listCloudConnections(
       credential,
       correlation,
       'credential.list',
-      { limit: CREDENTIAL_PAGE_LIMIT, ...(input.cursor ? { cursor: input.cursor } : {}) },
+      { limit: CREDENTIAL_PAGE_LIMIT, ...(cursor ? { cursor } : {}) },
       now
     ),
     dependencies,
-    'credential.list'
+    'credential.list',
+    surface
   )
   if (!isRecord(data) || !Array.isArray(data.credentials)) throw invalidResponse()
   const connections = data.credentials.map((value) =>
@@ -63,8 +121,29 @@ export async function listCloudConnections(
   )
   return {
     connections,
-    ...(typeof data.nextCursor === 'string' ? { nextCursor: data.nextCursor } : {}),
+    ...(typeof data.nextCursor === 'string' && data.nextCursor
+      ? { nextCursor: data.nextCursor }
+      : {}),
   }
+}
+
+/** The vault that holds an existing credential: the Pi vault if it lists the id, else general. */
+async function credentialSurface(
+  credentialId: string,
+  correlation: AdminCorrelation,
+  dependencies: ControlPlaneHopDependencies
+): Promise<Surface> {
+  if (!separatePiControlPlane(dependencies.environment ?? process.env)) return 'general'
+  const reader = await scopedAdminCredential(['credential:read'], dependencies)
+  let cursor: string | undefined
+  for (let page = 0; page < PI_LOOKUP_PAGE_LIMIT; page += 1) {
+    const listed = await listPage(reader, correlation, dependencies, 'pi', cursor)
+    if (listed.connections.some((connection) => connection.credentialId === credentialId))
+      return 'pi'
+    if (!listed.nextCursor) return 'general'
+    cursor = listed.nextCursor
+  }
+  throw invalidResponse()
 }
 
 export async function createCloudConnection(
@@ -96,7 +175,8 @@ export async function createCloudConnection(
       payload: { ...metadata, secret: input.secret },
     }),
     dependencies,
-    'credential.create'
+    'credential.create',
+    PI_MODEL_CREDENTIAL_PROVIDERS.has(input.provider) ? 'pi' : 'general'
   )
   return credentialFrom(data, credential.workspaceId)
 }
@@ -111,6 +191,7 @@ export async function rotateCloudConnection(
   correlation: AdminCorrelation,
   dependencies: ControlPlaneHopDependencies
 ): Promise<ApiCloudConnection> {
+  const surface = await credentialSurface(input.credentialId, correlation, dependencies)
   const credential = await scopedAdminCredential(['credential:write'], dependencies)
   const now = dependencies.now?.() ?? Date.now()
   const target = { credentialId: input.credentialId, expectedRevision: input.expectedRevision }
@@ -125,7 +206,8 @@ export async function rotateCloudConnection(
       payload: { ...target, secret: input.secret },
     }),
     dependencies,
-    'credential.rotate'
+    'credential.rotate',
+    surface
   )
   return credentialFrom(data, credential.workspaceId)
 }
@@ -135,6 +217,7 @@ export async function revokeCloudConnection(
   correlation: AdminCorrelation,
   dependencies: ControlPlaneHopDependencies
 ): Promise<ApiCloudConnection> {
+  const surface = await credentialSurface(input.credentialId, correlation, dependencies)
   const credential = await scopedAdminCredential(['credential:write'], dependencies)
   const now = dependencies.now?.() ?? Date.now()
   const data = await postControlPlane(
@@ -147,10 +230,13 @@ export async function revokeCloudConnection(
       payload: { credentialId: input.credentialId },
     }),
     dependencies,
-    'credential.revoke'
+    'credential.revoke',
+    surface
   )
   return credentialFrom(data, credential.workspaceId)
 }
+
+type ScopedCredential = Awaited<ReturnType<typeof scopedAdminCredential>>
 
 function credentialFrom(data: unknown, workspaceId: string): ApiCloudConnection {
   if (!isRecord(data)) throw invalidResponse()

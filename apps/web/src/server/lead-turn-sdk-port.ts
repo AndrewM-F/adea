@@ -7,6 +7,7 @@ import {
 import { isRecord, type ControlPlaneHopDependencies } from './control-plane-client'
 import type { ControlPlaneCredential } from './control-plane-credential'
 import { LeadRuntimeRefusal, leadRefusalReason } from './lead-runtime-refusal'
+import { controlPlaneOrigin } from './control-plane-origin'
 
 export const LEAD_SDK_METHODS = [
   'preparePiDurableLead',
@@ -121,14 +122,15 @@ export const installedLeadSdkPort: LeadSdkPort = {
   async invoke(method, credential, body, dependencies) {
     const contract = operation(method)
     const environment = dependencies.environment ?? process.env
+    const origin = controlPlaneOrigin(environment, 'pi')
     if (
       !contract ||
       body.workspaceId !== credential.workspaceId ||
       body.operation !== contract.operation ||
-      !environment.CONTROL_PLANE_ORIGIN
+      !origin
     )
       throw new Error('RUNTIME_UNAVAILABLE')
-    const url = new URL(environment.CONTROL_PLANE_ORIGIN)
+    const url = new URL(origin)
     if (
       url.username ||
       url.password ||

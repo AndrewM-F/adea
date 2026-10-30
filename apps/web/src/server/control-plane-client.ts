@@ -23,6 +23,7 @@ import {
   type ControlPlaneScopeIds,
   type ControlPlaneServiceScope,
 } from './control-plane-credential'
+import { controlPlaneOrigin } from './control-plane-origin'
 
 /** Catalog and credential administration are additive in contract major 3. */
 export const CONTROL_PLANE_ADMIN_CONTRACT_VERSION = Object.freeze({ major: 3, minor: 0 })
@@ -179,10 +180,11 @@ export async function postControlPlane(
   path: string,
   body: Record<string, unknown>,
   dependencies: ControlPlaneHopDependencies,
-  operation: string
+  operation: string,
+  surface: 'general' | 'pi' = 'general'
 ): Promise<unknown> {
   const environment = dependencies.environment ?? process.env
-  const origin = environment.CONTROL_PLANE_ORIGIN?.trim()
+  const origin = controlPlaneOrigin(environment, surface)
   const requestId =
     typeof body.requestId === 'string' &&
     body.requestId.startsWith('req_') &&

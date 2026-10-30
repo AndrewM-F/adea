@@ -7,6 +7,7 @@ import {
   type ControlPlaneHopDependencies,
 } from './control-plane-client'
 import { modelReadiness } from './model-selection-readiness'
+import { controlPlaneOrigin } from './control-plane-origin'
 
 export const MODEL_METADATA_METHODS = [
   'createModelConnection',
@@ -54,15 +55,16 @@ export const installedModelMetadataPort: ModelMetadataPort = {
   async invoke(method, credential, body, dependencies) {
     const operation = operationFor(method)
     const environment = dependencies.environment ?? process.env
+    const origin = controlPlaneOrigin(environment, 'pi')
     try {
       if (
         !operation ||
         body.operation !== operation.operation ||
         body.workspaceId !== credential.workspaceId ||
-        !environment.CONTROL_PLANE_ORIGIN
+        !origin
       )
         throw new Error('Unavailable')
-      const url = new URL(environment.CONTROL_PLANE_ORIGIN)
+      const url = new URL(origin)
       if (
         url.username ||
         url.password ||
