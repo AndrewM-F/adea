@@ -38,6 +38,8 @@ export type SimWorkerEnvironment = Readonly<{
   SIM_ORIGIN?: unknown
   /** The exact origins allowed to embed the frame, comma separated. */
   SIM_PARENT_ORIGINS?: unknown
+  /** Explicit opt-in for the single packaged desktop WebView origin. */
+  SIM_NATIVE_SHELL_ORIGIN?: unknown
   /** The private location name; defaults to `agent-sim-export`. */
   SIM_EXPORT_LOCATION?: unknown
 }>
@@ -135,6 +137,8 @@ export async function bufferSimAsset(
 }
 
 const DEFAULT_LOCATION = 'agent-sim-export'
+/** The packaged Electrobun WebView origin; never accept a generic loopback host or port. */
+export const SIM_NATIVE_SHELL_ORIGIN = 'http://127.0.0.1:4789'
 
 function nonEmptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
@@ -165,6 +169,8 @@ export function createSimWorkerComposition(
     const connectionString = environment.SIM_DATABASE?.connectionString
     const bucket = environment.SIM_EXPORT
     const origins = parentOrigins(environment.SIM_PARENT_ORIGINS)
+    const nativeShellOrigin = environment.SIM_NATIVE_SHELL_ORIGIN
+    const allowNativeShell = nativeShellOrigin === SIM_NATIVE_SHELL_ORIGIN
     const location =
       environment.SIM_EXPORT_LOCATION === undefined
         ? DEFAULT_LOCATION
@@ -175,6 +181,14 @@ export function createSimWorkerComposition(
     if (typeof prefix !== 'string' || !/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(prefix))
       return null
     if (!nonEmptyString(environment.SIM_ORIGIN) || !origins) return null
+    // Packaged desktop uses one fixed loopback WebView origin. An exact explicit binding is
+    // required; this does not trust other localhost spellings, ports, or arbitrary HTTP origins.
+    if (nativeShellOrigin !== undefined && !allowNativeShell) return null
+    if (
+      origins.some((origin) => origin.startsWith('http://') && origin !== SIM_NATIVE_SHELL_ORIGIN)
+    )
+      return null
+    if (allowNativeShell && !origins.includes(SIM_NATIVE_SHELL_ORIGIN)) return null
     if (typeof location !== 'string' || !SIM_PRIVATE_ASSET_LOCATION.test(location)) return null
 
     // Validated before any store is opened, so a refused configuration never holds a connection.
@@ -182,6 +196,7 @@ export function createSimWorkerComposition(
     const configuration = createSimHostConfiguration({
       origin: environment.SIM_ORIGIN,
       parentOrigins: origins,
+      allowLoopbackHttp: allowNativeShell,
       assetPrefix: contract.assetPrefix,
       entryFiles: contract.entryFiles,
     })

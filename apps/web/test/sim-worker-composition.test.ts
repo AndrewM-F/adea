@@ -8,6 +8,7 @@ import {
   readSimAssetWithDeadline,
   SIM_ASSET_MAX_BYTES,
   createSimWorkerComposition,
+  SIM_NATIVE_SHELL_ORIGIN,
   type SimWorkerEnvironment,
   type SimWorkerStores,
 } from '../src/server/sim-worker-composition'
@@ -375,4 +376,49 @@ test('a late bucket lookup is discarded and cancelled after its deadline', async
   })
   await Bun.sleep(0)
   expect(cancelled).toBe(true)
+})
+
+test('the packaged desktop shell origin is accepted only as one exact explicit parent', async () => {
+  const state = world()
+  const env = environment(state, {
+    SIM_PARENT_ORIGINS: `${PARENT},${SIM_NATIVE_SHELL_ORIGIN}`,
+    SIM_NATIVE_SHELL_ORIGIN,
+  })
+  const response = await worker(state).fetch(new Request(`${ORIGIN}/configuration`), env)
+  expect(response.status).toBe(200)
+  expect(await response.json()).toMatchObject({
+    parentOrigins: [PARENT, SIM_NATIVE_SHELL_ORIGIN],
+    allowLoopbackHttp: true,
+  })
+  expect(response.headers.get('content-security-policy')).toContain(
+    `frame-ancestors ${PARENT} ${SIM_NATIVE_SHELL_ORIGIN}`
+  )
+})
+
+test('desktop loopback trust fails closed without the exact binding and origin pair', async () => {
+  const invalid = [
+    { SIM_PARENT_ORIGINS: `${PARENT},${SIM_NATIVE_SHELL_ORIGIN}` },
+    {
+      SIM_PARENT_ORIGINS: `${PARENT},http://localhost:4789`,
+      SIM_NATIVE_SHELL_ORIGIN: 'http://localhost:4789',
+    },
+    {
+      SIM_PARENT_ORIGINS: `${PARENT},http://127.0.0.1:3000`,
+      SIM_NATIVE_SHELL_ORIGIN,
+    },
+    {
+      SIM_PARENT_ORIGINS: PARENT,
+      SIM_NATIVE_SHELL_ORIGIN,
+    },
+  ] as const
+
+  for (const override of invalid) {
+    const state = world()
+    const response = await worker(state).fetch(
+      new Request(`${ORIGIN}/configuration`),
+      environment(state, override)
+    )
+    expect(response.status).toBe(503)
+    expect(state.opened).toEqual([])
+  }
 })

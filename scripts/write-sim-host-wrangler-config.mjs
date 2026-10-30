@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 export const SIM_REHEARSAL_ORIGIN = 'https://agent-sim-rehearsal.adea-ai.workers.dev'
+export const SIM_REHEARSAL_NATIVE_SHELL_ORIGIN = 'http://127.0.0.1:4789'
 export const SIM_REHEARSAL_BUCKET = 'adea-sim-rehearsal'
 export const SIM_REHEARSAL_WORKER = 'agent-sim-rehearsal'
 
@@ -82,7 +83,8 @@ export function createSimHostDeploymentConfig(environment) {
     hyperdrive: [{ binding: 'SIM_DATABASE', id: hyperdriveId }],
     vars: {
       SIM_ORIGIN: SIM_REHEARSAL_ORIGIN,
-      SIM_PARENT_ORIGINS: parents.join(','),
+      SIM_PARENT_ORIGINS: [...parents, SIM_REHEARSAL_NATIVE_SHELL_ORIGIN].join(','),
+      SIM_NATIVE_SHELL_ORIGIN: SIM_REHEARSAL_NATIVE_SHELL_ORIGIN,
       SIM_EXPORT_PREFIX: exportPrefix,
       SIM_EXPORT_LOCATION: 'agent-sim-export',
     },

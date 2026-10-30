@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { verifySimHostLive } from './check-sim-host-live.mjs'
+import { SIM_NATIVE_SHELL_ORIGIN, verifySimHostLive } from './check-sim-host-live.mjs'
 
 const origin = 'https://agent-sim-rehearsal.adea-ai.workers.dev'
 const parent = 'https://sim-rehearsal.example.test'
@@ -14,7 +14,7 @@ test('accepts the exact test frame policy and a denied unauthenticated asset res
   const requests = []
   const replies = [
     response(200, {
-      'content-security-policy': `default-src 'self'; frame-ancestors ${parent}`,
+      'content-security-policy': `default-src 'self'; frame-ancestors ${parent} ${SIM_NATIVE_SHELL_ORIGIN}`,
       'referrer-policy': 'no-referrer',
       'x-content-type-options': 'nosniff',
     }),
@@ -53,7 +53,7 @@ test('rejects public asset access and missing cache controls', async () => {
     verifySimHostLive(origin, parent, async (url) =>
       String(url).endsWith('/frame')
         ? response(200, {
-            'content-security-policy': `frame-ancestors ${parent}`,
+            'content-security-policy': `frame-ancestors ${parent} ${SIM_NATIVE_SHELL_ORIGIN}`,
             'referrer-policy': 'no-referrer',
             'x-content-type-options': 'nosniff',
           })

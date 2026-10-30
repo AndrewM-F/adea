@@ -8,6 +8,7 @@ import {
   createSimHostDeploymentConfig,
   SIM_REHEARSAL_BUCKET,
   SIM_REHEARSAL_ORIGIN,
+  SIM_REHEARSAL_NATIVE_SHELL_ORIGIN,
   SIM_REHEARSAL_WORKER,
   writeSimHostDeploymentConfig,
 } from './write-sim-host-wrangler-config.mjs'
@@ -32,7 +33,11 @@ test('generates an isolated worker with private R2 and Hyperdrive bindings and n
     { binding: 'SIM_DATABASE', id: valid.SIM_REHEARSAL_HYPERDRIVE_ID },
   ])
   assert.equal('routes' in config, false)
-  assert.equal(config.vars.SIM_PARENT_ORIGINS, valid.SIM_REHEARSAL_PARENT_ORIGINS)
+  assert.equal(
+    config.vars.SIM_PARENT_ORIGINS,
+    [valid.SIM_REHEARSAL_PARENT_ORIGINS, SIM_REHEARSAL_NATIVE_SHELL_ORIGIN].join(',')
+  )
+  assert.equal(config.vars.SIM_NATIVE_SHELL_ORIGIN, SIM_REHEARSAL_NATIVE_SHELL_ORIGIN)
   assert.equal(config.vars.SIM_EXPORT_PREFIX, valid.SIM_REHEARSAL_EXPORT_PREFIX)
 })
 

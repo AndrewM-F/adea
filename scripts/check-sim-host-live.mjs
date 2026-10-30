@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+export const SIM_NATIVE_SHELL_ORIGIN = 'http://127.0.0.1:4789'
+
 export async function verifySimHostLive(origin, expectedParent, fetchImpl = fetch) {
   const root = new URL(origin)
   const parent = new URL(expectedParent)
@@ -18,7 +20,11 @@ export async function verifySimHostLive(origin, expectedParent, fetchImpl = fetc
     .split(';')
     .map((value) => value.trim().split(/\s+/))
   const ancestors = directives.find(([name]) => name === 'frame-ancestors')?.slice(1) ?? []
-  assert.deepEqual(ancestors, [expectedParent], 'the frame must allow only the test parent')
+  assert.deepEqual(
+    ancestors,
+    [expectedParent, SIM_NATIVE_SHELL_ORIGIN],
+    'the frame must allow only the exact test parent and packaged desktop origin'
+  )
   assert.equal(frame.headers.get('referrer-policy'), 'no-referrer')
   assert.equal(frame.headers.get('x-content-type-options'), 'nosniff')
 
