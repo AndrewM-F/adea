@@ -27,7 +27,7 @@ describe('test suite boundaries', () => {
     // Route modules reach `.tsx`; Bun 1.4.3 links those as dev JSX that solid-js cannot export, so the
     // run needs the same CLI preload as the package `test` scripts (the root bunfig line is guard-pinned).
     expect(routeRun).toContain("'--preload',")
-    expect(routeRun).toContain("resolve(root, 'scripts', 'test-solid-transform.ts')")
+    expect(routeRun).toContain("'@adea-ai/ui/testing/solid-transform'")
     expect(routeRun.indexOf("'--preload',")).toBeLessThan(
       routeRun.indexOf('...plan.routeFiles.map((file) => resolve(root, file))')
     )

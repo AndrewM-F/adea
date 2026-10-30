@@ -183,12 +183,16 @@ describe('orch task graph mirrors the package manifests', () => {
     expect(PACKAGE_RULES['apps/desktop']!.uncachedTest).toBe(true)
   })
 
-  test('a test script that preloads the Solid transform lists it as an input of its test task', () => {
+  test('a test script that preloads the shared Solid transform keys its cache on the lockfile', () => {
+    // The transform ships in `@adea-ai/ui`, so the installed version (pinned in bun.lock) is its input.
+    let preloading = 0
     for (const workspace of scripted('test')) {
-      if (!workspace.scripts.test!.includes('scripts/test-solid-transform.ts')) continue
+      if (!workspace.scripts.test!.includes('@adea-ai/ui/testing/solid-transform')) continue
+      preloading++
       const cache = tasks[task(workspace, 'test')]!.cache
-      expect(cache && cache.input, workspace.name).toContain('scripts/test-solid-transform.ts')
+      if (cache) expect(cache.input, workspace.name).toContain('bun.lock')
     }
+    expect(preloading).toBeGreaterThan(0)
   })
 
   test('a build-less test consumer waits for builds behind a build-less dependency', () => {

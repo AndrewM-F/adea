@@ -810,7 +810,7 @@ try {
           '--parallel',
           '--conditions=react-server',
           '--preload',
-          resolve(root, 'scripts', 'test-solid-transform.ts'),
+          '@adea-ai/ui/testing/solid-transform',
           '--timeout',
           String(timeoutMs),
           ...plan.routeFiles.map((file) => resolve(root, file)),

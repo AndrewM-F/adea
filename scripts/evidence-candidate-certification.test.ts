@@ -1666,7 +1666,9 @@ test('joined-proof source is frozen at the requested Adea commit despite a diffe
 test('clean-checkout execution preserves the package-native Solid transform preload', () => {
   const args = testRuntimeArguments(root, 'packages/data/tests/unit/events-audience.test.ts')
   expect(args).toContain('--preload')
-  expect(args).toContain(join(root, 'scripts/test-solid-transform.ts'))
+  const preload = args[args.indexOf('--preload') + 1]!
+  expect(preload.startsWith(root + '/')).toBe(true)
+  expect(preload.endsWith('/@adea-ai/ui/src/testing/solid-transform.ts')).toBe(true)
 })
 
 test('joined execution runs after successful required builds and stops after a failed build', () => {

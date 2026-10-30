@@ -101,7 +101,7 @@ if (isServer) {
         '--conditions=development',
         'test',
         '--preload',
-        fileURLToPath(new URL('../../../../scripts/test-solid-transform.ts', import.meta.url)),
+        '@adea-ai/ui/testing/solid-transform',
         fileURLToPath(import.meta.url),
       ],
       { encoding: 'utf8', timeout: 10000 }

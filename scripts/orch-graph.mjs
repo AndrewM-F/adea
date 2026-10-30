@@ -76,12 +76,6 @@ const GENERATED = [
 ]
 
 /**
- * The Solid compile step the Solid packages' tests run under (`bun test --preload`, see their `test` scripts):
- * a change to it changes the JSX every one of their tests executes, but it is outside every package directory.
- */
-const SOLID_TEST_TRANSFORM = 'scripts/test-solid-transform.ts'
-
-/**
  * Per-package facts the manifests cannot express. Each entry is something a task reads (or writes) that the
  * package directory glob does not already cover or must not include.
  */
@@ -133,15 +127,11 @@ export const PACKAGE_RULES = {
       'apps/desktop/shell/src/**',
       '.github/workflows/cloudflare-preview.yml',
       '.github/workflows/cloudflare-production.yml',
-      SOLID_TEST_TRANSFORM,
     ],
   },
   'packages/data': {
     // `controller-audience.test.ts` reads the workspace controller source.
-    test: ['packages/workspace-ui/src/**', SOLID_TEST_TRANSFORM],
-  },
-  'packages/dev-view': {
-    test: [SOLID_TEST_TRANSFORM],
+    test: ['packages/workspace-ui/src/**'],
   },
   'packages/remote-content': {
     // Its `test` script runs `bun run build` first, so `dist` is rewritten by the task: it is a product of the
@@ -150,18 +140,7 @@ export const PACKAGE_RULES = {
   },
   'packages/ui': {
     // `tests/shared-ui-boundary.test.ts` scans these sources.
-    test: [
-      'apps/web/src/**',
-      'packages/workspace-nav/src/**',
-      'packages/workspace-ui/src/**',
-      SOLID_TEST_TRANSFORM,
-    ],
-  },
-  'packages/workspace-nav': {
-    test: [SOLID_TEST_TRANSFORM],
-  },
-  'packages/workspace-ui': {
-    test: [SOLID_TEST_TRANSFORM],
+    test: ['apps/web/src/**', 'packages/workspace-nav/src/**', 'packages/workspace-ui/src/**'],
   },
 }
 

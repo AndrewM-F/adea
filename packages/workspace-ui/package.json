@@ -193,7 +193,7 @@
     "build": "vite build && tsc -p tsconfig.json --emitDeclarationOnly",
     "dev": "vite build --watch",
     "lint": "oxlint",
-    "test": "bun test --conditions=browser --preload ../../scripts/test-solid-transform.ts tests/unit",
+    "test": "bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform tests/unit",
     "typecheck": "bun check -p tsconfig.json && bun check -p tsconfig.test.json"
   },
   "dependencies": {
@@ -206,7 +206,7 @@
     "@adea-ai/spatial": "workspace:*",
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.147.12",
+    "@adea-ai/ui": "0.148.0",
     "@adea-ai/workspace-nav": "workspace:*",
     "lucide-solid": "^1.51.0",
     "solid-js": "^1.9.15"

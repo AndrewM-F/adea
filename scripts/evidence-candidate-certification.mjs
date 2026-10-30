@@ -12,8 +12,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   ACCEPTANCE_IDS,
@@ -1307,7 +1308,12 @@ export function testRuntimeArguments(checkoutRoot, file) {
       if (condition) args.push(`--conditions=${condition}`)
       const preload = /--preload(?:=|\s+)([^\s]+)/.exec(script)?.[1]
       if (preload) {
-        const resolved = resolve(directory, preload)
+        // A package specifier (the shared `@adea-ai/ui/testing/solid-transform`) resolves through the
+        // candidate's own install, so it still has to land inside the pinned checkout.
+        const resolved =
+          preload.startsWith('.') || isAbsolute(preload)
+            ? resolve(directory, preload)
+            : createRequire(path).resolve(preload)
         if (!resolved.startsWith(checkoutRoot + sep) || !existsSync(resolved))
           throw new Error('the native test preload is not in the pinned candidate')
         args.push('--preload', resolved)
