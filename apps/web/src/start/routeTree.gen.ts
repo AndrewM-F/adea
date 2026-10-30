@@ -97,6 +97,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdChannelsChannelIdTurnsRouteImport } 
 import { Route as ApiV1WorkspacesWorkspaceIdContentRefsContentIdReplicasRouteImport } from './routes/api/v1/workspaces/$workspaceId/content-refs/$contentId/replicas'
 import { Route as ApiV1WorkspacesWorkspaceIdInvitationsInvitationIdRevokeRouteImport } from './routes/api/v1/workspaces/$workspaceId/invitations/$invitationId/revoke'
 import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdCancelRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/cancel'
+import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildCancelRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/child-cancel'
 import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children'
 import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare'
 import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress'
@@ -637,6 +638,12 @@ const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdCancelRoute =
     path: '/cancel',
     getParentRoute: () => ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute,
   } as any)
+const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildCancelRoute =
+  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildCancelRouteImport.update({
+    id: '/child-cancel',
+    path: '/child-cancel',
+    getParentRoute: () => ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute =
   ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRouteImport.update({
     id: '/children',
@@ -957,6 +964,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/content-refs/$contentId/replicas': typeof ApiV1WorkspacesWorkspaceIdContentRefsContentIdReplicasRoute
   '/api/v1/workspaces/$workspaceId/invitations/$invitationId/revoke': typeof ApiV1WorkspacesWorkspaceIdInvitationsInvitationIdRevokeRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/cancel': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdCancelRoute
+  '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/child-cancel': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildCancelRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute
@@ -1082,6 +1090,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/content-refs/$contentId/replicas': typeof ApiV1WorkspacesWorkspaceIdContentRefsContentIdReplicasRoute
   '/api/v1/workspaces/$workspaceId/invitations/$invitationId/revoke': typeof ApiV1WorkspacesWorkspaceIdInvitationsInvitationIdRevokeRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/cancel': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdCancelRoute
+  '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/child-cancel': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildCancelRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute
@@ -1208,6 +1217,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/content-refs/$contentId/replicas': typeof ApiV1WorkspacesWorkspaceIdContentRefsContentIdReplicasRoute
   '/api/v1/workspaces/$workspaceId/invitations/$invitationId/revoke': typeof ApiV1WorkspacesWorkspaceIdInvitationsInvitationIdRevokeRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/cancel': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdCancelRoute
+  '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/child-cancel': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildCancelRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute
@@ -1335,6 +1345,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/content-refs/$contentId/replicas'
     | '/api/v1/workspaces/$workspaceId/invitations/$invitationId/revoke'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/cancel'
+    | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/child-cancel'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress'
@@ -1460,6 +1471,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/content-refs/$contentId/replicas'
     | '/api/v1/workspaces/$workspaceId/invitations/$invitationId/revoke'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/cancel'
+    | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/child-cancel'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress'
@@ -1585,6 +1597,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/content-refs/$contentId/replicas'
     | '/api/v1/workspaces/$workspaceId/invitations/$invitationId/revoke'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/cancel'
+    | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/child-cancel'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress'
@@ -2301,6 +2314,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdCancelRouteImport
       parentRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute
     }
+    '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/child-cancel': {
+      id: '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/child-cancel'
+      path: '/child-cancel'
+      fullPath: '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/child-cancel'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildCancelRouteImport
+      parentRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute
+    }
     '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children': {
       id: '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children'
       path: '/children'
@@ -3008,6 +3028,7 @@ const ApiV1WorkspacesWorkspaceIdTasksRouteWithChildren =
 
 interface ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren {
   ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdCancelRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdCancelRoute
+  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildCancelRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildCancelRoute
   ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute
   ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRoute
   ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute
@@ -3017,6 +3038,8 @@ const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren: ApiV1WorkspacesW
   {
     ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdCancelRoute:
       ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdCancelRoute,
+    ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildCancelRoute:
+      ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildCancelRoute,
     ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute:
       ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute,
     ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRoute:

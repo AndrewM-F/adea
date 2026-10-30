@@ -167,6 +167,25 @@ export async function createConfiguredLeadTurnDependencies(
             },
           }
         : {}),
+      ...(port.childCancelSupported
+        ? {
+            // One command per request instant. CP keeps the cancellation idempotent per child, so
+            // a later request for a child already cancelling reports `attributed: false`.
+            childCancel: async (dispatchId: string, delegationId: string, issuedAt: string) => {
+              const response = await invoke(
+                'cancelPiDurableLeadChild',
+                'pi-durable.lead.child-cancel',
+                { dispatchId, delegationId },
+                'execution:cancel',
+                `lead-child-cancel:${dispatchId}:${delegationId}:${Date.parse(issuedAt)}`,
+                issuedAt
+              )
+              if (!isRecord(response) || !isRecord(response.data))
+                throw new Error('RUNTIME_RESPONSE_INVALID')
+              return response.data
+            },
+          }
+        : {}),
       ...(port.childTargetSupported && port.childTargetResponseSchema
         ? {
             childTarget: (dispatchId: string, delegationId: string) =>

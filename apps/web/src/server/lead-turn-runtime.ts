@@ -3,6 +3,7 @@ import type { LeadChildTerminalEvidence } from '@adea-ai/db'
 import type {
   ApiLeadChildAllowance,
   ApiLeadTurnChildrenQuery,
+  ApiLeadTurnChildCancelResponse,
   ApiLeadTurnChildrenResponse,
   ApiLeadTurnChildTargetResponse,
   ApiLeadTurnStatus,
@@ -10,7 +11,11 @@ import type {
   LeadTurnRuntimeState,
   LeadTurnReasonCode,
 } from '@adea-ai/api-client'
-import { leadTurnChildrenQuery, projectLeadTurnChildrenPage } from './lead-turn-children'
+import {
+  leadTurnChildrenQuery,
+  projectLeadTurnChildCancel,
+  projectLeadTurnChildrenPage,
+} from './lead-turn-children'
 import { LeadRuntimeRefusal } from './lead-runtime-refusal'
 
 export type LeadRuntimeScope = Readonly<{ workspaceId: string; intentId: string; userId: string }>
@@ -80,6 +85,13 @@ export type LeadRuntimeAdapter = {
     input: LeadRuntimeAuthority,
     dispatchId: string,
     page: ApiLeadTurnChildrenQuery
+  ) => Promise<unknown>
+  /** Cancels one child of the dispatch on the original actor's command; the lead keeps running. */
+  childCancel?: (
+    input: LeadRuntimeAuthority,
+    dispatchId: string,
+    delegationId: string,
+    issuedAt: string
   ) => Promise<unknown>
   /** Display-only native target; optional installed SDK support grants no control. */
   childTarget?: (
@@ -569,6 +581,53 @@ export function createLeadTurnRuntime(
         )
           throw new Error('RUNTIME_RESPONSE_INVALID')
         return { leadTurn, childObservations: { availability: 'available', ...result.page } }
+      } catch {
+        return unavailable('RUNTIME_RESPONSE_INVALID')
+      }
+    },
+    async childCancel(
+      scope: LeadRuntimeScope,
+      delegationId: string
+    ): Promise<ApiLeadTurnChildCancelResponse> {
+      if (!cpId('dlg', delegationId)) throw new Error('Invalid child delegation')
+      const authority = await store.authorize(scope, 'cancel')
+      const held = holdAuthority(scope, 'cancel', authority)
+      const prior = await storedRecord(scope, 'cancel', held)
+      const unavailable = async (
+        reasonCode: Extract<
+          ApiLeadTurnChildCancelResponse['childCancel'],
+          { availability: 'unavailable' }
+        >['reasonCode']
+      ): Promise<ApiLeadTurnChildCancelResponse> => ({
+        leadTurn: await projection(scope, undefined, held),
+        childCancel: { availability: 'unavailable', reasonCode },
+      })
+      if (!prior?.dispatchId) return unavailable('NOT_DISPATCHED')
+      if (!adapter?.childCancel) return unavailable('ADMISSION_SERVICE_UNAVAILABLE')
+      let value: unknown
+      try {
+        value = await adapter.childCancel(
+          authority,
+          prior.dispatchId,
+          delegationId,
+          now().toISOString()
+        )
+      } catch {
+        // CP may have retained the cancel intent before the failure; never report it as not sent.
+        return unavailable('OUTCOME_UNKNOWN')
+      }
+      try {
+        const result = projectLeadTurnChildCancel(value, delegationId)
+        binding(result.binding, authority.intentId, prior)
+        checkedHeld(scope, held)
+        return {
+          leadTurn: await projection(scope, undefined, held),
+          childCancel: {
+            availability: 'available',
+            child: result.child,
+            attributed: result.attributed,
+          },
+        }
       } catch {
         return unavailable('RUNTIME_RESPONSE_INVALID')
       }

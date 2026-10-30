@@ -72,6 +72,27 @@ const adapter = {
       status: { observedAt: new Date().toISOString() },
     }
   },
+  async childCancel(_input: unknown, dispatchId: string, delegationId: string) {
+    adapterCalls.push('child-cancel')
+    return {
+      ...bound.current,
+      schemaVersion: 'pi-lead-dispatch/v1',
+      dispatchId,
+      child: {
+        delegationId,
+        childExecutionId: `exe_${'1'.repeat(26)}`,
+        childAttemptId: `att_${'1'.repeat(26)}`,
+        role: 'researcher',
+        state: 'running',
+        awaitingInput: false,
+        stopRequested: true,
+        acceptedAt: '2026-10-25T00:00:00Z',
+        updatedAt: '2026-10-25T00:01:00Z',
+        revision: 2,
+      },
+      attributed: true,
+    }
+  },
   async status() {
     adapterCalls.push('status')
     throw new Error('status is not part of this cancellation route test')
@@ -118,6 +139,7 @@ describe.skipIf(!databaseUrl)('group lead cancellation through the real route ha
   let temporary: any
   let cancelRoute: RouteModule
   let childrenRoute: RouteModule
+  let childCancelRoute: RouteModule
 
   beforeAll(async () => {
     schema = await import('@adea-ai/db')
@@ -129,6 +151,8 @@ describe.skipIf(!databaseUrl)('group lead cancellation through the real route ha
       (await import('../../src/start/routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/cancel')) as RouteModule
     childrenRoute =
       (await import('../../src/start/routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children')) as RouteModule
+    childCancelRoute =
+      (await import('../../src/start/routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/child-cancel')) as RouteModule
   })
   afterAll(async () => closeConnection())
 
@@ -338,6 +362,22 @@ describe.skipIf(!databaseUrl)('group lead cancellation through the real route ha
     }
   }
 
+  async function cancelChild(who: Who, workspaceId: string, intentId: string, body: string) {
+    const request = new Request(
+      `https://adea.invalid/api/v1/workspaces/${workspaceId}/lead-turns/${intentId}/child-cancel`,
+      {
+        method: 'POST',
+        headers: { cookie: who.cookie, 'content-type': 'application/json' },
+        body,
+      }
+    )
+    const response = await childCancelRoute.Route.options.server.handlers.POST!({
+      request,
+      params: { intentId, workspaceId },
+    })
+    return { status: response.status, body: (await response.json()) as Record<string, any> }
+  }
+
   async function cancelRequestedAt(intentId: string) {
     const [row] = await db
       .select({ at: schema.leadTurnRuntime.cancelRequestedAt })
@@ -383,6 +423,45 @@ describe.skipIf(!databaseUrl)('group lead cancellation through the real route ha
       expect(admin.body.code).toBe('workspace_unavailable')
       const outsider = await cancel(f.outsider, f.workspace.id, f.intentId)
       expect(outsider.status).toBe(404)
+      expect(adapterCalls.length).toBe(callsAfterOwner)
+    }
+  )
+
+  T(
+    'the claim holder cancels one child job; the lead stays running and other principals are refused',
+    async () => {
+      const f = await groupAdmission()
+      const delegationId = `dlg_${'2'.repeat(26)}`
+      const body = JSON.stringify({ delegationId })
+      const callsBefore = adapterCalls.length
+
+      const owner = await cancelChild(f.owner, f.workspace.id, f.intentId, body)
+      expect(owner.status).toBe(200)
+      expect(owner.body.childCancel).toMatchObject({
+        availability: 'available',
+        attributed: true,
+        child: { delegationId, stopRequested: true },
+      })
+      expect(owner.body.leadTurn?.state).toBe('running')
+      expect(adapterCalls.slice(callsBefore)).toEqual(['child-cancel'])
+      // The lead turn's own cancellation was never requested.
+      expect(await cancelRequestedAt(f.intentId)).toBeNull()
+
+      const callsAfterOwner = adapterCalls.length
+      for (const who of [f.admin, f.outsider]) {
+        const refused = await cancelChild(who, f.workspace.id, f.intentId, body)
+        expect(refused.status).toBe(404)
+      }
+      for (const invalid of [
+        '{}',
+        '{"delegationId":"dlg_bad"}',
+        `{"delegationId":"${delegationId}","x":1}`,
+      ]) {
+        const rejected = await cancelChild(f.owner, f.workspace.id, f.intentId, invalid)
+        expect(rejected.status).toBe(400)
+      }
+      await archiveGroup({ channelId: f.channelId, owner: f.owner, workspace: f.workspace })
+      expect((await cancelChild(f.owner, f.workspace.id, f.intentId, body)).status).toBe(404)
       expect(adapterCalls.length).toBe(callsAfterOwner)
     }
   )

@@ -163,3 +163,59 @@ export async function handleLeadChildPublicationRequest(
     return workspaceUnavailableResponse(request)
   }
 }
+
+/** POST `{ delegationId }` cancels one child of the lead turn; the lead and siblings keep running. */
+export async function handleLeadChildCancelRequest(
+  request: Request,
+  params: Readonly<{ workspaceId: string; intentId: string }>
+) {
+  const rejected = guardDesktopWorkspaceRequest(request)
+  if (rejected) return rejected
+  if (!isConversationUuid(params.workspaceId) || !isConversationUuid(params.intentId))
+    return workspaceUnavailableResponse(request)
+  const resolution = await resolveWorkspacePrincipal(request)
+  if (!resolution) return workspaceUnavailableResponse(request, 401)
+  if (
+    !(await authorizeWorkspace(resolution.principal, 'runtime.invoke', params.workspaceId)).allowed
+  )
+    return workspaceUnavailableResponse(request)
+  let delegationId: string
+  try {
+    const text = await request.text()
+    if (text.length > 512 || new URL(request.url).search)
+      return workspaceInvalidRequestResponse(request)
+    const body: unknown = JSON.parse(text)
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      Array.isArray(body) ||
+      Object.keys(body).join() !== 'delegationId' ||
+      typeof Reflect.get(body, 'delegationId') !== 'string' ||
+      !/^dlg_[0-9A-HJKMNP-TV-Z]{26}$/.test(Reflect.get(body, 'delegationId') as string)
+    )
+      return workspaceInvalidRequestResponse(request)
+    delegationId = Reflect.get(body, 'delegationId') as string
+  } catch {
+    return workspaceInvalidRequestResponse(request)
+  }
+  try {
+    const database = applicationDatabase()
+    const service = createLeadTurnProduct(
+      database,
+      await configuredLeadTurnProductDependencies(database, params.workspaceId, request)
+    )
+    const result = await service.childCancel(
+      {
+        workspaceId: params.workspaceId,
+        intentId: params.intentId,
+        userId: resolution.principal.userId,
+      },
+      delegationId
+    )
+    return workspaceJsonResponse(result, resolution, request, {
+      headers: { 'cache-control': 'private, no-store' },
+    })
+  } catch {
+    return workspaceUnavailableResponse(request)
+  }
+}

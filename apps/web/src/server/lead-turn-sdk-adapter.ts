@@ -25,6 +25,8 @@ export type LeadSdkCandidateTransport = Readonly<{
   dispatch: (intentId: string, preparationRef: string, issuedAt?: string) => Promise<unknown>
   children?: (dispatchId: string, page: ApiLeadTurnChildrenQuery) => Promise<unknown>
   childTarget?: (dispatchId: string, delegationId: string) => Promise<unknown>
+  /** Cancels one child; `issuedAt` anchors the command and its idempotency key. */
+  childCancel?: (dispatchId: string, delegationId: string, issuedAt: string) => Promise<unknown>
   /** Exact installed response schema, never a local substitute for a missing SDK. */
   childTargetResponseSchema?: Readonly<{ parse: (response: unknown) => unknown }> | null
   childPublicationCurrent?: (
@@ -214,6 +216,19 @@ export function createLeadTurnSdkAdapter(
           ) {
             scope(authority)
             return transport.children!(dispatchId, page)
+          },
+        }
+      : {}),
+    ...(transport.childCancel
+      ? {
+          async childCancel(
+            authority: LeadRuntimeAuthority,
+            dispatchId: string,
+            delegationId: string,
+            issuedAt: string
+          ) {
+            scope(authority)
+            return transport.childCancel!(dispatchId, delegationId, issuedAt)
           },
         }
       : {}),

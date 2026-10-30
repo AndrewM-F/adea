@@ -16,6 +16,7 @@ import { blockedFundingMessage, projectModelFunding } from './lead-model-state'
 import { LeadTurnModelChoices } from './lead-turn-model-choices'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { leadTurnPresentation } from './lead-turn-presentation'
+import { LeadChildJobs } from './lead-child-jobs'
 
 /** Displays canonical observations. Reads never start inference or take over a native session. */
 export function LeadTurnControls(props: {
@@ -281,6 +282,16 @@ export function LeadTurnControls(props: {
             </div>
           )}
         </Show>
+      </Show>
+      <Show when={view().turn?.dispatchId ? view().turn?.intentId : undefined}>
+        {(intentId) => (
+          <LeadChildJobs
+            client={props.client}
+            workspaceId={props.workspaceId}
+            intentId={intentId()}
+            live={leadTurnCanCancel({ turn: view().turn, busy: false })}
+          />
+        )}
       </Show>
       <Show when={view().turn?.state === 'cancelling'}>
         <EmptyDescription role="status">

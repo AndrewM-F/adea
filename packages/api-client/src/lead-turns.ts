@@ -148,6 +148,26 @@ export type ApiLeadTurnChildrenResponse = Readonly<{
       }>
 }>
 
+/**
+ * One child after a direct cancel. `attributed` is true when this command owns the cancellation;
+ * false when the child had already ended or another command or a parent cascade owns it. The lead
+ * and every sibling keep running. `OUTCOME_UNKNOWN` means the request may have taken effect: read
+ * the children before asking again.
+ */
+export type ApiLeadTurnChildCancelResponse = Readonly<{
+  leadTurn: ApiLeadTurnStatus
+  childCancel:
+    | Readonly<{ availability: 'available'; child: ApiLeadTurnChild; attributed: boolean }>
+    | Readonly<{
+        availability: 'unavailable'
+        reasonCode:
+          | 'NOT_DISPATCHED'
+          | 'ADMISSION_SERVICE_UNAVAILABLE'
+          | 'OUTCOME_UNKNOWN'
+          | 'RUNTIME_RESPONSE_INVALID'
+      }>
+}>
+
 /** Sampled control-plane metadata; never a RuntimeSession adoption or cancellation grant. */
 export type ApiLeadTurnChildNativeTarget = Readonly<{
   source: 'control_plane_reported'

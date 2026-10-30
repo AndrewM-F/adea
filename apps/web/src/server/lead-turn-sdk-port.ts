@@ -23,6 +23,7 @@ export const LEAD_SDK_METHODS = [
   'getPiDurableLeadChildren',
   'getPiDurableLeadChildTarget',
   'getPiDurableChildPublication',
+  'cancelPiDurableLeadChild',
 ] as const
 export type LeadSdkMethod = (typeof LEAD_SDK_METHODS)[number]
 export type LeadSdkPort = Readonly<{
@@ -31,6 +32,7 @@ export type LeadSdkPort = Readonly<{
   childTargetSupported?: boolean
   childTargetResponseSchema?: Readonly<{ parse(value: unknown): unknown }> | null
   childrenSupported?: boolean
+  childCancelSupported?: boolean
   childPublicationSupported?: boolean
   supported: boolean
   preparationSchema: Readonly<{ parse(value: unknown): unknown }> | null
@@ -110,11 +112,16 @@ export const installedLeadSdkPort: LeadSdkPort = {
     operation('getPiDurableLeadChildren') &&
     typeof Reflect.get(ControlPlaneClient.prototype, 'getPiDurableLeadChildren') === 'function'
   ),
+  childCancelSupported: Boolean(
+    operation('cancelPiDurableLeadChild') &&
+    typeof Reflect.get(ControlPlaneClient.prototype, 'cancelPiDurableLeadChild') === 'function'
+  ),
   supported: LEAD_SDK_METHODS.filter(
     (method) =>
       method !== 'getPiDurableLeadChildren' &&
       method !== 'getPiDurableLeadChildTarget' &&
-      method !== 'getPiDurableChildPublication'
+      method !== 'getPiDurableChildPublication' &&
+      method !== 'cancelPiDurableLeadChild'
   ).every(
     (method) =>
       operation(method) && typeof Reflect.get(ControlPlaneClient.prototype, method) === 'function'

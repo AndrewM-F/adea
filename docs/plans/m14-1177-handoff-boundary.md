@@ -344,6 +344,35 @@ any native coordination claim is honest. Missing fields, exact:
   like the message-idempotency path — never a silent old receipt
   (proven by focused replay).
 
+## Per-child job cancel from the lead surface (2026-10-30)
+
+Control-plane#935 shipped `pi-durable.lead.child-cancel`
+(`cancelPiDurableLeadChild`, control-plane#1460, released in
+`@adea-ai/sdk` 1.27.0). Adea now consumes it from the lead surface,
+which already owns the original actor's lead cancellation:
+
+- `POST /v1/workspaces/:workspaceId/lead-turns/:intentId/child-cancel`
+  with `{ delegationId }` (`handleLeadChildCancelRequest`). It needs
+  `runtime.invoke` plus the lead runtime's `cancel` authority, so only
+  the original actor can cancel, and an archived group refuses it.
+- The runtime sends one command per request instant. Control Plane
+  retains the cancel intent against that exact child, attributes it,
+  and reports `attributed: false` when another command or a parent
+  cascade already owns it. A transport failure is `OUTCOME_UNKNOWN`,
+  never "not sent".
+- `LeadChildJobs` (workspace-ui) lists the turn's child jobs with one
+  `Cancel job` per child. The lead's own `Request cancellation` stays a
+  separate control and never reaches a child; a child cancel never
+  cancels the lead or a sibling (route test proves the lead stays
+  running and no lead cancel is recorded).
+- Descendant cancellation stays unavailable with its reason: Control
+  Plane has no descendant cancel contract.
+
+The direct-session handoff surface is unchanged: its job and
+descendant rows still need a runtime-authenticated target observation
+for the handed-off session, which needs a qualified native bridge
+(control-plane#936).
+
 ## Effect-boundary path (actual E2E, existing infrastructure)
 
 Admission (`createLeadTurn`, intent + `handoffTarget` claim) →

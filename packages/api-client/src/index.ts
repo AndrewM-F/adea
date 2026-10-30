@@ -223,6 +223,7 @@ export type {
   ApiLeadTurnChildRemoteSessionReference,
   ApiLeadTurnChildRemoteSession,
   ApiLeadTurnChild,
+  ApiLeadTurnChildCancelResponse,
   ApiLeadTurnChildrenCursor,
   ApiLeadTurnChildrenQuery,
   ApiLeadTurnChildrenPage,
@@ -240,6 +241,7 @@ export type {
   LeadTurnReasonCode,
 } from './lead-turns'
 import type {
+  ApiLeadTurnChildCancelResponse,
   ApiLeadTurnChildrenQuery,
   ApiLeadTurnChildrenResponse,
   ApiLeadTurnChildTargetResponse,
@@ -2019,6 +2021,24 @@ export class AgentHqApiClient {
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/children`,
       { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }
+    )
+  }
+
+  /** Cancels one child of the lead turn. The lead and every sibling keep running. */
+  async cancelLeadTurnChild(
+    workspaceId: string,
+    intentId: string,
+    delegationId: string
+  ): Promise<ApiLeadTurnChildCancelResponse> {
+    if (!/^dlg_[0-9A-HJKMNP-TV-Z]{26}$/.test(delegationId))
+      throw new Error('Invalid child delegation')
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/child-cancel`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ delegationId }),
+      }
     )
   }
 
