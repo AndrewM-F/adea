@@ -1,7 +1,8 @@
 // Runs this machine's Pi host: the pinned, digest-verified pi-host bundle on the app's own Bun, on
 // loopback only, with its state under the app data directory. Its configuration is public (the
-// node's identifiers, Adea's public signing key, the spend cap); its two secrets, the node signing
-// key and the vault key, go over stdin once and never into the environment or onto disk.
+// node's identifiers, Adea's public signing key, the spend cap); its secrets, the node signing
+// key, the vault key and the relay keys, go over stdin once and never into the environment or onto
+// disk.
 //
 // The host restarts with capped backoff when it exits, and stops with the shell.
 import { createHash } from 'node:crypto'
@@ -63,14 +64,25 @@ export function piHostEnvironment(
       { keyId: PI_DEVICE_LOCAL_KEY_ID, publicKey: input.localServicePublicKey },
     ]),
     CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS: '[]',
+    PI_HOST_RELAY_WORKSPACE_ID: pairing.controlPlaneWorkspaceId,
   })
 }
 
-/** The one stdin write: exactly the two secrets the host accepts there. */
-export function piHostSecrets(identity: PiDeviceIdentity): string {
+/**
+ * The one stdin write: exactly the secrets the host accepts there. The relay fields name this
+ * device, the principal it acts for and the primary device key it verifies keyrings against; the
+ * primary key is the one this machine pinned, never a newer answer from Adea.
+ */
+export function piHostSecrets(identity: PiDeviceIdentity, pairing: PiDevicePairing): string {
   return JSON.stringify({
     PI_HOST_ASSERTION_PRIVATE_KEY: identity.signingKey.export({ type: 'pkcs8', format: 'pem' }),
     CONTROL_PLANE_SECRET_ENCRYPTION_KEY: identity.hostSecret,
+    PI_HOST_RELAY_DEVICE_ID: pairing.runtimeNodeRefId,
+    PI_HOST_RELAY_PRINCIPAL_ID: pairing.relay.principalId,
+    PI_HOST_RELAY_SIGNING_SEED: identity.relaySecrets.signingSeed,
+    PI_HOST_RELAY_ENCRYPTION_PRIVATE_KEY: identity.relaySecrets.encryptionPrivateKey,
+    PI_HOST_RELAY_PRIMARY_DEVICE_ID: pairing.relay.primaryDeviceId,
+    PI_HOST_RELAY_PRIMARY_SIGNING_PUBLIC_KEY: pairing.relay.primarySigningPublicKey,
   })
 }
 
@@ -130,7 +142,7 @@ export function startPiHost(
     const current = spawn(
       [input.runtime ?? process.execPath, input.bundle.path],
       env,
-      piHostSecrets(input.identity)
+      piHostSecrets(input.identity, input.pairing)
     )
     child = current
     input.onState?.('running')

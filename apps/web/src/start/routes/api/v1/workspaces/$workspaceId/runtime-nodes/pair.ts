@@ -3,12 +3,14 @@ import {
   completeRuntimeNodeRegistration,
   controlPlaneScopeIds,
   findRuntimeNodeChallenge,
+  listRuntimeNodesForUser,
   RuntimeNodeError,
 } from '@adea-ai/db'
 
 import { controlPlaneServiceTrust } from '../../../../../../../server/control-plane-credential'
 import { runtimeNodeServiceIssuer } from '../../../../../../../server/lead-product-service-auth'
 import { applicationDatabase } from '../../../../../../../server/database'
+import { relayPrimaryDevice } from '../../../../../../../server/pi-device-relay-primary'
 import {
   guardDesktopWorkspaceRequest,
   handleDesktopWorkspacePreflight,
@@ -114,12 +116,19 @@ async function post(request: Request, { params }: { params: { workspaceId: strin
       workspaceId,
     })
     // What the node's own Pi host needs to serve this workspace: the Control Plane workspace it
-    // answers for and the public key Adea signs those calls with. Both are public identifiers.
+    // answers for, the public key Adea signs those calls with, and for the end-to-end relay the
+    // principal it acts for and the primary device whose key signs the sender keyring. All are
+    // public identifiers.
     const scope = await controlPlaneScopeIds(database, { workspaceId })
+    const primary = relayPrimaryDevice(await listRuntimeNodesForUser(database, workspaceId))
     const piHost = {
       controlPlaneWorkspaceId: scope?.workspaceId ?? null,
       assertionIssuer: runtimeNodeServiceIssuer(node.controlPlaneRuntimeNodeRefId),
       serviceTrust: await controlPlaneServiceTrust(),
+      relay: primary && {
+        principalId: `user:${access.resolution.principal.userId}`,
+        ...primary,
+      },
     }
     return workspaceJsonResponse({ node, piHost }, access.resolution, request, {
       headers: { 'cache-control': 'private, no-store' },

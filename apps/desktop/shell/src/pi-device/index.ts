@@ -6,6 +6,8 @@
 // It reconciles on every sign-in or workspace change: the same session and workspace keep what is
 // running, anything else stops it before the next one starts. A machine that cannot pair, has no
 // verified bundle, or targets a non-https cloud runs nothing and says why, once per reconcile.
+import { join } from 'node:path'
+
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { startPiHost, piHostDataDir, verifyPiHostBundle, type PiHostBundle } from './host'
@@ -14,6 +16,8 @@ import type { PiDeviceLocalHost } from './local-credentials'
 import { pairPiDevice, PiDevicePairingError } from './pairing'
 import piHostPin from './pi-host-pin.json'
 import { startPiDeviceRelay } from './relay-client'
+import { publishPrimaryRelayKeyring } from './relay-keyring'
+import { pinRelayPrimary } from './relay-pin'
 
 /**
  * The pi-host bundle this app version runs, pinned (pi-host-pin.json) by the Control Plane release
@@ -46,6 +50,7 @@ export type PiDeviceStatus =
   | 'no_bundle'
   | 'insecure_cloud'
   | 'credential_store_unavailable'
+  | 'relay_primary_changed'
   | `pairing_${PiDevicePairingError['code']}`
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
@@ -65,7 +70,11 @@ export function createPiDeviceManager(
     port?: number
     onStatus?: (status: PiDeviceStatus) => void
     fetchImpl?: typeof fetch
-    start?: Readonly<{ host?: typeof startPiHost; relay?: typeof startPiDeviceRelay }>
+    start?: Readonly<{
+      host?: typeof startPiHost
+      relay?: typeof startPiDeviceRelay
+      keyring?: typeof publishPrimaryRelayKeyring
+    }>
   }>
 ): {
   reconcile(): Promise<PiDeviceStatus>
@@ -76,6 +85,7 @@ export function createPiDeviceManager(
   const port = options.port ?? PI_HOST_DEFAULT_PORT
   const startHost = options.start?.host ?? startPiHost
   const startRelay = options.start?.relay ?? startPiDeviceRelay
+  const publishKeyring = options.start?.keyring ?? publishPrimaryRelayKeyring
   let running: { key: string; local: PiDeviceLocalHost; stop(): void } | undefined
   let queue: Promise<PiDeviceStatus> = Promise.resolve('idle')
 
@@ -118,6 +128,11 @@ export function createPiDeviceManager(
     } catch (error) {
       return error instanceof PiDevicePairingError ? `pairing_${error.code}` : 'pairing_malformed'
     }
+    try {
+      pairing = pinRelayPrimary(options.credentialStore, pairing)
+    } catch {
+      return 'relay_primary_changed'
+    }
     // A newer reconcile may have changed the target while pairing was in flight.
     const latest = options.readSession()
     if (latest?.sessionId !== session.sessionId || options.currentWorkspaceId() !== workspaceId)
@@ -136,6 +151,23 @@ export function createPiDeviceManager(
       identity,
       hostOrigin: `http://127.0.0.1:${port}`,
     })
+    // The primary device keeps the workspace's sender keyring published; a failure is retried on
+    // the next reconcile and never stops this machine's own host.
+    void publishKeyring({
+      cloudOrigin: options.cloudOrigin,
+      shellOrigin: options.shellOrigin,
+      session,
+      workspaceId,
+      pairing,
+      identity,
+      statePath: join(
+        options.dataDir,
+        'components',
+        'pi-relay',
+        `${pairing.controlPlaneWorkspaceId}.keyring.json`
+      ),
+      fetchImpl: options.fetchImpl,
+    }).catch(() => 'refused')
     running = {
       key,
       local: Object.freeze({

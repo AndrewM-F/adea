@@ -153,6 +153,11 @@ const trust = {
   keyId: 'adea-signer',
   publicKey: 'A'.repeat(43),
 }
+const relayPrimary = {
+  principalId: 'user:user-1',
+  primaryDeviceId: NODE_REF,
+  primarySigningPublicKey: identity.signingPublicKey,
+}
 
 function pairingCloud(
   overrides: { node?: Record<string, unknown>; piHost?: unknown; status?: number } = {}
@@ -188,7 +193,12 @@ function pairingCloud(
       },
       piHost:
         overrides.piHost === undefined
-          ? { controlPlaneWorkspaceId: CP_WORKSPACE, assertionIssuer: ISSUER, serviceTrust: trust }
+          ? {
+              controlPlaneWorkspaceId: CP_WORKSPACE,
+              assertionIssuer: ISSUER,
+              serviceTrust: trust,
+              relay: relayPrimary,
+            }
           : overrides.piHost,
     })
   }) as unknown as typeof fetch
@@ -218,6 +228,7 @@ describe('Pi device pairing', () => {
       keyId: KEY_ID,
       controlPlaneWorkspaceId: CP_WORKSPACE,
       serviceTrust: trust,
+      relay: relayPrimary,
     })
     expect(cloud.calls.map((call) => call.url)).toEqual([
       `https://octy.ink/api/v1/workspaces/${WORKSPACE}/runtime-nodes`,
@@ -246,6 +257,8 @@ describe('Pi device pairing', () => {
     const sent = JSON.stringify(cloud.calls.map((call) => call.body))
     expect(sent).not.toContain(identity.hostSecret)
     expect(sent).not.toContain(seed.toString('base64'))
+    expect(sent).not.toContain(identity.relaySecrets.signingSeed)
+    expect(sent).not.toContain(identity.relaySecrets.encryptionPrivateKey)
   })
 
   test('refuses a revoked node, an unsigning deployment, and any malformed answer', async () => {
@@ -300,6 +313,24 @@ describe('Pi device pairing', () => {
         })
       )
     ).toBe('malformed')
+    for (const broken of [
+      null,
+      { ...relayPrimary, principalId: 'svc_agent-hq' },
+      { ...relayPrimary, primaryDeviceId: 'rnr_bad' },
+      { ...relayPrimary, primarySigningPublicKey: 'short' },
+    ])
+      expect(
+        await code(
+          pairingCloud({
+            piHost: {
+              controlPlaneWorkspaceId: CP_WORKSPACE,
+              assertionIssuer: ISSUER,
+              serviceTrust: trust,
+              relay: broken,
+            },
+          })
+        )
+      ).toBe('malformed')
   })
 })
 
@@ -310,6 +341,7 @@ const pairing: PiDevicePairing = {
   keyId: KEY_ID,
   controlPlaneWorkspaceId: CP_WORKSPACE,
   serviceTrust: trust,
+  relay: relayPrimary,
 }
 
 function frame(overrides: Record<string, unknown> = {}) {
@@ -559,18 +591,42 @@ describe('Pi device host', () => {
       PI_HOST_SPEND_CAP_USD: '25',
       PI_HOST_SPEND_ALERT_USD: '10',
       CONTROL_PLANE_SERVICE_AUTH_ISSUER: trust.issuer,
+      PI_HOST_RELAY_WORKSPACE_ID: CP_WORKSPACE,
     })
     expect(JSON.parse(env.CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS!)).toEqual([
       { keyId: trust.keyId, publicKey: trust.publicKey },
       { keyId: 'pi-device-local-v1', publicKey: identity.localServicePublicKey },
     ])
     const text = JSON.stringify(env)
-    for (const secret of [identity.hostSecret, 'PRIVATE KEY', 'AWS_SECRET', 'OPENAI_API_KEY'])
+    for (const secret of [
+      identity.hostSecret,
+      identity.relaySecrets.signingSeed,
+      identity.relaySecrets.encryptionPrivateKey,
+      'PRIVATE KEY',
+      'AWS_SECRET',
+      'OPENAI_API_KEY',
+    ])
       expect(text).not.toContain(secret)
-    expect(Object.keys(JSON.parse(piHostSecrets(identity))).toSorted()).toEqual([
+    const secrets = JSON.parse(piHostSecrets(identity, pairing)) as Record<string, string>
+    expect(Object.keys(secrets).toSorted()).toEqual([
       'CONTROL_PLANE_SECRET_ENCRYPTION_KEY',
       'PI_HOST_ASSERTION_PRIVATE_KEY',
+      'PI_HOST_RELAY_DEVICE_ID',
+      'PI_HOST_RELAY_ENCRYPTION_PRIVATE_KEY',
+      'PI_HOST_RELAY_PRIMARY_DEVICE_ID',
+      'PI_HOST_RELAY_PRIMARY_SIGNING_PUBLIC_KEY',
+      'PI_HOST_RELAY_PRINCIPAL_ID',
+      'PI_HOST_RELAY_SIGNING_SEED',
     ])
+    expect(secrets).toMatchObject({
+      PI_HOST_RELAY_DEVICE_ID: NODE_REF,
+      PI_HOST_RELAY_PRINCIPAL_ID: 'user:user-1',
+      PI_HOST_RELAY_PRIMARY_DEVICE_ID: NODE_REF,
+      PI_HOST_RELAY_PRIMARY_SIGNING_PUBLIC_KEY: identity.signingPublicKey,
+    })
+    // The relay keys are the device's own signing and encryption keys, as raw 32-byte halves.
+    expect(Buffer.from(secrets.PI_HOST_RELAY_SIGNING_SEED!, 'base64url')).toHaveLength(32)
+    expect(Buffer.from(secrets.PI_HOST_RELAY_ENCRYPTION_PRIVATE_KEY!, 'base64url')).toHaveLength(32)
 
     const launches: Array<{ argv: string[]; stdin: string; exit: (code: number) => void }> = []
     const timers: Array<{ callback: () => void; ms: number }> = []
@@ -594,7 +650,7 @@ describe('Pi device host', () => {
       onState: (state) => states.push(state),
     })
     expect(launches[0]!.argv).toEqual(['/Applications/Adea.app/bun', bundle])
-    expect(launches[0]!.stdin).toBe(piHostSecrets(identity))
+    expect(launches[0]!.stdin).toBe(piHostSecrets(identity, pairing))
     launches[0]!.exit(1)
     await settle()
     expect(timers.map((timer) => timer.ms)).toEqual([1_000])
@@ -648,11 +704,16 @@ describe('Pi device manager', () => {
           started.push(`relay:${input.hostOrigin}`)
           return { stop: () => stopped.push('relay') }
         },
+        keyring: async (input) => {
+          started.push(`keyring:${input.statePath.endsWith(`${CP_WORKSPACE}.keyring.json`)}`)
+          return 'published'
+        },
       },
       ...overrides,
     })
     return { instance, state, started, stopped, directory }
   }
+  let presentedRelay: typeof relayPrimary = relayPrimary
   const pairingFetch = (url: string) =>
     url.endsWith('/runtime-nodes')
       ? Response.json({ challenge: { challengeId: 'chal-1', nonce: 'nonce-1' } })
@@ -674,6 +735,7 @@ describe('Pi device manager', () => {
             controlPlaneWorkspaceId: CP_WORKSPACE,
             assertionIssuer: ISSUER,
             serviceTrust: trust,
+            relay: presentedRelay,
           },
         })
 
@@ -686,12 +748,29 @@ describe('Pi device manager', () => {
       })(),
     })
     expect(await instance.reconcile()).toBe('running')
-    expect(started).toEqual(['host:true', 'relay:http://127.0.0.1:3210'])
+    expect(started).toEqual(['host:true', 'relay:http://127.0.0.1:3210', 'keyring:true'])
     expect(await instance.reconcile()).toBe('running')
-    expect(started).toHaveLength(2)
+    expect(started).toHaveLength(3)
     state.session = undefined
     expect(await instance.reconcile()).toBe('idle')
     expect(stopped).toEqual(['relay', 'host'])
+  })
+
+  test('pins the primary device at first pairing and refuses a different one later', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    const { instance, state, started } = manager({ credentialStore: store })
+    expect(await instance.reconcile()).toBe('running')
+    state.session = undefined
+    expect(await instance.reconcile()).toBe('idle')
+    presentedRelay = { ...relayPrimary, primarySigningPublicKey: 'B'.repeat(43) }
+    try {
+      state.session = session
+      expect(await instance.reconcile()).toBe('relay_primary_changed')
+      expect(started).toHaveLength(3)
+    } finally {
+      presentedRelay = relayPrimary
+    }
   })
 
   test('runs nothing without a verified bundle, an https cloud, or a usable credential store', async () => {

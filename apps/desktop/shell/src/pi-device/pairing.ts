@@ -16,6 +16,7 @@ const RUNTIME_NODE_REF = /^rnr_[0-9A-HJKMNP-TV-Z]{26}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const KEY_ID = /^[A-Za-z0-9._:-]{1,128}$/
 const RAW_KEY = /^[A-Za-z0-9_-]{43}$/
+const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
 
 export type PiDevicePairing = Readonly<{
   runtimeNodeId: string
@@ -27,6 +28,11 @@ export type PiDevicePairing = Readonly<{
   controlPlaneWorkspaceId: string
   /** The key Adea signs the Control Plane calls it relays to this machine with. */
   serviceTrust: Readonly<{ issuer: string; keyId: string; publicKey: string }>
+  /**
+   * The end-to-end relay: the principal this machine acts for, and the workspace's primary device,
+   * whose key signs the sender keyring. The machine pins that key the first time (relay-pin.ts).
+   */
+  relay: Readonly<{ principalId: string; primaryDeviceId: string; primarySigningPublicKey: string }>
 }>
 
 export class PiDevicePairingError extends Error {
@@ -124,6 +130,11 @@ function readPairing(body: Record<string, unknown>, signingPublicKey: string): P
         controlPlaneWorkspaceId?: unknown
         assertionIssuer?: unknown
         serviceTrust?: { issuer?: unknown; keyId?: unknown; publicKey?: unknown } | null
+        relay?: {
+          principalId?: unknown
+          primaryDeviceId?: unknown
+          primarySigningPublicKey?: unknown
+        } | null
       }
     | undefined
   if (node?.pairingState === 'revoked') throw new PiDevicePairingError('revoked')
@@ -158,6 +169,16 @@ function readPairing(body: Record<string, unknown>, signingPublicKey: string): P
     !RAW_KEY.test(trust.publicKey)
   )
     throw new PiDevicePairingError('malformed')
+  const relay = piHost.relay
+  if (
+    typeof relay?.principalId !== 'string' ||
+    !USER_PRINCIPAL.test(relay.principalId) ||
+    typeof relay.primaryDeviceId !== 'string' ||
+    !RUNTIME_NODE_REF.test(relay.primaryDeviceId) ||
+    typeof relay.primarySigningPublicKey !== 'string' ||
+    !RAW_KEY.test(relay.primarySigningPublicKey)
+  )
+    throw new PiDevicePairingError('malformed')
   return Object.freeze({
     runtimeNodeId: node.id,
     runtimeNodeRefId: node.controlPlaneRuntimeNodeRefId,
@@ -168,6 +189,11 @@ function readPairing(body: Record<string, unknown>, signingPublicKey: string): P
       issuer: trust.issuer,
       keyId: trust.keyId,
       publicKey: trust.publicKey,
+    }),
+    relay: Object.freeze({
+      principalId: relay.principalId,
+      primaryDeviceId: relay.primaryDeviceId,
+      primarySigningPublicKey: relay.primarySigningPublicKey,
     }),
   })
 }

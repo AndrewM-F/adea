@@ -10,6 +10,9 @@
 //   localService Ed25519, the key the shell signs its own loopback calls to the Pi host with
 //               (local-credentials.ts); only this machine's host trusts it, and Adea never sees it.
 //
+// The end-to-end relay uses the signing and encryption keys as this device's `dpk_` and `hpk_`
+// keys: the Pi host receives their raw 32-byte private halves over stdin (`relaySecrets`).
+//
 // Each key is an HKDF expansion of the seed under its own label, so no derived key reveals another.
 import {
   createPrivateKey,
@@ -39,6 +42,8 @@ export type PiDeviceIdentity = Readonly<{
   localServiceKey: KeyObject
   /** Raw Ed25519 public key, base64url: the host's trusted key for `localServiceKey`. */
   localServicePublicKey: string
+  /** The raw private halves of the signing and encryption keys, base64url, for the relay. */
+  relaySecrets: Readonly<{ signingSeed: string; encryptionPrivateKey: string }>
 }>
 
 /** Reads the seed, minting it on first use. A store that cannot answer fails closed. */
@@ -67,13 +72,15 @@ function rawPublic(key: KeyObject): string {
 
 export function derivePiDeviceIdentity(seed: Buffer): PiDeviceIdentity {
   if (seed.byteLength !== 32) throw new Error('PI_DEVICE_SEED_INVALID')
+  const signingSeed = derive(seed, 'signing-v1')
+  const encryptionPrivateKey = derive(seed, 'encryption-v1')
   const signingKey = createPrivateKey({
-    key: Buffer.concat([ED25519_PKCS8, derive(seed, 'signing-v1')]),
+    key: Buffer.concat([ED25519_PKCS8, signingSeed]),
     format: 'der',
     type: 'pkcs8',
   })
   const encryptionKey = createPrivateKey({
-    key: Buffer.concat([X25519_PKCS8, derive(seed, 'encryption-v1')]),
+    key: Buffer.concat([X25519_PKCS8, encryptionPrivateKey]),
     format: 'der',
     type: 'pkcs8',
   })
@@ -89,5 +96,9 @@ export function derivePiDeviceIdentity(seed: Buffer): PiDeviceIdentity {
     hostSecret: derive(seed, 'host-secret-v1').toString('base64'),
     localServiceKey,
     localServicePublicKey: rawPublic(createPublicKey(localServiceKey)),
+    relaySecrets: Object.freeze({
+      signingSeed: signingSeed.toString('base64url'),
+      encryptionPrivateKey: encryptionPrivateKey.toString('base64url'),
+    }),
   })
 }
