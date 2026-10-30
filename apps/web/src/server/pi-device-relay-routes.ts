@@ -5,7 +5,12 @@ import { PI_DEVICE_RELAY_MAX_ENVELOPE } from '@adea-ai/types/pi-device-relay'
 
 import { applicationDatabase } from './database'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
-import { publishRelayKeyring, relayEnvelope, type RelayNamespace } from './pi-device-relay'
+import {
+  publishRelayKeyring,
+  relayEnvelope,
+  relayObject,
+  type RelayNamespace,
+} from './pi-device-relay'
 import { workerBindings } from './worker-bindings'
 import { authorizeWorkspace } from './workspace-authorization'
 import { resolveWorkspacePrincipal } from './workspace-principal'
@@ -16,6 +21,7 @@ import {
 } from './workspace-response'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
+const REQUEST_ID = /^[0-9a-f]{32}$/
 
 type RelayRouteDependencies = Readonly<{ namespace?: RelayNamespace | undefined }>
 
@@ -88,6 +94,40 @@ export async function handlePiDeviceRelayEnvelope(
   return relayAnswer(answer, resolution, request)
 }
 
+type RelayAccess = Readonly<{
+  resolution: NonNullable<Awaited<ReturnType<typeof resolveWorkspacePrincipal>>>
+  namespace: RelayNamespace
+  /** The Control Plane workspace the relay object serves. */
+  workspaceId: string
+  /** The signed-in member, as the principal the primary device approves keys for. */
+  principalId: string
+}>
+
+/** Checks that a signed-in member may run work in the workspace, and finds its relay. */
+async function relayAccess(
+  request: Request,
+  workspaceId: string,
+  dependencies: RelayRouteDependencies
+): Promise<Response | RelayAccess> {
+  const rejected = guardDesktopWorkspaceRequest(request)
+  if (rejected) return rejected
+  if (!UUID.test(workspaceId)) return workspaceUnavailableResponse(request)
+  const resolution = await resolveWorkspacePrincipal(request)
+  if (!resolution) return workspaceUnavailableResponse(request, 401)
+  if (!(await authorizeWorkspace(resolution.principal, 'runtime.invoke', workspaceId)).allowed)
+    return workspaceUnavailableResponse(request)
+  const namespace = dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY
+  if (!namespace) return workspaceUnavailableResponse(request, 503)
+  const scope = await controlPlaneScopeIds(applicationDatabase(), { workspaceId })
+  if (!scope) return workspaceUnavailableResponse(request)
+  return {
+    resolution,
+    namespace,
+    workspaceId: scope.workspaceId,
+    principalId: `user:${resolution.principal.userId}`,
+  }
+}
+
 /**
  * Publishes the primary device's newest signed sender keyring to the workspace's machines. Only a
  * member who may run work in the workspace can publish; each machine accepts it only when it
@@ -98,30 +138,92 @@ export async function handlePiDeviceRelayKeyring(
   params: Readonly<{ workspaceId: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  if (!UUID.test(params.workspaceId)) return workspaceUnavailableResponse(request)
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (
-    !(await authorizeWorkspace(resolution.principal, 'runtime.invoke', params.workspaceId)).allowed
-  )
-    return workspaceUnavailableResponse(request)
-  const namespace = dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY
-  if (!namespace) return workspaceUnavailableResponse(request, 503)
+  const access = await relayAccess(request, params.workspaceId, dependencies)
+  if (access instanceof Response) return access
   const keyring = await readBody(request)
   const fields = keyring === null ? null : routingFields(keyring)
-  if (keyring === null || !fields) return workspaceInvalidRequestResponse(request)
-  const scope = await controlPlaneScopeIds(applicationDatabase(), {
-    workspaceId: params.workspaceId,
-  })
-  if (!scope || fields.workspaceId !== scope.workspaceId)
+  if (keyring === null || !fields || fields.workspaceId !== access.workspaceId)
     return workspaceInvalidRequestResponse(request)
-  const answer = await publishRelayKeyring(namespace, scope.workspaceId, keyring)
+  const answer = await publishRelayKeyring(access.namespace, access.workspaceId, keyring)
   // No machine is connected: the keyring is kept and handed to the machine when it connects.
   if (!answer)
-    return workspaceJsonResponse({ delivered: false }, resolution, request, { status: 202 })
-  return relayAnswer(answer, resolution, request)
+    return workspaceJsonResponse({ delivered: false }, access.resolution, request, { status: 202 })
+  return relayAnswer(answer, access.resolution, request)
+}
+
+/**
+ * Returns the newest signed sender keyring, so a session can see when the primary device approved
+ * its key. The keyring holds public keys only; a session trusts it only after verifying it.
+ */
+export async function handlePiDeviceRelayKeyringRead(
+  request: Request,
+  params: Readonly<{ workspaceId: string }>,
+  dependencies: RelayRouteDependencies = {}
+): Promise<Response> {
+  const access = await relayAccess(request, params.workspaceId, dependencies)
+  if (access instanceof Response) return access
+  const stored = await relayObject(access.namespace, access.workspaceId, '/keyring')
+  if (stored.status === 404)
+    return workspaceJsonResponse({ keyring: null }, access.resolution, request)
+  if (stored.status !== 200) return workspaceUnavailableResponse(request, 503)
+  const keyring = routingFields(await stored.text())
+  if (!keyring) return workspaceUnavailableResponse(request, 503)
+  return workspaceJsonResponse({ keyring }, access.resolution, request)
+}
+
+/**
+ * A session asks the primary device to approve its relay signing key (POST), and the primary
+ * device lists what its own member asked (GET). Adea names the principal from the sign-in, so a
+ * member sees and asks only for their own keys. Nothing here approves: the primary device signs a
+ * key into the keyring only after its person compares the key's fingerprint on both screens.
+ */
+export async function handlePiDeviceRelaySessionApprovals(
+  request: Request,
+  params: Readonly<{ workspaceId: string }>,
+  dependencies: RelayRouteDependencies = {}
+): Promise<Response> {
+  const access = await relayAccess(request, params.workspaceId, dependencies)
+  if (access instanceof Response) return access
+  const path = `/session-approvals?principal=${encodeURIComponent(access.principalId)}`
+  if (request.method === 'GET') {
+    const listed = await relayObject(access.namespace, access.workspaceId, path)
+    if (listed.status !== 200) return workspaceUnavailableResponse(request, 503)
+    return workspaceJsonResponse(await listed.json(), access.resolution, request)
+  }
+  const asked = await request.text()
+  if (asked.length > 1_024) return workspaceInvalidRequestResponse(request)
+  const created = await relayObject(access.namespace, access.workspaceId, path, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: asked,
+  })
+  if (created.status === 400) return workspaceInvalidRequestResponse(request)
+  if (created.status === 429)
+    return workspaceJsonResponse({ code: 'RELAY_APPROVALS_FULL' }, access.resolution, request, {
+      status: 429,
+    })
+  if (created.status !== 201) return workspaceUnavailableResponse(request, 503)
+  return workspaceJsonResponse(await created.json(), access.resolution, request, { status: 201 })
+}
+
+/** Removes one of the member's approval requests once the primary device answered it. */
+export async function handlePiDeviceRelaySessionApproval(
+  request: Request,
+  params: Readonly<{ workspaceId: string; requestId: string }>,
+  dependencies: RelayRouteDependencies = {}
+): Promise<Response> {
+  const access = await relayAccess(request, params.workspaceId, dependencies)
+  if (access instanceof Response) return access
+  if (!REQUEST_ID.test(params.requestId)) return workspaceInvalidRequestResponse(request)
+  const closed = await relayObject(
+    access.namespace,
+    access.workspaceId,
+    `/session-approvals?principal=${encodeURIComponent(access.principalId)}&request=${params.requestId}`,
+    { method: 'DELETE' }
+  )
+  if (closed.status === 404) return workspaceUnavailableResponse(request, 404)
+  if (closed.status !== 204) return workspaceUnavailableResponse(request, 503)
+  return workspaceJsonResponse({ closed: true }, access.resolution, request)
 }
 
 function relayAnswer(

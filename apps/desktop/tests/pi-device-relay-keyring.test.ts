@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  generateRelaySigningKeyPair,
   relayEncryptionKeyPairFromPrivateKey,
   relaySigningKeyId,
   verifyAuthorizedSenderKeyring,
@@ -11,7 +12,12 @@ import {
 
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
-import { publishPrimaryRelayKeyring } from '../shell/src/pi-device/relay-keyring'
+import {
+  answerRelaySessionApprovals,
+  publishPrimaryRelayKeyring,
+  type RelaySessionApprovalPrompt,
+} from '../shell/src/pi-device/relay-keyring'
+import { piRelayKeyFingerprint } from '../../../packages/types/src/pi-device-relay'
 
 const WORKSPACE = '3f1c2f9e-5d4b-4c3a-9b8a-7f6e5d4c3b2a'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
@@ -136,6 +142,116 @@ describe('primary device sender keyring', () => {
       expect(await publish(statePath, { fetchImpl: target.fetchImpl })).toBe('refused')
       expect(readFileSync(statePath, 'utf8')).toBe('{"keyringVersion":1}')
       expect(target.sent).toHaveLength(0)
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('primary device session approvals', () => {
+  test('only its own member, confirmed by its person, is added in a new signed revision', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-approvals-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      const browser = await generateRelaySigningKeyPair('session')
+      const phone = await generateRelaySigningKeyPair('session')
+      const stranger = await generateRelaySigningKeyPair('session')
+      const approval = (id: string, principalId: string, signingPublicKey: string) => ({
+        requestId: id.repeat(32),
+        principalId,
+        label: 'Laptop browser',
+        signingPublicKey,
+        requestedAt: '2026-10-30T21:59:00.000Z',
+        expiresAt: '2026-10-30T22:09:00.000Z',
+      })
+      const sent: Array<{ url: string; method: string; body?: string }> = []
+      const fetchImpl = (async (url: string, init: RequestInit) => {
+        sent.push({ url, method: String(init.method), body: init.body as string | undefined })
+        if (init.method === 'GET')
+          return Response.json({
+            approvals: [
+              approval('a', 'user:user-1', browser.publicKey),
+              approval('b', 'user:user-1', phone.publicKey),
+              // Adea cannot slip in another member's key.
+              approval('c', 'user:someone-else', stranger.publicKey),
+              { malformed: true },
+            ],
+          })
+        return Response.json({}, { status: 200 })
+      }) as unknown as typeof fetch
+      const prompts: RelaySessionApprovalPrompt[] = []
+      const answer = () =>
+        answerRelaySessionApprovals({
+          cloudOrigin: 'https://octy.ink',
+          shellOrigin: 'http://127.0.0.1:4789',
+          session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+          workspaceId: WORKSPACE,
+          pairing,
+          identity,
+          statePath,
+          now: () => new Date('2026-10-30T22:00:00.000Z'),
+          fetchImpl,
+          // The person approves the browser and declines the phone.
+          confirm: async (prompt) => {
+            prompts.push(prompt)
+            return prompt.sessionFingerprint === (await piRelayKeyFingerprint(browser.publicKey))
+          },
+        })
+      expect(await answer()).toEqual({ approved: 1, declined: 2 })
+      // The person saw both fingerprints, and was never asked about another member.
+      expect(prompts).toEqual([
+        {
+          label: 'Laptop browser',
+          sessionFingerprint: await piRelayKeyFingerprint(browser.publicKey),
+          deviceFingerprint: await piRelayKeyFingerprint(identity.signingPublicKey),
+          requestedAt: '2026-10-30T21:59:00.000Z',
+        },
+        expect.objectContaining({
+          sessionFingerprint: await piRelayKeyFingerprint(phone.publicKey),
+        }),
+      ])
+      const keyId = await relaySigningKeyId('device', identity.signingPublicKey)
+      const published = sent.find((call) => call.method === 'PUT')!
+      const keyring = await verifyAuthorizedSenderKeyring({
+        keyring: JSON.parse(published.body!),
+        pinned: { primaryDeviceId: NODE_REF, keyId, publicKey: identity.signingPublicKey },
+        workspaceId: CP_WORKSPACE,
+      })
+      expect(keyring.revision).toBe(2)
+      expect(keyring.entries.map((entry) => [entry.kind, entry.principalId])).toEqual([
+        ['device', 'user:user-1'],
+        ['session', 'user:user-1'],
+      ])
+      expect(keyring.entries[1]!.signingPublicKey).toBe(browser.publicKey)
+      expect(JSON.parse(readFileSync(statePath, 'utf8')).revision).toBe(2)
+      // Every answered request is removed.
+      expect(
+        sent.filter((call) => call.method === 'DELETE').map((call) => call.url.slice(-32))
+      ).toEqual(['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)])
+
+      // Asked again for a key already approved: no prompt, no new revision.
+      prompts.length = 0
+      sent.length = 0
+      expect(await answer()).toEqual({ approved: 0, declined: 2 })
+      expect(prompts.map((prompt) => prompt.sessionFingerprint)).toEqual([
+        await piRelayKeyFingerprint(phone.publicKey),
+      ])
+      expect(sent.some((call) => call.method === 'PUT')).toBe(false)
+
+      // Another machine answers nothing.
+      expect(
+        await answerRelaySessionApprovals({
+          cloudOrigin: 'https://octy.ink',
+          shellOrigin: 'http://127.0.0.1:4789',
+          session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+          workspaceId: WORKSPACE,
+          pairing: { ...pairing, runtimeNodeRefId: OTHER_NODE },
+          identity,
+          statePath,
+          fetchImpl,
+          confirm: async () => true,
+        })
+      ).toBe('not_primary')
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }

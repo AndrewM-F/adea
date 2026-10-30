@@ -196,3 +196,112 @@ function parseFrame(text: unknown): Record<string, unknown> | null {
     return null
   }
 }
+
+/** How long a session's approval request waits for the primary device. */
+export const PI_RELAY_SESSION_APPROVAL_TTL_MS = 10 * 60_000
+
+/** Approval requests the relay holds for one workspace at a time. */
+export const PI_RELAY_SESSION_APPROVAL_LIMIT = 16
+
+/**
+ * A signed-in session asking the workspace's primary device to add its relay signing key to the
+ * sender keyring. Adea stamps the principal and the times; the session supplies only a label and
+ * its public key. The relay holds it until the primary device answers or it expires, and nothing
+ * in it is secret.
+ */
+export type PiRelaySessionApproval = Readonly<{
+  requestId: string
+  principalId: string
+  label: string
+  signingPublicKey: string
+  requestedAt: string
+  expiresAt: string
+}>
+
+/** A raw Ed25519 public key, base64url without padding. */
+const RAW_PUBLIC_KEY = /^[A-Za-z0-9_-]{43}$/
+const REQUEST_ID = /^[0-9a-f]{32}$/
+const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
+
+/** Parses what a session sends to ask for approval, or returns null. */
+export function parsePiRelaySessionApprovalRequest(
+  text: unknown
+): Readonly<{ label: string; signingPublicKey: string }> | null {
+  const value = parseFrame(text)
+  if (
+    !value ||
+    !exactKeys(value, ['label', 'signingPublicKey']) ||
+    typeof value.label !== 'string' ||
+    value.label.trim().length < 1 ||
+    value.label.length > 64 ||
+    [...value.label].some((character) => character < ' ' || character === '\u007f') ||
+    typeof value.signingPublicKey !== 'string' ||
+    !RAW_PUBLIC_KEY.test(value.signingPublicKey)
+  )
+    return null
+  return { label: value.label.trim(), signingPublicKey: value.signingPublicKey }
+}
+
+/** Parses one stored approval request, or returns null. */
+export function parsePiRelaySessionApproval(value: unknown): PiRelaySessionApproval | null {
+  if (
+    !isRecord(value) ||
+    !exactKeys(value, [
+      'requestId',
+      'principalId',
+      'label',
+      'signingPublicKey',
+      'requestedAt',
+      'expiresAt',
+    ]) ||
+    typeof value.requestId !== 'string' ||
+    !REQUEST_ID.test(value.requestId) ||
+    typeof value.principalId !== 'string' ||
+    !USER_PRINCIPAL.test(value.principalId) ||
+    typeof value.requestedAt !== 'string' ||
+    !Number.isFinite(Date.parse(value.requestedAt)) ||
+    typeof value.expiresAt !== 'string' ||
+    !Number.isFinite(Date.parse(value.expiresAt))
+  )
+    return null
+  const request = parsePiRelaySessionApprovalRequest(
+    JSON.stringify({ label: value.label, signingPublicKey: value.signingPublicKey })
+  )
+  if (!request || request.label !== value.label) return null
+  return {
+    requestId: value.requestId,
+    principalId: value.principalId,
+    label: request.label,
+    signingPublicKey: request.signingPublicKey,
+    requestedAt: value.requestedAt,
+    expiresAt: value.expiresAt,
+  }
+}
+
+const FINGERPRINT_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+
+/**
+ * The fingerprint a person compares between the session and the primary device before approving:
+ * 80 bits of the key's SHA-256, as four groups of four Crockford base32 characters. Adea sees the
+ * key, so the fingerprint is long enough that it cannot find another key that shows the same one.
+ */
+export async function piRelayKeyFingerprint(signingPublicKey: string): Promise<string> {
+  if (!RAW_PUBLIC_KEY.test(signingPublicKey)) throw new Error('PI_RELAY_KEY_INVALID')
+  const raw = Uint8Array.from(
+    atob(signingPublicKey.replaceAll('-', '+').replaceAll('_', '/') + '='),
+    (character) => character.charCodeAt(0)
+  )
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', raw))
+  let bits = 0
+  let buffer = 0
+  let text = ''
+  for (const byte of digest.subarray(0, 10)) {
+    buffer = ((buffer << 8) | byte) & 0xffff
+    bits += 8
+    while (bits >= 5) {
+      bits -= 5
+      text += FINGERPRINT_ALPHABET[(buffer >> bits) & 31]
+    }
+  }
+  return text.match(/.{4}/g)!.join('-')
+}

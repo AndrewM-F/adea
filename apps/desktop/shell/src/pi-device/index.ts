@@ -16,7 +16,11 @@ import type { PiDeviceLocalHost } from './local-credentials'
 import { pairPiDevice, PiDevicePairingError } from './pairing'
 import piHostPin from './pi-host-pin.json'
 import { startPiDeviceRelay } from './relay-client'
-import { publishPrimaryRelayKeyring } from './relay-keyring'
+import {
+  answerRelaySessionApprovals,
+  publishPrimaryRelayKeyring,
+  type RelaySessionApprovalPrompt,
+} from './relay-keyring'
 import { pinRelayPrimary } from './relay-pin'
 
 /**
@@ -53,6 +57,9 @@ export type PiDeviceStatus =
   | 'relay_primary_changed'
   | `pairing_${PiDevicePairingError['code']}`
 
+/** How often the primary device looks for sessions waiting on its approval. */
+export const RELAY_APPROVAL_POLL_MS = 5_000
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export function createPiDeviceManager(
@@ -69,11 +76,17 @@ export function createPiDeviceManager(
     softwareVersion: string
     port?: number
     onStatus?: (status: PiDeviceStatus) => void
+    /**
+     * Asks this machine's person whether to let a browser or phone session send commands, after
+     * comparing both fingerprints. Without it the primary device approves nothing.
+     */
+    confirmRelaySession?: (prompt: RelaySessionApprovalPrompt) => Promise<boolean>
     fetchImpl?: typeof fetch
     start?: Readonly<{
       host?: typeof startPiHost
       relay?: typeof startPiDeviceRelay
       keyring?: typeof publishPrimaryRelayKeyring
+      approvals?: typeof answerRelaySessionApprovals
     }>
   }>
 ): {
@@ -86,6 +99,7 @@ export function createPiDeviceManager(
   const startHost = options.start?.host ?? startPiHost
   const startRelay = options.start?.relay ?? startPiDeviceRelay
   const publishKeyring = options.start?.keyring ?? publishPrimaryRelayKeyring
+  const answerApprovals = options.start?.approvals ?? answerRelaySessionApprovals
   let running: { key: string; local: PiDeviceLocalHost; stop(): void } | undefined
   let queue: Promise<PiDeviceStatus> = Promise.resolve('idle')
 
@@ -151,9 +165,7 @@ export function createPiDeviceManager(
       identity,
       hostOrigin: `http://127.0.0.1:${port}`,
     })
-    // The primary device keeps the workspace's sender keyring published; a failure is retried on
-    // the next reconcile and never stops this machine's own host.
-    void publishKeyring({
+    const keyringInput = {
       cloudOrigin: options.cloudOrigin,
       shellOrigin: options.shellOrigin,
       session,
@@ -167,7 +179,25 @@ export function createPiDeviceManager(
         `${pairing.controlPlaneWorkspaceId}.keyring.json`
       ),
       fetchImpl: options.fetchImpl,
-    }).catch(() => 'refused')
+    }
+    // The primary device keeps the workspace's sender keyring published; a failure is retried on
+    // the next reconcile and never stops this machine's own host.
+    void publishKeyring(keyringInput).catch(() => 'refused')
+    // It also answers sessions asking to send commands, one prompt at a time.
+    const confirm = options.confirmRelaySession
+    let answering = false
+    const approvals =
+      confirm && pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId
+        ? setInterval(() => {
+            if (answering) return
+            answering = true
+            void answerApprovals({ ...keyringInput, confirm })
+              .catch(() => 'refused')
+              .finally(() => {
+                answering = false
+              })
+          }, RELAY_APPROVAL_POLL_MS)
+        : undefined
     running = {
       key,
       local: Object.freeze({
@@ -177,6 +207,7 @@ export function createPiDeviceManager(
         identity,
       }),
       stop() {
+        if (approvals) clearInterval(approvals)
         relay.stop()
         host.stop()
       },

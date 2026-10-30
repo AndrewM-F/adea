@@ -3,6 +3,7 @@ import { ServiceCredentialClaimsSchema } from '@adea-ai/contracts'
 import {
   parsePiDeviceRelayRequest,
   PI_DEVICE_RELAY_AUDIENCE,
+  piRelayKeyFingerprint,
   type PiDeviceRelayRequest,
 } from '@adea-ai/types/pi-device-relay'
 import { runtimeNodeServiceIssuer } from '../src/server/lead-product-service-auth'
@@ -471,4 +472,97 @@ test('the relay keeps the newest keyring and hands it to a machine when it conne
     accept
   )
   expect(invalid.status).toBe(400)
+})
+
+test('sessions ask the primary device for approval; each member sees only their own requests', async () => {
+  const stored = new Map<string, unknown>()
+  const relayState = {
+    ...state(),
+    storage: {
+      get: async (key: string) => structuredClone(stored.get(key)),
+      put: async (key: string, value: unknown) => {
+        stored.set(key, structuredClone(value))
+      },
+    },
+  }
+  let at = Date.parse('2026-10-30T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub(relayState, 1_000, () => at)
+  const call = (method: string, query: string, body?: unknown) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request(`https://pi-device-relay.invalid/session-approvals?${query}`, {
+        method,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      }),
+      accept
+    )
+  const signingPublicKey = Buffer.alloc(32, 7).toString('base64url')
+  const ask = (principal: string, label = 'Laptop browser') =>
+    call('POST', `principal=${principal}`, { label, signingPublicKey })
+
+  const created = await ask('user:alice')
+  expect(created.status).toBe(201)
+  const approval = await created.json()
+  expect(approval).toEqual({
+    requestId: expect.stringMatching(/^[0-9a-f]{32}$/),
+    principalId: 'user:alice',
+    label: 'Laptop browser',
+    signingPublicKey,
+    requestedAt: '2026-10-30T12:00:00.000Z',
+    expiresAt: '2026-10-30T12:10:00.000Z',
+  })
+  expect((await ask('user:bob')).status).toBe(201)
+  // A member lists only their own requests.
+  expect((await (await call('GET', 'principal=user:alice')).json()).approvals).toEqual([approval])
+  // Malformed asks are refused: no principal, extra fields, a key that is not a raw Ed25519 key.
+  expect((await call('POST', 'principal=', { label: 'x', signingPublicKey })).status).toBe(400)
+  expect(
+    (await call('POST', 'principal=user:alice', { label: 'x', signingPublicKey, extra: 1 })).status
+  ).toBe(400)
+  expect(
+    (await call('POST', 'principal=user:alice', { label: 'x', signingPublicKey: 'short' })).status
+  ).toBe(400)
+  // Another member cannot close it; its own member can, once.
+  const close = (principal: string) =>
+    call('DELETE', `principal=${principal}&request=${approval.requestId}`)
+  expect((await close('user:bob')).status).toBe(404)
+  expect((await close('user:alice')).status).toBe(204)
+  expect((await close('user:alice')).status).toBe(404)
+  // The relay holds a bounded number of unexpired requests, and expired ones fall away.
+  for (let index = 1; index < 16; index += 1) expect((await ask('user:alice')).status).toBe(201)
+  expect((await ask('user:alice')).status).toBe(429)
+  at += 10 * 60_000
+  expect((await (await call('GET', 'principal=user:alice')).json()).approvals).toEqual([])
+  expect((await ask('user:alice')).status).toBe(201)
+})
+
+test('a session reads the stored keyring, and the fingerprint is stable and long', async () => {
+  const stored = new Map<string, unknown>()
+  const hub = new PiDeviceRelayHub(
+    {
+      ...state(),
+      storage: {
+        get: async (key: string) => stored.get(key),
+        put: async (key: string, value: unknown) => {
+          stored.set(key, value)
+        },
+      },
+    },
+    1_000,
+    () => 0
+  )
+  const read = () =>
+    handleRelayObjectRequest(hub, new Request('https://pi-device-relay.invalid/keyring'), accept)
+  expect((await read()).status).toBe(404)
+  await hub.publishKeyring(JSON.stringify({ workspaceId, revision: 3 }), 3)
+  expect(await (await read()).json()).toEqual({ workspaceId, revision: 3 })
+
+  const key = Buffer.alloc(32, 7).toString('base64url')
+  const fingerprint = await piRelayKeyFingerprint(key)
+  expect(fingerprint).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}(-[0-9A-HJKMNP-TV-Z]{4}){3}$/)
+  expect(await piRelayKeyFingerprint(key)).toBe(fingerprint)
+  expect(await piRelayKeyFingerprint(Buffer.alloc(32, 8).toString('base64url'))).not.toBe(
+    fingerprint
+  )
+  await expect(piRelayKeyFingerprint('short')).rejects.toThrow('PI_RELAY_KEY_INVALID')
 })

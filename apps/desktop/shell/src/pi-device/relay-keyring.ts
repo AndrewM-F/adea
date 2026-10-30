@@ -7,11 +7,18 @@ import { dirname } from 'node:path'
 
 import {
   relayEncryptionKeyPairFromPrivateKey,
+  relaySigningKeyId,
   relaySigningKeyPairFromSeed,
   signAuthorizedSenderKeyring,
   verifyAuthorizedSenderKeyring,
   type AuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
+
+import {
+  parsePiRelaySessionApproval,
+  piRelayKeyFingerprint,
+  type PiRelaySessionApproval,
+} from '../../../../../packages/types/src/pi-device-relay'
 
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
 import type { PiDeviceIdentity } from './identity'
@@ -19,27 +26,131 @@ import type { PiDevicePairing } from './pairing'
 
 export type RelayKeyringPublication = 'not_primary' | 'published' | 'kept' | 'refused'
 
+type KeyringInput = Readonly<{
+  cloudOrigin: string
+  shellOrigin: string
+  session: DesktopSessionCredential
+  workspaceId: string
+  pairing: PiDevicePairing
+  identity: PiDeviceIdentity
+  statePath: string
+  now?: () => Date
+  fetchImpl?: typeof fetch
+}>
+
 /**
  * On the primary device, makes sure the workspace has a signed keyring that lists this device and
  * hands the newest one to Adea. Another machine does nothing: it only verifies what it receives.
  */
 export async function publishPrimaryRelayKeyring(
-  input: Readonly<{
-    cloudOrigin: string
-    shellOrigin: string
-    session: DesktopSessionCredential
-    workspaceId: string
-    pairing: PiDevicePairing
-    identity: PiDeviceIdentity
-    statePath: string
-    now?: () => Date
-    fetchImpl?: typeof fetch
-  }>
+  input: KeyringInput
 ): Promise<RelayKeyringPublication> {
+  const current = await primaryKeyring(input)
+  if (typeof current === 'string') return current
+  return publish(input, current.keyring)
+}
+
+/** What the primary device's person compares before approving a session. */
+export type RelaySessionApprovalPrompt = Readonly<{
+  label: string
+  /** Must match the fingerprint the session shows. */
+  sessionFingerprint: string
+  /** The session shows this one, for its person to match against this device. */
+  deviceFingerprint: string
+  requestedAt: string
+}>
+
+/**
+ * On the primary device, answers each session that asked to send this workspace's machines
+ * commands. Only the member this device is paired to can be approved, and only after its person
+ * confirmed that both fingerprints match. An approval adds the session's key in a new signed
+ * revision; any other answer only removes the request.
+ */
+export async function answerRelaySessionApprovals(
+  input: KeyringInput &
+    Readonly<{ confirm: (prompt: RelaySessionApprovalPrompt) => Promise<boolean> }>
+): Promise<Readonly<{ approved: number; declined: number }> | 'not_primary' | 'refused'> {
+  const current = await primaryKeyring(input)
+  if (typeof current === 'string') return current
+  const base = `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/session-approvals`
+  let listed: unknown
+  try {
+    const response = await (input.fetchImpl ?? fetch)(base, {
+      method: 'GET',
+      headers: desktopHeaders(input),
+    })
+    if (!response.ok) return 'refused'
+    listed = await response.json()
+  } catch {
+    return 'refused'
+  }
+  const approvals = (
+    Array.isArray((listed as { approvals?: unknown } | null)?.approvals)
+      ? (listed as { approvals: unknown[] }).approvals
+      : []
+  )
+    .map(parsePiRelaySessionApproval)
+    .filter((approval): approval is PiRelaySessionApproval => approval !== null)
+  const deviceFingerprint = await piRelayKeyFingerprint(current.primary.publicKey)
+  let keyring = current.keyring
+  let approved = 0
+  let declined = 0
+  for (const approval of approvals) {
+    const senderKeyId = await relaySigningKeyId('session', approval.signingPublicKey)
+    const known = keyring.entries.some((entry) => entry.senderKeyId === senderKeyId)
+    const accept =
+      !known &&
+      approval.principalId === input.pairing.relay.principalId &&
+      (await input.confirm({
+        label: approval.label,
+        sessionFingerprint: await piRelayKeyFingerprint(approval.signingPublicKey),
+        deviceFingerprint,
+        requestedAt: approval.requestedAt,
+      }))
+    if (accept) {
+      const issuedAt = (input.now?.() ?? new Date()).toISOString()
+      const { signature: _signature, ...body } = keyring
+      keyring = await signAuthorizedSenderKeyring(
+        {
+          ...body,
+          revision: keyring.revision + 1,
+          issuedAt,
+          entries: [
+            ...keyring.entries,
+            {
+              senderKeyId,
+              kind: 'session',
+              principalId: input.pairing.relay.principalId,
+              signingPublicKey: approval.signingPublicKey,
+              approvedAt: issuedAt,
+            },
+          ],
+        },
+        current.primary
+      )
+      // The signed revision is kept before it is published, so it is never lost or reused.
+      writeKeyring(input.statePath, keyring)
+      if ((await publish(input, keyring)) === 'refused') return 'refused'
+      approved += 1
+    } else if (!known) declined += 1
+    try {
+      await (input.fetchImpl ?? fetch)(`${base}/${approval.requestId}`, {
+        method: 'DELETE',
+        headers: desktopHeaders(input),
+      })
+    } catch {
+      // The request expires on its own; an approved key is already in the keyring.
+    }
+  }
+  return { approved, declined }
+}
+
+/** This primary device's signing key and its stored keyring, made on first use. */
+async function primaryKeyring(input: KeyringInput) {
   const { pairing, identity } = input
-  if (pairing.runtimeNodeRefId !== pairing.relay.primaryDeviceId) return 'not_primary'
+  if (pairing.runtimeNodeRefId !== pairing.relay.primaryDeviceId) return 'not_primary' as const
   const primary = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
-  if (primary.publicKey !== pairing.relay.primarySigningPublicKey) return 'refused'
+  if (primary.publicKey !== pairing.relay.primarySigningPublicKey) return 'refused' as const
   const pinned = {
     primaryDeviceId: pairing.relay.primaryDeviceId,
     keyId: primary.keyId,
@@ -48,25 +159,32 @@ export async function publishPrimaryRelayKeyring(
   const stored = await readKeyring(input.statePath, pinned, pairing.controlPlaneWorkspaceId)
   // A keyring file that no longer verifies is never replaced by a first revision: that would
   // drop every approval and revocation it recorded.
-  if (stored === 'invalid') return 'refused'
+  if (stored === 'invalid') return 'refused' as const
   const keyring = stored ?? (await firstKeyring(input, primary))
   if (!stored) writeKeyring(input.statePath, keyring)
+  return { primary, keyring }
+}
+
+function desktopHeaders(input: KeyringInput): Record<string, string> {
+  return {
+    accept: 'application/json',
+    'content-type': 'application/json',
+    'x-adea-client': 'desktop',
+    origin: input.shellOrigin,
+    authorization: `Desktop ${input.session.credential}`,
+    'x-adea-desktop-session': input.session.sessionId,
+  }
+}
+
+async function publish(
+  input: KeyringInput,
+  keyring: AuthorizedSenderKeyring
+): Promise<RelayKeyringPublication> {
   let response: Response
   try {
     response = await (input.fetchImpl ?? fetch)(
       `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/keyring`,
-      {
-        method: 'PUT',
-        headers: {
-          accept: 'application/json',
-          'content-type': 'application/json',
-          'x-adea-client': 'desktop',
-          origin: input.shellOrigin,
-          authorization: `Desktop ${input.session.credential}`,
-          'x-adea-desktop-session': input.session.sessionId,
-        },
-        body: JSON.stringify(keyring),
-      }
+      { method: 'PUT', headers: desktopHeaders(input), body: JSON.stringify(keyring) }
     )
   } catch {
     return 'refused'

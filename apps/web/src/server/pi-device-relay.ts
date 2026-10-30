@@ -6,9 +6,14 @@ import {
   PI_DEVICE_RELAY_MAX_BODY,
   PI_DEVICE_RELAY_PATHS,
   PI_DEVICE_RELAY_TIMEOUT_MS,
+  PI_RELAY_SESSION_APPROVAL_LIMIT,
+  PI_RELAY_SESSION_APPROVAL_TTL_MS,
+  parsePiRelaySessionApproval,
+  parsePiRelaySessionApprovalRequest,
   type PiDeviceRelayFrame,
   type PiDeviceRelayPath,
   type PiDeviceRelayRequest,
+  type PiRelaySessionApproval,
 } from '@adea-ai/types/pi-device-relay'
 
 /**
@@ -31,8 +36,9 @@ export interface RelayState<Socket extends RelaySocket = RelaySocket> {
   getWebSockets(): Socket[]
   acceptWebSocket(socket: Socket, tags?: string[]): void
   /**
-   * Holds only the newest sender keyring the primary device published: public keys and their
-   * approvals, signed by that device. A machine that connects later receives it then.
+   * Holds only public material: the newest sender keyring the primary device published (public
+   * keys and their approvals, signed by that device), which a machine that connects later receives
+   * then, and the sessions' approval requests waiting for that device.
    */
   storage?: {
     get(key: string): Promise<unknown>
@@ -41,6 +47,8 @@ export interface RelayState<Socket extends RelaySocket = RelaySocket> {
 }
 
 const KEYRING_KEY = 'sender-keyring'
+const APPROVALS_KEY = 'session-approvals'
+const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
 
 /** Close code sent to a machine whose socket was replaced or whose authority expired. */
 export const RELAY_REPLACED_CLOSE_CODE = 4000
@@ -92,6 +100,60 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     if (typeof stored !== 'string' || keyringRevision(stored) <= revision)
       await this.state.storage?.put(KEYRING_KEY, keyring)
     return this.forward({ type: 'keyring', id: frameId(), keyring })
+  }
+
+  /** The newest keyring the primary device published, or undefined before the first one. */
+  async storedKeyring(): Promise<string | undefined> {
+    const keyring = await this.state.storage?.get(KEYRING_KEY)
+    return typeof keyring === 'string' ? keyring : undefined
+  }
+
+  /**
+   * Holds one session's request for the primary device to approve its signing key. Returns null
+   * when the workspace already has as many unexpired requests as the relay holds. Approving is the
+   * primary device's alone: it signs the key into the keyring after its person compares the key.
+   */
+  async requestSessionApproval(
+    input: Readonly<{ principalId: string; label: string; signingPublicKey: string }>
+  ): Promise<PiRelaySessionApproval | null> {
+    const waiting = await this.#approvals()
+    if (waiting.length >= PI_RELAY_SESSION_APPROVAL_LIMIT) return null
+    const at = this.now()
+    const approval = {
+      requestId: frameId(),
+      ...input,
+      requestedAt: new Date(at).toISOString(),
+      expiresAt: new Date(at + PI_RELAY_SESSION_APPROVAL_TTL_MS).toISOString(),
+    }
+    await this.state.storage?.put(APPROVALS_KEY, [...waiting, approval])
+    return approval
+  }
+
+  /** One principal's unexpired approval requests, oldest first. */
+  async sessionApprovals(principalId: string): Promise<PiRelaySessionApproval[]> {
+    return (await this.#approvals()).filter((approval) => approval.principalId === principalId)
+  }
+
+  /** Removes one of a principal's approval requests once it is answered. */
+  async closeSessionApproval(principalId: string, requestId: string): Promise<boolean> {
+    const waiting = await this.#approvals()
+    const kept = waiting.filter(
+      (approval) => approval.principalId !== principalId || approval.requestId !== requestId
+    )
+    if (kept.length === waiting.length) return false
+    await this.state.storage?.put(APPROVALS_KEY, kept)
+    return true
+  }
+
+  async #approvals(): Promise<PiRelaySessionApproval[]> {
+    const stored = await this.state.storage?.get(APPROVALS_KEY)
+    const at = this.now()
+    return (Array.isArray(stored) ? stored : [])
+      .map(parsePiRelaySessionApproval)
+      .filter(
+        (approval): approval is PiRelaySessionApproval =>
+          approval !== null && at < Date.parse(approval.expiresAt)
+      )
   }
 
   /** The machine connected now, as its Control Plane runtime node reference. */
@@ -242,7 +304,9 @@ export const PI_DEVICE_RELAY_BASE_URL = `${RELAY_ORIGIN}/`
 /**
  * The relay object's HTTP surface. `/connect` accepts a machine's socket (the worker has already
  * verified the machine); `/forward` sends one request frame and answers with the response frame,
- * or 409 when no machine is connected and nothing was sent.
+ * or 409 when no machine is connected and nothing was sent. `/keyring` and `/session-approvals`
+ * keep the public sender keyring and the sessions' approval requests; the worker names the
+ * principal, having already checked who is asking.
  */
 export async function handleRelayObjectRequest<Socket extends RelaySocket>(
   hub: PiDeviceRelayHub<Socket>,
@@ -278,6 +342,32 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
     if (!frame || frame.type !== 'keyring' || revision < 1)
       return new Response(null, { status: 400 })
     return answered(frame.id, await hub.publishKeyring(frame.keyring, revision))
+  }
+  if (url.pathname === '/keyring' && request.method === 'GET') {
+    const keyring = await hub.storedKeyring()
+    return keyring === undefined
+      ? new Response(null, { status: 404 })
+      : new Response(keyring, { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  if (url.pathname === '/session-approvals') {
+    const principalId = url.searchParams.get('principal') ?? ''
+    if (!USER_PRINCIPAL.test(principalId)) return new Response(null, { status: 400 })
+    if (request.method === 'GET')
+      return Response.json({ approvals: await hub.sessionApprovals(principalId) })
+    if (request.method === 'POST') {
+      const asked = parsePiRelaySessionApprovalRequest(await request.text())
+      if (!asked) return new Response(null, { status: 400 })
+      const approval = await hub.requestSessionApproval({ principalId, ...asked })
+      return approval
+        ? Response.json(approval, { status: 201 })
+        : new Response(null, { status: 429 })
+    }
+    if (request.method === 'DELETE') {
+      const requestId = url.searchParams.get('request') ?? ''
+      return new Response(null, {
+        status: (await hub.closeSessionApproval(principalId, requestId)) ? 204 : 404,
+      })
+    }
   }
   if (url.pathname === '/forward' && request.method === 'POST') {
     const frame = parsePiDeviceRelayRequest(await request.text())
@@ -372,4 +462,14 @@ export function publishRelayKeyring(
     id: frameId(),
     keyring,
   })
+}
+
+/** Calls the workspace's relay object directly; the worker has already authorized the caller. */
+export function relayObject(
+  namespace: RelayNamespace,
+  workspaceId: string,
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  return relayStub(namespace, workspaceId).fetch(new Request(`${RELAY_ORIGIN}${path}`, init))
 }

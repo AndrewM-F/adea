@@ -52,6 +52,19 @@ declare module 'electrobun/bun' {
   }
   export const Utils: {
     showNotification(request: { title: string; body: string }): void
+    /**
+     * Native modal message box; resolves the index of the button the user chose, or `cancelId`
+     * when the box is dismissed.
+     */
+    showMessageBox(options: {
+      type?: 'info' | 'warning' | 'error' | 'question'
+      title?: string
+      message?: string
+      detail?: string
+      buttons?: string[]
+      defaultId?: number
+      cancelId?: number
+    }): Promise<{ response: number }>
     /** Quits the app; the update handoff calls it once the helper is armed. */
     quit(): void
     /**

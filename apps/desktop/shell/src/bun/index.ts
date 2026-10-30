@@ -837,6 +837,22 @@ const piDevice = createPiDeviceManager({
     if (status !== 'idle' && status !== 'running')
       console.error(`desktop shell: this machine's Pi host is not running (${status})`)
   },
+  // A browser or phone session asks to send this workspace's machines commands. Approving adds its
+  // key to the keyring this machine signs, so the person compares both fingerprints first.
+  confirmRelaySession: async (prompt) =>
+    (
+      await Utils.showMessageBox({
+        type: 'question',
+        title: 'Allow a new session?',
+        message: `"${prompt.label}" asks to run work on your machines.`,
+        detail:
+          `Approve only if the session shows this code: ${prompt.sessionFingerprint}\n\n` +
+          `Then check that it shows this machine's code: ${prompt.deviceFingerprint}`,
+        buttons: ['Deny', 'Approve'],
+        defaultId: 0,
+        cancelId: 0,
+      })
+    ).response === 1,
 })
 process.on('exit', () => piDevice.stop())
 void piDevice.reconcile()
