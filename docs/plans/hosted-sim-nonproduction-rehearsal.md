@@ -106,6 +106,20 @@ application schema privileges; do not widen `sim_launch_runtime` for issuer read
 The Worker deployment config uses these exact bindings: `SIM_DATABASE` for the cache-disabled
 Hyperdrive connection as `sim_host`; `SIM_EXPORT` for the private R2 bucket; and the
 `SIM_ORIGIN`, `SIM_PARENT_ORIGINS`, `SIM_EXPORT_PREFIX`, and `SIM_EXPORT_LOCATION` vars.
+The only export accepted for the current mechanics run is pinned to Agent Sim source commit
+`c74618b69f6e25b3b4d40d6fd0a929151408ba52`, package version `0.15.26`, and Bun `1.4.4`. Its source
+snapshot is checked in at `fixtures/procedural/engine.js`; the CI regression test rebuilds it and
+compares the three exported files byte-for-byte with the pinned fixture. Do not generate this export
+from Agent Sim main, which now has a different version and therefore different manifests.
+
+The deploy preflight verifies three distinct Hyperdrive IDs and their exact config names,
+`sim_rehearsal` database, Railway host/port, runtime role names, and disabled caching: the Sim
+Worker's `adea-sim-rehearsal`/`sim_host`, the app Worker's `adea-sim-rehearsal-app`/
+`sim_app_runtime`, and its `adea-sim-rehearsal-auth`/`sim_auth_runtime`. Production Hyperdrive IDs,
+including case variants, are refused. The R2 prefix must contain exactly `engine.js`, `engine.json`,
+and `provenance.json`; deployment downloads those three objects through Wrangler and compares their
+byte sizes and SHA-256 digests against the checked-in synthetic fixture, with a 1 MiB total ceiling.
+That verifies this fixture's bytes, not any other Sim export or licensed assets.
 The non-production app needs `ADEA_SIM_ORIGIN=https://agent-sim-rehearsal.adea-ai.workers.dev`
 and its normal database binding pointed to `sim_rehearsal`. The configured parent origin must be
 the exact HTTPS origin of that non-production app. If no isolated non-production app DB role or
@@ -143,6 +157,65 @@ test. It requires the real non-production app origin and auth deployment, migrat
 `0064` on the disposable database, one test workspace grant, and a provenance-checked private R2
 export. Each is a separate rehearsal prerequisite and must be removed during the documented
 teardown.
+
+## Disposable auth identity seed
+
+The current auth integration fixture, `scripts/fresh-postgres-acceptance/auth-lifecycle.ts`, proves
+verification-required behavior using Better Auth's normal sign-up and verify-email APIs with an
+in-memory recording delivery. It creates a random `fresh-…@example.test` identity, so it is not a
+fixed rehearsal-account seed. For live mechanics acceptance, use the same API path and recording
+delivery against `sim_rehearsal`, with the one allowed address `test@adea.dev`; do not call the
+production mail transport or change `emailVerificationRequired`.
+
+Before seeding, read-only checks must confirm the connected database is exactly `sim_rehearsal`,
+the configured host is the pinned Railway rehearsal endpoint, and `test@adea.dev` has no row in
+`auth."user"` or a live `app.auth_identities` mapping. Abort on any existing row. Create the account
+through `createBetterAuthService`/`handleBetterAuthRequest` using a fresh test-only `AUTH_SECRET`,
+`createRecordingAuthDelivery()`, and a randomly generated password held only in a mode-600 local
+file. Submit `/sign-up/email`, assert the account is initially unverified and the recording delivery
+captured exactly one verification token for `test@adea.dev`, then redeem that token through the
+ordinary `/verify-email` handler. This uses Better Auth's own password hashing and schema adapter
+while preserving verification-required configuration; no direct `emailVerified` update or custom
+password-hash implementation is needed. Sign in once through `/sign-in/email` to prove the stored
+credential verifies, then discard any issued cookies.
+
+Use the returned Better Auth user ID as `subject` with
+`createUserWithAuthIdentity(appDatabase, { identity: { provider: 'better-auth', subject }, profile:
+{ displayName: 'Sim rehearsal test' } })` to create the corresponding non-temporary `app.users`
+and `app.auth_identities` rows through the existing package mechanism. Grant only the single test
+workspace membership and `(workspace, 'hq')` allowlist row needed for hosted mechanics; create other
+workspace grants only for explicit negative tests. Never seed or update production accounts.
+Afterward verify that the app auth adapter resolves the same Better Auth subject to exactly one
+active non-temporary app principal and that its email comes only from the verified provider session.
+Keep the password file outside the checkout, never echo it, and remove it after acceptance.
+
+Workspace seeding is a separate operator-only fixture transaction. The restricted app runtime role
+cannot create workspaces, memberships, or allowlist entries and must not be widened for the test.
+Using the isolated operator connection only, call the existing `createWorkspaceWithOwner` helper
+with `{ kind: 'user', userId: appUserId }`, a unique `idempotencyKey`, and the name `Sim rehearsal
+test`; it creates the workspace, owner membership, and workspace event. Then call
+`grantSimAllowlist(appDatabase, { workspaceId, surface: 'hq' })` once. This leaves exactly one
+dedicated workspace, its owner membership, and only its `(workspace_id, 'hq')` grant. Record the
+exact generated auth-user ID, app-user ID, workspace ID, membership ID, and new
+`auth.verification` row IDs in a local mode-600 teardown record; do not record passwords,
+verification tokens, cookies, or session credentials.
+
+Teardown is another narrowly scoped operator transaction. First call
+`revokeSimAllowlist(appDatabase, { workspaceId, surface: 'hq' })` to fence new launches and revoke
+active sessions; then delete rows by the recorded IDs only, in this order: `app.sim_sessions` and
+`app.sim_launch_codes` for the recorded workspace; `app.sim_workspace_allowlist`; the recorded
+`app.workspace_memberships` row; the dedicated `app.workspace_events` rows created for this test
+workspace; the dedicated `app.workspaces` row; `auth.session` and `auth.account` rows for the
+recorded auth-user ID; only the new `auth.verification` rows captured by ID; `app.auth_identities`
+for the exact (`better-auth`, auth-user ID, app-user ID) mapping; `app.users` for the app-user ID;
+and finally `auth."user"` for the auth-user ID. Confirm all those lookups return no rows, and confirm
+no rows for other users or workspaces were changed. Expired/revoked launch and session rows are
+still removed; do not leave test authority behind.
+
+This synthetic procedural fixture has `surfaces: {}` and contains no room or character-designer
+content. It supports HQ launch/frame/asset mechanics only; it does not qualify the room or character
+designers, real visual assets, or save/reload persistence. Those remain unqualified until a permitted
+asset export and corresponding app bridge are tested.
 
 ## What a clean rehearsal does not prove
 

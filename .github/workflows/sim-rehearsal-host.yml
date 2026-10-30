@@ -21,6 +21,14 @@ on:
         description: Hyperdrive ID backed by the isolated Railway rehearsal database
         required: true
         type: string
+      app_hyperdrive_config_id:
+        description: Separate app-role Hyperdrive ID backed by the same isolated database
+        required: true
+        type: string
+      auth_hyperdrive_config_id:
+        description: Separate auth-role Hyperdrive ID backed by the same isolated database
+        required: true
+        type: string
       export_prefix:
         description: Non-root object prefix reserved for the approved Adea-owned export
         required: true
@@ -53,7 +61,8 @@ jobs:
           SIM_REHEARSAL_PARENT_ORIGINS: https://sim-parent.example.invalid
           SIM_REHEARSAL_EXPORT_PREFIX: qualification-only/agent-sim
         run: |
-          node --test scripts/write-sim-host-wrangler-config.test.mjs scripts/check-sim-host-live.test.mjs scripts/verify-sim-host-deployment-prerequisites.test.mjs
+          node --test scripts/write-sim-host-wrangler-config.test.mjs scripts/check-sim-host-live.test.mjs scripts/verify-sim-host-deployment-prerequisites.test.mjs scripts/verify-sim-host-export.test.mjs
+          bun test scripts/verify-sim-host-fixture-build.test.ts
           node scripts/write-sim-host-wrangler-config.mjs
       - name: Build hosted Worker
         run: bun scripts/build-sim-host.ts apps/web/dist-sim-host
@@ -98,8 +107,23 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           SIM_REHEARSAL_HYPERDRIVE_ID: ${{ inputs.hyperdrive_config_id }}
+          SIM_REHEARSAL_APP_HYPERDRIVE_ID: ${{ inputs.app_hyperdrive_config_id }}
+          SIM_REHEARSAL_AUTH_HYPERDRIVE_ID: ${{ inputs.auth_hyperdrive_config_id }}
           SIM_REHEARSAL_EXPORT_PREFIX: ${{ inputs.export_prefix }}
         run: node scripts/verify-sim-host-deployment-prerequisites.mjs
+      - name: Download and hash the exact private fixture objects
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SIM_REHEARSAL_EXPORT_PREFIX: ${{ inputs.export_prefix }}
+        run: |
+          set -euo pipefail
+          export_dir="$RUNNER_TEMP/sim-rehearsal-export"
+          mkdir -p "$export_dir"
+          for object in engine.js engine.json provenance.json; do
+            bunx --bun wrangler r2 object get "adea-sim-rehearsal/$SIM_REHEARSAL_EXPORT_PREFIX/$object" --remote --file "$export_dir/$object"
+          done
+          node scripts/verify-sim-host-export.mjs "$export_dir"
       - name: Generate deployment config
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
