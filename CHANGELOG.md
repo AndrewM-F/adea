@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.112.0](https://github.com/adea-ai/adea/compare/v0.111.0...v0.112.0) (2026-10-30)
+
+
+### Features
+
+* **desktop:** keep Pi provider keys and model connections on this machine ([#1787](https://github.com/adea-ai/adea/issues/1787)) ([051b9ab](https://github.com/adea-ai/adea/commit/051b9ab1729efaa478413b8f07b32920567689ac))
+* **desktop:** pin the device Pi host to workspace-v1.134.0 ([#1791](https://github.com/adea-ai/adea/issues/1791)) ([618ed90](https://github.com/adea-ai/adea/commit/618ed90f9d09a60078b95189af26cdb809a95247))
+* **desktop:** run this machine's own durable Pi agent ([#1784](https://github.com/adea-ai/adea/issues/1784)) ([d68cf7d](https://github.com/adea-ai/adea/commit/d68cf7dd20539cff542eb3431bc205648e29f711))
+* **desktop:** stage the pinned device Pi host into the app ([#1786](https://github.com/adea-ai/adea/issues/1786)) ([96bd6e3](https://github.com/adea-ai/adea/commit/96bd6e3406e67465a6a0f61bdf98071e3929e2df))
+* **pi:** relay lead calls to the user's own machine ([#1783](https://github.com/adea-ai/adea/issues/1783)) ([da26828](https://github.com/adea-ai/adea/commit/da26828eb618a1a819133cdac2f34f57ea2beb2b))
+* **pi:** trust a paired machine's Pi host by its signing key ([#1781](https://github.com/adea-ai/adea/issues/1781)) ([13f7dc6](https://github.com/adea-ai/adea/commit/13f7dc6c55133dd75cb34b0b425876f6a4ad47b8))
+* **sim:** allow the exact packaged desktop parent origin ([#1777](https://github.com/adea-ai/adea/issues/1777)) ([1cdffb6](https://github.com/adea-ai/adea/commit/1cdffb66f17829a78926ded140bd4662764d40a3))
+* **web:** add isolated Sim rehearsal app Worker mode ([#1778](https://github.com/adea-ai/adea/issues/1778)) ([5f8426d](https://github.com/adea-ai/adea/commit/5f8426d6823521d1fd49bb248761f32abf42d88f))
+* **web:** cancel one lead child job from the lead surface ([#1794](https://github.com/adea-ai/adea/issues/1794)) ([282d632](https://github.com/adea-ai/adea/commit/282d632a30bbe55bdf93be1f90769e46dda5cd2c))
+
+
+### Bug Fixes
+
+* align hosted Sim rehearsal database topology ([#1772](https://github.com/adea-ai/adea/issues/1772)) ([27932d1](https://github.com/adea-ai/adea/commit/27932d1b0a872ea7bbdff43e3845b0e21a3ff525))
+* **deps:** update dependency postgres to v4 ([#1745](https://github.com/adea-ai/adea/issues/1745)) ([efca752](https://github.com/adea-ai/adea/commit/efca75200e3529aa99a025eeefa7569f301a2137))
+* **release:** grant the framework assets workflow actions: write ([#1775](https://github.com/adea-ai/adea/issues/1775)) ([646b7f9](https://github.com/adea-ai/adea/commit/646b7f997f158844bd4658ccebb6d8cdf2a04cfe))
+* **sim:** verify rehearsal database roles and fixture bytes ([#1779](https://github.com/adea-ai/adea/issues/1779)) ([51b02f4](https://github.com/adea-ai/adea/commit/51b02f4ce63be36fb3a51d55224200f15ca67e65))
+* **web:** bind isolated preview auth and Sim origins ([#1776](https://github.com/adea-ai/adea/issues/1776)) ([c487cea](https://github.com/adea-ai/adea/commit/c487cea44e801f6133f31b65f8d3eb3a8c7fa46e))
+* **web:** send no credential to the hosted Pi Control Plane ([#1789](https://github.com/adea-ai/adea/issues/1789)) ([79715c2](https://github.com/adea-ai/adea/commit/79715c23288800af25f39d10ddc1cc9f119d0de2))
+
+
+### Tests
+
+* **workspace-ui:** prove a blocked lead never blocks a direct session ([#1792](https://github.com/adea-ai/adea/issues/1792)) ([0bc3155](https://github.com/adea-ai/adea/commit/0bc3155bc92f8f8be63e250c25df919da56c1640))
+
+
+### CI
+
+* **visual:** shard the workspace pixel suite across three containers ([#1780](https://github.com/adea-ai/adea/issues/1780)) ([d2f870a](https://github.com/adea-ai/adea/commit/d2f870aa94fd16817145a577950348c9d3898acc))
+* **web:** build the Start host once and overlap the disconnect fixture ([#1793](https://github.com/adea-ai/adea/issues/1793)) ([a201eee](https://github.com/adea-ai/adea/commit/a201eee9feb1af319a2a2e3aae186ba016633d1c))
+
+
+### Maintenance
+
+* **deps:** update app-framework to 0.21.2 ([#1774](https://github.com/adea-ai/adea/issues/1774)) ([07c1776](https://github.com/adea-ai/adea/commit/07c1776c29149409328f4f3526e98f7563df71ff))
+* **desktop:** use framework loopback and proof checks in the channel authority ([#1788](https://github.com/adea-ai/adea/issues/1788)) ([a8f2b71](https://github.com/adea-ai/adea/commit/a8f2b71cc7d17cf6c72dacff251588da2e92e1d3))
+* prune retired settings links and Tauri-era leftovers ([#1795](https://github.com/adea-ai/adea/issues/1795)) ([d9e1cef](https://github.com/adea-ai/adea/commit/d9e1cef63366cc6635c9780dd9b62343ac9ec6f7))
+* **web:** use ui's shared Tailwind source plugin ([#1785](https://github.com/adea-ai/adea/issues/1785)) ([85c42c4](https://github.com/adea-ai/adea/commit/85c42c4efe83bbeaf140400afb6570bcfe662090))
+
 ## [0.111.0](https://github.com/adea-ai/adea/compare/v0.110.0...v0.111.0) (2026-10-30)
 
 
