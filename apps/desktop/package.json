@@ -24,7 +24,7 @@
     "release:promote": "bun node_modules/@adea-ai/app-framework/dist/cli/release-promote-cli.js"
   },
   "dependencies": {
-    "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.16.4/adea-ai-app-framework-0.16.4.tgz",
+    "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.16.6/adea-ai-app-framework-0.16.6.tgz",
     "@adea-ai/auth": "workspace:*",
     "@adea-ai/dev-view": "workspace:*"
   }

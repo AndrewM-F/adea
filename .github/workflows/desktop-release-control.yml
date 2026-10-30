@@ -38,7 +38,7 @@ jobs:
   dev:
     name: Cut dev release
     if: (github.event_name == 'push' && vars.CI_BILLING_PAUSED != 'true') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'dev')
-    uses: adea-ai/app-framework/.github/workflows/desktop-release-control.yml@74e35ca7e15d2a736605ddadc1c34bdf47e57422 # v0.16.4
+    uses: adea-ai/app-framework/.github/workflows/desktop-release-control.yml@f55d439b286ad27a98c117789654bda5d649c819 # v0.16.6
     permissions:
       contents: write
       actions: write
@@ -50,7 +50,7 @@ jobs:
   daily:
     name: Cut daily release
     if: (github.event_name == 'schedule' && github.event.schedule == '23 12 * * *' && vars.CI_BILLING_PAUSED != 'true') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'daily')
-    uses: adea-ai/app-framework/.github/workflows/desktop-release-control.yml@74e35ca7e15d2a736605ddadc1c34bdf47e57422 # v0.16.4
+    uses: adea-ai/app-framework/.github/workflows/desktop-release-control.yml@f55d439b286ad27a98c117789654bda5d649c819 # v0.16.6
     permissions:
       contents: write
       actions: write
@@ -62,7 +62,7 @@ jobs:
   stable:
     name: Promote stable release
     if: (github.event_name == 'schedule' && github.event.schedule == '53 12 * * *') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'stable')
-    uses: adea-ai/app-framework/.github/workflows/desktop-release-control.yml@74e35ca7e15d2a736605ddadc1c34bdf47e57422 # v0.16.4
+    uses: adea-ai/app-framework/.github/workflows/desktop-release-control.yml@f55d439b286ad27a98c117789654bda5d649c819 # v0.16.6
     permissions:
       contents: write
       actions: write

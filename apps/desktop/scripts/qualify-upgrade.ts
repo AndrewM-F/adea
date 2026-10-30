@@ -14,6 +14,7 @@ const receipt = await qualifyUpgradeCommand({
   platform,
   renderer: 'cef',
   directory,
+  onStage: (stage) => console.log(`upgrade: ${stage}`),
 })
 console.log(
   receipt ? `Upgrade from ${receipt.from.tag} qualified` : 'No earlier release to upgrade from'
