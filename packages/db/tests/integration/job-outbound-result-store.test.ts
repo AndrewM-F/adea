@@ -3950,13 +3950,11 @@ describe.skipIf(!url)('job outbound publication and release on real data', () =>
     const created = await createPlan(f, f.recipient.principal, [f.task.id])
     const blocker = postgres(url!, { max: 1, prepare: false })
     const revoker = postgres(url!, { max: 1, prepare: false })
-    const publicationReadStarted = Promise.withResolvers<void>()
+    const readApplicationName = `snapshot-read-${crypto.randomUUID()}`
     const readClient = postgres(url!, {
-      debug: (_connection, query) => {
-        if (query.toLowerCase().includes('messages')) publicationReadStarted.resolve()
-      },
       max: 1,
       prepare: false,
+      connection: { application_name: readApplicationName },
     })
     const readDatabase = drizzle(readClient, { schema })
     let blockerOpen = false
@@ -3965,6 +3963,10 @@ describe.skipIf(!url)('job outbound publication and release on real data', () =>
       await blocker.unsafe('begin')
       blockerOpen = true
       await blocker.unsafe('lock table app.messages in access exclusive mode')
+      const blockerPidRows = (await blocker`select pg_backend_pid() as pid`) as unknown as Array<{
+        pid: number
+      }>
+      const blockerPid = Number(blockerPidRows[0]?.pid)
 
       inFlight = readCoordinationPlanJobReferences(
         readDatabase,
@@ -3974,8 +3976,22 @@ describe.skipIf(!url)('job outbound publication and release on real data', () =>
         1,
         f.recipient.principal
       )
-      // The messages lock stalls publication resolution after plan/channel authorization has run.
-      await publicationReadStarted.promise
+      // Observe PostgreSQL's actual lock wait instead of relying on the driver's debug hook
+      // timing, which changed in Postgres.js v4. This proves authorization reached publication
+      // resolution before revocation, without a fixed sleep that could race the read.
+      let blockedOnMessages = false
+      for (let attempt = 0; attempt < 100 && !blockedOnMessages; attempt += 1) {
+        const rows = (await connection.client.unsafe(
+          `select count(*)::integer as count from pg_stat_activity
+            where application_name = $1 and state = 'active'
+              and lower(query) like '%messages%'
+              and $2::integer = any(pg_blocking_pids(pid))`,
+          [readApplicationName, blockerPid]
+        )) as unknown as Array<{ count: number }>
+        blockedOnMessages = Number(rows[0]?.count ?? 0) > 0
+        if (!blockedOnMessages) await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+      expect(blockedOnMessages).toBe(true)
 
       await revoker.unsafe(
         'update app.group_sharing_grants set revoked_at = $1 where channel_id = $2 and grant_id = $3',

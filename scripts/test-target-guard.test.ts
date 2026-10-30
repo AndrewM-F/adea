@@ -94,19 +94,17 @@ describe('test target classification', () => {
   })
 })
 
-// The driver does not read a URL the way its text suggests; the guard follows
-// the driver (postgres.js 3.4.9 src/index.js `parseUrl`/`parseOptions`).
+// The guard must either follow postgres.js 4 host resolution or refuse the URL.
 describe('database URL host resolution', () => {
   const socketUrl = 'postgresql:///db?host=/var/run/postgresql'
 
-  test('a socket-looking hostless URL falls back to PGHOST, so it is only as local as PGHOST', () => {
+  test('a socket-looking hostless URL is refused even when PGHOST is local', () => {
     expect(effectiveDatabaseTarget(socketUrl, { PGHOST: 'db.example.com' })?.hosts).toEqual([
       'db.example.com',
     ])
     expect(classifyDatabaseTarget(socketUrl, { PGHOST: 'db.example.com' })).toBe('remote')
     expect(classifyDatabaseTarget(socketUrl, { PGHOST: productionHost })).toBe('remote')
-    // Even with a loopback PGHOST the `host` query is not transport, so the
-    // URL is ambiguous and refused rather than trusted.
+    // In v4 the host query overrides PGHOST; this form is always refused.
     expect(classifyDatabaseTarget(socketUrl, { PGHOST: '127.0.0.1' })).toBe('remote')
     expect(classifyDatabaseTarget(socketUrl, {})).toBe('remote')
   })
@@ -134,9 +132,15 @@ describe('database URL host resolution', () => {
     }
   })
 
-  test('a percent-encoded authority is a literal host name, not a socket directory', () => {
+  test('a percent-encoded socket authority is refused', () => {
     const url = 'postgresql://u:p@%2Fvar%2Frun%2Fpostgresql/db'
     expect(classifyDatabaseTarget(url, {})).toBe('remote')
+    expect(() =>
+      assertLocalTestTargets({
+        DATABASE_URL: url,
+        ADEA_ALLOW_REMOTE_TEST_TARGET: '%2fvar%2frun%2fpostgresql',
+      })
+    ).toThrow()
   })
 
   test('the guard resolves hosts the way postgres.js does, without connecting', () => {
@@ -168,7 +172,12 @@ describe('database URL host resolution', () => {
           const client = postgres(url, { max: 1 })
           const driverHosts = client.options.host.map((host) => host.toLowerCase())
           void client.end({ timeout: 0 })
-          expect(effectiveDatabaseTarget(url, { PGHOST: pghost })?.hosts).toEqual(driverHosts)
+          const target = effectiveDatabaseTarget(url, { PGHOST: pghost })
+          if (!target || target.ambiguous) {
+            expect(classifyDatabaseTarget(url, { PGHOST: pghost })).not.toBe('local')
+          } else {
+            expect(target.hosts).toEqual(driverHosts)
+          }
         }
       }
     } finally {

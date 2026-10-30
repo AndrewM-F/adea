@@ -13,19 +13,18 @@
  *
  * The mechanism, in the pinned driver versions:
  *
- * - `postgres@3.4.9` returns a raw PostgreSQL array literal when no parser is registered
+ * - Postgres.js returns a raw PostgreSQL array literal when no parser is registered
  *   for the column OID (a column whose `column.parser` is `undefined` is read as a string).
  * - `drizzle-orm@0.45.3` then parses that string itself (`PgArray.mapFromDriverValue` ->
  *   `parsePgArray`), and that parser removes every backslash from every element:
  *   `arrayString.slice(...).replace(/\\/g, "")`.
- * - With the production default (`fetch_types: true`) Postgres.js registers its own array
- *   parser, the driver value is already a JavaScript array, and Drizzle never enters
- *   `parsePgArray` — so no backslash is lost.
+ * - With the production default, Postgres.js returns a JavaScript array, and Drizzle never
+ *   enters `parsePgArray` — so no backslash is lost.
  *
- * A `fetch_types: false` client is therefore only safe when the array OID carries a parser
- * that returns a JavaScript array. The only such parser available without duplicating a
- * driver internal is the one Postgres.js itself registers during its discovery, so the
- * proof copies it from a discovery client instead of reimplementing it.
+ * Postgres.js v4 resolves the built-in `text[]` parser lazily even when type discovery is
+ * off. The raw-literal control case overrides that parser with an identity parser; the
+ * comparison case copies the driver's own parser through its options proxy instead of
+ * reimplementing the PostgreSQL array format.
  *
  * Nothing in the production code path is changed by this file. It is a test and a proof.
  */
@@ -50,18 +49,16 @@ import { createWorkspaceWithOwner } from '../../src/workspaces'
 const connectionUrl = process.env.DATABASE_URL
 
 /** PostgreSQL `text[]` and its element type. Both are built-in OIDs, stable across majors. */
-const TEXT_OID = 25
 const TEXT_ARRAY_OID = 1009
 
 /**
  * The driver options this test reads and writes. `postgres` does not publish the type of
- * its internal options object, so the test names the parts it uses.
+ * its runtime parser/serializer maps, so the test names the parts it uses.
  */
 type DriverOptions = {
   debug?: unknown
-  parsers: Record<string, ((value: never) => unknown) & { array?: boolean }>
-  serializers: Record<string, (value: never) => unknown>
-  shared: { retries: number; typeArrayMap: Record<number, number> }
+  parsers: Record<string, (value: string) => unknown>
+  serializers: Record<string, (value: unknown) => unknown>
 }
 
 function driverOptions(client: Sql): DriverOptions {
@@ -108,19 +105,19 @@ const MATRIX: ReadonlyArray<{ name: string; refs: readonly string[] }> = [
  *
  * `expected` is the value the driver returns for the literal, written out so a
  * comparison never passes by matching two absent rows or by matching one absent row
- * against `undefined`. A PostgreSQL NULL element reaches the driver as the unquoted
- * word `NULL`, which is what the driver turns into a string element.
+ * against `undefined`. Postgres.js v4 preserves a PostgreSQL NULL array element as
+ * JavaScript `null`.
  */
 const DIRECT_MATRIX: ReadonlyArray<{
   name: string
   literal: string
-  expected: readonly string[]
+  expected: readonly (string | null)[]
 }> = [
   { name: 'empty array', literal: '{}', expected: [] },
   { name: 'empty string element', literal: '{""}', expected: [''] },
-  { name: 'null element', literal: '{NULL}', expected: ['NULL'] },
-  { name: 'null between elements', literal: '{"a",NULL,"b"}', expected: ['a', 'NULL', 'b'] },
-  { name: 'null only', literal: '{NULL,NULL}', expected: ['NULL', 'NULL'] },
+  { name: 'null element', literal: '{NULL}', expected: [null] },
+  { name: 'null between elements', literal: '{"a",NULL,"b"}', expected: ['a', null, 'b'] },
+  { name: 'null only', literal: '{NULL,NULL}', expected: [null, null] },
 ]
 
 type ExperimentalClient = Readonly<{
@@ -160,11 +157,23 @@ function missingTitles(
 }
 
 /**
- * A client with the discovery switched off and no array parser registered. This is what
- * `fetch_types: false` produces on its own, and it is the shape that loses backslashes.
+ * A client with type discovery switched off and an identity parser registered for text[].
+ * Postgres.js v4 always has a built-in parser for known array OIDs, so an explicit identity
+ * parser is needed to reproduce the raw-literal path that Drizzle parses incorrectly.
  */
 function clientWithoutArrayParser(url: string): ExperimentalClient {
-  const client = postgres(url, { ...databaseConnectionOptions(), fetch_types: false })
+  const client = postgres(url, {
+    ...databaseConnectionOptions(),
+    fetch_types: false,
+    types: {
+      rawTextArray: {
+        to: TEXT_ARRAY_OID,
+        from: [TEXT_ARRAY_OID],
+        parse: (value: string) => value,
+        serialize: (value: string) => value,
+      },
+    },
+  })
   const catalogQueries = countCatalogQueries(client)
   return { client, db: drizzle(client, { schema }), catalogQueries }
 }
@@ -230,19 +239,32 @@ async function clientWithRegisteredArrayParser(
     discovery = postgres(url, { ...clientOptions })
     onClient?.(discovery)
     await discovery`select 1`
-    client = postgres(url, { ...clientOptions, fetch_types: false })
-    onClient?.(client)
     const discovered = driverOptions(discovery)
-    const arrayOid = discovered.shared.typeArrayMap[TEXT_OID]
+    // Postgres.js v4 resolves built-in array OIDs lazily through these public option
+    // proxies. Its old `shared.typeArrayMap` internals no longer exist; reading the known
+    // text[] OID asks the driver for its normal built-in parser and serializer.
+    const arrayOid = TEXT_ARRAY_OID
     const parser = discovered.parsers[arrayOid]
     const serializer = discovered.serializers[arrayOid]
-    if (arrayOid !== expectedArrayOid || !parser || !serializer) {
+    if (!parser || !serializer) {
       throw new Error(`The driver did not register a parser for text[] (${arrayOid})`)
     }
-    const target = driverOptions(client)
-    target.parsers[arrayOid] = parser
-    target.serializers[arrayOid] = serializer
-    target.shared.typeArrayMap[TEXT_OID] = arrayOid
+    client = postgres(url, {
+      ...clientOptions,
+      fetch_types: false,
+      types: {
+        textArray: {
+          to: arrayOid,
+          from: [arrayOid],
+          parse: parser,
+          serialize: serializer,
+        },
+      },
+    })
+    onClient?.(client)
+    if (arrayOid !== expectedArrayOid) {
+      throw new Error(`The driver did not register a parser for text[] (${arrayOid})`)
+    }
     const catalogQueries = countCatalogQueries(client)
     return { client, db: drizzle(client, { schema }), catalogQueries }
   } catch (error) {
@@ -414,11 +436,12 @@ describe.skipIf(!connectionUrl)('text[] array type registration', () => {
     }
   })
 
-  test('the registered parser carries the driver array marker', async () => {
+  test('the registered parser is the driver parser for the text[] OID', async () => {
     const experimental = await clientWithRegisteredArrayParser(connectionUrl!)
     try {
       const parser = driverOptions(experimental.client).parsers[TEXT_ARRAY_OID]
-      expect(parser.array).toBe(true)
+      expect(typeof parser).toBe('function')
+      expect(experimental.catalogQueries()).toBe(0)
     } finally {
       await experimental.client.end({ timeout: 2 })
     }

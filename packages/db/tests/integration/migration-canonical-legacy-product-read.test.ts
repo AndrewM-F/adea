@@ -597,9 +597,46 @@ describe.skipIf(!provisioned)(
           from app.legacy_audience_quarantine where channel_id = ${channelId}::uuid
             and principal_id = ${member.userId}::uuid`
         )
-        expect(withdrawals).toMatchObject([
-          { withdrawn_admissions: 1, withdrawn_audience_grants: 1 },
-        ])
+        const migrationRows = await rowsOf(
+          fixture.migration.db,
+          sql`select reason, principal_kind, principal_id = ${member.userId}::uuid as is_target,
+              withdrawn_admissions, withdrawn_audience_grants
+            from app.legacy_audience_quarantine where channel_id = ${channelId}::uuid
+            order by principal_kind, is_target desc`
+        )
+        const migrationCounts = await rowsOf(
+          fixture.migration.db,
+          sql`select
+            (select count(*)::integer from app.channels
+              where id = ${channelId}::uuid and lifecycle_state = 'archived') as archived_channels,
+            (select count(*)::integer from app.channel_participants
+              where channel_id = ${channelId}::uuid and principal_kind = 'user'
+                and user_id = ${member.userId}::uuid) as retained_source_rows,
+            (select count(*)::integer from app.group_admissions
+              where channel_id = ${channelId}::uuid and user_id = ${member.userId}::uuid) as remaining_admissions,
+            (select count(*)::integer from app.group_audience_grants
+              where channel_id = ${channelId}::uuid and user_id = ${member.userId}::uuid) as remaining_audience_grants`
+        )
+        const matchingWithdrawal = withdrawals[0]
+        if (
+          withdrawals.length !== 1 ||
+          Number(matchingWithdrawal?.withdrawn_admissions) !== 1 ||
+          Number(matchingWithdrawal?.withdrawn_audience_grants) !== 1
+        ) {
+          throw new Error(
+            `production 0058 quarantine diagnostics: ${JSON.stringify({
+              runtimeRows: withdrawals,
+              migrationRows,
+              migrationCounts: migrationCounts[0],
+            })}`
+          )
+        }
+        expect(
+          withdrawals.map((row) => ({
+            withdrawn_admissions: Number(row.withdrawn_admissions),
+            withdrawn_audience_grants: Number(row.withdrawn_audience_grants),
+          }))
+        ).toEqual([{ withdrawn_admissions: 1, withdrawn_audience_grants: 1 }])
         expect(
           await rowsOf(
             db,

@@ -1,0 +1,7 @@
+diff --git a/src/errors.js b/src/errors.js
+index cf4ed85c7664ee18a10182cc4e7e9540d69f6f5b..8e02eec29f213f03a0c8dfee5e9a65ac3b95d7a4 100644
+--- a/src/errors.js
++++ b/src/errors.js
+@@ -64 +64 @@
+-  origin && Object.defineProperty(error, 'stack', {
++  origin && typeof error.stack === 'string' && Object.defineProperty(error, 'stack', {

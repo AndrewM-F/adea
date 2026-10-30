@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
-import { directFixtureUrl, withFixtureSession, type FixtureSql } from '../fixtures/fixture-session'
+import {
+  directFixtureUrl,
+  openFixtureSession,
+  withFixtureSession,
+  type FixtureSql,
+} from '../fixtures/fixture-session'
 
 // These hold the session-local fixture contract without a database: the fixture
 // must pin one backend for the whole body, always close the client, and never
@@ -42,6 +47,41 @@ describe('withFixtureSession', () => {
       })
     ).rejects.toThrow(TypeError)
     expect(bodyRan).toBe(false)
+  })
+
+  test('rejects a non-PostgreSQL URL before opening the database client', async () => {
+    let opened = false
+    await expect(
+      withFixtureSession(
+        'https://example.invalid/db',
+        async () => undefined,
+        () => {
+          opened = true
+          return scriptedSql([1])
+        }
+      )
+    ).rejects.toThrow('fixture session requires a PostgreSQL URL')
+    expect(opened).toBe(false)
+  })
+
+  test('constructs and closes the default one-connection PostgreSQL client', async () => {
+    const sql = openFixtureSession(url)
+    await expect(sql.end()).resolves.toBeUndefined()
+  })
+
+  test('rejects a malformed URL before opening the database client', async () => {
+    let opened = false
+    await expect(
+      withFixtureSession(
+        'postgresql://[',
+        async () => undefined,
+        () => {
+          opened = true
+          return scriptedSql([1])
+        }
+      )
+    ).rejects.toThrow(TypeError)
+    expect(opened).toBe(false)
   })
 
   test('returns the body result and always closes the client', async () => {

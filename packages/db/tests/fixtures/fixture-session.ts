@@ -18,6 +18,10 @@ export function directFixtureUrl(environment: NodeJS.ProcessEnv = process.env): 
 
 type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown }
 
+export function openFixtureSession(url: string): FixtureSql {
+  return postgres(url, { max: 1 })
+}
+
 async function backendPid(sql: FixtureSql): Promise<number> {
   const [row] = await sql`select pg_backend_pid() as pid`
   const pid = Number(row?.pid)
@@ -31,8 +35,12 @@ async function backendPid(sql: FixtureSql): Promise<number> {
 export async function withFixtureSession<T>(
   url: string,
   body: (sql: FixtureSql) => Promise<T>,
-  open: (url: string) => FixtureSql = (target) => postgres(target, { max: 1 })
+  open: (url: string) => FixtureSql = openFixtureSession
 ): Promise<T> {
+  const parsed = new URL(url)
+  if (parsed.protocol !== 'postgres:' && parsed.protocol !== 'postgresql:') {
+    throw new TypeError('fixture session requires a PostgreSQL URL')
+  }
   const sql = open(url)
   let outcome: Outcome<T>
   try {

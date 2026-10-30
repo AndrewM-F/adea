@@ -76,18 +76,17 @@ function dropPort(entry) {
 }
 
 /**
- * Where postgres.js 3.4.9 will actually connect for `value`, worked out the
- * way the driver does it (`parseUrl`/`parseOptions` in its `src/index.js`):
+ * Conservatively classify the PostgreSQL target. For ordinary URLs the host
+ * follows postgres.js 4.0.0 (`parseUrl`/`hosts` in its `src/index.js`):
  *
- * - the host comes from the URL authority only. A `?host=` or `?hostaddr=`
- *   query parameter is NOT transport: the driver forwards it to the server as
- *   a startup parameter and keeps connecting to the authority host.
+ * - `?host=` overrides the authority in v4. Both `host` and `hostaddr` query
+ *   parameters are refused as ambiguous, regardless of their value.
  * - an empty authority (`postgresql:///db`) falls back to the inherited
  *   `PGHOST`, then `localhost`. So a socket-looking URL with no host reaches
  *   whatever `PGHOST` names.
  * - a comma-separated authority lists several hosts, tried in turn.
- * - a percent-encoded authority (`%2Fvar%2Frun%2Fpostgresql`) is a literal
- *   host name, not a socket directory.
+ * - percent-encoded socket authorities are refused rather than classified as
+ *   local; v4 decodes them and can treat them as socket paths.
  *
  * `ambiguous` is set for anything the driver would not read the way the URL
  * suggests (the query parameters above), so the caller can refuse it.
@@ -125,7 +124,10 @@ export function effectiveDatabaseTarget(value, env = process.env) {
   } catch {
     // An undecodable role is not a CI role.
   }
-  const ambiguous = url.searchParams.has('host') || url.searchParams.has('hostaddr')
+  const ambiguous =
+    authority.slice(authority.lastIndexOf('@') + 1).includes('%') ||
+    url.searchParams.has('host') ||
+    url.searchParams.has('hostaddr')
   return { hosts, role, ambiguous, source }
 }
 
@@ -172,7 +174,7 @@ function describeDatabaseHost(value, env) {
   if (!target) return '(unparseable)'
   const hosts = target.hosts.join(',')
   const via = target.source === 'PGHOST' ? ' via PGHOST' : ''
-  return `${hosts}${via}${target.ambiguous ? ' (host/hostaddr parameter is ambiguous)' : ''}`
+  return `${hosts}${via}${target.ambiguous ? ' (database host is ambiguous)' : ''}`
 }
 
 function describeHttpHost(value) {

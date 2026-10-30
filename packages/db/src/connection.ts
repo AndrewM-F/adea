@@ -36,7 +36,7 @@ function sharedRelationalSchema(): AppRelationalSchema {
 
 const transparentParser = (value: unknown) => value
 
-type StatementOptions = Parameters<Sql['unsafe']>[2]
+type StatementOptions = postgres.UnsafeQueryOptions
 
 /**
  * drizzle's postgres-js session executes every statement as `client.unsafe(sql, params)`, and
