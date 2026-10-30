@@ -42,13 +42,43 @@ describe('test suite boundaries', () => {
     const steps = workflow.jobs.verify.steps
     const dependencies = steps.findIndex((step) => step.run === 'bun install --frozen-lockfile')
     const browser = steps.findIndex((step) => step.id === 'playwright-install')
-    const suite = steps.findIndex((step) => step.run?.includes('start:test:local'))
+    const suite = steps.findIndex((step) => step.run?.includes('start:test:browser'))
     const join = steps.findIndex((step) => step.wait?.includes('playwright-install'))
 
     expect(dependencies).toBeGreaterThanOrEqual(0)
     expect(browser).toBeGreaterThan(dependencies)
     expect(join).toBeGreaterThan(browser)
     expect(suite).toBeGreaterThan(join)
+  })
+
+  test('runs every start:verify check and both local suites in the Start host lane', () => {
+    const workflow = Bun.YAML.parse(
+      readFileSync(resolve(root, '.github/workflows/tanstack-start.yml'), 'utf8')
+    ) as {
+      jobs: { verify: { steps: { run?: string; id?: string; wait?: string[] }[] } }
+    }
+    const steps = workflow.jobs.verify.steps
+    const web = JSON.parse(readFileSync(resolve(root, 'apps/web/package.json'), 'utf8')) as {
+      scripts: Record<string, string>
+    }
+    // The lane splits these scripts into steps; a check added to them must be added here too.
+    expect(web.scripts['start:verify']).toBe(
+      'bun run start:test && bun run build && bun run typecheck && bun run start:check-bundle'
+    )
+    expect(web.scripts['start:test:local']).toBe(
+      'bun run start:test:browser && bun run start:test:disconnect'
+    )
+    const index = (run: string) => steps.findIndex((step) => step.run === run)
+    const build = index('bun run build:cloudflare')
+    expect(build).toBeGreaterThanOrEqual(0)
+    for (const script of ['start:test', 'typecheck', 'start:check-bundle', 'start:test:browser'])
+      expect(index(`bun run --cwd apps/web ${script}`)).toBeGreaterThan(build)
+    const disconnect = steps.findIndex((step) => step.id === 'stream-disconnect')
+    expect(steps[disconnect]?.run).toBe('bun run --cwd apps/web start:test:disconnect')
+    expect(disconnect).toBeGreaterThan(build)
+    expect(steps.findIndex((step) => step.wait?.includes('stream-disconnect'))).toBe(
+      steps.length - 2
+    )
   })
 
   test('exposes Code Foundry entry points for every test category', () => {

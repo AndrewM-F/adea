@@ -59,9 +59,20 @@ jobs:
         id: playwright-install
         run: bunx playwright install --with-deps chromium
         background: true
-      - run: bun run build:web-deps
-      - run: bun run --cwd apps/web start:verify
+      # The deployment build (workspace dependencies plus the stamped Worker
+      # build) is the one `start:verify` would otherwise repeat; build once and
+      # run the rest of `start:verify` against it.
       - run: bun run build:cloudflare
+      # The stream-disconnect fixture owns its own Compose project, database
+      # and Worker, and spends most of its two minutes in fixed settled
+      # windows, so it runs beside the remaining checks and the browser suite.
+      - name: Stream disconnect fixture in the background
+        id: stream-disconnect
+        run: bun run --cwd apps/web start:test:disconnect
+        background: true
+      - run: bun run --cwd apps/web start:test
+      - run: bun run --cwd apps/web typecheck
+      - run: bun run --cwd apps/web start:check-bundle
       # Route surface and asset-caching gate against the production build
       # (`start:check-routes` boots the built Worker on its own).
       - name: Route surface check
@@ -69,7 +80,9 @@ jobs:
       - name: Wait for the Playwright install
         wait: [playwright-install]
       - name: Isolated Worker and browser suite
-        run: bun run --cwd apps/web start:test:local
+        run: bun run --cwd apps/web start:test:browser
+      - name: Wait for the stream disconnect fixture
+        wait: [stream-disconnect]
       - name: Upload validation evidence
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
