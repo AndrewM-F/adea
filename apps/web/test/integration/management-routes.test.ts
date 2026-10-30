@@ -497,6 +497,7 @@ describe('management human and lead routes (#1215)', () => {
       .select()
       .from(workspaceEvents)
       .where(eq(workspaceEvents.workspaceId, workspaceA))
+      .orderBy(workspaceEvents.id)
     const beforeChannels = await connection.db
       .select({
         id: channels.id,
@@ -546,6 +547,7 @@ describe('management human and lead routes (#1215)', () => {
           .select()
           .from(workspaceEvents)
           .where(eq(workspaceEvents.workspaceId, workspaceA))
+          .orderBy(workspaceEvents.id)
       ).toEqual(beforeEvents)
       expect(
         await connection.db

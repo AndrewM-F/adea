@@ -35,6 +35,7 @@ type EnvSource = Record<string, string | undefined>
 
 export const PREVIEW_SELECTION = {
   hyperdriveId: 'ADEA_PREVIEW_HYPERDRIVE_ID',
+  authHyperdriveId: 'ADEA_PREVIEW_AUTH_HYPERDRIVE_ID',
   storeId: 'ADEA_PREVIEW_SECRETS_STORE_ID',
   databaseUrl: 'ADEA_PREVIEW_DATABASE_URL_SECRET',
   authBaseUrl: 'ADEA_PREVIEW_AUTH_BASE_URL_SECRET',
@@ -43,10 +44,9 @@ export const PREVIEW_SELECTION = {
 } as const
 
 // The auth service reads its own database through `AUTH_DATABASE_URL`, and that
-// database is the one the auth schema lives in. A Preview Worker gets a
-// dedicated preview record in the preview store rather than a second selection
-// variable: the preview selection is all or nothing, and a second variable would
-// make a complete existing selection partial.
+// database is the one the auth schema lives in. Its secret name is fixed while
+// the connection config is selected separately, so both preview Hyperdrives can
+// target the same isolated database using different least-privilege login roles.
 export const PREVIEW_AUTH_DATABASE_SECRET = 'ADEA_PREVIEW_AUTH_DATABASE_URL'
 
 // The two origin-bearing records have a second, separately named pair for the octy.ink product
@@ -93,10 +93,33 @@ export function previewEnv(source: EnvSource = process.env) {
       `Preview data bindings are all or nothing: set every one of ${Object.values(PREVIEW_SELECTION).join(', ')} or none`
     )
   }
-  const { hyperdriveId, storeId, databaseUrl, authBaseUrl, cookieSecret, trustedOrigins } =
-    selected as Record<keyof typeof PREVIEW_SELECTION, string>
-  if (hyperdriveId === productionHyperdriveId || storeId === controlPlaneStore) {
+  const {
+    hyperdriveId,
+    authHyperdriveId,
+    storeId,
+    databaseUrl,
+    authBaseUrl,
+    cookieSecret,
+    trustedOrigins,
+  } = selected as Record<keyof typeof PREVIEW_SELECTION, string>
+  for (const [name, id] of [
+    [PREVIEW_SELECTION.hyperdriveId, hyperdriveId],
+    [PREVIEW_SELECTION.authHyperdriveId, authHyperdriveId],
+  ]) {
+    if (!/^[a-f0-9]{32}$/u.test(id)) {
+      throw new Error(`Preview Hyperdrive ID ${name} must be lowercase 32-character hexadecimal`)
+    }
+  }
+  const productionHyperdriveIds = [productionHyperdriveId, productionAuthHyperdriveId]
+  if (
+    productionHyperdriveIds.includes(hyperdriveId) ||
+    productionHyperdriveIds.includes(authHyperdriveId) ||
+    storeId === controlPlaneStore
+  ) {
     throw new Error('Preview bindings must not use the production Hyperdrive or Secrets Store')
+  }
+  if (hyperdriveId === authHyperdriveId) {
+    throw new Error('Preview app and auth databases must use separate Hyperdrive configs')
   }
   for (const name of [databaseUrl, authBaseUrl, cookieSecret, trustedOrigins]) {
     if (productionSecretNames.includes(name) || !/preview/i.test(name)) {
@@ -117,6 +140,8 @@ export function previewEnv(source: EnvSource = process.env) {
   return {
     ...assets,
     HYPERDRIVE: bindings.hyperdrive({ id: hyperdriveId }),
+    AUTH_HYPERDRIVE: bindings.hyperdrive({ id: authHyperdriveId }),
+    ADEA_SIM_ORIGIN: bindings.text('https://agent-sim-rehearsal.adea-ai.workers.dev'),
     DATABASE_URL: secret(databaseUrl),
     AUTH_BASE_URL: secret(authBaseUrl),
     AUTH_SECRET: secret(cookieSecret),

@@ -28,10 +28,12 @@ const evaluate = (context: { isPreview: boolean; mode: string | undefined }) =>
 
 const productionEnvironment = productionEnv() as unknown as Resolved['worker']['env']
 const productionHyperdriveId = productionEnvironment.HYPERDRIVE!.id as string
+const productionAuthHyperdriveId = productionEnvironment.AUTH_HYPERDRIVE!.id as string
 const productionStoreId = (productionEnvironment.DATABASE_URL as { storeId: string }).storeId
 
 const selection = {
   ADEA_PREVIEW_HYPERDRIVE_ID: '11111111111111111111111111111111',
+  ADEA_PREVIEW_AUTH_HYPERDRIVE_ID: '33333333333333333333333333333333',
   ADEA_PREVIEW_SECRETS_STORE_ID: '22222222222222222222222222222222',
   ADEA_PREVIEW_DATABASE_URL_SECRET: 'ADEA_PREVIEW_DATABASE_URL',
   ADEA_PREVIEW_AUTH_BASE_URL_SECRET: 'ADEA_PREVIEW_AUTH_BASE_URL',
@@ -301,7 +303,13 @@ describe('cloudflare.config.ts preview isolation', () => {
   test('a preview build never emits a production binding, with or without a selection', () => {
     const env = previewEnv(selection) as unknown as Resolved['worker']['env']
     const text = JSON.stringify(env)
-    for (const forbidden of [productionHyperdriveId, productionStoreId, 'PRODUCTION', 'railway']) {
+    for (const forbidden of [
+      productionHyperdriveId,
+      productionAuthHyperdriveId,
+      productionStoreId,
+      'PRODUCTION',
+      'railway',
+    ]) {
       expect(text).not.toContain(forbidden)
     }
     expect(Object.keys(env)).not.toContain('CONTROL_PLANE_SIGNING_KEY')
@@ -313,15 +321,25 @@ describe('cloudflare.config.ts preview isolation', () => {
   test('a preview with an explicit preview selection gets exactly those bindings', () => {
     const env = previewEnv(selection) as unknown as Resolved['worker']['env']
     expect(Object.keys(env).toSorted()).toEqual([
+      'ADEA_SIM_ORIGIN',
       'ASSETS',
       'AUTH_BASE_URL',
       'AUTH_DATABASE_URL',
+      'AUTH_HYPERDRIVE',
       'AUTH_SECRET',
       'AUTH_TRUSTED_ORIGINS',
       'DATABASE_URL',
       'HYPERDRIVE',
     ])
     expect(env.HYPERDRIVE).toEqual({ type: 'hyperdrive', id: selection.ADEA_PREVIEW_HYPERDRIVE_ID })
+    expect(env.AUTH_HYPERDRIVE).toEqual({
+      type: 'hyperdrive',
+      id: selection.ADEA_PREVIEW_AUTH_HYPERDRIVE_ID,
+    })
+    expect(env.ADEA_SIM_ORIGIN).toEqual({
+      type: 'text',
+      value: 'https://agent-sim-rehearsal.adea-ai.workers.dev',
+    })
     expect(env.DATABASE_URL).toEqual({
       type: 'secrets-store-secret',
       storeId: selection.ADEA_PREVIEW_SECRETS_STORE_ID,
@@ -348,8 +366,36 @@ describe('cloudflare.config.ts preview isolation', () => {
 
   test('a preview selection naming a production resource fails the build closed', () => {
     expect(() =>
+      previewEnv({
+        ...selection,
+        ADEA_PREVIEW_HYPERDRIVE_ID: productionHyperdriveId.toUpperCase(),
+      })
+    ).toThrow('must be lowercase')
+    expect(() =>
+      previewEnv({
+        ...selection,
+        ADEA_PREVIEW_HYPERDRIVE_ID: 'abcdefabcdefabcdefabcdefabcdefab',
+        ADEA_PREVIEW_AUTH_HYPERDRIVE_ID: 'ABCDEFABCDEFABCDEFABCDEFABCDEFAB',
+      })
+    ).toThrow('must be lowercase')
+    expect(() =>
       previewEnv({ ...selection, ADEA_PREVIEW_HYPERDRIVE_ID: productionHyperdriveId })
     ).toThrow('production Hyperdrive')
+    expect(() =>
+      previewEnv({ ...selection, ADEA_PREVIEW_AUTH_HYPERDRIVE_ID: productionHyperdriveId })
+    ).toThrow('production Hyperdrive')
+    expect(() =>
+      previewEnv({ ...selection, ADEA_PREVIEW_AUTH_HYPERDRIVE_ID: productionAuthHyperdriveId })
+    ).toThrow('production Hyperdrive')
+    expect(() =>
+      previewEnv({ ...selection, ADEA_PREVIEW_HYPERDRIVE_ID: productionAuthHyperdriveId })
+    ).toThrow('production Hyperdrive')
+    expect(() =>
+      previewEnv({
+        ...selection,
+        ADEA_PREVIEW_AUTH_HYPERDRIVE_ID: selection.ADEA_PREVIEW_HYPERDRIVE_ID,
+      })
+    ).toThrow('separate Hyperdrive configs')
     expect(() =>
       previewEnv({ ...selection, ADEA_PREVIEW_SECRETS_STORE_ID: productionStoreId })
     ).toThrow('production Hyperdrive or Secrets Store')

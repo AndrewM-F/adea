@@ -11,6 +11,7 @@ const script = new URL('./preview-availability.mjs', import.meta.url).pathname
 
 const valid = {
   ADEA_PREVIEW_HYPERDRIVE_ID: '11111111111111111111111111111111',
+  ADEA_PREVIEW_AUTH_HYPERDRIVE_ID: '33333333333333333333333333333333',
   ADEA_PREVIEW_SECRETS_STORE_ID: '22222222222222222222222222222222',
   ADEA_PREVIEW_DATABASE_URL_SECRET: 'ADEA_PREVIEW_DATABASE_URL',
   ADEA_PREVIEW_AUTH_BASE_URL_SECRET: 'ADEA_PREVIEW_AUTH_BASE_URL',
@@ -51,7 +52,7 @@ function runScript(selection: Record<string, string>) {
 }
 
 describe('preview availability', () => {
-  test('the six selection names are the ones cloudflare.config.ts reads', () => {
+  test('the seven selection names are the ones cloudflare.config.ts reads', () => {
     expect(Object.values(PREVIEW_SELECTION).toSorted()).toEqual(Object.keys(valid).toSorted())
   })
 

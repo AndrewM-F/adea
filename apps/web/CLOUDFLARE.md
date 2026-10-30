@@ -31,12 +31,13 @@ uploaded with. The config therefore branches on the build context
 pull-request code, so it never gets the production Hyperdrive, the production
 database, the auth secrets, or the Control Plane signer. It needs dedicated
 preview resources, selected explicitly, all or none, through build variables:
-`ADEA_PREVIEW_HYPERDRIVE_ID`, `ADEA_PREVIEW_SECRETS_STORE_ID`,
+`ADEA_PREVIEW_HYPERDRIVE_ID`, `ADEA_PREVIEW_AUTH_HYPERDRIVE_ID`, `ADEA_PREVIEW_SECRETS_STORE_ID`,
 `ADEA_PREVIEW_DATABASE_URL_SECRET`, `ADEA_PREVIEW_AUTH_BASE_URL_SECRET`,
 `ADEA_PREVIEW_AUTH_COOKIE_SECRET_NAME`, `ADEA_PREVIEW_AUTH_TRUSTED_ORIGINS_SECRET`.
-The auth database is a dedicated preview record (`ADEA_PREVIEW_AUTH_DATABASE_URL`)
-inside the selected preview store, so a complete existing selection stays
-complete.
+The auth database uses its own preview Hyperdrive config (`ADEA_PREVIEW_AUTH_HYPERDRIVE_ID`) and
+`AUTH_DATABASE_URL` secret (`ADEA_PREVIEW_AUTH_DATABASE_URL`) inside the selected preview store.
+The app and auth Hyperdrives must point to the isolated preview database with distinct least-privilege
+login roles. Preview also binds `ADEA_SIM_ORIGIN` to the isolated Sim Worker hostname.
 The build fails if the selection is partial, names the production Hyperdrive or
 Secrets Store, or names a secret that is a production secret or not a dedicated
 `*PREVIEW*` secret.
@@ -46,9 +47,9 @@ blocked: no isolated preview resources are configured`). It does not fall back
 to production bindings, and it does not publish an assets-only Worker: that
 Worker serves the static client but answers every API route with a 500, and a
 green Preview check for it would claim a working preview that does not exist.
-The Preview caller uses `cloudflare-deploy.yml@v1.52.0` and passes the six
+The Preview caller uses `cloudflare-deploy.yml@v1.53.1` and passes the seven
 selected values through its `build-env` input. Code Foundry restricts that
-input to the six `ADEA_PREVIEW_*` names and exposes them only to the Worker
+input to the seven `ADEA_PREVIEW_*` names and exposes them only to the Worker
 build process. The caller still runs the `unavailable` guard path when no
 selection is configured; it does not create preview resources. Creating those
 resources is a separate decision. The Preview check is not a required status
@@ -57,7 +58,7 @@ check, so merging is not blocked by it.
 `cloudflare-preview.yml` reports one of three outcomes, decided by
 `scripts/preview-availability.mjs` with the same rules as `previewEnv`:
 
-- **Unavailable, no isolated resources** (none of the six `ADEA_PREVIEW_*`
+- **Unavailable, no isolated resources** (none of the seven `ADEA_PREVIEW_*`
   repository variables is set). The `unavailable` job passes and says so in a
   notice and the job summary. It still builds the Worker, runs the config,
   availability and workflow tests, and asserts that the preview build is
@@ -91,7 +92,7 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
 2. **GitHub Actions deployment.** The repository-owned
    `.github/workflows/cloudflare-preview.yml` and
    `.github/workflows/cloudflare-production.yml` call the shared Code Foundry
-   Cloudflare workflow. The Preview caller pins `v1.52.0` to pass the validated
+   Cloudflare workflow. The Preview caller pins `v1.53.1` to pass the validated
    preview selection only to the build; the production caller currently pins
    `v1.49.0`. Earlier release `v1.36.4` omitted the production Build Output
    before prebuilt upload and failed with "no root config found" despite a

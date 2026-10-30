@@ -16,6 +16,11 @@ const workflow = Bun.YAML.parse(workflowText) as {
 const REFUSAL =
   'Preview deployment blocked: no isolated preview resources are configured. Select dedicated preview resources.'
 
+// Mirrors the build-env name guard in the immutable Code Foundry v1.53.1
+// cloudflare-deploy workflow. That release added AUTH_HYPERDRIVE_ID.
+const CODE_FOUNDRY_BUILD_ENV_NAME =
+  /^ADEA_PREVIEW_(?:HYPERDRIVE_ID|SECRETS_STORE_ID|DATABASE_URL_SECRET|AUTH_(?:BASE_URL_SECRET|COOKIE_SECRET_NAME|HYPERDRIVE_ID|TRUSTED_ORIGINS_SECRET))$/
+
 function step(job: string, name: string): { name: string; run?: string; [key: string]: unknown } {
   const found = workflow.jobs[job].steps.find(
     (candidate: { name: string }) => candidate.name === name
@@ -99,7 +104,7 @@ describe('cloudflare-preview.yml outcomes', () => {
   test('the preview job passes only the validated selection to the shared build workflow', () => {
     const preview = workflow.jobs.preview
     expect(preview.uses).toBe(
-      '0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@v1.52.0'
+      '0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@v1.53.1'
     )
     expect(preview.with).toMatchObject({
       mode: 'preview',
@@ -125,6 +130,15 @@ describe('cloudflare-preview.yml outcomes', () => {
       ([, name]) => name
     )
     expect(buildEnvNames.toSorted()).toEqual(Object.values(PREVIEW_SELECTION).toSorted())
+    // Exercise the configured build-env contract: every variable emitted by
+    // this caller must pass the reusable workflow's published name guard.
+    // This catches a configured-build failure even when CI only has enough
+    // resources to run the unavailable/refusal path.
+    expect(buildEnvNames).toHaveLength(7)
+    for (const name of buildEnvNames) {
+      expect(CODE_FOUNDRY_BUILD_ENV_NAME.test(name)).toBe(true)
+    }
+    expect(buildEnvNames).toContain('ADEA_PREVIEW_AUTH_HYPERDRIVE_ID')
     for (const name of Object.values(PREVIEW_SELECTION)) {
       const expression = '${{ toJSON(vars.' + name + " || '') }}"
       expect(buildEnv).toContain(`"${name}": ${expression}`)

@@ -41,6 +41,7 @@ jobs:
       state: ${{ steps.availability.outputs.state }}
     env:
       ADEA_PREVIEW_HYPERDRIVE_ID: ${{ vars.ADEA_PREVIEW_HYPERDRIVE_ID }}
+      ADEA_PREVIEW_AUTH_HYPERDRIVE_ID: ${{ vars.ADEA_PREVIEW_AUTH_HYPERDRIVE_ID }}
       ADEA_PREVIEW_SECRETS_STORE_ID: ${{ vars.ADEA_PREVIEW_SECRETS_STORE_ID }}
       ADEA_PREVIEW_DATABASE_URL_SECRET: ${{ vars.ADEA_PREVIEW_DATABASE_URL_SECRET }}
       ADEA_PREVIEW_AUTH_BASE_URL_SECRET: ${{ vars.ADEA_PREVIEW_AUTH_BASE_URL_SECRET }}
@@ -141,7 +142,7 @@ jobs:
     if: >-
       github.event.pull_request.draft == false &&
       needs.availability.outputs.state == 'configured'
-    uses: 0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@v1.52.0
+    uses: 0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@v1.53.1
     permissions:
       contents: read
       deployments: write
@@ -156,6 +157,7 @@ jobs:
       build-env: >-
         {
           "ADEA_PREVIEW_HYPERDRIVE_ID": ${{ toJSON(vars.ADEA_PREVIEW_HYPERDRIVE_ID || '') }},
+          "ADEA_PREVIEW_AUTH_HYPERDRIVE_ID": ${{ toJSON(vars.ADEA_PREVIEW_AUTH_HYPERDRIVE_ID || '') }},
           "ADEA_PREVIEW_SECRETS_STORE_ID": ${{ toJSON(vars.ADEA_PREVIEW_SECRETS_STORE_ID || '') }},
           "ADEA_PREVIEW_DATABASE_URL_SECRET": ${{ toJSON(vars.ADEA_PREVIEW_DATABASE_URL_SECRET || '') }},
           "ADEA_PREVIEW_AUTH_BASE_URL_SECRET": ${{ toJSON(vars.ADEA_PREVIEW_AUTH_BASE_URL_SECRET || '') }},
