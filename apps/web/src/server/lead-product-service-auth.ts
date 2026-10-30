@@ -47,7 +47,9 @@ const claimKeys = [
 /** Fresh trust/revocation and time checks surround asynchronous verification. */
 export function createLeadProductServiceVerifier(
   environment: LeadProductServiceEnvironment,
-  now: () => number = Date.now
+  now: () => number = Date.now,
+  /** The same trusted CP service signs one audience per internal route. */
+  expectedAudience: string = audience
 ): LeadProductServiceVerifier {
   return async (request, workspaceId, principalId) => {
     try {
@@ -82,7 +84,10 @@ export function createLeadProductServiceVerifier(
       )
         return false
       const parsed = ServiceCredentialClaimsSchema.safeParse(rawClaims)
-      if (!parsed.success || !authorized(parsed.data, trust, workspaceId, principalId, now()))
+      if (
+        !parsed.success ||
+        !authorized(parsed.data, trust, workspaceId, principalId, now(), expectedAudience)
+      )
         return false
       const key = await crypto.subtle.importKey(
         'jwk',
@@ -102,7 +107,7 @@ export function createLeadProductServiceVerifier(
       return Boolean(
         currentTrust &&
         currentTrust.publicJwk.x === trust.publicJwk.x &&
-        authorized(parsed.data, currentTrust, workspaceId, principalId, now())
+        authorized(parsed.data, currentTrust, workspaceId, principalId, now(), expectedAudience)
       )
     } catch {
       // Configuration, parsing and cryptographic failures are all denials.
@@ -116,14 +121,15 @@ function authorized(
   trust: LeadProductServiceTrust,
   workspaceId: string,
   principalId: string,
-  at: number
+  at: number,
+  expectedAudience: string
 ): boolean {
   const issued = Date.parse(claims.issuedAt)
   const expires = Date.parse(claims.expiresAt)
   return (
     Number.isSafeInteger(at) &&
     at >= 0 &&
-    claims.audience === audience &&
+    claims.audience === expectedAudience &&
     claims.credentialKind === 'service' &&
     claims.issuer === trust.issuer &&
     claims.keyId === trust.keyId &&

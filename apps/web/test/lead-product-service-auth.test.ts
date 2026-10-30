@@ -312,3 +312,17 @@ test('both standard public JWK algorithm labels verify only an EdDSA JWT', async
     expect(await f.verify(f.request(token), workspaceId, principalId)).toBe(true)
   }
 })
+
+test('each internal route accepts only its own audience from the same trusted service', async () => {
+  const f = await fixture()
+  const scopeVerifier = createLeadProductServiceVerifier(
+    f.environment,
+    () => at,
+    'adea-execution-scope'
+  )
+  const productToken = await f.signed()
+  const scopeToken = await f.signed({ ...f.claims, audience: 'adea-execution-scope' })
+  expect(await scopeVerifier(f.request(scopeToken), workspaceId, principalId)).toBe(true)
+  expect(await scopeVerifier(f.request(productToken), workspaceId, principalId)).toBe(false)
+  expect(await f.verify(f.request(scopeToken), workspaceId, principalId)).toBe(false)
+})

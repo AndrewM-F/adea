@@ -49,6 +49,7 @@ import { Route as ApiWorkspacesWorkspaceIdModelConnectionsRouteImport } from './
 import { Route as ApiWorkspacesWorkspaceIdReopenRouteImport } from './routes/api/workspaces/$workspaceId/reopen'
 import { Route as ApiWorkspacesWorkspaceIdSkillsRouteImport } from './routes/api/workspaces/$workspaceId/skills'
 import { Route as ApiInternalPiDurableChildReceiptReconcileRouteImport } from './routes/api/internal/pi-durable/child-receipt/reconcile'
+import { Route as ApiInternalPiDurableExecutionScopeCurrentRouteImport } from './routes/api/internal/pi-durable/execution-scope/current'
 import { Route as ApiInternalPiDurableLeadProductCurrentRouteImport } from './routes/api/internal/pi-durable/lead-product/current'
 import { Route as ApiV1AccountAgentsAgentIdRouteImport } from './routes/api/v1/account/agents/$agentId'
 import { Route as ApiV1AccountConversationsConversationIdRouteImport } from './routes/api/v1/account/conversations/$conversationId'
@@ -346,6 +347,12 @@ const ApiInternalPiDurableChildReceiptReconcileRoute =
   ApiInternalPiDurableChildReceiptReconcileRouteImport.update({
     id: '/api/internal/pi-durable/child-receipt/reconcile',
     path: '/api/internal/pi-durable/child-receipt/reconcile',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiInternalPiDurableExecutionScopeCurrentRoute =
+  ApiInternalPiDurableExecutionScopeCurrentRouteImport.update({
+    id: '/api/internal/pi-durable/execution-scope/current',
+    path: '/api/internal/pi-durable/execution-scope/current',
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiInternalPiDurableLeadProductCurrentRoute =
@@ -902,6 +909,7 @@ export interface FileRoutesByFullPath {
   '/api/workspaces/$workspaceId/reopen': typeof ApiWorkspacesWorkspaceIdReopenRoute
   '/api/workspaces/$workspaceId/skills': typeof ApiWorkspacesWorkspaceIdSkillsRouteWithChildren
   '/api/internal/pi-durable/child-receipt/reconcile': typeof ApiInternalPiDurableChildReceiptReconcileRoute
+  '/api/internal/pi-durable/execution-scope/current': typeof ApiInternalPiDurableExecutionScopeCurrentRoute
   '/api/internal/pi-durable/lead-product/current': typeof ApiInternalPiDurableLeadProductCurrentRoute
   '/api/v1/account/agents/$agentId': typeof ApiV1AccountAgentsAgentIdRoute
   '/api/v1/account/conversations/$conversationId': typeof ApiV1AccountConversationsConversationIdRoute
@@ -1026,6 +1034,7 @@ export interface FileRoutesByTo {
   '/api/workspaces/$workspaceId/reopen': typeof ApiWorkspacesWorkspaceIdReopenRoute
   '/api/workspaces/$workspaceId/skills': typeof ApiWorkspacesWorkspaceIdSkillsRouteWithChildren
   '/api/internal/pi-durable/child-receipt/reconcile': typeof ApiInternalPiDurableChildReceiptReconcileRoute
+  '/api/internal/pi-durable/execution-scope/current': typeof ApiInternalPiDurableExecutionScopeCurrentRoute
   '/api/internal/pi-durable/lead-product/current': typeof ApiInternalPiDurableLeadProductCurrentRoute
   '/api/v1/account/agents/$agentId': typeof ApiV1AccountAgentsAgentIdRoute
   '/api/v1/account/conversations/$conversationId': typeof ApiV1AccountConversationsConversationIdRoute
@@ -1151,6 +1160,7 @@ export interface FileRoutesById {
   '/api/workspaces/$workspaceId/reopen': typeof ApiWorkspacesWorkspaceIdReopenRoute
   '/api/workspaces/$workspaceId/skills': typeof ApiWorkspacesWorkspaceIdSkillsRouteWithChildren
   '/api/internal/pi-durable/child-receipt/reconcile': typeof ApiInternalPiDurableChildReceiptReconcileRoute
+  '/api/internal/pi-durable/execution-scope/current': typeof ApiInternalPiDurableExecutionScopeCurrentRoute
   '/api/internal/pi-durable/lead-product/current': typeof ApiInternalPiDurableLeadProductCurrentRoute
   '/api/v1/account/agents/$agentId': typeof ApiV1AccountAgentsAgentIdRoute
   '/api/v1/account/conversations/$conversationId': typeof ApiV1AccountConversationsConversationIdRoute
@@ -1277,6 +1287,7 @@ export interface FileRouteTypes {
     | '/api/workspaces/$workspaceId/reopen'
     | '/api/workspaces/$workspaceId/skills'
     | '/api/internal/pi-durable/child-receipt/reconcile'
+    | '/api/internal/pi-durable/execution-scope/current'
     | '/api/internal/pi-durable/lead-product/current'
     | '/api/v1/account/agents/$agentId'
     | '/api/v1/account/conversations/$conversationId'
@@ -1401,6 +1412,7 @@ export interface FileRouteTypes {
     | '/api/workspaces/$workspaceId/reopen'
     | '/api/workspaces/$workspaceId/skills'
     | '/api/internal/pi-durable/child-receipt/reconcile'
+    | '/api/internal/pi-durable/execution-scope/current'
     | '/api/internal/pi-durable/lead-product/current'
     | '/api/v1/account/agents/$agentId'
     | '/api/v1/account/conversations/$conversationId'
@@ -1525,6 +1537,7 @@ export interface FileRouteTypes {
     | '/api/workspaces/$workspaceId/reopen'
     | '/api/workspaces/$workspaceId/skills'
     | '/api/internal/pi-durable/child-receipt/reconcile'
+    | '/api/internal/pi-durable/execution-scope/current'
     | '/api/internal/pi-durable/lead-product/current'
     | '/api/v1/account/agents/$agentId'
     | '/api/v1/account/conversations/$conversationId'
@@ -1639,6 +1652,7 @@ export interface RootRouteChildren {
   ApiV1AccountConversationsRoute: typeof ApiV1AccountConversationsRouteWithChildren
   ApiV1AccountSummaryRoute: typeof ApiV1AccountSummaryRoute
   ApiInternalPiDurableChildReceiptReconcileRoute: typeof ApiInternalPiDurableChildReceiptReconcileRoute
+  ApiInternalPiDurableExecutionScopeCurrentRoute: typeof ApiInternalPiDurableExecutionScopeCurrentRoute
   ApiInternalPiDurableLeadProductCurrentRoute: typeof ApiInternalPiDurableLeadProductCurrentRoute
   ApiV1WorkspacesWorkspaceIdAgentsRoute: typeof ApiV1WorkspacesWorkspaceIdAgentsRouteWithChildren
   ApiV1WorkspacesWorkspaceIdArtifactGrantsRoute: typeof ApiV1WorkspacesWorkspaceIdArtifactGrantsRouteWithChildren
@@ -1949,6 +1963,13 @@ declare module '@tanstack/solid-router' {
       path: '/api/internal/pi-durable/child-receipt/reconcile'
       fullPath: '/api/internal/pi-durable/child-receipt/reconcile'
       preLoaderRoute: typeof ApiInternalPiDurableChildReceiptReconcileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/internal/pi-durable/execution-scope/current': {
+      id: '/api/internal/pi-durable/execution-scope/current'
+      path: '/api/internal/pi-durable/execution-scope/current'
+      fullPath: '/api/internal/pi-durable/execution-scope/current'
+      preLoaderRoute: typeof ApiInternalPiDurableExecutionScopeCurrentRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/internal/pi-durable/lead-product/current': {
@@ -3041,6 +3062,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiV1AccountSummaryRoute: ApiV1AccountSummaryRoute,
   ApiInternalPiDurableChildReceiptReconcileRoute:
     ApiInternalPiDurableChildReceiptReconcileRoute,
+  ApiInternalPiDurableExecutionScopeCurrentRoute:
+    ApiInternalPiDurableExecutionScopeCurrentRoute,
   ApiInternalPiDurableLeadProductCurrentRoute:
     ApiInternalPiDurableLeadProductCurrentRoute,
   ApiV1WorkspacesWorkspaceIdAgentsRoute:

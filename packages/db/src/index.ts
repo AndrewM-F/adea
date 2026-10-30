@@ -178,6 +178,10 @@ export {
   type ControlPlaneScopeIds,
 } from './control-plane-identifiers'
 export {
+  readCurrentExecutionScopeGrant,
+  type CurrentExecutionScopeGrant,
+} from './execution-scope-grants'
+export {
   createContentRef,
   getContentRefForUser,
   updateContentRef,
