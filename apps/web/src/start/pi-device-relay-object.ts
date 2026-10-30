@@ -1,0 +1,31 @@
+import { DurableObject } from 'cloudflare:workers'
+
+import { handleRelayObjectRequest, PiDeviceRelayHub } from '../server/pi-device-relay'
+
+/**
+ * One per Control Plane workspace: the hibernatable socket of the machine serving that workspace's
+ * Pi turns, and the requests waiting on it. It stores nothing beyond the socket's node and expiry,
+ * and never logs a frame.
+ */
+export class PiDeviceRelay extends DurableObject {
+  readonly #hub = new PiDeviceRelayHub(this.ctx)
+
+  override fetch(request: Request): Promise<Response> {
+    return handleRelayObjectRequest(this.#hub, request, () => {
+      const pair = new WebSocketPair()
+      return { client: pair[0], server: pair[1] }
+    })
+  }
+
+  override webSocketMessage(socket: WebSocket, message: string | ArrayBuffer): void {
+    this.#hub.message(socket, message)
+  }
+
+  override webSocketClose(socket: WebSocket): void {
+    this.#hub.closed(socket)
+  }
+
+  override webSocketError(socket: WebSocket): void {
+    this.#hub.closed(socket)
+  }
+}

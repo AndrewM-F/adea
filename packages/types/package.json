@@ -6,6 +6,11 @@
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
+    "./pi-device-relay": {
+      "types": "./dist/pi-device-relay.d.ts",
+      "development": "./src/pi-device-relay.ts",
+      "import": "./dist/pi-device-relay.js"
+    },
     "./runtime-node-delivery": {
       "types": "./dist/runtime-node-delivery.d.ts",
       "development": "./src/runtime-node-delivery.ts",

@@ -1,0 +1,312 @@
+import { expect, test } from 'bun:test'
+import { ServiceCredentialClaimsSchema } from '@adea-ai/contracts'
+import {
+  parsePiDeviceRelayRequest,
+  PI_DEVICE_RELAY_AUDIENCE,
+  type PiDeviceRelayRequest,
+} from '@adea-ai/types/pi-device-relay'
+import { runtimeNodeServiceIssuer } from '../src/server/lead-product-service-auth'
+import {
+  handleRelayObjectRequest,
+  PiDeviceOffline,
+  piDeviceRelayFetch,
+  PiDeviceRelayHub,
+  RELAY_REPLACED_CLOSE_CODE,
+  type RelayNamespace,
+} from '../src/server/pi-device-relay'
+import { handlePiDeviceRelayConnect } from '../src/server/pi-device-relay-connect'
+
+const workspaceId = `wsp_${'0'.repeat(26)}`
+const runtimeNodeRefId = `rnr_${'2'.repeat(26)}`
+
+class FakeSocket {
+  sent: string[] = []
+  closed: { code?: number; reason?: string } | undefined
+  #attachment: unknown = null
+  send(message: string) {
+    if (this.closed) throw new Error('closed')
+    this.sent.push(message)
+  }
+  close(code?: number, reason?: string) {
+    this.closed = { code, reason }
+  }
+  serializeAttachment(value: unknown) {
+    this.#attachment = structuredClone(value)
+  }
+  deserializeAttachment() {
+    return this.#attachment
+  }
+}
+
+function state() {
+  const sockets: FakeSocket[] = []
+  return {
+    sockets,
+    getWebSockets: () => sockets.filter((socket) => !socket.closed),
+    acceptWebSocket: (socket: FakeSocket) => {
+      sockets.push(socket)
+    },
+  }
+}
+
+const accept = () => ({ client: {}, server: new FakeSocket() })
+const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+
+const frame = (id = 'a'.repeat(32)): PiDeviceRelayRequest => ({
+  type: 'request',
+  id,
+  path: '/v3/pi-durable/lead-dispatches/prepare',
+  headers: { authorization: 'Bearer cp-credential' },
+  body: '{"requestId":"req"}',
+})
+
+test('the hub delivers to the connected machine and resolves only its own answer', async () => {
+  let at = 1_000
+  const hub = new PiDeviceRelayHub(state(), 50, () => at)
+  // No machine: nothing is delivered.
+  expect(await hub.forward(frame())).toBeUndefined()
+
+  const socket = new FakeSocket()
+  hub.connect(socket, runtimeNodeRefId, at + 60_000)
+  const pending = hub.forward(frame())
+  expect(socket.sent.map((text) => parsePiDeviceRelayRequest(text))).toEqual([frame()])
+  // A malformed answer, an answer to another id and an answer from another socket are ignored.
+  hub.message(socket, 'not json')
+  hub.message(
+    socket,
+    JSON.stringify({ type: 'response', id: 'b'.repeat(32), status: 200, body: '' })
+  )
+  hub.message(
+    new FakeSocket(),
+    JSON.stringify({ type: 'response', id: 'a'.repeat(32), status: 200, body: 'forged' })
+  )
+  hub.message(
+    socket,
+    JSON.stringify({ type: 'response', id: 'a'.repeat(32), status: 201, body: '{}' })
+  )
+  expect(await pending).toEqual({ status: 201, body: '{}' })
+
+  // Unanswered requests fail after the timeout, and fail at once when the socket closes.
+  expect(await hub.forward(frame('c'.repeat(32)))).toBeNull()
+  const waiting = hub.forward(frame('d'.repeat(32)))
+  hub.closed(socket)
+  expect(await waiting).toBeNull()
+
+  // Past its connect assertion's expiry the socket no longer serves the workspace.
+  at += 60_000
+  expect(await hub.forward(frame('e'.repeat(32)))).toBeUndefined()
+  expect(socket.closed).toEqual({ code: RELAY_REPLACED_CLOSE_CODE, reason: 'expired' })
+})
+
+test('a newer machine connection replaces the previous one and fails its pending requests', async () => {
+  const hub = new PiDeviceRelayHub(state(), 1_000, () => 0)
+  const first = new FakeSocket()
+  hub.connect(first, runtimeNodeRefId, 60_000)
+  const pending = hub.forward(frame())
+  const second = new FakeSocket()
+  hub.connect(second, `rnr_${'3'.repeat(26)}`, 60_000)
+  expect(await pending).toBeNull()
+  expect(first.closed).toEqual({ code: RELAY_REPLACED_CLOSE_CODE, reason: 'replaced' })
+  const next = hub.forward(frame('f'.repeat(32)))
+  expect(second.sent).toHaveLength(1)
+  hub.message(
+    second,
+    JSON.stringify({ type: 'response', id: 'f'.repeat(32), status: 200, body: '{}' })
+  )
+  expect(await next).toEqual({ status: 200, body: '{}' })
+})
+
+test('the relay object accepts only verified connects and well-formed frames', async () => {
+  const hub = new PiDeviceRelayHub(state(), 50, () => 0)
+  const connect = (headers: Record<string, string>) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request('https://pi-device-relay.invalid/connect', { headers }),
+      accept
+    ).catch(() => new Response(null, { status: 101 }))
+  const valid = {
+    upgrade: 'websocket',
+    'x-pi-relay-node': runtimeNodeRefId,
+    'x-pi-relay-expires': new Date(60_000).toISOString(),
+  }
+  for (const headers of [
+    { ...valid, upgrade: 'h2c' },
+    { ...valid, 'x-pi-relay-node': 'rnr_short' },
+    { ...valid, 'x-pi-relay-expires': new Date(0).toISOString() },
+  ])
+    expect((await connect(headers)).status).toBe(400)
+  const forward = (body: string) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request('https://pi-device-relay.invalid/forward', { method: 'POST', body }),
+      accept
+    )
+  // Offline is distinguishable from a failed delivery, and frames outside the surface are refused.
+  expect((await forward(JSON.stringify(frame()))).status).toBe(409)
+  expect((await forward(JSON.stringify({ ...frame(), path: '/v1/credentials' }))).status).toBe(400)
+  expect(
+    (await forward(JSON.stringify({ ...frame(), headers: { cookie: 'session=1' } }))).status
+  ).toBe(400)
+})
+
+function namespace(answer: (frame: PiDeviceRelayRequest) => Response) {
+  const seen: PiDeviceRelayRequest[] = []
+  const relay: RelayNamespace = {
+    idFromName: (name) => name,
+    get: () => ({
+      async fetch(request: Request) {
+        const parsed = parsePiDeviceRelayRequest(await request.text())
+        if (!parsed) return new Response(null, { status: 400 })
+        seen.push(parsed)
+        return answer(parsed)
+      },
+    }),
+  }
+  return { relay, seen }
+}
+
+test('the SDK relay fetch carries only the allowed path, headers and body', async () => {
+  const { relay, seen } = namespace(
+    (request) =>
+      new Response(
+        JSON.stringify({ type: 'response', id: request.id, status: 200, body: '{"ok":1}' })
+      )
+  )
+  const relayFetch = piDeviceRelayFetch(relay, workspaceId)
+  const response = await relayFetch(
+    'https://pi-device-relay.invalid/v3/pi-durable/lead-dispatches/status',
+    {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer cp-credential',
+        'x-request-id': 'req_1',
+        cookie: 'session=1',
+        'x-forwarded-for': '10.0.0.1',
+      },
+      body: '{"requestId":"req_1"}',
+    }
+  )
+  expect(response.status).toBe(200)
+  expect(await response.json()).toEqual({ ok: 1 })
+  expect(seen[0]!.headers).toEqual({
+    authorization: 'Bearer cp-credential',
+    'x-request-id': 'req_1',
+  })
+  for (const [url, method] of [
+    ['https://pi-device-relay.invalid/v1/credentials', 'POST'],
+    ['https://pi-device-relay.invalid/v3/pi-durable/lead-dispatches/status', 'GET'],
+    ['https://pi-device-relay.invalid/v3/pi-durable/lead-dispatches/status?x=1', 'POST'],
+  ] as const)
+    await expect(relayFetch(url, { method, body: '{}' })).rejects.toThrow(
+      'PI_DEVICE_RELAY_REQUEST_REFUSED'
+    )
+  expect(seen).toHaveLength(1)
+
+  const offline = namespace(() => new Response(null, { status: 409 }))
+  await expect(
+    piDeviceRelayFetch(offline.relay, workspaceId)(
+      'https://pi-device-relay.invalid/v3/pi-durable/lead-dispatches/status',
+      { method: 'POST', body: '{}' }
+    )
+  ).rejects.toBeInstanceOf(PiDeviceOffline)
+  // A delivered request that failed is not "offline": the caller must not retry it elsewhere.
+  const failed = namespace(() => new Response(null, { status: 502 }))
+  const error = await piDeviceRelayFetch(failed.relay, workspaceId)(
+    'https://pi-device-relay.invalid/v3/pi-durable/lead-dispatches/dispatch',
+    { method: 'POST', body: '{}' }
+  ).catch((caught: unknown) => caught)
+  expect(error).not.toBeInstanceOf(PiDeviceOffline)
+  // An answer to another frame is refused.
+  const swapped = namespace(
+    () =>
+      new Response(
+        JSON.stringify({ type: 'response', id: 'z'.repeat(32), status: 200, body: '{}' })
+      )
+  )
+  await expect(
+    piDeviceRelayFetch(swapped.relay, workspaceId)(
+      'https://pi-device-relay.invalid/v3/pi-durable/lead-dispatches/status',
+      { method: 'POST', body: '{}' }
+    )
+  ).rejects.toThrow('PI_DEVICE_RELAY_UNAVAILABLE')
+})
+
+test('a machine connects only with its own node key, for its own workspace, on the relay audience', async () => {
+  const at = Date.parse('2026-10-30T12:00:00.000Z')
+  const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])
+  const publicKey = (await crypto.subtle.exportKey('jwk', pair.publicKey)).x!
+  const keyId = '6f1c2f9e-5d4b-4c3a-9b8a-7f6e5d4c3b2a'
+  const node = { publicKey, runtimeNodeRefId, controlPlaneWorkspaceId: workspaceId }
+  const forwarded: Request[] = []
+  const relay: RelayNamespace = {
+    idFromName: (name) => name,
+    get: (id) => ({
+      async fetch(request: Request) {
+        expect(id as unknown).toBe(workspaceId)
+        forwarded.push(request)
+        return new Response('accepted')
+      },
+    }),
+  }
+  const token = async (overrides: Record<string, unknown> = {}) => {
+    const claims = ServiceCredentialClaimsSchema.parse({
+      audience: PI_DEVICE_RELAY_AUDIENCE,
+      credentialId: 'synthetic-connect',
+      credentialKind: 'service',
+      expiresAt: new Date(at + 240_000).toISOString(),
+      issuedAt: new Date(at).toISOString(),
+      issuer: runtimeNodeServiceIssuer(runtimeNodeRefId),
+      keyId,
+      principalId: 'svc_agent-hq',
+      projectIds: [],
+      scopes: ['execution:read'],
+      workspaceIds: [workspaceId],
+      ...overrides,
+    })
+    const input = `${encode({ alg: 'EdDSA', typ: 'JWT', kid: keyId })}.${encode(claims)}`
+    const signature = await crypto.subtle.sign(
+      'Ed25519',
+      pair.privateKey,
+      new TextEncoder().encode(input)
+    )
+    return `${input}.${Buffer.from(signature).toString('base64url')}`
+  }
+  const connect = async (
+    bearer: string,
+    search = `?workspaceId=${workspaceId}`,
+    dependencies: Partial<Parameters<typeof handlePiDeviceRelayConnect>[1]> = {}
+  ) =>
+    handlePiDeviceRelayConnect(
+      new Request(`https://octy.ink/api/v1/pi-relay/connect${search}`, {
+        headers: { upgrade: 'websocket', authorization: `Bearer ${bearer}` },
+      }),
+      {
+        namespace: relay,
+        readTrust: async (id) => (id === keyId ? node : null),
+        now: () => at,
+        ...dependencies,
+      }
+    )
+
+  const accepted = await connect(await token())
+  expect(await accepted.text()).toBe('accepted')
+  expect(forwarded).toHaveLength(1)
+  expect(forwarded[0]!.headers.get('x-pi-relay-node')).toBe(runtimeNodeRefId)
+  expect(forwarded[0]!.headers.get('x-pi-relay-expires')).toBe(new Date(at + 240_000).toISOString())
+  expect(forwarded[0]!.headers.get('authorization')).toBeNull()
+
+  for (const response of [
+    // Another route's audience, another workspace, a revoked node, no relay binding, extra query.
+    await connect(await token({ audience: 'adea-lead-product' })),
+    await connect(
+      await token({ workspaceIds: [`wsp_${'1'.repeat(26)}`] }),
+      `?workspaceId=wsp_${'1'.repeat(26)}`
+    ),
+    await connect(await token(), undefined, { readTrust: async () => null }),
+    await connect(await token(), undefined, { namespace: undefined }),
+    await connect(await token(), `?workspaceId=${workspaceId}&node=x`),
+    await connect('not.a.token'),
+  ])
+    expect(response.status).toBe(404)
+  expect(forwarded).toHaveLength(1)
+})

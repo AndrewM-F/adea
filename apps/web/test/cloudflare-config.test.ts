@@ -43,6 +43,30 @@ const selection = {
 // build never emits a production data or credential binding on its own, and
 // that the production build is exactly what it was.
 describe('cloudflare.config.ts preview isolation', () => {
+  test('only the production Worker defines and binds the Pi device relay, in both configs', async () => {
+    const production = evaluate({ isPreview: false, mode: undefined }) as unknown as {
+      worker: { env: Record<string, unknown>; exports?: Record<string, unknown> }
+    }
+    expect(production.worker.env.PI_DEVICE_RELAY).toMatchObject({
+      worker: 'octy-web',
+      exportName: 'PiDeviceRelay',
+    })
+    expect(Object.keys(production.worker.exports ?? {})).toEqual(['PiDeviceRelay'])
+    const text = await readFile(join(import.meta.dir, '../wrangler.jsonc'), 'utf8')
+    const wrangler = JSON.parse(
+      text.replace(/^\s*\/\/.*$/gmu, '').replace(/,(\s*[}\]])/gu, '$1')
+    ) as {
+      durable_objects: { bindings: unknown[] }
+      migrations: { tag: string; new_sqlite_classes: string[] }[]
+    }
+    expect(wrangler.durable_objects.bindings).toEqual([
+      { name: 'PI_DEVICE_RELAY', class_name: 'PiDeviceRelay' },
+    ])
+    expect(wrangler.migrations).toEqual([
+      { tag: 'v1-pi-device-relay', new_sqlite_classes: ['PiDeviceRelay'] },
+    ])
+  })
+
   test('the release deployment enables incoming request cancellation', () => {
     const production = evaluate({ isPreview: false, mode: undefined })
     expect(production.worker.compatibilityFlags).toContain('enable_request_signal')
@@ -66,6 +90,7 @@ describe('cloudflare.config.ts preview isolation', () => {
       'CONTROL_PLANE_SIGNING_KEY_ID',
       'DATABASE_URL',
       'HYPERDRIVE',
+      'PI_DEVICE_RELAY',
     ])
     expect(production.AUTH_HYPERDRIVE).toEqual({
       type: 'hyperdrive',

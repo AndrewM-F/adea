@@ -9,8 +9,12 @@
  * Bun-run unit tests, where that package's default entry throws. The compiled
  * client-boundary guard keeps these modules out of browser bundles instead.
  */
+import type { RelayNamespace } from './pi-device-relay'
+
 export interface WorkerBindings {
   AUTH_HYPERDRIVE?: Pick<Hyperdrive, 'connectionString'>
+  /** One relay object per Control Plane workspace (`server/pi-device-relay`). */
+  PI_DEVICE_RELAY?: RelayNamespace
   AUTH_EMAIL?: SendEmail
   HYPERDRIVE?: { connectionString?: string | undefined }
 }

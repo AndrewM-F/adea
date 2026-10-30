@@ -350,6 +350,59 @@ test('the installed SDK port keeps only a readiness code from a Control Plane re
     expect(other).not.toBeInstanceOf(LeadRuntimeRefusal)
 })
 
+test('a connected machine serves the lead call over the relay, and only an offline relay falls back', async () => {
+  const f = await fixture()
+  const relayed: { path: string; headers: Record<string, string> }[] = []
+  let originCalls = 0
+  const relay = (online: boolean) => ({
+    idFromName: (name: string) => name,
+    get: () => ({
+      async fetch(request: Request) {
+        if (!online) return new Response(null, { status: 409 })
+        const frame = JSON.parse(await request.text())
+        relayed.push({ path: frame.path, headers: frame.headers })
+        const answer = await refuse('CREDENTIAL_EXPIRED', 409)(undefined, { body: frame.body })
+        return Response.json({
+          type: 'response',
+          id: frame.id,
+          status: answer.status,
+          body: await answer.text(),
+        })
+      },
+    }),
+  })
+  const attempt = async (online: boolean) => {
+    const composed = await createConfiguredLeadTurnDependencies(
+      {
+        ...f.dependencies,
+        environment: { ...f.dependencies.environment, CONTROL_PLANE_ORIGIN: 'http://127.0.0.1:1' },
+        fetch: (async (...args: Parameters<typeof fetch>) => {
+          originCalls += 1
+          return refuse('CREDENTIAL_EXPIRED', 409)(...(args as [unknown, RequestInit]))
+        }) as never,
+        piDeviceRelay: relay(online),
+      },
+      undefined,
+      installedLeadSdkPort
+    )
+    return composed.adapter!.prepare!(authority).catch((error) => error)
+  }
+  const served = await attempt(true)
+  expect(served).toBeInstanceOf(LeadRuntimeRefusal)
+  expect(served.readinessReason).toBe('CREDENTIAL_EXPIRED')
+  expect(originCalls).toBe(0)
+  expect(relayed.map((call) => call.path)).toEqual(['/v3/pi-durable/lead-dispatches/prepare'])
+  expect(Object.keys(relayed[0]!.headers).toSorted()).toEqual([
+    'authorization',
+    'x-correlation-id',
+    'x-request-id',
+  ])
+  const fallback = await attempt(false)
+  expect(fallback).toBeInstanceOf(LeadRuntimeRefusal)
+  expect(originCalls).toBe(1)
+  expect(relayed).toHaveLength(1)
+})
+
 // CP #1159's real normalized envelope, as captured from its Nest HTTP test: the closed reason
 // rides in `error.details.reasonCode` and `meta.requestId` is a separate transport id.
 const cpReadinessRefusal =

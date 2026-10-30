@@ -1,9 +1,18 @@
 import { env, waitUntil } from 'cloudflare:workers'
 import handler, { createServerEntry } from '@tanstack/solid-start/server-entry'
 
+import { readRuntimeNodeServiceTrust } from '@adea-ai/db'
+import { PI_DEVICE_RELAY_CONNECT_PATH } from '@adea-ai/types/pi-device-relay'
+
 import { captureWaitUntil } from '../server/background-task'
+import { applicationDatabase } from '../server/database'
+import { handlePiDeviceRelayConnect } from '../server/pi-device-relay-connect'
 import { readWorkspaceEntryAccess } from '../server/workspace-entry-access'
-import { captureWorkerBindings, hydrateSecretStoreBindings } from '../server/worker-bindings'
+import {
+  captureWorkerBindings,
+  hydrateSecretStoreBindings,
+  workerBindings,
+} from '../server/worker-bindings'
 import { withRequestScope } from '../server/request-scope'
 import { runWithGateRequest } from '../server/gate-request-context'
 import {
@@ -13,6 +22,8 @@ import {
   stripEntryAccessHeader,
   withEntryAccess,
 } from './http-policy.mjs'
+
+export { PiDeviceRelay } from './pi-device-relay-object'
 
 /**
  * Worker entry for the TanStack Start host.
@@ -36,6 +47,15 @@ export default createServerEntry({
     // their values; warm resolved values are reused for at most 30 seconds.
     // Text vars and worker secrets are already strings.
     await hydrateSecretStoreBindings(env)
+    // A machine's Pi relay socket: verified here, then handed to the workspace's relay object. It
+    // is a WebSocket upgrade, so it bypasses the document policy and response finalization.
+    if (new URL(request.url).pathname === PI_DEVICE_RELAY_CONNECT_PATH)
+      return withRequestScope(() =>
+        handlePiDeviceRelayConnect(request, {
+          namespace: workerBindings()?.PI_DEVICE_RELAY,
+          readTrust: (keyId) => readRuntimeNodeServiceTrust(applicationDatabase(), keyId),
+        })
+      )
     try {
       const rejected = rootDocumentPolicy(request)
       if (rejected) return rejected

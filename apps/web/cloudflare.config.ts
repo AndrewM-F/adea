@@ -1,4 +1,4 @@
-import { bindings, defineConfig } from 'cf/config'
+import { bindings, defineConfig, exports } from 'cf/config'
 
 // Deploy source of truth for `cf deploy --prebuilt`. The Vite plugin keeps
 // reading wrangler.jsonc at build time (configPath); the emitted
@@ -225,7 +225,15 @@ export function productionEnv() {
       storeId: controlPlaneStore,
       secretName: PRODUCT_ORIGIN_SECRETS.authTrustedOrigins,
     }),
+    // The Pi device relay (src/server/pi-device-relay.ts), production only: it routes lead calls
+    // to the user's own machine and stores nothing. Mirrored in wrangler.jsonc.
+    PI_DEVICE_RELAY: bindings.durableObject({ worker: 'octy-web', exportName: 'PiDeviceRelay' }),
   }
+}
+
+/** The Durable Object classes the production Worker defines (`src/start/worker.ts`). */
+export const productionExports = {
+  PiDeviceRelay: exports.durableObject({ storage: 'sqlite' }),
 }
 
 export default defineConfig(({ isPreview, mode }) => {
@@ -241,6 +249,7 @@ export default defineConfig(({ isPreview, mode }) => {
         'enable_request_signal',
       ],
       entrypoint: 'dist/server/index.js',
+      exports: isSimRehearsalApp || isPreview || mode === 'preview' ? undefined : productionExports,
       // The dedicated rehearsal script is intentionally reachable on workers.dev so the
       // loopback desktop shell can proxy its authenticated API requests. The product Worker
       // remains on octy.ink with no workers.dev hostname.
