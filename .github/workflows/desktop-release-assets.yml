@@ -28,9 +28,11 @@ jobs:
   assets:
     name: Desktop assets
     uses: adea-ai/app-framework/.github/workflows/desktop-release-assets.yml@4e110ce74028a54a45f71d3224cc29118d5b4613 # v0.21.2
+    # The framework workflow's finalize job needs actions: write; a caller that
+    # grants less fails at startup even though Adea never finalizes.
     permissions:
       contents: write
-      actions: read
+      actions: write
     with:
       tag: ${{ inputs.tag }}
       app-directory: apps/desktop

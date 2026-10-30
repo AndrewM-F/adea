@@ -30,6 +30,14 @@ test('builds the CEF renderer the release workflow qualifies on every platform',
   }
 })
 
+test('grants the framework assets workflow every permission its jobs request', () => {
+  // GitHub refuses to start a caller that grants a reusable workflow less than
+  // any of its jobs request, skipped jobs included (the framework's finalize job
+  // asks for actions: write).
+  const assets = readFileSync(resolve(root, '.github/workflows/desktop-release-assets.yml'), 'utf8')
+  expect(assets).toContain('    permissions:\n      contents: write\n      actions: write\n')
+})
+
 test('keeps the installer asset names the install scripts download', () => {
   const installers = Object.values(releaseConfig.platforms).map((assets) => assets[0])
   expect(installers).toEqual([
