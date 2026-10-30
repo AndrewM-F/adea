@@ -542,19 +542,24 @@ describe('attachment transaction and recovery hardening', () => {
     15_000
   )
 
-  test('byte quota is checked transactionally and removal frees live byte budget', () =>
-    fixture((ctx) => {
-      const payload = upload('x'.repeat(chatAttachmentLimits.maxBytes))
-      const count = chatAttachmentLimits.maxLiveBytesPerScope / chatAttachmentLimits.maxBytes
-      const first = ctx.store.upload(binding, payload, 'bytes-0')
-      for (let index = 1; index < count; index += 1)
-        ctx.store.upload(binding, payload, `bytes-${index}`)
-      code(() => ctx.store.upload(binding, payload, 'overflow'), 'limit_exceeded')
-      ctx.store.remove(binding, first.attachmentId)
-      expect(ctx.store.upload(binding, payload, 'after-remove').byteLength).toBe(
-        chatAttachmentLimits.maxBytes
-      )
-    }))
+  // Filling the live byte budget writes and authenticates every maximum-size payload.
+  test(
+    'byte quota is checked transactionally and removal frees live byte budget',
+    () =>
+      fixture((ctx) => {
+        const payload = upload('x'.repeat(chatAttachmentLimits.maxBytes))
+        const count = chatAttachmentLimits.maxLiveBytesPerScope / chatAttachmentLimits.maxBytes
+        const first = ctx.store.upload(binding, payload, 'bytes-0')
+        for (let index = 1; index < count; index += 1)
+          ctx.store.upload(binding, payload, `bytes-${index}`)
+        code(() => ctx.store.upload(binding, payload, 'overflow'), 'limit_exceeded')
+        ctx.store.remove(binding, first.attachmentId)
+        expect(ctx.store.upload(binding, payload, 'after-remove').byteLength).toBe(
+          chatAttachmentLimits.maxBytes
+        )
+      }),
+    15_000
+  )
 
   test('quota checks authenticate stored row metadata before trusting byte counts', () =>
     fixture((ctx) => {

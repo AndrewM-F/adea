@@ -54,3 +54,45 @@ process.exit(suite === 'workspace' ? 1 : 0)
     rmSync(fixture, { recursive: true, force: true })
   }
 })
+
+test('each shard runs its third of the workspace suite and only the last runs chat', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'visual-lane-shards-'))
+  try {
+    const bin = join(fixture, 'bin')
+    mkdirSync(bin)
+    const log = join(fixture, 'calls')
+    const runner = join(bin, 'bun')
+    writeFileSync(
+      runner,
+      `#!/usr/bin/env node
+require('node:fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n')
+`
+    )
+    chmodSync(runner, 0o755)
+    const calls = (shard: string) => {
+      rmSync(log, { force: true })
+      const result = spawnSync('bash', ['-c', command], {
+        cwd: fixture,
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          RUN_WORKSPACE: 'true',
+          RUN_CHAT: 'true',
+          SHARD: shard,
+        },
+        encoding: 'utf8',
+      })
+      expect(result.status, result.stderr).toBe(0)
+      return readFileSync(log, 'utf8').trim().split('\n')
+    }
+    expect(calls('1')).toEqual([
+      'run test:e2e:visual --output=test-results/workspace --fully-parallel --shard=1/3',
+    ])
+    expect(calls('3')).toEqual([
+      'run test:e2e:visual --output=test-results/workspace --fully-parallel --shard=3/3',
+      'run test:e2e:visual:chat --output=test-results/chat',
+    ])
+  } finally {
+    rmSync(fixture, { recursive: true, force: true })
+  }
+})

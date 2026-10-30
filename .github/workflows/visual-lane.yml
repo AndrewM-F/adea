@@ -78,6 +78,7 @@ jobs:
       applicable: ${{ steps.select.outputs.applicable }}
       workspace: ${{ steps.select.outputs.workspace }}
       chat: ${{ steps.select.outputs.chat }}
+      shards: ${{ steps.shards.outputs.shards }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,11 +87,27 @@ jobs:
       - name: Select the visual suites this change affects
         id: select
         run: node scripts/ci-lane-selection.mjs visual
+      # The workspace suite (about six minutes serially) is split across three
+      # containers; the chat suite rides the last one.
+      - name: Plan the visual shards
+        id: shards
+        env:
+          WORKSPACE: ${{ steps.select.outputs.workspace }}
+        run: |
+          if [[ "$WORKSPACE" == 'true' ]]; then
+            echo 'shards=[1,2,3]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'shards=[3]' >> "$GITHUB_OUTPUT"
+          fi
 
   visual:
-    name: Visual workspace
+    name: Visual workspace (${{ matrix.shard }}/3)
     needs: changes
     if: needs.changes.outputs.applicable == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.changes.outputs.shards) }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -274,23 +291,28 @@ jobs:
         env:
           RUN_WORKSPACE: ${{ needs.changes.outputs.workspace }}
           RUN_CHAT: ${{ needs.changes.outputs.chat }}
+          SHARD: ${{ matrix.shard }}
         run: |
           set -uo pipefail
           # Every suite the change can affect runs, and one failing suite does
           # not hide the other: both results land in the same log.
           # Playwright cleans its output directory before each invocation.
           # Separate roots retain the workspace trace even if chat runs next.
+          # Each shard runs its third of the workspace tests with one worker,
+          # so captures never contend for the browser; the chat suite runs on
+          # the last shard.
           status=0
           if [[ "$RUN_WORKSPACE" == 'true' ]]; then
-            bun run test:e2e:visual --output=test-results/workspace || status=1
+            bun run test:e2e:visual --output=test-results/workspace \
+              ${SHARD:+--fully-parallel --shard="$SHARD/3"} || status=1
           fi
-          if [[ "$RUN_CHAT" == 'true' ]]; then
+          if [[ "$RUN_CHAT" == 'true' && "${SHARD:-3}" == 3 ]]; then
             bun run test:e2e:visual:chat --output=test-results/chat || status=1
           fi
           exit "$status"
 
       - name: Regenerate -linux baselines
-        if: github.event_name == 'workflow_dispatch' && inputs['update-snapshots']
+        if: github.event_name == 'workflow_dispatch' && inputs['update-snapshots'] && matrix.shard == 3
         # Snapshot writes happen per test, so a single functional failure must
         # not abort the step before the upload below runs — the point of a
         # refresh dispatch is the regenerated files, and the lane step above
@@ -301,7 +323,7 @@ jobs:
             apps/web/e2e/chat-view-visual.spec.ts --update-snapshots || true
 
       - name: Upload regenerated baselines
-        if: github.event_name == 'workflow_dispatch' && inputs['update-snapshots']
+        if: github.event_name == 'workflow_dispatch' && inputs['update-snapshots'] && matrix.shard == 3
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: visual-lane-linux-baselines
@@ -318,7 +340,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: visual-lane-evidence
+          name: visual-lane-evidence-${{ matrix.shard }}
           path: |
             test-results/
             playwright-report/
