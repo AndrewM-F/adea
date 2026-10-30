@@ -149,12 +149,14 @@ loaded and the broker refreshes the user session before cloud authorization proc
 failure is reported as an explicit offline state; invalid, expired, or revoked sessions are cleared.
 Logout and user-session revocation clear only the user session vault. RuntimeNode device credentials
 use a separate vault and lifecycle and are never reused as user credentials or implicitly unpaired.
-The current Electrobun shell stores user sessions, pending authorization attempts,
-and temporary workspace credentials as AES-GCM files under `desktop-state`. Its
-`device.key` is a local file used by that transitional store, not an OS credential-store
-entry. These values do not use the separate Dev Runtime vault. The current
-`local_content_rotate_key` command removes this shared key file without re-encrypting
-the saved values; source inspection does not establish a safe rotation contract.
+The Electrobun shell stores user sessions, pending authorization attempts, and
+temporary workspace credentials in the macOS credential store. Legacy AES-GCM
+files under `desktop-state` are migrated on read and retired only after a verified
+credential-store write. Local content and workspace memory still use the local
+`device.key`; these values do not use the separate Dev Runtime vault.
+`local_content_rotate_key` fails closed with `local_content_rotation_unavailable`
+and leaves the shared key and saved values unchanged until recoverable migration
+is implemented.
 See [desktop authentication](specs/desktop-auth.md) and
 [local content](specs/local-content.md) for current implementation limits and target
 requirements. Provider cookies and RuntimeNode device credentials are not copied

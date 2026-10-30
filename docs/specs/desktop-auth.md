@@ -60,9 +60,9 @@ that mode does not copy or alter Keychain credentials. See
 [Installed-app native profile isolation](./installed-app-native-isolation.md)
 for the platform gate and evidence limits.
 
-`local_content_rotate_key` currently deletes the shared key file without
-re-encrypting the saved values. The next key access creates a new key, and old values
-cannot be read through that key. This command is not evidence of safe credential
+`local_content_rotate_key` fails closed with `local_content_rotation_unavailable`.
+It leaves the shared key and saved values unchanged because recoverable key
+migration is not yet implemented. This refusal is not evidence of safe credential
 or content rotation. The shell's callback receiver routes an OS-delivered
 `adea://auth/callback` into the handoff; the bundle's `adea` scheme entry is
 pinned, but live URL-scheme delivery to an installed app still belongs to the

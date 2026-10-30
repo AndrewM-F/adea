@@ -44,10 +44,9 @@ unavailable, those operations fail closed. Record creation currently leaves
 `digestSha256` empty, and `local_content_health` returns a constant successful
 result rather than checking the repository and key.
 
-`local_content_rotate_key` deletes the shared key file without re-encrypting
-existing content, user sessions, pending auth attempts, or temporary workspace
-credentials. The next key access creates a new key. Existing ciphertext then fails
-to open under it. These are source-level implementation gaps; the target
+`local_content_rotate_key` fails closed with `local_content_rotation_unavailable`.
+The file-backed store has no recoverable key migration, so it cannot safely rotate
+the shared key. These are source-level implementation gaps; the target
 requirements below must not be treated as verified current behavior.
 
 **Changelog discipline:** a change to the behaviour described here lands in the
@@ -220,9 +219,8 @@ entry text, paths or key detail.
 **Not yet shipped.** Memory entries are `local_only` in this implementation:
 publishing them as `agent_hq_e2ee_sync` ciphertext replicas (ADR 0012) needs
 the cloud content-ref schema to admit `memory_entry` and lands separately.
-`local_content_rotate_key` deletes the shared device key, after which existing
-memory records fail authentication and report as `unreadable`, the same
-documented gap as the rest of the transitional store.
+`local_content_rotate_key` refuses until a recoverable migration exists; it does
+not remove the shared key or alter memory records.
 
 ## Queued follow-up content
 

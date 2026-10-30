@@ -469,8 +469,7 @@ export function createCommandSurface(
     },
     local_content_health: () => ({ ok: true }),
     local_content_rotate_key: () => {
-      clear('device.key')
-      return null
+      throw new Error('local_content_rotation_unavailable')
     },
     memory_list: (args) => memoryCommand(() => memory.list(memoryWorkspace(args))),
     memory_create: (args) =>

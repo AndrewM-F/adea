@@ -1071,6 +1071,9 @@ describe('channel gateway', () => {
 
     const version = await bridge.invoke('adea_app_version')
     expect(typeof version).toBe('string')
+    await expect(
+      bridge.invoke('local_content_rotate_key', { workspaceId: 'workspace-1' })
+    ).rejects.toThrow('local_content_rotation_unavailable')
     const devReply = await bridge.devExecute({
       schemaVersion: 1,
       operation: 'dev.capability.snapshot',
