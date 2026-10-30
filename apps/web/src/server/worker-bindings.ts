@@ -33,11 +33,10 @@ type SecretsStoreBinding = { get(): Promise<string> }
 
 /**
  * Secrets Store bindings surface on `env` as lazy clients with `get()`, not
- * as strings, so `process.env` never sees their values on its own. Every
- * hosted secret is declared as a Secrets Store binding (see
- * cloudflare.config.ts), so the Worker entry hydrates them before any handler
- * reads `process.env`; text vars and worker secrets
- * are already strings and are left untouched.
+ * as strings, so `process.env` never sees their values on its own. Preview
+ * environments use these bindings and hydrate them before handlers run.
+ * Production script secrets and text vars are already strings and are left
+ * untouched.
  */
 function isSecretsStoreBinding(value: unknown): value is SecretsStoreBinding {
   return (

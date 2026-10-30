@@ -29,7 +29,8 @@ const evaluate = (context: { isPreview: boolean; mode: string | undefined }) =>
 const productionEnvironment = productionEnv() as unknown as Resolved['worker']['env']
 const productionHyperdriveId = productionEnvironment.HYPERDRIVE!.id as string
 const productionAuthHyperdriveId = productionEnvironment.AUTH_HYPERDRIVE!.id as string
-const productionStoreId = (productionEnvironment.DATABASE_URL as { storeId: string }).storeId
+// This shared account store still holds non-application credentials and must stay out of previews.
+const productionStoreId = 'b3a1b4e8427a4d23ac7925cc18a7a2ac'
 
 const selection = {
   ADEA_PREVIEW_HYPERDRIVE_ID: '11111111111111111111111111111111',
@@ -99,15 +100,9 @@ describe('cloudflare.config.ts preview isolation', () => {
       id: '9a8c286d8b374a8c83cf05534195a53a',
     })
     expect(production.AUTH_EMAIL_PROVIDER).toEqual({ type: 'text', value: 'resend' })
-    expect(production.AUTH_RESEND_API_KEY).toMatchObject({
-      type: 'secrets-store-secret',
-      secretName: 'ADEA_RESEND_AUTH_EMAIL_API_KEY',
-    })
+    expect(production.AUTH_RESEND_API_KEY).toEqual({ type: 'secret' })
     expect(production.HYPERDRIVE).toEqual({ type: 'hyperdrive', id: productionHyperdriveId })
-    expect(production.DATABASE_URL).toMatchObject({
-      type: 'secrets-store-secret',
-      secretName: 'ADEA_RAILWAY_PRODUCTION_DATABASE_URL',
-    })
+    expect(production.DATABASE_URL).toEqual({ type: 'secret' })
   })
 
   test('a production build binds the self-hosted auth service under its own names', () => {
@@ -116,33 +111,30 @@ describe('cloudflare.config.ts preview isolation', () => {
     // binds anything else cannot construct it, and every account session lookup then fails
     // closed.
     expect(production.AUTH_BASE_URL).toMatchObject({
-      type: 'secrets-store-secret',
-      secretName: 'ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL',
+      type: 'text',
+      value: 'https://octy.ink',
     })
-    expect(production.AUTH_SECRET).toMatchObject({
-      type: 'secrets-store-secret',
-      secretName: 'ADEA_RAILWAY_PRODUCTION_AUTH_SECRET',
-    })
-    expect(production.AUTH_DATABASE_URL).toMatchObject({
-      type: 'secrets-store-secret',
-      secretName: 'ADEA_RAILWAY_PRODUCTION_AUTH_DATABASE_URL',
-    })
+    expect(production.AUTH_SECRET).toEqual({ type: 'secret' })
+    expect(production.AUTH_DATABASE_URL).toEqual({ type: 'secret' })
   })
 
-  test('the product Worker binds its own origin records and leaves the old pair to old deployments', () => {
+  test('production credentials are script-scoped and public origins agree across configs', async () => {
     const { worker } = evaluate({ isPreview: false, mode: undefined })
     expect(worker.name).toBe('octy-web')
-    expect(worker.env.AUTH_TRUSTED_ORIGINS).toMatchObject({
-      type: 'secrets-store-secret',
-      secretName: 'ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS',
-    })
-    // The records `adea-web` was deployed with are not referenced any more, and never edited here.
-    const bound = JSON.stringify(worker.env)
-    expect(bound).not.toContain('ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL')
-    expect(bound).not.toContain('ADEA_RAILWAY_PRODUCTION_AUTH_TRUSTED_ORIGINS')
-  })
-
-  test('wrangler.jsonc binds the same records and publishes no workers.dev hostname', async () => {
+    const secrets = Object.entries(worker.env)
+      .filter(([, binding]) => binding.type === 'secret')
+      .map(([name]) => name)
+      .toSorted()
+    expect(secrets).toEqual([
+      'AUTH_DATABASE_URL',
+      'AUTH_RESEND_API_KEY',
+      'AUTH_SECRET',
+      'CONTROL_PLANE_SIGNING_KEY',
+      'DATABASE_URL',
+    ])
+    expect(
+      Object.values(worker.env).some((binding) => binding.type === 'secrets-store-secret')
+    ).toBe(false)
     const text = await readFile(join(import.meta.dir, '../wrangler.jsonc'), 'utf8')
     const wrangler = JSON.parse(
       text.replace(/^\s*\/\/.*$/gmu, '').replace(/,(\s*[}\]])/gu, '$1')
@@ -150,17 +142,24 @@ describe('cloudflare.config.ts preview isolation', () => {
       name: string
       workers_dev: boolean
       vars: Record<string, string>
-      secrets_store_secrets: { binding: string; secret_name: string }[]
+      secrets_store_secrets?: unknown
     }
     expect(wrangler.name).toBe('octy-web')
     expect(wrangler.workers_dev).toBe(false)
-    const record = (binding: string) =>
-      wrangler.secrets_store_secrets.find((entry) => entry.binding === binding)?.secret_name
-    expect(record('AUTH_BASE_URL')).toBe('ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL')
-    expect(record('AUTH_TRUSTED_ORIGINS')).toBe('ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS')
-    expect(wrangler.vars.AUTH_EMAIL_PROVIDER).toBe('resend')
-    expect(record('AUTH_RESEND_API_KEY')).toBe('ADEA_RESEND_AUTH_EMAIL_API_KEY')
-    expect(evaluate({ isPreview: false, mode: undefined }).worker.workersDev).toBe(false)
+    expect(wrangler.secrets_store_secrets).toBeUndefined()
+    for (const name of [
+      'AUTH_BASE_URL',
+      'AUTH_TRUSTED_ORIGINS',
+      'AUTH_EMAIL_PROVIDER',
+      'CONTROL_PLANE_SIGNING_KEY_ID',
+      'CONTROL_PLANE_SIGNING_ISSUER',
+    ]) {
+      expect(worker.env[name]).toEqual({ type: 'text', value: wrangler.vars[name] })
+    }
+    expect(wrangler.vars.AUTH_BASE_URL).toBe('https://octy.ink')
+    expect(wrangler.vars.AUTH_TRUSTED_ORIGINS).toBe('https://octy.ink,https://adea.dev')
+    expect(wrangler.vars.CONTROL_PLANE_SIGNING_KEY_ID).toBe('octy-web-signer-2026-10-30')
+    for (const secret of secrets) expect(wrangler.vars[secret]).toBeUndefined()
   })
 
   test('the live octy.ink Custom Domain is declared for production only, in both configs', async () => {

@@ -134,152 +134,32 @@ All three are in the client-bundle denylist (`apps/web/start/client-policy.mjs`)
 
 ## Provisioning runbook
 
-### 1. Generate the key pair
+### Provision and rotate the signer
 
-Generate the key pair on a trusted machine, in a private directory:
+Use a fresh Ed25519 key pair and a unique key ID. The production cutover uses
+`octy-web-signer-2026-10-30`. Generate and transfer the private key only inside a
+protected execution environment; never print it or put it in command arguments,
+Git, chat or logs. The Worker accepts PKCS8 PEM or a private JWK.
 
-```bash
-umask 077
-openssl genpkey -algorithm ed25519 -out control-plane-signing.pem
-# The Control Plane trusted key is the raw 32-byte public key, base64url, unpadded (43 chars):
-openssl pkey -in control-plane-signing.pem -pubout -outform DER | tail -c 32 \
-  | base64 | tr '+/' '-_' | tr -d '=\n'; echo
-```
+Store the private key as the `octy-web` script secret
+`CONTROL_PLANE_SIGNING_KEY`. Its `bindings.secret()` declaration in
+`apps/web/cloudflare.config.ts` is required to preserve it during cf deployments.
+The key ID and issuer are public variables mirrored in `wrangler.jsonc`.
 
-Alternatively, with Bun:
+Control Plane's Railway `CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS` contains the
+matching key ID and base64url raw Ed25519 public key. Preserve unrelated trusted
+keys. Replace only the explicitly approved retired signer. Keep
+`CONTROL_PLANE_SERVICE_AUTH_ISSUER` and the Worker's signing issuer equal.
+The current maintenance-window cutover does not require dual-key compatibility.
 
-```bash
-bun -e '
-const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-const pkcs8 = Buffer.from(await crypto.subtle.exportKey("pkcs8", pair.privateKey)).toString("base64");
-await Bun.write("control-plane-signing.pem",
-  `-----BEGIN PRIVATE KEY-----\n${pkcs8.match(/.{1,64}/g).join("\n")}\n-----END PRIVATE KEY-----\n`);
-console.log((await crypto.subtle.exportKey("jwk", pair.publicKey)).x);'
-```
+Deploy the coordinated configurations, then verify a fresh workspace-scoped
+request to `/v1/authentication/verify`, a real marketplace operation, and rejection
+of the retired signer. Check that the envelope workspace matches the signed
+workspace and that the route requires the intended scopes. A successful deployment
+alone is not authentication acceptance.
 
-Choose a new key id, for example `adea-web-signer-2026-10`. Never reuse a
-key id for a different key.
-
-### 2. Trust the public key in the Control Plane (Railway)
-
-On the Control Plane `control-api` service, append the public key to
-`CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS`. That variable is a JSON array of
-1–32 entries with unique key ids. Keep the existing entry for the static
-token until step 6 retires it:
-
-```json
-[
-  { "keyId": "adea-web-2026-10", "publicKey": "<existing 43-char base64url key>" },
-  { "keyId": "adea-web-signer-2026-10", "publicKey": "<new 43-char base64url key>" }
-]
-```
-
-`CONTROL_PLANE_SERVICE_AUTH_ISSUER` stays as it is: an HTTPS URL that the
-Control Plane compares exactly with the `issuer` claim. Adea's
-`CONTROL_PLANE_SIGNING_ISSUER` must be the same string. Redeploy
-`control-api` so it reloads its configuration.
-
-### 3. Store the private key and bind it to the Worker
-
-`cf deploy` replaces the Worker's whole binding set (see
-[CLOUDFLARE.md](../apps/web/CLOUDFLARE.md)). A `wrangler secret put` value
-would therefore vanish on the next deploy. Store the key in the
-account Secrets Store instead:
-
-```bash
-bunx wrangler secrets-store secret create b3a1b4e8427a4d23ac7925cc18a7a2ac \
-  --name ADEA_CONTROL_PLANE_SIGNING_KEY --scopes workers --remote
-```
-
-The prompt reads one line. Paste the PEM with its newlines escaped as `\n`
-(the signer accepts that form). This command prints it:
-`awk '{printf "%s\\n", $0}' control-plane-signing.pem`. A one-line private
-JWK also works. Delete the local key file once the secret is stored and
-verified.
-
-Then add the binding to both deploy configurations in one reviewed pull
-request, and deploy:
-
-- `apps/web/cloudflare.config.ts`:
-  - `CONTROL_PLANE_SIGNING_KEY: bindings.secretsStoreSecret({ storeId: controlPlaneStore, secretName: 'ADEA_CONTROL_PLANE_SIGNING_KEY' })`;
-  - `CONTROL_PLANE_SIGNING_KEY_ID: bindings.text('<key id>')`;
-  - `CONTROL_PLANE_SIGNING_ISSUER: bindings.text('<issuer>')`.
-- `apps/web/wrangler.jsonc`: the same three names. Put the key in
-  `secrets_store_secrets`, and the key id and issuer in `vars`.
-
-Once the key binding is present, every marketplace request is signed. For
-local preview, put the same three names in `apps/web/.dev.vars` (see
-`.dev.vars.example`) with a development key that a local Control Plane
-trusts.
-
-### 4. Verify
-
-Mint a credential for a known mapped workspace and call the Control Plane's
-authentication probe. Find the workspace's mapping with a read-only query:
-`select control_plane_workspace_id from app.workspaces where id = '<uuid>'`.
-
-```bash
-export CONTROL_PLANE_SIGNING_KEY="$(cat control-plane-signing.pem)"
-export CONTROL_PLANE_SIGNING_KEY_ID=adea-web-signer-2026-10
-export CONTROL_PLANE_SIGNING_ISSUER='<issuer>'
-export WSP='wsp_…'   # the mapped workspace
-TOKEN=$(bun -e '
-import { controlPlaneCredential } from "./apps/web/src/server/control-plane-credential.ts";
-const c = await controlPlaneCredential({ scopes: ["system:authenticate"],
-  resolveScope: async () => ({ workspaceId: process.env.WSP }) });
-console.log(c.token);')
-curl -sS -X POST "$CONTROL_PLANE_ORIGIN/v1/authentication/verify" \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d "{\"caller\":{\"servicePrincipalId\":\"svc_agent-hq\"},\"contractVersion\":{\"major\":2,\"minor\":0},\"correlation\":{\"traceId\":\"trc_01JABCDEF0123456789ABCDEFG\"},\"operation\":\"authentication.verify\",\"requestId\":\"req_01JABCDEF0123456789ABCDEFG\",\"requestedAt\":\"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\",\"workspaceId\":\"$WSP\"}"
-```
-
-A good response is `200` with `data.principal.workspaceIds == ["wsp_…"]`.
-Common rejections:
-
-- `SERVICE_CREDENTIAL_MALFORMED`: the key is not trusted, or `kid` does not
-  match.
-- `SERVICE_CREDENTIAL_INVALID_ISSUER`: the issuer strings differ.
-- `SERVICE_CREDENTIAL_SCOPE_MISMATCH`: the envelope workspace is not the one
-  you minted for.
-
-Then open Plugins in two different workspaces on the deployed host. Each
-should list its own installations. Create a project and check that the
-Worker logs show no `control_plane.project_state.initialize_failed` line for
-it.
-
-### 5. Rotate
-
-1. Generate a new key pair with a new key id (step 1).
-2. Add the new public key to `CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS` next
-   to the current one, and redeploy `control-api`.
-3. Update the Secrets Store record and `CONTROL_PLANE_SIGNING_KEY_ID` in both
-   config files, then deploy the Worker.
-4. Once every isolate is on the new key, remove the old public key from the
-   trusted keys. Credentials live at most five minutes, so ten minutes after
-   the deploy is enough.
-
-For an emergency, add the offending `credentialId` values (`adea-web:<uuid>`)
-to `CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS`. To revoke a leaked
-key, remove its public key from the trusted keys.
-
-### 6. Remove the static-token fallback
-
-Code side done: the signer was provisioned in production on 2026-10-06
-(`adea-web-signer-2026-10`), and this repository no longer has the fallback.
-
-1. Done: `CONTROL_PLANE_SERVICE_TOKEN` and `CONTROL_PLANE_SCOPE_WORKSPACE_ID`
-   are gone from both deploy configs, the env examples and the client
-   denylist.
-2. Done: `fallbackCredential` and the `unscoped` mode are gone from the
-   signer, together with the `CONTROL_PLANE_UNSCOPED` refusal. Without a
-   signing key every request fails closed with `CONTROL_PLANE_UNAVAILABLE`.
-
-Remaining owner actions, after the change above is deployed:
-
-3. Revoke the static credential (`adea-web-worker-v2`). On the Control Plane
-   `control-api` service, add its `credentialId` to
-   `CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS`, drop its trusted key
-   (`adea-web-2026-10`) from `CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS`, and
-   redeploy `control-api`.
-4. Delete the `AGENT_HQ_CONTROL_PLANE_PRODUCTION_SERVICE_TOKEN` record from
-   the account Secrets Store. No binding references it any more.
+Follow [the production credential cutover checklist](production-credential-cutover.md)
+for database/session/email coordination and evidence. Revoke an individual
+credential through `CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS`; revoke a
+signer by removing its public key. Never remove an unrelated key or erase the
+shared secret store as part of a signer rotation.

@@ -48,62 +48,20 @@
       "localConnectionString": "postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:55432/agent_hq?sslmode=disable",
     },
   ],
-  // Hosted configuration that must survive worker recreation. The 2026-10-01
-  // release cascade recreated the Worker and every dashboard-managed secret
-  // was lost with it, which took the marketplace proxy down until the values
-  // were restored. Keep every hosted value here so a fresh upload can never
-  // ship without them:
-  // - `vars` are non-secret identifiers and origins;
-  // - `secrets_store_secrets` reference the account Secrets Store, the source
-  //   of truth per CLOUDFLARE.md, so the values never live in this repository.
-  // Secrets that cannot come from the store yet are set with
-  // `wrangler secret put` and listed in CLOUDFLARE.md.
+  // Public configuration is declared here and in cloudflare.config.ts. Credentials are
+  // provisioned with `wrangler secret bulk` and declared as bindings.secret() in cf config.
+  // Never put credential values in this file.
   "vars": {
     "AUTH_EMAIL_PROVIDER": "resend",
+    "AUTH_BASE_URL": "https://octy.ink",
+    "AUTH_TRUSTED_ORIGINS": "https://octy.ink,https://adea.dev",
     // Production Control Plane public origin (Railway), per CLOUDFLARE.md.
     "CONTROL_PLANE_ORIGIN": "https://control-planecontrol-api-production.up.railway.app",
     // Per-request signer (ADR 0013, docs/control-plane-credentials.md). The
     // issuer must equal the Control Plane's CONTROL_PLANE_SERVICE_AUTH_ISSUER.
-    "CONTROL_PLANE_SIGNING_KEY_ID": "adea-web-signer-2026-10",
+    "CONTROL_PLANE_SIGNING_KEY_ID": "octy-web-signer-2026-10-30",
     "CONTROL_PLANE_SIGNING_ISSUER": "https://m9-certification.control-plane.invalid",
   },
-  "secrets_store_secrets": [
-    {
-      "binding": "AUTH_RESEND_API_KEY",
-      "store_id": "b3a1b4e8427a4d23ac7925cc18a7a2ac",
-      "secret_name": "ADEA_RESEND_AUTH_EMAIL_API_KEY",
-    },
-    {
-      "binding": "CONTROL_PLANE_SIGNING_KEY",
-      "store_id": "b3a1b4e8427a4d23ac7925cc18a7a2ac",
-      "secret_name": "ADEA_CONTROL_PLANE_SIGNING_KEY",
-    },
-    {
-      "binding": "DATABASE_URL",
-      "store_id": "b3a1b4e8427a4d23ac7925cc18a7a2ac",
-      "secret_name": "ADEA_RAILWAY_PRODUCTION_DATABASE_URL",
-    },
-    {
-      "binding": "AUTH_BASE_URL",
-      "store_id": "b3a1b4e8427a4d23ac7925cc18a7a2ac",
-      "secret_name": "ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL",
-    },
-    {
-      "binding": "AUTH_SECRET",
-      "store_id": "b3a1b4e8427a4d23ac7925cc18a7a2ac",
-      "secret_name": "ADEA_RAILWAY_PRODUCTION_AUTH_SECRET",
-    },
-    {
-      "binding": "AUTH_DATABASE_URL",
-      "store_id": "b3a1b4e8427a4d23ac7925cc18a7a2ac",
-      "secret_name": "ADEA_RAILWAY_PRODUCTION_AUTH_DATABASE_URL",
-    },
-    {
-      "binding": "AUTH_TRUSTED_ORIGINS",
-      "store_id": "b3a1b4e8427a4d23ac7925cc18a7a2ac",
-      "secret_name": "ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS",
-    },
-  ],
   // The Pi device relay: one object per Control Plane workspace holding the socket of the
   // machine that serves its Pi turns (src/server/pi-device-relay.ts). It routes frames only and
   // stores nothing beyond the socket's node and expiry. Mirrored in cloudflare.config.ts.

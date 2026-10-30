@@ -9,8 +9,8 @@ import { bindings, defineConfig, exports } from 'cf/config'
 // value that only exists as a dashboard secret silently disappears on the
 // next `cf deploy`. That is how the 2026-10-01 migration lost the Control
 // Plane proxy configuration and took the Plugins marketplace down with it.
-// Production secrets come from the account Secrets Store; the isolated Sim rehearsal app
-// declares its own per-script AUTH_SECRET binding. Plain identifiers stay in `text` bindings.
+// Production and rehearsal credentials are script-scoped secrets. Public origins and
+// identifiers use text bindings; preview credentials use an isolated Secrets Store.
 const productionAuthHyperdriveId = '9a8c286d8b374a8c83cf05534195a53a'
 export const SIM_REHEARSAL_APP_WORKER = 'agent-sim-rehearsal-app'
 export const SIM_REHEARSAL_APP_ORIGIN = 'https://agent-sim-rehearsal-app.adea-ai.workers.dev'
@@ -49,22 +49,14 @@ export const PREVIEW_SELECTION = {
 // target the same isolated database using different least-privilege login roles.
 export const PREVIEW_AUTH_DATABASE_SECRET = 'ADEA_PREVIEW_AUTH_DATABASE_URL'
 
-// The two origin-bearing records have a second, separately named pair for the octy.ink product
-// Worker. The first pair stays in the store unchanged for the previous `adea-web` deployments, so a
-// rollback keeps the bindings it was deployed with. Both pairs are production records.
-export const PRODUCT_ORIGIN_SECRETS = {
-  authBaseUrl: 'ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL',
-  authTrustedOrigins: 'ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS',
-} as const
-
 const productionSecretNames = [
   'ADEA_RAILWAY_PRODUCTION_DATABASE_URL',
   'ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL',
   'ADEA_RAILWAY_PRODUCTION_AUTH_DATABASE_URL',
   'ADEA_RAILWAY_PRODUCTION_AUTH_SECRET',
   'ADEA_RAILWAY_PRODUCTION_AUTH_TRUSTED_ORIGINS',
-  PRODUCT_ORIGIN_SECRETS.authBaseUrl,
-  PRODUCT_ORIGIN_SECRETS.authTrustedOrigins,
+  'ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_BASE_URL',
+  'ADEA_RAILWAY_PRODUCTION_OCTY_AUTH_TRUSTED_ORIGINS',
   'ADEA_CONTROL_PLANE_SIGNING_KEY',
   'ADEA_RESEND_AUTH_EMAIL_API_KEY',
 ]
@@ -196,10 +188,7 @@ export function productionEnv() {
   return {
     AUTH_EMAIL: bindings.sendEmail({ allowedSenderAddresses: ['team@adea.dev'] }),
     AUTH_EMAIL_PROVIDER: bindings.text('resend'),
-    AUTH_RESEND_API_KEY: bindings.secretsStoreSecret({
-      storeId: controlPlaneStore,
-      secretName: 'ADEA_RESEND_AUTH_EMAIL_API_KEY',
-    }),
+    AUTH_RESEND_API_KEY: bindings.secret(),
     ASSETS: bindings.assets(),
     HYPERDRIVE: bindings.hyperdrive({ id: productionHyperdriveId }),
     AUTH_HYPERDRIVE: bindings.hyperdrive({ id: productionAuthHyperdriveId }),
@@ -210,46 +199,23 @@ export function productionEnv() {
     // Per-request signer (ADR 0013, docs/control-plane-credentials.md).
     // The issuer must equal the Control Plane's
     // CONTROL_PLANE_SERVICE_AUTH_ISSUER. Mirrored in wrangler.jsonc.
-    CONTROL_PLANE_SIGNING_KEY: bindings.secretsStoreSecret({
-      storeId: controlPlaneStore,
-      secretName: 'ADEA_CONTROL_PLANE_SIGNING_KEY',
-    }),
-    CONTROL_PLANE_SIGNING_KEY_ID: bindings.text('adea-web-signer-2026-10'),
+    CONTROL_PLANE_SIGNING_KEY: bindings.secret(),
+    CONTROL_PLANE_SIGNING_KEY_ID: bindings.text('octy-web-signer-2026-10-30'),
     CONTROL_PLANE_SIGNING_ISSUER: bindings.text('https://m9-certification.control-plane.invalid'),
     // Railway-managed PostgreSQL: the runtime role's URL. The Worker prefers the
     // Hyperdrive binding above and falls back to this one where the binding is
     // absent (local development, tests).
-    DATABASE_URL: bindings.secretsStoreSecret({
-      storeId: controlPlaneStore,
-      secretName: 'ADEA_RAILWAY_PRODUCTION_DATABASE_URL',
-    }),
-    // The self-hosted auth service reads its own configuration under these
-    // names. `AUTH_BASE_URL` is the public app origin that serves the
-    // same-origin `/api/auth/*` proxy, so Better Auth scopes its cookies to the
-    // app host; it is kept in the store so the value can follow the origin
-    // without a code change. The product origin is octy.ink and is bound from
-    // its own record, `ADEA_RAILWAY_PRODUCTION_AUTH_BASE_URL` stays as it was.
-    AUTH_BASE_URL: bindings.secretsStoreSecret({
-      storeId: controlPlaneStore,
-      secretName: PRODUCT_ORIGIN_SECRETS.authBaseUrl,
-    }),
+    DATABASE_URL: bindings.secret(),
+    // Product cookie scope and auth-mail links use the canonical public origin.
+    AUTH_BASE_URL: bindings.text('https://octy.ink'),
     // Rotating the auth secret invalidates every Worker session.
-    AUTH_SECRET: bindings.secretsStoreSecret({
-      storeId: controlPlaneStore,
-      secretName: 'ADEA_RAILWAY_PRODUCTION_AUTH_SECRET',
-    }),
+    AUTH_SECRET: bindings.secret(),
     // The database the auth schema lives in. It is a separate schema on the
     // same Railway-managed PostgreSQL, with its own runtime role.
-    AUTH_DATABASE_URL: bindings.secretsStoreSecret({
-      storeId: controlPlaneStore,
-      secretName: 'ADEA_RAILWAY_PRODUCTION_AUTH_DATABASE_URL',
-    }),
+    AUTH_DATABASE_URL: bindings.secret(),
     // Browser-auth trusted origins (Better Auth and the same-origin check on browser routes). The
     // desktop lane is separate: `DESKTOP_AUTH_TRUSTED_ORIGINS`, or its fixed loopback shell origin.
-    AUTH_TRUSTED_ORIGINS: bindings.secretsStoreSecret({
-      storeId: controlPlaneStore,
-      secretName: PRODUCT_ORIGIN_SECRETS.authTrustedOrigins,
-    }),
+    AUTH_TRUSTED_ORIGINS: bindings.text('https://octy.ink,https://adea.dev'),
     // The Pi device relay (src/server/pi-device-relay.ts), production only: it routes lead calls
     // to the user's own machine and stores nothing. Mirrored in wrangler.jsonc.
     PI_DEVICE_RELAY: bindings.durableObject({ worker: 'octy-web', exportName: 'PiDeviceRelay' }),
