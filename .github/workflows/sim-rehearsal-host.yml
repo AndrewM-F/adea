@@ -1,0 +1,106 @@
+name: Sim rehearsal host
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_worker:
+        description: Deploy the non-production Agent Sim Worker after dry-run validation
+        required: true
+        type: boolean
+        default: false
+      parent_origin:
+        description: Exact HTTPS origin of the non-production embedding app
+        required: true
+        type: string
+      hyperdrive_config_id:
+        description: Hyperdrive ID backed by the isolated Railway rehearsal database
+        required: true
+        type: string
+      export_prefix:
+        description: Non-root object prefix reserved for the approved Adea-owned export
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate source and build Worker
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+          no-cache: true
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Test deployment helpers and generate qualification config
+        env:
+          CLOUDFLARE_ACCOUNT_ID: '00000000000000000000000000000001'
+          SIM_REHEARSAL_HYPERDRIVE_ID: '00000000000000000000000000000002'
+          SIM_REHEARSAL_PARENT_ORIGINS: https://sim-parent.example.invalid
+          SIM_REHEARSAL_EXPORT_PREFIX: qualification-only/agent-sim
+        run: |
+          node --test scripts/write-sim-host-wrangler-config.test.mjs scripts/check-sim-host-live.test.mjs scripts/verify-sim-host-deployment-prerequisites.test.mjs
+          node scripts/write-sim-host-wrangler-config.mjs
+      - name: Build hosted Worker
+        run: bun scripts/build-sim-host.ts apps/web/dist-sim-host
+      - name: Dry-run the generated Wrangler config
+        run: bunx --bun wrangler deploy --config sim-host.deploy.wrangler.json --dry-run --outdir "$RUNNER_TEMP/sim-host-dry-run"
+        working-directory: apps/web
+
+  deploy:
+    name: Deploy and verify the non-production frame host
+    needs: validate
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_worker == true && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v5.0.0
+        with:
+          persist-credentials: false
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+          no-cache: true
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+      - name: Recheck non-production deployment prerequisites
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SIM_REHEARSAL_HYPERDRIVE_ID: ${{ inputs.hyperdrive_config_id }}
+          SIM_REHEARSAL_EXPORT_PREFIX: ${{ inputs.export_prefix }}
+        run: node scripts/verify-sim-host-deployment-prerequisites.mjs
+      - name: Generate deployment config
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SIM_REHEARSAL_HYPERDRIVE_ID: ${{ inputs.hyperdrive_config_id }}
+          SIM_REHEARSAL_PARENT_ORIGINS: ${{ inputs.parent_origin }}
+          SIM_REHEARSAL_EXPORT_PREFIX: ${{ inputs.export_prefix }}
+        run: node scripts/write-sim-host-wrangler-config.mjs
+      - name: Build hosted Worker
+        run: bun scripts/build-sim-host.ts apps/web/dist-sim-host
+      - name: Deploy rehearsal Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bunx --bun wrangler deploy --config sim-host.deploy.wrangler.json
+        working-directory: apps/web
+      - name: Verify public frame and private asset gate
+        env:
+          SIM_REHEARSAL_PARENT_ORIGIN: ${{ inputs.parent_origin }}
+        run: node scripts/check-sim-host-live.mjs https://agent-sim-rehearsal.adea-ai.workers.dev "$SIM_REHEARSAL_PARENT_ORIGIN"

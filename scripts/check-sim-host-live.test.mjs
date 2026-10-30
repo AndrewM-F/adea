@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+
+import { verifySimHostLive } from './check-sim-host-live.mjs'
+
+const origin = 'https://agent-sim-rehearsal.adea-ai.workers.dev'
+const parent = 'https://sim-rehearsal.example.test'
+
+function response(status, headers = {}, body = '') {
+  return new Response(body, { status, headers })
+}
+
+test('accepts the exact test frame policy and a denied unauthenticated asset response', async () => {
+  const requests = []
+  const replies = [
+    response(200, {
+      'content-security-policy': `default-src 'self'; frame-ancestors ${parent}`,
+      'referrer-policy': 'no-referrer',
+      'x-content-type-options': 'nosniff',
+    }),
+    response(401, { 'cache-control': 'private, no-store' }),
+  ]
+  await verifySimHostLive(origin, parent, async (url) => {
+    requests.push(String(url))
+    return replies.shift()
+  })
+  assert.deepEqual(requests, [`${origin}/frame`, `${origin}/assets/agent-sim/engine.js`])
+})
+
+test('rejects a frame policy that allows an extra or wildcard parent', async () => {
+  await assert.rejects(
+    verifySimHostLive(origin, parent, async () =>
+      response(200, {
+        'content-security-policy': `frame-ancestors ${parent} https://unexpected.example.test`,
+        'referrer-policy': 'no-referrer',
+        'x-content-type-options': 'nosniff',
+      })
+    )
+  )
+  await assert.rejects(
+    verifySimHostLive(origin, parent, async () =>
+      response(200, {
+        'content-security-policy': 'frame-ancestors *',
+        'referrer-policy': 'no-referrer',
+        'x-content-type-options': 'nosniff',
+      })
+    )
+  )
+})
+
+test('rejects public asset access and missing cache controls', async () => {
+  await assert.rejects(
+    verifySimHostLive(origin, parent, async (url) =>
+      String(url).endsWith('/frame')
+        ? response(200, {
+            'content-security-policy': `frame-ancestors ${parent}`,
+            'referrer-policy': 'no-referrer',
+            'x-content-type-options': 'nosniff',
+          })
+        : response(200, { 'cache-control': 'public' }, 'private bytes')
+    )
+  )
+})

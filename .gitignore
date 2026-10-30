@@ -131,6 +131,7 @@ test-results/
 artifacts/
 # Cloudflare Workers (OpenNext)
 .wrangler/
+apps/web/sim-host.deploy.wrangler.json
 .dev.vars
 cloudflare-env.d.ts
 apps/web/.cloudflare/
