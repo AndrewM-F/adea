@@ -1,0 +1,81 @@
+// The machine's Pi device identity: one random 32-byte seed in the OS credential store, from which
+// every key the device Pi host needs is derived. The seed never leaves the machine and is never
+// written to disk; Adea only ever sees the two public keys this machine pairs with.
+//
+//   signing     Ed25519, the runtime node signing key: pairs the machine, signs its relay connect
+//               assertion and the Pi host's product reads back to Adea.
+//   encryption  X25519, the node's command-encryption key (pairing requires one, distinct).
+//   hostSecret  the Pi host's CONTROL_PLANE_SECRET_ENCRYPTION_KEY, which seals the provider keys
+//               the user enters on this machine inside its local vault.
+//
+// Each key is an HKDF expansion of the seed under its own label, so no derived key reveals another.
+import {
+  createPrivateKey,
+  createPublicKey,
+  hkdfSync,
+  randomBytes,
+  type KeyObject,
+} from 'node:crypto'
+
+import type { VaultKeyStore } from '../dev-runtime/vault'
+
+export const PI_DEVICE_SEED_SERVICE = 'com.adea.desktop.pi-device'
+export const PI_DEVICE_SEED_ACCOUNT = 'node-seed-v1'
+
+/** PKCS#8 prefixes for a raw 32-byte Ed25519 / X25519 private key. */
+const ED25519_PKCS8 = Buffer.from('302e020100300506032b657004220420', 'hex')
+const X25519_PKCS8 = Buffer.from('302e020100300506032b656e04220420', 'hex')
+
+export type PiDeviceIdentity = Readonly<{
+  signingKey: KeyObject
+  /** Raw Ed25519 public key, base64url (the runtime node registry's form). */
+  signingPublicKey: string
+  /** Raw X25519 public key, base64url. */
+  encryptionPublicKey: string
+  /** The Pi host's vault key, base64. */
+  hostSecret: string
+}>
+
+/** Reads the seed, minting it on first use. A store that cannot answer fails closed. */
+export function loadPiDeviceSeed(store: VaultKeyStore): Buffer {
+  const existing = store.get(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT)
+  if (existing) {
+    if (existing.byteLength !== 32) throw new Error('PI_DEVICE_SEED_INVALID')
+    return existing
+  }
+  const seed = randomBytes(32)
+  store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+  const written = store.get(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT)
+  if (!written?.equals(seed)) throw new Error('PI_DEVICE_SEED_NOT_RETAINED')
+  return seed
+}
+
+function derive(seed: Buffer, label: string): Buffer {
+  return Buffer.from(hkdfSync('sha256', seed, Buffer.alloc(0), `adea-pi-device:${label}`, 32))
+}
+
+function rawPublic(key: KeyObject): string {
+  const x = key.export({ format: 'jwk' }).x
+  if (!x) throw new Error('PI_DEVICE_KEY_INVALID')
+  return x
+}
+
+export function derivePiDeviceIdentity(seed: Buffer): PiDeviceIdentity {
+  if (seed.byteLength !== 32) throw new Error('PI_DEVICE_SEED_INVALID')
+  const signingKey = createPrivateKey({
+    key: Buffer.concat([ED25519_PKCS8, derive(seed, 'signing-v1')]),
+    format: 'der',
+    type: 'pkcs8',
+  })
+  const encryptionKey = createPrivateKey({
+    key: Buffer.concat([X25519_PKCS8, derive(seed, 'encryption-v1')]),
+    format: 'der',
+    type: 'pkcs8',
+  })
+  return Object.freeze({
+    signingKey,
+    signingPublicKey: rawPublic(createPublicKey(signingKey)),
+    encryptionPublicKey: rawPublic(createPublicKey(encryptionKey)),
+    hostSecret: derive(seed, 'host-secret-v1').toString('base64'),
+  })
+}

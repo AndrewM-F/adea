@@ -1,0 +1,152 @@
+// The machine's durable Pi agent: while the desktop is signed in and a cloud workspace is
+// selected, this machine is paired to that workspace as a runtime node, runs its own Pi host on
+// loopback, and holds the relay socket Adea routes that workspace's Pi turns through. Turns, tools
+// and model keys stay on the machine; Adea only routes.
+//
+// It reconciles on every sign-in or workspace change: the same session and workspace keep what is
+// running, anything else stops it before the next one starts. A machine that cannot pair, has no
+// verified bundle, or targets a non-https cloud runs nothing and says why, once per reconcile.
+import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
+import type { VaultKeyStore } from '../dev-runtime/vault'
+import { startPiHost, piHostDataDir, verifyPiHostBundle, type PiHostBundle } from './host'
+import { derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
+import { pairPiDevice, PiDevicePairingError } from './pairing'
+import { startPiDeviceRelay } from './relay-client'
+
+/**
+ * The pi-host bundle this app version runs, pinned by the Control Plane release it was attached to
+ * and its sha256. Null until the first release carrying the bundle is pinned; a development run
+ * may name a bundle and digest with ADEA_PI_HOST_BUNDLE and ADEA_PI_HOST_BUNDLE_SHA256.
+ */
+export const PI_HOST_BUNDLE_PIN: Readonly<{ release: string; sha256: string }> | null = null
+
+export const PI_HOST_DEFAULT_PORT = 3210
+
+export type PiDeviceStatus =
+  | 'idle'
+  | 'running'
+  | 'no_bundle'
+  | 'insecure_cloud'
+  | 'credential_store_unavailable'
+  | `pairing_${PiDevicePairingError['code']}`
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+export function createPiDeviceManager(
+  options: Readonly<{
+    dataDir: string
+    cloudOrigin: string
+    shellOrigin: string
+    credentialStore: VaultKeyStore
+    bundle: PiHostBundle | undefined
+    readSession: () => DesktopSessionCredential | undefined
+    currentWorkspaceId: () => string | undefined
+    displayName: string
+    platform: string
+    softwareVersion: string
+    port?: number
+    onStatus?: (status: PiDeviceStatus) => void
+    fetchImpl?: typeof fetch
+    start?: Readonly<{ host?: typeof startPiHost; relay?: typeof startPiDeviceRelay }>
+  }>
+): { reconcile(): Promise<PiDeviceStatus>; stop(): void } {
+  const port = options.port ?? PI_HOST_DEFAULT_PORT
+  const startHost = options.start?.host ?? startPiHost
+  const startRelay = options.start?.relay ?? startPiDeviceRelay
+  let running: { key: string; stop(): void } | undefined
+  let queue: Promise<PiDeviceStatus> = Promise.resolve('idle')
+
+  const stopRunning = () => {
+    running?.stop()
+    running = undefined
+  }
+
+  const reconcileOnce = async (): Promise<PiDeviceStatus> => {
+    const session = options.readSession()
+    const workspaceId = options.currentWorkspaceId()
+    if (!session || !workspaceId || !UUID.test(workspaceId)) {
+      stopRunning()
+      return 'idle'
+    }
+    const key = `${session.sessionId}\u0000${workspaceId}`
+    if (running?.key === key) return 'running'
+    stopRunning()
+    if (!options.cloudOrigin.startsWith('https://')) return 'insecure_cloud'
+    if (!options.bundle || !verifyPiHostBundle(options.bundle)) return 'no_bundle'
+    let identity
+    try {
+      identity = derivePiDeviceIdentity(loadPiDeviceSeed(options.credentialStore))
+    } catch {
+      return 'credential_store_unavailable'
+    }
+    let pairing
+    try {
+      pairing = await pairPiDevice({
+        cloudOrigin: options.cloudOrigin,
+        shellOrigin: options.shellOrigin,
+        session,
+        workspaceId,
+        identity,
+        displayName: options.displayName,
+        platform: options.platform,
+        softwareVersion: options.softwareVersion,
+        fetchImpl: options.fetchImpl,
+      })
+    } catch (error) {
+      return error instanceof PiDevicePairingError ? `pairing_${error.code}` : 'pairing_malformed'
+    }
+    // A newer reconcile may have changed the target while pairing was in flight.
+    const latest = options.readSession()
+    if (latest?.sessionId !== session.sessionId || options.currentWorkspaceId() !== workspaceId)
+      return 'idle'
+    const host = startHost({
+      bundle: options.bundle,
+      dataDir: piHostDataDir(options.dataDir, pairing.controlPlaneWorkspaceId),
+      port,
+      cloudOrigin: options.cloudOrigin,
+      pairing,
+      identity,
+    })
+    const relay = startRelay({
+      cloudOrigin: options.cloudOrigin,
+      pairing,
+      identity,
+      hostOrigin: `http://127.0.0.1:${port}`,
+    })
+    running = {
+      key,
+      stop() {
+        relay.stop()
+        host.stop()
+      },
+    }
+    return 'running'
+  }
+
+  return {
+    reconcile() {
+      // Serialized: one machine runs one host, so reconciles never overlap.
+      queue = queue.then(reconcileOnce, reconcileOnce).then((status) => {
+        options.onStatus?.(status)
+        return status
+      })
+      return queue
+    },
+    stop: stopRunning,
+  }
+}
+
+/** The bundle this run uses: the pinned packaged component, or in a development build only, a
+ *  bundle the developer names with its digest. A release build never takes the override. */
+export function resolvePiHostBundle(
+  environment: Record<string, string | undefined>,
+  packagedPath: string | undefined,
+  releaseBuild: boolean
+): PiHostBundle | undefined {
+  const path = environment.ADEA_PI_HOST_BUNDLE
+  const sha256 = environment.ADEA_PI_HOST_BUNDLE_SHA256
+  if (!releaseBuild && path && sha256) return { path, sha256 }
+  if (packagedPath && PI_HOST_BUNDLE_PIN)
+    return { path: packagedPath, sha256: PI_HOST_BUNDLE_PIN.sha256 }
+  return undefined
+}

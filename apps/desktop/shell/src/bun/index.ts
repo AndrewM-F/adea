@@ -13,8 +13,9 @@ import { createWindowOptions } from '@adea-ai/app-framework/window-options'
 import { app, BrowserView, BrowserWindow, Utils } from 'electrobun/bun'
 import { promises as dns } from 'node:dns'
 import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs'
+import { hostname as machineName } from 'node:os'
 import { dirname, join } from 'node:path'
-import { proxyCloudRequest, resolveCloudOrigin } from '../cloud-proxy'
+import { isReleaseDesktopBuild, proxyCloudRequest, resolveCloudOrigin } from '../cloud-proxy'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
 import {
   DESKTOP_AUTH_CALLBACK_READY_EVENT,
@@ -42,6 +43,7 @@ import { createPresentedRuntimeSession } from '../notifications/presented-runtim
 import {
   createCloudIdentityVerifier,
   createDesktopIdentityAuthority,
+  readSealedDesktopSession,
 } from '../dev-runtime/channel/identity'
 import { createIdentityCommandSurface } from '../dev-runtime/channel/identity-commands'
 import { createChannelAuthority } from '../dev-runtime/channel/authority'
@@ -86,6 +88,7 @@ import {
   SIDECAR_COMPONENT_ID,
 } from './boot-supervision'
 import { devSidecarPlan, packagedSidecarPlan, type ShellSidecarPlan } from './boot-sidecar-plan'
+import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
 
 // The client is copied into the bundle (`electrobun.config.ts` build.copy), so
 // the packaged app serves `Resources/app/client`. Running from the repo
@@ -807,9 +810,38 @@ async function runBootSteps(): Promise<void> {
 function queueBootSteps(): void {
   bootSteps = bootSteps.then(runBootSteps, runBootSteps)
 }
+// The machine's own durable Pi agent (pi-device/index.ts): while signed in to a cloud workspace,
+// this machine pairs to it, runs its Pi host on loopback and holds the relay Adea routes that
+// workspace's Pi turns through. Provider keys and turns stay on the machine.
+const piDevice = createPiDeviceManager({
+  dataDir: DATA_DIR,
+  cloudOrigin: CLOUD_ORIGIN,
+  shellOrigin: SHELL_ORIGIN,
+  credentialStore,
+  bundle: resolvePiHostBundle(
+    process.env,
+    packagedManifest.appBundle
+      ? join(dirname(process.execPath), '..', 'Resources', 'components', 'pi-host', 'pi-host.js')
+      : undefined,
+    isReleaseDesktopBuild(CLIENT_ROOT)
+  ),
+  readSession: () => readSealedDesktopSession(DATA_DIR),
+  currentWorkspaceId: () =>
+    identity.identityKind() === 'guest' ? undefined : identity.currentScope().workspaceId,
+  displayName: machineName(),
+  platform: `${process.platform}-${process.arch}`,
+  softwareVersion: APP_VERSION,
+  onStatus: (status) => {
+    if (status !== 'idle' && status !== 'running')
+      console.error(`desktop shell: this machine's Pi host is not running (${status})`)
+  },
+})
+process.on('exit', () => piDevice.stop())
+void piDevice.reconcile()
 identity.onBindingChanged(() => {
   recomposeHost()
   queueBootSteps()
+  void piDevice.reconcile()
 })
 queueBootSteps()
 void host

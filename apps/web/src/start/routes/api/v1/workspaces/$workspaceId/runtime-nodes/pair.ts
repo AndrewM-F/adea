@@ -1,10 +1,13 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import {
   completeRuntimeNodeRegistration,
+  controlPlaneScopeIds,
   findRuntimeNodeChallenge,
   RuntimeNodeError,
 } from '@adea-ai/db'
 
+import { controlPlaneServiceTrust } from '../../../../../../../server/control-plane-credential'
+import { runtimeNodeServiceIssuer } from '../../../../../../../server/lead-product-service-auth'
 import { applicationDatabase } from '../../../../../../../server/database'
 import {
   guardDesktopWorkspaceRequest,
@@ -110,7 +113,15 @@ async function post(request: Request, { params }: { params: { workspaceId: strin
       trustMetadata: parsed.trustMetadata,
       workspaceId,
     })
-    return workspaceJsonResponse({ node }, access.resolution, request, {
+    // What the node's own Pi host needs to serve this workspace: the Control Plane workspace it
+    // answers for and the public key Adea signs those calls with. Both are public identifiers.
+    const scope = await controlPlaneScopeIds(database, { workspaceId })
+    const piHost = {
+      controlPlaneWorkspaceId: scope?.workspaceId ?? null,
+      assertionIssuer: runtimeNodeServiceIssuer(node.controlPlaneRuntimeNodeRefId),
+      serviceTrust: await controlPlaneServiceTrust(),
+    }
+    return workspaceJsonResponse({ node, piHost }, access.resolution, request, {
       headers: { 'cache-control': 'private, no-store' },
     })
   } catch (error) {

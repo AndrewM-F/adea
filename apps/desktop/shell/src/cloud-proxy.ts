@@ -43,6 +43,15 @@ export function resolveCloudOrigin(
   })
 }
 
+/** Whether the client was built as a release: the same target record, already validated by
+ *  `resolveCloudOrigin` at boot. */
+export function isReleaseDesktopBuild(clientRoot: string): boolean {
+  return (
+    parseDesktopTarget(readFileSync(join(clientRoot, DESKTOP_TARGET_FILE), 'utf8')).mode ===
+    'release'
+  )
+}
+
 /** Headers that never travel between the shell process and the cloud. */
 const DROPPED_REQUEST_HEADERS = [
   'accept-encoding',
