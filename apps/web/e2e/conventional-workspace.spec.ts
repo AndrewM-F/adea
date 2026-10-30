@@ -485,7 +485,7 @@ async function mockWorkspace(page: Page, empty = false) {
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('adea:e2e-initialized')) {
       localStorage.clear()
-      localStorage.setItem('theme', 'light')
+      localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'light' }))
       // Explicit returning-user profile for optional-view journeys.
       localStorage.setItem(
         'adea:rail-preferences:v1',
@@ -637,7 +637,7 @@ async function mockConnectedWorkspace(page: Page) {
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('adea:e2e-initialized')) {
       localStorage.clear()
-      localStorage.setItem('theme', 'light')
+      localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'light' }))
       // Explicit existing-user choices; fresh profiles default to Chat and Dev.
       localStorage.setItem(
         'adea:rail-preferences:v1',
@@ -2327,7 +2327,7 @@ test('supports narrow navigation, keyboard search, and dark mode', async ({ page
   await expect(page.getByRole('tooltip')).toHaveCount(0)
 
   await page.evaluate(() => {
-    localStorage.setItem('theme', 'dark')
+    localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'dark' }))
     document.documentElement.classList.remove('light')
     document.documentElement.classList.add('dark')
   })
@@ -2752,7 +2752,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await expect(page).toHaveScreenshot('workspace-settings-light.png', { animations: 'disabled' })
   await page.evaluate(() => {
-    localStorage.setItem('theme', 'dark')
+    localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'dark' }))
     document.documentElement.classList.remove('light')
     document.documentElement.classList.add('dark')
   })
@@ -2767,7 +2767,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
   ).toBe(true)
   await page.setViewportSize({ width: 1280, height: 720 })
   await page.evaluate(() => {
-    localStorage.setItem('theme', 'light')
+    localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'light' }))
     document.documentElement.classList.remove('dark')
     document.documentElement.classList.add('light')
   })
@@ -4982,7 +4982,7 @@ test('Chat conversation surface follows the shared light and dark theme backgrou
       .getByRole('radiogroup', { name: 'Appearance mode', exact: true })
       .getByText(mode, { exact: true })
       .click()
-    // Save persists only a dirty draft: the legacy theme key pins light, so
+    // Save persists only a dirty draft: the seeded appearance document pins light, so
     // the Light iteration is already committed and leaves Save disabled with
     // the mode already on the document; Dark is a real change and saves.
     const save = appearance.getByRole('button', { name: 'Save', exact: true })

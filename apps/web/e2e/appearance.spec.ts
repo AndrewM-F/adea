@@ -62,7 +62,6 @@ for (const saved of [undefined, { version: 99, fonts: { ui: { family: 'geist', s
     })
     await page.addInitScript((preferences) => {
       localStorage.removeItem('appearance')
-      localStorage.removeItem('theme')
       if (preferences) localStorage.setItem('appearance', JSON.stringify(preferences))
     }, saved)
     // Keep the real server-rendered head and stylesheet, while preventing
@@ -99,7 +98,6 @@ test.describe('appearance', () => {
     await page.addInitScript(() => {
       if (window.sessionStorage.getItem('appearance-scenario-cleaned') === '1') return
       window.localStorage.removeItem('appearance')
-      window.localStorage.removeItem('theme')
       window.sessionStorage.setItem('appearance-scenario-cleaned', '1')
     })
     await page.goto('/?view=chat')
@@ -445,16 +443,6 @@ test.describe('appearance', () => {
       await editorElement!.dispose()
     })
   }
-
-  test('the legacy single theme key migrates without flash or deletion', async ({ page }) => {
-    await page.addInitScript(() => {
-      window.localStorage.setItem('theme', 'dark')
-    })
-    await page.reload()
-    await expect(page.locator('html')).toHaveClass(/dark/)
-    expect(await page.evaluate(() => window.localStorage.getItem('theme'))).toBe('dark')
-    expect(await page.evaluate(() => window.localStorage.getItem('appearance'))).toBeNull()
-  })
 })
 
 test.describe('App Library navigation', () => {
@@ -527,7 +515,6 @@ test('a saved catalogue theme paints from the stylesheet and never flashes while
   await page.addInitScript((payload) => {
     if (sessionStorage.getItem('saved-theme-seeded') === '1') return
     sessionStorage.setItem('saved-theme-seeded', '1')
-    localStorage.removeItem('theme')
     localStorage.setItem('appearance', payload)
     // Every frame from the first one records what the page is painted with, so a
     // frame on the default theme while the catalogue is in flight is a failure.
@@ -610,7 +597,6 @@ test('cancel reverts the draft and the OS reduced-motion preference keeps the pa
   // workspace must be loaded before the rail can open the panel.
   await page.addInitScript(() => {
     window.localStorage.removeItem('appearance')
-    window.localStorage.removeItem('theme')
   })
   await page.goto('/?view=chat')
   await expect(page.getByRole('main')).toBeVisible()

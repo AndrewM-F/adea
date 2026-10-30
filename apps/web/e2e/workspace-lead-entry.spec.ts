@@ -147,7 +147,7 @@ async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadS
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('adea:e2e-initialized')) {
       localStorage.clear()
-      localStorage.setItem('theme', 'light')
+      localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'light' }))
       sessionStorage.setItem('adea:e2e-initialized', 'true')
     }
   })

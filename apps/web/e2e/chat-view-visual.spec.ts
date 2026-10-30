@@ -35,7 +35,7 @@ async function applyTheme(page: Page, theme: Theme) {
   await page.emulateMedia({ colorScheme: theme })
   await page.addInitScript((selected: Theme) => {
     localStorage.clear()
-    localStorage.setItem('theme', selected)
+    localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: selected }))
     // Existing-profile screenshots retain their explicit optional views.
     // Fresh Chat/Dev-only preferences are covered by the guest/default gates.
     localStorage.setItem(

@@ -39,7 +39,7 @@ async function mockTwoWorkspaceBootstrap(page: Page) {
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('adea:e2e-initialized')) {
       localStorage.clear()
-      localStorage.setItem('theme', 'light')
+      localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'light' }))
       // Explicit existing-user choices; fresh profiles default to Chat and Dev.
       localStorage.setItem(
         'adea:rail-preferences:v1',

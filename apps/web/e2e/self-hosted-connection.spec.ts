@@ -761,7 +761,10 @@ for (const theme of ['light', 'dark'] as const)
     test(`layout and accessibility at ${width}px in ${theme}`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 1000 })
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
-      await page.addInitScript((mode) => localStorage.setItem('theme', mode), theme)
+      await page.addInitScript(
+        (mode) => localStorage.setItem('appearance', JSON.stringify({ version: 2, mode })),
+        theme
+      )
       const errors = await open(page)
       await inspect(page, '…AAAAAA')
       await page.getByRole('button', { name: 'Connect a host…' }).click()
@@ -814,7 +817,9 @@ test('review screenshots of the states people recover from', async ({ page }) =>
   mkdirSync(SHOTS!, { recursive: true })
   await page.setViewportSize({ width: 1100, height: 1000 })
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
-  await page.addInitScript(() => localStorage.setItem('theme', 'light'))
+  await page.addInitScript(() =>
+    localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'light' }))
+  )
   await open(page)
   const shot = (name: string) =>
     page.screenshot({ path: resolve(SHOTS!, `${name}.png`), fullPage: true })

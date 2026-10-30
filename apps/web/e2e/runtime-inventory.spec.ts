@@ -101,7 +101,10 @@ for (const theme of ['light', 'dark'] as const)
     }, testInfo) => {
       await page.setViewportSize({ width, height: 900 })
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' })
-      await page.addInitScript((mode) => localStorage.setItem('theme', mode), theme)
+      await page.addInitScript(
+        (mode) => localStorage.setItem('appearance', JSON.stringify({ version: 2, mode })),
+        theme
+      )
       const errors = await openInventory(page)
       await page.getByRole('button', { name: 'View runtimes on Home server' }).click()
       await expect(page.getByText('Reported ineligible', { exact: true })).toBeVisible()

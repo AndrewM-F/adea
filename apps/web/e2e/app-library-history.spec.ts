@@ -20,7 +20,7 @@ async function mockWorkspaceBootstrap(page: Page) {
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('adea:e2e-initialized')) {
       localStorage.clear()
-      localStorage.setItem('theme', 'light')
+      localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'light' }))
       // Explicit existing-user choices: Chat and Dev on the rail; Kanban is hidden so it can be enabled in place.
       localStorage.setItem(
         'adea:rail-preferences:v1',

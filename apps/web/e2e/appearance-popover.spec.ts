@@ -27,7 +27,6 @@ for (const width of [1280, 390]) {
       await page.addInitScript(() => {
         if (window.sessionStorage.getItem('appearance-popover-cleaned') === '1') return
         window.localStorage.removeItem('appearance')
-        window.localStorage.removeItem('theme')
         window.sessionStorage.setItem('appearance-popover-cleaned', '1')
       })
       await page.goto('/?view=chat&scene=home')

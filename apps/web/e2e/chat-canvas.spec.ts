@@ -42,7 +42,7 @@ async function openCanvas(
   await page.emulateMedia({ colorScheme: theme })
   await page.addInitScript((selected: string) => {
     localStorage.clear()
-    localStorage.setItem('theme', selected)
+    localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: selected }))
   }, theme)
   await page.route('**/api/workspaces/bootstrap', (route) =>
     route.fulfill({
