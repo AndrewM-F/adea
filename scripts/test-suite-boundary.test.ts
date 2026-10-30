@@ -553,7 +553,7 @@ describe('test suite boundaries', () => {
 
   test('releases the desktop app through the framework workflows pinned at one commit', () => {
     const framework = 'adea-ai/app-framework/.github/workflows/'
-    const pin = '@f55d439b286ad27a98c117789654bda5d649c819'
+    const pin = '@52872d24a467f5a7a8f7a924b5fb9affd2a77b11'
     const releaseConfig = JSON.parse(
       readFileSync(resolve(root, 'apps/desktop/release-config.json'), 'utf8')
     )

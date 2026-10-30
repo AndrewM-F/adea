@@ -37,7 +37,7 @@
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
     "@adea-ai/app-core": "workspace:*",
-    "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.16.6/adea-ai-app-framework-0.16.6.tgz",
+    "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.17.1/adea-ai-app-framework-0.17.1.tgz",
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/audio": "workspace:*",
     "@adea-ai/auth": "workspace:*",
