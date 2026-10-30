@@ -3,7 +3,7 @@
 // Adea's lead calls to the loopback Pi host.
 import { describe, expect, test } from 'bun:test'
 import { createHash, createPublicKey, verify } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -18,6 +18,7 @@ import {
 import {
   PI_HOST_BUNDLE_PIN,
   createPiDeviceManager,
+  readPiHostBundlePin,
   resolvePiHostBundle,
 } from '../shell/src/pi-device/index'
 import {
@@ -39,6 +40,7 @@ import {
   startPiDeviceRelay,
   type RelaySocket,
 } from '../shell/src/pi-device/relay-client'
+import { stagePiHostBundle } from '../scripts/stage-shell.mjs'
 
 const WORKSPACE = '3f1c2f9e-5d4b-4c3a-9b8a-7f6e5d4c3b2a'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
@@ -682,5 +684,99 @@ describe('Pi device manager', () => {
         ? { path: '/Applications/Adea.app/pi-host.js', sha256: PI_HOST_BUNDLE_PIN.sha256 }
         : undefined
     )
+  })
+
+  test('the pin names one workspace release and its sha256, or pins nothing', () => {
+    const sha256 = 'b'.repeat(64)
+    expect(readPiHostBundlePin({ release: 'workspace-v1.134.0', sha256 })).toEqual({
+      release: 'workspace-v1.134.0',
+      sha256,
+    })
+    for (const pin of [
+      null,
+      { release: null, sha256: null },
+      { release: 'workspace-v1.134.0', sha256: 'B'.repeat(64) },
+      { release: 'local-control-plane-v1.44.0', sha256 },
+      { release: 'workspace-v1.134.0-rc.1', sha256 },
+    ])
+      expect(readPiHostBundlePin(pin)).toBeNull()
+  })
+})
+
+describe('the build stages exactly the pinned pi-host bundle', () => {
+  const bytes = Buffer.from('console.log("pi-host")')
+  const sha256 = createHash('sha256').update(bytes).digest('hex')
+  const pin = { release: 'workspace-v1.134.0', sha256 }
+
+  test('downloads the pinned release asset and keeps it only at the pinned digest', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-host-stage-'))
+    try {
+      const urls: string[] = []
+      const fetchImpl = async (url: string) => {
+        urls.push(url)
+        return new Response(bytes)
+      }
+      const target = await stagePiHostBundle({ pin, directory, fetchImpl })
+      expect(urls).toEqual([
+        'https://github.com/adea-ai/control-plane/releases/download/workspace-v1.134.0/pi-host.js',
+      ])
+      expect(readFileSync(target)).toEqual(bytes)
+      // A staged file at the pin is reused without a download.
+      await stagePiHostBundle({ pin, directory, fetchImpl })
+      expect(urls).toHaveLength(1)
+
+      const tampered = async () => new Response('console.log("other")')
+      rmSync(target)
+      await expect(stagePiHostBundle({ pin, directory, fetchImpl: tampered })).rejects.toThrow(
+        'does not match its pinned sha256'
+      )
+      expect(existsSync(target)).toBe(false)
+      // A file on disk that no longer matches is replaced, never shipped.
+      writeFileSync(target, 'console.log("other")')
+      await expect(stagePiHostBundle({ pin, directory, fetchImpl: tampered })).rejects.toThrow(
+        'does not match its pinned sha256'
+      )
+      expect(existsSync(target)).toBe(false)
+      const missing = async () => new Response('', { status: 404 })
+      await expect(stagePiHostBundle({ pin, directory, fetchImpl: missing })).rejects.toThrow(
+        'download failed: 404'
+      )
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('unpinned stages nothing; a malformed pin fails the build', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-host-stage-'))
+    try {
+      const refuse = async () => {
+        throw new Error('no download expected')
+      }
+      writeFileSync(join(directory, 'pi-host.js'), 'stale')
+      expect(
+        await stagePiHostBundle({
+          pin: { release: null, sha256: null },
+          directory,
+          fetchImpl: refuse,
+        })
+      ).toBeUndefined()
+      expect(existsSync(join(directory, 'pi-host.js'))).toBe(false)
+      await expect(
+        stagePiHostBundle({
+          pin: { release: 'workspace-v1.134.0/../x', sha256 },
+          directory,
+          fetchImpl: refuse,
+        })
+      ).rejects.toThrow('malformed')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('the committed pin is what the shell runs', () => {
+    const committed = JSON.parse(
+      readFileSync(join(import.meta.dir, '../shell/src/pi-device/pi-host-pin.json'), 'utf8')
+    )
+    expect(PI_HOST_BUNDLE_PIN).toEqual(readPiHostBundlePin(committed))
   })
 })

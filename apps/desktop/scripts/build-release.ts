@@ -32,7 +32,7 @@ run('bun', ['scripts/client.mjs'], resolve(shellRoot, '..'), {
   ADEA_DESKTOP_RELEASE_BUILD: 'true',
 })
 run('bun', ['install', '--frozen-lockfile'], shellRoot)
-stageShellBuildInputs()
+await stageShellBuildInputs()
 run('node', [join(repositoryRoot, 'scripts', 'verify-release-toolchain.mjs')], shellRoot)
 
 const env = { ...process.env }

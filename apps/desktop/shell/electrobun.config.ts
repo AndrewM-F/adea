@@ -61,6 +61,9 @@ export default {
       // The framework's post-exit update helper (shell/src/bun/index.ts runs
       // it), staged from @adea-ai/app-framework by apps/desktop/scripts.
       'build/update-helper.js': 'update-helper.js',
+      // The device Pi host at the pin in src/pi-device/pi-host-pin.json, downloaded from its
+      // Control Plane release and digest-checked by apps/desktop/scripts; empty while unpinned.
+      'build/pi-host': 'pi-host',
     },
     mac: {
       ...cef.build.mac,

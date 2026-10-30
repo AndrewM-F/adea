@@ -30,8 +30,8 @@ const client = spawnSync('bun', ['run', 'shell:client:build'], {
 })
 if (client.status !== 0) process.exit(client.status ?? 1)
 
-// The sidecar bundle and the framework's update helper the copy stage packages.
-stageShellBuildInputs()
+// The sidecar bundle, the framework's update helper and the pinned Pi host the copy stage packages.
+await stageShellBuildInputs()
 
 const run = spawnSync('bunx', ['--bun', 'electrobun', mode === 'dev' ? 'dev' : 'build'], {
   cwd: shellRoot,

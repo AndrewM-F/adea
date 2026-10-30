@@ -11,14 +11,31 @@ import type { VaultKeyStore } from '../dev-runtime/vault'
 import { startPiHost, piHostDataDir, verifyPiHostBundle, type PiHostBundle } from './host'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
 import { pairPiDevice, PiDevicePairingError } from './pairing'
+import piHostPin from './pi-host-pin.json'
 import { startPiDeviceRelay } from './relay-client'
 
 /**
- * The pi-host bundle this app version runs, pinned by the Control Plane release it was attached to
- * and its sha256. Null until the first release carrying the bundle is pinned; a development run
- * may name a bundle and digest with ADEA_PI_HOST_BUNDLE and ADEA_PI_HOST_BUNDLE_SHA256.
+ * The pi-host bundle this app version runs, pinned (pi-host-pin.json) by the Control Plane release
+ * it was attached to and its sha256; the desktop build stages exactly that file into the app. Null
+ * until the first release carrying the bundle is pinned; a development run may name a bundle and
+ * digest with ADEA_PI_HOST_BUNDLE and ADEA_PI_HOST_BUNDLE_SHA256.
  */
-export const PI_HOST_BUNDLE_PIN: Readonly<{ release: string; sha256: string }> | null = null
+export const PI_HOST_BUNDLE_PIN = readPiHostBundlePin(piHostPin)
+
+/** The pin, only when it names a workspace release and a sha256; anything else pins nothing. */
+export function readPiHostBundlePin(
+  value: unknown
+): Readonly<{ release: string; sha256: string }> | null {
+  const { release, sha256 } = (value ?? {}) as { release?: unknown; sha256?: unknown }
+  if (
+    typeof release !== 'string' ||
+    !/^workspace-v\d+\.\d+\.\d+$/.test(release) ||
+    typeof sha256 !== 'string' ||
+    !/^[0-9a-f]{64}$/.test(sha256)
+  )
+    return null
+  return Object.freeze({ release, sha256 })
+}
 
 export const PI_HOST_DEFAULT_PORT = 3210
 

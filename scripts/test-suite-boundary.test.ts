@@ -662,10 +662,14 @@ describe('test suite boundaries', () => {
     const stage = readFileSync(resolve(root, 'apps/desktop/scripts/stage-shell.mjs'), 'utf8')
     expect(stage).toContain('src/dev-runtime/terminal/sidecar/entry.ts')
     expect(stage).toContain('@adea-ai/app-framework/update-helper.js')
+    // The device Pi host is staged only at its pinned release and digest.
+    expect(stage).toContain('pi-host-pin.json')
+    expect(stage).toContain('does not match its pinned sha256')
     const electrobunConfig = readFileSync(
       resolve(root, 'apps/desktop/shell/electrobun.config.ts'),
       'utf8'
     )
+    expect(electrobunConfig).toContain("'build/pi-host': 'pi-host'")
     expect(electrobunConfig).toContain("import desktopPackage from '../package.json'")
     expect(electrobunConfig).toContain(
       'process.env.ADEA_APP_RELEASE_VERSION ?? desktopPackage.version'

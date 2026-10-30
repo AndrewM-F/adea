@@ -821,7 +821,8 @@ const piDevice = createPiDeviceManager({
   bundle: resolvePiHostBundle(
     process.env,
     packagedManifest.appBundle
-      ? join(dirname(process.execPath), '..', 'Resources', 'components', 'pi-host', 'pi-host.js')
+      ? // Where electrobun.config.ts ships the staged bundle, under `Resources/app`.
+        join(dirname(process.execPath), '..', 'Resources', 'app', 'pi-host', 'pi-host.js')
       : undefined,
     isReleaseDesktopBuild(CLIENT_ROOT)
   ),
