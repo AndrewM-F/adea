@@ -4,6 +4,7 @@ import type {
   ApiModelConnectionsResponse,
   ApiWorkspaceModelDefaults,
 } from '@adea-ai/api-client/model-connections'
+import { readDirectLaunchModel } from '../../src/direct-session-model'
 import { projectWorkspaceLeadSetup } from '../../src/workspace-lead-setup'
 
 const connectionRef = `mconn_${'a'.repeat(32)}`
@@ -119,5 +120,48 @@ describe('lead-specific setup projection', () => {
     expect(result.state).toBe('setup_ready')
     if (result.state === 'setup_ready')
       expect(result.model.choice.providerModel).toBe('fixture-model')
+  })
+
+  test('a blocked lead never blocks a direct session: it keeps its own role and model', async () => {
+    const directConnection = `mconn_${'b'.repeat(32)}`
+    const connections: ApiModelConnectionsResponse = {
+      ...inventory(false),
+      connections: [
+        ...inventory(false).connections,
+        {
+          ...inventory(true).connections[0]!,
+          connectionRef: directConnection,
+          models: [
+            {
+              providerModel: 'direct-model',
+              readiness: { ready: true, reasonCode: 'READY', remedy: null },
+            },
+          ],
+        },
+      ],
+    }
+    const withDirect: ApiWorkspaceModelDefaults = {
+      ...defaults,
+      direct: { connectionRef: directConnection, providerModel: 'direct-model' },
+    }
+    expect(projectWorkspaceLeadSetup({ lead, connections, defaults: withDirect }).state).toBe(
+      'funding_blocked'
+    )
+    const client = (value: ApiWorkspaceModelDefaults | null) => ({
+      getWorkspaceModelDefaults: async () => ({
+        availability: 'available' as const,
+        canManage: true,
+        defaults: value,
+      }),
+      listModelConnections: async () => connections,
+    })
+    expect(await readDirectLaunchModel(client(withDirect), 'workspace-1')).toEqual({
+      kind: 'model',
+      modelId: 'direct-model',
+    })
+    // With no direct default, the session starts on the harness default, whatever the lead's state.
+    expect(await readDirectLaunchModel(client(defaults), 'workspace-1')).toEqual({
+      kind: 'harness_default',
+    })
   })
 })
