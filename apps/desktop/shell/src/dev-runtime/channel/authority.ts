@@ -6,7 +6,7 @@
 // required capability set from the operation registry, and issues/consumes
 // single-use stream grants for the full-duplex channel. Audit records and
 // counters are secret-free by construction.
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 
 import {
   decodeAuthorizedDevFrame,
@@ -29,7 +29,8 @@ import {
   type DevStreamProtocol,
   type Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
-import { isTrustedLoopbackRequest, type TrustedLoopbackPolicy } from './loopback'
+import { createChannelProofVerifier } from '@adea-ai/app-framework/channel-proof'
+import { matchesLoopbackOrigin, type LoopbackPolicy } from '@adea-ai/app-framework/loopback-policy'
 
 export const LEGACY_INVOKE_PROOF_CONTEXT = 'adea-invoke-v1'
 
@@ -247,10 +248,7 @@ export function createChannelAuthority(options?: {
   assertCommandAllowed?: (command: DevCommand) => void
 }) {
   const now = options?.now ?? (() => Date.now())
-  const policy: TrustedLoopbackPolicy = {
-    shellHost: options!.shellHost,
-    shellOrigin: options!.shellOrigin,
-  }
+  const policy: LoopbackPolicy = { host: options!.shellHost, origin: options!.shellOrigin }
 
   let bootstrap: { value: string; consumed: boolean } | undefined
   const channels = new Map<string, ChannelRecord>()
@@ -455,21 +453,43 @@ export function createChannelAuthority(options?: {
 
   // ── Authenticated legacy invoke (the guarded /__adea/invoke path) ────────
 
-  function legacyProofMessage(input: {
-    channelId: string
-    clientCredentialId: string
-    nonce: string
-    timestampMs: string
-    bodySha256: string
-  }): string {
-    return [
-      LEGACY_INVOKE_PROOF_CONTEXT,
-      input.channelId,
-      input.clientCredentialId,
-      input.nonce,
-      input.timestampMs,
-      input.bodySha256,
-    ].join('\u001f')
+  // The framework verifier owns the proof wire format, skew and replay window;
+  // `channelFor` above keeps the unknown/expired credential refusals distinct.
+  const legacyProofs = createChannelProofVerifier<undefined>({
+    now,
+    context: LEGACY_INVOKE_PROOF_CONTEXT,
+    maxNonces: MAX_NONCES_PER_KEY,
+    maxBodyBytes: MAX_CONTROL_BYTES,
+    resolve: ({ channelId, credentialId }) => {
+      const channel = channels.get(channelId)
+      if (!channel || channel.clientCredentialId !== credentialId) return undefined
+      return { secret: channel.secret, expiresAt: channel.expiresAt, principal: undefined }
+    },
+  })
+
+  function legacyProofRejection(
+    code: 'unauthenticated' | 'expired' | 'replay' | 'capacity' | 'invalid'
+  ): ChannelRejection {
+    switch (code) {
+      case 'expired':
+        counters.tokenExpired += 1
+        return new ChannelRejection(
+          'token_expired',
+          'request timestamp outside the clock skew',
+          401
+        )
+      case 'replay':
+        counters.replayRejected += 1
+        return new ChannelRejection('replay_rejected', 'nonce was already consumed', 401)
+      case 'capacity':
+        return new ChannelRejection('limit_exceeded', 'too many pending request nonces', 429)
+      case 'invalid':
+        counters.channelUnauthenticated += 1
+        return new ChannelRejection('channel_unauthenticated', 'malformed request credential', 401)
+      case 'unauthenticated':
+        counters.identityMismatch += 1
+        return new ChannelRejection('identity_mismatch', 'request proof did not verify', 403)
+    }
   }
 
   function header(headers: Record<string, string | undefined>, name: string): string {
@@ -495,29 +515,16 @@ export function createChannelAuthority(options?: {
     const nonce = header(input.headers, 'x-adea-nonce')
     const timestampMs = header(input.headers, 'x-adea-timestamp')
     const proof = header(input.headers, 'x-adea-proof')
-    const channel = channelFor({ channelId, clientCredentialId })
-    const at = now()
-    const sentAt = Number(timestampMs)
-    if (!Number.isSafeInteger(sentAt) || Math.abs(at - sentAt) > CLOCK_SKEW_MS) {
-      counters.tokenExpired += 1
-      throw new ChannelRejection('token_expired', 'request timestamp outside the clock skew', 401)
-    }
-    consumeNonce(`${clientCredentialId}\u0000\u0000\u0000`, nonce, sentAt + CLOCK_SKEW_MS)
-    const bodySha256 = createHash('sha256').update(input.body, 'utf8').digest('hex')
-    const expected = hmac(
-      channel.secret,
-      legacyProofMessage({
-        channelId,
-        clientCredentialId,
-        nonce,
-        timestampMs,
-        bodySha256,
-      })
-    )
-    if (!constantTimeEqual(expected, Buffer.from(proof, 'base64url'))) {
-      counters.identityMismatch += 1
-      throw new ChannelRejection('identity_mismatch', 'request proof did not verify', 403)
-    }
+    channelFor({ channelId, clientCredentialId })
+    const verdict = legacyProofs.verify({
+      channelId,
+      credentialId: clientCredentialId,
+      nonce,
+      timestamp: timestampMs,
+      proof,
+      body: input.body,
+    })
+    if (!verdict.ok) throw legacyProofRejection(verdict.code)
     return { channelId, clientCredentialId }
   }
 
@@ -1155,7 +1162,7 @@ export function createChannelAuthority(options?: {
     origin?: string | null
     secFetchSite?: string | null
   }): boolean {
-    const trusted = isTrustedLoopbackRequest(context, policy)
+    const trusted = matchesLoopbackOrigin(context, policy)
     if (!trusted) counters.originRefused += 1
     return trusted
   }
@@ -1164,7 +1171,6 @@ export function createChannelAuthority(options?: {
     issueLaunchBootstrap,
     handshake,
     authenticateLegacyRequest,
-    legacyProofMessage,
     execute,
     reauthorizeCommand,
     inFlightCommands: (scope: Scope) => inFlight.get(scopeKey(scope)) ?? 0,

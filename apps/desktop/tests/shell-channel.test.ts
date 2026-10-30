@@ -19,7 +19,6 @@ import {
   createChannelAuthority,
   LEGACY_INVOKE_PROOF_CONTEXT,
 } from '../shell/src/dev-runtime/channel/authority'
-import { isTrustedLoopbackRequest } from '../shell/src/dev-runtime/channel/loopback'
 import { createChannelGateway, type BridgeResult } from '../shell/src/dev-runtime/channel/server'
 import { createStreamInbound, encodeStreamFrame } from '../shell/src/dev-runtime/channel/wire'
 import { createCommandSurface } from '../shell/src/commands'
@@ -47,39 +46,47 @@ function handshakePayload(bootstrap: string, at = Date.now()) {
 }
 
 describe('trusted loopback gate', () => {
-  const policy = { shellHost: `${SHELL_HOST}:4789`, shellOrigin: SHELL_ORIGIN }
+  const authority = createChannelAuthority({
+    shellHost: `${SHELL_HOST}:4789`,
+    shellOrigin: SHELL_ORIGIN,
+  })
+  const isTrustedLoopbackRequest = authority.isTrustedRequest
 
   test('accepts only the app window origin, including requests without fetch metadata', () => {
     expect(
-      isTrustedLoopbackRequest(
-        { host: `${SHELL_HOST}:4789`, origin: SHELL_ORIGIN, secFetchSite: 'same-origin' },
-        policy
-      )
+      isTrustedLoopbackRequest({
+        host: `${SHELL_HOST}:4789`,
+        origin: SHELL_ORIGIN,
+        secFetchSite: 'same-origin',
+      })
     ).toBe(true)
     expect(
-      isTrustedLoopbackRequest(
-        { host: `${SHELL_HOST}:4789`, origin: SHELL_ORIGIN, secFetchSite: 'none' },
-        policy
-      )
+      isTrustedLoopbackRequest({
+        host: `${SHELL_HOST}:4789`,
+        origin: SHELL_ORIGIN,
+        secFetchSite: 'none',
+      })
     ).toBe(true)
-    expect(isTrustedLoopbackRequest({ host: `${SHELL_HOST}:4789` }, policy)).toBe(false)
+    expect(isTrustedLoopbackRequest({ host: `${SHELL_HOST}:4789` })).toBe(false)
   })
 
   test('refuses rebinding, cross-origin pages, and hostile fetch metadata', () => {
     // DNS rebinding: the page's origin resolves to loopback but says so.
-    expect(isTrustedLoopbackRequest({ host: 'evil.example:4789' }, policy)).toBe(false)
+    expect(isTrustedLoopbackRequest({ host: 'evil.example:4789' })).toBe(false)
     // A cross-origin page in any browser context.
     expect(
-      isTrustedLoopbackRequest(
-        { host: `${SHELL_HOST}:4789`, origin: 'http://evil.example', secFetchSite: 'cross-site' },
-        policy
-      )
+      isTrustedLoopbackRequest({
+        host: `${SHELL_HOST}:4789`,
+        origin: 'http://evil.example',
+        secFetchSite: 'cross-site',
+      })
     ).toBe(false)
     expect(
-      isTrustedLoopbackRequest(
-        { host: `${SHELL_HOST}:4789`, origin: 'null', secFetchSite: 'cross-site' },
-        policy
-      )
+      isTrustedLoopbackRequest({
+        host: `${SHELL_HOST}:4789`,
+        origin: 'null',
+        secFetchSite: 'cross-site',
+      })
     ).toBe(false)
   })
 })

@@ -4,7 +4,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { devOperationDefinitions, decodeDevCommand } from '../../../packages/types/src/dev-runtime'
-import { isTrustedLoopbackRequest } from '../shell/src/dev-runtime/channel/loopback'
+import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
 
 const SHELL_HOST = '127.0.0.1:4789'
 const SHELL_ORIGIN = `http://${SHELL_HOST}`
@@ -57,10 +57,9 @@ describe('M10 privileged command matrix', () => {
       [{ host: SHELL_HOST, origin: 'null', secFetchSite: 'cross-site' }, false],
     ] as const
 
+    const authority = createChannelAuthority({ shellHost: SHELL_HOST, shellOrigin: SHELL_ORIGIN })
     for (const [request, expected] of cases) {
-      expect(
-        isTrustedLoopbackRequest(request, { shellHost: SHELL_HOST, shellOrigin: SHELL_ORIGIN })
-      ).toBe(expected)
+      expect(authority.isTrustedRequest(request)).toBe(expected)
     }
   })
 
