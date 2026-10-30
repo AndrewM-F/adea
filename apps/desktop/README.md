@@ -82,6 +82,10 @@ the shell loads exactly one client source. Two variants were considered:
    the shell keeps working from its own bundle, and the deployed web app and the
    desktop client cannot drift into different component trees.
 
+The bundled client asset server is provided by the pinned `@adea-ai/app-framework`
+package. The Adea adapter keeps the Agent Sim payload exclusion as application
+policy; the framework does not grant bridge access or replace the channel gate.
+
 The bridge is injected server-side into the served HTML (`/__adea/bridge.js`),
 and commands are dispatched to the shell's registry (`/__adea/invoke` →
 `shell/src/commands.ts`). The client half lives in

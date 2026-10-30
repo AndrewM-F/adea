@@ -9,6 +9,7 @@ import { serveDesktopClient } from '../client-assets'
 // global: it is verified against the cloud from the app's own signed bind
 // request and enforced at the gate before any privileged dispatch.
 import { constructPartitionedWindow } from '@adea-ai/app-framework/partitioned-window'
+import { createWindowOptions } from '@adea-ai/app-framework/window-options'
 import { app, BrowserView, BrowserWindow, Utils } from 'electrobun/bun'
 import { promises as dns } from 'node:dns'
 import { existsSync, lstatSync, rmSync } from 'node:fs'
@@ -869,20 +870,13 @@ const nativeWindow = constructPartitionedWindow({
   partition: nativeAcceptanceProfile?.partition,
   construct: () =>
     new BrowserWindow({
-      title: 'Adea',
-      // The client draws themed chrome; native macOS controls remain native.
-      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
-      // hiddenInset parks the lights at a 16px center (accessibility-tree check:
-      // y:4 measures a 20px center), while the 48px top bar centers its controls
-      // at 24px; y:8 puts the native buttons on that row.
-      trafficLightOffset: process.platform === 'darwin' ? { x: 0, y: 8 } : undefined,
-      // The appearance sheet's Frosted glass makes the whole window see-through
-      // (macOS); the persisted preference applies at creation, so a change lands
-      // on relaunch.
-      transparent: windowTransparentFor(DATA_DIR, process.platform),
+      ...createWindowOptions({
+        title: 'Adea',
+        url: `http://127.0.0.1:${PORT}/`,
+        platform: process.platform,
+        transparent: windowTransparentFor(DATA_DIR, process.platform),
+      }),
       ...nativeWindowProfileOptions(nativeAcceptanceProfile),
-      url: `http://127.0.0.1:${PORT}/`,
-      frame: { width: 1280, height: 840, x: 120, y: 90 },
     }),
 })
 if (nativeAcceptanceProfile) {
