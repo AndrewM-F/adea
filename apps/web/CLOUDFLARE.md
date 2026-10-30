@@ -243,7 +243,11 @@ change that trust surface. Desktop auth uses its separate loopback-origin policy
 
 Both deploy configurations keep the live `octy.ink` custom domain,
 `workers_dev: false` / `workersDev: false`, and preview URLs enabled behind
-account Access. Access covers preview URLs, not the public product/custom domains.
+account Access. The account has both an all-preview application and an
+`octy-web - Cloudflare Workers` Access application targeting the product Worker.
+Anonymous product requests can therefore redirect to Access before reaching app
+auth. Preserve that gate during deployment; an anonymous redirect is not proof of
+a broken credential or a successful app login.
 No new hostname, route, Access policy or desktop permission is introduced.
 The pinned cf CLI normalizes live domain/send-email metadata for strict deploy
 comparison. Strict comparison remains enabled; inspect and authorize actual

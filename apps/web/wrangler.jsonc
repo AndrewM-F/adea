@@ -68,7 +68,7 @@
   "durable_objects": {
     "bindings": [{ "name": "PI_DEVICE_RELAY", "class_name": "PiDeviceRelay" }],
   },
-  "migrations": [{ "tag": "v1-pi-device-relay", "new_sqlite_classes": ["PiDeviceRelay"] }],
+  "exports": { "PiDeviceRelay": { "type": "durable-object", "storage": "sqlite" } },
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,

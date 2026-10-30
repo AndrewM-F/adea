@@ -60,14 +60,17 @@ describe('cloudflare.config.ts preview isolation', () => {
       text.replace(/^\s*\/\/.*$/gmu, '').replace(/,(\s*[}\]])/gu, '$1')
     ) as {
       durable_objects: { bindings: unknown[] }
-      migrations: { tag: string; new_sqlite_classes: string[] }[]
+      exports: Record<string, unknown>
+      migrations?: unknown
     }
     expect(wrangler.durable_objects.bindings).toEqual([
       { name: 'PI_DEVICE_RELAY', class_name: 'PiDeviceRelay' },
     ])
-    expect(wrangler.migrations).toEqual([
-      { tag: 'v1-pi-device-relay', new_sqlite_classes: ['PiDeviceRelay'] },
-    ])
+    expect(wrangler.exports).toEqual(production.worker.exports)
+    expect(wrangler.exports).toEqual({
+      PiDeviceRelay: { type: 'durable-object', storage: 'sqlite' },
+    })
+    expect(wrangler.migrations).toBeUndefined()
   })
 
   test('the release deployment enables incoming request cancellation', () => {
