@@ -13,6 +13,8 @@ import { PanelRightClose } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
 import { ApprovalPending, ApprovalRequests, type ApprovalRequest } from './approval-requests'
+import type { CortanaProposalView } from './cortana-add-on'
+import { CortanaMemoryProposals } from './cortana-memory-proposals'
 import { LeadApprovalDecision, pendingLeadApprovals } from './lead-approval-decision'
 import { LeadChildJobs } from './lead-child-jobs'
 import { MachinePicker } from './machine-picker'
@@ -81,6 +83,12 @@ export function AgentThreads(props: {
   }>
   /** Whether the viewer owns the workspace, so decides a lead's governed effects; others read them. */
   isOwner?: boolean
+  /** Memories agents proposed for Cortana; given only while the Cortana add-on is active. */
+  memoryProposals?: Readonly<{
+    proposals: readonly CortanaProposalView[]
+    onDecide: (view: CortanaProposalView, decision: 'approved' | 'rejected') => Promise<unknown>
+    onReconcile: (view: CortanaProposalView) => Promise<unknown>
+  }>
   /** This browser's access to the workspace's history, while the main machine has not approved it. */
   access?: Readonly<{ state: RelayAccessState | undefined; onReview?: () => void }>
   onClose: () => void
@@ -218,6 +226,16 @@ export function AgentThreads(props: {
               requests={approvals().requests}
               onApprove={approvals().onApprove}
               onDeny={approvals().onDeny}
+            />
+          )}
+        </Show>
+        <Show when={props.memoryProposals}>
+          {(memory) => (
+            <CortanaMemoryProposals
+              proposals={memory().proposals}
+              canDecide={props.isOwner === true}
+              onDecide={memory().onDecide}
+              onReconcile={memory().onReconcile}
             />
           )}
         </Show>

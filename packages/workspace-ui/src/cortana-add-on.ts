@@ -1,3 +1,5 @@
+import { createSignal, onCleanup, onMount, type Accessor } from 'solid-js'
+
 import type { WorkspacePlugin } from './platform'
 
 /**
@@ -259,5 +261,57 @@ export function cortanaProposalStatusCopy(state: CortanaProposalState['state']):
       return 'Saved to Cortana memory'
     case 'write_refused':
       return 'Not saved: Cortana refused the write'
+  }
+}
+
+/**
+ * The host's link to the Cortana add-on's proposal routes. The desktop host
+ * offers it only while the add-on is active, so the review card exists only
+ * then. `decide` posts `cortanaProposalDecision` with the owner's refs and
+ * applies an approval; `reconcile` asks whether a parked write landed.
+ */
+export type CortanaMemoryProposalService = Readonly<{
+  list(): Promise<readonly CortanaProposalView[]>
+  decide(view: CortanaProposalView, decision: 'approved' | 'rejected'): Promise<void>
+  reconcile(view: CortanaProposalView): Promise<void>
+}>
+
+const PROPOSAL_POLL_MS = 5_000
+
+/** The add-on's proposals for the Agent view to review; none without a service. */
+export function useCortanaMemoryProposals(
+  service: CortanaMemoryProposalService | undefined
+): Readonly<{
+  proposals: Accessor<readonly CortanaProposalView[]>
+  decide(view: CortanaProposalView, decision: 'approved' | 'rejected'): Promise<void>
+  reconcile(view: CortanaProposalView): Promise<void>
+}> {
+  const [proposals, setProposals] = createSignal<readonly CortanaProposalView[]>([])
+  async function refresh() {
+    if (!service) return
+    try {
+      setProposals(await service.list())
+    } catch {
+      setProposals([])
+    }
+  }
+  // A failed action rejects so the card says nothing changed; the list is read again either way.
+  async function act(action: () => Promise<void>) {
+    try {
+      await action()
+    } finally {
+      await refresh()
+    }
+  }
+  onMount(() => {
+    if (!service) return
+    void refresh()
+    const timer = setInterval(() => void refresh(), PROPOSAL_POLL_MS)
+    onCleanup(() => clearInterval(timer))
+  })
+  return {
+    proposals,
+    decide: (view, decision) => act(() => service!.decide(view, decision)),
+    reconcile: (view) => act(() => service!.reconcile(view)),
   }
 }

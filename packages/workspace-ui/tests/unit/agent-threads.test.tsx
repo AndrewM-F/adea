@@ -445,3 +445,101 @@ test.each([
     ],
   ])
 })
+
+const memoryProposal = (state: 'pending_approval' | 'reconciliation_required') =>
+  ({
+    record: {
+      proposal: {
+        contract_version: 'cortana.memory-proposal.v1',
+        proposal_id: 'p1',
+        mapping_ref: 'map_1',
+        principal_ref: 'agent-a',
+        project_ref: 'proj-a',
+        idempotency_key: 'p1',
+        content_type: 'semantic',
+        title: 'Release host',
+        content: 'The release deploy runs from the staging host.',
+        provenance: {},
+        acl: ['proj-a'],
+        created_at: '2026-10-31T00:00:00Z',
+        expires_at: '2026-11-02T00:00:00Z',
+        proposal_digest: 'c'.repeat(64),
+      },
+      state: { state },
+      updated_at: '2026-10-31T00:00:00Z',
+    },
+  }) as never
+
+test.each([
+  [true, 'Save memory: Release host'],
+  [false, undefined],
+] as const)(
+  'Cortana memory proposals sit with the approvals while the add-on is active (owner %p)',
+  async (isOwner, saveLabel) => {
+    const decided: string[] = []
+    const root = document.createElement('div')
+    document.body.append(root)
+    dispose = render(
+      () => (
+        <AgentThreads
+          client={{ getChannelLeadTurns: async () => ({ leadTurns: [] }) } as never}
+          workspaceId="w"
+          channelId="c"
+          isOwner={isOwner}
+          approvals={{
+            requests: [{ id: 'r', kind: 'machine', name: 'Pixel 9', code: 'ABCD' }],
+            onApprove: async () => undefined,
+            onDeny: async () => undefined,
+          }}
+          memoryProposals={{
+            proposals: [memoryProposal('pending_approval')],
+            onDecide: async (_view, decision) => {
+              decided.push(decision)
+            },
+            onReconcile: async () => undefined,
+          }}
+          onClose={() => undefined}
+        />
+      ),
+      root
+    )
+    await settle()
+    const body = document.querySelector('.workspace-threads__body')!
+    const sections = [...body.querySelectorAll(':scope > section')].map((section) =>
+      section.getAttribute('aria-label')
+    )
+    expect(sections.slice(0, 2)).toEqual(['Requests', 'Memories to review'])
+    const save = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Save memory: Release host"]'
+    )
+    if (saveLabel) {
+      save!.click()
+      await settle()
+      expect(decided).toEqual(['approved'])
+    } else {
+      expect(save).toBeNull()
+      expect(body.textContent).toContain('Waiting for the workspace owner.')
+      // The status speaks to the owner ("your approval"), so members never see it.
+      expect(body.textContent).not.toContain('Waiting for your approval')
+    }
+  }
+)
+
+test('without the Cortana add-on there is no memory review', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={{ getChannelLeadTurns: async () => ({ leadTurns: [] }) } as never}
+        workspaceId="w"
+        channelId="c"
+        isOwner
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  expect(document.querySelector('[aria-label="Memories to review"]')).toBeNull()
+})

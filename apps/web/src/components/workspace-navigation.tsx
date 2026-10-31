@@ -62,6 +62,7 @@ import type { WorkspaceSettingsPanelProps } from '@adea-ai/workspace-ui/workspac
 import { createProjectShare, ProjectShareHost } from '@adea-ai/workspace-ui/project-share'
 import { updatePending } from '@adea-ai/workspace-ui/update-pending'
 import { relayApprovalRequest } from '@adea-ai/workspace-ui/approval-requests'
+import { useCortanaMemoryProposals } from '@adea-ai/workspace-ui/cortana-add-on'
 import { useRelayApprovals } from '@adea-ai/workspace-ui/relay-approvals'
 import { relaySessionAccess, useRelayAccess } from '@adea-ai/workspace-ui/relay-access'
 import {
@@ -715,6 +716,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // closed Threads counts them on its toggle so none waits unseen.
   const relayApprovals = useRelayApprovals(props.services.relayApprovals)
   const approvalRequests = createMemo(() => relayApprovals.approvals().map(relayApprovalRequest))
+  const memoryProposals = useCortanaMemoryProposals(props.services.cortanaMemoryProposals)
   // A browser reads the workspace's history only once the main machine approves it; while Threads
   // is open it says so above every thread. The desktop holds its own keys and never asks.
   const relayAccessRead = createMemo(() => {
@@ -1829,6 +1831,15 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                           requests: approvalRequests(),
                           onApprove: relayApprovals.approve,
                           onDeny: relayApprovals.deny,
+                        }
+                      : undefined
+                  }
+                  memoryProposals={
+                    props.services.cortanaMemoryProposals
+                      ? {
+                          proposals: memoryProposals.proposals(),
+                          onDecide: memoryProposals.decide,
+                          onReconcile: memoryProposals.reconcile,
                         }
                       : undefined
                   }

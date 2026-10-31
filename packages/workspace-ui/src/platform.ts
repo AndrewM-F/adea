@@ -1,3 +1,4 @@
+import type { CortanaMemoryProposalService } from './cortana-add-on'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
 import type {
@@ -409,6 +410,8 @@ export type WorkspacePlatformServices = Readonly<{
   privateContent?: PrivateContentResolver
   /** Desktop-only: the main machine's approvals of members' sessions. */
   relayApprovals?: RelayApprovalService
+  /** Desktop-only, and only while the Cortana add-on is active: memories agents proposed. */
+  cortanaMemoryProposals?: CortanaMemoryProposalService
   plugins?: WorkspacePluginsProvider
   settings?: WorkspaceSettingsProvider
   transcription?: TranscriptionProvider

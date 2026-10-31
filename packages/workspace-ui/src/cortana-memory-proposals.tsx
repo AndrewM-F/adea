@@ -54,7 +54,11 @@ export function CortanaMemoryProposals(props: CortanaMemoryProposalsProps) {
                 <li class="workspace-threads__request">
                   <p class="text-sm font-medium">{proposal.title}</p>
                   <p class="text-sm">{proposal.content}</p>
-                  <p class="text-muted-foreground text-xs">{cortanaProposalStatusCopy(state())}</p>
+                  <Show when={props.canDecide}>
+                    <p class="text-muted-foreground text-xs">
+                      {cortanaProposalStatusCopy(state())}
+                    </p>
+                  </Show>
                   <Show when={failure() === id}>
                     <EmptyDescription role="alert">
                       That did not work. Nothing changed. Try again.

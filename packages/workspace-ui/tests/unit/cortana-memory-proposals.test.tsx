@@ -116,3 +116,49 @@ test('nothing renders when no proposal needs the owner', () => {
   })
   expect(document.querySelector('section')).toBeNull()
 })
+
+test('the hook reads the add-on, decides through it, and reads again after each action', async () => {
+  const { createRoot } = await import('solid-js')
+  const { useCortanaMemoryProposals } = await import('../../src/cortana-add-on')
+  let queue: View[] = [view('p1', { state: 'pending_approval' })]
+  const calls: string[] = []
+  const service = {
+    list: async () => {
+      calls.push('list')
+      return queue
+    },
+    decide: async (proposal: View, decision: 'approved' | 'rejected') => {
+      calls.push(`decide:${proposal.record.proposal.proposal_id}:${decision}`)
+      queue = []
+    },
+    reconcile: async () => {
+      calls.push('reconcile')
+      throw new Error('unreachable')
+    },
+  }
+  let hook!: ReturnType<typeof useCortanaMemoryProposals>
+  const stop = createRoot((done) => {
+    hook = useCortanaMemoryProposals(service)
+    return done
+  })
+  await settle()
+  expect(hook.proposals().map((item) => item.record.proposal.proposal_id)).toEqual(['p1'])
+  await hook.decide(hook.proposals()[0]!, 'approved')
+  expect(hook.proposals()).toEqual([])
+  await expect(hook.reconcile(view('p2', { state: 'reconciliation_required' }))).rejects.toThrow()
+  expect(calls).toEqual(['list', 'decide:p1:approved', 'list', 'reconcile', 'list'])
+  stop()
+})
+
+test('without a service the hook holds no proposals', async () => {
+  const { createRoot } = await import('solid-js')
+  const { useCortanaMemoryProposals } = await import('../../src/cortana-add-on')
+  let hook!: ReturnType<typeof useCortanaMemoryProposals>
+  const stop = createRoot((done) => {
+    hook = useCortanaMemoryProposals(undefined)
+    return done
+  })
+  await settle()
+  expect(hook.proposals()).toEqual([])
+  stop()
+})
