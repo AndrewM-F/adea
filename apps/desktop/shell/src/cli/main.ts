@@ -24,6 +24,13 @@ import {
 } from './secret-store'
 import { startServe, type ServeHandle } from './serve'
 import {
+  installService,
+  selfCommand,
+  servicePlan,
+  uninstallService,
+  type ServiceRunner,
+} from './service'
+import {
   beginCliSignIn,
   CLI_SHELL_ORIGIN,
   createCliSessionBroker,
@@ -65,6 +72,9 @@ Usage:
   adea status [--json]        show sign-in, workspace and serve state
   adea sessions               list browser or phone sessions waiting for approval
   adea sessions approve <code> | deny <code>
+  adea service install [--port <n>] [--name <label>]
+                              keep adea serve running in the background
+  adea service uninstall      stop and remove the background service
   adea --version
 
 Options:
@@ -87,6 +97,10 @@ export type CliIo = Readonly<{
   openStore?: (kind: CliSecretStoreKind, dataDir: string) => VaultKeyStore
   fetchImpl?: typeof fetch
   serve?: typeof startServe
+  serviceRunner?: ServiceRunner
+  selfCommand?: () => string[]
+  home?: string
+  platform?: NodeJS.Platform
   waitForStop?: (handle: ServeHandle) => Promise<void>
 }>
 
@@ -116,6 +130,14 @@ export function parseArguments(argv: readonly string[]): Parsed {
 }
 
 class UsageError extends Error {}
+
+function portOption(flags: Parsed['flags']): number {
+  const portFlag = flags.get('port')
+  const port = typeof portFlag === 'string' ? Number(portFlag) : PI_HOST_DEFAULT_PORT
+  if (!Number.isInteger(port) || port < 1024 || port > 65_535)
+    throw new UsageError('--port must be a port from 1024 to 65535')
+  return port
+}
 
 /**
  * The cloud origin: a packaged install's recorded target (which `ADEA_CLOUD_ORIGIN` may only
@@ -279,10 +301,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
       case 'serve': {
         const store = openStore()
         const { cloudOrigin, release } = origin()
-        const portFlag = flags.get('port')
-        const port = typeof portFlag === 'string' ? Number(portFlag) : PI_HOST_DEFAULT_PORT
-        if (!Number.isInteger(port) || port < 1024 || port > 65_535)
-          throw new UsageError('--port must be a port from 1024 to 65535')
+        const port = portOption(flags)
         const running = readServeStatus(dataDir)
         if (
           running &&
@@ -372,6 +391,39 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         }
         io.out(action === 'approve' ? 'Approved.' : 'Denied.')
         return 0
+      }
+      case 'service': {
+        const [action] = rest
+        if (action !== 'install' && action !== 'uninstall')
+          throw new UsageError('adea service install|uninstall')
+        const port = portOption(flags)
+        const name = flags.get('name')
+        const plan = servicePlan({
+          platform: io.platform ?? process.platform,
+          command: [
+            ...(io.selfCommand ?? selfCommand)(),
+            'serve',
+            ...(port === PI_HOST_DEFAULT_PORT ? [] : ['--port', String(port)]),
+            ...(typeof name === 'string' ? ['--name', name] : []),
+          ],
+          dataDir,
+          home: io.home,
+          user: io.environment.USER,
+        })
+        if (action === 'install') {
+          // The service runs without a terminal: it must find a store that answers on its own.
+          openStore()
+          if (!readCliConfig(dataDir).workspaceId)
+            io.err(
+              'note: no workspace is chosen yet; the service idles until adea workspace use <id>'
+            )
+        }
+        const result =
+          action === 'install'
+            ? installService(plan, io.serviceRunner)
+            : uninstallService(plan, io.serviceRunner)
+        for (const line of result.lines) (result.ok ? io.out : io.err)(line)
+        return result.ok ? 0 : 1
       }
       default:
         throw new UsageError(`unknown command "${command}"`)

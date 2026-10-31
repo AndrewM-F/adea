@@ -40,6 +40,8 @@ digest. The CLI never edits or forks it.
 | `adea status [--json]`                     | Sign-in, workspace, serve state, waiting sessions, headless-unavailable list. |
 | `adea sessions`                            | Lists relay sessions waiting for this machine's approval.                     |
 | `adea sessions approve\|deny <code>`       | Answers one waiting session by its exact code.                                |
+| `adea service install [--port] [--name]`   | Keeps `adea serve` running as this user (see below).                          |
+| `adea service uninstall`                   | Stops the service and removes its unit.                                       |
 | `adea --version`                           | The release version (the desktop package version).                            |
 
 `--secret-store keychain|file` (or `ADEA_SECRET_STORE`) applies to every command. State lives in
@@ -49,8 +51,8 @@ separate from the desktop app's data directory.
 
 From a checkout, run it with `bun run --cwd apps/desktop cli -- <command>`.
 
-Not built yet (later M27 slices): `adea service install|uninstall`, `adea update`, the
-per-platform release artifact and `install.sh` / `install.ps1` support.
+Not built yet (later M27 slices): `adea update`, the per-platform release artifact and
+`install.sh` / `install.ps1` support.
 
 ## Sign-in without a desktop
 
@@ -110,6 +112,28 @@ unit uses the same store.
   and announced on stderr with both codes. `adea sessions approve <code>` approves it only while it
   is waiting; no answer within two minutes declines it, and the browser can ask again.
 
+## Background service
+
+`adea service install` runs the same `adea serve` command (with `ADEA_DATA_DIR` pinned, and `--port`
+or `--name` passed through) under the platform's per-user service manager. It never runs as root.
+
+| Platform | Unit                                                     | Started by                                            |
+| -------- | -------------------------------------------------------- | ----------------------------------------------------- |
+| Linux    | `~/.config/systemd/user/adea.service`                    | `systemctl --user enable --now`; `Restart=on-failure` |
+| macOS    | `~/Library/LaunchAgents/dev.adea.cli.plist`              | `launchctl bootstrap gui/<uid>`; `KeepAlive`          |
+| Windows  | Task Scheduler task `Adea CLI` running `cli/service.cmd` | `schtasks /Create /SC ONLOGON`, then `/Run`           |
+
+The unit file is written with mode 0600 and the service runs with a 077 umask. Before writing it,
+install opens the chosen secret store, so a keychain that cannot answer without a terminal stops
+the install and names `--secret-store file`. A failing service manager command is reported
+verbatim and the install exits non-zero. On Linux a user unit runs while the user is logged in;
+`loginctl enable-linger <user>` keeps it running at boot, and the install says so. `uninstall`
+stops and disables the unit, tolerating one that is already stopped, then removes the file.
+
+The CLI and the desktop app on the same Mac share the `com.adea.desktop.pi-device` keychain
+service, so they are the same runtime node. Do not run both at once; if you must, give the CLI
+another `--port`.
+
 ## Headless-unavailable features
 
 The browser pane, computer use, native notifications, window focus and the native updater have no
@@ -134,7 +158,8 @@ only a `release` record makes it a release build, which ignores the bundle overr
 - `apps/desktop/tests/cli.test.ts`: file store permissions and refusals, Secret Service
   classification, no fallback between stores, the pasted-link checks and the desktop lane headers,
   session refresh through outages, operator approval and its timeout, `adea serve` composing the
-  Pi device (`idle`, `no_bundle`, `insecure_cloud`, status file), workspace membership, and the
-  command parser.
+  Pi device (`idle`, `no_bundle`, `insecure_cloud`, status file), workspace membership, the command parser, and the service units
+  (systemd, launchd and Task Scheduler), their install and uninstall, and the store check before
+  install.
 - `apps/web/e2e/desktop-auth-complete.spec.ts`: the completion page shows the return link only for
   a validated callback.

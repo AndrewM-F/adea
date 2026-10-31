@@ -27,6 +27,12 @@ import {
 } from '../shell/src/cli/secret-store'
 import { createOperatorApproval, serveStatusLine, startServe } from '../shell/src/cli/serve'
 import {
+  installService,
+  selfCommand,
+  servicePlan,
+  uninstallService,
+} from '../shell/src/cli/service'
+import {
   CLI_SHELL_ORIGIN,
   beginCliSignIn,
   createCliSessionBroker,
@@ -508,5 +514,126 @@ describe('adea commands', () => {
       bundle: undefined,
     })
     expect(await runCli(['serve', '--port', '80'], terminal)).toBe(2)
+  })
+})
+
+describe('adea service', () => {
+  const command = ['/opt/adea/bin/adea', 'serve', '--name', 'build box']
+
+  test('a systemd user unit runs adea serve as this user with the data directory pinned', () => {
+    const plan = servicePlan({
+      platform: 'linux',
+      command,
+      dataDir: '/home/a/.local/share/adea-cli',
+      home: '/home/a',
+      user: 'a',
+    })
+    expect(plan.path).toBe('/home/a/.config/systemd/user/adea.service')
+    expect(plan.contents).toContain('ExecStart=/opt/adea/bin/adea serve --name "build box"\n')
+    expect(plan.contents).toContain('Environment=ADEA_DATA_DIR=/home/a/.local/share/adea-cli\n')
+    expect(plan.contents).toContain('Restart=on-failure')
+    expect(plan.contents).toContain('WantedBy=default.target')
+    expect(plan.contents).not.toContain('User=')
+    expect(plan.start).toEqual([
+      ['systemctl', '--user', 'daemon-reload'],
+      ['systemctl', '--user', 'enable', '--now', 'adea.service'],
+    ])
+    expect(plan.notes[0]).toContain('loginctl enable-linger a')
+  })
+
+  test('a LaunchAgent escapes its arguments and keeps adea serve alive', () => {
+    const plan = servicePlan({
+      platform: 'darwin',
+      command: ['/Applications/A&B/adea', 'serve'],
+      dataDir: '/Users/a/Library/Application Support/Adea CLI',
+      home: '/Users/a',
+      uid: 501,
+    })
+    expect(plan.path).toBe('/Users/a/Library/LaunchAgents/dev.adea.cli.plist')
+    expect(plan.contents).toContain('<string>/Applications/A&amp;B/adea</string>')
+    expect(plan.contents).toContain('<key>KeepAlive</key><true/>')
+    expect(plan.start).toEqual([['launchctl', 'bootstrap', 'gui/501', plan.path]])
+    expect(plan.stop).toEqual([['launchctl', 'bootout', 'gui/501/dev.adea.cli']])
+  })
+
+  test('a Windows logon task runs a script that pins the data directory', () => {
+    const plan = servicePlan({ platform: 'win32', command, dataDir: 'C:\\Users\\a\\Adea CLI' })
+    expect(plan.contents).toContain('set "ADEA_DATA_DIR=C:\\Users\\a\\Adea CLI"')
+    expect(plan.start[0]).toContain('ONLOGON')
+    expect(() => servicePlan({ platform: 'aix', command, dataDir: '/d' })).toThrow(/not supported/)
+  })
+
+  test('install writes the unit owner-only and reports a failing service manager', () => {
+    const home = scratch()
+    const plan = servicePlan({ platform: 'linux', command, dataDir: join(home, 'data'), home })
+    const runs: string[] = []
+    const failed = installService(plan, (argv) => {
+      runs.push(argv.join(' '))
+      return argv.includes('enable')
+        ? { status: 1, stderr: 'Failed to connect to bus' }
+        : { status: 0, stderr: '' }
+    })
+    expect(failed.ok).toBe(false)
+    expect(failed.lines.at(-1)).toContain('Failed to connect to bus')
+    expect(lstatSync(plan.path).mode & 0o777).toBe(0o600)
+    const removed = uninstallService(plan, () => ({ status: 1, stderr: 'not loaded' }))
+    expect(removed.ok).toBe(true)
+    expect(() => lstatSync(plan.path)).toThrow()
+    expect(runs).toEqual([
+      'systemctl --user daemon-reload',
+      'systemctl --user enable --now adea.service',
+    ])
+  })
+
+  test('selfCommand runs a compiled binary alone and a repo run through its script', () => {
+    expect(selfCommand('/usr/local/bin/adea', '/$bunfs/root/adea')).toEqual(['/usr/local/bin/adea'])
+    expect(selfCommand('/usr/bin/bun', '/repo/apps/desktop/shell/src/cli/main.ts')).toEqual([
+      '/usr/bin/bun',
+      '/repo/apps/desktop/shell/src/cli/main.ts',
+    ])
+  })
+
+  test('adea service install opens the chosen store first and passes serve flags through', async () => {
+    const dataDir = scratch()
+    const home = scratch()
+    const runs: string[] = []
+    const stdout: string[] = []
+    const stderr: string[] = []
+    const base: CliIo = {
+      out: (line) => stdout.push(line),
+      err: (line) => stderr.push(line),
+      readLine: async () => null,
+      environment: { ADEA_DATA_DIR: dataDir, USER: 'a' },
+      entryDir: scratch(),
+      platform: 'linux',
+      home,
+      selfCommand: () => ['/opt/adea/bin/adea'],
+      serviceRunner: (argv) => {
+        runs.push(argv.join(' '))
+        return { status: 0, stderr: '' }
+      },
+    }
+    // A keychain that cannot answer stops the install before anything is written.
+    const refused = await runCli(['service', 'install'], {
+      ...base,
+      openStore: () => {
+        throw new CliSecretStoreError('unavailable', 'choose --secret-store file')
+      },
+    })
+    expect(refused).toBe(1)
+    expect(runs).toEqual([])
+    const store = createInMemoryVaultKeyStore()
+    expect(
+      await runCli(['service', 'install', '--port', '4100', '--secret-store', 'file'], {
+        ...base,
+        openStore: () => store,
+      })
+    ).toBe(0)
+    const unit = readFileSync(join(home, '.config', 'systemd', 'user', 'adea.service'), 'utf8')
+    expect(unit).toContain('ExecStart=/opt/adea/bin/adea serve --port 4100\n')
+    expect(readCliConfig(dataDir).secretStore).toBe('file')
+    expect(stderr.join('\n')).toContain('no workspace is chosen yet')
+    expect(await runCli(['service', 'uninstall'], { ...base, openStore: () => store })).toBe(0)
+    expect(runs.at(-2)).toBe('systemctl --user disable --now adea.service')
   })
 })
