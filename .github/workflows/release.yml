@@ -29,12 +29,12 @@ jobs:
     # publication stays gated on qualification success in the stage job.
     if: >-
       (vars.CI_BILLING_PAUSED != 'true' || (github.event_name == 'workflow_dispatch' && inputs['release-while-paused'] == true)) && (github.event_name != 'push' || startsWith(github.event.head_commit.message, 'chore(main): release '))
-    uses: 0xPlayerOne/code-foundry/.github/workflows/release.yml@add7c743e46191e3f5a8f329e63c697b24260d92
+    uses: 0xPlayerOne/code-foundry/.github/workflows/release.yml@5100c8c67d7ca32786c3ec688566c9bf1b62d635
     with:
       billing-pause-bypass: ${{ github.event_name == 'workflow_dispatch' && inputs['release-while-paused'] == true }}
       runner: ubuntu-latest
       runtime-repository: 0xPlayerOne/code-foundry
-      runtime-ref: add7c743e46191e3f5a8f329e63c697b24260d92
+      runtime-ref: 5100c8c67d7ca32786c3ec688566c9bf1b62d635
       prerelease: true
       git-workflow: direct
       npm-publish-auth: auto

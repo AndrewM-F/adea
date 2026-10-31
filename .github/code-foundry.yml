@@ -12,7 +12,7 @@ codeql: auto
 dependency_review: auto
 package_manager: bun
 runtime_repository: 0xPlayerOne/code-foundry
-runtime_ref: add7c743e46191e3f5a8f329e63c697b24260d92
+runtime_ref: 5100c8c67d7ca32786c3ec688566c9bf1b62d635
 runner: ubuntu-latest
 ci_runner: ubuntu-latest
 test_runner: ubuntu-latest

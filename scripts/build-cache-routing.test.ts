@@ -9,7 +9,7 @@ const manifest = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 
 describe('build cache routing', () => {
   test('the pinned setup action can recognize the build runner', () => {
-    // Code Foundry v1.48.4 setup/action.yml, script_uses_runner: setup does not
+    // The pinned Code Foundry setup/action.yml, script_uses_runner: setup does not
     // follow wrappers or script aliases before deciding whether to restore.
     // Keep this contract until that detector supports wrapped task runners.
     const runner = /(?:^|[\s;&|(])(?:vp\s+(?:-C\s+\S+\s+)?run|vpr)(?:\s|$)/
@@ -88,9 +88,9 @@ describe('qualified cache publication for validation', () => {
   })
 
   test('uses the pinned setup namespace and archive path list, not the proof-only namespace', () => {
-    // The pinned 1.53.10 setup action retains the validated cache blob and broad restore prefix.
+    // The pinned 1.53.11 setup action retains the validated cache blob and broad restore prefix.
     expect(readFileSync(join(root, '.github/code-foundry.yml'), 'utf8')).toMatch(
-      /^runtime_ref: add7c743e46191e3f5a8f329e63c697b24260d92$/m
+      /^runtime_ref: 5100c8c67d7ca32786c3ec688566c9bf1b62d635$/m
     )
     const prefix = `vite-plus-v1-\${{ runner.os }}-\${{ runner.arch }}-nodev${manifest.engines.node}-bun${manifest.packageManager.replace('bun@', '')}-vp${manifest.devDependencies['vite-plus']}-`
     expect(publication).toContain(`key: ${prefix}qualified-`)
