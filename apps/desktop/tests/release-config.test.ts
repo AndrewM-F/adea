@@ -69,7 +69,7 @@ test('the offline marker and bootstrap path are the ones the client really uses'
 
 test('offline launch may read only the update check and the pinned managed agent archive', () => {
   expect(releaseConfig.offlineExpectedReads).toEqual([
-    'https://api.github.com/repos/adea-ai/adea/releases/latest',
+    'https://adea.dev/releases/adea/channels/stable.json',
     MANAGED_PI_PINNED_ARCHIVE_URL,
   ])
 })

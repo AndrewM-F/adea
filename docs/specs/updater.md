@@ -36,15 +36,17 @@ validates and persists it.
 
 | Channel (UI)     | Release channel | Releases                                | Descriptor               |
 | ---------------- | --------------- | --------------------------------------- | ------------------------ |
-| Stable (default) | stable          | the promoted daily, GitHub Latest       | `stable-<platform>.json` |
+| Stable (default) | stable          | the promoted daily                      | `stable-<platform>.json` |
 | Pre-release      | daily           | `v<version>` Release Please releases    | `daily-<platform>.json`  |
 | Dev              | dev             | `v<version>-dev.N`, one per main commit | `dev-<platform>.json`    |
 
 `<platform>` is `macos-arm64`, `windows-x64` or `linux-x64`; any other host
-reports updates as `unavailable`. Stable discovery reads
-`https://api.github.com/repos/adea-ai/adea/releases/latest`; the opt-in channels
-list releases. The descriptor itself is downloaded from that release's
-`releases/download/<tag>/` path. The shell polls from the shell process, never
+reports updates as `unavailable`. Releases are published to the release feed
+named by `releaseFeed` in `apps/desktop/release-config.json`
+(`https://adea.dev/releases/adea/`, Cloudflare R2). Discovery reads the channel
+pointer `channels/<channel>.json` (stable discovery reads
+`https://adea.dev/releases/adea/channels/stable.json`), then downloads the signed
+descriptor and payload from that release's `<tag>/` path under the same prefix. The shell polls from the shell process, never
 the webview. The running version is the packaged app's version (the release
 version stamped at build time), with an `ADEA_APP_VERSION` override for
 local runs.
@@ -60,7 +62,7 @@ normally from there. There is no bridge in the updater.
   the private key in the `DESKTOP_UPDATE_SIGNING_KEY` repository secret, passed
   to the framework workflow as `ADEA_RELEASE_SIGNING_KEY` and never to any other
   job. The trust root is `releaseSigningKeys` in `apps/desktop/release-config.json`
-  (key id `adea-desktop-2026`); the shell trusts no other key.
+  (key id `adea-desktop-2026b`); the shell trusts no other key.
 - A descriptor must name this app (`dev.adea.desktop`), this repository, the
   host's platform and architecture and the channel being followed, and may only
   point at that platform's configured app archive. The archive must match the

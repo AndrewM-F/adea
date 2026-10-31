@@ -579,11 +579,10 @@ describe('test suite boundaries', () => {
   test('releases the desktop app through the framework workflows pinned at one commit', () => {
     const framework = 'adea-ai/app-framework/.github/workflows/'
     // The workflows run the same framework release the desktop package installs:
-    // one commit, labelled with the tarball's version (adea-update-app-framework).
-    const version = /app-framework-(\d+\.\d+\.\d+)\.tgz/.exec(
-      readFileSync(resolve(root, 'apps/desktop/package.json'), 'utf8')
-    )?.[1]
-    expect(version).toBeDefined()
+    // one commit, labelled with the npm version it pins (adea-update-app-framework).
+    const version = JSON.parse(readFileSync(resolve(root, 'apps/desktop/package.json'), 'utf8'))
+      .dependencies['@adea-ai/app-framework']
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/)
     const pins = new Set<string>()
     const releaseConfig = JSON.parse(
       readFileSync(resolve(root, 'apps/desktop/release-config.json'), 'utf8')
@@ -643,9 +642,9 @@ describe('test suite boundaries', () => {
     expect(build.with).toMatchObject({
       tag: '${{ inputs.tag }}',
       renderer: 'cef',
-      'release-signing-key-id': 'adea-desktop-2026',
+      'release-signing-key-id': 'adea-desktop-2026b',
     })
-    expect(Object.keys(releaseConfig.releaseSigningKeys)).toEqual(['adea-desktop-2026'])
+    expect(Object.keys(releaseConfig.releaseSigningKeys)).toEqual(['adea-desktop-2026b'])
     expect(build.secrets).toEqual({
       ADEA_RELEASE_SIGNING_KEY: '${{ secrets.DESKTOP_UPDATE_SIGNING_KEY }}',
     })

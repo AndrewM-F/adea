@@ -128,9 +128,7 @@ describe('desktop packaging and single-UI client boundary', () => {
     // The desktop host depends on the shared app framework, auth, dev view and relay
     // protocol packages, but it does not own a separate client dependency graph.
     expect(manifest.dependencies).toEqual({
-      '@adea-ai/app-framework': expect.stringMatching(
-        /^https:\/\/github\.com\/adea-ai\/app-framework\/releases\/download\/v\d+\.\d+\.\d+\/adea-ai-app-framework-\d+\.\d+\.\d+\.tgz$/
-      ),
+      '@adea-ai/app-framework': expect.stringMatching(/^\d+\.\d+\.\d+$/),
       '@adea-ai/auth': 'workspace:*',
       '@adea-ai/dev-view': 'workspace:*',
       // The device relay's signed keyrings and sealed envelopes.

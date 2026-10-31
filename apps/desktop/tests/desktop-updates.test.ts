@@ -33,6 +33,6 @@ test('trusts only Adea releases signed by the configured key', () => {
   const trust = trustFor('macos-arm64')
   expect(trust).toMatchObject({ appId: 'dev.adea.desktop', repository: 'adea-ai/adea' })
   expect([...trust.keys]).toEqual([
-    ['adea-desktop-2026', 'oNz1xzur8JmPA/fv4m2FI/HWEhju372i/e21aiq0cDs='],
+    ['adea-desktop-2026b', '9L8aIq9s9/VBAVD9ZJ1or+EGur68NbCcAV/JS0ZoDyU='],
   ])
 })
