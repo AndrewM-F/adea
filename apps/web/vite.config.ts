@@ -249,7 +249,7 @@ export default defineConfig(({ command }) => ({
                 // own import and preload boilerplate.
                 {
                   name: 'connections-section',
-                  test: /packages\/workspace-ui\/src\/(connections-pane|connections-model|runtime-nodes-pane|runtime-inventory-model|lead-model-pane|self-hosted-[a-z-]+|control-plane-hosts)\.tsx?$/,
+                  test: /packages\/workspace-ui\/src\/(connections-pane|connections-model|runtime-nodes-pane|runtime-inventory-model|lead-model-pane|control-plane-hosts)\.tsx?$/,
                   includeDependenciesRecursively: false,
                 },
                 // Keep the lean browser envelope/CBOR helpers together. The public

@@ -1,11 +1,5 @@
 import { createFileRoute } from '@tanstack/solid-router'
-import {
-  createRuntimeNodeChallenge,
-  createRuntimeNodeExchangeCredential,
-  digestExchangeCredential,
-  listRuntimeNodesForUser,
-  RuntimeNodeError,
-} from '@adea-ai/db'
+import { createRuntimeNodeChallenge, listRuntimeNodesForUser, RuntimeNodeError } from '@adea-ai/db'
 
 import { applicationDatabase } from '../../../../../../../server/database'
 import {
@@ -21,11 +15,6 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from '../../../../../../../server/workspace-response'
-
-/** Random, bounded one-time registration credential for a self-hosted host. */
-function exchangeCredential(): string {
-  return `adea_reg_${Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')}`
-}
 
 async function authorize(request: Request, workspaceId: string) {
   const resolution = await resolveWorkspacePrincipal(request)
@@ -66,11 +55,7 @@ async function get(request: Request, { params }: { params: { workspaceId: string
   }
 }
 
-/**
- * Open a pairing challenge. A `remote_host` registration also receives a
- * one-time exchange credential (returned once, stored as a digest), which is
- * how a self-hosted server registers without ever becoming a user session.
- */
+/** Open a pairing challenge for a machine's signed-in session. */
 async function post(request: Request, { params }: { params: { workspaceId: string } }) {
   const rejected = guardDesktopWorkspaceRequest(request)
   if (rejected) return rejected
@@ -97,22 +82,9 @@ async function post(request: Request, { params }: { params: { workspaceId: strin
       workspaceId,
     })
 
-    let credential: string | null = null
-    if (parsed.kind === 'remote_host') {
-      credential = exchangeCredential()
-      await createRuntimeNodeExchangeCredential(database, {
-        challengeId: challenge.challengeId,
-        digest: digestExchangeCredential(credential),
-        workspaceId,
-      })
-    }
-
-    return workspaceJsonResponse(
-      { challenge, exchangeCredential: credential, node: null },
-      access.resolution,
-      request,
-      { headers: { 'cache-control': 'private, no-store' } }
-    )
+    return workspaceJsonResponse({ challenge, node: null }, access.resolution, request, {
+      headers: { 'cache-control': 'private, no-store' },
+    })
   } catch (error) {
     return runtimeNodeRefusalResponse(request, error)
   }

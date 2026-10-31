@@ -17,7 +17,7 @@ const MAX_SIGNATURE_BYTES = 64
 
 export type RuntimeNodeProofInput = Readonly<{
   challengeId: string
-  kind?: 'local_device' | 'remote_host'
+  kind?: 'local_device'
   nonce: string
   publicKey: string
   purpose: 'pair' | 'proof' | 'rotate'

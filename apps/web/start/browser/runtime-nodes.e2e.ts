@@ -354,7 +354,9 @@ test('a device pairs, proves liveness, rotates its key, and is revoked', async (
   }
 })
 
-test('a self-hosted host registers with a one-time credential', async ({ playwright, baseURL }) => {
+// Every machine pairs as a local device from its own signed-in session; the self-hosted server
+// registration (a `remote_host` with a one-time exchange credential) is gone.
+test('pairing refuses the removed remote host registration', async ({ playwright, baseURL }) => {
   const context = new Client(
     await playwright.request.newContext({
       baseURL,
@@ -364,64 +366,10 @@ test('a self-hosted host registers with a one-time credential', async ({ playwri
   try {
     const workspaceId = await guest(context)
     const nodesUrl = `/api/v1/workspaces/${workspaceId}/runtime-nodes`
-    const opening = await context.post(nodesUrl, { data: { kind: 'remote_host' } })
+    expect((await context.post(nodesUrl, { data: { kind: 'remote_host' } })).status()).toBe(400)
+    const opening = await context.post(nodesUrl, { data: { kind: 'local_device' } })
     expect(opening.status()).toBe(200)
-    const { challenge, exchangeCredential } = await opening.json()
-    expect(exchangeCredential).toMatch(/^adea_reg_[A-Za-z0-9_-]{43}$/u)
-
-    const signing = await keypair()
-    const registration = {
-      challengeId: challenge.challengeId,
-      displayName: 'Home server',
-      exchangeCredential,
-      kind: 'remote_host',
-      keys: keys(signing.publicKey, 'playwright-host-encryption'),
-      platform: 'Ubuntu 26.04',
-      softwareVersion: '0.20.0',
-    }
-    const signature = await signing.sign(
-      `adea-runtime-node-pairing:v1:remote_host:${workspaceId}:${challenge.challengeId}:${challenge.nonce}`
-    )
-    const { node } = await pairedNode(
-      await context.post(`${nodesUrl}/pair`, { data: { ...registration, signature } })
-    )
-    expect(node.kind).toBe('remote_host')
-    expect(node.controlPlaneRuntimeNodeRefId).toMatch(/^rnr_[0-9A-HJKMNP-TV-Z]{26}$/u)
-
-    // The credential is single-use, and it is bound to the challenge it was
-    // issued for: neither a new challenge nor a missing credential works.
-    const { challenge: nextChallenge } = await (
-      await context.post(nodesUrl, { data: { kind: 'remote_host' } })
-    ).json()
-    expect(
-      (await context.post(`${nodesUrl}/pair`, { data: { ...registration, signature } })).status()
-    ).toBe(409)
-    expect(
-      (
-        await context.post(`${nodesUrl}/pair`, {
-          data: {
-            ...registration,
-            challengeId: nextChallenge.challengeId,
-            exchangeCredential: undefined,
-          },
-        })
-      ).status()
-    ).toBe(400)
-    // A spent credential cannot open a third registration either, even when the
-    // proof for the new challenge is valid.
-    expect(
-      (
-        await context.post(`${nodesUrl}/pair`, {
-          data: {
-            ...registration,
-            challengeId: nextChallenge.challengeId,
-            signature: await signing.sign(
-              `adea-runtime-node-pairing:v1:remote_host:${workspaceId}:${nextChallenge.challengeId}:${nextChallenge.nonce}`
-            ),
-          },
-        })
-      ).status()
-    ).toBe(409)
+    expect(await opening.json()).not.toHaveProperty('exchangeCredential')
   } finally {
     await context.dispose()
   }

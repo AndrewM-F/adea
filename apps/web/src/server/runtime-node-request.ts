@@ -6,7 +6,8 @@
 
 import { parseRuntimeNodePublicKey, parseRuntimeNodeSignature } from './runtime-node-proof'
 
-export type RuntimeNodeKindValue = 'local_device' | 'remote_host'
+/** Every machine, a desktop or a headless `adea serve`, pairs as a `local_device`. */
+type RuntimeNodeKindValue = 'local_device'
 type RuntimeNodeKeyRoleValue = 'signing' | 'command_encryption'
 type RuntimeNodeKeyAlgorithmValue = 'ed25519' | 'x25519'
 
@@ -29,8 +30,8 @@ function boundedText(value: unknown, maximum: number, minimum = 1): string | nul
   return trimmed
 }
 
-export function parseRuntimeNodeKind(value: unknown): RuntimeNodeKindValue | null {
-  return value === 'local_device' || value === 'remote_host' ? value : null
+function parseRuntimeNodeKind(value: unknown): RuntimeNodeKindValue | null {
+  return value === 'local_device' ? value : null
 }
 
 function parseRuntimeNodeKeyRole(value: unknown): RuntimeNodeKeyRoleValue | null {
@@ -87,7 +88,6 @@ export type RuntimeNodeRegistrationInput = Readonly<{
   challengeId: string
   displayName: string
   encryptionSignature: string | null
-  exchangeCredential: string | null
   keys: RuntimeNodeKeyInputValue[]
   kind: RuntimeNodeKindValue
   platform: string
@@ -96,11 +96,8 @@ export type RuntimeNodeRegistrationInput = Readonly<{
   trustMetadata: Record<string, unknown>
 }>
 
-/** The registration body a node (or a host, with an exchange credential) sends. */
-export function parseRuntimeNodeRegistration(
-  body: unknown,
-  options: Readonly<{ requireExchangeCredential: boolean }>
-): RuntimeNodeRegistrationInput | null {
+/** The registration body a node sends. */
+export function parseRuntimeNodeRegistration(body: unknown): RuntimeNodeRegistrationInput | null {
   if (!body || typeof body !== 'object') return null
   const candidate = body as Record<string, unknown>
   const kind = parseRuntimeNodeKind(candidate.kind)
@@ -124,13 +121,6 @@ export function parseRuntimeNodeRegistration(
   ) {
     return null
   }
-  const exchangeCredential =
-    candidate.exchangeCredential === undefined
-      ? null
-      : boundedText(candidate.exchangeCredential, 128)
-  if (options.requireExchangeCredential && !exchangeCredential) return null
-  if (!options.requireExchangeCredential && exchangeCredential) return null
-
   return {
     challengeId,
     displayName,
@@ -138,7 +128,6 @@ export function parseRuntimeNodeRegistration(
       candidate.encryptionSignature === undefined
         ? null
         : parseRuntimeNodeSignature(candidate.encryptionSignature),
-    exchangeCredential,
     keys,
     kind,
     platform,

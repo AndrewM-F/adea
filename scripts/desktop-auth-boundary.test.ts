@@ -392,12 +392,6 @@ describe('desktop packaging and single-UI client boundary', () => {
     expect(workspaceMount).toContain('<SoundProvider>')
     expect(workspaceMount).toContain('<ThemeProvider>')
     expect(navigation).toContain('<ApplicationUtilities')
-    // Settings attaches self-hosted hosts to the account the lane's own session
-    // names, never to the shell's bootstrap cache, which can outlive a sign-out.
-    const settingsMount =
-      /<WorkspaceSettingsSection[\s\S]*?accountPrincipalId=\{([\s\S]*?)\}\s+busy=/.exec(navigation)
-    expect(settingsMount?.[1]).toContain('props.accountPrincipalId')
-    expect(settingsMount?.[1]).not.toContain('bootstrap')
     // The framework shell draws the rail, labelled after the application.
     expect(navigation).toContain('name="Adea"')
     expect(globalRail).toContain("'Virtual view'")

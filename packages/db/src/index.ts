@@ -227,11 +227,7 @@ export {
 } from './event-contract'
 export {
   activeRuntimeNodeSigningKey,
-  completeRuntimeNodeRegistration,
-  consumeRuntimeNodeExchangeCredential,
   createRuntimeNodeChallenge,
-  createRuntimeNodeExchangeCredential,
-  digestExchangeCredential,
   fingerprintOf,
   findRuntimeNodeChallenge,
   listRuntimeNodesForUser,

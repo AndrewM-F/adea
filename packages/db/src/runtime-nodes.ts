@@ -11,13 +11,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } from 'dri
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { mintControlPlaneIdentifier } from './control-plane-identifiers'
 import { appendWorkspaceEvent } from './transactions'
-import {
-  runtimeNodeChallenges,
-  runtimeNodeExchangeCredentials,
-  runtimeNodeKeys,
-  runtimeNodes,
-  workspaces,
-} from './schema'
+import { runtimeNodeChallenges, runtimeNodeKeys, runtimeNodes, workspaces } from './schema'
 import type { JsonObject } from './schema'
 import { inTransaction } from './transactions'
 
@@ -28,7 +22,6 @@ export type RuntimeNodeChallengePurposeValue = 'pair' | 'rotate' | 'proof'
 
 export const PAIRING_CHALLENGE_LIFETIME_MS = 10 * 60 * 1_000
 export const PROOF_CHALLENGE_LIFETIME_MS = 2 * 60 * 1_000
-const EXCHANGE_CREDENTIAL_LIFETIME_MS = 10 * 60 * 1_000
 /** A node whose last proof is older than this reads as stale rather than healthy. */
 export const RUNTIME_NODE_STALE_AFTER_MS = 5 * 60 * 1_000
 
@@ -38,7 +31,6 @@ export class RuntimeNodeError extends Error {
       | 'challenge_expired'
       | 'challenge_used'
       | 'conflict'
-      | 'exchange_credential_invalid'
       | 'invalid'
       | 'key_mismatch'
       | 'not_found'
@@ -751,72 +743,6 @@ export async function readRuntimeNodeServiceTrust(
   return row ?? null
 }
 
-/** Issue and store a one-time registration credential for a `remote_host`. */
-export async function createRuntimeNodeExchangeCredential(
-  database: AgentHqDatabase,
-  input: Readonly<{ challengeId: string; digest: string; workspaceId: string }>
-): Promise<Readonly<{ expiresAt: Date }>> {
-  const expiresAt = new Date(Date.now() + EXCHANGE_CREDENTIAL_LIFETIME_MS)
-  await database.insert(runtimeNodeExchangeCredentials).values({
-    challengeId: input.challengeId,
-    digest: input.digest,
-    expiresAt,
-    workspaceId: input.workspaceId,
-  })
-  return { expiresAt }
-}
-
-/**
- * Consume a registration credential exactly once. A self-hosted host registers
- * with this plus a proof; it never becomes a user session.
- */
-export async function consumeRuntimeNodeExchangeCredential(
-  transaction: AgentHqTransaction,
-  input: Readonly<{ digest: string; workspaceId: string }>
-): Promise<Readonly<{ challengeId: string }>> {
-  const [credential] = await transaction
-    .select()
-    .from(runtimeNodeExchangeCredentials)
-    .where(
-      and(
-        eq(runtimeNodeExchangeCredentials.digest, input.digest),
-        eq(runtimeNodeExchangeCredentials.workspaceId, input.workspaceId)
-      )
-    )
-  if (!credential || credential.expiresAt.getTime() <= Date.now()) {
-    throw new RuntimeNodeError(
-      'exchange_credential_invalid',
-      'Runtime node registration credential is invalid or expired'
-    )
-  }
-  // A spent credential is reported as spent rather than unknown: the caller
-  // already holds the secret, so the distinction leaks nothing and tells a host
-  // that its grant was consumed instead of never existing.
-  if (credential.consumedAt) {
-    throw new RuntimeNodeError(
-      'exchange_credential_invalid',
-      'Runtime node registration credential was already used'
-    )
-  }
-  const [consumed] = await transaction
-    .update(runtimeNodeExchangeCredentials)
-    .set({ consumedAt: new Date() })
-    .where(
-      and(
-        eq(runtimeNodeExchangeCredentials.id, credential.id),
-        isNull(runtimeNodeExchangeCredentials.consumedAt)
-      )
-    )
-    .returning({ challengeId: runtimeNodeExchangeCredentials.challengeId })
-  if (!consumed) {
-    throw new RuntimeNodeError(
-      'exchange_credential_invalid',
-      'Runtime node registration credential was already used'
-    )
-  }
-  return consumed
-}
-
 /** The challenge a node is answering, with the nonce it must have signed. */
 export async function findRuntimeNodeChallenge(
   database: AgentHqDatabase,
@@ -861,59 +787,12 @@ export async function activeRuntimeNodeSigningKey(
   return { fingerprint: eligibility.signingKeyFingerprint, publicKey: key.publicKey }
 }
 
-/**
- * Complete a registration: a `remote_host` must first spend its one-time
- * exchange credential, so a host cannot register twice with the same grant.
- */
-export async function completeRuntimeNodeRegistration(
-  database: AgentHqDatabase,
-  input: Parameters<typeof registerRuntimeNode>[1] & { exchangeCredential?: string | null }
-): Promise<RuntimeNodeView> {
-  if (input.kind === 'remote_host') {
-    const digest = digestExchangeCredential(input.exchangeCredential ?? '')
-    await inTransaction(database, async (transaction) => {
-      const credential = await consumeRuntimeNodeExchangeCredential(transaction, {
-        digest,
-        workspaceId: input.workspaceId,
-      })
-      if (credential.challengeId !== input.challengeId) {
-        throw new RuntimeNodeError(
-          'exchange_credential_invalid',
-          'Runtime node registration credential does not match this challenge'
-        )
-      }
-    })
-  }
-  return registerRuntimeNode(database, input)
-}
-
-/** Registration credentials are stored as digests, never as usable values. */
-export function digestExchangeCredential(credential: string): string {
-  return createHash('sha256').update(credential).digest('base64url')
-}
-
-/** Retention: drop expired, unconsumed challenges and registration credentials. */
+/** Retention: drop expired, unconsumed challenges. */
 export async function pruneRuntimeNodeCredentials(
   database: AgentHqDatabase,
   limit = 200
-): Promise<Readonly<{ challenges: number; exchangeCredentials: number }>> {
+): Promise<Readonly<{ challenges: number }>> {
   const now = new Date()
-  // Credentials first: deleting a challenge cascades to the one referencing it,
-  // so a challenge-first pass would remove credentials it never counted.
-  const staleCredentials = await database
-    .select({ id: runtimeNodeExchangeCredentials.id })
-    .from(runtimeNodeExchangeCredentials)
-    .where(lt(runtimeNodeExchangeCredentials.expiresAt, now))
-    .limit(limit)
-  if (staleCredentials.length > 0) {
-    await database.delete(runtimeNodeExchangeCredentials).where(
-      inArray(
-        runtimeNodeExchangeCredentials.id,
-        staleCredentials.map((row) => row.id)
-      )
-    )
-  }
-
   const expiredChallenges = await database
     .select({ id: runtimeNodeChallenges.id })
     .from(runtimeNodeChallenges)
@@ -928,5 +807,5 @@ export async function pruneRuntimeNodeCredentials(
     )
   }
 
-  return { challenges: expiredChallenges.length, exchangeCredentials: staleCredentials.length }
+  return { challenges: expiredChallenges.length }
 }

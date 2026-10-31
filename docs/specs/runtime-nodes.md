@@ -13,8 +13,8 @@ same commit as the update to this page (see `.github/CONTRIBUTING.md`).
 
 This page describes **identity**: registering a node, proving it is alive,
 rotating its keys, revoking it, and accepting its signed retention receipts.
-It is the substrate the local and self-hosted runtime work
-builds on. Execution acceptance belongs to the host: this subsystem does not
+It is the substrate every machine's durable Pi agent builds on, a desktop or a
+headless `adea serve` on the user's own server (#188, `docs/specs/adea-cli.md`). Execution acceptance belongs to the host: this subsystem does not
 decrypt content or make a machine run anything.
 
 A registered node has no user session or cookie. Its signing key authenticates
@@ -25,9 +25,12 @@ node's key from granting itself user, administration, execution or history autho
 
 ## Two kinds, two key classes
 
-`runtime_nodes.kind` is either `local_device` (the user's own machine) or
-`remote_host` (a self-hosted server). The kind is fixed at registration, is
-carried on every challenge, and is signed into pairing messages.
+Every machine registers as `runtime_nodes.kind = 'local_device'`, a desktop and
+a headless server alike: each pairs from its own signed-in session. The kind is
+carried on every challenge and signed into pairing messages, and the API refuses
+any other kind. The self-hosted server registration (`remote_host` with a
+one-time exchange credential) is removed; the database enum value and the
+`runtime_node_exchange_credentials` table go with a guarded migration.
 
 Every node holds exactly two keys, and the classes are not interchangeable:
 
@@ -58,10 +61,7 @@ Pairing is a signed exchange in three steps:
 1. **Open a challenge** (`POST .../runtime-nodes`). An owner or admin asks for a
    pairing challenge for a kind. The server stores a random 64-character nonce
    with the challenge's purpose (`pair`), kind, and workspace, and returns
-   `{ challengeId, expiresAt, nonce }`. The kind is the challenge's audience: a
-   `local_device` challenge cannot register a `remote_host`. For a `remote_host`
-   the same response carries a one-time **exchange credential**, returned exactly
-   once and stored only as a SHA-256 digest.
+   `{ challengeId, expiresAt, nonce }`. The kind is the challenge's audience.
 2. **Sign the challenge.** The node signs the canonical message for its purpose
    (`runtimeNodeProofMessage`):
 
@@ -78,12 +78,11 @@ Pairing is a signed exchange in three steps:
    the same source.
 
 3. **Register** (`POST .../runtime-nodes/pair`). The route verifies the signature
-   against the **presented** signing key _before_ any state changes, then spends
-   the exchange credential (for a `remote_host`) and records the node, its keys,
-   and a `runtime_node.paired` event in one transaction.
+   against the **presented** signing key _before_ any state changes, then records
+   the node, its keys, and a `runtime_node.paired` event in one transaction.
 
 Verification happens first on purpose: a proof that does not verify must not
-burn a one-time credential or a challenge. A refused pairing leaves the
+burn a challenge. A refused pairing leaves the
 challenge usable, which is what lets a transient client bug be retried without
 re-opening a challenge.
 
@@ -103,13 +102,6 @@ challenges are refused with distinct codes so a client can tell "retry with a
 new challenge" from "you are doing the wrong thing", while a _foreign_ or
 missing node always gets the same generic answer so a caller cannot probe for
 another workspace's hosts.
-
-**Self-hosted hosts never become users.** A `remote_host` must present the
-one-time exchange credential it was issued; the credential is bound to the
-challenge it was created for, is refused when spent or expired, and is consumed
-in the same transaction as registration, so a host cannot register twice from
-one grant. `local_device` registrations must _not_ carry a credential (the
-parser refuses one), which keeps the two flows from being conflated.
 
 ## Rotation and revocation
 
@@ -199,9 +191,7 @@ from the reported Control Plane node status/health and individual connection
 status/health/availability. For a discovered `local_device`, Control Plane node
 status is the explicit device-online observation. The registration-only inventory
 does not claim device liveness; it keeps `deviceOnline` unknown until discovery.
-For `remote_host`, host reachability is separate and remains `unknown` until the
-public contract supplies a host probe; it is never inferred from node health or
-a successful inventory request. The
+The
 response also distinguishes discovery success from Control Plane service
 readiness, which remains `unknown` because the discovery response does not report
 a readiness signal. It carries adapter/driver/harness versions, capability
@@ -308,69 +298,6 @@ the desktop transport cannot withdraw a command already in flight. A later
 capture uses the same stable session identity so the migration comparator can
 compare records across restarts.
 
-## Self-hosted connection setup and recovery (#188)
-
-`packages/workspace-ui/src/self-hosted-connection-{model,panel,pane}` and
-`self-hosted-setup-guide` are the product surface for connecting a Control Plane the user
-runs. They consume the registration and discovery reads above and add no route, column or
-credential. The panel is controlled; each effect (open a pairing, rename, revoke, choose a
-host) is an optional operation, and one that is not supplied renders as unavailable with
-its reason rather than as a working control.
-
-Two authorities are shown separately and never derived from one another. **Execution host**
-is registration (`pairingState`), the last accepted proof and the Control Plane's own
-report. **Synchronized history** is governed by #193 member/device policy; no contract
-reports a history-sync identity for a host, so it is always shown as not reported, and its
-panel takes no host input at all. A host going offline, stale or revoked never changes it,
-and the surface never hides history because of host state.
-
-Retained observations (this surface differs deliberately from the Connections inspector,
-which hides previous inventory on any pending or failed read). The self-hosted pane keeps the
-last host list and discovery reports through a pending refresh or a transient failure (network
-or 5xx), labelled "could not be refreshed" and aging, so an open host, a typed draft and the
-keyboard position survive a flaky connection. That applies only while the reader is still
-authorized. A 401, 403 or 404 on the list drops the list, every cached report, the open host
-and any pairing values, and disables "Connect a host" until an authorized read succeeds; a
-refused discovery read drops every cached report (the list stays, being freshly read). An
-`audience_changed` event erases the resident queries before the refetch, and the pane shows
-loading with nothing retained until the authorized read returns. A refusal stays in force
-through any later retry error until a read succeeds. The pane keeps its own copy of the last
-list only from settled query results, never by reading a pending or failed query's `data`
-(which would suspend or throw), and discards that copy on refusal and on reset. Nothing here
-is a server authorization decision: it only stops this component keeping metadata the reader
-may no longer see.
-
-Status is the worst observation, worded as a report: `Reported eligible`, never ready or
-online. A failed or absent read is `unknown` (could not check, no report received, proof
-unknown), never offline. Compatibility is the Control Plane's reported
-`compatibility.state`; Adea publishes no minimum host version, so none is invented.
-Revoking states what it does and does not do (no deletion on the host, no erasure of Adea
-records, no change to history access, no cancellation of accepted work) and requires the
-reason the route requires. After a revoke is accepted the list read decides: a host still
-shown registered is reported as unconfirmed, not revoked. A pairing's values are held in
-memory only, are cleared on expiry, on an explicit clear, or on account or workspace change,
-and are never stored. A host appearing after a pairing was issued does not clear them or mark
-the pairing used: no registration read carries a challenge reference, so consumption is
-unknown and the values stay displayed (with a note that they may already have been used).
-Expiry shows only that the deadline passed, not that no host used the pairing. A Control
-Plane report is used only when both its node id and Control Plane ref match the host; any
-other report supplies no eligibility, capability, access or proof facts.
-
-Where it is mounted: Workspace Details → Connections renders the pane through
-`self-hosted-connections-section`, loaded lazily with the other Control Plane host panes. The
-pane needs the signed-in account's id to reset on an account change, and the section takes it
-from the host's own session principal (`accountPrincipalId`, the accessor the shell already uses
-to guard its account-scoped caches), never from the shared bootstrap query, which an app-level
-provider keeps across a sign-out. A guest or temporary session, or a host that supplies no
-principal, gets a line saying a signed-in account is needed and no host list or read. The mount
-supplies no operations: the typed client has no pairing, rename or revoke call and no
-host-choice store is connected, so those render as unavailable with their reasons. Reaching
-them is a backend and wiring change, not a UI one. The mounted dialog is exercised in
-`apps/web/e2e/self-hosted-workspace-details.spec.ts` against an in-page fake client, on one
-QueryClient across account swaps, guest to signed-in, and a late answer for the previous
-account; that proves the mount and the stale-identity cases on that fake, not any packaged
-build, soak or VPS.
-
 ## Durable events
 
 Every state change is recorded through the one publication path
@@ -408,10 +335,7 @@ the rest of the workspace API uses (`docs/specs/desktop-auth.md`).
 
 ## Retention
 
-`pruneRuntimeNodeCredentials` removes expired challenges and expired
-registration credentials in bounded batches. Credentials are collected before
-challenges because deleting a challenge cascades to the credential that
-references it. Nodes, keys, and events are never pruned: an identity that was
+`pruneRuntimeNodeCredentials` removes expired challenges in bounded batches. Nodes, keys, and events are never pruned: an identity that was
 revoked years ago is still the answer to "which machine was that?".
 
 Like `pruneWorkspaceEventsBefore`, this is a retention function an operator or
@@ -445,7 +369,7 @@ live deletion request.
 ## What pins this
 
 - `packages/db/tests/integration/runtime-nodes.test.ts` — pairing and resume,
-  the second device, exchange-credential single use and binding, challenge
+  the second device, challenge
   replay/expiry/purpose/node binding, the role↔algorithm rule at both layers,
   rotation ordering, revocation semantics, sign-out and account-switch
   boundaries, cross-workspace invisibility, the read model, the durable log,

@@ -171,7 +171,6 @@ export type WorkspaceSettingsPanelProps = {
   onCreateWorkspace?: () => void
   /** The Adea API client for the Control Plane-backed workspace sections. */
   client?: AgentHqApiClient
-  accountPrincipalId?: () => string | null | undefined
   onUpdateWorkspace?: (
     update: WorkspaceUpdate & Readonly<{ expectedVersion: number }>
   ) => Promise<void>
@@ -522,7 +521,6 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               onChange={() => props.onSelectSection('workspaces')}
             />
             <WorkspaceSettingsSectionBody
-              accountPrincipalId={props.accountPrincipalId}
               client={props.client}
               open
               section={workspaceScopedSettingsSections[scoped()]}

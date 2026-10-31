@@ -1339,9 +1339,6 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
             section={section}
             accountAuthenticated={props.account.authenticated}
             accountLabel={props.account.label}
-            accountPrincipalId={() =>
-              props.account.authenticated ? props.accountPrincipalId?.() : null
-            }
             busy={props.account.busy}
             client={props.client}
             onClose={closeSettings}

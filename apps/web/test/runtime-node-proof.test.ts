@@ -55,7 +55,7 @@ describe('runtime node proof messages', () => {
   test('bind purpose, workspace, challenge, and nonce, and carry the version', () => {
     const pairing = runtimeNodeProofMessage({
       challengeId,
-      kind: 'remote_host',
+      kind: 'local_device',
       nonce,
       publicKey: 'ignored',
       purpose: 'pair',
@@ -63,7 +63,7 @@ describe('runtime node proof messages', () => {
       workspaceId,
     })
     expect(pairing).toBe(
-      `adea-runtime-node-pairing:${RUNTIME_NODE_PROOF_VERSION}:remote_host:${workspaceId}:${challengeId}:${nonce}`
+      `adea-runtime-node-pairing:${RUNTIME_NODE_PROOF_VERSION}:local_device:${workspaceId}:${challengeId}:${nonce}`
     )
 
     const proof = runtimeNodeProofMessage({
@@ -146,8 +146,6 @@ describe('runtime node proof verification', () => {
     expect(
       await verifyRuntimeNodeProof({ ...input, signature, purpose: 'rotate', runtimeNodeId })
     ).toBe(false)
-    // A different remote host cannot claim the same pairing proof.
-    expect(await verifyRuntimeNodeProof({ ...input, signature, kind: 'remote_host' })).toBe(false)
   })
 
   test('rejects a signature made by a different key', async () => {

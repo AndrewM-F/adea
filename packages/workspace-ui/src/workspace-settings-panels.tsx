@@ -28,11 +28,6 @@ const ProviderKeysPane = lazy(() =>
 const RuntimeNodesPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.RuntimeNodesPane }))
 )
-const SelfHostedConnectionsSection = lazy(() =>
-  import('./control-plane-hosts').then((module) => ({
-    default: module.SelfHostedConnectionsSection,
-  }))
-)
 const LeadModelPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.LeadModelPane }))
 )
@@ -44,7 +39,6 @@ const LeadModelPane = lazy(() =>
  * the host decides which workspace that is.
  */
 export function WorkspaceSettingsSectionBody(props: {
-  accountPrincipalId?: () => string | null | undefined
   client?: AgentHqApiClient
   section: WorkspaceSettingsSection
   /** True while the dialog is open, so device panes mount only when visible. */
@@ -116,13 +110,6 @@ export function WorkspaceSettingsSectionBody(props: {
           <RuntimeNodesPane
             client={apiClient()}
             nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
-            workspaceId={props.workspace.id}
-          />
-        </Suspense>
-        <Suspense fallback={<p role="status">Loading self-hosted hosts…</p>}>
-          <SelfHostedConnectionsSection
-            accountId={props.accountPrincipalId}
-            client={apiClient()}
             workspaceId={props.workspace.id}
           />
         </Suspense>

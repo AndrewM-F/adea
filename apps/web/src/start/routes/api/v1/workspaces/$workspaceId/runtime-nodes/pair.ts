@@ -1,9 +1,9 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import {
-  completeRuntimeNodeRegistration,
   controlPlaneScopeIds,
   findRuntimeNodeChallenge,
   listRuntimeNodesForUser,
+  registerRuntimeNode,
   RuntimeNodeError,
 } from '@adea-ai/db'
 
@@ -15,10 +15,7 @@ import {
   handleDesktopWorkspacePreflight,
   withDesktopWorkspaceCors,
 } from '../../../../../../../server/desktop-workspace'
-import {
-  parseRuntimeNodeKind,
-  parseRuntimeNodeRegistration,
-} from '../../../../../../../server/runtime-node-request'
+import { parseRuntimeNodeRegistration } from '../../../../../../../server/runtime-node-request'
 import { verifyRuntimeNodeProof } from '../../../../../../../server/runtime-node-proof'
 import { authorizeWorkspace } from '../../../../../../../server/workspace-authorization'
 import { resolveWorkspacePrincipal } from '../../../../../../../server/workspace-principal'
@@ -33,10 +30,7 @@ import {
  *
  * The node signs the challenge the server issued for this workspace and kind, so
  * a captured signature cannot be replayed against a different node, workspace,
- * or purpose. A `remote_host` additionally spends a one-time exchange
- * credential, which is how a self-hosted host registers without ever becoming a
- * user session; the proof is verified *before* any state changes, so a bad proof
- * cannot burn that credential.
+ * or purpose. The proof is verified before any state changes.
  */
 async function authorize(request: Request, workspaceId: string) {
   const resolution = await resolveWorkspacePrincipal(request)
@@ -74,10 +68,7 @@ async function post(request: Request, { params }: { params: { workspaceId: strin
   } catch {
     return workspaceInvalidRequestResponse(request)
   }
-  const kind = parseRuntimeNodeKind((body as Record<string, unknown>)?.kind)
-  const parsed = parseRuntimeNodeRegistration(body, {
-    requireExchangeCredential: kind === 'remote_host',
-  })
+  const parsed = parseRuntimeNodeRegistration(body)
   if (!parsed) return workspaceInvalidRequestResponse(request)
 
   const database = applicationDatabase()
@@ -88,7 +79,7 @@ async function post(request: Request, { params }: { params: { workspaceId: strin
   if (!challenge) return workspaceUnavailableResponse(request)
 
   // A proof that does not verify against the presented signing key is refused
-  // before any state changes, including the one-time exchange credential.
+  // before any state changes.
   const signing = parsed.keys.find((key) => key.role === 'signing')
   const verified = await verifyRuntimeNodeProof({
     challengeId: parsed.challengeId,
@@ -102,10 +93,9 @@ async function post(request: Request, { params }: { params: { workspaceId: strin
   if (!verified) return workspaceInvalidRequestResponse(request)
 
   try {
-    const node = await completeRuntimeNodeRegistration(database, {
+    const node = await registerRuntimeNode(database, {
       challengeId: parsed.challengeId,
       displayName: parsed.displayName,
-      exchangeCredential: parsed.exchangeCredential,
       keys: parsed.keys,
       kind: parsed.kind,
       ownerUserId: access.resolution.principal.userId,

@@ -18,11 +18,7 @@ import {
 } from '../../src/identity'
 import {
   activeRuntimeNodeSigningKey,
-  completeRuntimeNodeRegistration,
-  consumeRuntimeNodeExchangeCredential,
   createRuntimeNodeChallenge,
-  createRuntimeNodeExchangeCredential,
-  digestExchangeCredential,
   findRuntimeNodeChallenge,
   fingerprintOf,
   listRuntimeNodesForUser,
@@ -41,13 +37,11 @@ import {
 } from '../../src/runtime-nodes'
 import {
   runtimeNodeChallenges,
-  runtimeNodeExchangeCredentials,
   runtimeNodeKeys,
   runtimeNodes,
   temporaryUserSessions,
   workspaces,
 } from '../../src/schema'
-import { inTransaction } from '../../src/transactions'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 
 const connectionUrl = process.env.DATABASE_URL
@@ -420,80 +414,6 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
       await barrierConnection.close()
       await observer.close()
     }
-  })
-
-  test('a self-hosted host registers once with its exchange credential', async () => {
-    const { owner, workspace } = await fixture('runtime-host')
-    const pair = await challenge(workspace.id, owner.principal.userId, 'remote_host')
-    const credential = `adea_reg_${crypto.randomUUID().replaceAll('-', '')}`
-    await createRuntimeNodeExchangeCredential(connection.db, {
-      challengeId: pair.challengeId,
-      digest: digestExchangeCredential(credential),
-      workspaceId: workspace.id,
-    })
-
-    const node = await completeRuntimeNodeRegistration(connection.db, {
-      challengeId: pair.challengeId,
-      displayName: 'Home server',
-      exchangeCredential: credential,
-      keys: keys('signing-host', 'encryption-host'),
-      kind: 'remote_host',
-      ownerUserId: owner.principal.userId,
-      platform: 'Ubuntu 26.04',
-      softwareVersion: '0.20.0',
-      workspaceId: workspace.id,
-    })
-    expect(node.kind).toBe('remote_host')
-    expect(node.controlPlaneRuntimeNodeRefId).toMatch(/^rnr_[0-9A-HJKMNP-TV-Z]{26}$/u)
-
-    // The credential is spent: a second registration with it is refused, and it
-    // never becomes a user session (the node has no session of its own).
-    await expect(
-      inTransaction(connection.db, (transaction) =>
-        consumeRuntimeNodeExchangeCredential(transaction, {
-          digest: digestExchangeCredential(credential),
-          workspaceId: workspace.id,
-        })
-      )
-    ).rejects.toThrow(/already used/)
-
-    const other = await challenge(workspace.id, owner.principal.userId, 'remote_host')
-    await expect(
-      completeRuntimeNodeRegistration(connection.db, {
-        challengeId: other.challengeId,
-        displayName: 'Impostor',
-        exchangeCredential: credential,
-        keys: keys('signing-impostor', 'encryption-impostor'),
-        kind: 'remote_host',
-        ownerUserId: owner.principal.userId,
-        platform: 'Ubuntu 26.04',
-        softwareVersion: '0.20.0',
-        workspaceId: workspace.id,
-      })
-    ).rejects.toThrow(/already used/)
-
-    // A credential is bound to the challenge it was issued for: a fresh
-    // credential cannot register against somebody else's challenge.
-    const mismatched = `adea_reg_${crypto.randomUUID().replaceAll('-', '')}`
-    await createRuntimeNodeExchangeCredential(connection.db, {
-      challengeId: other.challengeId,
-      digest: digestExchangeCredential(mismatched),
-      workspaceId: workspace.id,
-    })
-    const unrelated = await challenge(workspace.id, owner.principal.userId, 'remote_host')
-    await expect(
-      completeRuntimeNodeRegistration(connection.db, {
-        challengeId: unrelated.challengeId,
-        displayName: 'Hijacker',
-        exchangeCredential: mismatched,
-        keys: keys('signing-hijacker', 'encryption-hijacker'),
-        kind: 'remote_host',
-        ownerUserId: owner.principal.userId,
-        platform: 'Ubuntu 26.04',
-        softwareVersion: '0.20.0',
-        workspaceId: workspace.id,
-      })
-    ).rejects.toThrow(/does not match this challenge/)
   })
 
   test('challenges are single-use, expiring, and bound to their purpose and node', async () => {
@@ -922,29 +842,18 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
     })
   })
 
-  test('credential pruning drops only expired challenges and credentials', async () => {
+  test('credential pruning drops only expired challenges', async () => {
     const { owner, workspace } = await fixture('runtime-prune')
     const live = await challenge(workspace.id, owner.principal.userId, 'local_device')
-    const stale = await challenge(workspace.id, owner.principal.userId, 'remote_host')
-    const staleCredential = `adea_reg_${crypto.randomUUID().replaceAll('-', '')}`
-    await createRuntimeNodeExchangeCredential(connection.db, {
-      challengeId: stale.challengeId,
-      digest: digestExchangeCredential(staleCredential),
-      workspaceId: workspace.id,
-    })
+    const stale = await challenge(workspace.id, owner.principal.userId, 'local_device')
 
     await connection.db
       .update(runtimeNodeChallenges)
       .set({ expiresAt: new Date(Date.now() - 60_000) })
       .where(eq(runtimeNodeChallenges.id, stale.challengeId))
-    await connection.db
-      .update(runtimeNodeExchangeCredentials)
-      .set({ expiresAt: new Date(Date.now() - 60_000) })
-      .where(eq(runtimeNodeExchangeCredentials.challengeId, stale.challengeId))
 
     const pruned = await pruneRuntimeNodeCredentials(connection.db)
     expect(pruned.challenges).toBeGreaterThanOrEqual(1)
-    expect(pruned.exchangeCredentials).toBeGreaterThanOrEqual(1)
 
     // The live challenge survives, so an in-flight pairing is never dropped.
     expect(
