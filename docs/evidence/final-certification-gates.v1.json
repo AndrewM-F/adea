@@ -1,0 +1,455 @@
+{
+  "schema": "adea.final-certification-gates.v1",
+  "updated": "2026-10-31",
+  "doc": "docs/evidence/final-certification-gates.md",
+  "runner": "scripts/final-certification-gates.mjs",
+  "architecture": [
+    "Local first: each machine (the desktop app, or a VPS running `adea serve`) runs its own durable Pi agent with its own keys, vault and provider keys.",
+    "The hosted side (Cloudflare Worker, relay Durable Object, Railway PostgreSQL and the managed Control Plane) holds accounts, configuration and relay brokering only. It never runs a turn and never holds a provider key.",
+    "Web and mobile are thin remote controls. They reach a machine only through the end-to-end encrypted relay, after the workspace's primary device approves the session key in the signed keyring.",
+    "Conversation content is end-to-end encrypted (#1809, #1810).",
+    "The Control Plane has two profiles, Local and managed cloud, and DirectLocalRuntimeTransport is its only runtime transport."
+  ],
+  "staleScope": [
+    {
+      "was": "Agent HQ",
+      "now": "Adea (desktop app, web, mobile, `adea` CLI); Octy is the built-in lead"
+    },
+    {
+      "was": "Self-hosted Control Plane reference deployment / `remote_host`",
+      "now": "A VPS running the Local composition with `adea serve` (docs/guides/vps-headless.md), enrolled as one of the user's machines"
+    },
+    {
+      "was": "Remote Runtime Gateway, RuntimeConnection through the Control Plane",
+      "now": "Removed; the E2E relay (Worker + Durable Object) carries sealed commands to the chosen machine"
+    },
+    {
+      "was": "single-node Restate",
+      "now": "Removed; the device Pi host uses embedded SQLite"
+    },
+    {
+      "was": "RemoteContentEnvelope / HPKE (#189)",
+      "now": "Relay envelopes sealed to the device and the workspace content key, with a signed keyring"
+    },
+    {
+      "was": "Agent HQ Cloud relay",
+      "now": "The adea Worker and relay Durable Object (routing metadata and ciphertext only)"
+    },
+    {
+      "was": "Live Cortana / context provider certification",
+      "now": "Post-MVP add-on (#478); the MVP gate is the no-provider baseline and conforming fakes"
+    }
+  ],
+  "gates": [
+    {
+      "issue": "adea#42",
+      "milestone": "M22.03",
+      "title": "Final pre-release: certify Adea + Control Plane Local execution on a desktop and on a VPS",
+      "scope": "Prove the developer MVP end to end on the two execution locations that exist: the user's desktop and a VPS running `adea serve`. Octy runs on the chosen machine, web and mobile drive it over the E2E relay, conversation content stays end-to-end encrypted, and nothing runs in the hosted side.",
+      "rows": [
+        {
+          "id": "A42-01",
+          "requirement": "Build every workspace package the suites import.",
+          "lane": "offline",
+          "command": ["bun", "run", "build"]
+        },
+        {
+          "id": "A42-02",
+          "requirement": "The relay Durable Object routes sealed commands to the chosen machine; lead turns over the relay; the primary device approves sessions.",
+          "lane": "offline",
+          "cwd": "apps/web",
+          "command": [
+            "bash",
+            "-c",
+            "bun run test:source-contracts:setup && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/pi-device-relay.test.ts test/pi-device-relay-primary.test.ts test/lead-turn-relay.test.ts"
+          ]
+        },
+        {
+          "id": "A42-03",
+          "requirement": "The desktop Pi device: signed keyring, content keys, approval queue, local credentials that never leave the machine.",
+          "lane": "offline",
+          "cwd": "apps/desktop",
+          "command": [
+            "bun",
+            "test",
+            "tests/pi-device.test.ts",
+            "tests/pi-device-relay-keyring.test.ts",
+            "tests/pi-device-relay-content-keys.test.ts",
+            "tests/pi-device-relay-approval-queue.test.ts",
+            "tests/pi-device-local-credentials.test.ts"
+          ]
+        },
+        {
+          "id": "A42-04",
+          "requirement": "The headless CLI on a VPS: enrollment sends no secret, signed updates, release artifact.",
+          "lane": "offline",
+          "cwd": "apps/desktop",
+          "command": [
+            "bun",
+            "test",
+            "tests/cli.test.ts",
+            "tests/cli-update.test.ts",
+            "tests/cli-artifact.test.ts"
+          ]
+        },
+        {
+          "id": "A42-05",
+          "requirement": "Web and mobile clients: relay sessions, machines, lead turns, events, questions and approvals over the relay.",
+          "lane": "offline",
+          "cwd": "packages/api-client",
+          "command": [
+            "bun",
+            "test",
+            "tests/unit/relay-session.test.ts",
+            "tests/unit/relay-sessions.test.ts",
+            "tests/unit/relay-session-store.test.ts",
+            "tests/unit/relay-machines.test.ts",
+            "tests/unit/relay-lead.test.ts",
+            "tests/unit/relay-lead-turn.test.ts",
+            "tests/unit/relay-lead-events.test.ts",
+            "tests/unit/relay-lead-question.test.ts",
+            "tests/unit/relay-lead-approval.test.ts",
+            "tests/unit/machine-content.test.ts",
+            "tests/unit/machine-lead-turns.test.ts",
+            "tests/unit/machine-lead-events.test.ts"
+          ]
+        },
+        {
+          "id": "A42-06",
+          "requirement": "Execution location: the chosen machine is shown and kept; no silent failover.",
+          "lane": "offline",
+          "cwd": "packages/types",
+          "command": ["bun", "test", "tests/execution-location.test.ts"]
+        },
+        {
+          "id": "A42-07",
+          "requirement": "Private conversation content stays sealed: local content, rotation, content refs and replicas carry no plaintext to the hosted side.",
+          "lane": "offline",
+          "cwd": "apps/web",
+          "command": [
+            "bash",
+            "-c",
+            "bun run test:source-contracts:setup && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/desktop-private-content.test.ts test/desktop-local-content.test.ts test/desktop-local-content-rotation.test.ts test/content-ref-request.test.ts test/content-replica-request.test.ts"
+          ]
+        },
+        {
+          "id": "A42-08",
+          "requirement": "The Adea decision-layer client decodes the Control Plane resolution contract (control-plane#558).",
+          "lane": "offline",
+          "cwd": "packages/dev-view",
+          "command": [
+            "bun",
+            "test",
+            "--conditions=browser",
+            "--preload",
+            "@adea-ai/ui/testing/solid-transform",
+            "tests/control-plane-contract-conformance.test.ts",
+            "tests/chat-composer-decision.test.ts"
+          ]
+        },
+        {
+          "id": "A42-09",
+          "requirement": "The Control Plane side of the same journey (Local composition, relay lead, recovery) from a Control Plane checkout.",
+          "lane": "offline",
+          "requires": ["control-plane-checkout"],
+          "command": [
+            "bash",
+            "-c",
+            "cd \"$CONTROL_PLANE_DIR\" && bun scripts/final-certification-gates.mjs run --gate 74"
+          ]
+        },
+        {
+          "id": "A42-10",
+          "requirement": "Execution location copy and machine connect in the workspace UI.",
+          "lane": "offline",
+          "cwd": "packages/workspace-ui",
+          "command": [
+            "bun",
+            "test",
+            "--conditions=browser",
+            "--preload",
+            "@adea-ai/ui/testing/solid-transform",
+            "tests/unit/execution-location-copy.test.ts",
+            "tests/unit/machine-connect.test.ts"
+          ]
+        },
+        {
+          "id": "A42-L1",
+          "requirement": "Desktop journey on the packaged build: blocked before a key, key on the machine, lead turn with a child, child cancel, lead question, spend, revoke with no fallback.",
+          "lane": "live",
+          "needs": [
+            "Packaged dev build v0.112.0-dev.N or later pinning pi-host workspace-v7.0.2",
+            "An OpenAI key",
+            "Andrew at the Mac"
+          ],
+          "command": "Follow /mnt/project-files/adea/pi-durable/2026-10-30-live-run-runbook.md steps 1-11; record the 'What to send back' answers."
+        },
+        {
+          "id": "A42-L2",
+          "requirement": "The same Octy turn on a VPS while the desktop is offline.",
+          "lane": "live",
+          "needs": ["A Linux x64 VPS with systemd"],
+          "command": "curl -fsSL https://adea.dev/install.sh | ADEA_INSTALL=cli sh && adea status --secret-store file && adea login && adea workspace use <workspace id> && adea service install --name cert-vps && sudo loginctl enable-linger \"$USER\"; quit the desktop app and run a lead turn on cert-vps from octy.ink."
+        },
+        {
+          "id": "A42-L3",
+          "requirement": "Web and mobile start, monitor, cancel, approve and answer on each machine; the conversation history reads on web while the machine is offline only where it is synced.",
+          "lane": "live",
+          "needs": ["A42-L1", "A42-L2", "A phone and a browser on octy.ink"],
+          "command": "Runbook step 9 on the desktop; on the VPS `adea sessions` and `adea sessions approve <code>`; then drive both machines from the phone and the browser."
+        },
+        {
+          "id": "A42-L4",
+          "requirement": "Exact versions recorded: desktop build tag, CLI release, pi-host tag and digest, Control Plane commit, Worker deployment.",
+          "lane": "live",
+          "needs": ["A42-L1", "A42-L2"],
+          "command": "`adea --version && adea status` on the VPS; the About panel on the Mac; `bunx wrangler deployments list` for the Worker."
+        }
+      ]
+    },
+    {
+      "issue": "adea#130",
+      "milestone": "M22.04",
+      "title": "Final pre-release: certify Adea and the Control Plane across Local machines with the no-provider baseline",
+      "scope": "Prove that Octy runs on a desktop and on a VPS with no context or memory provider, that a conforming fake provider can replace none without changing the turn contracts, and that remote commands and results stay end-to-end encrypted. Live Cortana is a post-MVP add-on (#478).",
+      "rows": [
+        {
+          "id": "A130-01",
+          "requirement": "Adea's Control Plane client: discovery, SDK, credentials, events and project state stay inside the public contract.",
+          "lane": "offline",
+          "cwd": "apps/web",
+          "command": [
+            "bash",
+            "-c",
+            "bun run test:source-contracts:setup && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/control-plane-discovery.test.ts test/control-plane-sdk.test.ts test/control-plane-credential.test.ts test/control-plane-events.test.ts test/control-plane-project-state.test.ts test/control-plane-admin.test.ts"
+          ]
+        },
+        {
+          "id": "A130-02",
+          "requirement": "Agent profile pins and availability: the built-in Octy profile, and a refused unknown pin.",
+          "lane": "offline",
+          "cwd": "apps/web",
+          "command": [
+            "bash",
+            "-c",
+            "bun run test:source-contracts:setup && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/agent-profile-pin.test.ts test/agent-profile-availability.test.ts"
+          ]
+        },
+        {
+          "id": "A130-03",
+          "requirement": "No provider, disabled provider, fake alternate provider and remote fake transport: the Control Plane context package suites.",
+          "lane": "offline",
+          "requires": ["control-plane-checkout"],
+          "command": [
+            "bash",
+            "-c",
+            "cd \"$CONTROL_PLANE_DIR\" && bun run --filter @control-plane/context test && bun run --filter @control-plane/cortana-context-adapter test"
+          ]
+        },
+        {
+          "id": "A130-04",
+          "requirement": "Remote commands and results stay end-to-end encrypted through the relay.",
+          "lane": "offline",
+          "cwd": "apps/web",
+          "command": [
+            "bash",
+            "-c",
+            "bun run test:source-contracts:setup && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/pi-device-relay.test.ts test/lead-turn-relay.test.ts"
+          ]
+        },
+        {
+          "id": "A130-L1",
+          "requirement": "No-provider Octy turns complete on the desktop and on the VPS with no provider configured.",
+          "lane": "live",
+          "needs": ["A42-L1", "A42-L2"],
+          "command": "During the A42-L1 and A42-L2 runs, confirm Settings shows no context provider and the lead turn completes; record the turn ids."
+        },
+        {
+          "id": "A130-L2",
+          "requirement": "Final report: two-product compatibility window (desktop build, CLI release, pi-host, Control Plane commit) and upgrade/rollback boundary.",
+          "lane": "live",
+          "needs": ["A42-L4"],
+          "command": "On the VPS `adea update --check && adea update && adea service install --name cert-vps`, rerun one lead turn, and record the before/after versions."
+        }
+      ]
+    },
+    {
+      "issue": "adea#536",
+      "milestone": "M22.02",
+      "title": "Certify Chat readiness for cross-product release",
+      "scope": "The adea-side readiness package for #42 and #130: the Chat owner journey on the installed stable artifact, Dev/Chat switching, WCAG 2.2 AA, performance and soak, and a written index of every Chat-side input. The work map is docs/guides/chat-certification-evidence-map.md.",
+      "rows": [
+        {
+          "id": "A536-01",
+          "requirement": "Chat model, history, drafts, approvals, questions, handoff, usage and redaction behave in source.",
+          "lane": "offline",
+          "cwd": "packages/dev-view",
+          "command": [
+            "bun",
+            "test",
+            "--conditions=browser",
+            "--preload",
+            "@adea-ai/ui/testing/solid-transform",
+            "tests"
+          ]
+        },
+        {
+          "id": "A536-02",
+          "requirement": "Desktop Chat host, presentation and first run.",
+          "lane": "offline",
+          "cwd": "apps/web",
+          "command": [
+            "bash",
+            "-c",
+            "bun run test:source-contracts:setup && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/desktop-chat-host.test.ts test/desktop-chat-presentation.test.ts test/desktop-first-run-chat.test.ts"
+          ]
+        },
+        {
+          "id": "A536-03",
+          "requirement": "Installed-artifact acceptance harness, UI rows and visual lane evidence keep missing native evidence pending.",
+          "lane": "offline",
+          "command": [
+            "bun",
+            "test",
+            "scripts/installed-app-acceptance.test.ts",
+            "scripts/installed-app-acceptance-evidence.test.ts",
+            "scripts/installed-app-ui-rows.test.ts",
+            "scripts/visual-lane-evidence.test.ts"
+          ]
+        },
+        {
+          "id": "A536-04",
+          "requirement": "Desktop security boundaries (auth, IPC, origin).",
+          "lane": "offline",
+          "command": ["bun", "run", "test:security"]
+        },
+        {
+          "id": "A536-L1",
+          "requirement": "Chat owner journey (onboard, converse, approve, steer, resume, search, archive) and repeated Dev/Chat switch on a fresh install of the automatic stable artifact.",
+          "lane": "live",
+          "needs": [
+            "The stable artifact tag",
+            "Root admission of a bounded native run (see the work map)"
+          ],
+          "command": "bun run test:packaged:owner-journey, then the installed run in scripts/installed_app_native_runner.py with the reviewed receipt hash and source head, recording screenshots and timings under artifacts/."
+        },
+        {
+          "id": "A536-L2",
+          "requirement": "First-install navigation shows only Chat and Dev; optional views need opt-in; no Agent Sim asset or fetch before opt-in.",
+          "lane": "live",
+          "needs": ["A536-L1"],
+          "command": "bun scripts/installed-app-ui-rows.ts against the A536-L1 install, with network capture before and after opt-in."
+        },
+        {
+          "id": "A536-L3",
+          "requirement": "WCAG 2.2 AA audit of the Chat surface, including live-region announcements while streaming.",
+          "lane": "live",
+          "needs": ["A browser-capable runner", "The installed build"],
+          "command": "node scripts/audit-a11y-dev-view.mjs, then the manual keyboard and screen-reader pass recorded as in docs/evidence/m12-541-manual-a11y-certification-2026-10-06.md."
+        },
+        {
+          "id": "A536-L4",
+          "requirement": "Chat performance budgets and a 24-hour multi-conversation soak with bounded memory, disk and descriptors.",
+          "lane": "live",
+          "needs": ["The Mac for 24 hours"],
+          "command": "bun run test:performance:dev-runtime && bun run test:soak:dev-runtime"
+        },
+        {
+          "id": "A536-L5",
+          "requirement": "Packaged and visual lanes on the exact candidate.",
+          "lane": "live",
+          "needs": ["macOS runner with the packaged build"],
+          "command": "bun run test:packaged && bun run test:e2e:visual:chat"
+        }
+      ]
+    },
+    {
+      "issue": "adea#475",
+      "milestone": "M23.01",
+      "title": "Certify web and mobile remote control of Octy on a desktop and a VPS over the E2E relay",
+      "scope": "As rewritten on 2026-10-31: web and mobile drive Octy on a desktop and a VPS over the E2E relay, with offline machines, reconnects and revocation, a security and canary suite and a 24-hour soak.",
+      "rows": [
+        {
+          "id": "A475-01",
+          "requirement": "Relay sessions: approval on the primary device, a revoked session refused, replay, wrong target and expired envelope refused.",
+          "lane": "offline",
+          "cwd": "packages/api-client",
+          "command": [
+            "bun",
+            "test",
+            "tests/unit/relay-session.test.ts",
+            "tests/unit/relay-sessions.test.ts",
+            "tests/unit/relay-session-store.test.ts",
+            "tests/unit/relay-machines.test.ts"
+          ]
+        },
+        {
+          "id": "A475-02",
+          "requirement": "A server-added keyring entry is refused; content keys rotate on revocation.",
+          "lane": "offline",
+          "cwd": "apps/desktop",
+          "command": [
+            "bun",
+            "test",
+            "tests/pi-device-relay-keyring.test.ts",
+            "tests/pi-device-relay-content-keys.test.ts"
+          ]
+        },
+        {
+          "id": "A475-03",
+          "requirement": "Several machines per workspace on the relay; the chosen machine only.",
+          "lane": "offline",
+          "cwd": "apps/web",
+          "command": [
+            "bash",
+            "-c",
+            "bun run test:source-contracts:setup && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/pi-device-relay.test.ts test/pi-device-relay-primary.test.ts"
+          ]
+        },
+        {
+          "id": "A475-04",
+          "requirement": "Web relay approvals UI and machine connect copy.",
+          "lane": "offline",
+          "cwd": "packages/workspace-ui",
+          "command": [
+            "bun",
+            "test",
+            "--conditions=browser",
+            "--preload",
+            "@adea-ai/ui/testing/solid-transform",
+            "tests/unit/relay-approvals.test.ts",
+            "tests/unit/machine-connect.test.ts"
+          ]
+        },
+        {
+          "id": "A475-L1",
+          "requirement": "Journey: approve a browser and a phone, pick the desktop then the VPS, run a lead turn with children on each, cancel one, read the sealed answer on web and mobile.",
+          "lane": "live",
+          "needs": ["A42-L1 desktop", "A42-L2 VPS", "A phone and a browser"],
+          "command": "Runbook steps 5-9 on the desktop; `adea sessions approve <code>` on the VPS; record screenshots or video and the turn ids."
+        },
+        {
+          "id": "A475-L2",
+          "requirement": "Offline, reconnect and revoke matrix: the chosen machine offline queues within 15 minutes and runs once, or expires visibly; network flap; browser, phone and desktop restart; host upgrade mid-turn; no move to another machine.",
+          "lane": "live",
+          "needs": ["A475-L1"],
+          "command": "On the VPS during a queued turn: `adea service uninstall` then `adea service install --name cert-vps` (offline/online), `adea update` mid-turn, and `adea sessions revoke <code>`; on the Mac, quit and relaunch mid-turn."
+        },
+        {
+          "id": "A475-L3",
+          "requirement": "Canary prompt and canary provider key never appear in the Worker, the Durable Object or PostgreSQL.",
+          "lane": "live",
+          "needs": ["Cloudflare and Railway read access"],
+          "command": "bunx wrangler tail --format json > worker-tail.json during a turn whose prompt holds CANARY-$(openssl rand -hex 8); then `grep -c CANARY- worker-tail.json` and `pg_dump --data-only \"$DATABASE_URL\" | grep -c CANARY-` must both print 0."
+        },
+        {
+          "id": "A475-L4",
+          "requirement": "Relay latency on the turn path and a 24-hour soak of a connected machine within bounded memory, disk and descriptors.",
+          "lane": "live",
+          "needs": ["A machine connected for 24 hours"],
+          "command": "bun run test:soak:dev-runtime on the connected desktop, plus the PERF-06 block of the live-run runbook for the device-side latency."
+        }
+      ]
+    }
+  ]
+}
