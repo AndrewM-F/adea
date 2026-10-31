@@ -72,7 +72,9 @@ function packageScripts(directory) {
 
 /** Paths a command names: test files, scripts and documents it reads. */
 function namedPaths(command) {
-  const words = command.flatMap((word) => word.split(/\s+/))
+  const words = command
+    .flatMap((word) => word.split(/\s+/))
+    .map((word) => word.replace(/^\.\//, ''))
   return words.filter(
     (word) => /^(tests|test|scripts|packages|apps|docs|e2e)\//.test(word) && !word.includes('*')
   )
@@ -226,6 +228,10 @@ export function runOffline({
           timedOut: result.error?.code === 'ETIMEDOUT',
           durationMs: Date.now() - started,
           tail: tail(output),
+          // `bun test` with a path it does not treat as a test file searches,
+          // finds nothing and can still exit 0. A run that executed no test
+          // is not a pass.
+          noTests: /files were searched|\bRan 0 tests\b/.test(output),
           firstRow: row.id,
         }
         if (logs !== undefined) {
@@ -240,7 +246,7 @@ export function runOffline({
           ? outcome.signal || outcome.timedOut || outcome.exitCode === 1
             ? 'failed'
             : 'reported'
-          : outcome.exitCode === 0
+          : outcome.exitCode === 0 && !outcome.noTests
             ? 'passed'
             : outcome.timedOut
               ? 'timeout'

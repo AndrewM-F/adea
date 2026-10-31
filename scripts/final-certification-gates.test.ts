@@ -186,6 +186,22 @@ describe('offline run', () => {
     }
   })
 
+  test('a test command that ran no test is not a pass', () => {
+    const receipt = runOffline({
+      root,
+      map: tinyMap([
+        {
+          id: 'X1-01',
+          requirement: 'r',
+          lane: 'offline',
+          command: ['bash', '-c', 'echo "128 files were searched [2.00ms]"; exit 0'],
+        },
+      ]),
+    })
+    expect(receipt.rows[0].status).toBe('failed')
+    expect(receipt.offlinePassed).toBe(false)
+  })
+
   test('an unavailable prerequisite alone keeps the lane from passing', () => {
     const receipt = runOffline({
       root,
