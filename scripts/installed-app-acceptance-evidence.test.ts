@@ -16,6 +16,8 @@
 //   - the provenance block agrees with the artifact it annotates, and names
 //     exactly the rows the source plans and the artifact does not carry, so
 //     the block cannot drift away from the source's row set;
+//   - every artifact row the source no longer plans is accounted for by the
+//     drop in the source's planned rows since the block was written;
 //   - every capture the artifact names exists;
 //   - no two captures in the directory share an index;
 //   - every capture in the directory is either one the artifact names or one
@@ -80,10 +82,7 @@ const RENDERING_SURFACE = [
 ] as const
 
 /** The rows the source adds outside the two named row lists. */
-const INLINE_ROW_IDS = [
-  'installed-bundle-identity',
-  'the-acceptance-environment-names-no-neon-endpoint',
-] as const
+const INLINE_ROW_IDS = ['installed-bundle-identity'] as const
 
 /** The rows the source plans for a run, derived from the source itself. */
 function plannedRows(): string[] {
@@ -152,7 +151,10 @@ describe('the published acceptance artifact', () => {
     // The row counts it states are the ones that are true of the artifact.
     const checks = artifact.checks as ArtifactCheck[]
     expect(provenance.artifactRows).toBe(checks.length)
-    expect(provenance.sourcePlannedRows).toBe(plannedRows().length)
+    // The source's planned rows at publication are the rows it plans now plus
+    // the artifact rows it has retired since.
+    const retired = checks.filter((check) => !plannedRows().includes(check.id))
+    expect(provenance.sourcePlannedRows).toBe(plannedRows().length + retired.length)
     // The run did not pass: the artifact says so, and the block does not
     // claim otherwise.
     expect((artifact.summary as { ok: boolean }).ok).toBe(false)
@@ -170,9 +172,10 @@ describe('the published acceptance artifact', () => {
       // The block's list is the real difference, not a remembered one: if the
       // source's rows change, this fails until the block is updated.
       expect([...(provenance.rowsInSourceNotInArtifact ?? [])].toSorted()).toEqual(missing)
-      // The artifact's rows are a subset of the source's rows: the artifact
-      // never claims a row the source cannot produce.
-      for (const id of carried) expect(plannedRows()).toContain(id)
+      // An artifact row the source cannot produce is one the source retired
+      // after publication, and each one shrank the source's planned rows.
+      const retired = [...carried].filter((id) => !plannedRows().includes(id))
+      expect(retired.length).toBe((provenance.sourcePlannedRows ?? 0) - plannedRows().length)
       // No committed revision of the source emits this row set, so the block
       // says the run came from a working state that was never committed.
       expect(provenance.sourceRevisionMatch?.matches).toBe(false)

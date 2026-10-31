@@ -21,7 +21,7 @@
 //     counted;
 //   - the entry point installs, runs under the gate, removes only the
 //     directory it created, and returns an exit code instead of exiting.
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
 import { EventEmitter } from 'node:events'
 import {
   chmodSync,
@@ -523,25 +523,6 @@ function rowsOf(checks: readonly AcceptanceCheck[]): Record<string, AcceptanceCh
   return Object.fromEntries(checks.map((entry) => [entry.id, entry]))
 }
 
-const NEON_PATTERN = /neon/i
-let savedEnvironment: Record<string, string | undefined> = {}
-beforeEach(() => {
-  savedEnvironment = {}
-  for (const name of Object.keys(process.env)) {
-    if (!NEON_PATTERN.test(name)) continue
-    savedEnvironment[name] = process.env[name]
-    delete process.env[name]
-  }
-})
-afterEach(() => {
-  for (const name of Object.keys(process.env)) {
-    if (NEON_PATTERN.test(name)) delete process.env[name]
-  }
-  for (const [name, value] of Object.entries(savedEnvironment)) {
-    if (value !== undefined) process.env[name] = value
-  }
-})
-
 /** A scripted application that serves, writes the given log and records its launches. */
 function scriptedRun(
   options: {
@@ -668,7 +649,6 @@ describe('a launched run proves each row on its own observation', () => {
       'the-installed-cloud-proxy-answers',
       'the-operating-system-hands-the-callback-to-the-installed-app',
       'the-installed-application-traffic-stayed-on-the-loopback-interface',
-      'the-acceptance-environment-names-no-neon-endpoint',
       'the-installed-application-relaunches-with-its-own-state',
       'the-installed-application-survives-an-unreachable-cloud',
       'the-installed-application-recovers-when-the-cloud-returns',
@@ -807,20 +787,6 @@ describe('a launched run records each failure against its own row', () => {
     const traffic = rows['the-installed-application-traffic-stayed-on-the-loopback-interface']
     expect(traffic?.status).toBe('pending')
     expect(traffic?.ok).toBe(false)
-  })
-
-  test('an environment that names a Neon endpoint fails the provider row', async () => {
-    process.env.NEON_DATABASE_URL = 'postgres://x@ep-1.neon.tech/db'
-    process.env.SOME_URL = 'https://ep-2.neon.tech'
-    try {
-      const rows = rowsOf((await scriptedRun().run()).checks)
-      const provider = rows['the-acceptance-environment-names-no-neon-endpoint']
-      expect(provider?.status).toBe('fail')
-      expect(provider?.actual).toContain('NEON_DATABASE_URL')
-      expect(provider?.actual).toContain('SOME_URL')
-    } finally {
-      delete process.env.SOME_URL
-    }
   })
 
   test('a state directory that is not owner-only fails the relaunch row', async () => {

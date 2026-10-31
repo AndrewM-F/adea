@@ -4,7 +4,7 @@ Cutover procedure. Source configuration alone does not prove the live rotation i
 
 ## Verified scope
 
-The production `octy-web` Worker uses seven bindings from the Cloudflare Secrets Store named `control-plane-neon`. Both database Hyperdrives already connect to Railway PostgreSQL. The remaining Neon name is a store label, not an active Neon database connection. Cloudflare offers no supported store rename in the inspected API/dashboard.
+The production `octy-web` Worker uses seven bindings from a shared Cloudflare Secrets Store, called the old store below. Both database Hyperdrives connect to Railway PostgreSQL.
 
 The user confirms there are no users. A short maintenance window and session invalidation are acceptable. Preserve database contents and role grants. Do not add dual-secret compatibility or historical fallback code.
 

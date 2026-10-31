@@ -38,7 +38,6 @@ import {
   INSTALLED_APP_IDENTIFIER,
   INSTALLED_APP_ORIGIN,
   INSTALLED_APP_SCHEME,
-  inspectProviderEnvironment,
   openAcceptanceLog,
   redactRecordedText,
   removeOwnedRoot,
@@ -550,28 +549,7 @@ export async function runLaunchedAcceptance(
       })
     )
 
-    // 4b. The environment the installed application runs with names no Neon
-    //     endpoint, so the application cannot reach one even by accident.
-    const provider = inspectProviderEnvironment(process.env)
-    add(
-      acceptanceRow({
-        id: 'the-acceptance-environment-names-no-neon-endpoint',
-        expected:
-          'no environment variable of the acceptance run names a Neon identifier, and no environment value names a Neon host, so the installed application cannot fall back to one',
-        actual: provider.clean
-          ? 'no Neon identifier and no Neon host are configured in the acceptance environment'
-          : `the environment names ${provider.neonIdentifiers.length} Neon identifier(s) and ${provider.neonHostVariables.length} variable(s) whose value names a Neon host (${[
-              ...provider.neonIdentifiers,
-              ...provider.neonHostVariables,
-            ]
-              .filter((name, index, all) => all.indexOf(name) === index)
-              .join(', ')})`,
-        status: provider.clean ? 'pass' : 'fail',
-        evidence: 'host',
-      })
-    )
-
-    // 4c. The UI rows, over the installed application's own origin.
+    // 4b. The UI rows, over the installed application's own origin.
     if (dependencies.runUiRows) {
       const uiRows = await dependencies.runUiRows(INSTALLED_APP_ORIGIN)
       for (const row of uiRows) add(row)

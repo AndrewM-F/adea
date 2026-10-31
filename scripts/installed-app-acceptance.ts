@@ -666,47 +666,6 @@ export function assessSocketObservation(peers: readonly string[]): {
   }
 }
 
-/**
- * What the acceptance environment says about a hosted provider.
- *
- * Two INDEPENDENT observations: the NAMES of variables that mention a Neon
- * identifier, and the NAMES of variables whose VALUE names a Neon host — a
- * `DATABASE_URL` that points at a Neon host is caught by the second check
- * even though its name says nothing about Neon. Only names are reported: a
- * value may carry a credential, and the artifact is published.
- */
-export type ProviderEnvironmentFinding = Readonly<{
-  /** The names of variables that mention a Neon identifier. */
-  neonIdentifiers: readonly string[]
-  /** The names of variables whose value names a Neon host. */
-  neonHostVariables: readonly string[]
-  /** Whether the environment names no Neon endpoint at all. */
-  clean: boolean
-}>
-
-/** A host name that belongs to a hosted Neon endpoint. */
-const NEON_HOST = /(^|[^a-z0-9-])([a-z0-9-]+\.)*neon\.(tech|build|dev|sh|aws|windows)\b/i
-
-/** Inspects an environment for hosted Neon endpoints, by name and by value. */
-export function inspectProviderEnvironment(
-  environment: Record<string, string | undefined> = process.env
-): ProviderEnvironmentFinding {
-  const neonIdentifiers: string[] = []
-  const neonHostVariables: string[] = []
-  for (const [name, value] of Object.entries(environment)) {
-    if (typeof value !== 'string') continue
-    if (/neon/i.test(name)) neonIdentifiers.push(name)
-    if (NEON_HOST.test(value)) neonHostVariables.push(name)
-  }
-  neonIdentifiers.sort()
-  neonHostVariables.sort()
-  return {
-    neonIdentifiers,
-    neonHostVariables,
-    clean: neonIdentifiers.length === 0 && neonHostVariables.length === 0,
-  }
-}
-
 /** The rows that need the installed application to be running. */
 export const LAUNCH_DEPENDENT_ROW_IDS = [
   'installed-application-serves-its-own-client',

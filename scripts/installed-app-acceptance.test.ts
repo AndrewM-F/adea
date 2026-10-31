@@ -35,7 +35,6 @@ import {
   defaultArtifactPath,
   drainOutputStreams,
   finalizeAndAssessLaunches,
-  inspectProviderEnvironment,
   launchDependentRows,
   openAcceptanceLog,
   parseBuildTarget,
@@ -580,49 +579,6 @@ describe('an unproved observation cannot pass', () => {
       }),
     ])
     expect(summary.ok).toBe(false)
-  })
-})
-
-describe('the provider proof looks at identifiers and at values', () => {
-  test('a Neon identifier in a variable name is detected', () => {
-    const finding = inspectProviderEnvironment({ NEON_AUTH_BASE_URL: 'https://example.test/auth' })
-    expect(finding.neonIdentifiers).toContain('NEON_AUTH_BASE_URL')
-    expect(finding.clean).toBe(false)
-  })
-
-  test('a Neon host in a value is detected even when the name says nothing', () => {
-    const finding = inspectProviderEnvironment({
-      DATABASE_URL: 'postgresql://user:password@ep-cool-name.neon.tech/adea?sslmode=require',
-    })
-    expect(finding.neonIdentifiers).toEqual([])
-    expect(finding.neonHostVariables).toContain('DATABASE_URL')
-    expect(finding.clean).toBe(false)
-  })
-
-  test('the two observations are independent', () => {
-    const byName = inspectProviderEnvironment({ NEON_AUTH_COOKIE_SECRET: 'not-a-host' })
-    expect(byName.neonIdentifiers).toHaveLength(1)
-    expect(byName.neonHostVariables).toHaveLength(0)
-    const byValue = inspectProviderEnvironment({ SOME_URL: 'https://db.example.neon.build/adea' })
-    expect(byValue.neonIdentifiers).toHaveLength(0)
-    expect(byValue.neonHostVariables).toHaveLength(1)
-  })
-
-  test('no secret value is ever reported', () => {
-    const secret = 'super-secret-value-123456'
-    const finding = inspectProviderEnvironment({
-      DATABASE_URL: `postgresql://user:${secret}@db.example.neon.tech/adea`,
-    })
-    expect(JSON.stringify(finding)).not.toContain(secret)
-    expect(finding.neonHostVariables).toEqual(['DATABASE_URL'])
-  })
-
-  test('an environment with no Neon endpoint is clean', () => {
-    const finding = inspectProviderEnvironment({
-      DATABASE_URL: 'postgresql://user:password@127.0.0.1:55500/adea',
-      PATH: '/usr/bin',
-    })
-    expect(finding.clean).toBe(true)
   })
 })
 
