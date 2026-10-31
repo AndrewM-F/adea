@@ -145,22 +145,7 @@ export type ApiTaskUpdateInput = Readonly<{
   priority?: 'low' | 'normal' | 'high' | 'urgent'
   title?: string
 }>
-/**
- * The outbound result a completion may carry for a group channel. The artifact is named
- * by id and grant only; its facts come from the server's registry.
- */
-export type ApiJobOutboundResult = Readonly<{
-  artifact: Readonly<{ artifactId: string; grantId: string }> | null
-  artifactPolicy?: 'require' | 'omit_unauthorized'
-  channelId: string
-  summary: string
-}>
-/** How a completion's outbound result landed: published with its message, or held at the named gate. */
-export type ApiOutboundPublication =
-  | Readonly<{ action: 'publish'; artifactOmitted: string | null; messageId: string | null }>
-  | Readonly<{ action: 'hold'; gate: string; messageId: null; reason: string }>
 export type ApiTaskResponse = Readonly<{
-  outboundPublication?: ApiOutboundPublication
   task: TaskSummary
 }>
 export type ApiContentRefCreateInput = Readonly<{
@@ -280,26 +265,6 @@ export type ApiGroupAddressRequest = Readonly<{
 export type ApiMessagePage = Readonly<{
   messages: readonly MessageSummary[]
   nextAfterSequence?: number
-}>
-/** An accepted coordination plan revision (#1217): the job ids a plan cites, nothing about the jobs. */
-export type ApiCoordinationPlanRevision = Readonly<{
-  createdAt: string
-  jobIds: readonly string[]
-  planId: string
-  revision: number
-}>
-/**
- * One cited job as the reader may see it now. `authority` is always `none`: a reference grants no
- * access to the job. `messageId` is the released publication the reader can already open.
- * Unknown, hidden, revoked and unpublished jobs are the same `unavailable` view.
- */
-export type ApiJobReference =
-  | Readonly<{ authority: 'none'; availability: 'available'; jobId: string; messageId: string }>
-  | Readonly<{ authority: 'none'; availability: 'unavailable'; jobId: string }>
-export type ApiCoordinationPlanReferences = Readonly<{
-  planId: string
-  references: readonly ApiJobReference[]
-  revision: number
 }>
 export type ApiHandoffTargetRequest = Readonly<{
   /** The exact direct session this admission coordinates. */
@@ -1741,19 +1706,8 @@ export class AgentHqApiClient {
     return this.taskCommand(workspaceId, taskId, 'review', {}, command)
   }
 
-  async completeTask(
-    workspaceId: string,
-    taskId: string,
-    command: ApiTaskCommand,
-    outboundResult?: ApiJobOutboundResult
-  ) {
-    return this.taskCommand(
-      workspaceId,
-      taskId,
-      'complete',
-      outboundResult ? { outboundResult } : {},
-      command
-    )
+  async completeTask(workspaceId: string, taskId: string, command: ApiTaskCommand) {
+    return this.taskCommand(workspaceId, taskId, 'complete', {}, command)
   }
 
   async cancelTask(workspaceId: string, taskId: string, command: ApiTaskCommand) {

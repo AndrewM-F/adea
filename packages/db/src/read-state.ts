@@ -28,8 +28,8 @@ import {
   visibleProjectCondition,
 } from './project-access'
 import { appendWorkspaceEvent, inReadSnapshot } from './transactions'
-import { readHiddenUnreadCounts, readVisibleTopLevelFrontiers } from './job-outbound-frontier'
-import { filterVisibleMessageRows } from './job-outbound-read'
+import { readHiddenUnreadCounts, readVisibleTopLevelFrontiers } from './message-visibility-frontier'
+import { filterVisibleMessageRows } from './message-visibility'
 import {
   channelReadStates,
   channels,
@@ -262,14 +262,14 @@ async function requireChannel(
  *   live top-level sequence is `channels.latest_message_sequence`, which message
  *   create and delete maintain in their own transactions. The exposed frontier
  *   is the newest one the reader can see, and the top-level unread count drops
- *   job publications the reader is not authorized for (#1217, see
- *   job-outbound-frontier). The top-level unread count is only computed when the
+ *   replies whose ancestry the reader cannot see (see message-visibility-frontier).
+ *   The top-level unread count is only computed when the
  *   stored frontier is past the read frontier, and then it is an index range scan
  *   over the unread messages alone, so a read channel costs no message access.
  * - Threads. One row per thread root with at least one live reply, grouped by
  *   (channel, thread root) with that user's thread read state, carrying the
  *   newest reply sequence and the replies past the thread's read frontier. A thread
- *   whose root the reader cannot currently see (a job publication) is left out
+ *   whose root the reader cannot currently see (hidden reply ancestry) is left out
  *   whole, with its unread count; its replies and watermark are kept, not reset.
  *
  * This used to load every live message of every accessible channel into the
@@ -383,30 +383,21 @@ async function listReadStateForUserInSnapshot(
       .select({
         channelId: channels.id,
         // The stored frontier message, joined here so the frontier costs no extra read.
-        hasUnreadPublication: sql<boolean>`exists (
-          select 1 from ${messages} as publication
-          where publication.channel_id = ${channels.id}
-            and publication.workspace_id = ${channels.workspaceId}
-            and publication.thread_root_message_id is null
-            and publication.deleted_at is null
-            and (
-              publication.reply_to_message_id is not null
-              or (
-                publication.sender_kind = 'system'
-                and publication.sender_system_id like 'job-outbound:v1:%'
-              )
-            )
-            and publication.sequence > ${channelReadFrontier}
+        hasUnreadReply: sql<boolean>`exists (
+          select 1 from ${messages} as reply
+          where reply.channel_id = ${channels.id}
+            and reply.workspace_id = ${channels.workspaceId}
+            and reply.thread_root_message_id is null
+            and reply.deleted_at is null
+            and reply.reply_to_message_id is not null
+            and reply.sequence > ${channelReadFrontier}
         )`.mapWith(Boolean),
         lastReadSequence: channelReadStates.lastReadSequence,
         latestTopLevelSequence: latestVisibleTopLevel,
         manuallyUnread: channelReadStates.manuallyUnread,
         readAt: channelReadStates.readAt,
-        topExecutionRef: topMessage.executionRef,
         topId: topMessage.id,
         topReplyToMessageId: topMessage.replyToMessageId,
-        topSenderKind: topMessage.senderKind,
-        topSenderSystemId: topMessage.senderSystemId,
         // Scalar subqueries in a CASE branch run only when the branch is
         // taken: a channel whose frontier is not past its read mark is 0
         // without touching messages.
@@ -450,11 +441,8 @@ async function listReadStateForUserInSnapshot(
         latestSequence: sql<number>`max(${messages.sequence})`.mapWith(Number),
         manuallyUnread: threadReadStates.manuallyUnread,
         readAt: threadReadStates.readAt,
-        rootExecutionRef: threadRoot.executionRef,
         rootId: threadRoot.id,
         rootReplyToMessageId: threadRoot.replyToMessageId,
-        rootSenderKind: threadRoot.senderKind,
-        rootSenderSystemId: threadRoot.senderSystemId,
         threadRootMessageId: sql<string>`${messages.threadRootMessageId}`,
         unreadCount:
           sql<number>`count(*) filter (where ${messages.sequence} > ${threadReadFrontier})`.mapWith(
@@ -498,11 +486,8 @@ async function listReadStateForUserInSnapshot(
       .groupBy(
         messages.channelId,
         messages.threadRootMessageId,
-        threadRoot.executionRef,
         threadRoot.id,
         threadRoot.replyToMessageId,
-        threadRoot.senderKind,
-        threadRoot.senderSystemId,
         threadReadStates.lastReadSequence,
         threadReadStates.manuallyUnread,
         threadReadStates.readAt,
@@ -511,14 +496,13 @@ async function listReadStateForUserInSnapshot(
   ])
   if (!channelRows.length) return Object.freeze([])
 
-  // Job publications count only while the reader is authorized for them. The exposed
-  // frontier is the newest message the reader can see, and unread counts drop publications
-  // the reader may no longer see. See job-outbound-frontier for the bounds.
-  // A channel with no publication past its watermark needs no publication read: the joined
-  // frontier message is ordinary, so the common case costs no statement here at all.
+  // Top-level replies count only while their whole ancestry is visible. The exposed frontier
+  // is the newest message the reader can see, and unread counts drop replies the reader may
+  // not see. See message-visibility-frontier for the bounds. A channel with no reply past its
+  // watermark needs no ancestry read: the joined frontier message is not a reply, so the
+  // common case costs no statement here at all.
   const frontiers = await readVisibleTopLevelFrontiers(
     database,
-    principal,
     channelRows.map((row) => ({
       channelId: row.channelId,
       latestSequence: row.latestTopLevelSequence,
@@ -526,12 +510,9 @@ async function listReadStateForUserInSnapshot(
         row.latestTopLevelSequence > 0
           ? row.topId
             ? {
-                executionRef: row.topExecutionRef,
                 id: row.topId,
                 replyToMessageId: row.topReplyToMessageId,
                 sequence: row.latestTopLevelSequence,
-                senderKind: row.topSenderKind!,
-                senderSystemId: row.topSenderSystemId,
                 threadRootMessageId: null,
               }
             : null
@@ -541,12 +522,12 @@ async function listReadStateForUserInSnapshot(
     })),
     historyAccess
   )
-  const publicationChannelIds = channelRows
-    .filter((row) => row.hasUnreadPublication)
+  const replyChannelIds = channelRows
+    .filter((row) => row.hasUnreadReply)
     .map((row) => row.channelId)
-  const hiddenByChannel = publicationChannelIds.length
+  const hiddenByChannel = replyChannelIds.length
     ? await readHiddenUnreadCounts(database, principal, {
-        channelIds: publicationChannelIds,
+        channelIds: replyChannelIds,
         groupHistory: historyAccess,
         workspaceIds: [workspaceId],
       })
@@ -559,14 +540,10 @@ async function listReadStateForUserInSnapshot(
       await filterVisibleMessageRows(
         database,
         threadRows.map((row) => ({
-          executionRef: row.rootExecutionRef,
           id: row.rootId,
           replyToMessageId: row.rootReplyToMessageId,
-          senderKind: row.rootSenderKind,
-          senderSystemId: row.rootSenderSystemId,
           threadRootMessageId: null,
-        })),
-        principal.userId
+        }))
       )
     ).map((row) => row.id)
   )
@@ -685,7 +662,6 @@ async function visibleChannelLatest(
   database: Database,
   workspaceId: string,
   channelId: string,
-  principal: UserPrincipalRef,
   historyAccess: ReadonlyMap<string, GroupHistoryAccess>
 ) {
   const latest = await latestSequence(database, workspaceId, channelId, undefined, {
@@ -694,7 +670,6 @@ async function visibleChannelLatest(
   })
   const frontiers = await readVisibleTopLevelFrontiers(
     database,
-    principal,
     [{ channelId, latestSequence: latest, workspaceId }],
     historyAccess
   )
@@ -786,13 +761,7 @@ export async function markChannelReadState(
           workspaceId
         )
       : new Map()
-    const latest = await visibleChannelLatest(
-      transaction,
-      workspaceId,
-      channelId,
-      principal,
-      historyAccess
-    )
+    const latest = await visibleChannelLatest(transaction, workspaceId, channelId, historyAccess)
     if (
       requestedSequence !== undefined &&
       (!Number.isSafeInteger(requestedSequence) || requestedSequence < 0)
@@ -869,7 +838,7 @@ export async function markThreadReadState(
       historyAccess,
       historyScope: 'history',
     })
-    if ((await filterVisibleMessageRows(transaction, [root], principal.userId)).length === 0)
+    if ((await filterVisibleMessageRows(transaction, [root])).length === 0)
       throw new Error('Read state unavailable')
     if (
       requestedSequence !== undefined &&
@@ -1047,7 +1016,6 @@ export async function markAllChannelsRead(
       ])
     const visibleChannelFrontiers = await readVisibleTopLevelFrontiers(
       transaction,
-      principal,
       channelFrontiers.map((row) => ({
         channelId: row.channelId,
         latestSequence: row.latest,
@@ -1106,9 +1074,7 @@ export async function markAllChannelsRead(
         )
       )
     const visibleThreadRoots = new Set(
-      (await filterVisibleMessageRows(transaction, threadRootRows, principal.userId)).map(
-        (row) => row.id
-      )
+      (await filterVisibleMessageRows(transaction, threadRootRows)).map((row) => row.id)
     )
     for (const row of threadFrontiers) {
       if (!row.threadRootMessageId || !visibleThreadRoots.has(row.threadRootMessageId)) continue

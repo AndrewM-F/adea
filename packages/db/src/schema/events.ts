@@ -135,41 +135,6 @@ export const workspaceEventDispatches = appSchema.table(
   ]
 )
 
-export const outboxStatus = appSchema.enum('outbox_status', [
-  'pending',
-  'processing',
-  'delivered',
-  'failed',
-])
-
-export const commandOutbox = appSchema.table(
-  'command_outbox',
-  {
-    id: entityId(),
-    workspaceId: uuid('workspace_id')
-      .notNull()
-      .references(() => workspaces.id, { onDelete: 'cascade' }),
-    requestId: uuid('request_id').notNull(),
-    idempotencyKey: text('idempotency_key').notNull(),
-    commandType: text('command_type').notNull(),
-    payload: jsonb('payload').$type<JsonObject>().notNull(),
-    status: outboxStatus('status').default('pending').notNull(),
-    attempts: bigint('attempts', { mode: 'number' }).default(0).notNull(),
-    availableAt: timestamp('available_at', { mode: 'date', withTimezone: true })
-      .defaultNow()
-      .notNull(),
-    deliveredAt: timestamp('delivered_at', { mode: 'date', withTimezone: true }),
-    ...timestampColumns(),
-  },
-  (table) => [
-    uniqueIndex('command_outbox_idempotency_uidx').on(table.workspaceId, table.idempotencyKey),
-    uniqueIndex('command_outbox_workspace_id_uidx').on(table.workspaceId, table.id),
-    check('command_outbox_attempts_nonnegative', sql`${table.attempts} >= 0`),
-    index('command_outbox_delivery_idx').on(table.status, table.availableAt),
-    index('command_outbox_workspace_idx').on(table.workspaceId, table.createdAt),
-  ]
-)
-
 export const eventInbox = appSchema.table(
   'event_inbox',
   {

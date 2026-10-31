@@ -13,7 +13,6 @@ import {
   artifactReferenceGrants,
   artifacts,
   authorizationAuditRecords,
-  commandOutbox,
   channelParticipants,
   channels,
   contentRefs,
@@ -79,7 +78,6 @@ describe('persistence schema', () => {
       workspaceMemberships,
       authorizationAuditRecords,
       workspaceEvents,
-      commandOutbox,
       eventInbox,
       projects,
       channels,
@@ -200,13 +198,10 @@ describe('persistence schema', () => {
 
   test('represents constraints and indexes in schema metadata', () => {
     const workspaceEventConfig = getTableConfig(workspaceEvents)
-    const commandOutboxConfig = getTableConfig(commandOutbox)
     const eventInboxConfig = getTableConfig(eventInbox)
 
     expect(workspaceEventConfig.foreignKeys).toHaveLength(1)
     expect(workspaceEventConfig.indexes.length).toBeGreaterThan(0)
-    expect(commandOutboxConfig.foreignKeys).toHaveLength(1)
-    expect(commandOutboxConfig.indexes.length).toBeGreaterThan(0)
     expect(eventInboxConfig.uniqueConstraints.length).toBeGreaterThan(0)
   })
 
@@ -279,9 +274,6 @@ describe('persistence schema', () => {
       // location and not an address. The node it ran on travels as an opaque
       // uuid reference in the column beside it.
       'task_execution_attempts.location_kind',
-      // Queue admission keeps the selected local_device/remote_host enum;
-      // it contains no endpoint, address or filesystem path.
-      'task_submissions.location_kind',
     ]
     const pathish = /(path|dir|directory|absolute|bookmark|mount|volume|location)/i
     const found: string[] = []
@@ -415,14 +407,9 @@ describe('persistence schema', () => {
     ])
   })
 
-  test('binds runtime credentials and delivery requests to the intended node and workspace', () => {
-    const {
-      runtimeNodes,
-      runtimeNodeKeys,
-      runtimeNodeChallenges,
-      runtimeNodeExchangeCredentials,
-      runtimeNodeDeliveryRequests,
-    } = schemaIndex
+  test('binds runtime credentials to the intended node and workspace', () => {
+    const { runtimeNodes, runtimeNodeKeys, runtimeNodeChallenges, runtimeNodeExchangeCredentials } =
+      schemaIndex
     expectReferences(runtimeNodes, [
       [[runtimeNodes.workspaceId], [workspaces.id], 'cascade'],
       [[runtimeNodes.ownerUserId], [users.id], 'restrict'],
@@ -438,14 +425,6 @@ describe('persistence schema', () => {
     expectReferences(runtimeNodeExchangeCredentials, [
       [[runtimeNodeExchangeCredentials.workspaceId], [workspaces.id], 'cascade'],
       [[runtimeNodeExchangeCredentials.challengeId], [runtimeNodeChallenges.id], 'cascade'],
-    ])
-    expectReferences(runtimeNodeDeliveryRequests, [
-      [[runtimeNodeDeliveryRequests.signingKeyId], [runtimeNodeKeys.id], 'no action'],
-      [
-        [runtimeNodeDeliveryRequests.workspaceId, runtimeNodeDeliveryRequests.runtimeNodeId],
-        [runtimeNodes.workspaceId, runtimeNodes.id],
-        'cascade',
-      ],
     ])
   })
 
@@ -576,7 +555,6 @@ describe('persistence schema', () => {
       [[workspaceEventDispatches.workspaceId], [workspaces.id], 'cascade'],
       [[workspaceEventDispatches.eventId], [workspaceEvents.id], 'cascade'],
     ])
-    expectReferences(commandOutbox, [[[commandOutbox.workspaceId], [workspaces.id], 'cascade']])
     expectReferences(managementAuthorityConsumptions, [
       [[managementAuthorityConsumptions.workspaceId], [workspaces.id], 'cascade'],
     ])
@@ -607,62 +585,6 @@ describe('persistence schema', () => {
     expectReferences(leadTurnRuntime, [
       [[leadTurnRuntime.intentId], [leadTurnIntents.id], 'restrict'],
       [[leadTurnRuntime.publishedMessageId], [messages.id], 'restrict'],
-    ])
-  })
-
-  test('binds coordination revisions and citations to the exact plan, workspace, channel and revision', () => {
-    const { coordinationPlans, coordinationPlanRevisions, coordinationPlanCitations } = schemaIndex
-    expectReferences(coordinationPlans, [
-      [[coordinationPlans.workspaceId], [workspaces.id], 'restrict'],
-      [[coordinationPlans.channelId], [channels.id], 'restrict'],
-      [[coordinationPlans.createdByUserId], [users.id], 'restrict'],
-    ])
-    expectReferences(coordinationPlanRevisions, [
-      [[coordinationPlanRevisions.authorUserId], [users.id], 'restrict'],
-      [
-        [
-          coordinationPlanRevisions.planId,
-          coordinationPlanRevisions.workspaceId,
-          coordinationPlanRevisions.channelId,
-        ],
-        [coordinationPlans.id, coordinationPlans.workspaceId, coordinationPlans.channelId],
-        'restrict',
-      ],
-    ])
-    expectReferences(coordinationPlanCitations, [
-      [
-        [coordinationPlanCitations.planId, coordinationPlanCitations.revision],
-        [coordinationPlanRevisions.planId, coordinationPlanRevisions.revision],
-        'restrict',
-      ],
-    ])
-  })
-
-  test('keeps queued task, agent, runtime node and command references in the submission workspace', () => {
-    const { taskSubmissions, runtimeNodes } = schemaIndex
-    expectReferences(taskSubmissions, [
-      [[taskSubmissions.workspaceId], [workspaces.id], 'cascade'],
-      [[taskSubmissions.actorUserId], [users.id], 'restrict'],
-      [
-        [taskSubmissions.workspaceId, taskSubmissions.taskId],
-        [tasks.workspaceId, tasks.id],
-        'cascade',
-      ],
-      [
-        [taskSubmissions.workspaceId, taskSubmissions.agentId],
-        [agents.workspaceId, agents.id],
-        'no action',
-      ],
-      [
-        [taskSubmissions.workspaceId, taskSubmissions.runtimeNodeId],
-        [runtimeNodes.workspaceId, runtimeNodes.id],
-        'no action',
-      ],
-      [
-        [taskSubmissions.workspaceId, taskSubmissions.commandId],
-        [commandOutbox.workspaceId, commandOutbox.id],
-        'no action',
-      ],
     ])
   })
 

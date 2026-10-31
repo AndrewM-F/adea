@@ -49,8 +49,7 @@ import {
   requireProjectWrite,
   visibleProjectCondition,
 } from './project-access'
-import { isJobOutboundSenderValue } from './job-outbound-binding'
-import { filterVisibleMessageRows, JOB_OUTBOUND_HISTORY_SYSTEM_ID } from './job-outbound-read'
+import { filterVisibleMessageRows } from './message-visibility'
 import { reopenTasksForChannelMessage } from './tasks'
 import { appendWorkspaceEvent, inReadSnapshot } from './transactions'
 import {
@@ -1632,14 +1631,7 @@ function messageSummaryFrom(row: MessageRow, reads: MessageChildReads): MessageS
   let sender: MessageSenderRef
   if (row.senderKind === 'user') sender = { kind: 'user', userId: row.senderUserId! }
   else if (row.senderKind === 'agent') sender = { agentId: row.senderAgentId!, kind: 'agent' }
-  else
-    sender = {
-      kind: 'system',
-      // A job publication's system value encodes its binding; history shows only a label.
-      systemId: isJobOutboundSenderValue(row.senderSystemId)
-        ? JOB_OUTBOUND_HISTORY_SYSTEM_ID
-        : row.senderSystemId!,
-    }
+  else sender = { kind: 'system', systemId: row.senderSystemId! }
   return Object.freeze({
     artifactIds: Object.freeze([...artifactIds]),
     ...(!row.deletedAt && row.bodyContentRefId ? { bodyContentRefId: row.bodyContentRefId } : {}),
@@ -1901,8 +1893,8 @@ async function createMessageWithTextPolicy(
       if (reply.channelId !== channelId || reply.deletedAt)
         throw new Error('Message reply conflict')
       // `replyToMessageId` may be supplied without a thread root. It still names a message, so
-      // creation must not disclose or link to a publication the writer can no longer see.
-      if (!(await filterVisibleMessageRows(transaction, [reply], principal.userId)).length)
+      // creation must not disclose or link to a message whose ancestry the writer cannot see.
+      if (!(await filterVisibleMessageRows(transaction, [reply])).length)
         throw new Error('Message unavailable')
     }
     if (input.threadRootMessageId) {
@@ -1910,7 +1902,7 @@ async function createMessageWithTextPolicy(
       if (root.channelId !== channelId || root.threadRootMessageId)
         throw new Error('Message thread conflict')
       // A writer cannot join a thread they cannot see; it is refused as a missing message.
-      if (!(await filterVisibleMessageRows(transaction, [root], principal.userId)).length)
+      if (!(await filterVisibleMessageRows(transaction, [root])).length)
         throw new Error('Message unavailable')
       if (reply && (reply.threadRootMessageId ?? reply.id) !== root.id)
         throw new Error('Message thread conflict')
@@ -1991,17 +1983,13 @@ async function createMessageWithTextPolicy(
         .values(
           artifactIds.map((artifactId) => ({ artifactId, messageId: created.id, workspaceId }))
         )
-    // A job publication is written by the system. Its event names no acting user: the
-    // original actor is in the binding, which only publication delivery reads.
-    const jobPublication =
-      input.sender.kind === 'system' && isJobOutboundSenderValue(input.sender.systemId.trim())
     await appendWorkspaceEvent(transaction, {
       eventType: 'message.created',
       payload: {
         channelId,
         messageId: created.id,
         sequence: created.sequence,
-        ...(jobPublication ? {} : { actorUserId: principal.userId }),
+        actorUserId: principal.userId,
       },
       workspaceId,
     })
@@ -2297,7 +2285,7 @@ async function projectMessageRowsForUser(
   bodyTextByteBudget?: number,
   includeMentionsInBodyTextBudget = true
 ): Promise<ProjectedMessagePage> {
-  const jobVisibleRows = await filterVisibleMessageRows(database, page, principal.userId)
+  const ancestryVisibleRows = await filterVisibleMessageRows(database, page)
   const visibleRows =
     channel.kind === 'group'
       ? await projectGroupHistoryVisibleRows(
@@ -2305,12 +2293,12 @@ async function projectMessageRowsForUser(
           workspaceId,
           channel.id,
           principal,
-          jobVisibleRows,
+          ancestryVisibleRows,
           now ?? new Date().toISOString(),
           authorizationRecordLimit,
           channel.lifecycleState !== 'active'
         )
-      : jobVisibleRows
+      : ancestryVisibleRows
   const reads = await readMessageChildReads(
     database,
     workspaceId,
@@ -2551,9 +2539,9 @@ async function getMessageForUserInSnapshot(
   await requireMembership(database, workspaceId, principal)
   const message = await requireMessage(database, workspaceId, messageId)
   const channel = await requireChannelAccess(database, workspaceId, message.channelId, principal)
-  // A publication the reader is no longer authorized for, and a reply in such a thread, are
-  // indistinguishable from a missing message.
-  if ((await filterVisibleMessageRows(database, [message], principal.userId)).length === 0)
+  // A message whose reply or thread ancestry the reader cannot see is indistinguishable from a
+  // missing message.
+  if ((await filterVisibleMessageRows(database, [message])).length === 0)
     throw new Error('Message unavailable')
   if (channel.kind !== 'group') return messageSummary(database, message)
   // Check the target and every direct reply/thread reference before loading
@@ -2676,7 +2664,7 @@ export async function editMessage(
       await requireGroupMessageHistory(transaction, workspaceId, channel.id, message, principal)
     }
     // A message the writer cannot see is unavailable to change, before any version check can tell.
-    if ((await filterVisibleMessageRows(transaction, [message], principal.userId)).length === 0)
+    if ((await filterVisibleMessageRows(transaction, [message])).length === 0)
       throw new Error('Message unavailable')
     if (message.deletedAt) throw new Error('Message unavailable')
     if (message.version !== expectedVersion) throw new Error('Message version conflict')
@@ -2734,7 +2722,7 @@ export async function deleteMessage(
       await requireGroupMessageHistory(transaction, workspaceId, channel.id, message, principal)
     }
     // A message the writer cannot see is unavailable to change, before any version check can tell.
-    if ((await filterVisibleMessageRows(transaction, [message], principal.userId)).length === 0)
+    if ((await filterVisibleMessageRows(transaction, [message])).length === 0)
       throw new Error('Message unavailable')
     if (message.deletedAt) throw new Error('Message unavailable')
     if (message.version !== expectedVersion) throw new Error('Message version conflict')

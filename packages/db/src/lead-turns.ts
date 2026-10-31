@@ -17,7 +17,7 @@ import {
 import { evaluateGroupGrantWindow } from './group-participation-policy'
 import { parseHandoffTarget, type HandoffTarget } from './lead-turn-handoff-target'
 import { loadGroupAdmission, resolveGroupLeadAgentId } from './group-participation-store'
-import { filterVisibleMessageRows } from './job-outbound-read'
+import { filterVisibleMessageRows } from './message-visibility'
 import {
   agents,
   channelParticipants,
@@ -550,7 +550,7 @@ async function requireIntentMessage(tx: AgentHqTransaction, workspaceId: string,
     )
   if (!message) throw new Error('Lead turn unavailable')
   // A retained turn on a message the reader cannot see is unavailable, as the message is.
-  if ((await filterVisibleMessageRows(tx, [message], intent.actorUserId)).length === 0)
+  if ((await filterVisibleMessageRows(tx, [message])).length === 0)
     throw new Error('Lead turn unavailable')
   return messageSummary(tx, message)
 }
@@ -929,7 +929,7 @@ export async function getLeadTurnForUser(
       )
     if (!message) throw new Error('Lead turn unavailable')
     // A turn on a message the reader cannot see is unavailable, as the message is.
-    if ((await filterVisibleMessageRows(tx, [message], principal.userId)).length === 0)
+    if ((await filterVisibleMessageRows(tx, [message])).length === 0)
       throw new Error('Lead turn unavailable')
     const access = await lockHistoricalChannel(
       tx,
@@ -1021,7 +1021,7 @@ export async function withAuthorizedLeadTurn<T>(
       .where(eq(workspaces.id, workspaceId))
     if (!message || message.senderUserId !== intent.actorUserId || !workspace)
       throw new Error('Lead turn unavailable')
-    if ((await filterVisibleMessageRows(tx, [message], principal.userId)).length === 0)
+    if ((await filterVisibleMessageRows(tx, [message])).length === 0)
       throw new Error('Lead turn unavailable')
     return operation(tx, intent, message, workspace.id)
   })
@@ -1116,7 +1116,7 @@ export async function withHistoricalLeadTurn<T>(
     if (!message || message.senderUserId !== intent.actorUserId || !workspace)
       throw new Error('Lead turn unavailable')
     // A retained turn on a message the reader cannot see is unavailable, as the message is.
-    if ((await filterVisibleMessageRows(tx, [message], principal.userId)).length === 0)
+    if ((await filterVisibleMessageRows(tx, [message])).length === 0)
       throw new Error('Lead turn unavailable')
     return operation(tx, intent, message, workspace.id, {
       id: access.channel.id,

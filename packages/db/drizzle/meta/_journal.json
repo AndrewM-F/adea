@@ -484,6 +484,13 @@
       "when": 1793408834737,
       "tag": "0068_sealed_message_body",
       "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "7",
+      "when": 1793428303002,
+      "tag": "0069_drop_dead_relay_and_plan_tables",
+      "breakpoints": true
     }
   ]
 }

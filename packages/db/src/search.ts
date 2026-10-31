@@ -1,8 +1,7 @@
 import type { UserPrincipalRef, WorkspaceSearchPage, WorkspaceSearchResult } from '@adea-ai/types'
-import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, not, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, ilike, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
-import { JOB_OUTBOUND_SENDER_PREFIX } from './job-outbound-binding'
 import {
   groupHistoryAccessByUser,
   groupHistoryMessageAndThreadVisibleCondition,
@@ -13,7 +12,7 @@ import {
   visibleProjectCondition,
   visibleTaskCondition,
 } from './project-access'
-import { filterVisibleMessageRows } from './job-outbound-read'
+import { filterVisibleMessageRows } from './message-visibility'
 import { listAccessibleChannelIds } from './read-state'
 import { SEARCH_CANDIDATE_LIMIT, searchPageWindow } from './search-paging'
 import { agents, artifacts, channels, messages, projects, tasks } from './schema'
@@ -52,29 +51,20 @@ const messageCandidateFields = {
   bodyText: messages.bodyText,
   channelId: messages.channelId,
   channelTitle: channels.title,
-  executionRef: messages.executionRef,
   id: messages.id,
   projectId: channels.projectId,
-  senderKind: messages.senderKind,
-  senderSystemId: messages.senderSystemId,
   sequence: messages.sequence,
   taskId: messages.taskId,
   replyToMessageId: messages.replyToMessageId,
   threadRootMessageId: messages.threadRootMessageId,
 }
 
-/** Whether a message row is a job publication, by its system sender, in SQL. */
-const publicationRowCondition = sql`(${messages.senderKind} = 'system' and ${messages.senderSystemId} like ${`${JOB_OUTBOUND_SENDER_PREFIX}%`})`
-
 type MessageCandidate = Readonly<{
   bodyText: string | null
   channelId: string
   channelTitle: string
-  executionRef: string | null
   id: string
   projectId: string | null
-  senderKind: string
-  senderSystemId: string | null
   sequence: number
   taskId: string | null
   replyToMessageId: string | null
@@ -131,7 +121,7 @@ async function visibleMessageCandidates(
     if (!page.length) break
     scanned += page.length
     after = page.at(-1)!.sequence
-    visible.push(...(await filterVisibleMessageRows(database, page, principal.userId)))
+    visible.push(...(await filterVisibleMessageRows(database, page)))
     if (page.length < pageSize) break
   }
   return visible.slice(0, needed)
@@ -139,8 +129,8 @@ async function visibleMessageCandidates(
 
 /**
  * Whether the reader can see any message with encrypted content in the searched channels. A
- * top-level message is visible with its channel, so one indexed probe settles it. Replies and job
- * publications are gated, a page at a time, until one is visible or the scan budget is spent.
+ * top-level message is visible with its channel, so one indexed probe settles it. Replies and
+ * thread messages are gated, a page at a time, until one is visible or the scan budget is spent.
  */
 async function hasVisiblePrivateMessage(
   database: Database,
@@ -162,7 +152,6 @@ async function hasVisiblePrivateMessage(
         isNotNull(messages.bodyContentRefId),
         isNull(messages.threadRootMessageId),
         isNull(messages.replyToMessageId),
-        not(publicationRowCondition),
         sql`(${channels.kind} <> 'group' or ${groupHistoryMessageAndThreadVisibleCondition({
           channelId: sql`${messages.channelId}`,
           sequence: sql`${messages.sequence}`,
@@ -179,11 +168,8 @@ async function hasVisiblePrivateMessage(
     const pageSize = Math.min(SEARCH_MESSAGE_PAGE, SEARCH_CANDIDATE_LIMIT - scanned)
     const page = await database
       .select({
-        executionRef: messages.executionRef,
         id: messages.id,
         replyToMessageId: messages.replyToMessageId,
-        senderKind: messages.senderKind,
-        senderSystemId: messages.senderSystemId,
         sequence: messages.sequence,
         threadRootMessageId: messages.threadRootMessageId,
       })
@@ -196,11 +182,7 @@ async function hasVisiblePrivateMessage(
           isNull(messages.deletedAt),
           isNotNull(messages.bodyContentRefId),
           gt(messages.sequence, after),
-          or(
-            isNotNull(messages.threadRootMessageId),
-            isNotNull(messages.replyToMessageId),
-            publicationRowCondition
-          ),
+          or(isNotNull(messages.threadRootMessageId), isNotNull(messages.replyToMessageId)),
           sql`(${channels.kind} <> 'group' or ${groupHistoryMessageAndThreadVisibleCondition({
             channelId: sql`${messages.channelId}`,
             sequence: sql`${messages.sequence}`,
@@ -214,7 +196,7 @@ async function hasVisiblePrivateMessage(
     if (!page.length) return false
     scanned += page.length
     after = page.at(-1)!.sequence
-    if ((await filterVisibleMessageRows(database, page, principal.userId)).length > 0) return true
+    if ((await filterVisibleMessageRows(database, page)).length > 0) return true
     if (page.length < pageSize) return false
   }
   return false

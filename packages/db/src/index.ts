@@ -587,44 +587,6 @@ export {
 export { importPortableWorkspace, type PortableImportResult } from './portable-import'
 export { PortableImportError, type PortableImportFailureCode } from './portable-import-guards'
 
-export {
-  completeTaskAndPublishOutboundResult,
-  createJobOutboundStoreService,
-  type JobOutboundCompletionOutcome,
-  type JobOutboundCompletionRequest,
-} from './job-outbound-result-store'
-export {
-  JOB_REFERENCE_MAX_BATCH,
-  JobReferenceBatchError,
-  resolveJobReferences,
-  type JobReferenceView,
-  type ResolveJobReferencesInput,
-} from './job-outbound-reference'
-export {
-  COORDINATION_PLAN_MAX_CITATIONS,
-  createCoordinationPlan,
-  normalizePlanJobIds,
-  readCoordinationPlanJobReferences,
-  reviseCoordinationPlan,
-  type CoordinationPlanReferences,
-  type CoordinationPlanRevisionView,
-} from './coordination-plans'
-export type {
-  JobOutboundArtifactPolicy,
-  JobOutboundDeliveryDecision,
-  JobOutboundMemorySource,
-} from './job-outbound-result-policy'
-export {
-  completeTaskFromRequest,
-  type TaskCompletionInput,
-  type TaskCompletionOutcome,
-} from './task-completion-request'
-export {
-  parseOutboundCompletion,
-  summarizePublication,
-  type TaskCompletionPublication,
-} from './task-completion-parse'
-
 export * from './lead-model-selections'
 
 export { withWorkspaceManagementAuthority } from './management-workspace-authority'

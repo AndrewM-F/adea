@@ -836,15 +836,15 @@ describe('residual portable export and residency acceptance', () => {
       idempotencyKey: `residual-visible-4-${run}`,
       sender: owner.principal,
     })
-    // A job publication. The system sender's stored identifier is an encoded binding of the acting
-    // user, the job and its workspace, and it must not travel under any name.
-    const jobPublicationSender = `job-outbound:v1:${Buffer.from(
-      JSON.stringify({ actorUserId: owner.principal.userId, jobId: `residual-job-${run}` })
+    // A system message. Its stored sender identifier may encode a private binding, so it must
+    // not travel under any name.
+    const systemSender = `runtime-binding:v1:${Buffer.from(
+      JSON.stringify({ actorUserId: owner.principal.userId, runId: `residual-run-${run}` })
     ).toString('base64url')}`
     await agentHq.createMessage(connection.db, workspaceId, visibleChannel.id, owner.principal, {
-      bodyText: `${plaintext.workspace}-publication`,
+      bodyText: `${plaintext.workspace}-system`,
       idempotencyKey: `residual-visible-5-${run}`,
-      sender: { kind: 'system', systemId: jobPublicationSender },
+      sender: { kind: 'system', systemId: systemSender },
     })
     // A tombstone: a message the workspace removed. It travels as a tombstone and keeps the time
     // of its removal.
@@ -1211,15 +1211,13 @@ describe('residual portable export and residency acceptance', () => {
     const messagesById = new Map(
       ownerBundle.content.messages.map((message) => [message.messageId, message])
     )
-    // A job publication is withheld by the readers that decide what the requester may read, so it
-    // is absent from the document and its encoded binding does not travel under any name.
-    const publication = sourceMessages.find((row) => row.senderKind === 'system')
-    expect(publication).toBeDefined()
-    expect(messagesById.get(publication!.id)).toBeUndefined()
-    assertAbsent(JSON.stringify(ownerBundle), [publication!.senderSystemId!])
-    // Every other message the workspace holds is carried, with its provenance unchanged.
+    // A system message travels under the portable label, and its stored identifier does not
+    // travel under any name.
+    const systemMessage = sourceMessages.find((row) => row.senderKind === 'system')
+    expect(systemMessage).toBeDefined()
+    assertAbsent(JSON.stringify(ownerBundle), [systemMessage!.senderSystemId!])
+    // Every message the workspace holds is carried, with its provenance unchanged.
     for (const row of sourceMessages) {
-      if (row.senderKind === 'system') continue
       const exported = messagesById.get(row.id)
       expect(exported).toBeDefined()
       expect(exported!.createdAt).toBe(row.createdAt.toISOString())
@@ -1227,7 +1225,11 @@ describe('residual portable export and residency acceptance', () => {
       expect(exported!.editedAt).toBe(row.editedAt ? row.editedAt.toISOString() : null)
       expect(exported!.deletedAt).toBe(row.deletedAt ? row.deletedAt.toISOString() : null)
       expect(exported!.version).toBe(row.version)
-      expect(exported!.sender).toEqual({ kind: 'user', userId: row.senderUserId! })
+      expect(exported!.sender).toEqual(
+        row.senderKind === 'system'
+          ? { kind: 'system', systemId: agentHq.PORTABLE_SYSTEM_SENDER_ID }
+          : { kind: 'user', userId: row.senderUserId! }
+      )
       if (row.deletedAt) expect(exported!.body).toEqual({ kind: 'deleted' })
       else if (row.bodyContentRefId)
         expect(exported!.body).toEqual({
@@ -1240,12 +1242,9 @@ describe('residual portable export and residency acceptance', () => {
     const tombstone = sourceMessages.find((row) => row.deletedAt !== null)
     expect(tombstone).toBeDefined()
     assertAbsent(JSON.stringify(ownerBundle), [tombstone!.bodyText ?? ''])
-    // Nothing is invented: the document names exactly the source's messages, minus the withheld one.
+    // Nothing is invented: the document names exactly the source's messages.
     expect([...messagesById.keys()].toSorted()).toEqual(
-      sourceMessages
-        .filter((row) => row.senderKind !== 'system')
-        .map((row) => row.id)
-        .toSorted()
+      sourceMessages.map((row) => row.id).toSorted()
     )
 
     const sourceRefs = await connection.db

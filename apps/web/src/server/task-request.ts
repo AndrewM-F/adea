@@ -1,11 +1,10 @@
 import 'server-only'
 
-import type { ApiTaskResponse } from '@adea-ai/api-client'
 import {
   archiveTask,
   assignTask,
   cancelTask,
-  completeTaskFromRequest,
+  completeTask,
   moveTaskToProject,
   queueTask,
   reviewTask,
@@ -132,7 +131,6 @@ export async function handleTaskAction(
   const database = applicationDatabase()
   try {
     let task
-    let outboundPublication: ApiTaskResponse['outboundPublication']
     switch (action) {
       case 'archive':
         task = await archiveTask(database, workspaceId, taskId, resolution.principal, command)
@@ -152,22 +150,9 @@ export async function handleTaskAction(
       case 'cancel':
         task = await cancelTask(database, workspaceId, taskId, resolution.principal, command)
         break
-      case 'complete': {
-        // A completion may carry one outbound result for a group channel. It is validated
-        // before any effect, and it completes and publishes in one transaction.
-        const outcome = await completeTaskFromRequest({
-          body,
-          command,
-          database,
-          principal: resolution.principal,
-          taskId,
-          workspaceId,
-        })
-        if (outcome.kind === 'invalid') return workspaceInvalidRequestResponse(request)
-        task = outcome.task
-        outboundPublication = outcome.outboundPublication
+      case 'complete':
+        task = await completeTask(database, workspaceId, taskId, resolution.principal, command)
         break
-      }
       case 'queue':
         task = await queueTask(database, workspaceId, taskId, resolution.principal, command)
         break
@@ -248,8 +233,7 @@ export async function handleTaskAction(
         break
       }
     }
-    const payload: ApiTaskResponse = outboundPublication ? { outboundPublication, task } : { task }
-    return workspaceJsonResponse(payload, resolution, request)
+    return workspaceJsonResponse({ task }, resolution, request)
   } catch (error) {
     return taskErrorResponse(error, resolution, request)
   }

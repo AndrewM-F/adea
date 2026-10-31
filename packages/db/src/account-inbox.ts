@@ -26,7 +26,7 @@ import {
   readHiddenUnreadMentionCounts,
   readHiddenUnreadCounts,
   readVisibleTopLevelFrontiers,
-} from './job-outbound-frontier'
+} from './message-visibility-frontier'
 import {
   channelReadStates,
   channels,
@@ -43,11 +43,11 @@ import { inReadSnapshot } from './transactions'
 type Database = AgentHqDatabase | AgentHqTransaction
 
 /**
- * Applies the principal's current publication authority to inbox rows. A hidden unread
- * publication is not an unread message, and the exposed frontier is the newest message the
- * principal can see. Only the rows' own channels are read, so a page costs its channels.
+ * Applies reply-ancestry visibility to inbox rows. An unread reply whose ancestry is hidden is
+ * not an unread message, and the exposed frontier is the newest message the principal can see.
+ * Only the rows' own channels are read, so a page costs its channels.
  */
-async function withPublicationAuthority(
+async function withVisibleReplyAncestry(
   database: Database,
   principal: UserPrincipalRef,
   rows: readonly InboxRow[],
@@ -55,11 +55,10 @@ async function withPublicationAuthority(
 ): Promise<InboxRow[]> {
   if (!rows.length) return []
   const workspaceIds = [...new Set(rows.map((row) => row.workspaceId))]
-  // The frontier message is joined in the row, so this reads only the publications, and only
-  // for rows that have an unread one.
+  // The frontier message is joined in the row, so this reads only the replies, and only for
+  // rows that have an unread one.
   const frontiers = await readVisibleTopLevelFrontiers(
     database,
-    principal,
     rows.map((row) => {
       const latestSequence = Number(row.latestTopLevelSequence)
       return {
@@ -69,12 +68,9 @@ async function withPublicationAuthority(
           latestSequence > 0
             ? row.topId
               ? {
-                  executionRef: row.topExecutionRef,
                   id: row.topId,
                   replyToMessageId: row.topReplyToMessageId,
                   sequence: latestSequence,
-                  senderKind: row.topSenderKind ?? 'user',
-                  senderSystemId: row.topSenderSystemId,
                   threadRootMessageId: null,
                 }
               : null
@@ -84,7 +80,7 @@ async function withPublicationAuthority(
     }),
     groupHistory
   )
-  const flagged = rows.filter((row) => row.hasUnreadPublication).map((row) => row.id)
+  const flagged = rows.filter((row) => row.hasUnreadReply).map((row) => row.id)
   const hiddenByChannel = flagged.length
     ? await readHiddenUnreadCounts(database, principal, {
         channelIds: flagged,
@@ -148,13 +144,10 @@ type InboxRow = {
   topLevelUnreadCount: string | number
   threadUnreadCount: string | number
   unreadMentions: string | number
-  /** The stored frontier message, joined so the frontier costs no extra read (#1217). */
+  /** The stored frontier message, joined so the frontier costs no extra read. */
   topId: string | null
-  topExecutionRef: string | null
   topReplyToMessageId: string | null
-  topSenderKind: string | null
-  topSenderSystemId: string | null
-  hasUnreadPublication: boolean
+  hasUnreadReply: boolean
 }
 
 // The account-wide inbox lists conversations from every workspace the
@@ -175,9 +168,9 @@ type InboxRow = {
 // Unread state reuses the counts-only account summary's contract (ADR 0011):
 // the denormalized `channels.latest_message_sequence` frontier gates the
 // top-level count, so a read conversation costs no message access; the
-// mention lateral runs only for channels unread by sequence. A job publication
-// is counted and exposed only while the principal is authorized for it (#1217),
-// applied to the page's own rows. Thread unread
+// mention lateral runs only for channels unread by sequence. A top-level reply
+// is counted and exposed only while its whole ancestry is visible, applied to
+// the page's own rows. Thread unread
 // follows the canonical workspace read-state semantics exactly — the sum of
 // live replies past each thread's frontier, plus one per manually-unread
 // thread — so an inbox row and the workspace read state can never disagree.
@@ -230,26 +223,17 @@ const inboxSelection = (groupHistory: ReadonlyMap<string, GroupHistoryAccess>) =
       as "updatedAtText",
     channel.latest_message_sequence as "latestTopLevelSequence",
     top_message.id as "topId",
-    top_message.execution_ref as "topExecutionRef",
     top_message.reply_to_message_id as "topReplyToMessageId",
-    top_message.sender_kind as "topSenderKind",
-    top_message.sender_system_id as "topSenderSystemId",
     exists (
-      select 1 from ${messages} as publication
-      where publication.channel_id = channel.id
-        and publication.workspace_id = channel.workspace_id
-        and publication.thread_root_message_id is null
-        and publication.deleted_at is null
-        and (
-          publication.reply_to_message_id is not null
-          or (
-            publication.sender_kind = 'system'
-            and publication.sender_system_id like 'job-outbound:v1:%'
-          )
-        )
-        and publication.sequence > coalesce(read_state.last_read_sequence, 0)
-        and ${groupHistoryVisible('publication', groupHistory)}
-    ) as "hasUnreadPublication",
+      select 1 from ${messages} as reply
+      where reply.channel_id = channel.id
+        and reply.workspace_id = channel.workspace_id
+        and reply.thread_root_message_id is null
+        and reply.deleted_at is null
+        and reply.reply_to_message_id is not null
+        and reply.sequence > coalesce(read_state.last_read_sequence, 0)
+        and ${groupHistoryVisible('reply', groupHistory)}
+    ) as "hasUnreadReply",
     coalesce(read_state.manually_unread, false) as "manuallyUnread",
     (
       case when channel.latest_message_sequence > coalesce(read_state.last_read_sequence, 0) then (
@@ -450,7 +434,7 @@ async function accountConversationInboxInSnapshot(
     order by channel.updated_at desc, channel.id desc
     limit ${limit + 1}
   `)
-  const pageRows = await withPublicationAuthority(
+  const pageRows = await withVisibleReplyAncestry(
     database,
     principal,
     [...rows].slice(0, limit),
@@ -511,6 +495,6 @@ async function findAccountConversationInSnapshot(
     limit 1
   `)
   if (!row) return null
-  const [current] = await withPublicationAuthority(database, principal, [row], groupHistory)
+  const [current] = await withVisibleReplyAncestry(database, principal, [row], groupHistory)
   return current ? inboxEntry(current) : null
 }

@@ -15,7 +15,7 @@ import {
   groupHistoryMessageAndThreadVisibleCondition,
   userChannelVisibility,
 } from './group-participation-store'
-import { filterVisibleMessageRows } from './job-outbound-read'
+import { filterVisibleMessageRows } from './message-visibility'
 import { resolveProjectAccessScope } from './project-access'
 import { artifacts, channels, contentRefs, messages, tasks } from './schema'
 import { inReadSnapshot } from './transactions'
@@ -166,11 +166,8 @@ async function classifyWorkspaceEventsForUserInSnapshot(
       ? database
           .select({
             id: messages.id,
-            executionRef: messages.executionRef,
             projectId: channels.projectId,
             replyToMessageId: messages.replyToMessageId,
-            senderKind: messages.senderKind,
-            senderSystemId: messages.senderSystemId,
             threadRootMessageId: messages.threadRootMessageId,
             canReadChannel,
             historyVisible: messageHistoryVisible,
@@ -202,13 +199,10 @@ async function classifyWorkspaceEventsForUserInSnapshot(
           .select({
             channelProjectId: channels.projectId,
             contentRefMessageId: contentRefs.messageId,
-            executionRef: messages.executionRef,
             id: contentRefs.id,
             taskProjectId: tasks.projectId,
             messageId: messages.id,
             replyToMessageId: messages.replyToMessageId,
-            senderKind: messages.senderKind,
-            senderSystemId: messages.senderSystemId,
             threadRootMessageId: messages.threadRootMessageId,
             canReadChannel,
             historyVisible: messageHistoryVisible,
@@ -242,18 +236,14 @@ async function classifyWorkspaceEventsForUserInSnapshot(
     contentRows.map((row) => [row.id, [row.taskProjectId, row.channelProjectId]])
   )
   const readableChannels = new Map(channelRows.map((row) => [row.id, row.canReadChannel]))
-  // A job publication is readable only while the subscriber is currently authorized for it, and a
-  // reply only while its thread root is: the same gates history applies. Channel audience alone
-  // admits neither.
+  // A reply is readable only while its whole thread and reply ancestry is: the same gate history
+  // applies. Channel audience alone does not admit it.
   const contentMessageCandidates = contentRows.flatMap((row) =>
-    row.contentRefMessageId && row.messageId && row.senderKind
+    row.contentRefMessageId && row.messageId
       ? [
           {
-            executionRef: row.executionRef,
             id: row.messageId,
             replyToMessageId: row.replyToMessageId,
-            senderKind: row.senderKind,
-            senderSystemId: row.senderSystemId,
             threadRootMessageId: row.threadRootMessageId,
           },
         ]
@@ -263,7 +253,7 @@ async function classifyWorkspaceEventsForUserInSnapshot(
     [...messageRows, ...contentMessageCandidates].map((row) => [row.id, row])
   )
   const visibleMessageIds = new Set(
-    (await filterVisibleMessageRows(database, [...allMessageCandidates.values()], userId)).map(
+    (await filterVisibleMessageRows(database, [...allMessageCandidates.values()])).map(
       (row) => row.id
     )
   )
@@ -278,7 +268,6 @@ async function classifyWorkspaceEventsForUserInSnapshot(
       row.id,
       !row.contentRefMessageId ||
         (Boolean(row.messageId) &&
-          Boolean(row.senderKind) &&
           row.canReadChannel &&
           row.historyVisible &&
           visibleMessageIds.has(row.messageId!)),

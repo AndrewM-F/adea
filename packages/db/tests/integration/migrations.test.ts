@@ -6,7 +6,6 @@ import { eq } from 'drizzle-orm'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import { appendWorkspaceEvent, inTransaction } from '../../src/transactions'
 import {
-  commandOutbox,
   users,
   workspaceEventDispatches,
   workspaceEvents,
@@ -27,10 +26,9 @@ describe.skipIf(!connectionUrl)('PostgreSQL integration', () => {
     await connection.close()
   })
 
-  test('commits a domain mutation, WorkspaceEvent, and outbox atomically', async () => {
+  test('commits a domain mutation and its WorkspaceEvent dispatch atomically', async () => {
     const workspaceId = randomUUID()
     let eventId = randomUUID()
-    const outboxId = randomUUID()
     const ownerUserId = randomUUID()
 
     await inTransaction(connection.db, async (transaction) => {
@@ -52,14 +50,6 @@ describe.skipIf(!connectionUrl)('PostgreSQL integration', () => {
         workspaceId,
       })
       eventId = event.eventId
-      await transaction.insert(commandOutbox).values({
-        id: outboxId,
-        workspaceId,
-        requestId: randomUUID(),
-        idempotencyKey: `workspace:${workspaceId}:create`,
-        commandType: 'workspace.provision',
-        payload: { workspaceId },
-      })
     })
 
     const committed = await connection.db
@@ -73,9 +63,6 @@ describe.skipIf(!connectionUrl)('PostgreSQL integration', () => {
         .select()
         .from(workspaceEventDispatches)
         .where(eq(workspaceEventDispatches.eventId, eventId))
-    ).toHaveLength(1)
-    expect(
-      await connection.db.select().from(commandOutbox).where(eq(commandOutbox.id, outboxId))
     ).toHaveLength(1)
 
     await connection.db

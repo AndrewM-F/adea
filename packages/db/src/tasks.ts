@@ -720,9 +720,7 @@ async function transitionTask(
   taskId: string,
   principal: UserPrincipalRef,
   target: TaskLifecycleState,
-  command: TaskCommand,
-  // Extra request facts the idempotency hash must cover, e.g. a completion's outbound request.
-  extra: Readonly<Record<string, unknown>> = {}
+  command: TaskCommand
 ) {
   return mutateExisting(
     database,
@@ -731,7 +729,7 @@ async function transitionTask(
     principal,
     `task.${target}`,
     `task.${target}`,
-    { ...extra, target },
+    { target },
     command,
     async (transaction, row) => {
       const valid: Record<TaskLifecycleState, readonly TaskLifecycleState[]> = {
@@ -782,20 +780,13 @@ export const startTask = (
   principal: UserPrincipalRef,
   command: TaskCommand
 ) => transitionTask(database, workspaceId, taskId, principal, 'in_progress', command)
-/**
- * Completes a Task. Pass a transaction to run the completion inside a larger one:
- * the mutation then nests as a savepoint and commits or rolls back with it. `extra`
- * facts are hashed into the idempotency payload, so a retried key cannot replay a
- * completion with different facts.
- */
 export const completeTask = (
-  database: Database,
+  database: AgentHqDatabase,
   workspaceId: string,
   taskId: string,
   principal: UserPrincipalRef,
-  command: TaskCommand,
-  extra: Readonly<Record<string, unknown>> = {}
-) => transitionTask(database, workspaceId, taskId, principal, 'completed', command, extra)
+  command: TaskCommand
+) => transitionTask(database, workspaceId, taskId, principal, 'completed', command)
 export const reviewTask = (
   database: AgentHqDatabase,
   workspaceId: string,

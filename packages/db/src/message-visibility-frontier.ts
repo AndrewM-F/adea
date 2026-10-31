@@ -1,28 +1,27 @@
 /*
- * Current-authority read facts for job publications (#1217): the newest top-level
- * sequence a reader can see in a channel, and the unread job publications a reader is
- * no longer authorized for. Unread counts, the exposed frontier, mark-read and the
- * account summaries all use these, so a publication counts only while it is visible to
- * the reader. Visibility is decided by the canonical publication gates that history and
- * delivery apply (`filterVisibleJobOutboundRows`); nothing here widens access.
+ * Current read facts for messages with reply ancestry: the newest top-level sequence a reader
+ * can see in a channel, and the unread top-level replies whose ancestry the reader cannot see.
+ * Unread counts, the exposed frontier, mark-read and the account summaries all use these, so a
+ * reply counts only while its whole reference chain is visible. Visibility is decided by the
+ * shared ancestry gate that history and search apply (`filterVisibleMessageRows`); nothing here
+ * widens access.
  *
  * Bounds. Every read is a page, and each page is gated in one bulk pass, so the statement
- * count grows with pages, never with publications.
+ * count grows with pages, never with replies.
  * - The stored frontier `channels.latest_message_sequence` is the starting point and is
- *   indexed. A channel whose newest top-level message is ordinary costs nothing more.
- * - A walk past hidden publications reads the channel index downwards in batches of
- *   WALK_BATCH, gates each batch once, and stops at the first ordinary message or visible
- *   publication. It costs the hidden publications at the top of that channel, in batches.
- * - Unread publications are scanned in keyset pages of UNREAD_PUBLICATION_PAGE, in message
- *   sequence order. Only per-channel counts are kept between pages, never the rows.
+ *   indexed. A channel whose newest top-level message is not a reply costs nothing more.
+ * - A walk past hidden replies reads the channel index downwards in batches of WALK_BATCH,
+ *   gates each batch once, and stops at the first visible message. It costs the hidden
+ *   replies at the top of that channel, in batches.
+ * - Unread replies are scanned in keyset pages of UNREAD_REPLY_PAGE, in message sequence
+ *   order. Only per-channel counts are kept between pages, never the rows.
  * Nothing reads history below a reader's watermark or above a visible message.
  */
 import type { UserPrincipalRef } from '@adea-ai/types'
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, like, lt, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lt, sql } from 'drizzle-orm'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
-import { JOB_OUTBOUND_SENDER_PREFIX, isJobOutboundSenderValue } from './job-outbound-binding'
-import { filterVisibleMessageRows } from './job-outbound-read'
+import { filterVisibleMessageRows } from './message-visibility'
 import {
   groupHistoryMessageAndThreadVisibleCondition,
   groupSummaryMessageAndThreadVisibleCondition,
@@ -34,37 +33,27 @@ import { channelReadStates, channels, messageMentions, messages, threadReadState
 type Database = AgentHqDatabase | AgentHqTransaction
 
 /** Walk batch size: one indexed read and one bulk gate per batch of top-level messages. */
-export const WALK_BATCH = 64
+const WALK_BATCH = 64
 
-/** Unread publications read and gated per page of a scan. */
-export const UNREAD_PUBLICATION_PAGE = 200
+/** Unread replies read and gated per page of a scan. */
+const UNREAD_REPLY_PAGE = 200
 
 type MessageFact = Readonly<{
   channelId: string
-  executionRef: string | null
   id: string
   replyToMessageId: string | null
   sequence: number
-  senderKind: string
-  senderSystemId: string | null
   threadRootMessageId: string | null
   workspaceId: string
 }>
 
 const messageFact = {
   channelId: messages.channelId,
-  executionRef: messages.executionRef,
   id: messages.id,
   replyToMessageId: messages.replyToMessageId,
   sequence: messages.sequence,
-  senderKind: messages.senderKind,
-  senderSystemId: messages.senderSystemId,
   threadRootMessageId: messages.threadRootMessageId,
   workspaceId: messages.workspaceId,
-}
-
-function isPublication(row: Pick<TopMessage, 'senderKind' | 'senderSystemId'>): boolean {
-  return row.senderKind === 'system' && isJobOutboundSenderValue(row.senderSystemId)
 }
 
 /**
@@ -72,43 +61,30 @@ function isPublication(row: Pick<TopMessage, 'senderKind' | 'senderSystemId'>): 
  * that already joined it in its own query passes it, so the frontier costs no extra read.
  */
 export type TopMessage = Readonly<{
-  executionRef: string | null
   id: string
   replyToMessageId: string | null
   sequence: number
-  senderKind: string
-  senderSystemId: string | null
   threadRootMessageId: string | null
 }>
 
-/** The ids of rows with publication or reply ancestry that the reader may currently see. */
+/** The ids of rows with reply ancestry that the reader may currently see. */
 async function visibleMessageIds(
   database: Database,
-  readerUserId: string,
-  rows: readonly Pick<
-    TopMessage,
-    | 'executionRef'
-    | 'id'
-    | 'replyToMessageId'
-    | 'senderKind'
-    | 'senderSystemId'
-    | 'threadRootMessageId'
-  >[]
+  rows: readonly Pick<TopMessage, 'id' | 'replyToMessageId' | 'threadRootMessageId'>[]
 ): Promise<ReadonlySet<string>> {
-  const gated = rows.filter((row) => isPublication(row) || row.replyToMessageId !== null)
+  const gated = rows.filter((row) => row.replyToMessageId !== null)
   if (!gated.length) return new Set()
-  const visible = await filterVisibleMessageRows(database, gated, readerUserId)
+  const visible = await filterVisibleMessageRows(database, gated)
   return new Set(visible.map((row) => row.id))
 }
 
 /**
  * The newest top-level sequence in one channel that the reader can see, starting below
- * `below`. Ordinary messages are always visible; a publication is visible only when the
- * reader is authorized for it. Returns 0 when nothing visible remains.
+ * `below`. A message that is not a reply is always visible; a reply is visible only when its
+ * whole ancestry is. Returns 0 when nothing visible remains.
  */
 async function walkVisibleFrom(
   database: Database,
-  principal: UserPrincipalRef,
   channel: Readonly<{ channelId: string; workspaceId: string }>,
   below: number,
   groupHistory: ReadonlyMap<string, GroupHistoryAccess>
@@ -148,10 +124,9 @@ async function walkVisibleFrom(
       .orderBy(desc(messages.sequence))
       .limit(WALK_BATCH)
     if (!batch.length) return 0
-    const visible = await visibleMessageIds(database, principal.userId, batch)
+    const visible = await visibleMessageIds(database, batch)
     for (const row of batch)
-      if ((!isPublication(row) && row.replyToMessageId === null) || visible.has(row.id))
-        return row.sequence
+      if (row.replyToMessageId === null || visible.has(row.id)) return row.sequence
     cursor = batch.at(-1)!.sequence
   }
 }
@@ -159,11 +134,10 @@ async function walkVisibleFrom(
 /**
  * The newest top-level sequence each channel exposes to the reader. `latestSequence` is
  * the stored frontier. The result is that frontier, or the newest visible message below
- * it when the stored frontier is a publication the reader may not see.
+ * it when the stored frontier is a reply whose ancestry the reader may not see.
  */
 export async function readVisibleTopLevelFrontiers(
   database: Database,
-  principal: UserPrincipalRef,
   channelRows: ReadonlyArray<
     Readonly<{
       channelId: string
@@ -209,12 +183,9 @@ export async function readVisibleTopLevelFrontiers(
   const looked: TopMessage[] = unjoined.length
     ? await database
         .select({
-          executionRef: messages.executionRef,
           id: messages.id,
           replyToMessageId: messages.replyToMessageId,
           sequence: messages.sequence,
-          senderKind: messages.senderKind,
-          senderSystemId: messages.senderSystemId,
           threadRootMessageId: messages.threadRootMessageId,
         })
         .from(messages)
@@ -247,23 +218,21 @@ export async function readVisibleTopLevelFrontiers(
   }
   const visible = await visibleMessageIds(
     database,
-    principal.userId,
     [...tops.values()].filter((top): top is TopMessage => top !== null)
   )
 
   for (const row of pending) {
     const top = tops.get(row.channelId) ?? null
-    if (top && ((!isPublication(top) && top.replyToMessageId === null) || visible.has(top.id))) {
+    if (top && (top.replyToMessageId === null || visible.has(top.id))) {
       frontiers.set(row.channelId, top.sequence)
       continue
     }
     // A stored frontier with no live message is stale: walk from just above it. A hidden
-    // publication walks from just below it.
+    // reply walks from just below it.
     frontiers.set(
       row.channelId,
       await walkVisibleFrom(
         database,
-        principal,
         { channelId: row.channelId, workspaceId: row.workspaceId },
         top ? top.sequence : row.latestSequence + 1,
         groupHistory
@@ -273,15 +242,9 @@ export async function readVisibleTopLevelFrontiers(
   return frontiers
 }
 
-/** One page of a scan: the publications read, and the ids of those the reader may still see. */
-export type UnreadPublicationPage = Readonly<{
-  rows: readonly MessageFact[]
-  visibleIds: ReadonlySet<string>
-}>
-
 /**
- * Unread job publications the reader may no longer see, counted per channel. Only the counts
- * are kept, page by page, so the memory held does not grow with the number of publications.
+ * Unread top-level replies whose ancestry the reader cannot see, counted per channel. Only the
+ * counts are kept, page by page, so the memory held does not grow with the number of replies.
  */
 export async function readHiddenUnreadCounts(
   database: Database,
@@ -337,26 +300,20 @@ export async function readHiddenUnreadCounts(
           sql`${channels.latestMessageSequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`,
           isNull(messages.threadRootMessageId),
           isNull(messages.deletedAt),
-          or(
-            isNotNull(messages.replyToMessageId),
-            and(
-              eq(messages.senderKind, 'system'),
-              like(messages.senderSystemId, `${JOB_OUTBOUND_SENDER_PREFIX}%`)
-            )
-          ),
+          isNotNull(messages.replyToMessageId),
           ...(groupVisible ? [groupVisible] : []),
           gt(messages.sequence, after)
         )
       )
       .orderBy(asc(messages.sequence))
-      .limit(UNREAD_PUBLICATION_PAGE)
+      .limit(UNREAD_REPLY_PAGE)
     if (!rows.length) break
     const visibleIds = new Set(
-      (await filterVisibleMessageRows(database, rows, principal.userId)).map((row) => row.id)
+      (await filterVisibleMessageRows(database, rows)).map((row) => row.id)
     )
     for (const row of rows)
       if (!visibleIds.has(row.id)) counts.set(row.channelId, (counts.get(row.channelId) ?? 0) + 1)
-    if (rows.length < UNREAD_PUBLICATION_PAGE) break
+    if (rows.length < UNREAD_REPLY_PAGE) break
     after = rows.at(-1)!.sequence
   }
   return counts
@@ -426,32 +383,26 @@ export async function readHiddenUnreadMentionCounts(
           sql`${channels.latestMessageSequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`,
           isNull(messages.threadRootMessageId),
           isNull(messages.deletedAt),
-          or(
-            isNotNull(messages.replyToMessageId),
-            and(
-              eq(messages.senderKind, 'system'),
-              like(messages.senderSystemId, `${JOB_OUTBOUND_SENDER_PREFIX}%`)
-            )
-          ),
+          isNotNull(messages.replyToMessageId),
           ...(groupVisible ? [groupVisible] : []),
           gt(messages.sequence, after)
         )
       )
       .orderBy(asc(messages.sequence))
-      .limit(UNREAD_PUBLICATION_PAGE)
+      .limit(UNREAD_REPLY_PAGE)
     if (!rows.length) break
     const visibleIds = new Set(
-      (await filterVisibleMessageRows(database, rows, principal.userId)).map((row) => row.id)
+      (await filterVisibleMessageRows(database, rows)).map((row) => row.id)
     )
     for (const row of rows)
       if (!visibleIds.has(row.id)) counts.set(row.channelId, (counts.get(row.channelId) ?? 0) + 1)
-    if (rows.length < UNREAD_PUBLICATION_PAGE) break
+    if (rows.length < UNREAD_REPLY_PAGE) break
     after = rows.at(-1)!.sequence
   }
   return counts
 }
 
-/** Channels with an unread top-level reply or publication whose full reference chain is visible. */
+/** Channels with an unread top-level reply whose full reference chain is visible. */
 export async function readChannelsWithVisibleUnreadMessage(
   database: Database,
   principal: UserPrincipalRef,
@@ -508,25 +459,19 @@ export async function readChannelsWithVisibleUnreadMessage(
           sql`${channels.latestMessageSequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`,
           isNull(messages.threadRootMessageId),
           isNull(messages.deletedAt),
-          or(
-            isNotNull(messages.replyToMessageId),
-            and(
-              eq(messages.senderKind, 'system'),
-              like(messages.senderSystemId, `${JOB_OUTBOUND_SENDER_PREFIX}%`)
-            )
-          ),
+          isNotNull(messages.replyToMessageId),
           ...(groupVisible ? [groupVisible] : []),
           gt(messages.sequence, after)
         )
       )
       .orderBy(asc(messages.sequence))
-      .limit(UNREAD_PUBLICATION_PAGE)
+      .limit(UNREAD_REPLY_PAGE)
     if (!rows.length) break
     const visibleIds = new Set(
-      (await filterVisibleMessageRows(database, rows, principal.userId)).map((row) => row.id)
+      (await filterVisibleMessageRows(database, rows)).map((row) => row.id)
     )
     for (const row of rows) if (visibleIds.has(row.id)) found.add(row.channelId)
-    if (found.size === pending.size || rows.length < UNREAD_PUBLICATION_PAGE) break
+    if (found.size === pending.size || rows.length < UNREAD_REPLY_PAGE) break
     after = rows.at(-1)!.sequence
   }
   return found
@@ -593,7 +538,7 @@ export async function readHiddenThreadUnreadCounts(
         .where(and(inArray(messages.id, rootIds), isNull(messages.threadRootMessageId)))
     : []
   const visibleRoots = new Set(
-    (await filterVisibleMessageRows(database, rootRows, principal.userId)).map((row) => row.id)
+    (await filterVisibleMessageRows(database, rootRows)).map((row) => row.id)
   )
   for (const thread of threads) {
     if (visibleRoots.has(thread.threadRootMessageId!)) continue

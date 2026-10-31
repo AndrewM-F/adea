@@ -14,9 +14,7 @@ export {
   managementAuthorityConsumptions,
 } from './management-authority'
 export {
-  commandOutbox,
   eventInbox,
-  outboxStatus,
   workspaceEventActorKind,
   workspaceEventAggregateType,
   workspaceEventDispatches,
@@ -27,7 +25,6 @@ export {
   runtimeNodeChallengePurpose,
   runtimeNodeChallenges,
   runtimeNodeExchangeCredentials,
-  runtimeNodeDeliveryRequests,
   runtimeNodeKeyAlgorithm,
   runtimeNodeKeyRole,
   runtimeNodeKeys,
@@ -105,18 +102,11 @@ export {
   groupSharingGrants,
   legacyAudienceQuarantine,
 } from './group-participation'
-export { taskSubmissionState, taskSubmissions } from './task-submissions'
 export {
   addressedAgentTurns,
   groupAddressRequests,
   type AddressedAgentTurn,
 } from './addressed-agent-turns'
-export {
-  coordinationPlanCitations,
-  coordinationPlanRevisions,
-  coordinationPlans,
-  type CoordinationPlan,
-} from './coordination-plans'
 export { leadTurnIntents } from './lead-turns'
 export { leadTurnRuntime } from './lead-turn-runtime'
 export { leadChildPublications } from './lead-child-publications'

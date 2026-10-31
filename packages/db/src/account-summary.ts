@@ -13,7 +13,7 @@ import type { GroupHistoryAccess } from './group-participation-store'
 import {
   readChannelsWithVisibleUnreadMessage,
   readHiddenUnreadMentionCounts,
-} from './job-outbound-frontier'
+} from './message-visibility-frontier'
 import {
   channelReadStates,
   channels,
@@ -33,7 +33,7 @@ type SummaryChannelRow = {
   channelId: string | null
   manuallyUnread: boolean
   mentions: number | string
-  hasUnreadPublication: boolean
+  hasUnreadReply: boolean
   ordinaryUnread: boolean
   sortOrder: number
   workspaceId: string
@@ -42,7 +42,7 @@ type SummaryChannelRow = {
 /**
  * Counts-only unread status for every live workspace the principal belongs to
  * (ADR 0011, "Counts-only cross-workspace status") with one grouped result
- * query, bounded group-admission lookup, and selective current publication checks.
+ * query, bounded group-admission lookup, and selective reply-ancestry checks.
  *
  * Membership is the only authority: the query starts from the principal's own
  * memberships, so a workspace they do not belong to can never appear. Channel
@@ -53,14 +53,14 @@ type SummaryChannelRow = {
  * projects that list them (`visibleProjectCondition`).
  *
  * - `unreadChannels` counts channels with a live top-level message the user can
- *   see past their channel frontier, or that the user marked unread. A job
- *   publication is counted only while the user is authorized for it (#1217): the
- *   statement returns each channel's ordinary unread flag and whether it has an
- *   unread publication, and only the channels that need it are checked, in pages,
- *   against the same gates history applies. Thread-only replies do not count here;
- *   the in-workspace read state still reports them.
+ *   see past their channel frontier, or that the user marked unread. A top-level
+ *   reply is counted only while its whole ancestry is visible: the statement
+ *   returns each channel's ordinary unread flag and whether it has an unread
+ *   reply, and only the channels that need it are checked, in pages, against the
+ *   same gate history applies. Thread-only replies do not count here; the
+ *   in-workspace read state still reports them.
  * - `mentions` counts live, unread top-level messages in those channels that
- *   mention the user (`message_mentions`). Publications carry no mentions.
+ *   mention the user (`message_mentions`).
  *
  * Nothing in the result names a channel, message, or person.
  */
@@ -96,29 +96,19 @@ async function accountWorkspaceSummariesInSnapshot(
             and unread.deleted_at is null
             and unread.reply_to_message_id is null
             and unread.sequence > coalesce(read_state.last_read_sequence, 0)
-            and not (
-              unread.sender_kind = 'system'
-              and unread.sender_system_id like 'job-outbound:v1:%'
-            )
             and ${groupHistoryVisible('unread', historyAccess)}
         )
       ) as "ordinaryUnread",
       case when channel.latest_message_sequence > coalesce(read_state.last_read_sequence, 0) then exists (
-        select 1 from ${messages} as publication
-        where publication.channel_id = channel.id
-          and publication.workspace_id = channel.workspace_id
-          and publication.thread_root_message_id is null
-          and publication.deleted_at is null
-          and (
-            publication.reply_to_message_id is not null
-            or (
-              publication.sender_kind = 'system'
-              and publication.sender_system_id like 'job-outbound:v1:%'
-            )
-          )
-          and publication.sequence > coalesce(read_state.last_read_sequence, 0)
-          and ${groupHistoryVisible('publication', historyAccess)}
-      ) else false end as "hasUnreadPublication",
+        select 1 from ${messages} as reply
+        where reply.channel_id = channel.id
+          and reply.workspace_id = channel.workspace_id
+          and reply.thread_root_message_id is null
+          and reply.deleted_at is null
+          and reply.reply_to_message_id is not null
+          and reply.sequence > coalesce(read_state.last_read_sequence, 0)
+          and ${groupHistoryVisible('reply', historyAccess)}
+      ) else false end as "hasUnreadReply",
       coalesce(mention.count, 0) as "mentions"
     from ${workspaceMemberships} as membership
     inner join ${workspaces} as workspace
@@ -168,9 +158,9 @@ async function accountWorkspaceSummariesInSnapshot(
     order by membership.sort_order asc, membership.workspace_id asc
   `)
   const channelRows = [...rows]
-  // Only a channel with no unread flag and an unread publication needs the publication gates.
-  // With none, this adds no statement.
-  const candidates = channelRows.filter((row) => row.channelId !== null && row.hasUnreadPublication)
+  // Only a channel with an unread reply needs the ancestry gate. With none, this adds no
+  // statement.
+  const candidates = channelRows.filter((row) => row.channelId !== null && row.hasUnreadReply)
   const withVisibleMessage = candidates.length
     ? await readChannelsWithVisibleUnreadMessage(database, principal, {
         channelIds: candidates.map((row) => row.channelId!),

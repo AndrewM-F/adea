@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test'
 import type { AgentHqDatabase } from '../../src/connection'
 import {
   ArtifactReferenceGrantError,
-  currentGrantStateOf,
   lockArtifactReferenceGrantsForRead,
   readCurrentArtifactReferenceGrant,
   registerArtifactReferenceGrant,
@@ -144,7 +143,6 @@ test('grant revocation and revision checks do not revive stale authority', async
     await readCurrentArtifactReferenceGrant(db([[row]]), { grantId: 'grant', revision: 2 })
   ).toBeNull()
   expect(await readCurrentArtifactReferenceGrant(db([]), { grantId: '', revision: 1 })).toBeNull()
-  expect(currentGrantStateOf(row as never, 2)).toBeNull()
   expect(
     await revokeArtifactReferenceGrant(
       db([[row], [{ id: 'member' }], [{ ...row, revokedAt: new Date() }]]),

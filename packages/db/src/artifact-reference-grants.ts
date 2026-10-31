@@ -650,17 +650,5 @@ export async function readCurrentArtifactReferenceGrant(
     .from(artifactReferenceGrants)
     .where(eq(artifactReferenceGrants.grantId, presented.grantId))
     .limit(1)
-  return row ? currentGrantStateOf(row, presented.revision) : null
-}
-
-/**
- * The stored state of one grant row when the presented revision is still its revision, or null
- * when it moved. Bulk readers use it on the rows they fetched, so they decide exactly as the
- * single-grant reader does.
- */
-export function currentGrantStateOf(
-  row: GrantRow,
-  presentedRevision: number
-): ArtifactReferenceGrantState | null {
-  return row.revision === presentedRevision ? grantStateOf(row) : null
+  return row && row.revision === presented.revision ? grantStateOf(row) : null
 }

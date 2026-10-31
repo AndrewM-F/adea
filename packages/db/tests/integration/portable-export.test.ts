@@ -1444,16 +1444,16 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     }
   })
 
-  test('a job publication the readers withhold, and its encoded binding, never leave in an export', async () => {
+  test('a system sender identifier and the bindings stored beside it never leave in an export', async () => {
     const fixture = await seed('binding')
-    const binding = `job-outbound:v1:${run}:${randomBytes(16).toString('base64url')}`
+    const binding = `runtime-binding:v1:${run}:${randomBytes(16).toString('base64url')}`
     await db.insert(messages).values({
-      bodyText: 'Publication body text',
+      bodyText: 'System sender body text',
       channelId: fixture.channels.general.id,
       createPayloadHash: 'b'.repeat(64),
       executionRef: `exec:${binding}`,
       externalSessionRef: `session:${binding}`,
-      idempotencyKey: `publication-${run}`,
+      idempotencyKey: `system-sender-${run}`,
       senderKind: 'system',
       senderSystemId: binding,
       workspaceId: fixture.workspaceId,
@@ -1475,11 +1475,8 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       const serialized = JSON.stringify(document)
       expect(serialized).not.toContain(binding)
       expect(serialized).not.toContain(run + ':')
+      expect(serialized).toContain('System sender body text')
     }
-    // The product readers withhold a publication that no authorized job backs, for every
-    // requester; the export reads through them, so the publication is absent, not rewritten.
-    for (const document of [owner, member])
-      expect(JSON.stringify(document)).not.toContain('Publication body text')
   })
 
   test('refuses a workspace above the portable bound instead of truncating it', async () => {

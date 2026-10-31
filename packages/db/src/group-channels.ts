@@ -1240,7 +1240,7 @@ export async function shareGroupHistory(
 export { GroupPublicationHoldError } from './lead-turn-runtime'
 
 export type GroupLeadPublicationInput = Readonly<{
-  /** Opaque runtime binding, forwarded verbatim to the job-outbound service. */
+  /** Opaque runtime binding, forwarded verbatim to the lead-turn result service. */
   binding: LeadTurnRuntimeBinding
   /** Exact destination channel: must equal the job's canonical channel. */
   channelId: string
@@ -1280,8 +1280,8 @@ async function requireGroupResultArtifacts(
 }
 
 /**
- * Publish a completed group lead job through the existing job-outbound
- * service (`publishLeadTurnResult`, owned with #1217) — no competing store
+ * Publish a completed group lead job through the lead-turn result service
+ * (`publishLeadTurnResult`) — no competing store
  * or outbox. Before invoking, this caller binds, from canonical rows: the
  * job (retained intent), the original actor (publisher must be the intent's
  * actor), the accepted group revision (the publisher's current admission

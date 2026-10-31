@@ -3,7 +3,7 @@ import { and, eq, inArray, isNull, notInArray, or, type SQL } from 'drizzle-orm'
 import type { PgColumn } from 'drizzle-orm/pg-core'
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
-import { filterVisibleMessageRows } from './job-outbound-read'
+import { filterVisibleMessageRows } from './message-visibility'
 import {
   channelParticipants,
   channels,
@@ -305,6 +305,6 @@ export async function isContentRefVisible(
     if (!participant) return false
   }
 
-  const visibleMessages = await filterVisibleMessageRows(database, [message], userId)
+  const visibleMessages = await filterVisibleMessageRows(database, [message])
   return visibleMessages.length === 1
 }

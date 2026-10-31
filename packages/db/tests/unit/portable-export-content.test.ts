@@ -39,7 +39,7 @@ const ids = {
 }
 const at = new Date('2026-10-01T10:00:00.000Z')
 const iso = '2026-10-01T10:00:00.000Z'
-const binding = 'job-outbound:v1:ENCODED-PRIVATE-BINDING-7f3a'
+const binding = 'runtime-binding:v1:ENCODED-PRIVATE-BINDING-7f3a'
 
 /** Plain fixtures for the reader's output. The mapper reads only the fields listed here. */
 function inputs(overrides: Partial<ReadInputs> = {}): ReadInputs {
@@ -94,7 +94,7 @@ function inputs(overrides: Partial<ReadInputs> = {}): ReadInputs {
         sender: { kind: 'system', systemId: binding },
         sequence: 3,
         threadRootMessageId: ids.message,
-        bodyText: 'Publication body',
+        bodyText: 'System reply body',
       }),
       message({
         bodyContentRefId: ids.contentRefHidden,
