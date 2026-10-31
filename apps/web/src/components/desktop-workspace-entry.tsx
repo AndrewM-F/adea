@@ -48,7 +48,9 @@ import {
 } from '../lib/desktop-workspace-session'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
 import { DevFirstRun, DevSessionChat, type DevSessionChatHost } from './dev-session-chat'
+import { AgentSessionDevView, type AgentSessionSelection } from './agent-session-dev-view'
 import { RemoteChildDevView, type RemoteChildSelection } from './remote-child-dev-view'
+import { readAgentSessionRecord } from '../lib/agent-session-read'
 import { createDesktopChatModelHost } from '../lib/desktop-chat-host'
 import { createSharedDevUtilityOwner } from '@adea-ai/dev-view/utility-owner'
 import { setSessionSurface } from '@adea-ai/dev-view/session-surface'
@@ -446,7 +448,11 @@ function DesktopWorkspace(props: {
   // would also rebuild the dev runtime service on every busy/version update.
   // The scope is read only after this workspace's selection settles; a shell
   // scope for any other workspace keeps Dev unavailable (fail closed).
-  const [remoteDevSelection, setRemoteDevSelection] = createSignal<RemoteChildSelection>()
+  // Dev shows a remote child, or a session Octy runs on this machine, in place of the local view.
+  const [remoteDevSelection, setRemoteDevSelection] = createSignal<
+    | (RemoteChildSelection & Readonly<{ kind: 'remote-child' }>)
+    | (AgentSessionSelection & Readonly<{ kind: 'agent-session' }>)
+  >()
   createEffect(() => {
     void props.activeWorkspace.id
     void props.session?.sessionId
@@ -505,7 +511,9 @@ function DesktopWorkspace(props: {
   )
   onCleanup(() => utilityOwner.dispose())
   // Opening a lead's remote child shows it in Dev in place of the local view.
-  const openRemoteDev = (selection: RemoteChildSelection) => {
+  const openRemoteDev = (selection: RemoteChildSelection) =>
+    showRemoteDev({ ...selection, kind: 'remote-child' })
+  const showRemoteDev = (selection: NonNullable<ReturnType<typeof remoteDevSelection>>) => {
     setRemoteDevSelection(selection)
     const nextUrl = new URL(window.location.href)
     nextUrl.searchParams.set('view', 'dev')
@@ -514,6 +522,17 @@ function DesktopWorkspace(props: {
     nextUrl.searchParams.delete('devSession')
     window.history.replaceState(null, '', nextUrl)
     window.dispatchEvent(new PopStateEvent('popstate'))
+  }
+  // A lead turn's or child job's session belongs to the workspace, not a project: Dev cannot find
+  // it in a project's list, so it opens in the read-only Octy session view. A project's own
+  // session returns false and opens through the usual deep link.
+  const openAgentSession = async (runtimeSessionId: string) => {
+    const scope = devRuntime.preferenceScope?.()
+    if (!scope || devRuntime.state().status !== 'ready') return false
+    const session = await readAgentSessionRecord(devRuntime, scope, runtimeSessionId)
+    if (session.projectId) return false
+    showRemoteDev({ kind: 'agent-session', scope, runtimeSessionId })
+    return true
   }
   const chatHost = (): DevSessionChatHost => ({
     client: props.client,
@@ -566,15 +585,23 @@ function DesktopWorkspace(props: {
         activeWorkspace={props.activeWorkspace}
         onWorkspaceDeleted={props.onWorkspaceDeleted}
         remoteDevActive={() => Boolean(remoteDevSelection())}
+        openAgentSession={openAgentSession}
         remoteDevEntry={() => {
           const selection = remoteDevSelection()
-          return selection ? (
+          if (!selection) return undefined
+          return selection.kind === 'agent-session' ? (
+            <AgentSessionDevView
+              runtime={devRuntime}
+              selection={selection}
+              onClose={() => setRemoteDevSelection(undefined)}
+            />
+          ) : (
             <RemoteChildDevView
               runtime={devRuntime}
               selection={selection}
               onClose={() => setRemoteDevSelection(undefined)}
             />
-          ) : undefined
+          )
         }}
         devSessionChat={{
           renderSessionChat: (target) => (

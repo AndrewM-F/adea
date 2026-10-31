@@ -437,6 +437,11 @@ type WorkspaceNavigationAccount = Readonly<{
 export type WorkspaceNavigationProps = Readonly<{
   remoteDevActive?: () => boolean
   remoteDevEntry?: () => JSX.Element | undefined
+  /**
+   * Opens a session Octy runs for the workspace in Dev's read-only view; resolves false for a
+   * project's own session, which then opens through the Dev deep link. Desktop only.
+   */
+  openAgentSession?: (runtimeSessionId: string) => Promise<boolean>
   account: WorkspaceNavigationAccount
   activeWorkspace?: WorkspaceSummary
   /**
@@ -1170,6 +1175,18 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       hash: '',
     })
   }
+  // Threads opens a lead's or child's session: the host's Octy session view when it has one,
+  // otherwise (or if that read fails) the usual Dev deep link.
+  const openThreadSession = (runtimeSessionId: string) => {
+    const open = props.openAgentSession
+    if (!open) return openDevSession({ runtimeSessionId })
+    void open(runtimeSessionId).then(
+      (handled) => {
+        if (!handled) openDevSession({ runtimeSessionId })
+      },
+      () => openDevSession({ runtimeSessionId })
+    )
+  }
   // Tasks are listed on the Kanban app only. A search result or link to a Task
   // opens it there; with Kanban turned off the board opens inside Agent view instead.
   const openTaskBoard = () =>
@@ -1850,7 +1867,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                   }}
                   onOpenSession={
                     resolveWorkspaceApp(railPreferences(), 'dev')?.id === 'dev'
-                      ? (runtimeSessionId) => openDevSession({ runtimeSessionId })
+                      ? (runtimeSessionId) => openThreadSession(runtimeSessionId)
                       : undefined
                   }
                   onClose={() => {
