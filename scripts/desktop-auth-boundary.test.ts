@@ -126,13 +126,15 @@ describe('desktop packaging and single-UI client boundary', () => {
     expect(manifest.scripts['shell:client:build']).toBe('bun scripts/client.mjs')
     expect(manifest.scripts['shell:build']).toBe('bun scripts/shell.mjs build')
     // The desktop host depends on the shared app framework, auth, dev view and relay
-    // protocol packages, but it does not own a separate client dependency graph.
+    // protocol packages and the api client, but it does not own a separate client dependency graph.
     expect(manifest.dependencies).toEqual({
+      // The encrypted device-sync client the synced folder uses.
+      '@adea-ai/api-client': 'workspace:*',
       '@adea-ai/app-framework': expect.stringMatching(/^\d+\.\d+\.\d+$/),
       '@adea-ai/auth': 'workspace:*',
       '@adea-ai/dev-view': 'workspace:*',
       // The device relay's signed keyrings and sealed envelopes.
-      '@adea-ai/runtime-gateway-protocol': '1.16.0',
+      '@adea-ai/runtime-gateway-protocol': '1.16.1',
     })
     expect(manifest.devDependencies).toBeUndefined()
     // The client build is the web app's own build pipeline, preceded by the

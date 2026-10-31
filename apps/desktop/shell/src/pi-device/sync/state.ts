@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path'
 import type { ContentSeal } from '@adea-ai/runtime-gateway-protocol/content-key'
 import type { SyncHlc } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
-import type { OpenedSyncEntry } from '../../../../../../packages/api-client/src/device-sync'
+import type { OpenedSyncEntry } from '@adea-ai/api-client/device-sync'
 
 /** A put or delete entry that no other known entry of its item replaces. */
 export type SyncHead = Exclude<OpenedSyncEntry, { kind: 'rewrap' }>

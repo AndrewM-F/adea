@@ -5,7 +5,7 @@ import { hostname } from 'node:os'
 
 import { relaySigningKeyPairFromSeed } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
-import { createDeviceSync } from '../../../../../../packages/api-client/src/device-sync'
+import { createDeviceSync } from '@adea-ai/api-client/device-sync'
 import { desktopHeaders, requestRelayDeviceApproval, type KeyringInput } from '../relay-keyring'
 import { syncContentKeys } from './content-keys'
 import { codeOf, createPiSyncEngine, type PiSyncEngineOptions } from './engine'

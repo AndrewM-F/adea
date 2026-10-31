@@ -75,6 +75,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdRelayPresenceRouteImport } from './r
 import { Route as ApiV1WorkspacesWorkspaceIdRetentionStatusRouteImport } from './routes/api/v1/workspaces/$workspaceId/retention/status'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/index'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
+import { Route as ApiV1WorkspacesWorkspaceIdSyncActionRouteImport } from './routes/api/v1/workspaces/$workspaceId/sync/$action'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId'
 import { Route as ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRouteImport } from './routes/api/workspaces/$workspaceId/skills/$skillId/deprecate'
 import { Route as ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRouteImport } from './routes/api/workspaces/$workspaceId/skills/$skillId/revoke'
@@ -499,6 +500,12 @@ const ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute =
     path: '/api/v1/workspaces/$workspaceId/runtime-nodes/pair',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiV1WorkspacesWorkspaceIdSyncActionRoute =
+  ApiV1WorkspacesWorkspaceIdSyncActionRouteImport.update({
+    id: '/api/v1/workspaces/$workspaceId/sync/$action',
+    path: '/api/v1/workspaces/$workspaceId/sync/$action',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdTasksTaskIdRoute =
   ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteImport.update({
     id: '/$taskId',
@@ -884,6 +891,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/relay/presence': typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
+  '/api/v1/workspaces/$workspaceId/sync/$action': typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
   '/api/workspaces/$workspaceId/skills/$skillId/deprecate': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute
   '/api/workspaces/$workspaceId/skills/$skillId/revoke': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute
@@ -1003,6 +1011,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/relay/presence': typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
+  '/api/v1/workspaces/$workspaceId/sync/$action': typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
   '/api/workspaces/$workspaceId/skills/$skillId/deprecate': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute
   '/api/workspaces/$workspaceId/skills/$skillId/revoke': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute
@@ -1123,6 +1132,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/relay/presence': typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
+  '/api/v1/workspaces/$workspaceId/sync/$action': typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
   '/api/workspaces/$workspaceId/skills/$skillId/deprecate': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute
   '/api/workspaces/$workspaceId/skills/$skillId/revoke': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute
@@ -1244,6 +1254,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/relay/presence'
     | '/api/v1/workspaces/$workspaceId/retention/status'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
+    | '/api/v1/workspaces/$workspaceId/sync/$action'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
     | '/api/workspaces/$workspaceId/skills/$skillId/deprecate'
     | '/api/workspaces/$workspaceId/skills/$skillId/revoke'
@@ -1363,6 +1374,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/relay/presence'
     | '/api/v1/workspaces/$workspaceId/retention/status'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
+    | '/api/v1/workspaces/$workspaceId/sync/$action'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
     | '/api/workspaces/$workspaceId/skills/$skillId/deprecate'
     | '/api/workspaces/$workspaceId/skills/$skillId/revoke'
@@ -1482,6 +1494,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/relay/presence'
     | '/api/v1/workspaces/$workspaceId/retention/status'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
+    | '/api/v1/workspaces/$workspaceId/sync/$action'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
     | '/api/workspaces/$workspaceId/skills/$skillId/deprecate'
     | '/api/workspaces/$workspaceId/skills/$skillId/revoke'
@@ -1584,6 +1597,7 @@ export interface RootRouteChildren {
   ApiV1WorkspacesWorkspaceIdRelayPresenceRoute: typeof ApiV1WorkspacesWorkspaceIdRelayPresenceRoute
   ApiV1WorkspacesWorkspaceIdRetentionStatusRoute: typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
+  ApiV1WorkspacesWorkspaceIdSyncActionRoute: typeof ApiV1WorkspacesWorkspaceIdSyncActionRoute
   ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
   ApiV1WorkspacesWorkspaceIdRelayContentKeysRecipientKeyIdRoute: typeof ApiV1WorkspacesWorkspaceIdRelayContentKeysRecipientKeyIdRoute
   ApiV1WorkspacesWorkspaceIdRelayQueuedCommandIdRoute: typeof ApiV1WorkspacesWorkspaceIdRelayQueuedCommandIdRoute
@@ -2062,6 +2076,13 @@ declare module '@tanstack/solid-router' {
       path: '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
       fullPath: '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/workspaces/$workspaceId/sync/$action': {
+      id: '/api/v1/workspaces/$workspaceId/sync/$action'
+      path: '/api/v1/workspaces/$workspaceId/sync/$action'
+      fullPath: '/api/v1/workspaces/$workspaceId/sync/$action'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdSyncActionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/workspaces/$workspaceId/tasks/$taskId': {
@@ -2909,6 +2930,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiV1WorkspacesWorkspaceIdRetentionStatusRoute,
   ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute:
     ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute,
+  ApiV1WorkspacesWorkspaceIdSyncActionRoute:
+    ApiV1WorkspacesWorkspaceIdSyncActionRoute,
   ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute:
     ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute,
   ApiV1WorkspacesWorkspaceIdRelayContentKeysRecipientKeyIdRoute:

@@ -42,7 +42,7 @@ import {
 import {
   createDeviceSync,
   DeviceSyncRequestError,
-} from '../../../packages/api-client/src/device-sync'
+} from '@adea-ai/api-client/device-sync'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 import { primaryContentKey } from '../shell/src/pi-device/relay-content-keys'

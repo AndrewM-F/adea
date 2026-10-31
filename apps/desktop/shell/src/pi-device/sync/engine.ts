@@ -25,7 +25,7 @@ import {
   DeviceSyncRequestError,
   type createDeviceSync,
   type OpenedSyncEntry,
-} from '../../../../../../packages/api-client/src/device-sync'
+} from '@adea-ai/api-client/device-sync'
 import {
   readFile,
   removeFile,
