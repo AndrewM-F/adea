@@ -6,7 +6,11 @@ import {
   type RuntimeEvent,
   type RuntimeQuestionAnswer,
 } from '@adea-ai/types/dev-runtime-wire'
-import type { createRelayDeviceCall } from './relay-device-fetch.js'
+import type {
+  createRelayDeviceCall,
+  createRelayQueuedDeviceCall,
+  RelayDeviceAnswer,
+} from './relay-device-fetch.js'
 
 /** The lead intent a session hands its machine: the turn's product evidence, its prompt sealed. */
 export type RelayLeadIntent = Readonly<{
@@ -166,6 +170,9 @@ const CONTRACT_VERSION = Object.freeze({ major: 3, minor: 0 })
 /** The child-target read that names a child's remote owner, as Adea reads it. */
 const CHILD_TARGET_CONTRACT_VERSION = Object.freeze({ major: 3, minor: 3 })
 const LEAD = '/v3/pi-durable/lead-dispatches'
+const INTENT_PATH = '/v1/relay/lead-intents'
+/** A queued prepare needs at least this long before the intent expires to be worth keeping. */
+const QUEUED_PREPARE_MIN_MS = 60_000
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const CODE = /^[A-Z][A-Z0-9_]{2,63}$/
 const LEAD_TURN_EVENTS_CONTRACT_VERSION = 1
@@ -238,10 +245,67 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 export type RelayControlOptions = Readonly<{
   /** A device call from `createRelayDeviceCall`, bound to the machine that serves the workspace. */
   call: ReturnType<typeof createRelayDeviceCall>
+  /**
+   * The same machine's queued call, which keeps a command while the machine is offline and finds it
+   * again after a reload. Without it, an offline machine refuses the turn.
+   */
+  queued?: ReturnType<typeof createRelayQueuedDeviceCall>
   /** The Control Plane workspace the machine serves. */
   workspaceId: string
   now?: () => number
 }>
+
+/** One Control Plane envelope, ready to seal: what the machine must echo in its answer. */
+type ControlRequest = Readonly<{
+  path: string
+  operation: string
+  body: Record<string, unknown>
+  requestId?: string
+  traceId: string
+}>
+
+/** Checks the machine's answer to one envelope, and keeps its attestation for Adea. */
+function controlAnswer(request: ControlRequest, reply: RelayDeviceAnswer): RelayLeadResult {
+  // An answer about one child names it, so Adea can hold several children's answers at once.
+  const subject = isRecord(request.body)
+    ? (request.body.parameters ?? request.body.payload)
+    : undefined
+  const delegationId = isRecord(subject) ? subject.delegationId : undefined
+  const answer = {
+    operation: request.operation,
+    ...(typeof delegationId === 'string' ? { delegationId } : {}),
+    ...reply.attestation,
+  }
+  if (reply.status < 200 || reply.status > 299) {
+    const candidate = isRecord(reply.body)
+      ? isRecord(reply.body.error)
+        ? reply.body.error.code
+        : reply.body.code
+      : undefined
+    throw new RelayLeadError(
+      typeof candidate === 'string' && CODE.test(candidate) ? candidate : 'RELAY_LEAD_REFUSED',
+      reply.status,
+      answer
+    )
+  }
+  // The answer must be for this request: the machine echoes its request id and trace.
+  if (
+    !isRecord(reply.body) ||
+    (request.requestId !== undefined &&
+      (reply.body.requestId !== request.requestId ||
+        !isRecord(reply.body.correlation) ||
+        reply.body.correlation.traceId !== request.traceId ||
+        !isRecord(reply.body.data)))
+  )
+    throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', reply.status)
+  return {
+    data: (request.requestId === undefined ? reply.body : reply.body.data) as Record<
+      string,
+      unknown
+    >,
+    answer,
+  }
+}
 
 /**
  * Control Plane read and command envelopes, run on the machine as the relay principal and sealed
@@ -251,56 +315,28 @@ export function relayControlCalls(options: RelayControlOptions) {
   const now = options.now ?? Date.now
   const traceId = opaqueId('trc', now())
 
-  async function post(path: string, operation: string, body: unknown, requestId?: string) {
-    const reply = await options.call({ method: 'POST', path, body })
-    // An answer about one child names it, so Adea can hold several children's answers at once.
-    const subject = isRecord(body) ? (body.parameters ?? body.payload) : undefined
-    const delegationId = isRecord(subject) ? subject.delegationId : undefined
-    const answer = {
-      operation,
-      ...(typeof delegationId === 'string' ? { delegationId } : {}),
-      ...reply.attestation,
-    }
-    if (reply.status < 200 || reply.status > 299) {
-      const candidate = isRecord(reply.body)
-        ? isRecord(reply.body.error)
-          ? reply.body.error.code
-          : reply.body.code
-        : undefined
-      throw new RelayLeadError(
-        typeof candidate === 'string' && CODE.test(candidate) ? candidate : 'RELAY_LEAD_REFUSED',
-        reply.status,
-        answer
-      )
-    }
-    // The answer must be for this request: the machine echoes its request id and trace.
-    if (
-      !isRecord(reply.body) ||
-      (requestId !== undefined &&
-        (reply.body.requestId !== requestId ||
-          !isRecord(reply.body.correlation) ||
-          reply.body.correlation.traceId !== traceId ||
-          !isRecord(reply.body.data)))
-    )
-      throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', reply.status)
-    return {
-      data: (requestId === undefined ? reply.body : reply.body.data) as Record<string, unknown>,
-      answer,
-    }
+  async function send(request: ControlRequest) {
+    const reply = await options.call({ method: 'POST', path: request.path, body: request.body })
+    return controlAnswer(request, reply)
   }
 
-  function read(
+  const post = (path: string, operation: string, body: Record<string, unknown>) =>
+    send({ path, operation, body, traceId })
+
+  function readRequest(
     path: string,
     operation: string,
     parameters: Record<string, unknown>,
     contractVersion: Readonly<{ major: number; minor: number }> = CONTRACT_VERSION
-  ) {
+  ): ControlRequest {
     const at = now()
     const requestId = opaqueId('req', at)
-    return post(
+    return {
       path,
       operation,
-      {
+      requestId,
+      traceId,
+      body: {
         caller: { servicePrincipalId: RELAY_PRINCIPAL_ID },
         contractVersion,
         correlation: { traceId },
@@ -310,11 +346,10 @@ export function relayControlCalls(options: RelayControlOptions) {
         requestedAt: new Date(at).toISOString(),
         workspaceId: options.workspaceId,
       },
-      requestId
-    )
+    }
   }
 
-  async function command(
+  async function commandRequest(
     path: string,
     operation: string,
     payload: Record<string, unknown>,
@@ -322,13 +357,15 @@ export function relayControlCalls(options: RelayControlOptions) {
     issuedAt?: string,
     /** A retry's command id, the same as its first attempt's; fresh when absent. */
     commandId?: string
-  ) {
+  ): Promise<ControlRequest> {
     const at = now()
     const requestId = opaqueId('req', at)
-    return post(
+    return {
       path,
       operation,
-      {
+      requestId,
+      traceId,
+      body: {
         caller: { servicePrincipalId: RELAY_PRINCIPAL_ID },
         commandId: commandId ?? opaqueId('cmd', at),
         contractVersion: CONTRACT_VERSION,
@@ -342,11 +379,78 @@ export function relayControlCalls(options: RelayControlOptions) {
         requestId,
         workspaceId: options.workspaceId,
       },
-      requestId
-    )
+    }
   }
 
-  return { post, read, command }
+  const read = (...input: Parameters<typeof readRequest>) => send(readRequest(...input))
+  const command = async (...input: Parameters<typeof commandRequest>) =>
+    send(await commandRequest(...input))
+
+  return { post, read, command, commandRequest }
+}
+
+/** A prepare that waits for its offline machine, or that the machine already answered. */
+export type RelayQueuedPrepare =
+  | Readonly<{
+      state: 'answered'
+      /** When the machine answered, from its signed result. */
+      answeredAt: string
+      /** The machine's answer, checked: its data, or its signed refusal thrown. */
+      result: () => Promise<RelayLeadResult>
+    }>
+  | Readonly<{ state: 'queued'; expiresAt: string }>
+
+/** The tags a turn's queued handover is kept under in this browser. */
+const intentTag = (intentId: string) => `lead-intent:${intentId}`
+const prepareTag = (intentId: string) => `lead-prepare:${intentId}`
+
+/** The context kept, wrapped, with a queued envelope, so its answer is checked after a reload. */
+function keptContext(request: ControlRequest): Record<string, unknown> {
+  return {
+    path: request.path,
+    operation: request.operation,
+    traceId: request.traceId,
+    ...(request.requestId === undefined ? {} : { requestId: request.requestId }),
+  }
+}
+
+function keptRequest(context: Record<string, unknown>): ControlRequest {
+  if (
+    typeof context.path !== 'string' ||
+    typeof context.operation !== 'string' ||
+    typeof context.traceId !== 'string' ||
+    (context.requestId !== undefined && typeof context.requestId !== 'string')
+  )
+    throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', 0)
+  return {
+    path: context.path,
+    operation: context.operation,
+    traceId: context.traceId,
+    body: {},
+    ...(context.requestId === undefined ? {} : { requestId: context.requestId as string }),
+  }
+}
+
+/** A queued command's state as a turn reads it; an expired one is a refusal by code. */
+async function collected(
+  waiting: NonNullable<
+    Awaited<ReturnType<ReturnType<typeof createRelayQueuedDeviceCall>['resume']>>
+  >
+): Promise<RelayQueuedPrepare> {
+  let answer: Awaited<ReturnType<typeof waiting.collect>>
+  try {
+    answer = await waiting.collect()
+  } catch (error) {
+    const code = isRecord(error) && typeof error.code === 'string' ? error.code : ''
+    throw new RelayLeadError(CODE.test(code) ? code : 'RELAY_UNAVAILABLE', 0)
+  }
+  if (!answer) return { state: 'queued', expiresAt: waiting.expiresAt }
+  const request = keptRequest(answer.context)
+  return {
+    state: 'answered',
+    answeredAt: answer.answeredAt,
+    result: async () => controlAnswer(request, answer),
+  }
 }
 
 const exactlyKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
@@ -551,7 +655,7 @@ export function createRelayLeadClient(
       content?: RelayLeadContent
     }>
 ) {
-  const { post, read, command } = relayControlCalls(options)
+  const { post, read, command, commandRequest } = relayControlCalls(options)
   const now = options.now ?? Date.now
   /**
    * Each question's unsettled attempt, so a retry is the very command its first attempt sent: the
@@ -566,23 +670,111 @@ export function createRelayLeadClient(
       payload: Record<string, unknown>
     }>
   >()
+  const prepareCommand = (intentId: string, issuedAt?: string) =>
+    command(
+      `${LEAD}/prepare`,
+      'pi-durable.lead.prepare',
+      { intentId },
+      `lead-prepare:${intentId}`,
+      issuedAt
+    )
   return {
     /** Hands the machine this turn's intent. Repeating the same intent is accepted. */
     async deliverIntent(intent: RelayLeadIntent): Promise<void> {
       if (intent.workspaceId !== options.workspaceId)
         throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
-      const { data } = await post('/v1/relay/lead-intents', 'relay.lead-intent', { intent })
+      const { data } = await post(INTENT_PATH, 'relay.lead-intent', { intent })
       if (data.intentId !== intent.intentId)
         throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', 0)
     },
-    prepare: (intentId: string, issuedAt?: string) =>
-      command(
+    prepare: prepareCommand,
+    /**
+     * Hands an offline machine this turn's intent and its prepare as queued commands, sealed like
+     * any other, in that order: the machine runs them when it reconnects, up to the intent's own
+     * expiry. Both are kept in this browser, so the answer is still collected after a reload.
+     */
+    async queuePrepare(intent: RelayLeadIntent, issuedAt: string): Promise<RelayQueuedPrepare> {
+      if (!options.queued) throw new RelayLeadError('RELAY_DEVICE_OFFLINE', 409)
+      if (intent.workspaceId !== options.workspaceId)
+        throw new RelayLeadError('RELAY_INTENT_INVALID', 0)
+      const lifetimeMs = Date.parse(intent.expiresAt) - now()
+      if (!(lifetimeMs > QUEUED_PREPARE_MIN_MS))
+        throw new RelayLeadError('RELAY_DEVICE_OFFLINE', 409)
+      const handover = {
+        path: INTENT_PATH,
+        operation: 'relay.lead-intent',
+        traceId: '',
+        body: { intent },
+      }
+      const delivered = await options.queued.call(
+        { method: 'POST', path: INTENT_PATH, body: handover.body },
+        { tag: intentTag(intent.intentId), context: keptContext(handover), lifetimeMs }
+      )
+      if (delivered.state === 'answered') {
+        // The machine came back meanwhile: the turn prepares live.
+        const { data } = controlAnswer(handover, delivered.answer)
+        if (data.intentId !== intent.intentId)
+          throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', 0)
+        const result = await prepareCommand(intent.intentId, issuedAt)
+        return {
+          state: 'answered',
+          answeredAt: new Date(now()).toISOString(),
+          result: async () => result,
+        }
+      }
+      const request = await commandRequest(
         `${LEAD}/prepare`,
         'pi-durable.lead.prepare',
-        { intentId },
-        `lead-prepare:${intentId}`,
+        { intentId: intent.intentId },
+        `lead-prepare:${intent.intentId}`,
         issuedAt
-      ),
+      )
+      const prepared = await options.queued.call(
+        { method: 'POST', path: request.path, body: request.body },
+        { tag: prepareTag(intent.intentId), context: keptContext(request), lifetimeMs }
+      )
+      if (prepared.state === 'answered') {
+        const result = controlAnswer(request, prepared.answer)
+        return {
+          state: 'answered',
+          answeredAt: new Date(now()).toISOString(),
+          result: async () => result,
+        }
+      }
+      return { state: 'queued', expiresAt: prepared.expiresAt }
+    },
+    /** Whether this browser keeps a queued prepare for the turn, without asking anyone. */
+    async preparing(intentId: string): Promise<boolean> {
+      return Boolean(options.queued && (await options.queued.resume(prepareTag(intentId))))
+    },
+    /**
+     * The machine's answer to a queued prepare, once it came back: null when none is kept. The
+     * intent's handover is checked first; an expired command is refused as `RELAY_COMMAND_EXPIRED`.
+     */
+    async collectPrepare(intentId: string): Promise<RelayQueuedPrepare | null> {
+      const prepare = options.queued && (await options.queued.resume(prepareTag(intentId)))
+      if (!options.queued || !prepare) return null
+      const handover = await options.queued.resume(intentTag(intentId))
+      if (handover) {
+        let delivered: RelayQueuedPrepare
+        try {
+          delivered = await collected(handover)
+        } catch (error) {
+          await prepare.withdraw().catch(() => false)
+          throw error
+        }
+        if (delivered.state === 'queued') return { state: 'queued', expiresAt: prepare.expiresAt }
+        const { data } = await delivered.result().catch(async (error: unknown) => {
+          await prepare.withdraw().catch(() => false)
+          throw error
+        })
+        if (data.intentId !== intentId) {
+          await prepare.withdraw().catch(() => false)
+          throw new RelayLeadError('RELAY_LEAD_RESPONSE_INVALID', 0)
+        }
+      }
+      return collected(prepare)
+    },
     lookup: (intentId: string) => read(`${LEAD}/lookup`, 'pi-durable.lead.lookup', { intentId }),
     funding: (selection: {
       executionId: string

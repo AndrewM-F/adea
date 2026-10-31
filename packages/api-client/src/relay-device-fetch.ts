@@ -3,7 +3,7 @@ import {
   type AuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
-import type { createRelaySession } from './relay-session.js'
+import type { createRelaySession, RelayKeptCommand } from './relay-session.js'
 
 /** Why a sealed request did not reach the machine or came back unusable. */
 export class RelayDeviceError extends Error {
@@ -53,7 +53,9 @@ function relayCode(answered: unknown): string {
 
 /** Seals one device request to the machine; the returned `open` accepts only its own answer. */
 async function sealRequest(
-  options: RelayDeviceOptions,
+  options: Pick<RelayDeviceOptions, 'deviceId' | 'keyring'> & {
+    session: Pick<ReturnType<typeof createRelaySession>, 'sealCommand'>
+  },
   request: DeviceRequest,
   lifetimeMs?: number
 ) {
@@ -76,7 +78,7 @@ async function sealRequest(
     ),
     ...(lifetimeMs === undefined ? {} : { lifetimeMs }),
   })
-  return { commandId, envelope: sealed.envelope, open: sealed.open }
+  return { commandId, envelope: sealed.envelope, open: sealed.open, keep: sealed.keep }
 }
 
 /** Opens the machine's sealed answer to exactly this command. */
@@ -133,62 +135,166 @@ export function createRelayDeviceCall(options: RelayDeviceOptions) {
 /** The longest a queued command waits for its machine; the relay refuses anything longer. */
 export const RELAY_QUEUED_COMMAND_LIFETIME_MS = 15 * 60_000
 
+/** A queued command as this browser keeps it, under a caller's tag, until it is answered. */
+export type RelayQueuedRecord = RelayKeptCommand & Readonly<{ expiresAt: string }>
+
+/** Where this browser keeps its queued commands. Only ciphertext and wrapped keys go in. */
+export interface RelayQueuedStore {
+  get(tag: string): Promise<RelayQueuedRecord | undefined>
+  put(tag: string, record: RelayQueuedRecord): Promise<void>
+  delete(tag: string): Promise<void>
+}
+
+/** The machine's answer to a queued command, and when the machine gave it. */
+export type RelayQueuedAnswer = RelayDeviceAnswer &
+  Readonly<{
+    /** When the machine answered, from its signed result: what an answer's freshness counts from. */
+    answeredAt: string
+    /** What the caller kept with the command, opened with it. */
+    context: Record<string, unknown>
+  }>
+
+/** A queued command this browser waits on, found again by its tag after a reload too. */
+export type RelayQueuedCommand = Readonly<{
+  commandId: string
+  /** When the relay drops the command if the machine has not come back. */
+  expiresAt: string
+  /**
+   * The machine's answer once it came back and ran the command; null while it still waits. The
+   * command is forgotten once answered. Throws `RELAY_COMMAND_EXPIRED` once the relay no longer
+   * holds the command or its answer.
+   */
+  collect(): Promise<RelayQueuedAnswer | null>
+  /** Takes the command back while it still waits; false when it already ran or expired. */
+  withdraw(): Promise<boolean>
+}>
+
 /** A command that ran at once, or that waits for its offline machine. */
 export type RelayQueuedCall =
   | Readonly<{ state: 'answered'; answer: RelayDeviceAnswer }>
-  | Readonly<{
-      state: 'queued'
-      commandId: string
-      /** When the relay drops the command if the machine has not come back. */
-      expiresAt: string
-      /**
-       * The machine's answer once it came back and ran the command; null while it still waits.
-       * Throws `RELAY_COMMAND_EXPIRED` once the relay no longer holds the command or its answer.
-       */
-      collect(): Promise<RelayDeviceAnswer | null>
-      /** Takes the command back while it still waits; false when it already ran or expired. */
-      withdraw(): Promise<boolean>
-    }>
+  | (Readonly<{ state: 'queued' }> & RelayQueuedCommand)
+
+/** What a queued call needs beyond a device call: the session's kept commands, and the store. */
+export type RelayQueuedOptions = Omit<RelayDeviceOptions, 'session'> &
+  Readonly<{
+    session: Pick<ReturnType<typeof createRelaySession>, 'sealCommand' | 'openKept'>
+    /** Reads and withdraws a queued command over Adea's relay routes, raw. */
+    respond: (path: string, init: RequestInit) => Promise<Response>
+    store: RelayQueuedStore
+  }>
 
 /**
  * Like `createRelayDeviceCall`, but a machine that is offline keeps the sealed command for up to
  * 15 minutes and runs it when it reconnects, on that machine only. Its sealed answer waits for this
- * session for 24 hours. `respond` reads and withdraws the queued command over Adea's relay routes.
+ * session for 24 hours. This browser keeps the command under the caller's tag, sealed and with its
+ * return key wrapped by the session's key, so the answer still opens here after a reload.
  */
-export function createRelayQueuedDeviceCall(
-  options: RelayDeviceOptions &
-    Readonly<{ respond: (path: string, init: RequestInit) => Promise<Response> }>
-) {
+export function createRelayQueuedDeviceCall(options: RelayQueuedOptions) {
   const route = `${envelopeRoute(options)}?queue=1`
-  return async (request: DeviceRequest): Promise<RelayQueuedCall> => {
-    const sealed = await sealRequest(options, request, RELAY_QUEUED_COMMAND_LIFETIME_MS)
-    const answer = await options.post(route, sealed.envelope)
-    const answered: unknown = await answer.json().catch(() => null)
-    if (answer.status === 200)
-      return { state: 'answered', answer: await openAnswer(sealed.open, answered, 200) }
-    const kept = answered as { queued?: unknown; expiresAt?: unknown } | null
-    if (answer.status !== 202 || kept?.queued !== true || typeof kept.expiresAt !== 'string')
-      throw new RelayDeviceError(relayCode(answered), answer.status)
-    const queued = `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/relay/queued/${sealed.commandId}`
+  const queuedPath = (commandId: string) =>
+    `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/relay/queued/${commandId}`
+
+  function waiting(tag: string, kept: RelayQueuedRecord): RelayQueuedCommand {
+    const path = queuedPath(kept.envelope.commandId)
     return {
-      state: 'queued',
-      commandId: sealed.commandId,
+      commandId: kept.envelope.commandId,
       expiresAt: kept.expiresAt,
       async collect() {
-        const read = await options.respond(queued, { method: 'GET' })
-        if (read.status === 404) throw new RelayDeviceError('RELAY_COMMAND_EXPIRED', 404)
+        const read = await options.respond(path, { method: 'GET' })
+        if (read.status === 404) {
+          await options.store.delete(tag)
+          throw new RelayDeviceError('RELAY_COMMAND_EXPIRED', 404)
+        }
         if (read.status !== 200) throw new RelayDeviceError('RELAY_UNAVAILABLE', read.status)
         const value = (await read.json()) as { state?: unknown; status?: unknown; result?: unknown }
         if (value.state === 'queued') return null
+        await options.store.delete(tag)
         if (value.state !== 'answered' || value.status !== 200)
           throw new RelayDeviceError(relayCode(value.result), Number(value.status) || 502)
-        return openAnswer(sealed.open, value.result, 200)
+        let opened: Awaited<ReturnType<RelayQueuedOptions['session']['openKept']>>
+        try {
+          opened = await options.session.openKept(kept, value.result)
+        } catch {
+          throw new RelayDeviceError('RELAY_RESULT_INVALID', 200)
+        }
+        const answer = await openAnswer(async () => opened.plaintext, value.result, 200)
+        return { ...answer, answeredAt: opened.answeredAt, context: opened.context }
       },
       async withdraw() {
-        const withdrawn = await options.respond(queued, { method: 'DELETE' })
+        const withdrawn = await options.respond(path, { method: 'DELETE' })
+        await options.store.delete(tag)
         return withdrawn.status === 200
       },
     }
+  }
+
+  return {
+    /**
+     * Sends one request, queued while its machine is offline. `tag` names the kept command, and
+     * `context` is kept wrapped beside it; `lifetimeMs` shortens how long it may wait.
+     */
+    async call(
+      request: DeviceRequest,
+      keep: Readonly<{ tag: string; context?: Record<string, unknown>; lifetimeMs?: number }>
+    ): Promise<RelayQueuedCall> {
+      const lifetimeMs = Math.min(
+        keep.lifetimeMs ?? RELAY_QUEUED_COMMAND_LIFETIME_MS,
+        RELAY_QUEUED_COMMAND_LIFETIME_MS
+      )
+      const sealed = await sealRequest(options, request, lifetimeMs)
+      const answer = await options.post(route, sealed.envelope)
+      const answered: unknown = await answer.json().catch(() => null)
+      if (answer.status === 200)
+        return { state: 'answered', answer: await openAnswer(sealed.open, answered, 200) }
+      const kept = answered as { queued?: unknown; expiresAt?: unknown } | null
+      if (answer.status !== 202 || kept?.queued !== true || typeof kept.expiresAt !== 'string')
+        throw new RelayDeviceError(relayCode(answered), answer.status)
+      const record = { ...(await sealed.keep(keep.context ?? {})), expiresAt: kept.expiresAt }
+      await options.store.put(keep.tag, record)
+      return { state: 'queued', ...waiting(keep.tag, record) }
+    },
+
+    /** The command kept under `tag`, if one still waits or has an answer to collect. */
+    async resume(tag: string): Promise<RelayQueuedCommand | null> {
+      const kept = await options.store.get(tag)
+      return kept ? waiting(tag, kept) : null
+    },
+  }
+}
+
+/** Keeps a workspace's queued commands in IndexedDB, as ciphertext and wrapped keys only. */
+export function indexedDbRelayQueuedStore(
+  workspaceId: string,
+  factory: IDBFactory = globalThis.indexedDB
+): RelayQueuedStore {
+  const open = () =>
+    new Promise<IDBDatabase>((resolve, reject) => {
+      const opening = factory.open('adea-relay-queued', 1)
+      opening.addEventListener('upgradeneeded', () => opening.result.createObjectStore('commands'))
+      opening.addEventListener('success', () => resolve(opening.result))
+      opening.addEventListener('error', () => reject(opening.error))
+    })
+  const key = (tag: string) => `${workspaceId}\n${tag}`
+  const run = async <T>(mode: IDBTransactionMode, use: (store: IDBObjectStore) => IDBRequest) => {
+    const database = await open()
+    try {
+      return await new Promise<T>((resolve, reject) => {
+        const request = use(database.transaction('commands', mode).objectStore('commands'))
+        request.addEventListener('success', () => resolve(request.result as T))
+        request.addEventListener('error', () => reject(request.error))
+      })
+    } finally {
+      database.close()
+    }
+  }
+  return {
+    get: (tag) => run<RelayQueuedRecord | undefined>('readonly', (store) => store.get(key(tag))),
+    put: async (tag, record) => {
+      await run('readwrite', (store) => store.put(record, key(tag)))
+    },
+    delete: async (tag) => {
+      await run('readwrite', (store) => store.delete(key(tag)))
+    },
   }
 }
 

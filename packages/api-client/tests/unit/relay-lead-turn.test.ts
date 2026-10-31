@@ -23,6 +23,7 @@ function adea(
   const request = async <T>(path: string, init: RequestInit): Promise<T> => {
     if (path.endsWith('/relay-intent'))
       return { intent: { intentId, workspaceId: 'wsp', ...pin }, admittedAt } as T
+    if (init.method === 'GET') return { leadTurn: base } as T
     recorded.push({ path, answers: JSON.parse(String(init.body)).answers })
     return { leadTurn: base } as T
   }
@@ -33,6 +34,7 @@ test('each step relays the machine signed answers to Adea in order', async () =>
   const server = adea()
   const calls: string[] = []
   const lead = {
+    collectPrepare: async () => null,
     deliverIntent: async (intent: { intentId: string }) => {
       calls.push(`intent:${intent.intentId}`)
     },
@@ -230,6 +232,7 @@ test("the Pi host's profile refusals are recorded, then read as the lead-profile
       request: server.request,
       workspaceId,
       lead: {
+        collectPrepare: async () => null,
         deliverIntent: async () => {},
         prepare: refuse('pi-durable.lead.prepare'),
         funding: async () => ({ data: {}, answer: answer('model-selection.funding.get') }),
@@ -252,6 +255,7 @@ test('any other machine refusal keeps its own code', async () => {
     request: server.request,
     workspaceId,
     lead: {
+      collectPrepare: async () => null,
       deliverIntent: async () => {},
       prepare: async () => {
         throw new RelayLeadError('MODEL_BUDGET_EXHAUSTED', 409, answer('pi-durable.lead.prepare'))
@@ -259,4 +263,104 @@ test('any other machine refusal keeps its own code', async () => {
     } as never,
   })
   expect(await turn.prepare(intentId)).toEqual({ leadTurn: base })
+})
+
+test('a turn for an offline machine is queued there, and its answer is relayed only while fresh', async () => {
+  const server = adea()
+  const calls: string[] = []
+  let clock = Date.parse('2026-10-30T12:01:00.000Z')
+  let online = false
+  let kept:
+    | { state: 'queued'; expiresAt: string }
+    | { state: 'answered'; answeredAt: string }
+    | null = null
+  const offline = Object.assign(new Error('RELAY_DEVICE_OFFLINE'), {
+    code: 'RELAY_DEVICE_OFFLINE',
+    status: 409,
+  })
+  const lead = {
+    deliverIntent: async () => {
+      calls.push('intent')
+      if (!online) throw offline
+    },
+    prepare: async (id: string, issuedAt?: string) => {
+      calls.push(`prepare:${id}:${issuedAt}`)
+      return { data: {}, answer: answer('pi-durable.lead.prepare') }
+    },
+    queuePrepare: async (intent: { intentId: string }, issuedAt: string) => {
+      calls.push(`queue:${intent.intentId}:${issuedAt}`)
+      kept = { state: 'queued', expiresAt: '2026-10-30T12:15:00.000Z' }
+      return kept
+    },
+    preparing: async () => kept !== null,
+    collectPrepare: async () => {
+      const current = kept
+      if (current?.state !== 'answered') return current
+      kept = null
+      return {
+        ...current,
+        result: async () => ({ data: {}, answer: answer('pi-durable.lead.prepare (queued)') }),
+      }
+    },
+  }
+  const turn = createRelayLeadTurn({
+    request: server.request,
+    workspaceId,
+    lead: lead as never,
+    now: () => new Date(clock),
+  })
+  const blocked = { ...base, state: 'blocked' as const }
+
+  // Offline: the turn waits for that machine, queued; nothing is recorded or sent elsewhere.
+  expect((await turn.prepare(intentId)).machineQueue).toEqual({
+    state: 'queued',
+    expiresAt: '2026-10-30T12:15:00.000Z',
+  })
+  expect(calls).toEqual(['intent', `queue:${intentId}:${admittedAt}`])
+  expect(await turn.queued(intentId)).toBe(true)
+  // Asking again, or reading its status, collects the same queued prepare: no second one.
+  expect((await turn.prepare(intentId)).machineQueue?.state).toBe('queued')
+  expect((await turn.status(intentId, blocked)).machineQueue?.state).toBe('queued')
+  expect(calls).toHaveLength(2)
+  expect(server.recorded).toEqual([])
+
+  // The machine came back and answered 80 s ago: that answer is fresh, so it is relayed as it is.
+  clock = Date.parse('2026-10-30T12:10:20.000Z')
+  kept = { state: 'answered', answeredAt: '2026-10-30T12:09:00.000Z' }
+  expect((await turn.status(intentId, blocked)).machineQueue).toBeUndefined()
+  expect(server.recorded).toEqual([
+    {
+      path: `/v1/workspaces/${workspaceId}/lead-turns/${intentId}/relay/prepare`,
+      answers: [answer('pi-durable.lead.prepare (queued)')],
+    },
+  ])
+  expect(await turn.queued(intentId)).toBe(false)
+
+  // An answer collected long after the machine gave it is asked for again, live: freshness counts
+  // from when the machine answered, not from when the command was queued.
+  server.recorded.length = 0
+  calls.length = 0
+  online = true
+  kept = { state: 'answered', answeredAt: '2026-10-30T12:09:00.000Z' }
+  clock = Date.parse('2026-10-30T12:12:00.000Z')
+  await turn.status(intentId, blocked)
+  expect(calls).toEqual(['intent', `prepare:${intentId}:${admittedAt}`])
+  expect(server.recorded.map(({ answers }) => answers)).toEqual([
+    [answer('pi-durable.lead.prepare')],
+  ])
+})
+
+test('a queued turn whose machine never came back reads as expired, with nothing run', async () => {
+  const server = adea()
+  const lead = {
+    preparing: async () => true,
+    collectPrepare: async () => {
+      throw new RelayLeadError('RELAY_COMMAND_EXPIRED', 0)
+    },
+  }
+  const turn = createRelayLeadTurn({ request: server.request, workspaceId, lead: lead as never })
+  expect((await turn.status(intentId, { ...base, state: 'blocked' })).machineQueue).toEqual({
+    state: 'expired',
+  })
+  expect(server.recorded).toEqual([])
 })

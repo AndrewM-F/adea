@@ -146,11 +146,62 @@ test('a plain call to an offline machine is refused with the offline code', asyn
   expect(refused.code).toBe('RELAY_DEVICE_OFFLINE')
 })
 
-test('a queued call waits for its machine, then opens only its own answer', async () => {
+/** A session whose kept commands open by tag, as a reloaded page's session would. */
+function keepingSession() {
+  const base = fakeSession()
+  return {
+    sealCommand: async (input: {
+      commandId: string
+      plaintext: Uint8Array
+      lifetimeMs?: number
+    }) => {
+      const sealed = await base.sealCommand(input)
+      return {
+        ...sealed,
+        keep: async (context: Record<string, unknown>) => ({
+          envelope: sealed.envelope,
+          wrapped: {
+            iv: 'iv',
+            ciphertext: Buffer.from(JSON.stringify(context)).toString('base64url'),
+          },
+        }),
+      }
+    },
+    openKept: async (
+      kept: { envelope: { commandId: string }; wrapped: { ciphertext: string } },
+      result: unknown
+    ) => {
+      const value = result as { inReplyTo?: string; plaintext?: string; issuedAt?: string }
+      if (value.inReplyTo !== kept.envelope.commandId) throw new Error('not ours')
+      return {
+        plaintext: new TextEncoder().encode(value.plaintext!),
+        answeredAt: value.issuedAt!,
+        context: JSON.parse(Buffer.from(kept.wrapped.ciphertext, 'base64url').toString()),
+      }
+    },
+  }
+}
+
+function memoryQueue() {
+  const records = new Map<string, unknown>()
+  return {
+    records,
+    get: async (tag: string) => records.get(tag) as never,
+    put: async (tag: string, record: unknown) => {
+      records.set(tag, record)
+    },
+    delete: async (tag: string) => {
+      records.delete(tag)
+    },
+  }
+}
+
+test('a queued call waits for its machine, is found again after a reload, and opens only its own answer', async () => {
   const posted: { path: string; envelope: { commandId: string; lifetimeMs?: number } }[] = []
   let answered: unknown = null
   const responses: string[] = []
-  const call = createRelayQueuedDeviceCall({
+  const store = memoryQueue()
+  const queuedOptions = () => ({
     ...options(async (path, envelope) => {
       posted.push({ path, envelope: envelope as never })
       return Response.json(
@@ -158,7 +209,9 @@ test('a queued call waits for its machine, then opens only its own answer', asyn
         { status: 202 }
       )
     }),
-    respond: async (path, init) => {
+    session: keepingSession() as never,
+    store,
+    respond: async (path: string, init: RequestInit) => {
       responses.push(`${init.method} ${path}`)
       if (init.method === 'DELETE') return Response.json({ withdrawn: true })
       return answered
@@ -166,23 +219,64 @@ test('a queued call waits for its machine, then opens only its own answer', asyn
         : Response.json({ state: 'queued', deviceId: desk, expiresAt: '2026-10-31T12:15:00.000Z' })
     },
   })
-  const queued = await call({ method: 'POST', path: '/v1/answers', body: { ok: true } })
+  const queued = await createRelayQueuedDeviceCall(queuedOptions()).call(
+    { method: 'POST', path: '/v1/answers', body: { ok: true } },
+    { tag: 'answer:1', context: { requestId: 'req_1' }, lifetimeMs: 10 * 60_000 }
+  )
   if (queued.state !== 'queued') throw new Error('expected queued')
   expect(posted[0]?.path).toBe('/v1/workspaces/ws-1/runtime-nodes/n-desk/relay?queue=1')
-  expect(posted[0]?.envelope.lifetimeMs).toBe(15 * 60_000)
+  expect(posted[0]?.envelope.lifetimeMs).toBe(10 * 60_000)
+  expect(store.records.has('answer:1')).toBe(true)
   expect(await queued.collect()).toBeNull()
+
+  // The page reloads: the kept command is found by its tag and its answer opens.
+  const reloaded = createRelayQueuedDeviceCall(queuedOptions())
+  expect(await reloaded.resume('answer:2')).toBeNull()
+  const resumed = await reloaded.resume('answer:1')
+  expect(resumed?.commandId).toBe(queued.commandId)
   answered = {
     inReplyTo: queued.commandId,
+    issuedAt: '2026-10-31T12:09:00.000Z',
     plaintext: JSON.stringify({ status: 200, body: { done: 1 } }),
   }
-  expect((await queued.collect())?.body).toEqual({ done: 1 })
-  expect(await queued.withdraw()).toBe(true)
+  const answer = await resumed!.collect()
+  expect(answer?.body).toEqual({ done: 1 })
+  expect(answer?.answeredAt).toBe('2026-10-31T12:09:00.000Z')
+  expect(answer?.context).toEqual({ requestId: 'req_1' })
+  // An answered command is forgotten.
+  expect(store.records.has('answer:1')).toBe(false)
   expect(responses).toEqual([
     `GET /v1/workspaces/ws-1/relay/queued/${queued.commandId}`,
     `GET /v1/workspaces/ws-1/relay/queued/${queued.commandId}`,
-    `DELETE /v1/workspaces/ws-1/relay/queued/${queued.commandId}`,
   ])
-  // An answer to another command does not open.
-  answered = { inReplyTo: 'cmd_other', plaintext: '{"status":200}' }
-  await expect(queued.collect()).rejects.toThrow('RELAY_RESULT_INVALID')
+
+  // An answer to another command does not open; a withdrawn one is forgotten too.
+  const again = await reloaded.call({ method: 'GET', path: '/v1/status' }, { tag: 'status' })
+  if (again.state !== 'queued') throw new Error('expected queued')
+  answered = {
+    inReplyTo: 'cmd_other',
+    issuedAt: '2026-10-31T12:09:00.000Z',
+    plaintext: '{"status":200}',
+  }
+  await expect(again.collect()).rejects.toThrow('RELAY_RESULT_INVALID')
+  const third = await reloaded.call({ method: 'GET', path: '/v1/status' }, { tag: 'status' })
+  if (third.state !== 'queued') throw new Error('expected queued')
+  expect(await third.withdraw()).toBe(true)
+  expect(store.records.has('status')).toBe(false)
+})
+
+test('a queued command the relay no longer holds is expired and forgotten', async () => {
+  const store = memoryQueue()
+  const call = createRelayQueuedDeviceCall({
+    ...options(async () =>
+      Response.json({ queued: true, expiresAt: '2026-10-31T12:15:00.000Z' }, { status: 202 })
+    ),
+    session: keepingSession() as never,
+    store,
+    respond: async () => new Response(null, { status: 404 }),
+  })
+  const queued = await call.call({ method: 'GET', path: '/v1/status' }, { tag: 't' })
+  if (queued.state !== 'queued') throw new Error('expected queued')
+  await expect(queued.collect()).rejects.toThrow('RELAY_COMMAND_EXPIRED')
+  expect(store.records.size).toBe(0)
 })

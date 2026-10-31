@@ -139,7 +139,9 @@ export function LeadTurnControls(props: {
         state === 'running' ||
         state === 'awaiting_input' ||
         state === 'cancelling' ||
-        state === 'dispatch_pending'
+        state === 'dispatch_pending' ||
+        // A prepare queued for an offline machine is collected as soon as the machine answers.
+        view().machineQueuedUntil
       )
         void controller.refresh()
     }, 5_000)
@@ -237,7 +239,8 @@ export function LeadTurnControls(props: {
           payer review. Independent direct sessions remain available.
         </EmptyDescription>
       </Show>
-      <Show when={presentation().notice}>
+      {/* A turn queued for its offline machine says only that, never "setup unavailable". */}
+      <Show when={!view().machineQueuedUntil && presentation().notice}>
         {(notice) => <EmptyDescription role="status">{notice().text}</EmptyDescription>}
       </Show>
       <Show when={funding()}>

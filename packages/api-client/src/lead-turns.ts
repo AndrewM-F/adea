@@ -83,7 +83,17 @@ export type ApiLeadTurnStatus = Readonly<{
   cancelRequestedAt?: string
   publishedMessageId?: string
 }>
-export type ApiLeadTurnResponse = Readonly<{ leadTurn: ApiLeadTurnStatus }>
+/**
+ * Where a turn's prepare waits when its machine is offline, as this browser keeps it: queued until
+ * `expiresAt` for that machine only, or expired with nothing run. Absent when nothing waits.
+ */
+export type ApiLeadTurnMachineQueue =
+  | Readonly<{ state: 'queued'; expiresAt: string }>
+  | Readonly<{ state: 'expired' }>
+export type ApiLeadTurnResponse = Readonly<{
+  leadTurn: ApiLeadTurnStatus
+  machineQueue?: ApiLeadTurnMachineQueue
+}>
 export type ApiChannelLeadTurnResponse = Readonly<{ leadTurn: ApiLeadTurnStatus | null }>
 /** A channel's most recent lead turns, newest first. */
 export type ApiChannelLeadTurnsResponse = Readonly<{ leadTurns: readonly ApiLeadTurnStatus[] }>

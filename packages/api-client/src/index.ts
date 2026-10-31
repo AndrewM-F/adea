@@ -224,6 +224,7 @@ export type {
   ApiLeadChildAllowance,
   ApiLeadTurnStatus,
   ApiRequestedRoleModelSelections,
+  ApiLeadTurnMachineQueue,
   ApiLeadTurnResponse,
   ApiChannelLeadTurnResponse,
   ApiChannelLeadTurnsResponse,
@@ -2142,11 +2143,15 @@ export class AgentHqApiClient {
     )
   }
 
-  /** Adea's record of the turn; a turn with news on its machine is read there and recorded. */
+  /**
+   * Adea's record of the turn; a turn with news on its machine is read there and recorded, and one
+   * whose prepare waits for an offline machine says until when (`machineQueue`).
+   */
   async getLeadTurnStatus(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
     const recorded = await this.recordedLeadTurn(workspaceId, intentId)
     const turns = this.machineLeadTurns.get(workspaceId)
-    return turns && machineObserves(recorded.leadTurn)
+    // A prepare queued for an offline machine is collected here, after a reload too.
+    return turns && (machineObserves(recorded.leadTurn) || (await turns.queued(intentId)))
       ? turns.status(intentId, recorded.leadTurn)
       : recorded
   }

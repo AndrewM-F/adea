@@ -22,6 +22,8 @@ const machine = (calls: string[]) =>
     {},
     {
       get: (_target, step: string) => async (_intentId: string, current?: { state?: string }) => {
+        // Nothing waits queued for an offline machine in these turns.
+        if (step === 'queued') return false
         calls.push(`machine:${step}${current?.state ? `:${current.state}` : ''}`)
         return { leadTurn: current ?? {} }
       },
@@ -67,6 +69,25 @@ test('a settled, published turn is read from Adea alone', async () => {
     publishedMessageId: 'msg',
   })
   client.useMachineLeadTurns('one', machine(calls))
+  await client.getLeadTurnStatus('one', intentId)
+  expect(calls).toEqual([`adea:GET ${intentId}`])
+})
+
+test('an unprepared turn whose prepare waits queued for its machine is read there, after a reload too', async () => {
+  const { calls, client } = adea({ intentId, state: 'blocked' })
+  const turns = machine(calls)
+  client.useMachineLeadTurns(
+    'one',
+    new Proxy(turns, {
+      get: (target, step: string) =>
+        step === 'queued' ? async () => true : Reflect.get(target, step),
+    })
+  )
+  await client.getLeadTurnStatus('one', intentId)
+  expect(calls).toEqual([`adea:GET ${intentId}`, 'machine:status:blocked'])
+  // Nothing queued: an unprepared turn is Adea's record alone.
+  calls.length = 0
+  client.useMachineLeadTurns('one', turns)
   await client.getLeadTurnStatus('one', intentId)
   expect(calls).toEqual([`adea:GET ${intentId}`])
 })

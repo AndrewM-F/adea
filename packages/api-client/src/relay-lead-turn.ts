@@ -5,6 +5,7 @@ import type {
   ApiLeadTurnChildTargetResponse,
   ApiLeadTurnProgressResponse,
   ApiLeadTurnResponse,
+  ApiLeadTurnMachineQueue,
   ApiLeadTurnStatus,
 } from './lead-turns.js'
 import {
@@ -17,6 +18,7 @@ import {
   type createRelayLeadClient,
   type RelayLeadAnswer,
   type RelayLeadIntent,
+  type RelayQueuedPrepare,
 } from './relay-lead.js'
 
 type LeadClient = ReturnType<typeof createRelayLeadClient>
@@ -56,6 +58,15 @@ function onDevice(intent: Pick<RelayLeadIntent, 'profileId' | 'profileVersion'>)
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * How old a queued prepare's answer may be, counted from when the machine gave it, to be relayed as
+ * it is: Adea attests a lead answer only while it is two minutes old, and this leaves room for the
+ * relay itself. An older answer is asked for again, live.
+ */
+export const RELAY_QUEUED_ANSWER_FRESH_MS = 90_000
+
+const offline = (error: unknown) => isRecord(error) && error.code === 'RELAY_DEVICE_OFFLINE'
 
 function dispatched(current: ApiLeadTurnStatus) {
   if (!current.dispatchId) throw new RelayLeadError('RELAY_LEAD_NOT_DISPATCHED', 0)
@@ -105,19 +116,88 @@ export function createRelayLeadTurn(options: {
     return recorded
   }
 
+  const relayIntent = (intentId: string) =>
+    options.request<{ intent: RelayLeadIntent; admittedAt: string }>(
+      `${turn(intentId)}/relay-intent`,
+      { method: 'GET' }
+    )
+
+  /** Adea's record of the turn, with where its prepare waits on the machine. */
+  async function waiting(intentId: string, machineQueue: ApiLeadTurnMachineQueue) {
+    const { leadTurn } = await options.request<ApiLeadTurnResponse>(turn(intentId), {
+      method: 'GET',
+    })
+    return { leadTurn, machineQueue }
+  }
+
+  /**
+   * Hands the machine the intent and prepares the turn, live. A machine that is offline keeps both
+   * as queued commands, for that machine only: nothing moves to another machine.
+   */
+  async function prepareOn(
+    intentId: string,
+    handover: Readonly<{ intent: RelayLeadIntent; admittedAt: string }>
+  ): Promise<ApiLeadTurnResponse> {
+    onDevice(handover.intent)
+    try {
+      await options.lead.deliverIntent(handover.intent)
+    } catch (error) {
+      if (!offline(error)) throw error
+      return settle(intentId, await options.lead.queuePrepare(handover.intent, handover.admittedAt))
+    }
+    return recordProfileRefusal(intentId, 'prepare', [
+      () => options.lead.prepare(intentId, handover.admittedAt),
+    ])
+  }
+
+  /**
+   * Relays a queued prepare's answer. Its freshness counts from when the machine answered, never
+   * from when the command was queued: an answer older than Adea attests is asked for again, live,
+   * which the machine answers from the same idempotent prepare.
+   */
+  async function settle(
+    intentId: string,
+    queued: RelayQueuedPrepare
+  ): Promise<ApiLeadTurnResponse> {
+    if (queued.state === 'queued') return waiting(intentId, queued)
+    if (now().getTime() - Date.parse(queued.answeredAt) <= RELAY_QUEUED_ANSWER_FRESH_MS)
+      return recordProfileRefusal(intentId, 'prepare', [queued.result])
+    let handover: Awaited<ReturnType<typeof relayIntent>>
+    try {
+      handover = await relayIntent(intentId)
+    } catch {
+      // The intent's lifetime passed: the turn can no longer prepare anywhere.
+      return waiting(intentId, { state: 'expired' })
+    }
+    return prepareOn(intentId, handover)
+  }
+
+  /** Collects the turn's queued prepare, if this browser keeps one. */
+  async function collect(intentId: string): Promise<ApiLeadTurnResponse | null> {
+    let queued: RelayQueuedPrepare | null
+    try {
+      queued = await options.lead.collectPrepare(intentId)
+    } catch (error) {
+      if (error instanceof RelayLeadError && error.code === 'RELAY_COMMAND_EXPIRED')
+        return waiting(intentId, { state: 'expired' })
+      throw error
+    }
+    return queued ? settle(intentId, queued) : null
+  }
+
   return {
-    /** Hands the machine the member's admitted intent, then prepares the turn on it. */
+    /**
+     * Hands the machine the member's admitted intent, then prepares the turn on it. While the
+     * machine is offline the prepare waits for it, queued; asking again collects that one.
+     */
     async prepare(intentId: string): Promise<ApiLeadTurnResponse> {
-      const { intent, admittedAt } = await options.request<{
-        intent: RelayLeadIntent
-        admittedAt: string
-      }>(`${turn(intentId)}/relay-intent`, { method: 'GET' })
-      onDevice(intent)
-      await options.lead.deliverIntent(intent)
-      return recordProfileRefusal(intentId, 'prepare', [
-        () => options.lead.prepare(intentId, admittedAt),
-      ])
+      const handover = await relayIntent(intentId)
+      onDevice(handover.intent)
+      return (await collect(intentId)) ?? prepareOn(intentId, handover)
     },
+
+    /** Whether this browser keeps a queued prepare for the turn, so its status reads the machine. */
+    queued: (intentId: string): Promise<boolean> => options.lead.preparing(intentId),
 
     /** Confirms the prepared funding on the machine and starts the turn. */
     async start(intentId: string, prepared: ApiLeadTurnStatus): Promise<ApiLeadTurnResponse> {
@@ -149,6 +229,10 @@ export function createRelayLeadTurn(options: {
 
     /** Reads the turn's state on the machine; a completed answer is relayed for publication. */
     async status(intentId: string, current: ApiLeadTurnStatus): Promise<ApiLeadTurnResponse> {
+      if (!current.dispatchId && current.state !== 'dispatch_pending') {
+        const queued = await collect(intentId)
+        if (queued) return queued
+      }
       if (!current.dispatchId) {
         if (current.state !== 'dispatch_pending') return { leadTurn: current }
         return record(intentId, 'status', await answered([() => options.lead.lookup(intentId)]))

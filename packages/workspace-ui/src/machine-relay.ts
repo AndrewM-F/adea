@@ -61,15 +61,20 @@ async function loadMachines(input: {
   return relayMachines({ nodes, keyring: input.keyring, presence })
 }
 
-/** The sealed device call to the chosen machine, which runs the turn and holds its own keys. */
+/**
+ * The sealed device calls to the chosen machine, which runs the turn and holds its own keys: a
+ * plain call, and a queued one that waits for the machine while it is offline and is kept in this
+ * browser, sealed and with wrapped keys only, so its answer is still collected after a reload.
+ */
 async function machineCall(input: {
   client: AgentHqApiClient
   workspaceId: string
   session: MachineRelaySession
   machine: RelayMachine
 }) {
-  const { createRelayDeviceCall } = await import('@adea-ai/api-client/relay-device-fetch')
-  return createRelayDeviceCall({
+  const { createRelayDeviceCall, createRelayQueuedDeviceCall, indexedDbRelayQueuedStore } =
+    await import('@adea-ai/api-client/relay-device-fetch')
+  const options = {
     session: input.session,
     // Each call uses the newest keyring this browser trusts, so a revocation applies at once.
     keyring: async () => {
@@ -77,11 +82,19 @@ async function machineCall(input: {
       if (current.state !== 'approved') throw new Error('RELAY_SESSION_NOT_APPROVED')
       return current.keyring
     },
-    post: (path, envelope) => input.client.relayEnvelope(path, envelope),
+    post: (path: string, envelope: unknown) => input.client.relayEnvelope(path, envelope),
     workspaceId: input.workspaceId,
     runtimeNodeId: input.machine.runtimeNodeId,
     deviceId: input.machine.deviceId,
-  })
+  }
+  return {
+    call: createRelayDeviceCall(options),
+    queued: createRelayQueuedDeviceCall({
+      ...options,
+      respond: (path, init) => input.client.relayResponse(path, init),
+      store: indexedDbRelayQueuedStore(input.workspaceId),
+    }),
+  }
 }
 
 /** What this browser has after connecting: whether sealed history opens, and its machines. */
@@ -175,7 +188,7 @@ export async function connectMachine(input: {
     return { historyOpens: true, machines, choice }
   }
   const [
-    call,
+    calls,
     { createRelayModelConnections },
     { createRelayLeadClient },
     { createRelayLeadTurn },
@@ -185,10 +198,11 @@ export async function connectMachine(input: {
     import('@adea-ai/api-client/relay-lead'),
     import('@adea-ai/api-client/relay-lead-turn'),
   ])
-  if (!call) {
+  if (!calls) {
     onAdea()
     return { historyOpens: true, machines, choice }
   }
+  const { call, queued } = calls
   input.client.useMachineModelConnections(
     input.workspaceId,
     createRelayModelConnections({
@@ -199,7 +213,8 @@ export async function connectMachine(input: {
     })
   )
   // Octy prompts are sealed for the machine, and sealed messages and turn events open here.
-  const lead = createRelayLeadClient({ call, workspaceId, content })
+  // A turn for an offline machine waits for it, queued; it never moves to another machine.
+  const lead = createRelayLeadClient({ call, queued, workspaceId, content })
   input.client.useMachineLeadTurns(
     input.workspaceId,
     createRelayLeadTurn({
@@ -211,4 +226,28 @@ export async function connectMachine(input: {
   // The same client reads a turn's events and answers its questions, sealed here.
   input.client.useMachineLeadEvents(input.workspaceId, lead)
   return { historyOpens: true, machines, choice }
+}
+
+/**
+ * One page of the agent sessions that run on one of the workspace's machines, the chosen one or
+ * any other, read on that machine over the sealed relay. Read only. A machine that is offline is
+ * refused with `RELAY_DEVICE_OFFLINE`; no other machine answers for it.
+ */
+export async function readMachineSessions(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  machine: RelayMachine
+  cursor?: string
+  session?: MachineRelaySession
+}) {
+  const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
+  const approval = (await session.pinned()) ? await session.approval() : null
+  if (approval?.state !== 'approved') throw new Error('RELAY_SESSION_NOT_APPROVED')
+  const [{ call }, { createRelayMachineSessions }] = await Promise.all([
+    machineCall({ ...input, session }),
+    import('@adea-ai/api-client/relay-sessions'),
+  ])
+  return createRelayMachineSessions({ call, workspaceId: approval.keyring.workspaceId }).list(
+    input.cursor === undefined ? {} : { cursor: input.cursor }
+  )
 }

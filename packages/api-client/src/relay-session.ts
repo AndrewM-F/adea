@@ -1,4 +1,5 @@
 import {
+  decodeBase64Url,
   encodeBase64Url,
   generateRelayEncryptionKeyPair,
   generateRelaySigningKeyPair,
@@ -57,7 +58,29 @@ export type RelaySealedCommand = Readonly<{
   envelope: AuthenticatedRelayCommandEnvelope
   /** Opens the machine's sealed answer; only this command's return key can. */
   open(result: unknown): Promise<Uint8Array>
+  /**
+   * The command as a queued command keeps it across a reload: its sealed envelope, and its return
+   * key with the caller's `context` wrapped under this session's key. Nothing in it is readable.
+   */
+  keep(context: Record<string, unknown>): Promise<RelayKeptCommand>
 }>
+
+/** A queued command as this browser keeps it: ciphertext, and wrapped key material. */
+export type RelayKeptCommand = Readonly<{
+  envelope: AuthenticatedRelayCommandEnvelope
+  /** AES-GCM over the return key and context, bound to the command id. */
+  wrapped: Readonly<{ iv: string; ciphertext: string }>
+}>
+
+/** A kept command's answer, opened: the machine's plaintext, when it answered, and the context. */
+export type RelayKeptAnswer = Readonly<{
+  plaintext: Uint8Array
+  /** When the machine sealed its answer, as its signed result says. */
+  answeredAt: string
+  context: Record<string, unknown>
+}>
+
+const KEPT_KEY_INFO = new TextEncoder().encode('adea-relay-kept-command/v1')
 
 export class RelaySessionError extends Error {
   constructor(readonly code: 'RELAY_PRIMARY_CHANGED' | 'RELAY_SESSION_NOT_APPROVED') {
@@ -129,6 +152,32 @@ export function createRelaySession(options: {
     if (verified.revision > primary.revision)
       await options.store.save({ ...current, primary: { ...primary, revision: verified.revision } })
     return verified
+  }
+
+  /**
+   * The key that wraps this session's queued commands: derived from the session's own encryption
+   * key, so it is never stored, it cannot be exported, and a new session key orphans old commands.
+   */
+  async function keptKey(current: RelaySessionRecord) {
+    const material = await crypto.subtle.importKey(
+      'raw',
+      new Uint8Array(decodeBase64Url(current.encryption.privateKey)),
+      'HKDF',
+      false,
+      ['deriveKey']
+    )
+    return crypto.subtle.deriveKey(
+      {
+        name: 'HKDF',
+        hash: 'SHA-256',
+        salt: new TextEncoder().encode(options.workspaceId),
+        info: KEPT_KEY_INFO,
+      },
+      material,
+      { name: 'AES-GCM', length: 256 },
+      false,
+      ['encrypt', 'decrypt']
+    )
   }
 
   const session = {
@@ -317,6 +366,57 @@ export function createRelaySession(options: {
           })
           return opened.plaintext
         },
+        async keep(context) {
+          const iv = crypto.getRandomValues(new Uint8Array(12))
+          const ciphertext = await crypto.subtle.encrypt(
+            { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(envelope.commandId) },
+            await keptKey(current),
+            new TextEncoder().encode(JSON.stringify({ key: returnKey.privateKey, context }))
+          )
+          return {
+            envelope,
+            wrapped: {
+              iv: encodeBase64Url(iv),
+              ciphertext: encodeBase64Url(new Uint8Array(ciphertext)),
+            },
+          }
+        },
+      }
+    },
+
+    /**
+     * Opens the machine's answer to a kept command, after a reload too: the return key unwraps only
+     * under this session's key and command id, and the answer must come from the target machine in
+     * the newest keyring this session trusts.
+     */
+    async openKept(kept: RelayKeptCommand, result: unknown): Promise<RelayKeptAnswer> {
+      const current = await record()
+      if (!current.primary) throw new RelaySessionError('RELAY_SESSION_NOT_APPROVED')
+      const keyring = await trusted(current, await storedKeyring())
+      const unwrapped = JSON.parse(
+        new TextDecoder().decode(
+          await crypto.subtle.decrypt(
+            {
+              name: 'AES-GCM',
+              iv: new Uint8Array(decodeBase64Url(kept.wrapped.iv)),
+              additionalData: new TextEncoder().encode(kept.envelope.commandId),
+            },
+            await keptKey(current),
+            new Uint8Array(decodeBase64Url(kept.wrapped.ciphertext))
+          )
+        )
+      ) as { key: string; context: Record<string, unknown> }
+      const opened = await openAuthenticatedRelayResult({
+        envelope: result,
+        command: kept.envelope,
+        keyring,
+        returnPrivateKey: unwrapped.key,
+        now: now(),
+      })
+      return {
+        plaintext: opened.plaintext,
+        answeredAt: opened.header.issuedAt,
+        context: unwrapped.context,
       }
     },
   }

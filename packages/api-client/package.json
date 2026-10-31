@@ -56,6 +56,11 @@
       "development": "./src/relay-machines.ts",
       "import": "./dist/relay-machines.js"
     },
+    "./relay-sessions": {
+      "types": "./dist/relay-sessions.d.ts",
+      "development": "./src/relay-sessions.ts",
+      "import": "./dist/relay-sessions.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "development": "./src/index.ts",

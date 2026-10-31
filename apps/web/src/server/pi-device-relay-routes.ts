@@ -11,6 +11,7 @@ import {
 import {
   isPiRelaySenderKeyId,
   PI_DEVICE_RELAY_MAX_ENVELOPE,
+  PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS,
   type PiDeviceRelayQueuedResult,
 } from '@adea-ai/types/pi-device-relay'
 
@@ -407,8 +408,13 @@ export async function handlePiDeviceRelaySessionApproval(
   return workspaceJsonResponse({ closed: true }, access.resolution, request)
 }
 
-/** How long a session may take to hand an admitted turn's intent to its machine. */
-const RELAY_INTENT_LIFETIME_MS = 5 * 60_000
+/**
+ * How long a session may take to hand an admitted turn's intent to its machine, and how long the
+ * machine may take to prepare it: as long as the relay keeps a command for an offline machine, so a
+ * turn queued at admission can still prepare when the machine comes back. The intent is the turn's
+ * execution deadline on the machine as well.
+ */
+const RELAY_INTENT_LIFETIME_MS = PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS
 
 /**
  * The intent of a turn the signed-in member admitted, for that member's session to hand to the

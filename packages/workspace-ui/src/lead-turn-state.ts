@@ -1,5 +1,6 @@
 import type {
   ApiLeadChildAllowance,
+  ApiLeadTurnMachineQueue,
   ApiLeadTurnStatus,
   ApiLeadTurnProgressResponse,
   ApiLeadTurnResponse,
@@ -10,7 +11,11 @@ import type {
 } from '@adea-ai/api-client/model-connections'
 import { LEAD_PROFILE_NOT_ON_DEVICE, LEAD_TURN_MACHINE_MISMATCH } from '@adea-ai/types'
 import { projectModelFunding, type ProjectedModelFunding } from './lead-model-state'
-import { leadTurnMachineMismatchCopy } from './lead-turn-presentation'
+import {
+  leadTurnMachineMismatchCopy,
+  leadTurnQueuedCopy,
+  leadTurnQueueExpiredCopy,
+} from './lead-turn-presentation'
 import { machineSelection, turnMachineName } from './machine-selection'
 import { LEAD_PROFILE_NOT_ON_DEVICE_DETAIL } from './workspace-lead-setup'
 
@@ -29,6 +34,8 @@ export type LeadTurnView = Readonly<{
   requiresNewAdmission: boolean
   /** Bounded reason of the last refused readiness check; held until the next check or turn change. */
   lastRefusal: string | null
+  /** Until when the turn's prepare waits, queued, for its offline machine; absent when it doesn't. */
+  machineQueuedUntil?: string | null
 }>
 export type LeadTurnPort = Readonly<{
   latest: (scope: LeadTurnScope) => Promise<{ leadTurn: ApiLeadTurnStatus | null }>
@@ -56,6 +63,7 @@ const empty = (): LeadTurnView => ({
   notice: null,
   requiresNewAdmission: false,
   lastRefusal: null,
+  machineQueuedUntil: null,
 })
 /** A refusal is reported by the check that made it; a new admission result replaces it. */
 const refusalOf = (turn: ApiLeadTurnStatus) =>
@@ -84,6 +92,10 @@ export function leadTurnRefusalState(error: unknown): LeadTurnRefusalState | nul
 }
 const cancellable = new Set(['starting', 'running', 'awaiting_input', 'cancelling'])
 const terminal = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
+
+/** The chosen machine, by name, for a turn that waits for it. */
+const chosenMachineName = (workspaceId: string) =>
+  machineSelection(workspaceId)?.choice?.machine?.name ?? 'Your machine'
 
 export function leadTurnCanCancel(view: Pick<LeadTurnView, 'turn' | 'busy'>): boolean {
   return Boolean(view.turn && cancellable.has(view.turn.state) && !view.busy)
@@ -180,6 +192,31 @@ export function createLeadTurnViewController(options: {
   const boundMachine = (workspaceId: string) =>
     turnMachineName(view.turn?.runtimeNodeRefId, machineSelection(workspaceId)?.machines ?? []) ??
     'the machine it started on'
+  /** Shows where the turn's prepare waits on its machine, or that the wait ended with nothing run. */
+  const queue = (machineQueue: ApiLeadTurnMachineQueue | undefined) => {
+    const workspaceId = options.scope().workspaceId
+    if (!machineQueue) {
+      if (view.machineQueuedUntil) update({ machineQueuedUntil: null })
+      return
+    }
+    update(
+      machineQueue.state === 'queued'
+        ? {
+            machineQueuedUntil: machineQueue.expiresAt,
+            notice: leadTurnQueuedCopy(
+              chosenMachineName(workspaceId),
+              new Date(machineQueue.expiresAt).toLocaleTimeString([], {
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            ),
+          }
+        : {
+            machineQueuedUntil: null,
+            notice: leadTurnQueueExpiredCopy(chosenMachineName(workspaceId)),
+          }
+    )
+  }
   const fail = (error?: unknown) => {
     const refusal = leadTurnRefusalState(error)
     update({
@@ -217,6 +254,7 @@ export function createLeadTurnViewController(options: {
         return
       }
       update({ turn: result.leadTurn, lastRefusal: carried(result.leadTurn) })
+      queue(result.machineQueue)
       if (result.leadTurn.dispatchId) {
         const progress = await options.port.progress(scope, turn.intentId, view.cursor)
         if (!current(scope)) return
@@ -280,6 +318,7 @@ export function createLeadTurnViewController(options: {
         return
       }
       accept(result.leadTurn)
+      queue(result.machineQueue)
     } catch (error) {
       refused = leadTurnRefusalState(error) !== null
       if (current(scope)) fail(error)

@@ -21,6 +21,16 @@ export function leadTurnMachineMismatchCopy(machine: string): string {
   return `This turn runs on ${machine}. It can only continue there, so nothing was sent to another machine. Start a new message to use the machine you picked.`
 }
 
+/** A turn whose prepare waits for its offline machine: queued there only, until `until`. */
+export function leadTurnQueuedCopy(machine: string, until: string): string {
+  return `${machine} is offline. This turn is queued for it and prepares when it reconnects, until ${until}. Nothing runs on another machine.`
+}
+
+/** A queued prepare whose machine did not come back before the queue let it go. */
+export function leadTurnQueueExpiredCopy(machine: string): string {
+  return `${machine} didn't come back in time, so nothing ran and nothing moved to another machine. Send the message again once it's online.`
+}
+
 /** Execution observation and public answer delivery are separate facts. */
 export function leadTurnPresentation(
   turn: ApiLeadTurnStatus | null,

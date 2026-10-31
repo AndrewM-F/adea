@@ -26,6 +26,8 @@ const deviceId = `rnr_${'2'.repeat(26)}`
 const principalId = 'user:alice'
 const approvedAt = '2026-10-30T12:00:00.000Z'
 const now = () => new Date('2026-10-30T12:01:00.000Z')
+/** A page opened after the machine answered a kept command. */
+const later = () => new Date('2026-10-30T12:09:30.000Z')
 
 function memoryStore(): RelaySessionStore & { record?: RelaySessionRecord } {
   const store: RelaySessionStore & { record?: RelaySessionRecord } = {
@@ -325,4 +327,89 @@ test('the SDK fetch reaches the machine sealed, and only its own answer comes ba
   const offline = await relayFetch('https://device.invalid/v1/device').catch((error) => error)
   expect(offline).toBeInstanceOf(RelayDeviceError)
   expect(offline).toMatchObject({ code: 'RELAY_DEVICE_OFFLINE', status: 409 })
+})
+
+test('a kept command opens after a reload, holds nothing readable, and opens under its own id only', async () => {
+  const primary = await primaryDevice()
+  const server = adea()
+  const store = memoryStore()
+  const first = createRelaySession({
+    request: server.request,
+    workspaceId: adeaWorkspaceId,
+    store,
+    now,
+  })
+  const identity = await first.identity()
+  server.state.keyring = await primary.keyring(2, [
+    sessionEntry(identity.keyId, identity.publicKey),
+  ])
+  const asked = await first.approval()
+  if (asked.state !== 'confirm_primary') throw new Error('unreachable')
+  await first.trustPrimary(asked.keyring)
+  const sealed = await first.sealCommand({
+    keyring: asked.keyring,
+    targetDeviceId: deviceId,
+    commandId: 'cmd_kept_00000001',
+    payloadType: 'device_request',
+    payloadSchemaVersion: 1,
+    plaintext: new TextEncoder().encode('{"prompt":"hello"}'),
+    lifetimeMs: 15 * 60_000,
+  })
+  const record = await sealed.keep({ requestId: 'req_1' })
+  // Only ciphertext: no prompt, no context, and no return key in the clear.
+  const stored = JSON.stringify(record)
+  expect(stored).not.toContain('hello')
+  expect(stored).not.toContain('req_1')
+  expect(stored).not.toContain(store.record!.encryption.privateKey)
+
+  const opened = await openAuthenticatedRelayCommand({
+    envelope: sealed.envelope,
+    deviceId,
+    workspaceId,
+    keyring: asked.keyring,
+    recipient: primary.encryption,
+    replay: new InMemoryRelayReplayStore(),
+    now: now(),
+  })
+  const answeredAt = '2026-10-30T12:09:00.000Z'
+  const result = await sealAuthenticatedRelayResult({
+    command: opened.header,
+    payloadType: 'device_response',
+    payloadSchemaVersion: 1,
+    plaintext: new TextEncoder().encode('{"ok":true}'),
+    device: { keyId: primary.signing.keyId, principalId, privateKey: primary.signing.privateKey },
+    issuedAt: answeredAt,
+    expiresAt: new Date(Date.parse(answeredAt) + 60_000).toISOString(),
+  })
+
+  // A new page: a new session over the same stored record opens the kept answer.
+  const reloaded = createRelaySession({
+    request: server.request,
+    workspaceId: adeaWorkspaceId,
+    store,
+    now: later,
+  })
+  const answer = await reloaded.openKept(record, result)
+  expect(new TextDecoder().decode(answer.plaintext)).toBe('{"ok":true}')
+  expect(answer.answeredAt).toBe(answeredAt)
+  expect(answer.context).toEqual({ requestId: 'req_1' })
+
+  // The wrapped key is bound to its command id, and to this session's key.
+  await expect(
+    reloaded.openKept(
+      { ...record, envelope: { ...record.envelope, commandId: 'cmd_kept_00000002' } },
+      result
+    )
+  ).rejects.toThrow()
+  // Another session, even trusting the same primary device, cannot unwrap it.
+  const stranger = memoryStore()
+  const fresh = createRelaySession({
+    request: server.request,
+    workspaceId: adeaWorkspaceId,
+    store: stranger,
+    now,
+  })
+  await fresh.identity()
+  stranger.record = { ...stranger.record!, primary: store.record!.primary }
+  await expect(fresh.openKept(record, result)).rejects.toThrow()
 })

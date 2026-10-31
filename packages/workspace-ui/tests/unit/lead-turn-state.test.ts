@@ -740,3 +740,37 @@ test('a step from another machine reads as the machine-mismatch state, naming th
     'This turn runs on the machine it started on. It can only continue there, so nothing was sent to another machine. Start a new message to use the machine you picked.'
   )
 })
+
+test('a prepare queued for an offline machine says so until it is collected, then clears', async () => {
+  publishMachineSelection('workspace', {
+    machines: [],
+    choice: { machine: { name: 'Desk' }, reason: null } as never,
+  })
+  const blocked: ApiLeadTurnStatus = {
+    ...admitted(),
+    state: 'blocked',
+    preparationRef: undefined,
+    preparationExpiresAt: undefined,
+  }
+  const h = fixture(blocked)
+  const waiting = { state: 'queued' as const, expiresAt: '2026-10-08T10:15:00.000Z' }
+  h.overrides.prepare = async () => ({ leadTurn: blocked, machineQueue: waiting })
+  h.overrides.status = async () => ({ leadTurn: blocked, machineQueue: waiting })
+  await h.controller.prepare()
+  expect(h.controller.view.machineQueuedUntil).toBe(waiting.expiresAt)
+  expect(h.controller.view.notice).toMatch(
+    /^Desk is offline\. This turn is queued for it and prepares when it reconnects, until .+\. Nothing runs on another machine\.$/
+  )
+  // The machine answered: the next read carries no queue, and the notice goes with it.
+  h.overrides.status = async () => ({ leadTurn: admitted() })
+  await h.controller.refresh()
+  expect(h.controller.view.machineQueuedUntil).toBeNull()
+  expect(h.controller.view.notice).toBeNull()
+
+  // A queue that lapsed says nothing ran, and nothing moved.
+  h.overrides.status = async () => ({ leadTurn: blocked, machineQueue: { state: 'expired' } })
+  await h.controller.refresh()
+  expect(h.controller.view.notice).toBe(
+    "Desk didn't come back in time, so nothing ran and nothing moved to another machine. Send the message again once it's online."
+  )
+})

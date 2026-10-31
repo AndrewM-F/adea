@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { connectMachine, type MachineRelaySession } from '../../src/machine-relay'
+import {
+  connectMachine,
+  readMachineSessions,
+  type MachineRelaySession,
+} from '../../src/machine-relay'
 
 const primaryDeviceId = `rnr_${'1'.repeat(26)}`
 const laptopDeviceId = `rnr_${'2'.repeat(26)}`
@@ -176,4 +180,44 @@ test('a removed chosen machine runs no turns, and no other machine stands in', a
   })
   // History still opens; no machine runs turns until the person picks again.
   expect(host.routed).toEqual(['content:workspace', 'models:adea', 'leads:adea', 'events:adea'])
+})
+
+test("another machine's sessions are read on that machine, and an offline one is refused, not replaced", async () => {
+  const posted: string[] = []
+  const host = {
+    relayEnvelope: async (path: string) => {
+      posted.push(path)
+      return Response.json({ code: 'RELAY_DEVICE_OFFLINE', queued: false }, { status: 409 })
+    },
+  } as unknown as AgentHqApiClient
+  const approved = {
+    ...session('approved'),
+    sealCommand: async () => ({ envelope: {}, open: async () => new Uint8Array() }),
+  } as unknown as MachineRelaySession
+  const machine = {
+    deviceId: laptopDeviceId,
+    runtimeNodeId: 'node-2',
+    name: 'Laptop',
+    primary: false,
+    state: 'offline',
+    lastSeenAt: null,
+  } as const
+  const refused = await readMachineSessions({
+    client: host,
+    workspaceId: 'workspace',
+    machine,
+    session: approved,
+  }).catch((error: { code?: string }) => error.code)
+  expect(refused).toBe('RELAY_DEVICE_OFFLINE')
+  expect(posted).toEqual(['/v1/workspaces/workspace/runtime-nodes/node-2/relay'])
+  // A browser that is not approved asks no machine at all.
+  await expect(
+    readMachineSessions({
+      client: host,
+      workspaceId: 'workspace',
+      machine,
+      session: session('pending'),
+    })
+  ).rejects.toThrow('RELAY_SESSION_NOT_APPROVED')
+  expect(posted).toHaveLength(1)
 })
