@@ -895,11 +895,22 @@ describe('residual portable export and residency acceptance', () => {
       { idempotencyKey: `residual-hidden-task-${run}`, requestId: randomUUID() }
     )
     hiddenTaskId = hiddenTask.id
+    const [machine] = await connection.db
+      .insert(agentHq.runtimeNodes)
+      .values({
+        displayName: 'Residual machine',
+        kind: 'local_device',
+        ownerUserId: owner.principal.userId,
+        platform: 'linux',
+        softwareVersion: '1.0.0',
+        workspaceId,
+      })
+      .returning({ id: agentHq.runtimeNodes.id })
     await connection.db.insert(agentHq.taskExecutionAttempts).values({
       attempt: 1,
       change: 'initial',
-      locationKind: 'agent_hq_cloud',
-      runtimeNodeId: null,
+      locationKind: 'local_device',
+      runtimeNodeId: machine!.id,
       taskId,
       workspaceId,
     })

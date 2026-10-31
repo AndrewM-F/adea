@@ -174,7 +174,7 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
   async function challenge(
     workspaceId: string,
     userId: string,
-    kind: 'local_device' | 'remote_host',
+    kind: 'local_device',
     purpose: 'pair' | 'rotate' | 'proof' = 'pair',
     runtimeNodeId?: string
   ) {
@@ -263,7 +263,7 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
         .values({
           ...(reference === undefined ? {} : { controlPlaneRuntimeNodeRefId: reference }),
           displayName: 'Reference fixture',
-          kind: 'remote_host',
+          kind: 'local_device',
           ownerUserId: owner.principal.userId,
           platform: 'linux',
           softwareVersion: '1.0.0',
@@ -299,22 +299,22 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
   test('two renames of different hosts to the same name cannot both take it', async () => {
     const { owner, workspace } = await fixture('runtime-rename-race')
     const first = await registerRuntimeNode(connection.db, {
-      challengeId: (await challenge(workspace.id, owner.principal.userId, 'remote_host'))
+      challengeId: (await challenge(workspace.id, owner.principal.userId, 'local_device'))
         .challengeId,
       displayName: 'Host A',
       keys: keys('signing-a', 'encryption-a'),
-      kind: 'remote_host',
+      kind: 'local_device',
       ownerUserId: owner.principal.userId,
       platform: 'Linux 6.1',
       softwareVersion: '0.20.0',
       workspaceId: workspace.id,
     })
     const second = await registerRuntimeNode(connection.db, {
-      challengeId: (await challenge(workspace.id, owner.principal.userId, 'remote_host'))
+      challengeId: (await challenge(workspace.id, owner.principal.userId, 'local_device'))
         .challengeId,
       displayName: 'Host B',
       keys: keys('signing-b', 'encryption-b'),
-      kind: 'remote_host',
+      kind: 'local_device',
       ownerUserId: owner.principal.userId,
       platform: 'Linux 6.1',
       softwareVersion: '0.20.0',
@@ -597,11 +597,11 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
   test('revocation stops eligibility and leaves everything else intact', async () => {
     const { owner, workspace } = await fixture('runtime-revocation')
     const node = await registerRuntimeNode(connection.db, {
-      challengeId: (await challenge(workspace.id, owner.principal.userId, 'remote_host'))
+      challengeId: (await challenge(workspace.id, owner.principal.userId, 'local_device'))
         .challengeId,
       displayName: 'Compromised host',
       keys: keys('signing-compromised', 'encryption-compromised'),
-      kind: 'remote_host',
+      kind: 'local_device',
       ownerUserId: owner.principal.userId,
       platform: 'Ubuntu 26.04',
       softwareVersion: '0.20.0',
@@ -627,7 +627,7 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
     await expect(
       rotateRuntimeNodeKeys(connection.db, {
         challengeId: (
-          await challenge(workspace.id, owner.principal.userId, 'remote_host', 'rotate', node.id)
+          await challenge(workspace.id, owner.principal.userId, 'local_device', 'rotate', node.id)
         ).challengeId,
         keys: keys('signing-after-revocation', 'encryption-after-revocation'),
         ownerUserId: owner.principal.userId,
@@ -961,11 +961,11 @@ describe.skipIf(!connectionUrl)('runtime nodes', () => {
       owner: guest.principal,
     })
     const node = await registerRuntimeNode(connection.db, {
-      challengeId: (await challenge(workspace.id, guest.principal.userId, 'remote_host'))
+      challengeId: (await challenge(workspace.id, guest.principal.userId, 'local_device'))
         .challengeId,
       displayName: 'Home server',
       keys: keys('signing-claim', 'encryption-claim'),
-      kind: 'remote_host',
+      kind: 'local_device',
       ownerUserId: guest.principal.userId,
       platform: 'Ubuntu 26.04',
       softwareVersion: '0.20.0',

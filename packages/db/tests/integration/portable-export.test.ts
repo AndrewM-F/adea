@@ -42,6 +42,7 @@ import {
   projectMembers,
   projects,
   taskDependencies,
+  runtimeNodes,
   taskExecutionAttempts,
   tasks,
   temporaryUserSessions,
@@ -428,10 +429,22 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       { dependsOnTaskId: tC!.id, taskId: tA!.id, workspaceId },
       { dependsOnTaskId: tB!.id, taskId: tA!.id, workspaceId },
     ])
+    const [machine] = await db
+      .insert(runtimeNodes)
+      .values({
+        displayName: 'Export machine',
+        kind: 'local_device',
+        ownerUserId: owner.principal.userId,
+        platform: 'linux',
+        softwareVersion: '1.0.0',
+        workspaceId,
+      })
+      .returning({ id: runtimeNodes.id })
     await db.insert(taskExecutionAttempts).values({
       attempt: 1,
       change: 'initial',
-      locationKind: 'agent_hq_cloud',
+      locationKind: 'local_device',
+      runtimeNodeId: machine!.id,
       taskId: tA!.id,
       workspaceId,
     })

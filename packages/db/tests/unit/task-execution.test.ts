@@ -34,32 +34,24 @@ describe('task execution provenance (#671)', () => {
       attempt({
         attempt: 2,
         change: 'authorized_reroute',
-        locationKind: 'remote_host',
+        locationKind: 'local_device',
         recordedAt: '2026-09-25T11:00:00.000Z',
-        runtimeNodeId: 'node-remote',
+        runtimeNodeId: 'node-vps',
       }),
       attempt({ attempt: 1, recordedAt: '2026-09-25T10:00:00.000Z' }),
     ])
     // `current` is the highest attempt, whatever order the rows arrived in…
     expect(execution?.current.attempt).toBe(2)
-    expect(execution?.current.locationKind).toBe('remote_host')
+    expect(execution?.current.runtimeNodeId).toBe('node-vps')
     // …and the history keeps the attempt it moved away from.
-    expect(execution?.attempts.map((entry) => entry.locationKind)).toEqual([
-      'local_device',
-      'remote_host',
+    expect(execution?.attempts.map((entry) => entry.runtimeNodeId)).toEqual([
+      'node-local',
+      'node-vps',
     ])
     expect(execution?.attempts.map((entry) => entry.change)).toEqual([
       'initial',
       'authorized_reroute',
     ])
-  })
-
-  test('the reserved cloud location carries no node, even if one was stored', () => {
-    const execution = taskExecutionFromAttempts([
-      attempt({ change: 'sticky_retry', locationKind: 'agent_hq_cloud', runtimeNodeId: 'node-1' }),
-    ])
-    expect(execution?.current.runtimeNodeId).toBeUndefined()
-    expect(execution?.current.locationKind).toBe('agent_hq_cloud')
   })
 
   test('a sticky retry on the same location is recorded as its own attempt', () => {

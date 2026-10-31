@@ -42,7 +42,7 @@ describe.skipIf(!process.env.DATABASE_URL)('node-signed retention cleanup receip
     const signing = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify'])
     const challenge = await createRuntimeNodeChallenge(connection.db, {
       createdByUserId: owner.principal.userId,
-      kind: 'remote_host',
+      kind: 'local_device',
       nonce: crypto.randomUUID(),
       purpose: 'pair',
       workspaceId: workspace.id,
@@ -54,7 +54,7 @@ describe.skipIf(!process.env.DATABASE_URL)('node-signed retention cleanup receip
         { algorithm: 'ed25519', role: 'signing', publicKey: await publicKey(signing.publicKey) },
         { algorithm: 'x25519', role: 'command_encryption', publicKey: randomKey() },
       ],
-      kind: 'remote_host',
+      kind: 'local_device',
       ownerUserId: owner.principal.userId,
       platform: 'fixture',
       softwareVersion: '1.0.0',
@@ -172,7 +172,7 @@ describe.skipIf(!process.env.DATABASE_URL)('node-signed retention cleanup receip
       ])
       const challenge = await createRuntimeNodeChallenge(connection.db, {
         createdByUserId: f.owner.principal.userId,
-        kind: 'remote_host',
+        kind: 'local_device',
         nonce: crypto.randomUUID(),
         purpose: 'rotate',
         workspaceId: f.workspace.id,

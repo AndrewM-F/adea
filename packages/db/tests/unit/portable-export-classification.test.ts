@@ -60,7 +60,6 @@ const excluded: Readonly<Record<string, string>> = {
   retention_deletion_dispatches: 'job_effect_approval_evidence',
   retention_holds: 'job_effect_approval_evidence',
   runtime_node_challenges: 'credentials',
-  runtime_node_exchange_credentials: 'credentials',
   runtime_node_keys: 'credentials',
   runtime_nodes: 'runtime_execution_state',
   sim_launch_codes: 'credentials',

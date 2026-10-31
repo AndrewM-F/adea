@@ -24,7 +24,6 @@ export {
 export {
   runtimeNodeChallengePurpose,
   runtimeNodeChallenges,
-  runtimeNodeExchangeCredentials,
   runtimeNodeKeyAlgorithm,
   runtimeNodeKeyRole,
   runtimeNodeKeys,

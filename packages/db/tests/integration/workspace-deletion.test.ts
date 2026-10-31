@@ -499,7 +499,7 @@ describe.skipIf(!process.env.DATABASE_URL)('permanent workspace deletion', () =>
           workspaceId: work.id,
           ownerUserId: owner.principal.userId,
           controlPlaneRuntimeNodeRefId: mintControlPlaneIdentifier('rnr'),
-          kind: 'remote_host',
+          kind: 'local_device',
           displayName: 'Fixture host',
           platform: 'linux',
           softwareVersion: 'fixture',

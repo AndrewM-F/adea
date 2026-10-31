@@ -590,9 +590,9 @@ describe('runtime connections: route to Control Plane to typed client and data q
       deviceOnline: { state: 'offline' },
     })
 
-    // Both a local device and the self-hosted execution host report offline,
-    // but the synchronized conversation still points to its authorized
-    // ContentRef on the cloud read boundary, as metadata only.
+    // Both machines, the desktop and the server, report offline, but the
+    // synchronized conversation still points to its authorized ContentRef on
+    // the cloud read boundary, as metadata only.
     const history = await cache.fetchQuery(historyOptions)
     expect(history.messages).toContainEqual(
       expect.objectContaining({ bodyContentRefId: synchronizedContentRefId })

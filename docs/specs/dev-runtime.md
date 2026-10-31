@@ -98,8 +98,7 @@ authorize transport, mint entitlements, or move work.
   paired `local_device` identified by `localRuntimeNodeId`. A `remote_host`
   selection always names its registered `runtimeNodeId` explicitly.
 - The policy evaluates only the selected location. It MUST NOT silently use a
-  different local node, self-hosted node, or Adea cloud location when the
-  selected location is unavailable.
+  different machine when the selected one is unavailable.
 - An `offline` or `stale` selected node produces a queued decision with a
   reconnect/refresh remediation. A `revoked`, `incompatible`, missing, or
   capability-mismatched selection produces a blocked decision with typed
@@ -111,10 +110,9 @@ authorize transport, mint entitlements, or move work.
   invalid, or future timestamps block as `location_unknown`. A retry performs
   this freshness and availability admission again against the current read
   model; a prior `available` result is never reused as authority.
-- `agent_hq_cloud` is reserved behind an explicit feature gate. A disabled
-  gate blocks the request; the policy never treats cloud as a fallback for a
-  local or self-hosted selection. A future enabled gate may evaluate cloud
-  capabilities without changing this location contract.
+- Every location is one of the member's machines (`local_device`, by runtime
+  node id), a desktop or a headless server. There is no cloud location, and
+  every recorded attempt names the machine that ran it.
 - Retries retain the prior attempt's selected location. A changed location is
   accepted only with a non-empty opaque `authorizationProof` bound to the
   attempt's account/workspace/task/actor scope, attempt number, and exact

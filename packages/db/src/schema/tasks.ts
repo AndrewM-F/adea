@@ -143,8 +143,6 @@ export const taskMutations = appSchema.table(
 
 export const taskExecutionLocationKind = appSchema.enum('task_execution_location_kind', [
   'local_device',
-  'remote_host',
-  'agent_hq_cloud',
 ])
 
 export const taskExecutionAttemptChange = appSchema.enum('task_execution_attempt_change', [
@@ -166,21 +164,17 @@ export const taskExecutionAttempts = appSchema.table(
     /** Matches `ExecutionLocationAttempt.attempt`: 1 for the first attempt. */
     attempt: integer('attempt').notNull(),
     locationKind: taskExecutionLocationKind('location_kind').notNull(),
-    /** Null exactly when no runtime node ran the attempt: the reserved cloud
-     *  location, and the case the issue calls out — a task whose execution
-     *  never left this device must not claim a node. */
-    runtimeNodeId: uuid('runtime_node_id').references(() => runtimeNodes.id, {
-      onDelete: 'restrict',
-    }),
+    /** The machine that ran the attempt. Every attempt runs on one. */
+    runtimeNodeId: uuid('runtime_node_id')
+      .notNull()
+      .references(() => runtimeNodes.id, {
+        onDelete: 'restrict',
+      }),
     change: taskExecutionAttemptChange('change').default('initial').notNull(),
     ...timestampColumns(),
   },
   (table) => [
     check('task_execution_attempts_attempt_positive', sql`${table.attempt} > 0`),
-    check(
-      'task_execution_attempts_node_matches_location',
-      sql`(${table.locationKind} = 'agent_hq_cloud' and ${table.runtimeNodeId} is null) or (${table.locationKind} <> 'agent_hq_cloud' and ${table.runtimeNodeId} is not null)`
-    ),
     unique('task_execution_attempts_task_attempt_unique').on(table.taskId, table.attempt),
     index('task_execution_attempts_task_idx').on(table.workspaceId, table.taskId, table.attempt),
   ]

@@ -533,6 +533,13 @@
       "when": 1793471896984,
       "tag": "0075_drop_content_replicas",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1793476140891,
+      "tag": "0076_drop_remote_host",
+      "breakpoints": true
     }
   ]
 }

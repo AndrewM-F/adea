@@ -491,6 +491,8 @@ describe('migration snapshot record validation', () => {
       [withField(validRecord('groupEnlistmentGrants'), 'expiresAt', 42), 'expiresAt'],
       [withoutField(validRecord('groupEnlistmentGrants'), 'revokedAt'), 'revokedAt'],
       [withField(validRecord('groupEnlistmentGrants'), 'issuedAt', 'not-a-date'), 'issuedAt'],
+      // Every attempt ran on a machine, so it names one node.
+      [withField(validRecord('executionAttempts'), 'runtimeNodeId', null), 'runtimeNodeId'],
     ]
     for (const [record, field] of cases) {
       const issue = migrationSnapshotRecordIssue(record)
@@ -517,18 +519,8 @@ describe('migration snapshot record validation', () => {
       [withField(validRecord('contentRefs'), 'availability', 'cached'), 'availability'],
       [withField(validRecord('executionAttempts'), 'locationKind', 'orbit'), 'locationKind'],
       [
-        // The reserved cloud location must own no node; any other location
-        // must own exactly one.
-        withField(validRecord('executionAttempts'), 'runtimeNodeId', null),
-        'runtimeNodeId',
-      ],
-      [
-        withField(
-          withField(validRecord('executionAttempts'), 'locationKind', 'agent_hq_cloud'),
-          'runtimeNodeId',
-          'node-1'
-        ),
-        'runtimeNodeId',
+        withField(validRecord('executionAttempts'), 'locationKind', 'agent_hq_cloud'),
+        'locationKind',
       ],
     ]
     for (const [record, field] of cases) {

@@ -24,6 +24,7 @@ import {
   channels,
   contentRefs,
   messages,
+  runtimeNodes,
   taskExecutionAttempts,
   tasks,
   temporaryUserSessions,
@@ -188,10 +189,22 @@ async function buildFixture(connection: DatabaseConnection) {
     { objective: 'Capture objective', title: 'Capture task' },
     { idempotencyKey: `capture-task-${suffix}`, requestId: crypto.randomUUID() }
   )
+  const [machine] = await connection.db
+    .insert(runtimeNodes)
+    .values({
+      displayName: 'Capture machine',
+      kind: 'local_device',
+      ownerUserId: owner.principal.userId,
+      platform: 'linux',
+      softwareVersion: '1.0.0',
+      workspaceId: workspace.id,
+    })
+    .returning({ id: runtimeNodes.id })
+  const runtimeNodeId = (machine as { id: string }).id
   await connection.db.insert(taskExecutionAttempts).values({
     attempt: 1,
-    locationKind: 'agent_hq_cloud',
-    runtimeNodeId: null,
+    locationKind: 'local_device',
+    runtimeNodeId,
     taskId: task.id,
     workspaceId: workspace.id,
   })
@@ -255,6 +268,7 @@ async function buildFixture(connection: DatabaseConnection) {
     project,
     secondWorkspace,
     task,
+    runtimeNodeId,
     workspace,
   }
 }
@@ -394,8 +408,8 @@ describe.skipIf(!provisioningUrl)('migration snapshot capture', () => {
       expect(document.sections.executionAttempts?.records).toContainEqual({
         attempt: 1,
         family: 'executionAttempts',
-        locationKind: 'agent_hq_cloud',
-        runtimeNodeId: null,
+        locationKind: 'local_device',
+        runtimeNodeId: fixture.runtimeNodeId,
         taskId: fixture.task.id,
         workspaceId: fixture.workspace.id,
       })

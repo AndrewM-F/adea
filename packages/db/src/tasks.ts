@@ -146,7 +146,7 @@ type TaskSummaryReads = Readonly<{
     change: (typeof taskExecutionAttempts.$inferSelect)['change']
     locationKind: (typeof taskExecutionAttempts.$inferSelect)['locationKind']
     recordedAt: Date
-    runtimeNodeId: string | null
+    runtimeNodeId: string
   }[]
 }>
 
@@ -225,7 +225,7 @@ function summarizeRow(row: TaskRow, reads: TaskSummaryReads): TaskSummary {
       change: entry.change,
       locationKind: entry.locationKind,
       recordedAt: entry.recordedAt.toISOString(),
-      ...(entry.runtimeNodeId ? { runtimeNodeId: entry.runtimeNodeId } : {}),
+      runtimeNodeId: entry.runtimeNodeId,
     }))
   )
   return Object.freeze({

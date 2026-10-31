@@ -39,11 +39,11 @@ export type ApiRuntimeConnection = Readonly<{
   runtimeDefinitionId: string
   family: string
   connectionType: 'managed_cloud' | 'managed_local' | 'external_local'
-  location: 'local_device' | 'remote_host'
+  location: 'local_device'
   status: 'available' | 'degraded' | 'unavailable' | 'revoked'
   node: Readonly<{
     runtimeNodeRefId: string
-    location: 'local_device' | 'remote_host'
+    location: 'local_device'
     status: 'online' | 'offline' | 'revoked'
     health: 'online' | 'offline' | 'unknown' | 'revoked'
     deviceOnline: ApiRuntimeDeviceOnline
@@ -114,7 +114,7 @@ export type ApiRuntimeNodeConnectionsResponse = Readonly<{
   node: Readonly<{
     id: string
     controlPlaneRuntimeNodeRefId: string
-    kind: 'local_device' | 'remote_host'
+    kind: 'local_device'
     displayName: string
     health: 'healthy' | 'stale' | 'unknown'
     pairingState: 'paired' | 'revoked'

@@ -200,11 +200,7 @@ export const migrationContentAvailabilities = [
 export type MigrationContentAvailability = (typeof migrationContentAvailabilities)[number]
 
 /** Mirrors `TaskExecutionLocation`. */
-export const migrationExecutionLocationKinds = [
-  'agent_hq_cloud',
-  'local_device',
-  'remote_host',
-] as const
+export const migrationExecutionLocationKinds = ['local_device'] as const
 export type MigrationExecutionLocationKind = (typeof migrationExecutionLocationKinds)[number]
 
 // ─── Records ─────────────────────────────────────────────────────────────────
@@ -371,9 +367,8 @@ export type ReadStateSnapshotRecord = Readonly<{
 export type ExecutionAttemptSnapshotRecord = Readonly<{
   attempt: number
   family: 'executionAttempts'
-  /** Null exactly for the reserved `agent_hq_cloud` location. */
   locationKind: MigrationExecutionLocationKind
-  runtimeNodeId: string | null
+  runtimeNodeId: string
   taskId: string
   workspaceId: string
 }>
@@ -1007,24 +1002,14 @@ export function migrationSnapshotRecordIssue(
         check('schemaVersion', isNonNegativeSafeInteger(record.schemaVersion)),
         check('payloadDigest', isDigest(record.payloadDigest)),
       ])
-    case 'executionAttempts': {
-      const base = firstIssue([
+    case 'executionAttempts':
+      return firstIssue([
         identifierField('taskId', record.taskId),
         identifierField('workspaceId', record.workspaceId),
         check('attempt', isNonNegativeSafeInteger(record.attempt) && record.attempt > 0),
         enumField('locationKind', record.locationKind, migrationExecutionLocationKinds),
-        nullableIdentifierField('runtimeNodeId', record.runtimeNodeId),
+        identifierField('runtimeNodeId', record.runtimeNodeId),
       ])
-      if (base) return base
-      // Ownership is ambiguous when the location and node contradict each
-      // other: the reserved cloud location owns no node, every other
-      // location is owned by exactly one.
-      const paired =
-        record.locationKind === 'agent_hq_cloud'
-          ? record.runtimeNodeId === null
-          : record.runtimeNodeId !== null
-      return paired ? null : { field: 'runtimeNodeId', kind: 'ambiguous' }
-    }
     case 'identityBindings':
       return firstIssue([
         identifierField('provider', record.provider),

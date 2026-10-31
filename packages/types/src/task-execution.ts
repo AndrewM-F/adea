@@ -21,9 +21,8 @@ export type ExecutionAttemptSummary = Readonly<{
   attempt: number
   change: ExecutionAttemptChange
   locationKind: ExecutionLocationKind
-  /** Absent exactly when no runtime node ran the attempt: the reserved cloud
-   *  location, and a task whose execution never left this device. */
-  runtimeNodeId?: string
+  /** The machine that ran the attempt. */
+  runtimeNodeId: string
   recordedAt: string
 }>
 

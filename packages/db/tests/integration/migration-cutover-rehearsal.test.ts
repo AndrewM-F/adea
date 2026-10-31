@@ -194,6 +194,7 @@ type Fixture = {
   ownerReadSequence: number
   removedReadSequence: number
   messageContentRefId: string
+  runtimeNodeId: string
   secondTaskId: string
 }
 
@@ -322,19 +323,26 @@ async function seedLegacyFixture(connection: DatabaseConnection): Promise<Fixtur
     title: 'Rehearsal task',
     workspaceId,
   })
+  // The owner's machine, inserted with the columns runtime_nodes has before 0046.
+  const [machine] = await connection.db.execute<{ id: string }>(sql`
+    insert into app.runtime_nodes (workspace_id, owner_user_id, kind, display_name, platform, software_version)
+    values (${workspaceId}, ${owner.userId}, 'local_device', 'Rehearsal machine', 'linux', '1.0.0')
+    returning id
+  `)
+  const runtimeNodeId = (machine as { id: string }).id
   await connection.db.insert(taskExecutionAttempts).values({
     attempt: 1,
-    locationKind: 'agent_hq_cloud',
-    runtimeNodeId: null,
+    locationKind: 'local_device',
+    runtimeNodeId,
     taskId,
     workspaceId,
   })
-  // The same task retried: attempt 2 is the active (highest) attempt, a sticky retry on the cloud.
+  // The same task retried: attempt 2 is the active (highest) attempt, a sticky retry on the machine.
   await connection.db.insert(taskExecutionAttempts).values({
     attempt: 2,
     change: 'sticky_retry',
-    locationKind: 'agent_hq_cloud',
-    runtimeNodeId: null,
+    locationKind: 'local_device',
+    runtimeNodeId,
     taskId,
     workspaceId,
   })
@@ -347,8 +355,8 @@ async function seedLegacyFixture(connection: DatabaseConnection): Promise<Fixtur
   })
   await connection.db.insert(taskExecutionAttempts).values({
     attempt: 1,
-    locationKind: 'agent_hq_cloud',
-    runtimeNodeId: null,
+    locationKind: 'local_device',
+    runtimeNodeId,
     taskId: secondTaskId,
     workspaceId,
   })
@@ -441,6 +449,7 @@ async function seedLegacyFixture(connection: DatabaseConnection): Promise<Fixtur
     ownerReadSequence: latestShared,
     removedReadSequence: Math.max(1, latestShared - 1),
     messageContentRefId: messageContentRef.id,
+    runtimeNodeId,
     secondTaskId,
   }
 }
@@ -640,9 +649,9 @@ function assertHistoricalEvidence(document: MigrationSnapshotDocument, fixture: 
       .toSorted()
   ).toEqual(
     [
-      `${fixture.taskId}:1:agent_hq_cloud:null`,
-      `${fixture.taskId}:2:agent_hq_cloud:null`,
-      `${fixture.secondTaskId}:1:agent_hq_cloud:null`,
+      `${fixture.taskId}:1:local_device:${fixture.runtimeNodeId}`,
+      `${fixture.taskId}:2:local_device:${fixture.runtimeNodeId}`,
+      `${fixture.secondTaskId}:1:local_device:${fixture.runtimeNodeId}`,
     ].toSorted()
   )
   expect(
@@ -925,7 +934,7 @@ async function executeScenario() {
   assertScratch(scratch)
   await adminExecute(`create database "${scratch}"`)
   resources.scratch = scratch
-  const connection = createDatabase(urlForDatabase(scratch))
+  let connection = createDatabase(urlForDatabase(scratch))
   resources.connection = connection
   resources.preFolder = migrationsFolderBefore(CUTOVER_TAG)
   await assertServerIdentity(connection.db, { database: scratch, user: target.user })
@@ -955,6 +964,12 @@ async function executeScenario() {
   // Cutover: the remaining journal entries, applied unchanged, with the legacy bodies resealed
   // before the plaintext column is dropped.
   await migrateResealingLegacyBodies(connection.db)
+  // The cutover recreates column types (0076 narrows the runtime node and execution location
+  // enums), so statements this connection prepared against the old types cannot be reused; the
+  // product reads a fresh connection, as a deployed app does after a migration.
+  await connection.close()
+  connection = createDatabase(urlForDatabase(scratch))
+  resources.connection = connection
   const cutover = {
     applied: await journalCount(connection),
     grantsTablePresent: await tablePresent(connection, 'app.artifact_reference_grants'),

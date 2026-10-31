@@ -15,9 +15,7 @@ import type {
 } from '@adea-ai/types'
 
 const LOCATION_LABELS: Readonly<Record<ExecutionLocationKind, string>> = {
-  local_device: 'This device',
-  remote_host: 'Remote host',
-  agent_hq_cloud: 'Adea cloud',
+  local_device: 'Machine',
 }
 
 const CHANGE_LABELS: Readonly<Record<ExecutionAttemptChange, string>> = {
@@ -36,17 +34,10 @@ export function executionNodeLabel(runtimeNodeId: string): string {
   return `node ${runtimeNodeId.slice(0, 8)}…`
 }
 
-/**
- * One history line per attempt. The node appears exactly when one ran the
- * attempt — a device-local task never claims a node, and a cloud attempt is
- * nodeless by policy (the read model normalizes a stray stored id, and this
- * projection refuses to invent one).
- */
+/** One history line per attempt, naming the machine that ran it. */
 export function describeExecutionAttempt(attempt: ExecutionAttemptSummary): string {
   const change = CHANGE_LABELS[attempt.change]
-  if (attempt.runtimeNodeId !== undefined && attempt.locationKind === 'remote_host')
-    return `Attempt ${attempt.attempt} — ${LOCATION_LABELS[attempt.locationKind]}, ${executionNodeLabel(attempt.runtimeNodeId)} (${change})`
-  return `Attempt ${attempt.attempt} — ${LOCATION_LABELS[attempt.locationKind]} (${change})`
+  return `Attempt ${attempt.attempt} — ${LOCATION_LABELS[attempt.locationKind]}, ${executionNodeLabel(attempt.runtimeNodeId)} (${change})`
 }
 
 /** The full history, oldest first — the order the persisted attempts carry. */

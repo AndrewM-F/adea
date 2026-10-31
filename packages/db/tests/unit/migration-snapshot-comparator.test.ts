@@ -106,10 +106,10 @@ const readState = (
   workspaceId: 'wsp-1',
 })
 
-const attempt = (runtimeNodeId: string | null, attemptNumber = 1): MigrationSnapshotRecord => ({
+const attempt = (runtimeNodeId: string, attemptNumber = 1): MigrationSnapshotRecord => ({
   attempt: attemptNumber,
   family: 'executionAttempts',
-  locationKind: runtimeNodeId === null ? 'agent_hq_cloud' : 'local_device',
+  locationKind: 'local_device',
   runtimeNodeId,
   taskId: 'task-1',
   workspaceId: 'wsp-1',
@@ -234,7 +234,7 @@ const runtimeNode = (
   overrides: Partial<Extract<MigrationSnapshotRecord, { family: 'runtimeNodes' }>> = {}
 ): MigrationSnapshotRecord => ({
   family: 'runtimeNodes',
-  kind: 'remote_host',
+  kind: 'local_device',
   pairingState: 'paired',
   platform: 'darwin',
   revoked: false,

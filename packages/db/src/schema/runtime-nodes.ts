@@ -23,15 +23,15 @@ import { workspaces } from './workspaces'
 /**
  * Execution hosts owned by Adea.
  *
- * A RuntimeNode is a `local_device` (the paired desktop) or a `remote_host`
- * (a user-controlled server). Adea owns the registration, the stable id, the
+ * A RuntimeNode is a `local_device`: one of the member's machines, a desktop or a
+ * headless `adea serve` on their own server. Adea owns the registration, the stable id, the
  * association, the public keys, the pairing state, rotation, revocation, and the
  * audit trail; the private keys never leave the node, and the *encryption* keys
  * a node uses for remote-command envelopes are a different key class from its
  * signing keys — enforced here, not by convention.
  */
 
-export const runtimeNodeKind = appSchema.enum('runtime_node_kind', ['local_device', 'remote_host'])
+export const runtimeNodeKind = appSchema.enum('runtime_node_kind', ['local_device'])
 
 export const runtimeNodePairingState = appSchema.enum('runtime_node_pairing_state', [
   'paired',
@@ -175,31 +175,5 @@ export const runtimeNodeChallenges = appSchema.table(
     uniqueIndex('runtime_node_challenges_nonce_uidx').on(table.nonce),
     index('runtime_node_challenges_open_idx').on(table.workspaceId, table.purpose, table.expiresAt),
     index('runtime_node_challenges_node_idx').on(table.runtimeNodeId),
-  ]
-)
-
-/**
- * One-time short-lived registration credentials for a `remote_host` pairing.
- * Only the digest is stored, and consuming it is transactional, so a host
- * cannot register twice with the same exchange credential.
- */
-export const runtimeNodeExchangeCredentials = appSchema.table(
-  'runtime_node_exchange_credentials',
-  {
-    id: entityId(),
-    workspaceId: uuid('workspace_id')
-      .notNull()
-      .references(() => workspaces.id, { onDelete: 'cascade' }),
-    challengeId: uuid('challenge_id')
-      .notNull()
-      .references(() => runtimeNodeChallenges.id, { onDelete: 'cascade' }),
-    digest: text('digest').notNull(),
-    expiresAt: timestamp('expires_at', { mode: 'date', withTimezone: true }).notNull(),
-    consumedAt: timestamp('consumed_at', { mode: 'date', withTimezone: true }),
-    createdAt: timestamp('created_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
-  },
-  (table) => [
-    uniqueIndex('runtime_node_exchange_credentials_digest_uidx').on(table.digest),
-    index('runtime_node_exchange_credentials_challenge_idx').on(table.challengeId),
   ]
 )

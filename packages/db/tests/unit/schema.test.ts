@@ -245,8 +245,8 @@ describe('persistence schema', () => {
       'artifacts.location_ref',
       'artifacts.location_type',
       'desktop_authorization_codes.redirect_uri',
-      // #671: the *kind* of place that ran an attempt — local_device,
-      // remote_host or the reserved cloud location — which is a class of
+      // #671: the *kind* of place that ran an attempt — local_device or the
+      // reserved cloud location — which is a class of
       // location and not an address. The node it ran on travels as an opaque
       // uuid reference in the column beside it.
       'task_execution_attempts.location_kind',
@@ -384,8 +384,7 @@ describe('persistence schema', () => {
   })
 
   test('binds runtime credentials to the intended node and workspace', () => {
-    const { runtimeNodes, runtimeNodeKeys, runtimeNodeChallenges, runtimeNodeExchangeCredentials } =
-      schemaIndex
+    const { runtimeNodes, runtimeNodeKeys, runtimeNodeChallenges } = schemaIndex
     expectReferences(runtimeNodes, [
       [[runtimeNodes.workspaceId], [workspaces.id], 'cascade'],
       [[runtimeNodes.ownerUserId], [users.id], 'restrict'],
@@ -397,10 +396,6 @@ describe('persistence schema', () => {
       [[runtimeNodeChallenges.workspaceId], [workspaces.id], 'cascade'],
       [[runtimeNodeChallenges.runtimeNodeId], [runtimeNodes.id], 'cascade'],
       [[runtimeNodeChallenges.createdByUserId], [users.id], 'cascade'],
-    ])
-    expectReferences(runtimeNodeExchangeCredentials, [
-      [[runtimeNodeExchangeCredentials.workspaceId], [workspaces.id], 'cascade'],
-      [[runtimeNodeExchangeCredentials.challengeId], [runtimeNodeChallenges.id], 'cascade'],
     ])
   })
 

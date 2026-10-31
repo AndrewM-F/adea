@@ -12,8 +12,11 @@
  * label or native session state.
  */
 
-/** Where a recorded attempt ran, as `task_execution_attempts.location_kind` stores it. */
-export type ExecutionLocationKind = 'local_device' | 'remote_host' | 'agent_hq_cloud'
+/**
+ * Where a recorded attempt ran, as `task_execution_attempts.location_kind` stores it: every
+ * machine, a desktop or a headless server, is a `local_device`.
+ */
+export type ExecutionLocationKind = 'local_device'
 
 /** A user-selected location: one of the member's machines, by runtime node id. */
 export type ExecutionLocationSelection = Readonly<{ kind: 'local_device'; runtimeNodeId: string }>

@@ -408,7 +408,7 @@ async function executeScenario(): Promise<Scenario> {
   assertScratch(scratch)
   resources.scratch = scratch
   await adminExecute(`create database "${scratch}"`)
-  const connection = createDatabase(urlForDatabase(scratch))
+  let connection = createDatabase(urlForDatabase(scratch))
   resources.connection = connection
   captureConnection = connection
   resources.preFolder = migrationsFolderBefore(CUTOVER_TAG)
@@ -431,6 +431,13 @@ async function executeScenario(): Promise<Scenario> {
   // The cutover: the remaining journal entries, applied unchanged, with the legacy bodies resealed
   // before the plaintext column is dropped.
   await migrateResealingLegacyBodies(connection.db)
+  // The cutover recreates column types (0076 narrows the runtime node and execution location
+  // enums), so statements this connection prepared against the old types cannot be reused; the
+  // client surfaces read through a fresh connection, as a deployed app does after a migration.
+  await connection.close()
+  connection = createDatabase(urlForDatabase(scratch))
+  resources.connection = connection
+  captureConnection = connection
   const after = await captureMigrationSnapshot(connection.db, {
     identity: identity('after'),
     requestedDomains: COMPARED_FAMILIES,

@@ -15,7 +15,7 @@ import { runtimeNodeChallenges, runtimeNodeKeys, runtimeNodes, workspaces } from
 import type { JsonObject } from './schema'
 import { inTransaction } from './transactions'
 
-export type RuntimeNodeKindValue = 'local_device' | 'remote_host'
+export type RuntimeNodeKindValue = 'local_device'
 type RuntimeNodeKeyRoleValue = 'signing' | 'command_encryption'
 type RuntimeNodeKeyAlgorithmValue = 'ed25519' | 'x25519'
 export type RuntimeNodeChallengePurposeValue = 'pair' | 'rotate' | 'proof'
@@ -111,9 +111,7 @@ function assertKeyRoleMatchesAlgorithm(
 /**
  * Open a short-lived, single-use challenge for one purpose. The nonce is what
  * the node signs; binding it to a purpose, kind, workspace, and node is what
- * stops a captured signature from being replayed somewhere else. The kind is
- * the challenge's audience: a `local_device` challenge cannot register a
- * `remote_host`.
+ * stops a captured signature from being replayed somewhere else.
  */
 export async function createRuntimeNodeChallenge(
   database: AgentHqDatabase,
