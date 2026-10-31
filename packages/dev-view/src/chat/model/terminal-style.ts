@@ -23,9 +23,9 @@ export function stripTerminalControls(text: string): string {
  * `#rrggbb`. The shared terminal draws an extended colour as the nearest of the
  * sixteen, so every colour is a theme token with the contrast the theme measured.
  */
-export type ChatTerminalColor = number | string
+type ChatTerminalColor = number | string
 
-export type ChatTerminalStyle = Readonly<{
+type ChatTerminalStyle = Readonly<{
   bold?: true
   dim?: true
   italic?: true

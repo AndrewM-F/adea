@@ -572,7 +572,7 @@ export const largeEvents: readonly RuntimeEvent[] = [
 const FIXTURE_EXACT_SOURCE = ['if (a) {', '\treturn  b;   ', '}', '', '  trailing  '].join('\n')
 
 /** A fenced block whose blank lines (runs of them, and one holding only spaces) a copy must keep. */
-export const FIXTURE_BLANK_LINE_SOURCE = [
+const FIXTURE_BLANK_LINE_SOURCE = [
   'first()',
   '',
   '',

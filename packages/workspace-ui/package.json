@@ -69,6 +69,13 @@
       "import": "./dist/global-workspace-rail.js",
       "default": "./dist/global-workspace-rail.js"
     },
+    "./relay-approvals": {
+      "types": "./dist/relay-approvals.d.ts",
+      "solid": "./src/relay-approvals.ts",
+      "development": "./src/relay-approvals.ts",
+      "import": "./dist/relay-approvals.js",
+      "default": "./dist/relay-approvals.js"
+    },
     "./approval-requests": {
       "types": "./dist/approval-requests.d.ts",
       "solid": "./src/approval-requests.tsx",

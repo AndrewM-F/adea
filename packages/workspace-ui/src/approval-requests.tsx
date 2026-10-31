@@ -2,16 +2,19 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createSignal, For, Show } from 'solid-js'
 
+import type { RelayApprovalRequest } from './platform'
+
 /**
- * One request the person's main machine decides on: a browser or phone asking
- * to drive Octy over the relay, or a member asking for a conversation's history
- * key. The code is the requester's key fingerprint, which the person compares
- * with what the requester's own screen shows before approving.
+ * One request the person's main machine decides on: another of their machines
+ * asking to join the keyring, their own browser or phone asking to drive Octy
+ * over the relay, or a member asking for a conversation's history key. The code
+ * is the requester's key fingerprint, which the person compares with what the
+ * requester's own screen shows before approving.
  */
 export type ApprovalRequest = Readonly<{
   id: string
-  kind: 'device' | 'member'
-  /** Who is asking: a device label or a member's name. */
+  kind: 'machine' | 'session' | 'member'
+  /** Who is asking: a machine's or session's label, or a member's name. */
   name: string
   code: string
   /** The conversation a member asks into; devices ask for the whole machine. */
@@ -20,12 +23,29 @@ export type ApprovalRequest = Readonly<{
   access?: 'commands' | 'content'
 }>
 
+/**
+ * A waiting relay request as a row. Another of the person's machines and their
+ * own browser or phone read under their own label; anyone else asks as a member.
+ */
+export const relayApprovalRequest = (request: RelayApprovalRequest): ApprovalRequest => {
+  const kind = request.kind === 'device' ? 'machine' : request.isSelf ? 'session' : 'member'
+  return {
+    id: request.requestId,
+    kind,
+    name: kind === 'member' ? request.memberName : request.label,
+    code: request.sessionFingerprint,
+    access: request.access,
+  }
+}
+
 const requestLine = (request: ApprovalRequest) =>
-  request.kind === 'device'
-    ? `${request.name} wants to use Octy on this machine.`
-    : request.conversation
-      ? `${request.name} wants to read ${request.conversation}.`
-      : `${request.name} wants to read this conversation.`
+  request.kind === 'machine'
+    ? `Another of your machines, ${request.name}, wants to join this machine's keyring.`
+    : request.kind === 'session'
+      ? `${request.name} wants to use Octy on this machine.`
+      : request.conversation
+        ? `${request.name} wants to read ${request.conversation}.`
+        : `${request.name} wants to read this conversation.`
 
 /**
  * The Requests section at the top of Agent view's Threads sidebar. Only the

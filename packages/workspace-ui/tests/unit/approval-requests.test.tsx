@@ -4,7 +4,7 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('solid-js/web')
-const { ApprovalRequests } = await import('../../src/approval-requests')
+const { ApprovalRequests, relayApprovalRequest } = await import('../../src/approval-requests')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -20,7 +20,7 @@ const button = (label: string) =>
   document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
 
 const requests = [
-  { id: 'r1', kind: 'device', name: 'Pixel 9', code: 'ABCD-EFGH' },
+  { id: 'r1', kind: 'session', name: 'Pixel 9', code: 'ABCD-EFGH' },
   {
     id: 'r2',
     kind: 'member',
@@ -77,4 +77,46 @@ test('a failed decision keeps the row and says so', async () => {
 test('no requests renders nothing', () => {
   mount({ requests: [], onApprove: async () => undefined, onDeny: async () => undefined })
   expect(document.querySelector('[aria-label="Requests"]')).toBeNull()
+})
+
+test("a relay request reads as another of the person's machines, their own session, or a member", () => {
+  const base = {
+    requestId: 'q1',
+    kind: 'session',
+    memberName: 'Dana',
+    access: 'content',
+    label: 'Safari on macOS',
+    sessionFingerprint: 'SESS-1234',
+    deviceFingerprint: 'DEV-5678',
+    requestedAt: '2026-10-31T09:00:00.000Z',
+  } as const
+  const row = { id: 'q1', code: 'SESS-1234', access: 'content' }
+  expect(
+    relayApprovalRequest({ ...base, kind: 'device', isSelf: true, label: 'Studio Mac' })
+  ).toEqual({
+    ...row,
+    kind: 'machine',
+    name: 'Studio Mac',
+  })
+  expect(relayApprovalRequest({ ...base, isSelf: true })).toEqual({
+    ...row,
+    kind: 'session',
+    name: 'Safari on macOS',
+  })
+  expect(relayApprovalRequest({ ...base, isSelf: false })).toEqual({
+    ...row,
+    kind: 'member',
+    name: 'Dana',
+  })
+})
+
+test("another of the person's machines asks to join the keyring", () => {
+  mount({
+    requests: [{ id: 'm1', kind: 'machine', name: 'Studio Mac', code: 'MACH-0001' }],
+    onApprove: async () => undefined,
+    onDeny: async () => undefined,
+  })
+  expect(document.body.textContent).toContain(
+    "Another of your machines, Studio Mac, wants to join this machine's keyring."
+  )
 })

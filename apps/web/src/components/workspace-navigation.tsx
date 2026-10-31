@@ -4,6 +4,7 @@
 // (`updates`, account handlers, `platform`), never a forked render tree.
 import {
   createEffect,
+  createMemo,
   createSignal,
   on,
   onCleanup,
@@ -59,6 +60,8 @@ import {
 import type { WorkspaceSettingsPanelProps } from '@adea-ai/workspace-ui/workspace-settings'
 import { createProjectShare, ProjectShareHost } from '@adea-ai/workspace-ui/project-share'
 import { updatePending } from '@adea-ai/workspace-ui/update-pending'
+import { relayApprovalRequest } from '@adea-ai/workspace-ui/approval-requests'
+import { useRelayApprovals } from '@adea-ai/workspace-ui/relay-approvals'
 import {
   ApplicationUtilities,
   detectShortcutPlatform,
@@ -455,6 +458,9 @@ export type WorkspaceNavigationProps = Readonly<{
   workspaces: readonly WorkspaceSummary[]
 }>
 
+const relayApprovalLabel = (count: number) =>
+  count === 1 ? '1 request waiting' : `${count} requests waiting`
+
 const THREADS_OPEN_STORAGE_KEY = 'adea:agent-threads-open:v1'
 
 /** Below this width Threads overlays the conversation instead of sitting beside it. */
@@ -703,6 +709,12 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     view() === 'dev' ? utilityOwner.rightUtilityOpen() : threadsOpen()
   const toggleRightSidebar = () =>
     view() === 'dev' ? utilityOwner.toggleRightUtility() : toggleThreads()
+  // The main machine's waiting session requests sit at the top of Threads; a
+  // closed Threads counts them on its toggle so none waits unseen.
+  const relayApprovals = useRelayApprovals(props.services.relayApprovals)
+  const approvalRequests = createMemo(() => relayApprovals.approvals().map(relayApprovalRequest))
+  const waitingApprovals = () =>
+    view() !== 'dev' && !threadsOpen() ? approvalRequests().length : 0
   const rightSidebarLabel = () =>
     view() === 'dev'
       ? rightSidebarOpen()
@@ -710,7 +722,9 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
         : 'Expand utility sidebar'
       : rightSidebarOpen()
         ? 'Collapse threads'
-        : 'Expand threads'
+        : waitingApprovals() > 0
+          ? `Expand threads, ${relayApprovalLabel(waitingApprovals())}`
+          : 'Expand threads'
   const orderedViews = () => enabledWorkspaceApps(railPreferences()).map((app) => app.id)
   const scene = () => {
     const value = currentSearch().scene
@@ -1578,6 +1592,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                   type="button"
                   variant="toolbar"
                   size="icon-sm"
+                  class="relative"
                   data-expanded={rightSidebarOpen() ? '' : undefined}
                   tooltip={rightSidebarLabel()}
                   tooltipIcon={
@@ -1594,6 +1609,11 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                 >
                   <Show when={rightSidebarOpen()} fallback={<PanelRightOpen aria-hidden="true" />}>
                     <PanelRightClose aria-hidden="true" />
+                  </Show>
+                  <Show when={waitingApprovals() > 0}>
+                    <span class="workspace-threads__toggle-count" aria-hidden="true">
+                      {waitingApprovals()}
+                    </span>
                   </Show>
                 </ActionButton>
               </Portal>
@@ -1782,6 +1802,15 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                   client={props.client}
                   workspaceId={props.activeWorkspace?.id}
                   channelId={selectedChannelId()}
+                  approvals={
+                    props.services.relayApprovals
+                      ? {
+                          requests: approvalRequests(),
+                          onApprove: relayApprovals.approve,
+                          onDeny: relayApprovals.deny,
+                        }
+                      : undefined
+                  }
                   onOpenSession={
                     resolveWorkspaceApp(railPreferences(), 'dev')?.id === 'dev'
                       ? (runtimeSessionId) => openDevSession({ runtimeSessionId })
