@@ -49,6 +49,7 @@ export const PRODUCTION_TARGET_HOSTS = [
   'www.octy.ink',
   'adea-web.adea-ai.workers.dev',
   'octy-web.adea-ai.workers.dev',
+  'agent-sim.adea-ai.workers.dev',
   'control-planecontrol-api-production.up.railway.app',
 ]
 

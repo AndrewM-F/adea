@@ -73,6 +73,7 @@ describe('cloudflare.config.ts preview isolation', () => {
   test('a production build keeps the full production binding set', () => {
     const production = evaluate({ isPreview: false, mode: undefined }).worker.env
     expect(Object.keys(production).toSorted()).toEqual([
+      'ADEA_SIM_ORIGIN',
       'ASSETS',
       'AUTH_BASE_URL',
       'AUTH_DATABASE_URL',
@@ -152,6 +153,12 @@ describe('cloudflare.config.ts preview isolation', () => {
       expect(worker.env[name]).toEqual({ type: 'text', value: wrangler.vars[name] })
     }
     expect(wrangler.vars.AUTH_BASE_URL).toBe('https://octy.ink')
+    // The Sim frame origin is production-only; local dev runs from wrangler.jsonc.
+    expect(worker.env.ADEA_SIM_ORIGIN).toEqual({
+      type: 'text',
+      value: 'https://agent-sim.adea-ai.workers.dev',
+    })
+    expect(wrangler.vars.ADEA_SIM_ORIGIN).toBeUndefined()
     expect(wrangler.vars.AUTH_TRUSTED_ORIGINS).toBe('https://octy.ink,https://adea.dev')
     expect(wrangler.vars.CONTROL_PLANE_SIGNING_KEY_ID).toBe('octy-web-signer-2026-10-30')
     for (const secret of secrets) expect(wrangler.vars[secret]).toBeUndefined()

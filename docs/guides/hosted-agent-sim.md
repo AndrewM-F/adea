@@ -187,18 +187,19 @@ failures stay observable.
 The production route uses the existing authenticated principal resolver, workspace
 read authorization, and `createSimAllowlistPolicy` over the app database. Only an
 explicit per-workspace/surface row can entitle; membership alone never does.
-Migrations 0059 and 0064 are still unapplied, no test row exists, and no separate
-host is configured. The browser acceptance fixture supplies disposable in-memory
-stores and authority; it never targets the application database.
+Migrations 0059 and 0064 are applied to production by the Cloudflare DB Migrate
+workflow. An operator adds or withdraws rows with the "Sim allowlist" workflow
+(`.github/workflows/sim-allowlist.yml`), which names the workspace by its owner's
+sign-in email and calls `grantSimAllowlist` or `revokeSimAllowlist`. The browser
+acceptance fixture supplies disposable in-memory stores and authority; it never
+targets the application database.
 
 The first-cohort policy is a deny-by-default per-workspace allowlist. The hosted service withholds
 the third-party packs the provenance record marks no-redistribution until counsel confirms, and the
 next stable desktop release treats Virtual as online-only. See the decisions table in the approved
 service composition.
 
-Deployment, hostname/DNS, bindings, credentials, access changes, and any live
-rollout require separate explicit authorization. The local reference stores and
-entitlement fixture are not production substitutes. No live completion is claimed.
+The local reference stores and entitlement fixture are not production substitutes.
 
 The earlier [hosted Sim bridge follow-up](../plans/hosted-sim-bridge-follow-up.md)
 records the coordination proposal; merged PR #1450 supplies the bridge contract.

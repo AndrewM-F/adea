@@ -37,7 +37,7 @@ preview resources, selected explicitly, all or none, through build variables:
 The auth database uses its own preview Hyperdrive config (`ADEA_PREVIEW_AUTH_HYPERDRIVE_ID`) and
 `AUTH_DATABASE_URL` secret (`ADEA_PREVIEW_AUTH_DATABASE_URL`) inside the selected preview store.
 The app and auth Hyperdrives must point to the isolated preview database with distinct least-privilege
-login roles. Preview also binds `ADEA_SIM_ORIGIN` to the isolated Sim Worker hostname.
+login roles. Previews bind no `ADEA_SIM_ORIGIN`, so they render the Sim unavailable notice.
 The build fails if the selection is partial, names the production Hyperdrive or
 Secrets Store, or names a secret that is a production secret or not a dedicated
 `*PREVIEW*` secret.
@@ -187,9 +187,10 @@ launch, session and private-asset boundaries.
 - **No engine in the build:** asset sync stages scene manifests only, and
   `/assets/agent-sim/` is not a mount of this app.
 - **Hosted surface:** the HQ, room designer and character designer entries
-  launch through `POST /api/sim/launch`. The production route issues nothing
-  until an entitlement authority and `ADEA_SIM_ORIGIN` are installed, and a
-  configured hostname alone grants nothing.
+  launch through `POST /api/sim/launch`. Production sets `ADEA_SIM_ORIGIN` to
+  the frame Worker `https://agent-sim.adea-ai.workers.dev`. The route issues a
+  launch code only to a workspace on the Sim allowlist, so the hostname alone
+  grants nothing.
 - **Everything else:** plain checkouts, forks, previews and builds without a
   configured Sim origin render the offline or unavailable notice. They do not
   fetch engine code or require credentials, and Chat and Dev do not depend on

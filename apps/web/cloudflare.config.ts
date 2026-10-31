@@ -158,6 +158,10 @@ export function productionEnv() {
     DATABASE_URL: bindings.secret(),
     // Product cookie scope and auth-mail links use the canonical public origin.
     AUTH_BASE_URL: bindings.text('https://octy.ink'),
+    // The Agent Sim frame Worker (scripts/write-sim-host-wrangler-config.mjs). Production only:
+    // wrangler.jsonc drives local dev and the visual lane, which must not point at the production
+    // frame (its frame-ancestors admit only octy.ink and the desktop shell).
+    ADEA_SIM_ORIGIN: bindings.text('https://agent-sim.adea-ai.workers.dev'),
     // Rotating the auth secret invalidates every Worker session.
     AUTH_SECRET: bindings.secret(),
     // The database the auth schema lives in. It is a separate schema on the
