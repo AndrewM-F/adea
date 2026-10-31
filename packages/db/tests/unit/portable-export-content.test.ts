@@ -19,6 +19,12 @@ import {
 } from '../../src/portable-export-content'
 import { sealedBody } from '../fixtures/sealed-body'
 
+/** A body sealed for its own message, with a ciphertext large enough to fill the export budget. */
+const large = (id: string) => ({
+  ...sealedBody('', 'body', id).bodySealed,
+  ciphertext: 'x'.repeat(100_000),
+})
+
 const ids = {
   agent: '00000000-0000-4000-8000-00000000a001',
   channel: '00000000-0000-4000-8000-00000000c001',
@@ -208,7 +214,8 @@ describe('portable export mapping', () => {
       field: 'prompt',
       messageId: sealedId,
       nonce: 'AAAAAAAAAAAAAAAA',
-      workspaceId: ids.workspace,
+      // Every seal in one export names the same workspace, as the fixture seals do.
+      workspaceId: 'cp-workspace',
     } as const
     const base = inputs()
     const withSealed = inputs({
@@ -438,13 +445,10 @@ describe('portable export mapping', () => {
 
   test('keeps a valid near-boundary export and refuses the next oversized accumulation', () => {
     const sourceMessage = inputs().messages[0]!
-    const bodySealed = { ...sealedBody('').bodySealed, ciphertext: 'x'.repeat(100_000) }
-    const messages = Array.from({ length: 83 }, (_, index) => ({
-      ...sourceMessage,
-      bodySealed,
-      id: `00000000-0000-4000-8000-${(2000 + index).toString(16).padStart(12, '0')}`,
-      sequence: index + 1,
-    }))
+    const messages = Array.from({ length: 83 }, (_, index) => {
+      const id = `00000000-0000-4000-8000-${(2000 + index).toString(16).padStart(12, '0')}`
+      return { ...sourceMessage, bodySealed: large(id), id, sequence: index + 1 }
+    })
     const envelope = { exportedAt: at, exportedBy: { role: 'member' as const, userId: ids.user } }
     const content = mapPortableContent(inputs({ messages }), envelope)
     const document = buildPortableWorkspaceExport(content, envelope)
@@ -459,7 +463,7 @@ describe('portable export mapping', () => {
             ...messages,
             {
               ...sourceMessage,
-              bodySealed,
+              bodySealed: large('00000000-0000-4000-8000-000000000999'),
               id: '00000000-0000-4000-8000-000000000999',
               sequence: messages.length + 1,
             },
