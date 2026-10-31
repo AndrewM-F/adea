@@ -738,6 +738,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     | 'calls'
     | 'results'
     | 'results-edge'
+    | 'ansi'
     | 'history'
     | 'history-retry'
     | 'history-offline'
@@ -769,6 +770,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       value === 'calls' ||
       value === 'results' ||
       value === 'results-edge' ||
+      value === 'ansi' ||
       value === 'history' ||
       value === 'history-retry' ||
       value === 'history-offline' ||

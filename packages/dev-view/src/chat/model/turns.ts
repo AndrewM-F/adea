@@ -63,12 +63,12 @@
 //   and source, so two runs that reuse an id never merge.
 // - No event disappears. A kind the chat has no dedicated presentation for is an
 //   `other` entry with its kind as the label, in position.
-import {
-  validateRuntimeQuestionAnswers,
-  type RuntimeEvent,
-  type RuntimeMethodStepSummary,
-  type RuntimeReasoningSummary,
+import type {
+  RuntimeEvent,
+  RuntimeMethodStepSummary,
+  RuntimeReasoningSummary,
 } from '@adea-ai/types/dev-runtime'
+import { validateRuntimeQuestionAnswers } from '@adea-ai/types/dev-runtime-wire'
 import {
   redactDisplay,
   redactAssistantDeltaFragments,
@@ -82,11 +82,11 @@ import {
 import {
   resultIdentity,
   resultSettled,
-  stripTerminalControls,
   TERMINAL_TEXT_LIMIT,
   type ChatResult,
   type ChatTerminalResult,
 } from './results'
+import { followRedaction, parseTerminalOutput } from './terminal-style'
 
 /** Longest assistant block the canvas renders; longer text is cut and says so. */
 export const CHAT_ASSISTANT_TEXT_LIMIT = 32_768
@@ -281,12 +281,17 @@ type ResultState = {
 }
 
 function terminalDisplay(state: ResultState, next: ChatTerminalResult): ChatTerminalResult {
-  const shown = redactDisplay(stripTerminalControls(state.raw), TERMINAL_TEXT_LIMIT, {
+  // The raw text is the joined chunks, so a sequence split between two chunks is
+  // whole here; one the output still ends inside is held back until it is.
+  const parsed = parseTerminalOutput(state.raw)
+  const shown = redactDisplay(parsed.text, TERMINAL_TEXT_LIMIT, {
     layout: true,
+    trace: parsed.spans.length > 0,
   })
   return {
     ...next,
     text: shown.text,
+    spans: shown.sources === undefined ? [] : followRedaction(parsed.spans, shown.sources),
     cut: shown.truncated || state.raw.length >= TERMINAL_RAW_LIMIT,
     streams: [...state.streams] as ChatTerminalResult['streams'],
   }

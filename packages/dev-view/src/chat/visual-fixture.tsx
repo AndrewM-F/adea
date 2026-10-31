@@ -15,6 +15,7 @@ import type {
   TranscriptAccumulator,
 } from './model'
 import {
+  ansiEvents,
   callEvents,
   cancelledEvents,
   codeStreamTexts,
@@ -88,6 +89,8 @@ export type ChatVisualFixtureState =
   | 'results'
   /** Results that must not say more than the producer did, in a session that has stopped. */
   | 'results-edge'
+  /** A command whose output is ANSI-coloured and also carries markup. */
+  | 'ansi'
   /** One earlier turn that loads when asked. */
   | 'history'
   /** The same, but the first request for it fails and the second succeeds. */
@@ -126,6 +129,7 @@ const STATE_EVENTS: Partial<Record<ChatVisualFixtureState, readonly RuntimeEvent
   calls: callEvents,
   results: resultEvents,
   'results-edge': resultEdgeEvents,
+  ansi: ansiEvents,
   history: historyNewest,
   'history-retry': historyNewest,
   'history-offline': historyNewest,

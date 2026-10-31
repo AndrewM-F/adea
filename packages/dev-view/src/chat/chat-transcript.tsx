@@ -22,6 +22,7 @@ import {
 import {
   Questionnaire,
   type QuestionnaireAnswers,
+  type QuestionnaireQuestion,
   type QuestionnaireStatus,
 } from '@adea-ai/ui/components/ui/questionnaire'
 import { Trace, TraceDetail, TraceLine } from '@adea-ai/ui/components/ui/trace'
@@ -35,7 +36,12 @@ import { messageCitations } from '@adea-ai/ui/components/composites/inline-citat
 import { formatDuration, Reasoning } from '@adea-ai/ui/components/composites/reasoning'
 import { Sources, type Source } from '@adea-ai/ui/components/composites/sources'
 import { MessageScroller } from '@adea-ai/ui/components/composites/message-scroller'
-import type { RuntimeEvent, RuntimeSession } from '@adea-ai/types/dev-runtime'
+import type {
+  RuntimeEvent,
+  RuntimeQuestionAnswer,
+  RuntimeQuestionRequest,
+  RuntimeSession,
+} from '@adea-ai/types/dev-runtime'
 
 import {
   eventRevealRequest,
@@ -64,6 +70,7 @@ import {
 } from './model/turns'
 import {
   projectTranscriptEvents,
+  type ChatQuestions,
   type ChatResponseSource,
   type ChatTranscriptItem,
 } from './presentation'
@@ -93,6 +100,16 @@ export type ChatTranscriptProps = Readonly<{
     resolution: 'approved' | 'denied'
   ) => void | Promise<void>
   onResolveQuestion?: (event: RuntimeEvent, answer: string) => void | Promise<void>
+  /**
+   * Answers a structured question its host marked answerable. `question` is the request's payload
+   * as the event carried it, for the host to check the answers against. Rejecting with a message
+   * shows it under the question; only the stream's `question.resolved` settles it.
+   */
+  onAnswerQuestion?: (
+    requestId: string,
+    answers: readonly RuntimeQuestionAnswer[],
+    question: RuntimeQuestionRequest
+  ) => void | Promise<void>
   /**
    * Restores the conversation to a checkpoint the host marked restorable. Absent, no checkpoint
    * offers a restore; present, only a checkpoint whose own payload says `restore.supported` does.
@@ -905,6 +922,33 @@ function NoticeEntry(props: { entry: ChatTurnNotice }): JSX.Element {
 }
 
 const NO_ANSWERS: QuestionnaireAnswers = {}
+const QUESTION_NOT_ANSWERABLE = "This question can't be answered here."
+const QUESTION_INCOMPLETE =
+  'This question is too long to show in full here. Answer it through the runtime.'
+const QUESTION_SENT = 'Answer sent. Waiting for the agent.'
+/** The host refuses a text answer longer than this. */
+const MAX_ANSWER_TEXT = 16_384
+const ANSWER_TOO_LONG = 'Shorten your answer to 16,384 characters or fewer.'
+
+/** The person's answers as the runtime records them: one per question, skipped when left empty. */
+function runtimeAnswers(
+  asked: ChatQuestions,
+  value: QuestionnaireAnswers
+): readonly RuntimeQuestionAnswer[] {
+  return asked.items.map((question): RuntimeQuestionAnswer => {
+    // Question ids are the producer's strings, so `constructor` must not read an inherited value.
+    const answer = Object.hasOwn(value, question.id) ? value[question.id] : undefined
+    if (question.choice) {
+      const known = new Set(question.choice.options.map((option) => option.id))
+      const optionIds = (answer?.optionIds ?? []).filter((id) => known.has(id))
+      return optionIds.length > 0
+        ? { questionId: question.id, optionIds }
+        : { questionId: question.id, skipped: true }
+    }
+    const text = answer?.text.trim() ?? ''
+    return text ? { questionId: question.id, text } : { questionId: question.id, skipped: true }
+  })
+}
 
 function QuestionEntry(props: {
   entry: ChatTurnQuestion
@@ -913,23 +957,54 @@ function QuestionEntry(props: {
   setAnswers: (value: Record<string, QuestionnaireAnswers>) => void
 }): JSX.Element {
   const item = () => props.entry.item
+  const structured = () => {
+    const interaction = item().interaction
+    return interaction?.phase === 'requested' ? interaction.questions : undefined
+  }
   const [status, setStatus] = createSignal<QuestionnaireStatus>('open')
   const [error, setError] = createSignal<string>()
+  const [sent, setSent] = createSignal(false)
   // Memoised by value: a new projection hands this entry a new item object, and a
   // rebuilt `questions` array would remount the field and lose the draft and focus.
   const prompt = createMemo(
     () =>
       item().requestContext ??
+      structured()?.items[0]?.prompt ??
       (item().label !== item().kind ? item().label : 'The runtime is waiting for an answer.')
   )
-  const questions = createMemo(() => [
-    { id: 'answer', prompt: prompt(), allowText: true, textLabel: 'Answer question' },
-  ])
-  const disabledReason = () =>
-    interactionContextDisabledReason(item()) ??
-    chatTranscriptActionDisabledReason('question', props.chat.onResolveQuestion)
+  const questions = createMemo<readonly QuestionnaireQuestion[], undefined>(
+    () => {
+      const asked = structured()
+      if (!asked)
+        return [{ id: 'answer', prompt: prompt(), allowText: true, textLabel: 'Answer question' }]
+      return asked.items.map((question) => ({
+        id: question.id,
+        prompt: question.prompt,
+        optional: !question.required,
+        ...(question.choice
+          ? { options: question.choice.options, multiple: question.choice.multiple }
+          : {}),
+      }))
+    },
+    undefined,
+    { equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next) }
+  )
+  const disabledReason = () => {
+    const asked = structured()
+    if (!asked)
+      return (
+        interactionContextDisabledReason(item()) ??
+        chatTranscriptActionDisabledReason('question', props.chat.onResolveQuestion)
+      )
+    const interaction = item().interaction
+    if (interaction?.phase !== 'requested' || !interaction.responseAvailable)
+      return QUESTION_NOT_ANSWERABLE
+    if (asked.incomplete) return QUESTION_INCOMPLETE
+    if (sent()) return QUESTION_SENT
+    return chatTranscriptActionDisabledReason('question', props.chat.onAnswerQuestion)
+  }
   const requested = () => item().state === 'requested' && props.entry.outcome === undefined
-  const submit = async (value: QuestionnaireAnswers) => {
+  const submitText = async (value: QuestionnaireAnswers) => {
     const event = item().event
     const text = value.answer?.text.trim() ?? ''
     if (!event || text.length === 0 || disabledReason()) return
@@ -944,6 +1019,37 @@ function QuestionEntry(props: {
       // answer, so the form reopens rather than claiming it was.
       setStatus('open')
     }
+  }
+  const submitStructured = async (asked: ChatQuestions, value: QuestionnaireAnswers) => {
+    const event = item().event
+    const interaction = item().interaction
+    if (!event || interaction?.phase !== 'requested' || status() !== 'open' || disabledReason())
+      return
+    const answers = runtimeAnswers(asked, value)
+    if (answers.some((answer) => 'text' in answer && answer.text.length > MAX_ANSWER_TEXT)) {
+      setError(ANSWER_TOO_LONG)
+      return
+    }
+    setStatus('submitting')
+    setError(undefined)
+    try {
+      await props.chat.onAnswerQuestion?.(
+        interaction.requestId,
+        answers,
+        // The gate decoded this payload into the interaction the entry was drawn from.
+        event.payload as RuntimeQuestionRequest
+      )
+      // The host has the answer; the form stays closed until the stream settles the question.
+      setSent(true)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'The answer could not be sent.')
+    } finally {
+      setStatus('open')
+    }
+  }
+  const submit = (value: QuestionnaireAnswers) => {
+    const asked = structured()
+    return asked ? submitStructured(asked, value) : submitText(value)
   }
   return (
     <Show

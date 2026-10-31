@@ -47,6 +47,7 @@ declare global {
         >
         outcomes: Array<{ kind: string; status?: string; action?: string }>
         resolvedCallbacks: number
+        modelChanges: string[]
       }
     }
   }
@@ -259,6 +260,72 @@ test('ChatView requires both decision inputs, resets hidden Customize state, and
   await expect
     .poll(() => page.evaluate(() => window.chatViewDecisionHarness.report().sends))
     .toEqual(['Send normally after the typed recovery.'])
+  expect(errors).toEqual([])
+})
+
+test('Customize model pin uses the searchable ModelSelector with disabled reasons and keyboard choice', async ({
+  page,
+}) => {
+  const errors = trackPageErrors(page)
+  await openDecisionHarness(page, 'ready')
+  // Auto pins nothing, so no model control is offered.
+  await expect(page.getByRole('group', { name: 'Model', exact: true })).toHaveCount(0)
+  await page.getByLabel('Mode', { exact: true }).selectOption('customize')
+
+  const model = page.getByRole('group', { name: 'Model', exact: true })
+  await expect(model).toBeVisible()
+  await expect(page.locator('select#dev-chat-composer-model')).toHaveCount(0)
+  const trigger = model.getByRole('button', { name: 'Model: Control Plane default' })
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+
+  const search = page.getByPlaceholder('Search models')
+  await expect(search).toBeFocused()
+  const options = page.getByRole('listbox').getByRole('option')
+  await expect(options).toHaveCount(4)
+  const disabled = options.filter({ hasText: 'Fixture model three' })
+  await expect(disabled).toHaveAttribute('aria-disabled', 'true')
+  await expect(disabled).toContainText('Not included in this workspace plan.')
+
+  // A disabled model is listed but cannot be chosen.
+  await disabled.click({ force: true })
+  expect(await page.evaluate(() => window.chatViewDecisionHarness.report().modelChanges)).toEqual(
+    []
+  )
+
+  await search.fill('two')
+  // The fuzzy filter ranks the match first and drops what cannot match.
+  await expect(options.first()).toContainText('Fixture model two')
+  await expect(options.filter({ hasText: 'Fixture model one' })).toHaveCount(0)
+  await page.keyboard.press('Enter')
+  await expect(search).toHaveCount(0)
+  await expect(model.getByRole('button', { name: 'Model: Fixture model two' })).toBeFocused()
+  await expect
+    .poll(() => page.evaluate(() => window.chatViewDecisionHarness.report().modelChanges))
+    .toEqual(['model-2'])
+
+  const composer = page.getByRole('textbox', { name: 'Message runtime' })
+  await composer.fill('Launch on the pinned model.')
+  await page.getByRole('button', { name: 'Resolve & launch' }).click()
+  await expect(page.getByRole('alert')).toContainText('Sign in to continue.')
+  expect(
+    (await page.evaluate(() => window.chatViewDecisionHarness.report())).requestInputs
+  ).toEqual([
+    {
+      mode: 'customize',
+      objective: 'Launch on the pinned model.',
+      explicitPins: { model: { modelId: 'model-2' } },
+    },
+  ])
+
+  // Choosing the default row reports the unpinned value the contract has always used.
+  await model.getByRole('button', { name: 'Model: Fixture model two' }).press('Enter')
+  await page.getByPlaceholder('Search models').fill('default')
+  await page.keyboard.press('Enter')
+  await expect
+    .poll(() => page.evaluate(() => window.chatViewDecisionHarness.report().modelChanges))
+    .toEqual(['model-2', ''])
+  await expect(model.getByRole('button', { name: 'Model: Control Plane default' })).toBeVisible()
   expect(errors).toEqual([])
 })
 

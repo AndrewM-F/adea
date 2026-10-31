@@ -45,6 +45,7 @@ import {
   type ComposerSubmissionOutcome,
 } from './message-composer'
 import { MessageRow } from './message-row'
+import { createRowSizeMemory, type RowSizes } from './row-size-memory'
 import { ThreadPanel } from './thread-panel'
 import { WorkspaceEmpty, WorkspaceError, WorkspaceSkeleton } from './workspace-states'
 
@@ -76,9 +77,11 @@ import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
  * Merged transcripts per channel, kept across selection changes so revisiting
  * a conversation renders its last-known history immediately while the refetch
  * merges fresher pages in. Scroll position rides along in the same entry so
- * revisit restores where the user left off. Bounded: the least recently
- * touched channel drops out once the map outgrows the working set a user
- * realistically flips between.
+ * revisit restores where the user left off, together with the rows' measured
+ * sizes: the offset is only the reader's place in the layout it was read from,
+ * so the rebuilt rows reserve the sizes they had rather than an estimate.
+ * Bounded: the least recently touched channel drops out once the map outgrows
+ * the working set a user realistically flips between.
  */
 const transcriptCache = new Map<
   string,
@@ -87,6 +90,7 @@ const transcriptCache = new Map<
     audienceEpoch: number
     messages: readonly MessageSummary[]
     readingPosition: ConversationReadingPosition
+    rowSizes: RowSizes
   }
 >()
 const TRANSCRIPT_CACHE_LIMIT = 12
@@ -96,13 +100,14 @@ function rememberTranscript(
   audienceEpoch: number,
   channelId: string,
   messages: readonly MessageSummary[],
-  readingPosition: ConversationReadingPosition
+  readingPosition: ConversationReadingPosition,
+  rowSizes: RowSizes
 ) {
   if ((workspaceStore.getState().conversationAudienceEpochs[workspaceId] ?? 0) !== audienceEpoch)
     return
   const key = `${workspaceId}:${channelId}`
   transcriptCache.delete(key)
-  transcriptCache.set(key, { workspaceId, audienceEpoch, messages, readingPosition })
+  transcriptCache.set(key, { workspaceId, audienceEpoch, messages, readingPosition, rowSizes })
   while (transcriptCache.size > TRANSCRIPT_CACHE_LIMIT) {
     transcriptCache.delete(transcriptCache.keys().next().value!)
   }
@@ -270,6 +275,9 @@ export function ConversationSurface(props: {
   // Live scroll position of the loaded channel — captured into the cache
   // entry on switch instead of writing a map on every scroll event.
   let liveReadingPosition: ConversationReadingPosition = { top: 0, following: true }
+  // Sizes of the loaded channel's rows, saved and restored with its position.
+  const rowSizes = createRowSizeMemory()
+  onCleanup(rowSizes.dispose)
   createEffect(() => {
     const epoch = audienceEpoch()
     const channel = props.channel
@@ -288,7 +296,8 @@ export function ConversationSurface(props: {
           loadedAudienceEpoch,
           loadedChannelId,
           messages(),
-          liveReadingPosition
+          liveReadingPosition,
+          rowSizes.snapshot()
         )
       loadedChannelId = channel?.id
       loadedWorkspaceId = props.workspaceId
@@ -298,6 +307,8 @@ export function ConversationSurface(props: {
       // below reconciles it with the fresh page when the refetch lands, so the
       // stale copy is a render bridge, not a second source of truth.
       const cached = channel ? cachedTranscript(props.workspaceId, epoch, channel.id) : undefined
+      // Before the rows are rebuilt, so each reads its remembered size.
+      rowSizes.adopt(cached?.rowSizes)
       setMessages(cached?.messages ?? [])
       liveReadingPosition = cached?.readingPosition ?? { top: 0, following: true }
       setOptimisticMessage(null)
@@ -755,7 +766,8 @@ export function ConversationSurface(props: {
               if (props.channel?.id !== loadedChannelId) return
               liveReadingPosition = position
             }}
-            aria-label={`${channel().title} message history`}
+            role="log"
+            aria-label={`${directAgent()?.name ?? channel().title} message history`}
             onScroll={(event) => {
               liveReadingPosition = {
                 top: event.currentTarget.scrollTop,
@@ -799,6 +811,7 @@ export function ConversationSurface(props: {
                           onOpenThread={props.onThreadChange}
                           onThreadIntent={prefetchThread}
                           privateContent={props.privateContent}
+                          rowSizes={rowSizes}
                           task={
                             entry.item().message.taskId
                               ? taskById().get(entry.item().message.taskId!)

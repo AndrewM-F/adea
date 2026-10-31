@@ -125,6 +125,8 @@ export type ChatViewProps = Readonly<{
   draftRevision?: number
   decisionRequest?: ChatComposerProps['decisionRequest']
   decisionConsumer?: ChatComposerProps['decisionConsumer']
+  /** The host's Customize pins (harness, model, location); without it Customize pins nothing. */
+  customization?: ChatComposerProps['customization']
   onResolveApproval?: ChatTranscriptProps['onResolveApproval']
   onResolveQuestion?: ChatTranscriptProps['onResolveQuestion']
   onJumpToTerminal?: () => void
@@ -581,6 +583,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 onDraftChange={changeDraft}
                 decisionRequest={props.decisionRequest}
                 decisionConsumer={props.decisionConsumer}
+                customization={props.customization}
                 createPasteBlockId={() =>
                   props.model?.createPasteBlockId?.(
                     props.conversation.runtimeSessionId,

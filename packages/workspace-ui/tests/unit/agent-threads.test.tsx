@@ -1,0 +1,303 @@
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+GlobalRegistrator.register()
+
+const { render } = await import('solid-js/web')
+const { AgentThreads } = await import('../../src/agent-threads')
+
+let dispose: (() => void) | undefined
+afterEach(() => {
+  dispose?.()
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const turn = (intentId: string, state: string, runtimeSessionId?: string) =>
+  ({ intentId, state, runtimeSessionId }) as never
+
+test('the newest turn leads and earlier turns follow, each opening its session in Dev', async () => {
+  const asked: unknown[] = []
+  const opened: string[] = []
+  const client = {
+    getChannelLeadTurns: async (...args: unknown[]) => {
+      asked.push(args)
+      return {
+        leadTurns: [
+          turn('i3', 'completed', 's3'),
+          turn('i2', 'failed', 's2'),
+          turn('i1', 'cancelled'),
+        ],
+      }
+    },
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={client as never}
+        workspaceId="w"
+        channelId="c"
+        onOpenSession={(id) => opened.push(id)}
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  expect(asked).toEqual([['w', 'c', { limit: 20 }]])
+  const lead = document.querySelector('[aria-label="Lead thread"]')!
+  expect(lead.textContent).toContain('completed')
+  const earlier = document.querySelector('[aria-label="Earlier threads"]')!
+  expect([...earlier.querySelectorAll('li')].map((row) => row.textContent)).toEqual([
+    'Turn 2failedOpen in Dev',
+    'Turn 1cancelled',
+  ])
+  earlier.querySelector('button')!.click()
+  expect(opened).toEqual(['s2'])
+})
+
+test('approval requests sit above the threads', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={{ getChannelLeadTurns: async () => ({ leadTurns: [] }) } as never}
+        workspaceId="w"
+        channelId="c"
+        approvals={{
+          requests: [{ id: 'r', kind: 'device', name: 'Pixel 9', code: 'ABCD' }],
+          onApprove: async () => undefined,
+          onDeny: async () => undefined,
+        }}
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  const body = document.querySelector('.workspace-threads__body')!
+  expect(body.firstElementChild?.getAttribute('aria-label')).toBe('Requests')
+  expect(body.textContent).toContain('No threads yet.')
+})
+
+test('a read without the turn list says threads are unavailable instead of failing', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={{ getChannelLeadTurns: async () => ({}) } as never}
+        workspaceId="w"
+        channelId="c"
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  expect(document.body.textContent).toContain('Threads could not be read right now.')
+})
+
+test('a dispatched lead turn reads its progress from the main machine by dispatch and message', async () => {
+  const reads: unknown[] = []
+  const client = {
+    getChannelLeadTurns: async () => ({
+      leadTurns: [{ intentId: 'i1', state: 'completed', dispatchId: 'd1', messageId: 'm1' }],
+    }),
+    getLeadTurnChildren: async () => ({ children: [] }),
+    leadTurnEvents: (workspaceId: string, request: unknown) => {
+      reads.push([workspaceId, request])
+      return {
+        events: async (afterSeq: number) => {
+          reads.push(afterSeq)
+          return { events: [], nextSeq: 0, complete: true }
+        },
+      }
+    },
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={client as never}
+        workspaceId="w"
+        channelId="c"
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  await settle()
+  expect(reads).toContainEqual(['w', { dispatchId: 'd1', messageId: 'm1' }])
+  expect(reads).toContain(0)
+})
+
+test('without an approved main machine a dispatched turn says its progress is unavailable', async () => {
+  const client = {
+    getChannelLeadTurns: async () => ({
+      leadTurns: [{ intentId: 'i1', state: 'completed', dispatchId: 'd1', messageId: 'm1' }],
+    }),
+    getLeadTurnChildren: async () => ({ children: [] }),
+    leadTurnEvents: () => undefined,
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={client as never}
+        workspaceId="w"
+        channelId="c"
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  expect(document.querySelector('[aria-label="Lead thread"]')!.textContent).toContain(
+    "Live progress isn't available for this turn."
+  )
+})
+
+const { MachineNotConnectedError } = await import('@adea-ai/api-client')
+const { LeadQuestionAnswerError } = await import('@adea-ai/api-client/relay-lead')
+
+const REQUEST = 'pi-question:0123456789abcdef0123456789abcdef'
+const questionEvent = {
+  schemaVersion: 1,
+  eventId: 'lead-q',
+  runtimeSessionId: 'pi-lead:d1',
+  harnessRunId: 'd1',
+  generation: 1,
+  seq: '1',
+  occurredAt: '2026-10-31T10:00:00.000Z',
+  receivedAt: '2026-10-31T10:00:00.000Z',
+  source: 'native',
+  sourceEventId: 'pi-1',
+  confidence: 'authoritative',
+  classification: 'workspace_private',
+  kind: 'question.requested',
+  payload: {
+    schemaVersion: 1,
+    requestId: REQUEST,
+    eligibility: { eligible: true, command: 'pi-durable.lead.question-answer' },
+    questions: [{ id: 'branch', prompt: 'Which branch?', required: true, kind: 'text' }],
+  },
+}
+
+async function mountQuestion(answerLeadQuestion: (...args: unknown[]) => Promise<unknown>) {
+  const client = {
+    getChannelLeadTurns: async () => ({
+      leadTurns: [{ intentId: 'i1', state: 'running', dispatchId: 'd1', messageId: 'm1' }],
+    }),
+    getLeadTurnChildren: async () => ({ children: [] }),
+    leadTurnEvents: () => ({
+      events: async () => ({ events: [questionEvent], nextSeq: 1, complete: true }),
+    }),
+    answerLeadQuestion,
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={client as never}
+        workspaceId="w"
+        channelId="c"
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (document.querySelector('[data-slot="questionnaire"] textarea')) break
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  const form = document.querySelector('[data-slot="questionnaire"]')!
+  const field = form.querySelector('textarea')!
+  field.value = 'main'
+  field.dispatchEvent(new Event('input', { bubbles: true }))
+  const submit = [...form.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('Submit answer')
+  )!
+  return { form, submit }
+}
+
+test("the lead's question is answered on the main machine for the current turn", async () => {
+  const calls: unknown[] = []
+  const { form, submit } = await mountQuestion(async (...args) => {
+    calls.push(args)
+    return {}
+  })
+  submit.click()
+  await settle()
+  expect(calls).toEqual([
+    [
+      'w',
+      {
+        dispatchId: 'd1',
+        messageId: 'm1',
+        requestId: REQUEST,
+        answers: [{ questionId: 'branch', text: 'main' }],
+        question: questionEvent.payload,
+      },
+    ],
+  ])
+  expect(form.querySelector('[role="alert"]')).toBeNull()
+})
+
+for (const [label, error, words] of [
+  [
+    'not pending',
+    new LeadQuestionAnswerError('PI_QUESTION_NOT_PENDING', 409),
+    'This question was already answered or closed.',
+  ],
+  [
+    'deadline expired',
+    new LeadQuestionAnswerError('PI_LEAD_DEADLINE_EXPIRED', 409),
+    'This turn ran out of time before it could take your answer.',
+  ],
+  [
+    'conflict',
+    new LeadQuestionAnswerError('PI_LEAD_COMMAND_CONFLICT', 409),
+    'This question already has a different answer.',
+  ],
+  [
+    'invalid',
+    new LeadQuestionAnswerError('PI_QUESTION_ANSWER_INVALID', 0),
+    'Check your answer and try again.',
+  ],
+  ['no machine', new MachineNotConnectedError(), 'Connect your main machine to answer.'],
+  ['anything else', new Error('socket closed'), 'Your answer could not be sent. Try again.'],
+] as const) {
+  test(`a refused answer (${label}) says what happened in plain words`, async () => {
+    const { form, submit } = await mountQuestion(async () => {
+      throw error
+    })
+    submit.click()
+    await settle()
+    expect(form.querySelector('[role="alert"]')?.textContent).toBe(words)
+  })
+}
+
+test('the answer is sent once while it is sending', async () => {
+  let calls = 0
+  const { submit } = await mountQuestion(() => {
+    calls += 1
+    return new Promise(() => undefined)
+  })
+  submit.click()
+  submit.click()
+  await settle()
+  submit.click()
+  expect(submit.disabled).toBe(true)
+  expect(calls).toBe(1)
+})

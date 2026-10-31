@@ -1,0 +1,276 @@
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { AgentSummary, ArtifactSummary, MessageSummary } from '@adea-ai/types'
+
+GlobalRegistrator.register()
+
+const { render } = await import('solid-js/web')
+const { MessageRow } = await import('../../src/message-row')
+
+let dispose: (() => void) | undefined
+afterEach(() => {
+  dispose?.()
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const button = (label: string) =>
+  [...document.querySelectorAll('button')].find(
+    (candidate) => candidate.textContent?.trim() === label
+  )
+
+function message(overrides: Partial<MessageSummary> = {}): MessageSummary {
+  return {
+    id: 'message-1',
+    workspaceId: 'workspace-1',
+    channelId: 'channel-1',
+    bodyText: 'Hello there',
+    artifactIds: [],
+    mentions: [],
+    deleted: false,
+    sender: { kind: 'user', userId: 'user-1' },
+    sequence: 1,
+    version: 1,
+    createdAt: '2026-01-01T09:30:00Z',
+    updatedAt: '2026-01-01T09:30:00Z',
+    ...overrides,
+  }
+}
+
+const agents = new Map([['agent-1', { id: 'agent-1', name: 'Research Agent' } as AgentSummary]])
+
+function artifact(overrides: Partial<ArtifactSummary> = {}): ArtifactSummary {
+  return {
+    id: 'artifact-1',
+    availability: 'available',
+    deletionState: 'active',
+    filename: 'launch-brief.md',
+    mediaType: 'text/markdown',
+    sizeBytes: 2048,
+    ...overrides,
+  } as ArtifactSummary
+}
+
+function mount(props: Partial<Parameters<typeof MessageRow>[0]> & { message: MessageSummary }) {
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(() => <MessageRow agents={agents} artifacts={new Map()} {...props} />, root)
+  return root
+}
+
+test("the user's own message is a bubble in a user turn", () => {
+  const root = mount({ message: message({ bodyText: 'Ship it' }) })
+  const article = root.querySelector('article')!
+  expect(article.dataset.slot).toBe('message')
+  expect(article.dataset.role).toBe('user')
+  expect(article.getAttribute('aria-label')).toBe('You')
+  expect(article.dataset.messageId).toBe('message-1')
+  expect(article.querySelector('[data-slot="bubble"]')?.textContent).toBe('Ship it')
+  expect(article.querySelector('time')?.getAttribute('datetime')).toBe('2026-01-01T09:30:00Z')
+})
+
+test("an Agent's and the system's messages are articles without a bubble", () => {
+  const root = mount({
+    message: message({ sender: { kind: 'agent', agentId: 'agent-1' }, bodyText: 'Done' }),
+  })
+  const article = root.querySelector('article')!
+  expect(article.dataset.role).toBe('assistant')
+  expect(article.getAttribute('aria-label')).toBe('Research Agent')
+  expect(article.querySelector('[data-slot="message-header"]')?.textContent).toContain(
+    'Research Agent'
+  )
+  expect(article.querySelector('[data-slot="bubble"]')).toBeNull()
+  expect(article.querySelector('[data-slot="message-content"]')?.textContent).toContain('Done')
+
+  dispose?.()
+  document.body.innerHTML = ''
+  const system = mount({ message: message({ sender: { kind: 'system', systemId: 'adea' } }) })
+  expect(system.querySelector('article')?.dataset.role).toBe('system')
+  expect(system.querySelector('article')?.getAttribute('aria-label')).toBe('Adea')
+})
+
+test('fenced code renders as the shared CodeBlock and copies its source exactly', async () => {
+  const code = 'const a = 1\n\n  return a'
+  const copied: string[] = []
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async (value: string) => void copied.push(value) },
+  })
+  const root = mount({
+    message: message({
+      sender: { kind: 'agent', agentId: 'agent-1' },
+      bodyText: `Here:\n\n\`\`\`ts\n${code}\n\`\`\`\n\nThat is all.`,
+    }),
+  })
+  const block = root.querySelector('[data-slot="code-block"]')
+  expect(block).not.toBeNull()
+  expect(root.textContent).toContain('That is all.')
+  ;[...block!.querySelectorAll('button')]
+    .find((candidate) => candidate.getAttribute('aria-label')?.startsWith('Copy'))!
+    .click()
+  await settle()
+  expect(copied).toEqual([code])
+})
+
+test('a deleted message replaces its body and drops its actions', () => {
+  const root = mount({
+    message: message({ deleted: true, bodyText: 'secret plan' }),
+    onDelete: () => {},
+    onEdit: () => {},
+    onOpenThread: () => {},
+  })
+  expect(root.textContent).toContain('Message deleted')
+  expect(root.textContent).not.toContain('secret plan')
+  expect(button('Thread')).toBeUndefined()
+  expect(button('Edit')).toBeUndefined()
+  expect(button('Delete')).toBeUndefined()
+})
+
+test('a pending message is busy and says it is sending', () => {
+  const root = mount({ message: message(), pending: true })
+  const article = root.querySelector('article')!
+  expect(article.getAttribute('aria-busy')).toBe('true')
+  expect(article.querySelector('[data-slot="bubble"]')?.getAttribute('data-state')).toBe('pending')
+  expect(article.querySelector('[data-slot="bubble-status"]')?.textContent).toBe('Sending…')
+})
+
+test('a failed message offers Retry', () => {
+  let retried = 0
+  const root = mount({ message: message(), retry: () => retried++ })
+  expect(root.querySelector('[data-slot="bubble"]')?.getAttribute('data-state')).toBe('failed')
+  expect(root.querySelector('[data-slot="bubble-status"]')?.getAttribute('role')).toBe('alert')
+  button('Retry')!.click()
+  expect(retried).toBe(1)
+
+  dispose?.()
+  document.body.innerHTML = ''
+  let agentRetried = 0
+  mount({
+    message: message({ sender: { kind: 'agent', agentId: 'agent-1' } }),
+    retry: () => agentRetried++,
+  })
+  button('Retry')!.click()
+  expect(agentRetried).toBe(1)
+})
+
+test('row actions open the thread, edit and delete, and a thread reply has no Thread action', () => {
+  const calls: string[] = []
+  mount({
+    message: message({ editedAt: '2026-01-01T09:31:00Z' }),
+    onDelete: () => calls.push('delete'),
+    onEdit: () => calls.push('edit'),
+    onOpenThread: (id) => calls.push(`thread:${id}`),
+    onThreadIntent: (id) => calls.push(`intent:${id}`),
+  })
+  expect(document.body.textContent).toContain('edited')
+  button('Thread')!.dispatchEvent(new Event('focus'))
+  button('Thread')!.click()
+  button('Edit')!.click()
+  button('Delete')!.click()
+  expect(calls).toEqual(['intent:message-1', 'thread:message-1', 'edit', 'delete'])
+
+  dispose?.()
+  document.body.innerHTML = ''
+  mount({ message: message({ threadRootMessageId: 'root' }), onOpenThread: () => {} })
+  expect(button('Thread')).toBeUndefined()
+})
+
+test('attachments render as shared Attachment cards that state their availability', () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <MessageRow
+        agents={agents}
+        artifacts={
+          new Map([
+            ['artifact-1', artifact()],
+            [
+              'artifact-2',
+              artifact({ id: 'artifact-2', filename: 'old.md', deletionState: 'deleted' }),
+            ],
+          ])
+        }
+        message={message({ artifactIds: ['artifact-1', 'artifact-2', 'artifact-missing'] })}
+      />
+    ),
+    root
+  )
+  const attachments = [...root.querySelectorAll('[data-slot="attachment"]')]
+  expect(attachments.map((element) => element.getAttribute('data-variant'))).toEqual([
+    'card',
+    'card',
+    'card',
+  ])
+  expect(attachments.map((element) => element.getAttribute('data-status'))).toEqual([
+    'ready',
+    'unavailable',
+    'unavailable',
+  ])
+  expect(attachments[0]?.textContent).toContain('launch-brief.md')
+  expect(attachments[0]?.textContent).toContain('2 KB')
+  expect(attachments[1]?.textContent).toContain('Deleted')
+  expect(attachments[2]?.textContent).toContain('Unavailable Artifact')
+  expect(root.querySelector('[data-slot="attachment"] button')).toBeNull()
+})
+
+test('a linked task opens from the row', () => {
+  const opened: string[] = []
+  mount({
+    message: message(),
+    onOpenTask: (id) => opened.push(id),
+    task: { id: 'task-1', title: 'Launch' } as never,
+  })
+  button('Task · Launch')!.click()
+  expect(opened).toEqual(['task-1'])
+})
+
+test('a body without plain text is passed to the private content reader', async () => {
+  let reads = 0
+  const root = mount({
+    message: message({ bodyText: undefined, bodyContentRefId: 'content-1' }),
+    privateContent: {
+      read: async () => {
+        reads++
+        return { plaintext: 'opened privately' }
+      },
+    },
+  })
+  await settle()
+  expect(reads).toBe(1)
+  expect(root.textContent).toContain('opened privately')
+})
+
+test('a rebuilt row reserves the size it last had and reports its own', () => {
+  const observed: string[] = []
+  const stopped: string[] = []
+  const rowSizes = {
+    size: (id: string) => (id === 'message-1' ? 123.5 : undefined),
+    observe: (_element: Element, id: string) => {
+      observed.push(id)
+      return () => void stopped.push(id)
+    },
+    snapshot: () => new Map(),
+    adopt: () => {},
+    dispose: () => {},
+  }
+  const root = mount({ message: message(), rowSizes })
+  const article = root.querySelector('article')!
+  const row = article.parentElement!
+  expect(row.style.getPropertyValue('--message-row-block-size')).toBe('123.5px')
+  expect(row.classList.contains('conventional-message-row--reserved')).toBe(true)
+  expect(observed).toEqual(['message-1'])
+
+  dispose?.()
+  dispose = undefined
+  expect(stopped).toEqual(['message-1'])
+
+  document.body.innerHTML = ''
+  const unmeasured = mount({ message: message({ id: 'message-2' }), rowSizes })
+  const unmeasuredRow = unmeasured.querySelector('article')!.parentElement!
+  expect(unmeasuredRow.style.getPropertyValue('--message-row-block-size')).toBe('')
+  expect(unmeasuredRow.hasAttribute('class')).toBe(false)
+})

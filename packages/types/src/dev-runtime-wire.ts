@@ -58,3 +58,9 @@ export {
   validateRuntimeQuestionAnswers,
 } from './dev-runtime-interactions'
 export type { RuntimeQuestionAnswer } from './dev-runtime-interactions'
+export { isRuntimeActivityEventKind } from './dev-runtime-event-kinds'
+export {
+  decodeCheckpointRestoreOutcome,
+  decodeConversationCheckpoint,
+} from './dev-runtime-checkpoints'
+export type { CheckpointRestoreOutcome } from './dev-runtime-checkpoints'

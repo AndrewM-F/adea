@@ -725,6 +725,40 @@ test.describe('code: exact copy, bounds and untrusted text', () => {
     expect(errors).toEqual([])
   })
 
+  test('copy keeps every blank line inside a code block, shown and copied', async ({
+    page,
+    context,
+  }) => {
+    const errors = trackPageErrors(page)
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await openCanvas(page, 'copy')
+    // Runs of blank lines and a line of only spaces are part of the source.
+    const expected = [
+      'first()',
+      '',
+      '',
+      'second()',
+      '    ',
+      'third()',
+      '',
+      '',
+      '',
+      'fourth()',
+    ].join('\n')
+    const block = page.locator('[data-slot="code-block"]').filter({ hasText: 'fourth()' })
+    await expect(block).toHaveCount(1)
+    // The reader sees the same lines the copy returns: none is collapsed on screen.
+    const shown = await block
+      .locator('[data-slot="code-block-body"] code')
+      .evaluate((element) => element.textContent ?? '')
+    expect(shown.replace(/\n$/, '')).toBe(expected)
+    await block.getByRole('button', { name: 'Copy code' }).click()
+    await expect(block.getByRole('button', { name: 'Copied' })).toBeVisible()
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    expect(copied).toBe(expected)
+    expect(errors).toEqual([])
+  })
+
   test('hostile text is inert: no elements, no script, no javascript: link', async ({ page }) => {
     const errors = trackPageErrors(page)
     await openCanvas(page, 'hostile')
@@ -1267,6 +1301,56 @@ test.describe('structured results', () => {
     expect(errors).toEqual([])
   })
 
+  test('ANSI-coloured terminal output is readable text with no escape bytes and no markup', async ({
+    page,
+    context,
+  }) => {
+    const errors = trackPageErrors(page)
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+    await openCanvas(page, 'ansi')
+    const terminal = call(page, 'ansi-term-start')
+    await expect(terminal).toHaveAttribute('data-result', 'terminal')
+    await expect(terminal).toContainText('bun run lint --color')
+    await terminal.getByRole('button').first().click()
+    await expect(terminal).toContainText('Exited with code 1')
+    // The words survive with the colour, cursor, title and hyperlink codes taken out.
+    await expect(terminal).toContainText('✓ src/index.ts clean')
+    await expect(terminal).toContainText('error src/<b>bold</b>.ts:3')
+    await expect(terminal).toContainText('<img src=x onerror="window.pwned=1">')
+    await expect(terminal).toContainText('warning see the docs')
+    const text = await log(page).evaluate((element) => element.textContent ?? '')
+    expect(text).not.toContain('\u001b')
+    expect(text).not.toMatch(/\[(?:\d+;)*\d*[mK]/)
+    expect(text).not.toContain(']8;;')
+    expect(text).not.toContain(']0;lint')
+    // The colour lives in the rendering only: styled spans painted in the theme's
+    // terminal palette, not the default foreground.
+    const body = terminal.locator('[data-slot="terminal-body"]')
+    const paint = (shown: string) =>
+      body.getByText(shown, { exact: true }).evaluate((span) => ({
+        tag: span.tagName,
+        color: getComputedStyle(span).color,
+        weight: Number(getComputedStyle(span).fontWeight),
+      }))
+    const foreground = await body.evaluate((element) => getComputedStyle(element).color)
+    const error = await paint('error')
+    expect(error.tag).toBe('SPAN')
+    expect(error.color).not.toBe(foreground)
+    expect(error.weight).toBeGreaterThanOrEqual(600)
+    // The 256-colour orange is drawn as the nearest theme colour.
+    expect((await paint('warning')).color).not.toBe(foreground)
+    // Copy writes the plain text the reader sees, with no escape byte.
+    await terminal.getByRole('button', { name: 'Copy output' }).click()
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toContain('error src/<b>bold</b>.ts:3')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).not.toContain('\u001b')
+    // Markup in the output stays text: no element, no handler run, and the OSC 8 link is not a link.
+    expect(await terminal.locator('b, img, script, iframe, a').count()).toBe(0)
+    expect(await page.evaluate(() => (window as { pwned?: unknown }).pwned)).toBeUndefined()
+    expect(errors).toEqual([])
+  })
+
   test('a checkpoint is only a marker, and the reported context is a trigger that opens its figures', async ({
     page,
   }) => {
@@ -1419,7 +1503,12 @@ test.describe('touch, motion and layout', () => {
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
     ).toBe(true)
     expect(await overflowsHorizontally(log(page))).toBe(false)
-    await expect(page.getByRole('button', { name: 'Approve' })).toBeInViewport()
+    // The transcript follows its newest entry, the question form below the
+    // approval; the approval stays reachable by scrolling the log, never sideways.
+    const approve = page.getByRole('button', { name: 'Approve' })
+    await approve.scrollIntoViewIfNeeded()
+    await expect(approve).toBeInViewport()
+    expect(await overflowsHorizontally(log(page))).toBe(false)
     expect(errors).toEqual([])
   })
 

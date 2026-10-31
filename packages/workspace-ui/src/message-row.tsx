@@ -1,15 +1,27 @@
 import type { AgentSummary, ArtifactSummary, MessageSummary, TaskSummary } from '@adea-ai/types'
 import {
-  AttachmentCard,
+  ConversationAvatar,
   MessageBody as SharedMessageBody,
-  MessageRow as SharedMessageRow,
 } from '@adea-ai/ui/components/conversation'
-import { File, LockKeyhole } from 'lucide-solid'
-import { createEffect, createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
+import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
+import { Bubble } from '@adea-ai/ui/components/ui/bubble'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import {
+  Message,
+  MessageActions,
+  MessageContent,
+  MessageFooter,
+  MessageHeader,
+  MessageText,
+} from '@adea-ai/ui/components/ui/message'
+import { LockKeyhole, MessageSquareReply, Pencil, RotateCcw, Trash2 } from 'lucide-solid'
+import { createEffect, createSignal, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
 
 import type { PrivateContentResolver } from './platform'
+import { artifactAttachment } from './artifact-attachment'
+import { cn } from '@adea-ai/app-ui/lib/utils'
 import { AvatarContent } from './conversation-avatar'
-import { Button } from '@adea-ai/ui/components/ui/button'
+import type { RowSizeMemory } from './row-size-memory'
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 
@@ -118,31 +130,33 @@ function ArtifactAttachments(props: {
   artifactIds: readonly string[]
 }) {
   return (
-    <div class="flex flex-wrap gap-2">
+    <AttachmentList aria-label="Attachments">
       <For each={props.artifactIds}>
-        {(artifactId) => {
-          const artifact = () => props.artifacts.get(artifactId)
-          const unavailable = () => !artifact() || artifact()!.availability !== 'available'
-          const detail = () => {
-            const value = artifact()
-            if (value?.deletionState === 'deleted') return 'Deleted'
-            if (unavailable()) return 'Unavailable'
-            return `${value!.mediaType} · ${value!.sizeBytes.toLocaleString()} bytes`
-          }
-
-          return (
-            <AttachmentCard
-              aria-label={`Attachment ${artifact()?.filename ?? artifactId}`}
-              disabled
-              detail={detail()}
-              icon={<File aria-hidden="true" />}
-              name={artifact()?.filename ?? 'Unavailable Artifact'}
-              unavailable={unavailable()}
-            />
-          )
-        }}
+        {(artifactId) => (
+          <li class="min-w-0">
+            <Attachment variant="card" {...artifactAttachment(props.artifacts.get(artifactId))} />
+          </li>
+        )}
       </For>
-    </div>
+    </AttachmentList>
+  )
+}
+
+/**
+ * The body as written. Plain text goes through the shared reader, which draws
+ * fenced code as a CodeBlock that copies the source exactly; any other body
+ * (a private content reference, a sealed body) is `PrivateMessageBody`'s.
+ */
+function RowBody(props: { message: MessageSummary; privateContent?: PrivateContentResolver }) {
+  return (
+    <Show
+      when={props.message.bodyText}
+      fallback={
+        <PrivateMessageBody message={props.message} privateContent={props.privateContent} />
+      }
+    >
+      {(text) => <MessageText text={text()} />}
+    </Show>
   )
 }
 
@@ -161,59 +175,174 @@ export function MessageRow(props: {
   privateContent?: PrivateContentResolver
   pending?: boolean
   retry?: () => void
+  /**
+   * The transcript's remembered row sizes. A row reserves the size it last had
+   * instead of the primitive's estimate, so a rebuilt transcript lays out as it
+   * did when its reading position was saved.
+   */
+  rowSizes?: RowSizeMemory
   task?: TaskSummary
   /** What this message addressed, shown under its body (group conversations). */
   turns?: JSX.Element
 }) {
+  const own = () => props.message.sender.kind === 'user'
   const label = () => senderLabel(props.message, props.agents)
   const senderAgent = () => {
     const agentId = props.message.sender.kind === 'agent' ? props.message.sender.agentId : undefined
     return agentId ? props.agents.get(agentId) : undefined
   }
-  const taskLink = () =>
-    props.task ? (
-      <Button type="button" onClick={() => props.onOpenTask?.(props.task!.id)}>
-        Task · {props.task.title}
+  const time = () => (
+    <time datetime={props.message.createdAt}>
+      {timeFormatter.format(new Date(props.message.createdAt))}
+    </time>
+  )
+  // Read once: the reservation only matters until the row first renders, after
+  // which the engine's own remembered size (`auto`) takes over. The size is a
+  // measurement, so it reaches `conventional-message-row--reserved` through a
+  // custom property on the row's own wrapper.
+  const reservedBlockSize = untrack(() => props.rowSizes?.size(props.message.id))
+  const reserveSize = (element: HTMLElement) => {
+    if (reservedBlockSize !== undefined)
+      element.style.setProperty('--message-row-block-size', `${reservedBlockSize}px`)
+  }
+  const trackSize = (element: HTMLElement) => {
+    const rowSizes = untrack(() => props.rowSizes)
+    if (rowSizes)
+      onCleanup(
+        rowSizes.observe(
+          element,
+          untrack(() => props.message.id)
+        )
+      )
+  }
+  const canOpenThread = () =>
+    Boolean(props.onOpenThread) && !props.message.threadRootMessageId && !props.message.deleted
+
+  const body = () => (
+    <Show
+      when={!props.message.deleted}
+      fallback={<p class="text-muted-foreground italic">Message deleted</p>}
+    >
+      <RowBody message={props.message} privateContent={props.privateContent} />
+      {props.turns}
+    </Show>
+  )
+  const retryButton = () => (
+    <Show when={props.retry}>
+      <Button type="button" variant="ghost" size="2xs" onClick={() => props.retry?.()}>
+        <RotateCcw />
+        Retry
       </Button>
-    ) : undefined
+    </Show>
+  )
+  const extras = () => (
+    <>
+      <Show when={props.message.artifactIds.length}>
+        <ArtifactAttachments artifacts={props.artifacts} artifactIds={props.message.artifactIds} />
+      </Show>
+      <Show when={props.task}>
+        {(task) => (
+          <div>
+            <Button type="button" onClick={() => props.onOpenTask?.(task().id)}>
+              Task · {task().title}
+            </Button>
+          </div>
+        )}
+      </Show>
+    </>
+  )
 
   return (
-    <SharedMessageRow
-      data-message-id={props.message.id}
-      dateTime={props.message.createdAt}
-      edited={Boolean(props.message.editedAt)}
-      highlighted={props.highlighted}
-      link={taskLink()}
-      onDelete={props.onDelete}
-      onEdit={props.onEdit}
-      onOpenThread={
-        !props.message.threadRootMessageId && !props.message.deleted
-          ? () => props.onOpenThread?.(props.message.id)
-          : undefined
-      }
-      onRetry={props.retry}
-      onThreadIntent={() => props.onThreadIntent?.(props.message.id)}
-      pending={props.pending}
-      senderKind={props.message.sender.kind}
-      senderName={label()}
-      time={timeFormatter.format(new Date(props.message.createdAt))}
-      deleted={props.message.deleted}
-      avatar={
-        <AvatarContent kind={props.message.sender.kind} avatarRef={senderAgent()?.avatarRef} />
-      }
-      attachments={
-        props.message.artifactIds.length ? (
-          <ArtifactAttachments
-            artifacts={props.artifacts}
-            artifactIds={props.message.artifactIds}
-          />
-        ) : undefined
+    <div
+      ref={reserveSize}
+      data-highlighted={props.highlighted || undefined}
+      class={
+        cn(
+          props.highlighted && 'bg-primary-subtle rounded-lg',
+          reservedBlockSize !== undefined && 'conventional-message-row--reserved'
+        ) || undefined
       }
     >
-      <Show when={!props.message.deleted}>
-        <PrivateMessageBody message={props.message} privateContent={props.privateContent} />
-        {props.turns}
-      </Show>
-    </SharedMessageRow>
+      <Message
+        role={own() ? 'user' : props.message.sender.kind === 'system' ? 'system' : 'assistant'}
+        label={label()}
+        streaming={props.pending}
+        anchorId={props.message.id}
+        data-message-id={props.message.id}
+        ref={trackSize}
+        tabindex={props.highlighted ? -1 : undefined}
+      >
+        <Show
+          when={own()}
+          fallback={
+            <>
+              <MessageHeader
+                avatar={
+                  <ConversationAvatar kind={props.message.sender.kind}>
+                    <AvatarContent
+                      kind={props.message.sender.kind}
+                      avatarRef={senderAgent()?.avatarRef}
+                    />
+                  </ConversationAvatar>
+                }
+                time={time()}
+              >
+                {label()}
+              </MessageHeader>
+              <MessageContent>
+                {body()}
+                {extras()}
+              </MessageContent>
+            </>
+          }
+        >
+          <Bubble
+            state={props.pending ? 'pending' : props.retry ? 'failed' : 'sent'}
+            status={props.pending ? 'Sending…' : props.retry ? 'Not sent' : undefined}
+            statusAction={retryButton()}
+          >
+            {body()}
+          </Bubble>
+          {extras()}
+        </Show>
+        <MessageFooter class={own() ? 'justify-end' : undefined}>
+          <Show when={own()}>{time()}</Show>
+          <Show when={props.message.editedAt}>
+            <span>edited</span>
+          </Show>
+          <Show when={!own() && props.pending}>
+            <span role="status">Sending…</span>
+          </Show>
+          <MessageActions>
+            <Show when={canOpenThread()}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="2xs"
+                onClick={() => props.onOpenThread?.(props.message.id)}
+                onPointerEnter={() => props.onThreadIntent?.(props.message.id)}
+                onFocus={() => props.onThreadIntent?.(props.message.id)}
+              >
+                <MessageSquareReply />
+                Thread
+              </Button>
+            </Show>
+            <Show when={props.onEdit && !props.message.deleted}>
+              <Button type="button" variant="ghost" size="2xs" onClick={() => props.onEdit?.()}>
+                <Pencil />
+                Edit
+              </Button>
+            </Show>
+            <Show when={props.onDelete && !props.message.deleted}>
+              <Button type="button" variant="ghost" size="2xs" onClick={() => props.onDelete?.()}>
+                <Trash2 />
+                Delete
+              </Button>
+            </Show>
+            <Show when={!own()}>{retryButton()}</Show>
+          </MessageActions>
+        </MessageFooter>
+      </Message>
+    </div>
   )
 }

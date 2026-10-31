@@ -10,6 +10,8 @@
 // drawn only when the producer sent it.
 import type { RuntimeActivityPayloads } from '@adea-ai/types/dev-runtime'
 
+import { stripTerminalControls, type ChatTerminalSpan } from './terminal-style'
+
 /** Redact and bound one string for display; `layout` keeps line breaks and tabs. */
 export type ResultRedactor = (text: string, limit: number, layout?: boolean) => string
 
@@ -94,6 +96,8 @@ export type ChatTerminalResult = Readonly<{
   status: 'unknown' | 'running' | 'succeeded' | 'failed' | 'cancelled'
   /** The redacted start of the output; what follows the display bound is not kept. */
   text: string
+  /** The output's SGR colour and style, as runs of `text`. Copy reads `text` alone. */
+  spans: readonly ChatTerminalSpan[]
   /** Later output exists that the display bound does not show. */
   cut: boolean
   exitCode?: number
@@ -238,17 +242,6 @@ export function resultSettled(result: ChatResult): boolean {
 
 export const TERMINAL_TEXT_LIMIT = 16_384
 
-// Terminal control sequences are removed before redaction, not after: a control
-// byte or an escape sequence inserted inside a token would otherwise split it
-// from the pattern that recognises a secret, and the display filter would then
-// delete the break and show the token whole.
-const TERMINAL_CONTROLS =
-  // oxlint-disable-next-line no-control-regex
-  /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b[@-Z\\-_]/g
-
-export function stripTerminalControls(text: string): string {
-  return text.replace(TERMINAL_CONTROLS, '')
-}
 const MESSAGE_LIMIT = 2_048
 const NAME_LIMIT = 256
 const PATH_LIMIT = 512
@@ -336,6 +329,7 @@ export function projectActivityResult(
         phase: p.phase,
         status: p.status,
         text,
+        spans: [],
         cut: false,
         streams: [p.stream],
         exitCode: p.exitCode,

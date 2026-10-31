@@ -16,7 +16,7 @@ import type { DevError, Scope } from '@adea-ai/types/dev-runtime'
 import {
   decodeCheckpointRestoreOutcome,
   type CheckpointRestoreOutcome,
-} from '@adea-ai/types/dev-runtime'
+} from '@adea-ai/types/dev-runtime-wire'
 
 import type { DevRuntimeService } from '../../platform'
 import { buildConversationCommand, ChatRuntimeError, executeChatCommand } from './commands'

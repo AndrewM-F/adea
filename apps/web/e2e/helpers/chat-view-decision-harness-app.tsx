@@ -135,6 +135,27 @@ const initialReadiness = new URLSearchParams(window.location.search).get(
 const [readiness, setReadiness] = createSignal<Readiness>(initialReadiness ?? 'none')
 const [activeConversation, setActiveConversation] = createSignal(conversation)
 const steers: string[] = []
+// Fixture pin options: the harness stands in for the host's model catalogue.
+const [modelId, setModelId] = createSignal<string | undefined>(undefined)
+const modelChanges: string[] = []
+const customization = (): NonNullable<ChatComposerProps['customization']> => ({
+  harnessOptions: [{ id: 'pi', label: 'Pi' }],
+  modelOptions: [
+    { id: 'model-1', label: 'Fixture model one', provider: 'Fixture provider' },
+    { id: 'model-2', label: 'Fixture model two', provider: 'Fixture provider' },
+    {
+      id: 'model-3',
+      label: 'Fixture model three',
+      provider: 'Fixture provider',
+      disabledReason: 'Not included in this workspace plan.',
+    },
+  ],
+  modelId: modelId(),
+  onModelChange: (next) => {
+    modelChanges.push(next)
+    setModelId(next === '' ? undefined : next)
+  },
+})
 const root = document.getElementById('harness-root')
 if (!root) throw new Error('Chat decision harness root is missing.')
 
@@ -168,6 +189,7 @@ disposeChatView = render(
           ? decisionConsumer
           : undefined
       }
+      customization={customization()}
     />
   ),
   root
@@ -226,6 +248,7 @@ window.chatViewDecisionHarness = {
     })),
     outcomes: [...outcomes],
     resolvedCallbacks,
+    modelChanges: [...modelChanges],
   }),
 }
 
@@ -259,6 +282,7 @@ declare global {
         >
         outcomes: Array<{ kind: string; status?: string; action?: string }>
         resolvedCallbacks: number
+        modelChanges: string[]
       }
     }
   }

@@ -1,38 +1,79 @@
-import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
+import {
+  MachineNotConnectedError,
+  type AgentHqApiClient,
+  type ApiLeadTurnStatus,
+} from '@adea-ai/api-client'
+import type { LeadQuestionAnswerErrorCode } from '@adea-ai/api-client/relay-lead'
+import type { RuntimeQuestionAnswer, RuntimeQuestionRequest } from '@adea-ai/types/dev-runtime'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { PanelRightClose } from 'lucide-solid'
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
+import { ApprovalRequests, type ApprovalRequest } from './approval-requests'
 import { LeadChildJobs } from './lead-child-jobs'
+import { useLeadTurnEvents } from './lead-turn-events'
+import { LeadTurnTranscript } from './lead-turn-transcript'
 import { leadTurnCanCancel } from './lead-turn-state'
 
 export type AgentThreadsPort = Pick<
   AgentHqApiClient,
-  'getChannelLeadTurn' | 'getLeadTurnChildren' | 'cancelLeadTurnChild'
+  | 'getChannelLeadTurns'
+  | 'getLeadTurnChildren'
+  | 'cancelLeadTurnChild'
+  | 'leadTurnEvents'
+  | 'answerLeadQuestion'
 >
+
+const QUESTION_ANSWER_ERRORS: Partial<Record<LeadQuestionAnswerErrorCode, string>> = {
+  PI_QUESTION_NOT_PENDING: 'This question was already answered or closed.',
+  PI_LEAD_DEADLINE_EXPIRED: 'This turn ran out of time before it could take your answer.',
+  PI_LEAD_COMMAND_CONFLICT: 'This question already has a different answer.',
+  PI_QUESTION_ANSWER_INVALID: 'Check your answer and try again.',
+}
+
+/**
+ * A failed answer in plain words. The relay client's refusal is matched by name, not class, so
+ * Agent view's static graph stays clear of it (the relay lead client loads with the machine).
+ */
+function questionAnswerErrorMessage(error: unknown): string {
+  if (error instanceof MachineNotConnectedError) return 'Connect your main machine to answer.'
+  if (error instanceof Error && error.name === 'LeadQuestionAnswerError') {
+    const message = QUESTION_ANSWER_ERRORS[(error as { code?: unknown }).code as never]
+    if (message) return message
+  }
+  return 'Your answer could not be sent. Try again.'
+}
 
 type ThreadsRead =
   | Readonly<{ state: 'loading' }>
-  | Readonly<{ state: 'ready'; turn: ApiLeadTurnStatus | null }>
+  | Readonly<{ state: 'ready'; turns: readonly ApiLeadTurnStatus[] }>
   | Readonly<{ state: 'unavailable' }>
 
 const turnStateLabel = (turn: ApiLeadTurnStatus) => turn.state.replaceAll('_', ' ')
+/** The read lists the channel's recent turns; older ones beyond it stay in the transcript. */
+const RECENT_TURNS = 20
 
 /**
  * Agent view's right sidebar: every session the durable agent runs for the
  * open conversation, the way a project lists its threads. The conversation's
- * current lead turn is the main thread; each child job it started is a thread
- * under it with its own state and cancel. A thread's session opens in Dev,
- * where it shows as a terminal or a chat.
+ * newest lead turn is the main thread; each child job it started is a thread
+ * under it with its own state and cancel. Earlier turns follow, newest first.
+ * A thread's session opens in Dev, where it shows as a terminal or a chat.
  */
 export function AgentThreads(props: {
   client: AgentThreadsPort
   workspaceId: string | undefined
   channelId: string | null
   onOpenSession?: (runtimeSessionId: string) => void
+  /** Device and member requests the main machine decides on; they sit above every thread. */
+  approvals?: Readonly<{
+    requests: readonly ApprovalRequest[]
+    onApprove: (requestId: string) => Promise<unknown>
+    onDeny: (requestId: string) => Promise<unknown>
+  }>
   onClose: () => void
 }) {
   const [read, setRead] = createSignal<ThreadsRead>({ state: 'loading' })
@@ -43,8 +84,16 @@ export function AgentThreads(props: {
     const channelId = props.channelId
     if (!workspaceId || !channelId) return
     try {
-      const response = await props.client.getChannelLeadTurn(workspaceId, channelId)
-      if (current === epoch) setRead({ state: 'ready', turn: response.leadTurn })
+      const response = await props.client.getChannelLeadTurns(workspaceId, channelId, {
+        limit: RECENT_TURNS,
+      })
+      if (current !== epoch) return
+      // A read without the list is unreadable, not empty: never let it reach the render.
+      setRead(
+        Array.isArray(response.leadTurns)
+          ? { state: 'ready', turns: response.leadTurns }
+          : { state: 'unavailable' }
+      )
     } catch {
       if (current === epoch) setRead({ state: 'unavailable' })
     }
@@ -55,11 +104,53 @@ export function AgentThreads(props: {
     setRead({ state: 'loading' })
     void refresh()
   })
-  const turn = () => {
+  const turns = () => {
     const value = read()
-    return value.state === 'ready' ? value.turn : null
+    return value.state === 'ready' ? value.turns : []
   }
+  const turn = () => turns()[0] ?? null
+  const openInDev = (sessionId: string) => (
+    <Button size="sm" variant="outline" onClick={() => props.onOpenSession?.(sessionId)}>
+      Open in Dev
+    </Button>
+  )
   const live = () => leadTurnCanCancel({ turn: turn(), busy: false })
+  // The lead turn's live progress, read from the main machine once the turn is dispatched.
+  const progressSource = () => {
+    const current = turn()
+    if (!props.workspaceId || !current?.dispatchId || !current.messageId) return undefined
+    return props.client.leadTurnEvents(props.workspaceId, {
+      dispatchId: current.dispatchId,
+      messageId: current.messageId,
+    })
+  }
+  // A memo, so a refresh that re-reads the same turn keeps the stream it has; a machine that
+  // connects after the dispatch is picked up on the next refresh.
+  const progressDispatch = createMemo(() =>
+    progressSource() ? (turn()?.dispatchId ?? undefined) : undefined
+  )
+  const progress = useLeadTurnEvents({ dispatchId: progressDispatch, source: progressSource })
+  // Answers go to the same turn the progress is read from; its question.resolved settles them.
+  const answerQuestion = async (
+    requestId: string,
+    answers: readonly RuntimeQuestionAnswer[],
+    question: RuntimeQuestionRequest
+  ) => {
+    const current = turn()
+    try {
+      if (!props.workspaceId || !current?.dispatchId || !current.messageId)
+        throw new Error('The lead turn is not dispatched.')
+      await props.client.answerLeadQuestion(props.workspaceId, {
+        dispatchId: current.dispatchId,
+        messageId: current.messageId,
+        requestId,
+        answers,
+        question,
+      })
+    } catch (error) {
+      throw new Error(questionAnswerErrorMessage(error), { cause: error })
+    }
+  }
   createEffect(() => {
     if (!live()) return
     const timer = setInterval(() => void refresh(), 5_000)
@@ -84,6 +175,15 @@ export function AgentThreads(props: {
         </ActionButton>
       </header>
       <div class="workspace-threads__body">
+        <Show when={props.approvals}>
+          {(approvals) => (
+            <ApprovalRequests
+              requests={approvals().requests}
+              onApprove={approvals().onApprove}
+              onDeny={approvals().onDeny}
+            />
+          )}
+        </Show>
         <Show
           when={props.workspaceId && props.channelId}
           fallback={<EmptyDescription>Open a conversation to see its threads.</EmptyDescription>}
@@ -113,15 +213,14 @@ export function AgentThreads(props: {
                     <Badge variant="outline">{turnStateLabel(current())}</Badge>
                   </div>
                   <Show when={props.onOpenSession && current().runtimeSessionId}>
-                    {(sessionId) => (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        onClick={() => props.onOpenSession?.(sessionId())}
-                      >
-                        Open in Dev
-                      </Button>
-                    )}
+                    {(sessionId) => openInDev(sessionId())}
+                  </Show>
+                  <Show when={current().dispatchId}>
+                    <LeadTurnTranscript
+                      events={progress.events()}
+                      state={progress.state()}
+                      onAnswerQuestion={answerQuestion}
+                    />
                   </Show>
                 </section>
                 <Show when={current().dispatchId}>
@@ -131,6 +230,24 @@ export function AgentThreads(props: {
                     intentId={current().intentId}
                     live={live()}
                   />
+                </Show>
+                <Show when={turns().length > 1}>
+                  <section aria-label="Earlier threads" class="workspace-threads__earlier">
+                    <h3 class="text-sm font-medium">Earlier</h3>
+                    <ul>
+                      <For each={turns().slice(1)}>
+                        {(earlier, index) => (
+                          <li class="flex flex-wrap items-center gap-2">
+                            <span class="text-sm">Turn {turns().length - 1 - index()}</span>
+                            <Badge variant="outline">{turnStateLabel(earlier)}</Badge>
+                            <Show when={props.onOpenSession && earlier.runtimeSessionId}>
+                              {(sessionId) => openInDev(sessionId())}
+                            </Show>
+                          </li>
+                        )}
+                      </For>
+                    </ul>
+                  </section>
                 </Show>
               </>
             )}

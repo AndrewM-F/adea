@@ -1,19 +1,19 @@
 import type {
   RuntimeCitationReference,
   RuntimeEvent,
+  RuntimeQuestionRequest,
   RuntimeResponseSource,
   RuntimeSession,
   RuntimeVisibleSummary,
 } from '@adea-ai/types/dev-runtime'
-import { decodeRuntimeInteractionPayload } from '@adea-ai/types/dev-runtime'
+import { projectActivityResult, type ChatResult } from './model/results'
+import { stripTerminalControls } from './model/terminal-style'
 import {
   decodeConversationCheckpoint,
-  isRuntimeActivityEventKind,
-} from '@adea-ai/types/dev-runtime'
-import { projectActivityResult, stripTerminalControls, type ChatResult } from './model/results'
-import {
   decodeRuntimeAssistantPayload,
   decodeRuntimeEvent,
+  decodeRuntimeInteractionPayload,
+  isRuntimeActivityEventKind,
   isRuntimeCallEventKind,
   type RuntimeCallData,
   type RuntimeCallPayload,
@@ -31,7 +31,13 @@ import {
  * canvas pairs the two (see `buildChatTurns`) only when both agree.
  */
 export type ChatInteraction =
-  | Readonly<{ phase: 'requested'; requestId: string; responseAvailable: boolean }>
+  | Readonly<{
+      phase: 'requested'
+      requestId: string
+      responseAvailable: boolean
+      /** A structured question's own questions, with their wording redacted for display. */
+      questions?: ChatQuestions
+    }>
   | Readonly<{
       phase: 'outcome'
       requestId: string
@@ -40,6 +46,23 @@ export type ChatInteraction =
       /** When the host says the decision was made; the actor id is a protocol id and is not shown. */
       decidedAt?: string
     }>
+
+/**
+ * A structured question's questions as they may be drawn. Ids are the producer's and are what an
+ * answer names; wording is redacted and bounded, and `incomplete` says some of it was cut, so the
+ * person would answer something they could not fully read.
+ */
+export type ChatQuestion = Readonly<{
+  id: string
+  prompt: string
+  required: boolean
+  /** Absent for a text question. */
+  choice?: Readonly<{
+    multiple: boolean
+    options: readonly Readonly<{ id: string; label: string; description?: string }>[]
+  }>
+}>
+export type ChatQuestions = Readonly<{ items: readonly ChatQuestion[]; incomplete: boolean }>
 
 /** A call's input or output as it may be drawn: redacted and bounded, or held elsewhere. */
 export type ChatCallData =
@@ -148,24 +171,69 @@ const BODY_SCAN_WINDOW = 65_536
 /** Bounded overlap for ordinary patterns; ambiguous unbounded boundaries fail closed. */
 const MAX_CROSS_DELTA_CONTEXT = 5_000
 
+/**
+ * One replacement pass that also says, for each code unit of its result, which
+ * code unit of the original it came from: a kept unit keeps its own place, and
+ * every unit of a replacement stands at the start of the text it replaced.
+ */
+function replaceTraced(
+  traced: { text: string; from?: number[] },
+  pattern: RegExp,
+  replacement: string
+): { text: string; from?: number[] } {
+  if (traced.from === undefined) return { text: traced.text.replace(pattern, replacement) }
+  const source = traced.from
+  const from: number[] = []
+  let text = ''
+  let last = 0
+  for (const match of traced.text.matchAll(pattern)) {
+    text += traced.text.slice(last, match.index) + replacement
+    for (let at = last; at < match.index; at += 1) from.push(source[at]!)
+    for (let unit = 0; unit < replacement.length; unit += 1) from.push(source[match.index]!)
+    last = match.index + match[0].length
+  }
+  text += traced.text.slice(last)
+  for (let at = last; at < traced.text.length; at += 1) from.push(source[at]!)
+  return { text, from }
+}
+
 function redactWithProvenance(
   value: string,
   limit: number,
-  options: { window?: number; layout?: boolean } = {}
-): { text: string; truncated: boolean } {
+  options: { window?: number; layout?: boolean; trace?: boolean } = {}
+): { text: string; truncated: boolean; sources?: number[] } {
   // A hostile transcript can be arbitrarily large: bound the scan BEFORE
   // redaction. Even patterns with intentionally unbounded separators run only
   // over this bounded window, never over the whole transcript.
   const window = options.window ?? 16_384
   const bounded = value.length > window ? value.slice(0, window) : value
-  const redacted = bounded
-    .replace(
-      /-----BEGIN [^-]{1,64}-+[^\s]{0,64}[\s\S]{0,4096}?-----END [^-]{1,64}-+/g,
-      '[secret redacted]'
-    )
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{1,512}/gi, 'Bearer [secret redacted]')
-    .replace(/\b(?:sk|pk|api|token|secret)[-_][A-Za-z0-9._-]{8,512}/gi, '[secret redacted]')
-    .replace(/(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s`"']{1,512}/g, '[private path]')
+  let traced: { text: string; from?: number[] } = {
+    text: bounded,
+    ...(options.trace ? { from: Array.from({ length: bounded.length }, (_, at) => at) } : {}),
+  }
+  traced = replaceTraced(
+    traced,
+    /-----BEGIN [^-]{1,64}-+[^\s]{0,64}[\s\S]{0,4096}?-----END [^-]{1,64}-+/g,
+    '[secret redacted]'
+  )
+  traced = replaceTraced(
+    traced,
+    /\bBearer\s+[A-Za-z0-9._~+/=-]{1,512}/gi,
+    'Bearer [secret redacted]'
+  )
+  traced = replaceTraced(
+    traced,
+    /\b(?:sk|pk|api|token|secret)[-_][A-Za-z0-9._-]{8,512}/gi,
+    '[secret redacted]'
+  )
+  traced = replaceTraced(
+    traced,
+    /(?:\/Users\/|\/home\/|[A-Za-z]:\\Users\\)[^\s`"']{1,512}/g,
+    '[private path]'
+  )
+  const redacted = traced.text
+  const from = traced.from
+  const sources: number[] | undefined = from === undefined ? undefined : []
   // Only `limit` surviving code points are kept, so stop walking once they
   // are collected. Materializing the whole 16KiB window into an array to then
   // slice 160 or 4096 entries off it was the single largest per-event cost in
@@ -173,18 +241,23 @@ function redactWithProvenance(
   // truncating before it would leave a secret straddling the cut half-visible.
   let kept = ''
   let count = 0
+  let unit = 0
   for (const character of redacted) {
+    const at = unit
+    unit += character.length
     const code = character.codePointAt(0) ?? 0
     // Count only surviving code points. Inspect one additional visible point
     // before declaring clipping: exact-limit content followed by removed
     // controls is complete, while replacement expansion can exceed the limit.
     const layout = options.layout && (code === 0x0a || code === 0x09)
     if (!layout && (code < 0x20 || code === 0x7f)) continue
-    if (count >= limit) return { text: kept, truncated: true }
+    if (count >= limit) return { text: kept, truncated: true, ...(sources ? { sources } : {}) }
     kept += character
     count += 1
+    if (sources && from)
+      for (let part = 0; part < character.length; part += 1) sources.push(from[at + part]!)
   }
-  return { text: kept, truncated: value.length > window }
+  return { text: kept, truncated: value.length > window, ...(sources ? { sources } : {}) }
 }
 
 function redact(
@@ -195,12 +268,16 @@ function redact(
   return redactWithProvenance(value, limit, options).text
 }
 
-/** Display redaction with the cut it made, for text a caller joins itself (terminal output). */
+/**
+ * Display redaction with the cut it made, for text a caller joins itself (terminal
+ * output). `trace` also returns, per code unit of the text, the unit of `value` it
+ * came from, so styles read from the unredacted text can follow it.
+ */
 export function redactDisplay(
   value: string,
   limit: number,
-  options: { window?: number; layout?: boolean } = {}
-): { text: string; truncated: boolean } {
+  options: { window?: number; layout?: boolean; trace?: boolean } = {}
+): { text: string; truncated: boolean; sources?: number[] } {
   return redactWithProvenance(value, limit, { window: BODY_SCAN_WINDOW, ...options })
 }
 
@@ -242,6 +319,36 @@ function requestContextFromPayload(event: RuntimeEvent): {
   return { requestContextIncomplete: true }
 }
 
+function questionsFromRequest(request: RuntimeQuestionRequest): ChatQuestions {
+  let incomplete = false
+  const safe = (value: string, limit: number) => {
+    const raw = value.trim().replace(/\r\n?/g, '\n')
+    const result = redactWithProvenance(raw, limit, { layout: true })
+    if (raw.length > limit || result.truncated || !result.text.trim()) incomplete = true
+    return result.text
+  }
+  const items = request.questions.map((question): ChatQuestion => ({
+    id: question.id,
+    prompt: safe(question.prompt, MAX_RENDERED_TEXT),
+    required: question.required,
+    ...(question.kind === 'choice'
+      ? {
+          choice: {
+            multiple: question.multiple,
+            options: question.options.map((option) => ({
+              id: option.id,
+              label: safe(option.label, MAX_RENDERED_TEXT),
+              ...(option.description !== undefined
+                ? { description: safe(option.description, MAX_RENDERED_TEXT) }
+                : {}),
+            })),
+          },
+        }
+      : {}),
+  }))
+  return { items, incomplete }
+}
+
 function interactionFromEvent(event: RuntimeEvent): ChatInteraction | undefined {
   if (!event.kind.startsWith('approval.') && !event.kind.startsWith('question.')) return undefined
   // The whole event, not the payload alone: the host admits a structured interaction only
@@ -264,6 +371,7 @@ function interactionFromEvent(event: RuntimeEvent): ChatInteraction | undefined 
       phase: 'requested',
       requestId: decoded.requestId,
       responseAvailable: decoded.eligibility.eligible,
+      ...('questions' in decoded ? { questions: questionsFromRequest(decoded) } : {}),
     }
   return {
     phase: 'outcome',

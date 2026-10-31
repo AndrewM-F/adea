@@ -1,0 +1,69 @@
+// One durable lead turn's ordered RuntimeEvent stream, drawn by the same model and
+// transcript as a Dev session: text, calls nested under the call that parented them,
+// structured results, reasoning, approvals and questions. Nothing here answers an
+// approval, so each shows as pending with its controls closed for the reason the
+// transcript gives. A question the host marked answerable opens for an answer when the
+// host passes `onAnswerQuestion`; any other stays read-only. The usage the turn reported
+// sits where a composer would.
+import { createMemo, Show, type JSX } from 'solid-js'
+import { Chat, ChatEmpty } from '@adea-ai/ui/components/composites/chat'
+import { Trace, TraceLine } from '@adea-ai/ui/components/ui/trace'
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+
+import { ChatTranscript, type ChatTranscriptProps } from './chat-transcript'
+import { ChatUsage } from './chat-usage'
+import { latestUsageFigures } from './model/usage'
+
+export type LeadTurnEventTranscriptProps = Readonly<{
+  /** The turn's events in `seq` order; every one shares a runtime session and generation. */
+  events: readonly RuntimeEvent[]
+  /** The turn is still producing events: draws the working line. */
+  running: boolean
+  /** Answers a question the turn asked; absent, every question stays read-only. */
+  onAnswerQuestion?: ChatTranscriptProps['onAnswerQuestion']
+}>
+
+export function LeadTurnEventTranscript(props: LeadTurnEventTranscriptProps): JSX.Element {
+  const scope = () => props.events[0]
+  const usage = createMemo(() => {
+    const first = scope()
+    return first && latestUsageFigures(props.events, first.generation)
+  })
+  return (
+    <Chat
+      data-lead-turn-transcript=""
+      composer={
+        <Show when={usage()}>
+          {(figures) => (
+            <div class="flex justify-end px-4 py-2" data-lead-turn-usage="">
+              <ChatUsage usage={figures()} />
+            </div>
+          )}
+        </Show>
+      }
+    >
+      <Show
+        when={scope()}
+        fallback={
+          <Show
+            when={props.running}
+            fallback={<ChatEmpty title="This turn reported no progress." />}
+          >
+            <Trace>
+              <TraceLine title="Working" status="running" />
+            </Trace>
+          </Show>
+        }
+      >
+        {(first) => (
+          <ChatTranscript
+            events={props.events}
+            resetKey={`${first().runtimeSessionId}:${first().generation}`}
+            running={props.running}
+            onAnswerQuestion={props.onAnswerQuestion}
+          />
+        )}
+      </Show>
+    </Chat>
+  )
+}

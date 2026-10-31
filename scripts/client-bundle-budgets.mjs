@@ -169,7 +169,20 @@ export const CLIENT_BUNDLE_BUDGETS = {
   // Startup and every view keep their caps (startup 758,388 raw). The
   // aggregate lands at 3,247,225 raw / 997,925 gzip across 152 files; raw
   // ratchets to 3,310,000 and gzip to 994 KiB (~2% each).
-  total: { rawBytes: 3_310_000, gzipBytes: 994 * 1024, fileCount: 167 },
+  // Agent view's lead-turn transcript (2026-10-31, #1854): Threads draws a
+  // Pi lead turn's live events with Dev's chat transcript, so the transcript,
+  // its result/approval/question composites and the runtime event decoders
+  // ship as one lazy `lead-turn-transcript` chunk (270,193 raw) that loads
+  // only when a turn with a dispatch is open. Startup and every view keep
+  // their caps. Against the same build of main (3,291,457 raw / 1,011,852
+  // gzip across 156 files) the aggregate lands at 3,597,820 raw / 1,105,146
+  // gzip across 173 files. The chat transcript then imported its decoders from
+  // the lean `dev-runtime-wire` facade instead of the whole `dev-runtime`
+  // module (registries, GitHub DTOs, history), so the chunk drops to 182,650
+  // raw and the aggregate to 3,501,615 raw / 1,080,564 gzip across 171 files;
+  // raw ratchets to 3,572,000, gzip to 1,077 KiB (~2% each) and file count
+  // to 176 (5-file step).
+  total: { rawBytes: 3_572_000, gzipBytes: 1077 * 1024, fileCount: 176 },
   // Startup measured 732,351 raw / 239,561 gzip on the same build; raw had
   // 0.67% headroom. Raw ratchets to 730 KiB; gzip to 239 KiB (~2% each).
   // Re-measured for the account-wide directory and inbox (#1174): the

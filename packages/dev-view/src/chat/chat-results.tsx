@@ -17,6 +17,7 @@ import {
   type TestCaseStatus,
   type TestSuite,
 } from '@adea-ai/ui/components/composites/test-results'
+import { writeClipboardText } from '@adea-ai/ui/lib/clipboard'
 
 import { CHECKPOINT_RESTORE_CONSEQUENCE } from './model/checkpoint-restore'
 import type { ChatTurnResult } from './model/turns'
@@ -32,6 +33,7 @@ import {
   type ChatTestRunResult,
   type ChatWorkStatus,
 } from './model/results'
+import { terminalSgrText } from './model/terminal-style'
 
 const RESULT_KINDS: Record<ChatResult['type'], string> = {
   checkpoint: 'checkpoint.observed',
@@ -131,6 +133,7 @@ function TerminalResult(props: {
     if (t.status === 'cancelled') return { state: 'cancelled' }
     return t.exitCode === undefined ? undefined : { state: 'exited', code: t.exitCode }
   }
+  const output = () => terminalSgrText(props.terminal.text, props.terminal.spans)
   const meta = () =>
     [
       props.terminal.status === 'running' && !props.live ? 'not finished' : undefined,
@@ -147,7 +150,20 @@ function TerminalResult(props: {
       status={status()}
       meta={meta()}
     >
-      <Terminal output={props.terminal.text} status={terminalStatus()} size="sm" wrap />
+      <Terminal
+        output={output()}
+        status={terminalStatus()}
+        size="sm"
+        wrap
+        // The shared terminal copies the string it draws, colour codes included.
+        // The colour lives in the rendering only, so a copy is replaced at once by
+        // the plain text the reader sees. `unknown`: the prop's type also takes the
+        // element's own clipboard handler, though the terminal calls it with a boolean.
+        onCopy={(copied: unknown) => {
+          if (copied === true && output() !== props.terminal.text)
+            void writeClipboardText(props.terminal.text).catch(() => undefined)
+        }}
+      />
       <Show when={props.terminal.cut}>
         <TraceDetail>Later output is not shown.</TraceDetail>
       </Show>

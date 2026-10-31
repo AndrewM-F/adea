@@ -3,10 +3,11 @@ import { AtomicChatComposer } from '@adea-ai/ui/components/conversation/atomic'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { Context, hasContextFigures } from '@adea-ai/ui/components/composites/context'
+import { ModelSelector } from '@adea-ai/ui/components/composites/model-selector'
 
 import type { ChatConversation } from './model'
 import type { ChatUsageFigures } from './model/usage'
+import { ChatUsage } from './chat-usage'
 import type { ChatDraftValue } from './model'
 import type { ChatDraftIdentity as ScopedChatDraftIdentity } from './draft'
 import { chatComposerDisabledReason } from './composer-availability'
@@ -25,6 +26,9 @@ import {
   submitChatDraftSnapshot,
 } from './draft'
 import {
+  composerModelChoice,
+  composerModelSelectorOptions,
+  composerModelSelectorValue,
   resolvedLocationLabel,
   resolveAndLaunchComposer,
   type ComposerAgentProfile,
@@ -479,22 +483,21 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                         })),
                       ]}
                     />
-                    <Label for="dev-chat-composer-model">Model</Label>
-                    <NativeSelect
-                      size="sm"
-                      class="max-w-56"
-                      id="dev-chat-composer-model"
-                      value={customization().modelId ?? ''}
-                      onChange={(event) =>
-                        customization().onModelChange?.(event.currentTarget.value)
+                    <ModelSelector
+                      class="max-w-72"
+                      label="Model"
+                      models={composerModelSelectorOptions(customization().modelOptions)}
+                      value={composerModelSelectorValue(customization().modelId)}
+                      // Always searchable: the list is the host's, and its length is not ours to assume.
+                      searchThreshold={0}
+                      onChange={
+                        customization().onModelChange
+                          ? (id) => {
+                              const choice = composerModelChoice(customization().modelOptions, id)
+                              if (choice !== undefined) customization().onModelChange?.(choice)
+                            }
+                          : undefined
                       }
-                      options={[
-                        { value: '', label: 'Control Plane default' },
-                        ...customization().modelOptions.map((option) => ({
-                          value: option.id,
-                          label: option.label,
-                        })),
-                      ]}
                     />
                     <Show when={(customization().runtimeOptions ?? []).length > 0}>
                       <Label for="dev-chat-composer-runtime">Location</Label>
@@ -572,32 +575,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         }
         trailingActions={
           <>
-            <Show when={props.usage}>
-              {(usage) => {
-                const figures = () => ({
-                  ...(usage().used !== undefined ? { used: usage().used } : {}),
-                  ...(usage().total !== undefined ? { total: usage().total } : {}),
-                  ...(usage().breakdown !== undefined ? { breakdown: usage().breakdown } : {}),
-                })
-                return (
-                  <span
-                    class="inline-flex items-center gap-1.5"
-                    data-usage-model={usage().model.modelId}
-                  >
-                    <Show when={hasContextFigures(figures())}>
-                      <Context {...figures()} />
-                    </Show>
-                    <Show when={usage().cost}>
-                      {(cost) => (
-                        <span class="text-xs text-muted-foreground" data-usage-cost="">
-                          Cost {cost().amount} {cost().currency}
-                        </span>
-                      )}
-                    </Show>
-                  </span>
-                )
-              }}
-            </Show>
+            <Show when={props.usage}>{(usage) => <ChatUsage usage={usage()} />}</Show>
             <Show when={props.busy}>
               <Button
                 type="button"

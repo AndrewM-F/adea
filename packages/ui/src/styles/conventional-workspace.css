@@ -94,6 +94,32 @@
   gap: 0.5rem;
 }
 
+/* Requests sit above the lead; earlier turns follow it. */
+.workspace-threads__requests,
+.workspace-threads__earlier,
+.workspace-threads__requests > ul,
+.workspace-threads__earlier > ul {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.workspace-threads__requests {
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.workspace-threads__earlier {
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.workspace-threads__request {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
 @media (max-width: 48rem) {
   .workspace-threads {
     position: absolute;
@@ -390,6 +416,15 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
+}
+/* A transcript row rebuilt on returning to a conversation reserves the block size
+   it last laid out at (measured into --message-row-block-size) instead of the
+   shared Message primitive's 6rem estimate, so a restored reading position lands
+   in the layout it was saved from. `auto` still lets the engine's own remembered
+   size take over once the row renders. Unlayered, so it replaces the primitive's
+   utility; the class sits on the row's own wrapper, not on the primitive. */
+.conventional-message-row--reserved > [data-slot='message'] {
+  contain-intrinsic-size: auto var(--message-row-block-size);
 }
 .conventional-session-notice {
   display: grid;

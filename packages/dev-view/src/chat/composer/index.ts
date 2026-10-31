@@ -9,6 +9,7 @@ import {
 } from './decision-layer'
 
 export * from './decision-layer'
+export * from './model-options'
 
 export type ComposerMode = 'auto' | 'customize'
 
@@ -20,9 +21,17 @@ export type ComposerAgentProfile = Readonly<{
 
 export type ComposerPinOption = Readonly<{ id: string; label: string }>
 
+/**
+ * A model the host offers for the Customize pin. `provider` groups it in the
+ * selector (absent: one "Models" group); `disabledReason` is the host's reason the
+ * model cannot be pinned right now (plan, quota, region), shown beside it.
+ */
+export type ComposerModelOption = ComposerPinOption &
+  Readonly<{ provider?: string; description?: string; disabledReason?: string }>
+
 export type ComposerCustomization = Readonly<{
   harnessOptions: readonly ComposerPinOption[]
-  modelOptions: readonly ComposerPinOption[]
+  modelOptions: readonly ComposerModelOption[]
   /**
    * Registered execution locations the user may pin (#37/#186). Omitted when
    * the host knows no registered runtimes, in which case the composer simply

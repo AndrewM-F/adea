@@ -8,6 +8,8 @@
 // The spec mocks every workspace API response, so no database is needed.
 import { createHash } from 'node:crypto'
 
+import axe from 'axe-core'
+
 // The visual helpers install transition suppression for every capture; see
 // helpers/visual.ts for the race this closes.
 import { expect, test, type Locator, type Page } from './helpers/visual'
@@ -589,6 +591,9 @@ async function mockWorkspace(page: Page, empty = false) {
       return route.fulfill({ contentType: 'application/json', json: empty ? [] : artifacts })
     if (url.pathname.endsWith('/channels'))
       return route.fulfill({ contentType: 'application/json', json: empty ? [] : channels })
+    // Threads reads the conversation's recent lead turns; none exist in this fixture.
+    if (url.pathname.endsWith('/lead-turns'))
+      return route.fulfill({ contentType: 'application/json', json: { leadTurns: [] } })
     // Group conversations read their addressed turns on open; none exist in this fixture.
     if (url.pathname.endsWith('/turns'))
       return route.fulfill({
@@ -759,6 +764,9 @@ async function mockConnectedWorkspace(page: Page) {
       return route.fulfill({ contentType: 'application/json', json: tasks })
     if (url.pathname.endsWith('/artifacts'))
       return route.fulfill({ contentType: 'application/json', json: artifacts })
+    // Threads reads the conversation's recent lead turns; none exist in this fixture.
+    if (url.pathname.endsWith('/lead-turns'))
+      return route.fulfill({ contentType: 'application/json', json: { leadTurns: [] } })
     if (url.pathname.endsWith('/messages'))
       return route.fulfill({ contentType: 'application/json', json: { messages: [] } })
     return route.fulfill({ contentType: 'application/json', json: {} })
@@ -937,16 +945,20 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
   await composer.type('with attached notes')
   await page.getByRole('button', { name: 'Attach an Artifact' }).click()
   const attachmentMenu = page.getByRole('group', { name: 'Attach Artifact' })
-  await attachmentMenu.locator('label').filter({ hasText: 'launch-brief.md' }).click()
-  await expect(attachmentMenu.getByRole('checkbox')).toBeChecked()
+  await attachmentMenu.getByRole('button', { name: 'launch-brief.md', exact: true }).click()
+  await expect(
+    attachmentMenu.getByRole('button', { name: 'launch-brief.md', exact: true })
+  ).toHaveAttribute('aria-pressed', 'true')
   await expect(
     page.getByRole('button', { name: '1 Artifact attached, add an Artifact' })
   ).toBeVisible()
   await page.getByRole('button', { name: 'Remove launch-brief.md' }).click()
   await expect(page.getByRole('button', { name: 'Attach an Artifact' })).toBeVisible()
   await expect(page.getByLabel('Selected attachments')).toHaveCount(0)
-  await attachmentMenu.locator('label').filter({ hasText: 'launch-brief.md' }).click()
-  await expect(attachmentMenu.getByRole('checkbox')).toBeChecked()
+  await attachmentMenu.getByRole('button', { name: 'launch-brief.md', exact: true }).click()
+  await expect(
+    attachmentMenu.getByRole('button', { name: 'launch-brief.md', exact: true })
+  ).toHaveAttribute('aria-pressed', 'true')
   await expect(
     page.getByRole('button', { name: '1 Artifact attached, add an Artifact' })
   ).toBeVisible()
@@ -979,8 +991,10 @@ test('keeps the project draft and attachments after a failed send, then clears o
   await composer.fill(draft)
   await page.getByRole('button', { name: 'Attach an Artifact' }).click()
   const attachmentMenu = page.getByRole('group', { name: 'Attach Artifact' })
-  await attachmentMenu.locator('label').filter({ hasText: 'launch-brief.md' }).click()
-  await expect(attachmentMenu.getByRole('checkbox')).toBeChecked()
+  await attachmentMenu.getByRole('button', { name: 'launch-brief.md', exact: true }).click()
+  await expect(
+    attachmentMenu.getByRole('button', { name: 'launch-brief.md', exact: true })
+  ).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: 'Send message' }).first().click()
 
   await expect(
@@ -1075,7 +1089,9 @@ test('renders empty and populated workspace states', async ({ page }) => {
     timeout: 15_000,
   })
   await expect(page.getByText('Private content unavailable')).toBeVisible()
-  await expect(page.getByLabel('Attachment launch-brief.md')).toBeVisible()
+  await expect(
+    page.getByRole('list', { name: 'Attachments' }).getByText('launch-brief.md', { exact: true })
+  ).toBeVisible()
   await expect(page).toHaveScreenshot('workspace-project-populated-light.png', {
     animations: 'disabled',
   })
@@ -2261,11 +2277,12 @@ test('operates unread actions and deep-linked search entirely by keyboard', asyn
   await conversationSearch.getByRole('combobox', { name: 'Search workspace' }).fill('durable')
   await expect(conversationSearch.getByRole('option', { name: /durable workspace/ })).toBeVisible()
   await page.keyboard.press('Enter')
-  // The shared message row signals `highlighted` with design tokens instead of
-  // the app-local `conventional-message--highlighted` class, and makes the
-  // jumped-to row programmatically focusable.
+  // The jumped-to Message sits in a band drawn with design tokens, and is
+  // programmatically focusable.
   const jumpedTo = page.locator('[data-message-id="message-root"]')
-  await expect(jumpedTo).toHaveClass(/bg-primary-subtle shadow-\[inset_3px_0_var\(--primary\)\]/)
+  await expect(page.locator('[data-highlighted]', { has: jumpedTo })).toHaveClass(
+    /bg-primary-subtle/
+  )
   await expect(jumpedTo).toHaveAttribute('tabindex', '-1')
 
   const unreadRequest = page.waitForRequest((request) =>
@@ -4977,4 +4994,207 @@ test('the contextual sidebar toggle hides while the chat shell renders its boots
   await page.reload()
   await expect(workspaceNav(page)).toBeVisible()
   await expect(toggle()).toHaveCount(1)
+})
+
+// #1383 qualification: an open direct conversation in Agent view, held to the
+// same accessibility, keyboard, narrow-layout and motion bar as the Dev chat
+// canvas. Assertions stay on roles and names; message-row markup is not pinned.
+const directTranscript = (page: Page) =>
+  page.locator('#workspace-main').getByLabel(/ message history$/)
+const directComposer = (page: Page) => page.getByRole('region', { name: 'Message composer' })
+const threadsToggle = (page: Page) =>
+  page.getByLabel('Adea toolbar').getByRole('button', { name: /^(Expand|Collapse) threads$/ })
+
+async function openDirectConversation(
+  page: Page,
+  options: { theme?: 'light' | 'dark'; width?: number } = {}
+) {
+  const theme = options.theme ?? 'light'
+  await mockWorkspace(page)
+  // Runs after the helper's own init script, so the stored mode is this theme.
+  await page.addInitScript((selected: string) => {
+    localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: selected }))
+  }, theme)
+  await page.emulateMedia({ colorScheme: theme })
+  await page.setViewportSize({ width: options.width ?? 1280, height: 800 })
+  await page.goto('/?view=agent')
+  await workspaceNav(page).getByRole('button', { name: 'Research Agent', exact: true }).click()
+  await expect(
+    page.locator('#workspace-main').getByRole('heading', { name: 'Research Agent', level: 1 })
+  ).toBeVisible()
+  await expect(directTranscript(page)).toBeVisible()
+  await expect(directTranscript(page)).toContainText('Private planning with Research Agent.')
+  await expect(directComposer(page).getByRole('textbox', { name: 'Message' })).toBeVisible()
+  await expect(page.locator('html')).toHaveAttribute('data-appearance', theme)
+}
+
+/** Longest animation or transition in a region, in seconds, and how many animations never end. */
+const regionMotion = (region: Locator) =>
+  region.evaluate((root) => {
+    let longest = 0
+    let endless = 0
+    for (const node of [root, ...root.querySelectorAll('*')]) {
+      const style = getComputedStyle(node)
+      const animated = style.animationName !== 'none'
+      const durations = [
+        ...(animated ? style.animationDuration.split(',') : []),
+        ...style.transitionDuration.split(','),
+      ]
+      for (const part of durations) longest = Math.max(longest, Number.parseFloat(part) || 0)
+      if (animated && style.animationIterationCount.includes('infinite')) endless += 1
+    }
+    return { longest, endless, scrollBehavior: getComputedStyle(root).scrollBehavior }
+  })
+
+test.describe('an open direct conversation in Agent view', () => {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`no serious accessibility violations with the conversation open (${theme})`, async ({
+      page,
+    }) => {
+      await openDirectConversation(page, { theme })
+      await expect(page.getByRole('complementary', { name: 'Threads' })).toBeVisible()
+      await page.addScriptTag({ content: axe.source })
+      const violations = await page.evaluate(async () => {
+        const runner = (
+          window as unknown as {
+            axe: {
+              run: (c: Element) => Promise<{
+                violations: Array<{
+                  id: string
+                  impact: string | null
+                  nodes: Array<{ target: unknown[] }>
+                }>
+              }>
+            }
+          }
+        ).axe
+        const result = await runner.run(document.body)
+        return result.violations
+          .filter((violation) => violation.impact === 'serious' || violation.impact === 'critical')
+          .map((violation) => ({
+            id: violation.id,
+            targets: violation.nodes.map((node) => node.target.join(' ')),
+          }))
+      })
+      expect(violations).toEqual([])
+    })
+  }
+
+  test('keyboard: sidebar, transcript, composer and the Threads toggle in order, with no trap', async ({
+    page,
+  }) => {
+    await openDirectConversation(page)
+    const sidebarRow = workspaceNav(page).getByRole('button', {
+      name: 'Research Agent',
+      exact: true,
+    })
+    const message = directComposer(page).getByRole('textbox', { name: 'Message' })
+    const stops = [sidebarRow, directTranscript(page), message, threadsToggle(page)]
+    const handles = await Promise.all(stops.map((stop) => stop.elementHandle()))
+    const focusedStop = () =>
+      page.evaluate(
+        (elements) => elements.findIndex((element) => element === document.activeElement),
+        handles
+      )
+
+    await sidebarRow.focus()
+    await expect(sidebarRow).toBeFocused()
+    // Tab forward: each stop is reached after the one before it, and focus keeps
+    // moving (never parks on one element) until it has gone all the way round.
+    const reached: number[] = [0]
+    let previous = await page.evaluateHandle(() => document.activeElement)
+    let repeats = 0
+    for (let press = 0; press < 80 && reached.length < stops.length + 1; press += 1) {
+      await page.keyboard.press('Tab')
+      const current = await page.evaluateHandle(() => document.activeElement)
+      const same = await page.evaluate(([a, b]) => a === b, [current, previous])
+      repeats = same ? repeats + 1 : 0
+      expect(repeats, 'Tab keeps moving focus').toBeLessThan(2)
+      previous = current
+      const index = await focusedStop()
+      if (index === -1) continue
+      const expected = reached.length % stops.length
+      if (index === expected) reached.push(index)
+    }
+    expect(
+      reached,
+      'sidebar → transcript → composer → Threads toggle → back to the sidebar'
+    ).toEqual([0, 1, 2, 3, 0])
+
+    // Shift+Tab walks back out of the composer the way it came.
+    await message.focus()
+    await page.keyboard.press('Shift+Tab')
+    await expect(message).not.toBeFocused()
+    for (let press = 0; press < 20 && (await focusedStop()) !== 1; press += 1) {
+      await page.keyboard.press('Shift+Tab')
+    }
+    expect(await focusedStop()).toBe(1)
+
+    // The Threads toggle works from the keyboard and keeps focus.
+    const toggle = threadsToggle(page)
+    await toggle.focus()
+    await expect(toggle).toHaveAccessibleName('Collapse threads')
+    await page.keyboard.press('Enter')
+    await expect(toggle).toHaveAccessibleName('Expand threads')
+    await expect(toggle).toBeFocused()
+    await expect(page.getByRole('complementary', { name: 'Threads' })).toBeHidden()
+    await page.keyboard.press('Enter')
+    await expect(toggle).toHaveAccessibleName('Collapse threads')
+    await expect(page.getByRole('complementary', { name: 'Threads' })).toBeVisible()
+  })
+
+  test('a 320px viewport: the transcript and composer do not scroll sideways', async ({ page }) => {
+    await openDirectConversation(page)
+    await page.setViewportSize({ width: 320, height: 800 })
+    for (const [name, region] of [
+      ['transcript', directTranscript(page)],
+      ['composer', directComposer(page)],
+    ] as const) {
+      await expect(region, `${name} is shown at 320px`).toBeVisible()
+      const box = await region.evaluate((element) => {
+        const rect = element.getBoundingClientRect()
+        return {
+          overflow: element.scrollWidth - element.clientWidth,
+          left: rect.left,
+          right: rect.right,
+        }
+      })
+      expect(box.overflow, `${name} has no horizontal scroll`).toBeLessThanOrEqual(1)
+      expect(box.left, `${name} starts inside the viewport`).toBeGreaterThanOrEqual(-1)
+      expect(box.right, `${name} ends inside the viewport`).toBeLessThanOrEqual(321)
+    }
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    ).toBe(true)
+  })
+
+  test('reduced motion: the conversation and Threads neither animate nor smooth-scroll', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await openDirectConversation(page)
+    const threads = page.getByRole('complementary', { name: 'Threads' })
+    for (const [name, region] of [
+      ['transcript', directTranscript(page)],
+      ['composer', directComposer(page)],
+      ['Threads', threads],
+    ] as const) {
+      const measured = await regionMotion(region)
+      expect(measured.endless, `${name} has no endless animation`).toBe(0)
+      expect(measured.longest, `${name} motion collapses to near zero`).toBeLessThanOrEqual(0.01)
+      expect(measured.scrollBehavior, `${name} does not smooth-scroll`).not.toBe('smooth')
+    }
+    // Closing and reopening Threads runs no animation a reader would see.
+    await threadsToggle(page).click()
+    await expect(threads).toBeHidden()
+    await threadsToggle(page).click()
+    await expect(threads).toBeVisible()
+    const running = await page.evaluate(() =>
+      document
+        .getAnimations()
+        .map((animation) => Number(animation.effect?.getComputedTiming().duration) || 0)
+        .filter((duration) => duration > 10)
+    )
+    expect(running).toEqual([])
+  })
 })

@@ -571,11 +571,88 @@ export const largeEvents: readonly RuntimeEvent[] = [
 /** A fenced block whose source has whitespace a copy must not alter. */
 const FIXTURE_EXACT_SOURCE = ['if (a) {', '\treturn  b;   ', '}', '', '  trailing  '].join('\n')
 
+/** A fenced block whose blank lines (runs of them, and one holding only spaces) a copy must keep. */
+export const FIXTURE_BLANK_LINE_SOURCE = [
+  'first()',
+  '',
+  '',
+  'second()',
+  '    ',
+  'third()',
+  '',
+  '',
+  '',
+  'fourth()',
+].join('\n')
+
 export const copyEvents: readonly RuntimeEvent[] = [
   event('1', 'turn.user_input', { text: 'Show the snippet.' }),
   event('2', 'turn.assistant_message', {
     text: `Here it is:\n\n\`\`\`js\n${FIXTURE_EXACT_SOURCE}\n\`\`\`\n\nDone.`,
   }),
+  event('3', 'turn.assistant_message', {
+    text: `And with its spacing:\n\n\`\`\`py\n${FIXTURE_BLANK_LINE_SOURCE}\n\`\`\`\n\nDone.`,
+  }),
+]
+
+const ESC = '\u001b'
+
+/**
+ * A command whose output is ANSI-coloured, as a terminal emits it: SGR colour and
+ * reset codes, a cursor move, an OSC 8 hyperlink and a window title, around text
+ * that is also markup. None of the escape bytes may reach the page and the markup
+ * must stay text.
+ */
+export const ansiEvents: readonly RuntimeEvent[] = [
+  event('1', 'turn.user_input', { text: 'Run the linter.' }),
+  result(
+    '2',
+    'terminal.output',
+    {
+      terminalId: 'term-ansi',
+      commandId: 'cmd-ansi',
+      sequence: '1',
+      phase: 'started',
+      status: 'running',
+      stream: 'combined',
+      command: 'bun run lint --color',
+    },
+    'ansi-term-start'
+  ),
+  result(
+    '3',
+    'terminal.output',
+    {
+      terminalId: 'term-ansi',
+      commandId: 'cmd-ansi',
+      sequence: '2',
+      phase: 'output',
+      status: 'running',
+      stream: 'stdout',
+      text: [
+        `${ESC}]0;lint${ESC}\\${ESC}[1m${ESC}[32m✓${ESC}[0m src/index.ts clean`,
+        `${ESC}[31;1merror${ESC}[0m ${ESC}[2Ksrc/<b>bold</b>.ts:3 <img src=x onerror="window.pwned=1">`,
+        `${ESC}[38;5;208mwarning${ESC}[39m see ${ESC}]8;;https://example.com${ESC}\\the docs${ESC}]8;;${ESC}\\`,
+        '',
+      ].join('\n'),
+    },
+    'ansi-term-out'
+  ),
+  result(
+    '4',
+    'terminal.output',
+    {
+      terminalId: 'term-ansi',
+      commandId: 'cmd-ansi',
+      sequence: '3',
+      phase: 'finished',
+      status: 'failed',
+      stream: 'combined',
+      exitCode: 1,
+      durationMs: 420,
+    },
+    'ansi-term-end'
+  ),
 ]
 
 const SUMMARY_CLASSIFICATION = 'workspace_private' as const

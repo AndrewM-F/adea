@@ -87,6 +87,16 @@ const build = (events: readonly RuntimeEvent[]) => buildChatTurns(projectTranscr
 const results = (entries: readonly ChatTurnEntry[]) =>
   entries.filter((entry): entry is ChatTurnResult => entry.type === 'result')
 
+const styledText = (entries: readonly ChatTurnEntry[]) => {
+  const result = results(entries)[0]?.result
+  return result?.type === 'terminal'
+    ? {
+        text: result.text,
+        spans: result.spans.map((span) => result.text.slice(span.start, span.end)),
+      }
+    : undefined
+}
+
 const terminalText = (entries: readonly ChatTurnEntry[]) => {
   const result = results(entries)[0]?.result
   return result?.type === 'terminal' ? result.text : undefined
@@ -251,6 +261,18 @@ describe('structured results', () => {
     expect(shown).toContain('done')
     expect(shown).not.toContain('title')
     expect(shown).not.toContain('[0m')
+  })
+
+  test('a colour code split between two chunks styles the text once the chunks are joined', () => {
+    const first = build([prompt('u1'), chunk('k1', 1, 'ok \u001b[1;3')])
+    // The half-received sequence is held back, never shown as text.
+    expect(styledText(first.turns[0]!.entries)).toEqual({ text: 'ok ', spans: [] })
+    const joined = build([
+      prompt('u1'),
+      chunk('k1', 1, 'ok \u001b[1;3'),
+      chunk('k2', 2, '1merror\u001b[0m\n'),
+    ])
+    expect(styledText(joined.turns[0]!.entries)).toEqual({ text: 'ok error\n', spans: ['error'] })
   })
 
   test('output past the display bound keeps its start and says that later output is not shown', () => {

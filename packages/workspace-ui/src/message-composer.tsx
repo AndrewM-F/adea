@@ -1,5 +1,5 @@
 import type { AgentSummary, ArtifactSummary, ConversationParticipantRef } from '@adea-ai/types'
-import { AtSign, Mic, MicOff, X } from 'lucide-solid'
+import { AtSign, Check, Mic, MicOff } from 'lucide-solid'
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
 import {
@@ -9,9 +9,10 @@ import {
   MessageComposer as SharedMessageComposer,
 } from '@adea-ai/ui/components/conversation'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
+import { Attachment, AttachmentList } from '@adea-ai/ui/components/ui/attachment'
 import { Spinner } from '@adea-ai/ui/components/ui/spinner'
 import type { TranscriptionProvider, TranscriptionSession, TranscriptionState } from './platform'
+import { artifactAttachment } from './artifact-attachment'
 import { keyedRows } from './keyed-rows'
 import { mergeTranscription } from './transcription'
 import { createClientRequestId } from './request-id'
@@ -117,6 +118,9 @@ export function MessageComposer(props: {
     }
   }
 
+  const detach = (artifactId: string) =>
+    setAttachmentIds((ids) => ids.filter((id) => id !== artifactId))
+
   const insertMention = (agent: AgentSummary) => {
     props.onDraftChange(props.draft.replace(/@[^\n]*$/, `@${agent.name} `))
     focusDraft('end')
@@ -213,33 +217,21 @@ export function MessageComposer(props: {
         menu={
           <>
             <Show when={attachmentIds().length}>
-              <div
-                class="border-border flex flex-wrap gap-1.5 border-b p-1.5"
-                aria-label="Selected attachments"
-              >
-                <For each={attachmentIds()}>
-                  {(artifactId) => {
-                    const artifact = () => props.artifacts.find(({ id }) => id === artifactId)
-                    const name = artifact()?.filename ?? 'Artifact'
-                    return (
-                      <span class="bg-primary-subtle inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs">
-                        {name}
-                        <ActionButton
-                          type="button"
-                          variant="ghost"
-                          size="icon-2xs"
-                          tooltip={`Remove ${name}`}
-                          aria-label={`Remove ${name}`}
-                          onClick={() =>
-                            setAttachmentIds((ids) => ids.filter((id) => id !== artifactId))
-                          }
-                        >
-                          <X aria-hidden="true" />
-                        </ActionButton>
-                      </span>
-                    )
-                  }}
-                </For>
+              <div class="border-border border-b p-1.5">
+                <AttachmentList aria-label="Selected attachments">
+                  <For each={attachmentIds()}>
+                    {(artifactId) => (
+                      <li class="min-w-0">
+                        <Attachment
+                          {...artifactAttachment(
+                            props.artifacts.find(({ id }) => id === artifactId)
+                          )}
+                          onRemove={() => detach(artifactId)}
+                        />
+                      </li>
+                    )}
+                  </For>
+                </AttachmentList>
               </div>
             </Show>
             <Show when={mentionSuggestions().length}>
@@ -276,21 +268,36 @@ export function MessageComposer(props: {
                     Attach Artifact
                   </div>
                   <For each={artifactRows()}>
-                    {(entry) => (
-                      <Checkbox
-                        label={<span>{entry.item().filename}</span>}
-                        description={<small>{entry.item().availability}</small>}
-                        checked={attachmentIds().includes(entry.item().id)}
-                        disabled={entry.item().availability !== 'available'}
-                        onChange={(checked: boolean) =>
-                          setAttachmentIds((ids) =>
-                            checked
-                              ? [...ids, entry.item().id]
-                              : ids.filter((id) => id !== entry.item().id)
-                          )
-                        }
-                      />
-                    )}
+                    {(entry) => {
+                      const attached = () => attachmentIds().includes(entry.item().id)
+                      const attachment = () => artifactAttachment(entry.item())
+                      return (
+                        <ComposerMenuItem
+                          type="button"
+                          aria-pressed={attached()}
+                          disabled={attachment().status !== 'ready'}
+                          onClick={() =>
+                            attached()
+                              ? detach(entry.item().id)
+                              : setAttachmentIds((ids) => [...ids, entry.item().id])
+                          }
+                        >
+                          <span class="min-w-0 flex-1 truncate">{attachment().name}</span>
+                          <Show
+                            when={attachment().statusLabel}
+                            fallback={
+                              <Show when={attached()}>
+                                <Check aria-hidden="true" />
+                              </Show>
+                            }
+                          >
+                            {(statusLabel) => (
+                              <small class="text-muted-foreground">{statusLabel()}</small>
+                            )}
+                          </Show>
+                        </ComposerMenuItem>
+                      )
+                    }}
                   </For>
                 </ComposerMenu>
               </Show>

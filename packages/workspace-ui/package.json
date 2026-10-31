@@ -69,6 +69,13 @@
       "import": "./dist/global-workspace-rail.js",
       "default": "./dist/global-workspace-rail.js"
     },
+    "./approval-requests": {
+      "types": "./dist/approval-requests.d.ts",
+      "solid": "./src/approval-requests.tsx",
+      "development": "./src/approval-requests.tsx",
+      "import": "./dist/approval-requests.js",
+      "default": "./dist/approval-requests.js"
+    },
     "./workspace-breadcrumbs": {
       "types": "./dist/workspace-breadcrumbs.d.ts",
       "solid": "./src/workspace-breadcrumbs.tsx",
@@ -82,6 +89,13 @@
       "development": "./src/agent-threads.tsx",
       "import": "./dist/agent-threads.js",
       "default": "./dist/agent-threads.js"
+    },
+    "./lead-turn-transcript": {
+      "types": "./dist/lead-turn-transcript.d.ts",
+      "solid": "./src/lead-turn-transcript.tsx",
+      "development": "./src/lead-turn-transcript.tsx",
+      "import": "./dist/lead-turn-transcript.js",
+      "default": "./dist/lead-turn-transcript.js"
     },
     "./workspace-settings": {
       "types": "./dist/workspace-settings.d.ts",
