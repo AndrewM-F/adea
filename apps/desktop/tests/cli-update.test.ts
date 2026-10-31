@@ -418,10 +418,11 @@ describe('adea update policy', () => {
       channel: 'daily',
       platform: 'darwin',
       arch: 'arm64',
+      feed: 'https://adea.dev/releases/adea/',
     })
     expect([...trust.keys]).toEqual([['k', 'AAAA']])
     // The shipped policy uses the desktop release key.
-    expect([...cliUpdateTrust('linux-x64', 'stable').keys.keys()]).toEqual(['adea-desktop-2026'])
+    expect([...cliUpdateTrust('linux-x64', 'stable').keys.keys()]).toEqual(['adea-desktop-2026b'])
     expect(cliDiscoveryName('dev', 'windows-x64')).toBe('cli-dev-windows-x64.json')
   })
 

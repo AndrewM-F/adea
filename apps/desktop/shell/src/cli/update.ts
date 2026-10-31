@@ -86,6 +86,7 @@ export function cliUpdateTrust(
     channel,
     platform: os,
     arch,
+    feed: `${releaseConfig.releaseFeed.base}${releaseConfig.releaseFeed.app}/`,
     keys: new Map(Object.entries(keys)),
   }
 }
