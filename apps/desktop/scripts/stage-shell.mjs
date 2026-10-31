@@ -39,7 +39,7 @@ export async function stageShellBuildInputs(env = process.env) {
   await stagePiHostBundle()
 }
 
-const PI_HOST_RELEASES = 'https://github.com/adea-ai/control-plane/releases/download'
+const PI_HOST_RELEASES = 'https://adea.dev/releases/control-plane'
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
 /**

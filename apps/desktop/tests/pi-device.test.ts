@@ -1001,7 +1001,7 @@ describe('the build stages exactly the pinned pi-host bundle', () => {
       }
       const target = await stagePiHostBundle({ pin, directory, fetchImpl })
       expect(urls).toEqual([
-        'https://github.com/adea-ai/control-plane/releases/download/workspace-v1.134.0/pi-host.js',
+        'https://adea.dev/releases/control-plane/workspace-v1.134.0/pi-host.js',
       ])
       expect(readFileSync(target)).toEqual(bytes)
       // A staged file at the pin is reused without a download.
