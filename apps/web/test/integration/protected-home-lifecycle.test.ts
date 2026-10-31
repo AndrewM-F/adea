@@ -40,7 +40,7 @@ import {
   workspaces,
   type DatabaseConnection,
 } from '@adea-ai/db'
-import type { AgentSummary } from '@adea-ai/types'
+import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary } from '@adea-ai/types'
 
 import {
   createTemporaryCredential,
@@ -447,7 +447,11 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
     expect(lead).toMatchObject({
       isWorkspaceLead: true,
       lifecycleState: 'active',
-      profile: { id: 'workspace-lead-unconfigured', state: 'missing' },
+      profile: {
+        id: DEVICE_LEAD_PROFILE_PIN.profileId,
+        version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+        state: 'available',
+      },
       workspaceId: home.id,
     })
 
@@ -461,15 +465,14 @@ describe('protected Home lifecycle route flow (#1214, #1175)', () => {
       await connection.db.select().from(agents).where(eq(agents.workspaceId, home.id))
     ).toHaveLength(1)
 
-    // The W6 readiness contract reads the backend's record: the lead is not ready,
-    // because no approved profile and no eligible funding source exist yet.
+    // The W6 readiness contract reads the backend's record: the lead carries the
+    // built-in device profile, and is not ready because no eligible model exists yet.
     const setup = projectWorkspaceLeadSetup({
       connections: null,
       defaults: null,
       lead,
     })
-    expect(setup.state).toBe('unconfigured')
-    expect(setup.detail).toBe('Choose an approved profile for the workspace lead in Customize.')
+    expect(setup.state).toBe('funding_blocked')
 
     // The audience is the workspace's membership, and the placement stays unknown:
     // the backend binds no execution target and infers none.

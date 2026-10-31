@@ -1,4 +1,4 @@
-import type { AgentSummary, UserPrincipalRef } from '@adea-ai/types'
+import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary, type UserPrincipalRef } from '@adea-ai/types'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import { AgentPersonaPolicyError, decideAgentPersonaChange } from './agent-persona-policy'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
@@ -177,7 +177,11 @@ export async function createAgent(
   })
 }
 
-/** Provision identity only. No catalog lookup, model selection or inference occurs here. */
+/**
+ * Provision identity only. No catalog lookup, model selection or inference occurs here.
+ * The lead is pinned to the built-in Octy profile the device Pi host publishes, so a fresh
+ * workspace's lead conversation resolves on the user's machine without a hosted catalog entry.
+ */
 export async function ensureWorkspaceLead(
   database: AgentHqDatabase,
   workspaceId: string,
@@ -204,9 +208,9 @@ export async function ensureWorkspaceLead(
         isWorkspaceLead: true,
         name: 'Workspace lead',
         roleSummary: 'Coordinates work in this workspace',
-        profileId: 'workspace-lead-unconfigured',
-        profileVersion: 'unconfigured',
-        profileState: 'missing',
+        profileId: DEVICE_LEAD_PROFILE_PIN.profileId,
+        profileVersion: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+        profileState: 'available',
       })
       .returning()
     if (!created) throw new Error('Agent creation failed')

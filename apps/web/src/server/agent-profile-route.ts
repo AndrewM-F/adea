@@ -2,7 +2,7 @@ import type { ApiAgentProfileInput, ApiAgentResponse } from '@adea-ai/api-client
 import type { AgentSummary, UserPrincipalRef } from '@adea-ai/types'
 import type { AdminRouteDependencies } from './control-plane-admin-routes'
 import { ControlPlaneProxyError, adminCorrelation } from './control-plane-client'
-import { resolveAgentProfilePin } from './agent-profile-pin'
+import { admitAgentProfilePin } from './agent-profile-pin'
 import { parseAgentProfileChange } from './agent-profile-request'
 
 type Dependencies = AdminRouteDependencies &
@@ -54,7 +54,7 @@ export async function handleAgentProfileChange(
       409
     )
   try {
-    await resolveAgentProfilePin(input, adminCorrelation(request), dependencies.hop(workspaceId))
+    await admitAgentProfilePin(input, adminCorrelation(request), dependencies.hop(workspaceId))
     const payload: ApiAgentResponse = {
       agent: await dependencies.persist(workspaceId, agentId, resolution.principal, input),
     }

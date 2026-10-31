@@ -4,7 +4,7 @@ import type { ApiAgentCreateInput, ApiAgentResponse } from '@adea-ai/api-client'
 import { createAgent, listAgentsForUser } from '@adea-ai/db'
 import { applicationDatabase } from '../../../../../../server/database'
 import { isAgentProfilePin } from '../../../../../../server/agent-profile-request'
-import { resolveAgentProfilePin } from '../../../../../../server/agent-profile-pin'
+import { admitAgentProfilePin } from '../../../../../../server/agent-profile-pin'
 import { withAgentProfileAvailability } from '../../../../../../server/agent-profile-availability'
 import {
   adminCorrelation,
@@ -84,7 +84,7 @@ async function post(request: Request, { params }: Context) {
   )
     return workspaceInvalidRequestResponse(request)
   try {
-    await resolveAgentProfilePin(input, adminCorrelation(request), {
+    await admitAgentProfilePin(input, adminCorrelation(request), {
       resolveControlPlaneScope: controlPlaneScopeResolver(workspaceId),
     })
     const payload: ApiAgentResponse = {

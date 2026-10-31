@@ -259,7 +259,11 @@ test('an eligible model can be chosen for a role, and the saved default names it
   await expect(defaultTrigger(page, 'Workspace Lead')).toContainText(
     'fixture-provider · fixture-model'
   )
-  await expect(page.getByText('No model selected')).toHaveCount(2)
+  // The lead's first model also becomes the child default, so the lead can delegate.
+  await expect(defaultTrigger(page, 'Workspace Threads')).toContainText(
+    'fixture-provider · fixture-model'
+  )
+  await expect(page.getByText('No model selected')).toHaveCount(1)
   const calls = await callsOf(page, 'setWorkspaceModelDefaults')
   expect(calls).toHaveLength(1)
   expect(calls[0]?.input).toMatchObject({
@@ -267,6 +271,43 @@ test('an eligible model can be chosen for a role, and the saved default names it
     input: {
       expectedRevision: 0,
       lead: { connectionRef: CONNECTION_REF, providerModel: 'fixture-model' },
+      child: { connectionRef: CONNECTION_REF, providerModel: 'fixture-model' },
+    },
+  })
+  expect(errors).toEqual([])
+})
+
+test('choosing a lead model keeps a saved child default', async ({ page }) => {
+  const child = { connectionRef: CONNECTION_REF, providerModel: 'fixture-child' }
+  const errors = await mount(
+    page,
+    scenario({
+      inventory: inventory([
+        connection([
+          { providerModel: 'fixture-model', readiness: READY },
+          { providerModel: 'fixture-child', readiness: READY },
+        ]),
+      ]),
+      defaults: { availability: 'available', canManage: true, defaults: { revision: 2, child } },
+    })
+  )
+
+  await defaultTrigger(page, 'Workspace Lead').click()
+  await page.getByRole('option', { name: 'fixture-provider · fixture-model', exact: true }).click()
+
+  await expect(defaultTrigger(page, 'Workspace Lead')).toContainText(
+    'fixture-provider · fixture-model'
+  )
+  await expect(defaultTrigger(page, 'Workspace Threads')).toContainText(
+    'fixture-provider · fixture-child'
+  )
+  const calls = await callsOf(page, 'setWorkspaceModelDefaults')
+  expect(calls).toHaveLength(1)
+  expect(calls[0]?.input).toMatchObject({
+    input: {
+      expectedRevision: 2,
+      lead: { connectionRef: CONNECTION_REF, providerModel: 'fixture-model' },
+      child,
     },
   })
   expect(errors).toEqual([])

@@ -136,7 +136,7 @@ test('Home bootstraps, provisions its lead once, and the server refuses to delet
   // Agents entry: the structural lead is provisioned because none exists.
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
   const status = page.locator('#workspace-main').getByTestId('lead-setup-state')
-  await expect(status).toHaveAttribute('data-state', 'unconfigured', { timeout: 60_000 })
+  await expect(status).toHaveAttribute('data-state', 'funding_blocked', { timeout: 60_000 })
   await expect(page.getByRole('heading', { name: 'Workspace lead', exact: true })).toBeVisible()
   const leads = await leadsIn(home.id)
   expect(leads).toHaveLength(1)
@@ -146,7 +146,7 @@ test('Home bootstraps, provisions its lead once, and the server refuses to delet
   requests.reset()
   await page.reload()
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
-  await expect(status).toHaveAttribute('data-state', 'unconfigured', { timeout: 60_000 })
+  await expect(status).toHaveAttribute('data-state', 'funding_blocked', { timeout: 60_000 })
   expect(
     requests.seen.filter((entry) => entry.method === 'POST' && entry.url.endsWith('/agents/lead'))
   ).toEqual([])
@@ -196,7 +196,7 @@ test('a blank optional workspace gets its own lead and copies nothing from Home'
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
   await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured',
+    'funding_blocked',
     { timeout: 60_000 }
   )
   const homeLead = (await leadsIn(home.id))[0]!
@@ -233,7 +233,7 @@ test('a blank optional workspace gets its own lead and copies nothing from Home'
   })
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
   const status = page.locator('#workspace-main').getByTestId('lead-setup-state')
-  await expect(status).toHaveAttribute('data-state', 'unconfigured', { timeout: 60_000 })
+  await expect(status).toHaveAttribute('data-state', 'funding_blocked', { timeout: 60_000 })
   const blankLeads = await leadsIn(blankId)
   expect(blankLeads).toHaveLength(1)
   expect(blankLeads[0]!.id).not.toBe(homeLead.id)
@@ -267,7 +267,7 @@ test('two entries provision one lead, and a repeated provisioning call returns t
   for (const page of [first, second]) {
     await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
       'data-state',
-      'unconfigured',
+      'funding_blocked',
       { timeout: 60_000 }
     )
   }
@@ -303,7 +303,7 @@ test('browsing makes no model inference or execution request and writes no execu
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
   await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured',
+    'funding_blocked',
     { timeout: 60_000 }
   )
   const before = await executionFootprint(home.id)
@@ -345,8 +345,8 @@ test('without an approved machine the lead stays blocked before a key, with no h
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
   const main = page.locator('#workspace-main')
   const status = main.getByTestId('lead-setup-state')
-  await expect(status).toHaveAttribute('data-state', 'unconfigured', { timeout: 60_000 })
-  // Without an approved profile, a provider key on the machine and a bound target, nothing
+  await expect(status).toHaveAttribute('data-state', 'funding_blocked', { timeout: 60_000 })
+  // Without a ready model, a provider key on the machine and a bound target, nothing
   // reads as ready, and placement is never inferred.
   await expect(main.getByText('setup_ready')).toHaveCount(0)
   await expect(status).not.toHaveAttribute('data-state', 'setup_ready')

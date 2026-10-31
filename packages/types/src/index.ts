@@ -10,6 +10,7 @@ import {
 export * from './agent-profile-execution'
 export * from './artifact-reference'
 export * from './desktop-permissions'
+export * from './device-lead-profile'
 export * from './execution-location'
 export * from './group-participation'
 export * from './management'

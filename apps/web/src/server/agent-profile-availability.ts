@@ -1,5 +1,5 @@
 /** Response-local checks. Catalog state is never persisted as an Agent pin mutation. */
-import type { AgentProfileState, AgentSummary } from '@adea-ai/types'
+import { isDeviceLeadProfilePin, type AgentProfileState, type AgentSummary } from '@adea-ai/types'
 import { resolveAgentProfilePin } from './agent-profile-pin'
 import { isAgentProfilePin } from './agent-profile-request'
 import {
@@ -35,6 +35,13 @@ export async function withAgentProfileAvailability(
       agent.profile.version === 'unconfigured'
     ) {
       states.set(key, 'missing')
+      continue
+    }
+    // The device Pi host publishes this pin; the hosted catalog never holds it.
+    if (
+      isDeviceLeadProfilePin({ profileId: agent.profile.id, profileVersion: agent.profile.version })
+    ) {
+      states.set(key, 'available')
       continue
     }
     states.set(key, 'unavailable')

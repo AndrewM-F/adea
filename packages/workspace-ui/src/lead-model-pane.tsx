@@ -22,7 +22,7 @@ import {
 } from '@adea-ai/ui/components/ui/select'
 import { createMemo, createSignal, For, Show } from 'solid-js'
 import { createClientRequestId } from './request-id'
-import { projectModelReadiness } from './lead-model-state'
+import { modelDefaultsChoices, projectModelReadiness } from './lead-model-state'
 import { markWorkspaceLeadChanged } from './workspace-lead-revision'
 import { WorkspaceLeadStatus } from './workspace-lead-status'
 
@@ -35,7 +35,7 @@ const roles: readonly { role: ApiModelRole; label: string; help: string }[] = [
   {
     role: 'child',
     label: 'Workspace Threads',
-    help: 'The model for agents the lead delegates to in workspace threads.',
+    help: 'The model for agents the lead delegates to in workspace threads. Until one is chosen, it follows the first lead model.',
   },
   {
     role: 'direct',
@@ -136,11 +136,8 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
     setNotice(undefined)
     try {
       await save.mutateAsync({
-        ...(page?.defaults?.lead ? { lead: page.defaults.lead } : {}),
-        ...(page?.defaults?.child ? { child: page.defaults.child } : {}),
-        ...(page?.defaults?.direct ? { direct: page.defaults.direct } : {}),
+        ...modelDefaultsChoices(page?.defaults, role, choice),
         expectedRevision: page?.defaults?.revision ?? 0,
-        [role]: choice,
         idempotencyKey: createClientRequestId(),
       })
       // Marked even if this pane was disposed mid-save: the default is persisted.

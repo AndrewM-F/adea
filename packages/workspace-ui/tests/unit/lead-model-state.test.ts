@@ -8,6 +8,7 @@ import type {
 import {
   MODEL_READINESS_REASON_CODES,
   blockedFundingMessage,
+  modelDefaultsChoices,
   modelReadinessRemedy,
   projectModelFunding,
   projectModelReadiness,
@@ -325,4 +326,23 @@ test('a calendar-invalid future expiry is not normalized into fresh funding', ()
   expect(projectFunding({ ...funding, expiresAt: '2027-02-31T12:00:00.000Z' }).state).toBe(
     'blocked'
   )
+})
+
+test('the lead model also becomes the child default until a child is chosen', () => {
+  const other = { connectionRef, providerModel: 'other-model' }
+  expect(modelDefaultsChoices({ revision: 0 }, 'lead', choice)).toEqual({
+    lead: choice,
+    child: choice,
+  })
+  expect(modelDefaultsChoices(null, 'lead', choice)).toEqual({ lead: choice, child: choice })
+  // A saved child choice is never replaced by a lead change.
+  expect(modelDefaultsChoices({ revision: 3, child: other }, 'lead', choice)).toEqual({
+    lead: choice,
+    child: other,
+  })
+  // Other roles change only themselves and keep every saved choice.
+  expect(
+    modelDefaultsChoices({ revision: 3, lead: other, direct: other }, 'child', choice)
+  ).toEqual({ lead: other, child: choice, direct: other })
+  expect(modelDefaultsChoices({ revision: 3 }, 'direct', choice)).toEqual({ direct: choice })
 })
