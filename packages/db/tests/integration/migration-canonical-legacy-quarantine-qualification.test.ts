@@ -138,14 +138,27 @@ function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex')
 }
 
+/**
+ * A table's rows as canonical JSON. Later migrations in the cutover folder add columns (0068 adds
+ * `messages.body_sealed`), so the cutover evidence is read over the columns the table had before it:
+ * 0058 must preserve every value that existed, and a column it never saw is not its change.
+ */
 async function tableEvidence(
   database: AgentHqDatabase,
-  table: EvidenceTable
+  table: EvidenceTable | 'legacy_audience_quarantine',
+  columns?: readonly string[]
 ): Promise<TableEvidence> {
   return database.transaction(async (tx) => {
     await tx.execute(sql`set local time zone 'UTC'`)
+    const projection = columns
+      ? `(select jsonb_object_agg(key, value) from jsonb_each(to_jsonb(t)) where key in (${columns
+          .map((column) => `'${column}'`)
+          .join(', ')}))`
+      : 'to_jsonb(t)'
     const rows = (await tx.execute(
-      sql.raw(`select to_jsonb(t)::text as row_json from app.${table} t order by to_jsonb(t)::text`)
+      sql.raw(
+        `select ${projection}::text as row_json from app.${table} t order by ${projection}::text`
+      )
     )) as unknown as readonly { row_json: string }[]
     return {
       count: rows.length,
@@ -154,16 +167,41 @@ async function tableEvidence(
   })
 }
 
+async function evidenceColumns(
+  database: AgentHqDatabase
+): Promise<Readonly<Record<EvidenceTable, readonly string[]>>> {
+  const rows = (await database.execute(sql`
+    select table_name, column_name from information_schema.columns
+    where table_schema = 'app' and table_name in (${sql.join(
+      EVIDENCE_TABLES.map((table) => sql`${table}`),
+      sql`, `
+    )})
+    order by table_name, column_name
+  `)) as unknown as readonly { table_name: EvidenceTable; column_name: string }[]
+  const columns = Object.fromEntries(EVIDENCE_TABLES.map((table) => [table, [] as string[]]))
+  for (const row of rows) columns[row.table_name]!.push(row.column_name)
+  return columns as Record<EvidenceTable, string[]>
+}
+
 async function evidenceMatrix(
   database: AgentHqDatabase,
-  includeQuarantine: boolean
+  includeQuarantine: boolean,
+  columns?: Readonly<Record<EvidenceTable, readonly string[]>>
 ): Promise<Readonly<Record<string, TableEvidence>>> {
-  const tables = includeQuarantine
-    ? [...EVIDENCE_TABLES, 'legacy_audience_quarantine' as const]
-    : [...EVIDENCE_TABLES]
-  const entries = await Promise.all(
-    tables.map(async (table) => [table, await tableEvidence(database, table)] as const)
-  )
+  const entries = await Promise.all([
+    ...EVIDENCE_TABLES.map(
+      async (table) => [table, await tableEvidence(database, table, columns?.[table])] as const
+    ),
+    ...(includeQuarantine
+      ? [
+          (async () =>
+            [
+              'legacy_audience_quarantine',
+              await tableEvidence(database, 'legacy_audience_quarantine'),
+            ] as const)(),
+        ]
+      : []),
+  ])
   return Object.fromEntries(entries)
 }
 
@@ -778,6 +816,7 @@ describe.skipIf(!provisioned)(
       `)
       )
 
+      const preCutoverColumns = await evidenceColumns(database.db)
       const preCutover = await evidenceMatrix(database.db, false)
       const beforeSnapshot = await capture(database.db, 'before-0058')
       const beforeQuarantineDomain = beforeSnapshot.domains.find(
@@ -833,7 +872,7 @@ describe.skipIf(!provisioned)(
         removedUserId: seed.removedUserId,
         workspaceId: seed.workspaceId,
       })
-      const afterCutover = await evidenceMatrix(database.db, true)
+      const afterCutover = await evidenceMatrix(database.db, true, preCutoverColumns)
       const afterSnapshot = await capture(database.db, 'after-0058')
       const quarantineRecords =
         afterSnapshot.document.sections.legacyAudienceQuarantine?.records ?? []

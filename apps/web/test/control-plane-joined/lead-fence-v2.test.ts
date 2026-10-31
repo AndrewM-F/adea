@@ -1434,7 +1434,7 @@ describe('joined #1220 × control-plane fence-v2 consumer proof', () => {
           tenant.intentId,
           tenant.actor.principal,
           binding,
-          'Answer',
+          { bodyText: 'Answer' },
           async () => {}
         )
       ).rejects.toThrow('LEAD_TURN_FENCED')
@@ -1912,7 +1912,7 @@ describe('joined #1220 × control-plane fence-v2 consumer proof', () => {
             intent,
             as,
             { intentId: intent, ...binding },
-            'Answer',
+            { bodyText: 'Answer' },
             async () => {}
           ),
       }

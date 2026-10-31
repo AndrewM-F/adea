@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
-import { withCurrentLeadTurnProduct, type CurrentLeadTurnProduct } from './lead-turn-product'
+import {
+  leadPromptBody,
+  withCurrentLeadTurnProduct,
+  type CurrentLeadTurnProduct,
+} from './lead-turn-product'
 import { withAuthorizedLeadTurn } from './lead-turns'
 import { channels } from './schema/conversations'
 
@@ -22,6 +26,7 @@ type Product = Pick<
   | 'profileVersion'
   | 'profileRevision'
   | 'prompt'
+  | 'sealedPrompt'
 >
 
 /** Internal canonical JSON for this closed, JSON-only component. */
@@ -55,7 +60,10 @@ function component(product: Product) {
     source: {
       ref: `message:${product.messageId}`,
       revision: product.messageVersion,
-      contentDigest: digest(product.prompt),
+      // A sealed prompt is attested by its seal; Adea cannot read the text.
+      contentDigest: digest(
+        product.prompt ?? (product.sealedPrompt ? canonical(product.sealedPrompt) : '')
+      ),
     },
     scope: {
       workspaceId: product.workspaceId,
@@ -146,8 +154,7 @@ export async function withCurrentLeadInputComponentAccess<T>(
           message.executionRef ||
           message.externalSessionRef ||
           message.bodyContentRefId ||
-          !message.bodyText?.trim() ||
-          message.bodyText.length > 1_000_000 ||
+          !leadPromptBody(message) ||
           message.channelId !== intent.channelId
         )
           return undefined
@@ -173,7 +180,7 @@ export async function withCurrentLeadInputComponentAccess<T>(
           profileId: intent.profileId,
           profileVersion: intent.profileVersion,
           profileRevision: intent.profileRevision,
-          prompt: message.bodyText,
+          ...leadPromptBody(message)!,
         })
         if (canonical(current) !== canonical(expected)) return undefined
         return disclose(current)

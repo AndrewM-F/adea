@@ -426,7 +426,7 @@ describe.skipIf(!databaseUrl)('pinned fence v2 on the real product handler', () 
         f.intentId,
         f.actor.principal,
         f.binding,
-        'Answer',
+        { bodyText: 'Answer' },
         async () => {}
       )
     ).rejects.toThrow('LEAD_TURN_FENCED')

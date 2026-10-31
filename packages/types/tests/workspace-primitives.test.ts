@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   isPrincipalRef,
+  isSealedMessageBody,
   isSidebarGroupMode,
   isUserPrincipalRef,
   isWorkspaceAccent,
@@ -92,5 +93,43 @@ describe('public workspace primitive guards', () => {
       isWorkspaceLogoImage(prefix + 'A'.repeat(WORKSPACE_LOGO_IMAGE_MAX_LENGTH - prefix.length))
     ).toBe(true)
     expect(isWorkspaceLogoImage(prefix + 'A'.repeat(WORKSPACE_LOGO_IMAGE_MAX_LENGTH))).toBe(false)
+  })
+})
+
+describe('sealed message bodies', () => {
+  const sealed = {
+    workspaceId: 'workspace-1',
+    messageId: 'message-1',
+    field: 'prompt',
+    ckv: 1,
+    nonce: 'AAAAAAAAAAAAAAAA',
+    ciphertext: 'c2VhbGVk',
+  }
+
+  test.each([['prompt'], ['answer'], ['conclusion:dlg_01HZY3V7K2M9QW8E4R6T5Y0P1A']])(
+    'accepts a well-formed %s seal',
+    (field) => {
+      expect(isSealedMessageBody({ ...sealed, field })).toBe(true)
+    }
+  )
+
+  test.each([
+    ['a non-object', 'sealed'],
+    ['null', null],
+    ['an array', []],
+    ['an extra field', { ...sealed, plaintext: 'leak' }],
+    ['a missing field', { ...sealed, nonce: undefined }],
+    ['a bad workspace id', { ...sealed, workspaceId: 'has space' }],
+    ['a bad message id', { ...sealed, messageId: '' }],
+    ['an unknown field', { ...sealed, field: 'title' }],
+    ['a malformed conclusion', { ...sealed, field: 'conclusion:job_1' }],
+    ['a zero key version', { ...sealed, ckv: 0 }],
+    ['a fractional key version', { ...sealed, ckv: 1.5 }],
+    ['a short nonce', { ...sealed, nonce: 'AAAA' }],
+    ['a padded nonce', { ...sealed, nonce: 'AAAAAAAAAAAAAA==' }],
+    ['a non-base64url ciphertext', { ...sealed, ciphertext: 'not+url/safe' }],
+    ['an oversized ciphertext', { ...sealed, ciphertext: 'A'.repeat(1_400_001) }],
+  ])('rejects %s', (_, value) => {
+    expect(isSealedMessageBody(value)).toBe(false)
   })
 })

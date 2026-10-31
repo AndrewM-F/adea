@@ -56,8 +56,58 @@ test('publication gate receives the exact canonical output digest under publicat
   expect(digest).not.toBe(`sha256:${createHash('sha256').update(text.trim()).digest('hex')}`)
   expect(f.calls).toContain('publish')
 })
+test('a sealed answer is published as sealed for the prompt, attested by the seal digest', async () => {
+  const f = fixture()
+  await f.service.prepare(scope)
+  await f.service.dispatch(scope)
+  const seal = { ckv: 2, nonce: 'n'.repeat(16), ciphertext: 'c'.repeat(40) }
+  f.adapter.status = async () => ({
+    ...binding,
+    state: 'completed',
+    status: { observedAt: '2026-10-08T00:00:00Z', result: { output: { sealed: seal } } },
+  })
+  let digest: unknown
+  f.adapter.assertPublicationCurrent = async (input) => {
+    digest = Reflect.get(input, 'resultContentDigest')
+  }
+  await f.service.status(scope)
+  // The machine's canonical JSON of the seal: keys in order, nothing else.
+  expect(digest).toBe(
+    `sha256:${createHash('sha256')
+      .update('{"ciphertext":"' + seal.ciphertext + '","ckv":2,"nonce":"' + seal.nonce + '"}')
+      .digest('hex')}`
+  )
+  expect(f.published).toEqual([
+    {
+      bodySealed: {
+        workspaceId: authority.controlPlaneWorkspaceId,
+        messageId: authority.messageId,
+        field: 'answer',
+        ...seal,
+      },
+    },
+  ])
+})
+
+test('a malformed sealed answer is withheld', async () => {
+  const f = fixture()
+  await f.service.prepare(scope)
+  await f.service.dispatch(scope)
+  f.adapter.status = async () => ({
+    ...binding,
+    state: 'completed',
+    status: {
+      observedAt: '2026-10-08T00:00:00Z',
+      result: { output: { sealed: { ckv: 2, nonce: 'short', ciphertext: 'c', text: 'x' } } },
+    },
+  })
+  await f.service.status(scope)
+  expect(f.published).toEqual([])
+})
+
 function fixture() {
   const calls: string[] = []
+  const published: unknown[] = []
   let observed: Record<string, unknown> | undefined
   const store: LeadRuntimeStore = {
     async authorize() {
@@ -96,7 +146,8 @@ function fixture() {
       // Stored once by the first request; a retry reads the same instant.
       observed = { cancelRequestedAt: '2026-10-08T00:01:00.000Z', ...observed } as never
     },
-    async publish(_scope, _binding, _text, check) {
+    async publish(_scope, _binding, body, check) {
+      published.push(body)
       calls.push('publication-lock')
       await check()
       calls.push('publish')
@@ -128,6 +179,7 @@ function fixture() {
   }
   return {
     calls,
+    published,
     store,
     adapter,
     service: createLeadTurnRuntime({

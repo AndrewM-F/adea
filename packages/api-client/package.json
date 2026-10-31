@@ -41,6 +41,11 @@
       "development": "./src/relay-lead.ts",
       "import": "./dist/relay-lead.js"
     },
+    "./relay-content": {
+      "types": "./dist/relay-content.d.ts",
+      "development": "./src/relay-content.ts",
+      "import": "./dist/relay-content.js"
+    },
     "./relay-lead-turn": {
       "types": "./dist/relay-lead-turn.d.ts",
       "development": "./src/relay-lead-turn.ts",
@@ -70,7 +75,7 @@
     "typecheck": "bun check -p tsconfig.json"
   },
   "dependencies": {
-    "@adea-ai/runtime-gateway-protocol": "1.13.0",
+    "@adea-ai/runtime-gateway-protocol": "1.14.0",
     "@adea-ai/types": "workspace:*"
   }
 }

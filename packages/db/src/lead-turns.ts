@@ -294,8 +294,10 @@ export async function createLeadTurn(
   const allowed = new Set([
     'artifactIds',
     'bodyContentRefId',
+    'bodySealed',
     'bodyText',
     'handoffTarget',
+    'id',
     'idempotencyKey',
     'mentions',
     'requestedModelSelections',

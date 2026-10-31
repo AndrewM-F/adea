@@ -1,0 +1,3 @@
+ALTER TABLE "app"."messages" DROP CONSTRAINT "messages_body_available_or_deleted";--> statement-breakpoint
+ALTER TABLE "app"."messages" ADD COLUMN "body_sealed" jsonb;--> statement-breakpoint
+ALTER TABLE "app"."messages" ADD CONSTRAINT "messages_body_available_or_deleted" CHECK ("app"."messages"."deleted_at" is not null or "app"."messages"."body_text" is not null or "app"."messages"."body_content_ref_id" is not null or "app"."messages"."body_sealed" is not null);

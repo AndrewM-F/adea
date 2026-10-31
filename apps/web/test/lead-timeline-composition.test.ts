@@ -48,10 +48,10 @@ async function fixture() {
       return stored
     },
     cancelRequested: async () => {},
-    publish: async (_scope, _binding, text, check) => {
+    publish: async (_scope, _binding, body, check) => {
       await check()
       if (!stored!.publishedMessageId) {
-        messages.push(text)
+        messages.push('bodyText' in body ? body.bodyText : '')
         stored = { ...stored!, publishedMessageId: crypto.randomUUID() }
       }
       return stored!.publishedMessageId!

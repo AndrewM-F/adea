@@ -3,8 +3,9 @@ import {
   isRetainedChildFailureCode,
   isRetainedChildRole,
   isRetainedChildTerminalState,
+  isSealedMessageBody,
 } from '@adea-ai/types'
-import type { UserPrincipalRef } from '@adea-ai/types'
+import type { SealedMessageBody, UserPrincipalRef } from '@adea-ai/types'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { createRuntimeResultMessage } from './conversations'
 import { leadChildOutcomeDigest } from './lead-child-outcome-digest'
@@ -31,6 +32,8 @@ export type LeadChildTerminalEvidence = Readonly<{
   state: 'completed' | 'failed' | 'cancelled'
   resultRef?: string
   conclusion?: string
+  /** The conclusion the machine sealed for the lead's prompt; Adea stores it without opening. */
+  sealedConclusion?: SealedMessageBody
   failureCode?: string
   publication: 'published'
 }>
@@ -47,7 +50,13 @@ function validated(evidence: LeadChildTerminalEvidence): LeadChildTerminalEviden
       ? !evidence.resultRef ||
         !artifactId.test(evidence.resultRef) ||
         evidence.failureCode !== undefined
-      : evidence.resultRef !== undefined || evidence.conclusion !== undefined) ||
+      : evidence.resultRef !== undefined ||
+        evidence.conclusion !== undefined ||
+        evidence.sealedConclusion !== undefined) ||
+    (evidence.sealedConclusion !== undefined &&
+      (evidence.conclusion !== undefined ||
+        !isSealedMessageBody(evidence.sealedConclusion) ||
+        evidence.sealedConclusion.field !== `conclusion:${evidence.delegationId}`)) ||
     (evidence.conclusion !== undefined &&
       (typeof evidence.conclusion !== 'string' ||
         evidence.conclusion.length < 1 ||
@@ -110,6 +119,9 @@ export function publishLeadChildTerminal(
           row.runtimeSessionId !== binding.runtimeSessionId
         )
           throw new Error('CHILD_PUBLICATION_WITHHELD')
+        // A sealed conclusion belongs to this turn's prompt, as its answer does.
+        if (evidence.sealedConclusion && evidence.sealedConclusion.messageId !== admitted.messageId)
+          throw new Error('CHILD_PUBLICATION_WITHHELD')
         await assertLeadTurnNotFenced(publicationTx, admitted.id, 'share')
         await assertCurrentGrant(publicationTx)
         // The addressed claims that carry this intent are decided under the canonical channel lock
@@ -147,7 +159,9 @@ export function publishLeadChildTerminal(
           { kind: 'user', userId: admitted.actorUserId },
           {
             sender: { kind: 'agent', agentId: admitted.agentId },
-            bodyText: summary(evidence),
+            ...(evidence.sealedConclusion
+              ? { bodySealed: evidence.sealedConclusion }
+              : { bodyText: summary(evidence) }),
             executionRef: row.executionId,
             externalSessionRef: row.runtimeSessionId,
             idempotencyKey: `lead-child:${admitted.id}:${evidence.delegationId}`,

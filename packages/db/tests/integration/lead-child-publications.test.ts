@@ -237,6 +237,32 @@ describe.skipIf(!databaseUrl)('Adea child terminal publication receipt', () => {
     ).toHaveLength(1)
   })
 
+  test("a sealed conclusion is stored unopened, bound to the turn's prompt and its child", async () => {
+    const f = await fixture()
+    const sealed = {
+      workspaceId: f.pin.workspaceId,
+      messageId: f.admitted.message.id,
+      field: `conclusion:${completed.delegationId}` as const,
+      ckv: 1,
+      nonce: 'A'.repeat(16),
+      ciphertext: 'c2VhbGVkLWNvbmNsdXNpb24',
+    }
+    // Bound to another prompt, another child, or beside a clear conclusion, it is withheld.
+    await expect(
+      f.publish({ ...completed, sealedConclusion: { ...sealed, messageId: crypto.randomUUID() } })
+    ).rejects.toThrow('CHILD_PUBLICATION_WITHHELD')
+    for (const evidence of [
+      { sealedConclusion: { ...sealed, field: `conclusion:${id('dlg', '9')}` as const } },
+      { sealedConclusion: sealed, conclusion: 'clear' },
+    ])
+      expect(() => f.publish({ ...completed, ...evidence })).toThrow('CHILD_PUBLICATION_WITHHELD')
+    const messageId = await f.publish({ ...completed, sealedConclusion: sealed })
+    expect(await f.publish({ ...completed, sealedConclusion: sealed })).toBe(messageId)
+    const [message] = await connection.db.select().from(messages).where(eq(messages.id, messageId))
+    expect(message?.bodyText).toBeNull()
+    expect(message?.bodySealed).toEqual(sealed)
+  })
+
   test('unbounded, control-bearing and unsuccessful conclusions are withheld', async () => {
     const f = await fixture()
     for (const conclusion of ['x'.repeat(1025), 'hidden\u202evalue', ' padded ']) {

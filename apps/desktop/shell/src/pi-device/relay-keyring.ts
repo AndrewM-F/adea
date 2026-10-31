@@ -14,6 +14,7 @@ import {
   signAuthorizedSenderKeyring,
   verifyAuthorizedSenderKeyring,
   type AuthorizedSenderKeyring,
+  type RelaySigningKeyPair,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import {
@@ -26,6 +27,7 @@ import {
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
 import type { PiDeviceIdentity } from './identity'
 import type { PiDevicePairing } from './pairing'
+import { contentKeyStatePath, publishContentKeyWraps } from './relay-content-keys'
 
 export type RelayKeyringPublication = 'not_primary' | 'published' | 'kept' | 'refused'
 
@@ -50,7 +52,27 @@ export async function publishPrimaryRelayKeyring(
 ): Promise<RelayKeyringPublication> {
   const current = await primaryKeyring(input)
   if (typeof current === 'string') return current
-  return publish(input, current.keyring)
+  const published = await publish(input, current.keyring)
+  if (published !== 'refused') await publishContentKeys(input, current)
+  return published
+}
+
+/** Wraps the workspace content key to every key in the newest keyring, rotating when needed. */
+function publishContentKeys(
+  input: KeyringInput,
+  current: Readonly<{ primary: RelaySigningKeyPair; keyring: AuthorizedSenderKeyring }>
+) {
+  return publishContentKeyWraps({
+    cloudOrigin: input.cloudOrigin,
+    workspaceId: input.workspaceId,
+    headers: desktopHeaders(input),
+    identity: input.identity,
+    keyring: current.keyring,
+    primary: current.primary,
+    statePath: contentKeyStatePath(input.statePath),
+    ...(input.now ? { now: input.now } : {}),
+    ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+  })
 }
 
 /** What the primary device's person compares before approving a session. */
@@ -148,6 +170,8 @@ export async function answerRelaySessionApprovals(
       // The request expires on its own; an approved key is already in the keyring.
     }
   }
+  if (approved > 0 && (await publishContentKeys(input, { ...current, keyring })) === 'refused')
+    return 'refused'
   return { approved, declined }
 }
 

@@ -7,7 +7,9 @@ import type {
   MessageSenderRef,
   MessageSummary,
   UserPrincipalRef,
+  SealedMessageBody,
 } from '@adea-ai/types'
+import { isSealedMessageBody } from '@adea-ai/types'
 import { portableJsonUtf8ByteLength } from '@adea-ai/types/portable-export'
 import {
   and,
@@ -1642,6 +1644,7 @@ function messageSummaryFrom(row: MessageRow, reads: MessageChildReads): MessageS
     artifactIds: Object.freeze([...artifactIds]),
     ...(!row.deletedAt && row.bodyContentRefId ? { bodyContentRefId: row.bodyContentRefId } : {}),
     ...(!row.deletedAt && row.bodyText ? { bodyText: row.bodyText } : {}),
+    ...(!row.deletedAt && row.bodySealed ? { bodySealed: row.bodySealed } : {}),
     channelId: row.channelId,
     createdAt: row.createdAt.toISOString(),
     deleted: Boolean(row.deletedAt),
@@ -1719,9 +1722,13 @@ async function retreatChannelLatestSequence(
 }
 
 type CreateMessageInput = Readonly<{
+  /** The id the sender chose, so it could seal the body for this message before posting. */
+  id?: string
   artifactIds?: readonly string[]
   bodyContentRefId?: string
   bodyText?: string
+  /** The sender's sealed body; Adea stores it unopened. */
+  bodySealed?: SealedMessageBody
   executionRef?: string
   externalSessionRef?: string
   idempotencyKey: string
@@ -1785,13 +1792,14 @@ export function createRuntimeResultMessage(
   workspaceId: string,
   channelId: string,
   principal: UserPrincipalRef,
-  input: Readonly<{
-    bodyText: string
-    executionRef: string
-    externalSessionRef: string
-    idempotencyKey: string
-    sender: Extract<MessageSenderRef, { kind: 'agent' }>
-  }>
+  input: Readonly<
+    ({ bodyText: string } | { bodySealed: SealedMessageBody }) & {
+      executionRef: string
+      externalSessionRef: string
+      idempotencyKey: string
+      sender: Extract<MessageSenderRef, { kind: 'agent' }>
+    }
+  >
 ) {
   return createMessageWithTextPolicy(
     database,
@@ -1853,7 +1861,21 @@ async function createMessageWithTextPolicy(
       if (input.sender.kind === 'agent')
         await requireGroupAgentSender(transaction, workspaceId, channelId, input.sender.agentId)
     }
-    if (Boolean(input.bodyText?.trim()) === Boolean(input.bodyContentRefId))
+    if (
+      [
+        Boolean(input.bodyText?.trim()),
+        Boolean(input.bodyContentRefId),
+        Boolean(input.bodySealed),
+      ].filter(Boolean).length !== 1 ||
+      (input.bodySealed !== undefined &&
+        (!isSealedMessageBody(input.bodySealed) ||
+          // A sender seals a prompt for the message id it chose; only a runtime result carries
+          // an answer or a child's conclusion, sealed by the machine for the prompt it answers.
+          (preserveText
+            ? input.bodySealed.field === 'prompt' || input.id !== undefined
+            : input.bodySealed.field !== 'prompt' || input.bodySealed.messageId !== input.id))) ||
+      (input.id !== undefined && input.bodySealed === undefined)
+    )
       throw new Error('Message body invalid')
     const artifactIds = [...new Set(input.artifactIds ?? [])].toSorted()
     if (artifactIds.length) {
@@ -1905,7 +1927,9 @@ async function createMessageWithTextPolicy(
     const [created] = await transaction
       .insert(messages)
       .values({
+        ...(input.id ? { id: input.id } : {}),
         bodyContentRefId: input.bodyContentRefId ?? null,
+        bodySealed: input.bodySealed ?? null,
         bodyText: bodyText || null,
         channelId,
         createPayloadHash: payloadHash,

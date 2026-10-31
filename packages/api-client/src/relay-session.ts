@@ -9,6 +9,7 @@ import {
   type AuthorizedSenderKeyring,
   type RelayEncryptionKeyPair,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
+import { unwrapContentKey, type ContentKey } from '@adea-ai/runtime-gateway-protocol/content-key'
 import {
   piRelayEncryptionKeySigningInput,
   piRelayKeyFingerprint,
@@ -229,6 +230,36 @@ export function createRelaySession(options: {
         throw new RelaySessionError('RELAY_PRIMARY_CHANGED')
       await trusted({ ...current, primary }, keyring)
       await options.store.save({ ...current, primary })
+    },
+
+    /**
+     * The workspace content key versions the pinned primary device wrapped to this session, newest
+     * first. A wrap the primary did not sign, or one for another session, is skipped.
+     */
+    async contentKeys(): Promise<readonly ContentKey[]> {
+      const current = await record()
+      if (!current.primary) throw new RelaySessionError('RELAY_SESSION_NOT_APPROVED')
+      const { wraps } = await options.request<{ wraps: readonly unknown[] }>(
+        `${base}/content-keys/${encodeURIComponent(current.key.keyId)}`,
+        { method: 'GET' }
+      )
+      const keys: ContentKey[] = []
+      for (const wrap of Array.isArray(wraps) ? wraps : []) {
+        try {
+          keys.push(
+            await unwrapContentKey({
+              wrap,
+              pinned: current.primary,
+              workspaceId: current.primary.workspaceId,
+              recipientKeyId: current.key.keyId,
+              encryptionPrivateKey: current.encryption.privateKey,
+            })
+          )
+        } catch {
+          // Not the pinned primary's word for this session; never a key to seal or open with.
+        }
+      }
+      return keys.toSorted((a, b) => b.ckv - a.ckv)
     },
 
     /** Seals one command to a machine in the trusted keyring. */

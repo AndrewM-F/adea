@@ -92,14 +92,14 @@ export function createLeadTurnProduct(
         ),
       cancelRequested: (scope) =>
         requestLeadTurnCancellation(database, scope.workspaceId, scope.intentId, principal(scope)),
-      publish: (scope, bound, text, check) =>
+      publish: (scope, bound, body, check) =>
         publishLeadTurnResult(
           database,
           scope.workspaceId,
           scope.intentId,
           principal(scope),
           bound,
-          text,
+          body,
           check
         ),
     },

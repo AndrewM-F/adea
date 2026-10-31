@@ -1,4 +1,5 @@
 import { and, eq, isNull } from 'drizzle-orm'
+import { isSealedMessageBody, type SealedMessageBody } from '@adea-ai/types'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import {
   parseRequestedRoleModelSelections,
@@ -35,7 +36,9 @@ export type CurrentLeadTurnProduct = Readonly<{
   profileId: string
   profileVersion: string
   profileRevision: number
-  prompt: string
+  /** Exactly one of the two: a prompt Adea can read, or one sealed for the user's machine. */
+  prompt?: string
+  sealedPrompt?: SealedMessageBody
   requestedModelSelections?: RequestedRoleModelSelections
   rollbackFence: LeadTurnRollbackFenceEmission | null
   dispatchPermitted: boolean
@@ -96,9 +99,7 @@ export async function withCurrentLeadTurnProduct<T>(
           message.executionRef ||
           message.externalSessionRef ||
           message.bodyContentRefId ||
-          typeof message.bodyText !== 'string' ||
-          !message.bodyText.trim() ||
-          message.bodyText.length > 1_000_000 ||
+          !leadPromptBody(message) ||
           intent.audience.length > 256 ||
           intent.audience.some((ref) => typeof ref !== 'string' || ref.length > 256) ||
           intent.profileId.length > 256 ||
@@ -125,7 +126,7 @@ export async function withCurrentLeadTurnProduct<T>(
             profileId: intent.profileId,
             profileVersion: intent.profileVersion,
             profileRevision: intent.profileRevision,
-            prompt: message.bodyText,
+            ...leadPromptBody(message)!,
             ...(intent.requestedModelSelections === null
               ? {}
               : {
@@ -154,4 +155,25 @@ export function readCurrentLeadTurnProduct(
     intentId,
     async (product) => product
   )
+}
+
+/**
+ * The prompt of a lead message: its text, or its body sealed for the message's own prompt field.
+ * Undefined for any other body.
+ */
+export function leadPromptBody(
+  message: Readonly<{ id: string; bodyText: string | null; bodySealed: SealedMessageBody | null }>
+): Readonly<{ prompt: string } | { sealedPrompt: SealedMessageBody }> | undefined {
+  if (message.bodySealed !== null)
+    return message.bodyText === null &&
+      isSealedMessageBody(message.bodySealed) &&
+      message.bodySealed.messageId === message.id &&
+      message.bodySealed.field === 'prompt'
+      ? { sealedPrompt: message.bodySealed }
+      : undefined
+  return typeof message.bodyText === 'string' &&
+    message.bodyText.trim() &&
+    message.bodyText.length <= 1_000_000
+    ? { prompt: message.bodyText }
+    : undefined
 }

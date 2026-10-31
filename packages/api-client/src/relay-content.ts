@@ -1,0 +1,50 @@
+import type { SealedMessageBody } from '@adea-ai/types'
+import {
+  openContent,
+  sealContent,
+  type ContentKey,
+} from '@adea-ai/runtime-gateway-protocol/content-key'
+import type { createRelaySession } from './relay-session.js'
+
+/**
+ * This session's end of conversation content: it seals Octy prompts for the user's machine and
+ * opens the bodies Adea stores sealed. Keys are the content key versions the primary device
+ * wrapped to this session; they never leave it, and Adea never holds one.
+ */
+export function createRelayContent(options: {
+  session: Pick<ReturnType<typeof createRelaySession>, 'contentKeys'>
+  /** The Control Plane workspace, which every seal is bound to. */
+  workspaceId: string
+}) {
+  let keys: Promise<readonly ContentKey[]> | undefined
+  const load = (refresh = false) => {
+    if (!keys || refresh)
+      keys = options.session.contentKeys().catch((error: unknown) => {
+        keys = undefined
+        throw error
+      })
+    return keys
+  }
+  async function key(ckv?: number) {
+    const find = (list: readonly ContentKey[]) =>
+      ckv === undefined ? list[0] : list.find((candidate) => candidate.ckv === ckv)
+    // A version newer than the ones held arrives with the next read of this session's wraps.
+    const found = find(await load()) ?? find(await load(true))
+    if (!found) throw new Error('RELAY_CONTENT_KEY_UNAVAILABLE')
+    return found
+  }
+  return {
+    /** Seals an Octy prompt for the message id the session chose for it. */
+    async sealPrompt(messageId: string, text: string): Promise<SealedMessageBody> {
+      const current = await key()
+      const binding = { workspaceId: options.workspaceId, messageId, field: 'prompt' as const }
+      return { ...binding, ...(await sealContent(current, binding, text)) }
+    },
+    /** Opens a body Adea stores sealed; it must be bound to this workspace. */
+    async open(body: SealedMessageBody): Promise<string> {
+      if (body.workspaceId !== options.workspaceId) throw new Error('RELAY_CONTENT_FOREIGN')
+      const { ckv, nonce, ciphertext, ...binding } = body
+      return openContent(await key(ckv), binding, { ckv, nonce, ciphertext })
+    },
+  }
+}

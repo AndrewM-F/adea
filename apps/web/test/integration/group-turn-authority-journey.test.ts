@@ -269,7 +269,7 @@ describe.skipIf(!connectionUrl)('group turn authority journey: route to held pub
         intentId,
         f.owner,
         binding,
-        'The answer',
+        { bodyText: 'The answer' },
         async () => {}
       )
   }

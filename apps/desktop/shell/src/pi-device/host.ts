@@ -83,6 +83,9 @@ export function piHostSecrets(identity: PiDeviceIdentity, pairing: PiDevicePairi
     PI_HOST_RELAY_ENCRYPTION_PRIVATE_KEY: identity.relaySecrets.encryptionPrivateKey,
     PI_HOST_RELAY_PRIMARY_DEVICE_ID: pairing.relay.primaryDeviceId,
     PI_HOST_RELAY_PRIMARY_SIGNING_PUBLIC_KEY: pairing.relay.primarySigningPublicKey,
+    // The Pi host derives each workspace content key version from this root, to open sealed
+    // prompts and seal answers. It is the primary device's own root.
+    PI_HOST_RELAY_CONTENT_KEY_SEED: identity.contentKeySeed,
   })
 }
 

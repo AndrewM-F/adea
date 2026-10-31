@@ -460,7 +460,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
         intentId,
         f.owner,
         binding,
-        'The answer',
+        { bodyText: 'The answer' },
         async () => {}
       )
   }

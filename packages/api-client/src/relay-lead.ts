@@ -1,6 +1,6 @@
 import type { createRelayDeviceCall } from './relay-device-fetch.js'
 
-/** The lead intent a session hands its machine: the turn's product evidence, prompt included. */
+/** The lead intent a session hands its machine: the turn's product evidence, its prompt sealed. */
 export type RelayLeadIntent = Readonly<{
   schemaVersion: 'pi-lead-intent/v1'
   intentId: string
@@ -13,7 +13,8 @@ export type RelayLeadIntent = Readonly<{
   canonicalActorPrincipalId: string
   scopeRef: string
   expiresAt: string
-  prompt: string
+  /** Sealed under the workspace content key for the prompt's message; only the machine opens it. */
+  sealedPrompt: Readonly<{ ckv: number; nonce: string; ciphertext: string }>
   profileId: string
   profileVersion: string
   profileRevision: number
@@ -202,7 +203,7 @@ export function relayControlCalls(options: RelayControlOptions) {
 
 /**
  * The lead surface of one machine, driven from a signed-in session over the device relay. The
- * session first hands the machine the turn's intent, prompt included, inside a sealed command; the
+ * session first hands the machine the turn's intent, its prompt sealed, inside a sealed command; the
  * machine keeps it and admits the turn for the sending principal. Every later call is a Control
  * Plane envelope sealed the same way, so Adea carries the turn without reading or forging it.
  */

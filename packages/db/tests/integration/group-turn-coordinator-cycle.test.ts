@@ -1585,7 +1585,7 @@ describe.skipIf(!connectionUrl)('coordinator application-cycle reproduction', ()
             intentId,
             f.owner,
             binding,
-            'The answer',
+            { bodyText: 'The answer' },
             async () => {}
           ),
           rewriteRoster(runner.db),

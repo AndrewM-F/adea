@@ -4,8 +4,10 @@ import type {
   GroupCompletedJob,
   GroupPublicationDecision,
   GroupPublicationHoldReason,
+  SealedMessageBody,
   UserPrincipalRef,
 } from '@adea-ai/types'
+import { isSealedMessageBody } from '@adea-ai/types'
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { bindAddressedTurnResponse } from './addressed-turn-response-binding'
 import { createRuntimeResultMessage } from './conversations'
@@ -726,12 +728,18 @@ export async function publishLeadTurnResult(
   intentId: string,
   reader: UserPrincipalRef,
   binding: LeadTurnRuntimeBinding,
-  bodyText: string,
+  /** The answer's text, or the answer the machine sealed for the prompt it answers. */
+  body: Readonly<{ bodyText: string } | { bodySealed: SealedMessageBody }>,
   // Runs on the publication transaction with its canonical locks held, so it can read and
   // lock through that transaction; it must not check out another pool connection.
   assertCurrentGrant: (transaction: AgentHqTransaction) => Promise<void>
 ) {
-  if (!bodyText.trim() || bodyText.length > 100_000 || typeof assertCurrentGrant !== 'function')
+  if (
+    ('bodyText' in body
+      ? !body.bodyText.trim() || body.bodyText.length > 100_000
+      : !isSealedMessageBody(body.bodySealed) || body.bodySealed.field !== 'answer') ||
+    typeof assertCurrentGrant !== 'function'
+  )
     throw new Error('PUBLICATION_WITHHELD')
   // The addressed turn's retained grant binding is decided BEFORE the service
   // transaction, so a remove-then-re-add refuses the late result with the
@@ -793,7 +801,7 @@ export async function publishLeadTurnResult(
                 new Date().toISOString()
               )
             const digest = createHash('sha256')
-              .update(JSON.stringify({ ...binding, bodyText }))
+              .update(JSON.stringify({ ...binding, ...body }))
               .digest('hex')
             if (row.publishedMessageId) {
               if (row.publicationDigest !== digest) throw new Error('RUNTIME_RESPONSE_INVALID')
@@ -813,7 +821,7 @@ export async function publishLeadTurnResult(
               { kind: 'user', userId: admitted.actorUserId },
               {
                 sender: { kind: 'agent', agentId: admitted.agentId },
-                bodyText,
+                ...body,
                 executionRef: row.executionId,
                 externalSessionRef: row.runtimeSessionId!,
                 idempotencyKey: `lead-result:${admitted.id}`,

@@ -7,6 +7,8 @@
 //   encryption  X25519, the node's command-encryption key (pairing requires one, distinct).
 //   hostSecret  the Pi host's CONTROL_PLANE_SECRET_ENCRYPTION_KEY, which seals the provider keys
 //               the user enters on this machine inside its local vault.
+//   contentKey   the root every version of this primary device's workspace content keys is expanded
+//               from (relay-content-keys.ts); a key leaves the machine only wrapped to an approved key.
 //   localService Ed25519, the key the shell signs its own loopback calls to the Pi host with
 //               (local-credentials.ts); only this machine's host trusts it, and Adea never sees it.
 //
@@ -42,6 +44,8 @@ export type PiDeviceIdentity = Readonly<{
   localServiceKey: KeyObject
   /** Raw Ed25519 public key, base64url: the host's trusted key for `localServiceKey`. */
   localServicePublicKey: string
+  /** The root of the workspace content keys this device makes as a primary device, base64url. */
+  contentKeySeed: string
   /** The raw private halves of the signing and encryption keys, base64url, for the relay. */
   relaySecrets: Readonly<{ signingSeed: string; encryptionPrivateKey: string }>
 }>
@@ -96,6 +100,7 @@ export function derivePiDeviceIdentity(seed: Buffer): PiDeviceIdentity {
     hostSecret: derive(seed, 'host-secret-v1').toString('base64'),
     localServiceKey,
     localServicePublicKey: rawPublic(createPublicKey(localServiceKey)),
+    contentKeySeed: derive(seed, 'content-key-v1').toString('base64url'),
     relaySecrets: Object.freeze({
       signingSeed: signingSeed.toString('base64url'),
       encryptionPrivateKey: encryptionPrivateKey.toString('base64url'),

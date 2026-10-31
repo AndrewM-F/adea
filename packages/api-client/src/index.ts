@@ -1,3 +1,4 @@
+import type { createRelayContent } from './relay-content'
 import type { createRelayLeadTurn } from './relay-lead-turn'
 import {
   createModelConnectionsAdapter,
@@ -760,6 +761,7 @@ function groupGrantRejections(value: unknown): readonly ApiGroupGrantRejection[]
 }
 
 type RelayLeadTurn = ReturnType<typeof createRelayLeadTurn>
+type RelayContent = ReturnType<typeof createRelayContent>
 const SETTLED_LEAD_STATES = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
 
 /** Whether a turn still has news on its machine: running, or completed but not yet published. */
@@ -797,6 +799,7 @@ export class AgentHqApiClient {
   private readonly getTemporaryCredential?: () => string | undefined
   private readonly machineModels = new Map<string, AgentHqModelConnectionsClient>()
   private readonly machineLeadTurns = new Map<string, RelayLeadTurn>()
+  private readonly machineContent = new Map<string, RelayContent>()
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = options.baseUrl ?? '/api'
@@ -1157,6 +1160,33 @@ export class AgentHqApiClient {
   useMachineLeadTurns(workspaceId: string, turns: RelayLeadTurn | null) {
     if (turns) this.machineLeadTurns.set(workspaceId, turns)
     else this.machineLeadTurns.delete(workspaceId)
+  }
+
+  /**
+   * Seals a workspace's Octy prompts for its machine and opens its sealed messages here, once this
+   * session's relay is approved; null leaves sealed messages unopened.
+   */
+  useMachineContent(workspaceId: string, content: RelayContent | null) {
+    if (content) this.machineContent.set(workspaceId, content)
+    else this.machineContent.delete(workspaceId)
+  }
+
+  /** A message with its sealed body opened for display, when this session holds its key. */
+  private async opened(workspaceId: string, message: MessageSummary): Promise<MessageSummary> {
+    const content = this.machineContent.get(workspaceId)
+    if (!message.bodySealed || message.bodyText !== undefined || !content) return message
+    try {
+      return { ...message, bodyText: await content.open(message.bodySealed) }
+    } catch {
+      return message
+    }
+  }
+
+  private async openedResponse(
+    workspaceId: string,
+    response: ApiMessageResponse
+  ): Promise<ApiMessageResponse> {
+    return { ...response, message: await this.opened(workspaceId, response.message) }
   }
 
   /** The machine driver for a turn, with Adea's record of it, when the machine drives it. */
@@ -1895,9 +1925,15 @@ export class AgentHqApiClient {
     query.set('limit', String(boundedInt(options.limit, 1, 100, 50)))
     if (options.threadRootMessageId) query.set('threadRootMessageId', options.threadRootMessageId)
     const suffix = query.size ? `?${query}` : ''
-    return this.request(
+    const page = await this.request<ApiMessagePage>(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages${suffix}`
     )
+    return {
+      ...page,
+      messages: await Promise.all(
+        page.messages.map((message) => this.opened(workspaceId, message))
+      ),
+    }
   }
 
   async createMessage(
@@ -1906,13 +1942,25 @@ export class AgentHqApiClient {
     input: ApiMessageCreateInput
   ): Promise<ApiMessageResponse> {
     const { idempotencyKey, ...body } = input
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages`,
-      {
-        body: JSON.stringify(body),
-        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-        method: 'POST',
-      }
+    const content = this.machineContent.get(workspaceId)
+    // An Octy prompt to a machine this session reaches is sealed here, for a message id chosen
+    // here; Adea stores it unopened and hands it to the machine as sealed.
+    let sent: Record<string, unknown> = body
+    if (content && body.leadTurn && body.bodyText !== undefined) {
+      const { bodyText, ...rest } = body
+      const messageId = crypto.randomUUID()
+      sent = { ...rest, messageId, bodySealed: await content.sealPrompt(messageId, bodyText) }
+    }
+    return this.openedResponse(
+      workspaceId,
+      await this.request<ApiMessageResponse>(
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages`,
+        {
+          body: JSON.stringify(sent),
+          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+          method: 'POST',
+        }
+      )
     )
   }
 
@@ -2120,8 +2168,11 @@ export class AgentHqApiClient {
   }
 
   async getMessage(workspaceId: string, messageId: string): Promise<ApiMessageResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/messages/${encodeURIComponent(messageId)}`
+    return this.openedResponse(
+      workspaceId,
+      await this.request<ApiMessageResponse>(
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/messages/${encodeURIComponent(messageId)}`
+      )
     )
   }
 

@@ -1,4 +1,5 @@
 import type { ApiMessageResponse } from '@adea-ai/api-client'
+import { isSealedMessageBody, type SealedMessageBody } from '@adea-ai/types'
 import {
   createLeadTurn,
   createMessage,
@@ -73,6 +74,19 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
     return workspaceInvalidRequestResponse(request)
   }
   const hasBodyRef = isConversationUuid(body?.bodyContentRefId)
+  // A sealed Octy prompt names the message id it was sealed for; only a lead turn takes one.
+  const hasBodySealed = body?.bodySealed !== undefined
+  if (
+    hasBodySealed &&
+    (leadTurnMode !== 'lead' ||
+      !isConversationUuid(body.messageId) ||
+      !isSealedMessageBody(body.bodySealed) ||
+      body.bodySealed.field !== 'prompt' ||
+      body.bodySealed.messageId !== body.messageId)
+  )
+    return workspaceInvalidRequestResponse(request)
+  if (!hasBodySealed && body?.messageId !== undefined)
+    return workspaceInvalidRequestResponse(request)
   const mentions = Array.isArray(body?.mentions)
     ? body.mentions.map(parseConversationParticipant)
     : []
@@ -102,7 +116,7 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
     leadTurnMode === null ||
     !idempotencyKey ||
     idempotencyKey.length > 128 ||
-    hasBodyText === hasBodyRef ||
+    [hasBodyText, hasBodyRef, hasBodySealed].filter(Boolean).length !== 1 ||
     (hasBodyText && (body.bodyText as string).length > 100_000) ||
     (body.mentions !== undefined &&
       (!Array.isArray(body.mentions) ||
@@ -148,6 +162,9 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
                 : {}),
               ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
               ...(hasBodyText ? { bodyText: body.bodyText as string } : {}),
+              ...(hasBodySealed
+                ? { id: body.messageId as string, bodySealed: body.bodySealed as SealedMessageBody }
+                : {}),
               idempotencyKey,
               // SAME explicit lead/child choices as the non-group lead path:
               // parsed strictly above, forwarded verbatim, never defaulted.
@@ -218,6 +235,9 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
           ...(Array.isArray(body.artifactIds) ? { artifactIds: body.artifactIds as string[] } : {}),
           ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
           ...(hasBodyText ? { bodyText: body.bodyText as string } : {}),
+          ...(hasBodySealed
+            ? { id: body.messageId as string, bodySealed: body.bodySealed as SealedMessageBody }
+            : {}),
           ...(handoffTarget ? { handoffTarget } : {}),
           idempotencyKey,
           ...(requestedModelSelections ? { requestedModelSelections } : {}),

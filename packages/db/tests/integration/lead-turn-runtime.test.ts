@@ -263,7 +263,7 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
         f.pin.intentId,
         f.owner.principal,
         f.binding,
-        'Authorized answer',
+        { bodyText: 'Authorized answer' },
         async () => {
           throw new Error('grant revoked')
         }
@@ -278,7 +278,7 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
       f.pin.intentId,
       f.owner.principal,
       f.binding,
-      'Authorized answer',
+      { bodyText: 'Authorized answer' },
       async () => {}
     )
     expect(
@@ -288,7 +288,7 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
         f.pin.intentId,
         f.owner.principal,
         f.binding,
-        'Authorized answer',
+        { bodyText: 'Authorized answer' },
         async () => {}
       )
     ).toBe(first)
@@ -300,7 +300,7 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
         f.pin.intentId,
         f.owner.principal,
         f.binding,
-        'Authorized answer\n',
+        { bodyText: 'Authorized answer\n' },
         async () => {}
       )
     ).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
@@ -311,7 +311,7 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
         f.pin.intentId,
         f.owner.principal,
         f.binding,
-        'Changed answer',
+        { bodyText: 'Changed answer' },
         async () => {}
       )
     ).rejects.toThrow('RUNTIME_RESPONSE_INVALID')

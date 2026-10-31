@@ -55,7 +55,7 @@ test('a session hands over the intent, then drives the turn with Control Plane e
     canonicalActorPrincipalId: 'user:0f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e60',
     scopeRef: `adea-product:sha256:${'a'.repeat(64)}`,
     expiresAt: '2027-01-15T08:05:00.000Z',
-    prompt: 'hello',
+    sealedPrompt: { ckv: 1, nonce: 'n'.repeat(16), ciphertext: 'c' },
     profileId: 'profile',
     profileVersion: '1',
     profileRevision: 1,

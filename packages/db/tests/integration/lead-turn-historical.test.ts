@@ -486,7 +486,7 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
         pin.intentId,
         owner.principal,
         binding,
-        'Answer',
+        { bodyText: 'Answer' },
         grant
       )
     )
@@ -689,7 +689,7 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
         pin.intentId,
         owner.principal,
         binding,
-        'Answer',
+        { bodyText: 'Answer' },
         grant
       )
     )
@@ -730,7 +730,7 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
         pin.intentId,
         owner.principal,
         binding,
-        'Answer',
+        { bodyText: 'Answer' },
         async () => {
           granted++
         }

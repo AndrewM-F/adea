@@ -176,7 +176,16 @@ export function leadIntentEvidence(
     canonicalActorPrincipalId: actor,
     scopeRef: scopeRefFor(product),
     expiresAt: new Date(expiresAt).toISOString(),
-    prompt: product.prompt,
+    // A sealed prompt goes to the user's machine as sealed; only the machine opens it.
+    ...(product.sealedPrompt
+      ? {
+          sealedPrompt: {
+            ckv: product.sealedPrompt.ckv,
+            nonce: product.sealedPrompt.nonce,
+            ciphertext: product.sealedPrompt.ciphertext,
+          },
+        }
+      : { prompt: product.prompt }),
     profileId: product.profileId,
     profileVersion: product.profileVersion,
     profileRevision: product.profileRevision,
@@ -245,7 +254,9 @@ export function createLeadProductReaderHandler(dependencies: LeadProductReaderDe
             )
           }
           const intent = leadIntentEvidence(product, dependencies.lifetimeMs, now)
-          if (!intent) return unavailable()
+          // A hosted reader reads prompts in the clear; a sealed prompt is never served here.
+          if (!intent || !('prompt' in intent) || typeof intent.prompt !== 'string')
+            return unavailable()
           return Response.json(
             { ...intent, allowedPrincipalIds: [selectors.principalId] },
             { headers: { 'cache-control': 'private, no-store' } }

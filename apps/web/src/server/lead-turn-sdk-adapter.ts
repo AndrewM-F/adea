@@ -4,6 +4,8 @@ import {
   isRetainedChildFailureCode,
   isRetainedChildRole,
   isRetainedChildTerminalState,
+  isSealedMessageBody,
+  type SealedMessageBody,
 } from '@adea-ai/types'
 import type {
   LeadPreparedSelection,
@@ -302,6 +304,26 @@ export function createLeadTurnSdkAdapter(
                 /[\p{Cc}\p{Cf}]/u.test(conclusion))
             )
               throw new Error('RUNTIME_RESPONSE_INVALID')
+            // The machine seals a child's conclusion for the lead's prompt; Adea keeps it unopened.
+            let sealedConclusion: SealedMessageBody | undefined
+            if (value.sealedConclusion !== undefined) {
+              const seal = record(value.sealedConclusion) ? value.sealedConclusion : {}
+              sealedConclusion = {
+                workspaceId: authority.controlPlaneWorkspaceId,
+                messageId: authority.messageId,
+                field: `conclusion:${delegationId}`,
+                ckv: seal.ckv as number,
+                nonce: seal.nonce as string,
+                ciphertext: seal.ciphertext as string,
+              }
+              if (
+                value.state !== 'completed' ||
+                conclusion !== undefined ||
+                Object.keys(seal).length !== 3 ||
+                !isSealedMessageBody(sealedConclusion)
+              )
+                throw new Error('RUNTIME_RESPONSE_INVALID')
+            }
             // The control plane owns these strings, so the boundary checks them
             // here rather than letting an unbounded role or failure code reach
             // a surface or a receipt. The grammar is the shared one the
@@ -321,6 +343,7 @@ export function createLeadTurnSdkAdapter(
               state: value.state,
               ...(value.resultRef ? { resultRef: value.resultRef as string } : {}),
               ...(conclusion ? { conclusion: conclusion as string } : {}),
+              ...(sealedConclusion ? { sealedConclusion } : {}),
               ...(value.failureCode ? { failureCode: value.failureCode as string } : {}),
               publication: 'published',
             }

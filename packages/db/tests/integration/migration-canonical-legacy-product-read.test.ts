@@ -176,6 +176,27 @@ async function removeAddressedTurnGrantBinding(db: AgentHqDatabase): Promise<voi
   )
 }
 
+// The product reads select the sealed message body 0068 adds, so the same holds for its column.
+const SEALED_BODY_SQL = `${DRIZZLE_DIR}/0068_sealed_message_body.sql`
+
+async function installSealedMessageBody(db: AgentHqDatabase): Promise<void> {
+  for (const statement of readFileSync(SEALED_BODY_SQL, 'utf8').split('--> statement-breakpoint')) {
+    await db.execute(sql.raw(statement))
+  }
+}
+
+async function removeSealedMessageBody(db: AgentHqDatabase): Promise<void> {
+  await rowsOf(
+    db,
+    sql`alter table app.messages
+      drop constraint messages_body_available_or_deleted,
+      drop column body_sealed,
+      add constraint messages_body_available_or_deleted check (
+        deleted_at is not null or body_text is not null or body_content_ref_id is not null
+      )`
+  )
+}
+
 async function buildFreshGroup(fixture: Fixture) {
   const { migration, runtime } = fixture
   const principal = async (name: string) =>
@@ -378,6 +399,7 @@ describe.skipIf(!provisioned)(
       }
       await installLegacyAudienceQuarantine(upgrade.migration.db)
       await installAddressedTurnGrantBinding(upgrade.migration.db)
+      await installSealedMessageBody(upgrade.migration.db)
       // Clean members write into the active group before the quarantine, as the legacy product allowed.
       for (const [sender, text] of [
         [seed.owner, 'legacy hello'],
@@ -552,6 +574,7 @@ describe.skipIf(!provisioned)(
         // It is empty, then removed so the unchanged production migration creates and populates it.
         await installLegacyAudienceQuarantine(fixture.migration.db)
         await installAddressedTurnGrantBinding(fixture.migration.db)
+        await installSealedMessageBody(fixture.migration.db)
         const group = await buildFreshGroup(fixture)
         const { channelId, workspaceId, owner, member } = group
         const db = fixture.runtime.db
@@ -590,6 +613,7 @@ describe.skipIf(!provisioned)(
         await denied()
         await rowsOf(fixture.migration.db, sql`drop table app.legacy_audience_quarantine`)
         await removeAddressedTurnGrantBinding(fixture.migration.db)
+        await removeSealedMessageBody(fixture.migration.db)
         await migrate(fixture.migration.db, { migrationsFolder: DRIZZLE_DIR })
         const withdrawals = await rowsOf(
           db,

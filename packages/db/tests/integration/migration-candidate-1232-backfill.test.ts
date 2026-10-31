@@ -112,12 +112,13 @@ function backfillStatements(): string[] {
 }
 
 /**
- * The live 0058 quarantine migration, statement by statement, exactly as drizzle would split it. The
- * incoming chain predates it, but the current product read path filters through its table, so the
- * product reads below need it. It is applied in one transaction, as drizzle's migrator applies it.
+ * A live migration, statement by statement, exactly as drizzle would split it. The incoming chain
+ * predates the 0058 quarantine and the 0068 sealed body, but the current product read path filters
+ * through the quarantine table and selects the sealed body, so the product reads below need both.
+ * Each is applied in one transaction, as drizzle's migrator applies it.
  */
-function quarantineStatements(): string[] {
-  return readFileSync(`${DRIZZLE_DIR}/0058_legacy_audience_quarantine.sql`, 'utf8')
+function liveMigrationStatements(file: string): string[] {
+  return readFileSync(`${DRIZZLE_DIR}/${file}`, 'utf8')
     .split('--> statement-breakpoint')
     .map((part) => part.trim())
     .filter((part) => part.length > 0)
@@ -286,13 +287,15 @@ async function executeScenario() {
   const comparison = compareMigrationSnapshots({ after: after.document, before: before.document })
 
   // The chain itself has no quarantine surface (recorded above and asserted below). The product read
-  // path of this branch filters through app.legacy_audience_quarantine, so install the live 0058 now,
-  // after the chain captures, to read through the real product path. The seeded members are clean.
-  await connection.db.transaction(async (transaction) => {
-    for (const statement of quarantineStatements()) {
-      await transaction.execute(sql.raw(statement))
-    }
-  })
+  // path of this branch filters through app.legacy_audience_quarantine and selects the sealed body,
+  // so install the live 0058 and 0068 now, after the chain captures, to read through the real product
+  // path. The seeded members are clean.
+  for (const file of ['0058_legacy_audience_quarantine.sql', '0068_sealed_message_body.sql'])
+    await connection.db.transaction(async (transaction) => {
+      for (const statement of liveMigrationStatements(file)) {
+        await transaction.execute(sql.raw(statement))
+      }
+    })
 
   const readsAfter = {
     ownerActive: await view(async () =>

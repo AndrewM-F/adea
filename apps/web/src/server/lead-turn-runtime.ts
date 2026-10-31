@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { LeadChildTerminalEvidence } from '@adea-ai/db'
+import { isSealedMessageBody, type SealedMessageBody } from '@adea-ai/types'
 import type {
   ApiLeadChildAllowance,
   ApiLeadTurnChildrenQuery,
@@ -177,10 +178,49 @@ export type LeadRuntimeStore = {
   publish(
     scope: LeadRuntimeScope,
     binding: LeadRuntimeBinding,
-    text: string,
+    body: Readonly<{ bodyText: string } | { bodySealed: SealedMessageBody }>,
     check: () => Promise<void>
   ): Promise<string>
 }
+const sha256 = (text: string) => `sha256:${createHash('sha256').update(text).digest('hex')}`
+
+/**
+ * The answer a completed lead turn publishes, and the digest its machine attests for it: the text,
+ * or the answer the machine sealed for the turn's prompt, which Adea stores without opening.
+ */
+function leadAnswer(
+  output: Record<string, unknown>,
+  authority: Readonly<{ controlPlaneWorkspaceId: string; messageId: string }>
+):
+  | Readonly<{
+      body: Readonly<{ bodyText: string } | { bodySealed: SealedMessageBody }>
+      digest: string
+    }>
+  | undefined {
+  if (output.sealed !== undefined) {
+    const seal = record(output.sealed) ? output.sealed : {}
+    const bodySealed = {
+      workspaceId: authority.controlPlaneWorkspaceId,
+      messageId: authority.messageId,
+      field: 'answer' as const,
+      ckv: seal.ckv,
+      nonce: seal.nonce,
+      ciphertext: seal.ciphertext,
+    }
+    if (Object.keys(seal).length !== 3 || !isSealedMessageBody(bodySealed)) return undefined
+    // The machine attests the seal by the digest of its canonical JSON.
+    const canonical = JSON.stringify({
+      ciphertext: bodySealed.ciphertext,
+      ckv: bodySealed.ckv,
+      nonce: bodySealed.nonce,
+    })
+    return { body: { bodySealed }, digest: sha256(canonical) }
+  }
+  const text = output.text
+  if (typeof text !== 'string' || !text.trim() || text.length > 100_000) return undefined
+  return { body: { bodyText: text }, digest: sha256(text) }
+}
+
 const STATES = [
   'starting',
   'running',
@@ -475,14 +515,12 @@ export function createLeadTurnRuntime(
         const value = await adapter.status(authority, prior.dispatchId!)
         const bound = await observation(scope, value)
         if (!record(value) || value.state !== 'completed') return
-        const output =
+        const answer =
           record(value.status) && record(value.status.result) && record(value.status.result.output)
-            ? value.status.result.output.text
+            ? leadAnswer(value.status.result.output, authority)
             : undefined
         if (
-          typeof output !== 'string' ||
-          !output.trim() ||
-          output.length > 100_000 ||
+          !answer ||
           !adapter.assertPublicationCurrent ||
           !prior.selectionRef ||
           !prior.selectionRevision ||
@@ -493,7 +531,7 @@ export function createLeadTurnRuntime(
           return
         }
         try {
-          await store.publish(scope, bound, output, () =>
+          await store.publish(scope, bound, answer.body, () =>
             adapter.assertPublicationCurrent!({
               ...authority,
               ...bound,
@@ -502,7 +540,7 @@ export function createLeadTurnRuntime(
               selectionRevision: pinned.selectionRevision!,
               preparationRef: pinned.preparationRef!,
               expiresAt: pinned.preparationExpiresAt!,
-              resultContentDigest: `sha256:${createHash('sha256').update(output).digest('hex')}`,
+              resultContentDigest: answer.digest,
             })
           )
         } catch {

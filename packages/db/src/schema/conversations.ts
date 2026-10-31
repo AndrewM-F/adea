@@ -6,6 +6,7 @@ import {
   check,
   index,
   integer,
+  jsonb,
   text,
   timestamp,
   unique,
@@ -17,7 +18,9 @@ import { agents } from './agents'
 import { artifacts } from './artifacts'
 import { contentRefs } from './content-refs'
 import { entityId, timestampColumns } from './conventions'
+import type { SealedMessageBody } from '@adea-ai/types'
 import { users } from './identity'
+
 import { projects } from './projects'
 import { appSchema } from './schema'
 import { tasks } from './tasks'
@@ -160,6 +163,11 @@ export const messages = appSchema.table(
     senderAgentId: uuid('sender_agent_id').references(() => agents.id, { onDelete: 'restrict' }),
     senderSystemId: text('sender_system_id'),
     bodyText: text('body_text'),
+    /**
+     * A body sealed under the workspace content key, with the binding it opens under. Adea stores
+     * it and never holds a key that opens it.
+     */
+    bodySealed: jsonb('body_sealed').$type<SealedMessageBody>(),
     bodyContentRefId: uuid('body_content_ref_id').references(() => contentRefs.id, {
       onDelete: 'restrict',
     }),
@@ -190,7 +198,7 @@ export const messages = appSchema.table(
     ),
     check(
       'messages_body_available_or_deleted',
-      sql`${table.deletedAt} is not null or ${table.bodyText} is not null or ${table.bodyContentRefId} is not null`
+      sql`${table.deletedAt} is not null or ${table.bodyText} is not null or ${table.bodyContentRefId} is not null or ${table.bodySealed} is not null`
     ),
     index('messages_channel_order_idx').on(table.channelId, table.sequence),
     index('messages_workspace_thread_idx').on(

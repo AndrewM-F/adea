@@ -292,7 +292,7 @@ describe.skipIf(!databaseUrl)('lead-turn rollback fence and readers', () => {
         pin.intentId,
         owner.principal,
         binding,
-        'Answer',
+        { bodyText: 'Answer' },
         async () => {
           granted++
         }
@@ -359,7 +359,7 @@ describe.skipIf(!databaseUrl)('lead-turn rollback fence and readers', () => {
             pin.intentId,
             owner.principal,
             binding,
-            'Answer',
+            { bodyText: 'Answer' },
             async () => {
               granted++
             }

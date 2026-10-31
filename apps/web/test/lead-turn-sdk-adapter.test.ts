@@ -159,6 +159,35 @@ test('child terminal publisher accepts only the exact current parent and delegat
       adapter.childPublicationCurrent!(authority, binding, selection.preparationRef, delegationId)
     ).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
   }
+
+  // A conclusion the machine sealed is bound here to the turn's prompt and this child.
+  const seal = { ckv: 2, nonce: 'A'.repeat(16), ciphertext: 'c2VhbGVk' }
+  const { conclusion: _, ...unconcluded } = publication
+  response = { data: { publication: { ...unconcluded, sealedConclusion: seal } } }
+  const sealed = await adapter.childPublicationCurrent!(
+    authority,
+    binding,
+    selection.preparationRef,
+    delegationId
+  )
+  expect(sealed.conclusion).toBeUndefined()
+  expect(sealed.sealedConclusion).toEqual({
+    workspaceId: authority.controlPlaneWorkspaceId,
+    messageId: authority.messageId,
+    field: `conclusion:${delegationId}`,
+    ...seal,
+  })
+  for (const changed of [
+    { sealedConclusion: seal, conclusion: 'clear' },
+    { sealedConclusion: { ...seal, field: 'answer' } },
+    { sealedConclusion: { ...seal, nonce: 'short' } },
+    { sealedConclusion: seal, state: 'cancelled', resultRef: undefined },
+  ]) {
+    response = { data: { publication: { ...unconcluded, ...changed } } }
+    await expect(
+      adapter.childPublicationCurrent!(authority, binding, selection.preparationRef, delegationId)
+    ).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
+  }
 })
 
 test('a child terminal publication accepts only the bounded values the product may publish', async () => {

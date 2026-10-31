@@ -57,6 +57,7 @@ import type {
   GroupTurnDecision,
   MessageSenderRef,
   MessageSummary,
+  SealedMessageBody,
   UserPrincipalRef,
 } from '@adea-ai/types'
 import { and, eq, isNull, max } from 'drizzle-orm'
@@ -409,9 +410,12 @@ export type GroupChannelDirectPostInput = Readonly<{
 }>
 
 export type GroupChannelLeadPostInput = Readonly<{
+  /** The id the sender chose, so it could seal the prompt for this message before posting. */
+  id?: string
   artifactIds?: readonly string[]
   bodyContentRefId?: string
   bodyText?: string
+  bodySealed?: SealedMessageBody
   idempotencyKey: string
   mentions?: readonly ConversationParticipantRef[]
   /** Explicit lead/child choices, forwarded exactly as the caller stated them. */
@@ -1346,7 +1350,7 @@ export async function publishGroupLeadResult(
     intent.id,
     principal,
     input.binding,
-    input.bodyText,
+    { bodyText: input.bodyText },
     async (transaction) => {
       // The check reads through the service transaction, so it joins the locks
       // the service already holds (channel, roster and grants, the lead Agent,

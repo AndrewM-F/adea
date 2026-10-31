@@ -72,8 +72,8 @@ async function primaryMachineCall(input: {
 
 /**
  * Once this browser's relay is approved, runs the workspace on its main machine: lead turns and
- * their children are driven there and recorded on Adea, and model connections are read and changed
- * there, where the provider keys live. Returns whether the machine now serves them.
+ * their children are driven there and recorded on Adea, Octy's prompts and answers cross Adea
+ * sealed, and model connections are read and changed there, where the provider keys live. Returns whether the machine now serves them.
  */
 export async function connectMachine(input: {
   client: AgentHqApiClient
@@ -85,6 +85,7 @@ export async function connectMachine(input: {
   const disconnect = () => {
     input.client.useMachineModelConnections(input.workspaceId, null)
     input.client.useMachineLeadTurns(input.workspaceId, null)
+    input.client.useMachineContent(input.workspaceId, null)
     return false
   }
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
@@ -96,12 +97,14 @@ export async function connectMachine(input: {
     { createRelayModelConnections },
     { createRelayLeadClient },
     { createRelayLeadTurn },
+    { createRelayContent },
     canManage,
   ] = await Promise.all([
     primaryMachineCall({ ...input, session, keyring: approval.keyring }),
     import('@adea-ai/api-client/relay-model-connections'),
     import('@adea-ai/api-client/relay-lead'),
     import('@adea-ai/api-client/relay-lead-turn'),
+    import('@adea-ai/api-client/relay-content'),
     input.canManage(),
   ])
   if (!call) return disconnect()
@@ -123,5 +126,7 @@ export async function connectMachine(input: {
       lead: createRelayLeadClient({ call, workspaceId }),
     })
   )
+  // Octy prompts are sealed for the machine, and sealed messages open here.
+  input.client.useMachineContent(input.workspaceId, createRelayContent({ session, workspaceId }))
   return true
 }

@@ -265,3 +265,33 @@ test('a relay session gets the same intent evidence, without an audience, only w
     )
   ).toBeUndefined()
 })
+
+test('a sealed prompt goes to the machine sealed and is never served to a hosted reader', async () => {
+  const sealedPrompt = {
+    workspaceId,
+    messageId: product.messageId,
+    field: 'prompt' as const,
+    ckv: 1,
+    nonce: 'n'.repeat(16),
+    ciphertext: 'c'.repeat(40),
+  }
+  const { prompt: _prompt, ...rest } = product
+  const sealed = { ...rest, sealedPrompt }
+  const evidence = leadIntentEvidence(sealed, 300_000, now)
+  expect(evidence).toMatchObject({
+    sealedPrompt: { ckv: 1, nonce: sealedPrompt.nonce, ciphertext: sealedPrompt.ciphertext },
+  })
+  expect(evidence).not.toHaveProperty('prompt')
+  const response = await createLeadProductReaderHandler({
+    lifetimeMs: 300_000,
+    now: () => now,
+    verify: async () => true,
+    withCurrent: async (
+      _w: string,
+      _i: string,
+      disclose: (p: CurrentLeadTurnProduct) => Promise<Response>
+    ) => disclose(sealed),
+  })(request())
+  expect(response.status).toBe(404)
+  expect(await response.text()).not.toContain(sealedPrompt.ciphertext)
+})

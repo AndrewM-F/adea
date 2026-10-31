@@ -394,10 +394,55 @@ export type ChannelSummary = Readonly<{
   workspaceId: string
 }>
 
+/**
+ * One message field sealed under the workspace content key, with the binding it opens under: the
+ * Control Plane workspace, the message the seal is bound to, and the field. Adea stores it and
+ * never holds a key that opens it.
+ */
+export type SealedMessageBody = Readonly<{
+  workspaceId: string
+  messageId: string
+  /** A prompt, its answer, or one child's conclusion for that prompt. */
+  field: 'prompt' | 'answer' | `conclusion:${string}`
+  ckv: number
+  nonce: string
+  ciphertext: string
+}>
+
+const SEAL_ID = /^[A-Za-z0-9._:-]{1,128}$/
+const SEAL_BASE64URL = /^[A-Za-z0-9_-]+$/
+const SEAL_CONCLUSION_FIELD = /^conclusion:dlg_[0-9A-HJKMNP-TV-Z]{26}$/
+
+/** Whether a value is a well-formed sealed body; it says nothing of whether it opens. */
+export function isSealedMessageBody(value: unknown): value is SealedMessageBody {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const body = value as Record<string, unknown>
+  return (
+    Object.keys(body).toSorted().join() === 'ciphertext,ckv,field,messageId,nonce,workspaceId' &&
+    typeof body.workspaceId === 'string' &&
+    SEAL_ID.test(body.workspaceId) &&
+    typeof body.messageId === 'string' &&
+    SEAL_ID.test(body.messageId) &&
+    (body.field === 'prompt' ||
+      body.field === 'answer' ||
+      (typeof body.field === 'string' && SEAL_CONCLUSION_FIELD.test(body.field))) &&
+    Number.isSafeInteger(body.ckv) &&
+    (body.ckv as number) >= 1 &&
+    typeof body.nonce === 'string' &&
+    body.nonce.length === 16 &&
+    SEAL_BASE64URL.test(body.nonce) &&
+    typeof body.ciphertext === 'string' &&
+    body.ciphertext.length <= 1_400_000 &&
+    SEAL_BASE64URL.test(body.ciphertext)
+  )
+}
+
 export type MessageSummary = Readonly<{
   artifactIds: readonly string[]
   bodyContentRefId?: string
   bodyText?: string
+  /** A sealed body, which only the user's approved sessions and devices can open. */
+  bodySealed?: SealedMessageBody
   channelId: string
   createdAt: string
   deleted: boolean

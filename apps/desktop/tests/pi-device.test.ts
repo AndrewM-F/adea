@@ -611,6 +611,7 @@ describe('Pi device host', () => {
     expect(Object.keys(secrets).toSorted()).toEqual([
       'CONTROL_PLANE_SECRET_ENCRYPTION_KEY',
       'PI_HOST_ASSERTION_PRIVATE_KEY',
+      'PI_HOST_RELAY_CONTENT_KEY_SEED',
       'PI_HOST_RELAY_DEVICE_ID',
       'PI_HOST_RELAY_ENCRYPTION_PRIVATE_KEY',
       'PI_HOST_RELAY_PRIMARY_DEVICE_ID',
@@ -627,6 +628,8 @@ describe('Pi device host', () => {
     // The relay keys are the device's own signing and encryption keys, as raw 32-byte halves.
     expect(Buffer.from(secrets.PI_HOST_RELAY_SIGNING_SEED!, 'base64url')).toHaveLength(32)
     expect(Buffer.from(secrets.PI_HOST_RELAY_ENCRYPTION_PRIVATE_KEY!, 'base64url')).toHaveLength(32)
+    expect(secrets.PI_HOST_RELAY_CONTENT_KEY_SEED).toBe(identity.contentKeySeed)
+    expect(Buffer.from(secrets.PI_HOST_RELAY_CONTENT_KEY_SEED!, 'base64url')).toHaveLength(32)
 
     const launches: Array<{ argv: string[]; stdin: string; exit: (code: number) => void }> = []
     const timers: Array<{ callback: () => void; ms: number }> = []
