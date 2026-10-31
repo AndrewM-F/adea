@@ -17,6 +17,7 @@ describe('pure browser dependency boundaries', () => {
     '/node_modules/@adea-ai/db/index.js',
     '/node_modules/@adea-ai/sdk/index.js',
     '/node_modules/@adea-ai/contracts/index.js',
+    '/node_modules/@adea-ai/contracts/dist/schemas.js',
     '/repo/apps/web/src/server/auth.ts',
     '/repo/packages/auth/src/config.ts',
     '/repo/packages/auth/src/better-auth-server.ts',
@@ -47,6 +48,8 @@ describe('pure browser dependency boundaries', () => {
     '/repo/node_modules/better-auth/dist/client/index.mjs',
     '/repo/node_modules/@tanstack/solid-query/index.js',
     '/repo/apps/web/src/components/workspace.tsx',
+    // The device relay envelopes' digest helper; the rest of the package stays host-only.
+    '/node_modules/@adea-ai/contracts/dist/canonical-json.js',
   ])('retains permitted browser dependency %s', (path) =>
     expect(forbiddenClientModule(path)).toBe(false)
   )

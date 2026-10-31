@@ -74,7 +74,7 @@ const hasExactKeys = (value: Record<string, unknown>, keys: readonly string[]) =
  * Returns null for a dispatchable, unfenced admission, the fence facts for a valid fenced one, and
  * undefined to refuse. Any shape that is neither refuses.
  */
-function readFenceEnvelope(
+export function readFenceEnvelope(
   product: CurrentLeadTurnProduct,
   now: number
 ): FenceFacts | null | undefined {
@@ -151,6 +151,41 @@ function fencePins(product: CurrentLeadTurnProduct, verifiedPrincipalId: string)
   }
 }
 
+/**
+ * The admitted turn's intent evidence for an unfenced, dispatchable product while its lifetime
+ * lasts, or undefined. The audience is the reader's to set: the Control Plane service it verified,
+ * or the machine itself when a session hands the intent over the device relay.
+ */
+export function leadIntentEvidence(
+  product: CurrentLeadTurnProduct,
+  lifetimeMs: number,
+  now: number
+) {
+  const createdAt = Date.parse(product.intentCreatedAt)
+  const expiresAt = createdAt + lifetimeMs
+  if (!Number.isFinite(createdAt) || createdAt > now || expiresAt <= now) return undefined
+  const actor = `user:${product.actorUserId}`
+  return {
+    schemaVersion: 'pi-lead-intent/v1' as const,
+    intentId: product.intentId,
+    workspaceId: product.controlPlaneWorkspaceId,
+    projectId: null,
+    messageRef: `message:${product.messageId}`,
+    authorityRevision: product.channelVersion,
+    principalRef: actor,
+    canonicalActorPrincipalId: actor,
+    scopeRef: scopeRefFor(product),
+    expiresAt: new Date(expiresAt).toISOString(),
+    prompt: product.prompt,
+    profileId: product.profileId,
+    profileVersion: product.profileVersion,
+    profileRevision: product.profileRevision,
+    ...(product.requestedModelSelections
+      ? { requestedModelSelections: product.requestedModelSelections }
+      : {}),
+  }
+}
+
 /** Authenticated private service read. The browser cannot supply actor, profile, selection or grants. */
 export function createLeadProductReaderHandler(dependencies: LeadProductReaderDependencies) {
   return async (request: Request): Promise<Response> => {
@@ -209,32 +244,10 @@ export function createLeadProductReaderHandler(dependencies: LeadProductReaderDe
               { headers: { 'cache-control': 'private, no-store' } }
             )
           }
-          const createdAt = Date.parse(product.intentCreatedAt)
-          const expiresAt = createdAt + dependencies.lifetimeMs
-          if (!Number.isFinite(createdAt) || createdAt > now || expiresAt <= now)
-            return unavailable()
-          const actor = `user:${product.actorUserId}`
+          const intent = leadIntentEvidence(product, dependencies.lifetimeMs, now)
+          if (!intent) return unavailable()
           return Response.json(
-            {
-              schemaVersion: 'pi-lead-intent/v1',
-              intentId: product.intentId,
-              workspaceId: product.controlPlaneWorkspaceId,
-              projectId: null,
-              messageRef: `message:${product.messageId}`,
-              authorityRevision: product.channelVersion,
-              principalRef: actor,
-              canonicalActorPrincipalId: actor,
-              scopeRef: scopeRefFor(product),
-              expiresAt: new Date(expiresAt).toISOString(),
-              allowedPrincipalIds: [selectors.principalId],
-              prompt: product.prompt,
-              profileId: product.profileId,
-              profileVersion: product.profileVersion,
-              profileRevision: product.profileRevision,
-              ...(product.requestedModelSelections
-                ? { requestedModelSelections: product.requestedModelSelections }
-                : {}),
-            },
+            { ...intent, allowedPrincipalIds: [selectors.principalId] },
             { headers: { 'cache-control': 'private, no-store' } }
           )
         }

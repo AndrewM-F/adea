@@ -1,0 +1,86 @@
+import { expect, test } from 'bun:test'
+import type { ApiLeadTurnStatus } from '../../src/lead-turns'
+import { RelayLeadError } from '../../src/relay-lead'
+import { createRelayLeadTurn } from '../../src/relay-lead-turn'
+
+const workspaceId = '6f1c2b8e-1d2a-4c3b-9a8d-7e6f5a4b3c2d'
+const intentId = '0f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f'
+const admittedAt = '2026-10-30T12:00:00.000Z'
+const answer = (operation: string) => ({ operation, result: { signed: operation }, plaintext: 'p' })
+const base: ApiLeadTurnStatus = {
+  schemaVersion: 'adea-lead-turn/v1',
+  intentId,
+  messageId: 'm',
+  state: 'prepared',
+  availability: 'available',
+}
+
+function adea() {
+  const recorded: { path: string; answers: unknown }[] = []
+  const request = async <T>(path: string, init: RequestInit): Promise<T> => {
+    if (path.endsWith('/relay-intent'))
+      return { intent: { intentId, workspaceId: 'wsp' }, admittedAt } as T
+    recorded.push({ path, answers: JSON.parse(String(init.body)).answers })
+    return { leadTurn: base } as T
+  }
+  return { recorded, request }
+}
+
+test('each step relays the machine signed answers to Adea in order', async () => {
+  const server = adea()
+  const calls: string[] = []
+  const lead = {
+    deliverIntent: async (intent: { intentId: string }) => {
+      calls.push(`intent:${intent.intentId}`)
+    },
+    prepare: async (id: string, issuedAt?: string) => {
+      calls.push(`prepare:${id}:${issuedAt}`)
+      return { data: {}, answer: answer('pi-durable.lead.prepare') }
+    },
+    funding: async () => ({ data: {}, answer: answer('model-selection.funding.get') }),
+    dispatch: async (_id: string, _ref: string, issuedAt?: string) => {
+      calls.push(`dispatch:${issuedAt}`)
+      return { data: {}, answer: answer('pi-durable.lead.dispatch') }
+    },
+    status: async () => ({
+      data: { state: 'completed' },
+      answer: answer('pi-durable.lead.status'),
+    }),
+    leadPublication: async () => ({
+      data: {},
+      answer: answer('pi-durable.lead.publication.current'),
+    }),
+    cancel: async () => {
+      throw new RelayLeadError('MODEL_BUDGET_EXHAUSTED', 409, answer('pi-durable.lead.cancel'))
+    },
+  }
+  const turn = createRelayLeadTurn({
+    request: server.request,
+    workspaceId,
+    lead: lead as never,
+  })
+  await turn.prepare(intentId)
+  // The machine receives the intent before it is asked to prepare it, at the admission instant.
+  expect(calls).toEqual([`intent:${intentId}`, `prepare:${intentId}:${admittedAt}`])
+  const prepared = {
+    ...base,
+    executionId: 'exe',
+    attemptId: 'att',
+    selectionRef: 'msel',
+    selectionRevision: 1,
+    preparationRef: 'prep',
+  }
+  await turn.start(intentId, prepared)
+  expect(calls.at(-1)).toBe(`dispatch:${admittedAt}`)
+  await turn.status(intentId, { ...prepared, dispatchId: 'dsp', state: 'running' })
+  // A refusal is relayed too, so Adea records the machine's own reason.
+  await turn.cancel(intentId, { ...prepared, dispatchId: 'dsp', state: 'running' })
+  expect(server.recorded.map(({ path, answers }) => [path.split('/').pop(), answers])).toEqual([
+    ['prepare', [answer('pi-durable.lead.prepare')]],
+    ['dispatch', [answer('model-selection.funding.get'), answer('pi-durable.lead.dispatch')]],
+    ['status', [answer('pi-durable.lead.status'), answer('pi-durable.lead.publication.current')]],
+    ['cancel', [answer('pi-durable.lead.cancel')]],
+  ])
+  // A turn that was never prepared cannot start.
+  await expect(turn.start(intentId, base)).rejects.toThrow('RELAY_LEAD_NOT_PREPARED')
+})

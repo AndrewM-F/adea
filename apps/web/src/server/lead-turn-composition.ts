@@ -19,6 +19,16 @@ import {
 } from './lead-turn-sdk-port'
 import type { LeadTurnProductDependencies } from './lead-turn-product'
 
+/** One lead SDK call: an envelope's method, operation, parameters and the scope it needs. */
+export type LeadSdkCall = (
+  method: LeadSdkMethod,
+  operation: string,
+  parameters: Record<string, unknown>,
+  serviceScope: ControlPlaneServiceScope,
+  key?: string,
+  issuedAt?: string
+) => Promise<unknown>
+
 /** An operator must configure the real CP product/profile/current-authority ports first.
  * This opt-in does not create service grants or install credentials. Missing released APIs stay blocked. */
 export async function createConfiguredLeadTurnDependencies(
@@ -37,21 +47,21 @@ export async function createConfiguredLeadTurnDependencies(
   const scope = await dependencies.resolveControlPlaneScope()
   if (!scope || scope.projectId !== undefined) return {}
   const correlation = adminCorrelation(request, dependencies.now?.() ?? Date.now())
-  async function invoke(
-    method: LeadSdkMethod,
-    operation: string,
-    parameters: Record<string, unknown>,
-    serviceScope: ControlPlaneServiceScope,
-    key?: string,
-    issuedAt?: string
-  ) {
+  const invoke: LeadSdkCall = async (
+    method,
+    operation,
+    parameters,
+    serviceScope,
+    key,
+    issuedAt
+  ) => {
     // The publication callback runs with DB locks and must not acquire another pool connection.
     // Runtime authorization supplies the current mapping; adapter checks it against this captured scope.
     const credential = await scopedAdminCredential([serviceScope], {
       ...dependencies,
       resolveControlPlaneScope: async () => scope,
     })
-    if (credential.workspaceId !== scope!.workspaceId || credential.projectId !== undefined)
+    if (credential.workspaceId !== scope.workspaceId || credential.projectId !== undefined)
       throw new Error('RUNTIME_RESPONSE_INVALID')
     const now = dependencies.now?.() ?? Date.now()
     const body = key
@@ -75,6 +85,23 @@ export async function createConfiguredLeadTurnDependencies(
       dependencies
     )
   }
+  return leadTurnDependencies(scope.workspaceId, invoke, port, dependencies.now)
+}
+
+/**
+ * The lead runtime's adapter and confirmed-start check over `invoke`, for the Control Plane
+ * workspace `workspaceId`. Every answer is checked here the same way, whoever carried the call.
+ */
+export function leadTurnDependencies(
+  workspaceId: string,
+  invoke: LeadSdkCall,
+  port: LeadSdkPort = installedLeadSdkPort,
+  clock?: () => number
+): LeadTurnProductDependencies {
+  const preparationSchema = port.preparationSchema
+  const lookupResponseSchema = port.lookupResponseSchema
+  if (!port.supported || !preparationSchema || !lookupResponseSchema) return {}
+  const now = () => clock?.() ?? Date.now()
   async function dispatchData(
     method: LeadSdkMethod,
     operation: string,
@@ -112,16 +139,16 @@ export async function createConfiguredLeadTurnDependencies(
       throw new Error('RUNTIME_RESPONSE_INVALID')
     const value = response.data.funding
     // A blocked read names the current reason; keep that bounded fact instead of a generic failure.
-    if (value.state === 'blocked' && value.workspaceId === scope!.workspaceId) {
+    if (value.state === 'blocked' && value.workspaceId === workspaceId) {
       const reason = leadReadinessReason(value.reasonCode)
       if (reason) throw new LeadRuntimeRefusal(reason)
     }
     if (
       value.state !== 'ready' ||
-      value.workspaceId !== scope!.workspaceId ||
+      value.workspaceId !== workspaceId ||
       typeof value.expiresAt !== 'string' ||
       !Number.isFinite(Date.parse(value.expiresAt)) ||
-      Date.parse(value.expiresAt) <= (dependencies.now?.() ?? Date.now())
+      Date.parse(value.expiresAt) <= now()
     )
       throw new Error('RUNTIME_UNAVAILABLE')
     for (const key of ['executionId', 'attemptId', 'selectionRef', 'selectionRevision'] as const)
@@ -129,9 +156,9 @@ export async function createConfiguredLeadTurnDependencies(
   }
   const adapter = createLeadTurnSdkAdapter(
     {
-      workspaceId: scope.workspaceId,
-      preparationSchema: port.preparationSchema,
-      lookupResponseSchema: port.lookupResponseSchema,
+      workspaceId,
+      preparationSchema,
+      lookupResponseSchema,
       prepare: (intentId, issuedAt) =>
         invoke(
           'preparePiDurableLead',
@@ -260,13 +287,13 @@ export async function createConfiguredLeadTurnDependencies(
       ] as const)
         if (value[key] !== expected[key]) throw new Error('RUNTIME_RESPONSE_INVALID')
       if (
-        value.workspaceId !== scope!.workspaceId ||
+        value.workspaceId !== workspaceId ||
         value.canonicalActorPrincipalId !== expected.originalActorRef ||
         !Number.isSafeInteger(value.authorityRevision) ||
         (value.authorityRevision as number) < 1 ||
         typeof value.expiresAt !== 'string' ||
         !Number.isFinite(Date.parse(value.expiresAt)) ||
-        Date.parse(value.expiresAt) <= (dependencies.now?.() ?? Date.now())
+        Date.parse(value.expiresAt) <= now()
       )
         throw new Error('RUNTIME_RESPONSE_INVALID')
     }
@@ -274,10 +301,7 @@ export async function createConfiguredLeadTurnDependencies(
   return {
     adapter,
     async authorizeConfirmedStart(authority, prepared) {
-      if (
-        authority.controlPlaneWorkspaceId !== scope.workspaceId ||
-        prepared.workspaceId !== scope.workspaceId
-      )
+      if (authority.controlPlaneWorkspaceId !== workspaceId || prepared.workspaceId !== workspaceId)
         throw new Error('RUNTIME_RESPONSE_INVALID')
       await funding(prepared)
       // CP retains an immutable full payer confirmation per attempt; dispatch rechecks it before start/send.

@@ -16,6 +16,7 @@ import {
   type NodeProof,
 } from './runtime-inventory-model'
 import { NativeSessionInventoryDiagnostic } from './native-session-inventory-diagnostic'
+import { RelaySessionPanel } from './relay-session-panel'
 import type { NativeSessionInventoryDiagnosticService } from './platform'
 
 declare const __ADEA_DESKTOP_COMPONENTS__: boolean
@@ -76,6 +77,7 @@ function RuntimeNodesContent(props: { client: AgentHqApiClient; workspaceId: str
   const selectedNode = () => inventory()?.nodes.find((node) => node.id === selectedId())
   return (
     <>
+      <RelaySessionPanel client={props.client} workspaceId={props.workspaceId} />
       <SettingsSection title="Execution hosts" help={HELP} bodyLayout="content">
         <div class="flex flex-wrap items-center gap-2">
           <Button

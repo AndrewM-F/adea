@@ -1,10 +1,16 @@
 import 'server-only'
 
-import { controlPlaneScopeIds, readRuntimeNode, RuntimeNodeError } from '@adea-ai/db'
+import {
+  controlPlaneScopeIds,
+  readRuntimeNode,
+  RuntimeNodeError,
+  withCurrentLeadTurnProduct,
+} from '@adea-ai/db'
 import { PI_DEVICE_RELAY_MAX_ENVELOPE } from '@adea-ai/types/pi-device-relay'
 
 import { applicationDatabase } from './database'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
+import { leadIntentEvidence, readFenceEnvelope } from './lead-product-reader'
 import {
   publishRelayKeyring,
   relayEnvelope,
@@ -224,6 +230,46 @@ export async function handlePiDeviceRelaySessionApproval(
   if (closed.status === 404) return workspaceUnavailableResponse(request, 404)
   if (closed.status !== 204) return workspaceUnavailableResponse(request, 503)
   return workspaceJsonResponse({ closed: true }, access.resolution, request)
+}
+
+/** How long a session may take to hand an admitted turn's intent to its machine. */
+const RELAY_INTENT_LIFETIME_MS = 5 * 60_000
+
+/**
+ * The intent of a turn the signed-in member admitted, for that member's session to hand to the
+ * machine inside a sealed command. Only the turn's own author reads it, and only while the turn is
+ * unfenced and its intent lifetime lasts. The machine sets the audience itself.
+ */
+export async function handlePiDeviceRelayLeadIntent(
+  request: Request,
+  params: Readonly<{ workspaceId: string; intentId: string }>,
+  dependencies: RelayRouteDependencies & Readonly<{ now?: () => number }> = {}
+): Promise<Response> {
+  const access = await relayAccess(request, params.workspaceId, dependencies)
+  if (access instanceof Response) return access
+  if (!UUID.test(params.intentId)) return workspaceUnavailableResponse(request)
+  const handover = await withCurrentLeadTurnProduct(
+    applicationDatabase(),
+    access.workspaceId,
+    params.intentId,
+    async (product) => {
+      const now = dependencies.now?.() ?? Date.now()
+      if (
+        product.workspaceId !== params.workspaceId ||
+        product.agentWorkspaceId !== product.workspaceId ||
+        product.actorUserId !== access.resolution.principal.userId ||
+        readFenceEnvelope(product, now) !== null
+      )
+        return undefined
+      const intent = leadIntentEvidence(product, RELAY_INTENT_LIFETIME_MS, now)
+      // Prepare and dispatch repeat the admission instant, so a retried command is the same one.
+      return intent && { intent, admittedAt: product.intentCreatedAt }
+    }
+  )
+  if (!handover) return workspaceUnavailableResponse(request, 404)
+  return workspaceJsonResponse(handover, access.resolution, request, {
+    headers: { 'cache-control': 'private, no-store' },
+  })
 }
 
 function relayAnswer(

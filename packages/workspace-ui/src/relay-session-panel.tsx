@@ -1,0 +1,141 @@
+import type { AgentHqApiClient } from '@adea-ai/api-client'
+import type { RelaySessionApprovalState } from '@adea-ai/api-client/relay-session'
+import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import { createSignal, onCleanup, onMount, Show } from 'solid-js'
+import { machineRelaySession, relayApprovalCopy, type MachineRelaySession } from './machine-relay'
+
+const POLL_MS = 5_000
+const HELP =
+  'Octy runs on your machines. Your main machine approves each browser or phone once, so Adea only ever carries encrypted messages.'
+
+/** This browser's relay approval: ask the main machine, compare codes, and see where it stands. */
+export function RelaySessionPanel(props: {
+  client: AgentHqApiClient
+  workspaceId: string
+  /** The session to use; by default this browser's own, kept in IndexedDB. */
+  session?: () => Promise<
+    Pick<MachineRelaySession, 'identity' | 'approval' | 'requestApproval' | 'trustPrimary'>
+  >
+}) {
+  const [state, setState] = createSignal<RelaySessionApprovalState | null>(null)
+  const [fingerprint, setFingerprint] = createSignal<string>()
+  const [asked, setAsked] = createSignal(false)
+  const [notice, setNotice] = createSignal<string | null>(null)
+  const [busy, setBusy] = createSignal(false)
+  let session:
+    | Pick<MachineRelaySession, 'identity' | 'approval' | 'requestApproval' | 'trustPrimary'>
+    | undefined
+
+  async function refresh() {
+    try {
+      session ??= await (props.session?.() ?? machineRelaySession(props.client, props.workspaceId))
+      setFingerprint((await session.identity()).fingerprint)
+      setState(await session.approval())
+      setNotice(null)
+    } catch (error) {
+      setNotice(
+        error instanceof Error && error.message === 'RELAY_PRIMARY_CHANGED'
+          ? 'Your main machine changed, or someone is trying to impersonate it. This browser stopped trusting it. Ask for help before you continue.'
+          : 'The relay is unavailable right now.'
+      )
+    }
+  }
+
+  onMount(() => {
+    void refresh()
+    // Only while this browser waits on an approval it asked for, so the pane stays quiet otherwise.
+    const timer = setInterval(() => {
+      if (asked() && state()?.state === 'pending') void refresh()
+    }, POLL_MS)
+    onCleanup(() => clearInterval(timer))
+  })
+
+  async function act(work: (current: NonNullable<typeof session>) => Promise<unknown>) {
+    if (!session || busy()) return
+    setBusy(true)
+    try {
+      await work(session)
+      await refresh()
+    } catch {
+      setNotice('That did not work. Try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <SettingsSection title="This browser" help={HELP} bodyLayout="content">
+      <EmptyDescription role="status">
+        {relayApprovalCopy(state()?.state ?? 'unknown')}
+      </EmptyDescription>
+      <Show when={notice()}>
+        {(text) => <EmptyDescription role="alert">{text()}</EmptyDescription>}
+      </Show>
+      <Show when={fingerprint()}>
+        {(code) => (
+          <SettingsRow
+            label="This browser's code"
+            description="Your main machine shows the same code when it asks you to approve."
+          >
+            <Badge variant="outline">
+              <span class="font-mono">{code()}</span>
+            </Badge>
+          </SettingsRow>
+        )}
+      </Show>
+      <Show when={state()?.state === 'pending' || state()?.state === 'revoked'}>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            disabled={busy()}
+            onClick={() =>
+              void act(async (current) => {
+                await current.requestApproval('Browser')
+                setAsked(true)
+              })
+            }
+          >
+            {asked() ? 'Ask again' : 'Ask my main machine'}
+          </Button>
+          <Show when={asked()}>
+            <EmptyDescription role="status">
+              Approve on your main machine if the codes match. This page updates on its own.
+            </EmptyDescription>
+          </Show>
+        </div>
+      </Show>
+      <Show
+        when={(() => {
+          const current = state()
+          return current?.state === 'confirm_primary' ? current : undefined
+        })()}
+      >
+        {(current) => (
+          <SettingsRow
+            label="Main machine's code"
+            description="Confirm only if this matches the code on your main machine."
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <Badge variant="outline">
+                <span class="font-mono">{current().primaryFingerprint}</span>
+              </Badge>
+              <Button
+                size="sm"
+                disabled={busy()}
+                onClick={() => void act((relay) => relay.trustPrimary(current().keyring))}
+              >
+                The codes match
+              </Button>
+            </div>
+          </SettingsRow>
+        )}
+      </Show>
+      <Show when={state()?.state === 'approved'}>
+        <Badge variant="secondary">Approved</Badge>
+      </Show>
+    </SettingsSection>
+  )
+}

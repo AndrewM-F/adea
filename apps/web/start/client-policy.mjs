@@ -8,8 +8,9 @@ export function forbiddenClientModule(id) {
     /(?:^|\/)server-only(?:\/|$|\?)/.test(path) ||
     /\/packages\/db\/(?:src|dist)\//.test(path) ||
     /\/@adea-ai\/db\//.test(path) ||
-    // The published Control Plane client and schemas are host-only packages.
-    /\/@adea-ai\/(?:sdk|contracts)\//.test(path) ||
+    // The published Control Plane client and schemas are host-only packages. The one exception
+    // is the pure canonical-JSON helper the device relay envelopes digest with in the browser.
+    /\/@adea-ai\/(?:sdk|contracts)\/(?!dist\/canonical-json\.js$)/.test(path) ||
     /\/apps\/web\/src\/server\//.test(path) ||
     /\/packages\/auth\/(?:src|dist)\/(?:server|start|desktop-server|desktop-http-server|config|security|better-auth-server)\./.test(
       path

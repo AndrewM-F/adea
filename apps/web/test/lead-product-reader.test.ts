@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test'
 import type { CurrentLeadTurnProduct } from '@adea-ai/db'
-import { createLeadProductReaderHandler } from '../src/server/lead-product-reader'
+import {
+  createLeadProductReaderHandler,
+  leadIntentEvidence,
+} from '../src/server/lead-product-reader'
 const workspaceId = `wsp_${'0'.repeat(26)}`
 const intentId = crypto.randomUUID()
 const actorUserId = crypto.randomUUID()
@@ -239,4 +242,26 @@ test('stored requested role references enter exact trusted evidence and scope bi
   const childOnly = await (await handler(request())).json()
   expect(childOnly.requestedModelSelections).toEqual({ child: requestedModelSelections.child })
   expect(childOnly.scopeRef).not.toBe(explicit.scopeRef)
+})
+
+test('a relay session gets the same intent evidence, without an audience, only while it lasts', async () => {
+  const handler = createLeadProductReaderHandler({
+    lifetimeMs: 300_000,
+    now: () => now,
+    verify: async () => true,
+    withCurrent: async (_w, _i, disclose) => disclose(product),
+  })
+  const served = (await (await handler(request())).json()) as Record<string, unknown>
+  const intent = leadIntentEvidence(product, 300_000, now)
+  expect(intent).not.toHaveProperty('allowedPrincipalIds')
+  // The device sets the audience; everything else matches what the service reader discloses.
+  expect({ ...intent, allowedPrincipalIds: ['svc_control-plane'] }).toEqual(served)
+  expect(leadIntentEvidence(product, 300_000, now + 300_000)).toBeUndefined()
+  expect(
+    leadIntentEvidence(
+      { ...product, intentCreatedAt: new Date(now + 1).toISOString() },
+      300_000,
+      now
+    )
+  ).toBeUndefined()
 })

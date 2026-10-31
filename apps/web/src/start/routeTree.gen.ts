@@ -102,6 +102,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildCancelRouteImp
 import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children'
 import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare'
 import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress'
+import { Route as ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRouteImport } from './routes/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay-intent'
 import { Route as ApiV1WorkspacesWorkspaceIdProjectsProjectIdDeleteRouteImport } from './routes/api/v1/workspaces/$workspaceId/projects/$projectId/delete'
 import { Route as ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersRouteImport } from './routes/api/v1/workspaces/$workspaceId/projects/$projectId/members'
 import { Route as ApiV1WorkspacesWorkspaceIdProjectsProjectIdRestoreRouteImport } from './routes/api/v1/workspaces/$workspaceId/projects/$projectId/restore'
@@ -672,6 +673,12 @@ const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute =
     path: '/progress',
     getParentRoute: () => ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute,
   } as any)
+const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute =
+  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRouteImport.update({
+    id: '/relay-intent',
+    path: '/relay-intent',
+    getParentRoute: () => ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute,
+  } as any)
 const ApiV1WorkspacesWorkspaceIdProjectsProjectIdDeleteRoute =
   ApiV1WorkspacesWorkspaceIdProjectsProjectIdDeleteRouteImport.update({
     id: '/delete',
@@ -997,6 +1004,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute
+  '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay-intent': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute
   '/api/v1/workspaces/$workspaceId/projects/$projectId/delete': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdDeleteRoute
   '/api/v1/workspaces/$workspaceId/projects/$projectId/members': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersRouteWithChildren
   '/api/v1/workspaces/$workspaceId/projects/$projectId/restore': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdRestoreRoute
@@ -1127,6 +1135,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute
+  '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay-intent': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute
   '/api/v1/workspaces/$workspaceId/projects/$projectId/delete': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdDeleteRoute
   '/api/v1/workspaces/$workspaceId/projects/$projectId/members': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersRouteWithChildren
   '/api/v1/workspaces/$workspaceId/projects/$projectId/restore': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdRestoreRoute
@@ -1258,6 +1267,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRoute
   '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute
+  '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay-intent': typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute
   '/api/v1/workspaces/$workspaceId/projects/$projectId/delete': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdDeleteRoute
   '/api/v1/workspaces/$workspaceId/projects/$projectId/members': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdMembersRouteWithChildren
   '/api/v1/workspaces/$workspaceId/projects/$projectId/restore': typeof ApiV1WorkspacesWorkspaceIdProjectsProjectIdRestoreRoute
@@ -1390,6 +1400,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress'
+    | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay-intent'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId/delete'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId/members'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId/restore'
@@ -1520,6 +1531,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress'
+    | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay-intent'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId/delete'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId/members'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId/restore'
@@ -1650,6 +1662,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/children'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare'
     | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/progress'
+    | '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay-intent'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId/delete'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId/members'
     | '/api/v1/workspaces/$workspaceId/projects/$projectId/restore'
@@ -2405,6 +2418,13 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRouteImport
       parentRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute
     }
+    '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay-intent': {
+      id: '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay-intent'
+      path: '/relay-intent'
+      fullPath: '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/relay-intent'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRouteImport
+      parentRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRoute
+    }
     '/api/v1/workspaces/$workspaceId/projects/$projectId/delete': {
       id: '/api/v1/workspaces/$workspaceId/projects/$projectId/delete'
       path: '/delete'
@@ -3116,6 +3136,7 @@ interface ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren {
   ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdChildrenRoute
   ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRoute
   ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute
+  ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute: typeof ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute
 }
 
 const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren: ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren =
@@ -3130,6 +3151,8 @@ const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteChildren: ApiV1WorkspacesW
       ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdPrepareRoute,
     ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute:
       ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdProgressRoute,
+    ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute:
+      ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRelayIntentRoute,
   }
 
 const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteWithChildren =

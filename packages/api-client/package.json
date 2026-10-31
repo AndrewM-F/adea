@@ -21,6 +21,21 @@
       "development": "./src/relay-session.ts",
       "import": "./dist/relay-session.js"
     },
+    "./relay-device-fetch": {
+      "types": "./dist/relay-device-fetch.d.ts",
+      "development": "./src/relay-device-fetch.ts",
+      "import": "./dist/relay-device-fetch.js"
+    },
+    "./relay-lead": {
+      "types": "./dist/relay-lead.d.ts",
+      "development": "./src/relay-lead.ts",
+      "import": "./dist/relay-lead.js"
+    },
+    "./relay-lead-turn": {
+      "types": "./dist/relay-lead-turn.d.ts",
+      "development": "./src/relay-lead-turn.ts",
+      "import": "./dist/relay-lead-turn.js"
+    },
     "./runtime-node-delivery": {
       "types": "./dist/runtime-node-delivery.d.ts",
       "development": "./src/runtime-node-delivery.ts",

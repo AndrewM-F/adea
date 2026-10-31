@@ -236,6 +236,14 @@ export default defineConfig(({ command }) => ({
                   test: /@adea-ai\/ui\/src\/components\/ui\/(dialog|modal-dialog|sheet|tabs|switch|toggle-group|native-select|item|avatar|field)\/\1.tsx$/,
                   includeDependenciesRecursively: false,
                 },
+                // The device relay's encryption code (HPKE, envelope schemas) loads only
+                // when a browser first uses the relay. Keeping it in its own chunk stops
+                // shared bundler helpers from landing beside it and pulling it into startup.
+                {
+                  name: 'device-relay',
+                  test: /(@adea-ai\/runtime-gateway-protocol|@hpke|\/zod\/|api-client\/(?:src|dist)\/relay-)/,
+                  includeDependenciesRecursively: false,
+                },
                 // The Connections section loads its device, host and model panes
                 // together; one chunk replaces five requests that each carry their
                 // own import and preload boilerplate.

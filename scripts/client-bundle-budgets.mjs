@@ -162,7 +162,14 @@ export const CLIENT_BUNDLE_BUDGETS = {
   // files: one more for the catalogue chunk). Raw and gzip keep their caps
   // (~2%); file count takes its 5-file step to 167. The saving is in the
   // startup cap below.
-  total: { rawBytes: 3_220_000, gzipBytes: 949 * 1024, fileCount: 167 },
+  // The end-to-end device relay (2026-10-31, relay step 3): a browser seals
+  // its own commands to the user's machine, so the HPKE suite, the envelope
+  // schemas and their zod runtime ship as one lazy `device-relay` chunk
+  // (134,168 raw) that loads only when the browser first uses the relay.
+  // Startup and every view keep their caps (startup 758,388 raw). The
+  // aggregate lands at 3,247,225 raw / 997,925 gzip across 152 files; raw
+  // ratchets to 3,310,000 and gzip to 994 KiB (~2% each).
+  total: { rawBytes: 3_310_000, gzipBytes: 994 * 1024, fileCount: 167 },
   // Startup measured 732,351 raw / 239,561 gzip on the same build; raw had
   // 0.67% headroom. Raw ratchets to 730 KiB; gzip to 239 KiB (~2% each).
   // Re-measured for the account-wide directory and inbox (#1174): the

@@ -9,6 +9,7 @@ import {
   type AuthorizedSenderKey,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { piRelayKeyFingerprint } from '@adea-ai/types/pi-device-relay'
+import { createRelayDeviceFetch, RelayDeviceError } from '../../src/relay-device-fetch'
 import {
   createRelaySession,
   RelaySessionError,
@@ -69,10 +70,10 @@ async function primaryDevice() {
 function adea() {
   const state: { keyring: unknown; asked: unknown[] } = { keyring: null, asked: [] }
   const request = async <T>(path: string, init: RequestInit): Promise<T> => {
-    if (path === `/workspaces/${adeaWorkspaceId}/relay/keyring` && init.method === 'GET')
+    if (path === `/v1/workspaces/${adeaWorkspaceId}/relay/keyring` && init.method === 'GET')
       return { keyring: state.keyring } as T
     if (
-      path === `/workspaces/${adeaWorkspaceId}/relay/session-approvals` &&
+      path === `/v1/workspaces/${adeaWorkspaceId}/relay/session-approvals` &&
       init.method === 'POST'
     ) {
       state.asked.push(JSON.parse(String(init.body)))
@@ -205,4 +206,94 @@ test('after pinning, a session refuses another primary device, an older keyring 
       plaintext: new Uint8Array(),
     })
   ).rejects.toThrow('RELAY_SESSION_NOT_APPROVED')
+})
+
+test('the SDK fetch reaches the machine sealed, and only its own answer comes back', async () => {
+  const primary = await primaryDevice()
+  const server = adea()
+  const session = createRelaySession({
+    request: server.request,
+    workspaceId: adeaWorkspaceId,
+    store: memoryStore(),
+    now,
+  })
+  const identity = await session.identity()
+  server.state.keyring = await primary.keyring(2, [
+    sessionEntry(identity.keyId, identity.publicKey),
+  ])
+  const asked = await session.approval()
+  if (asked.state !== 'confirm_primary') throw new Error('unreachable')
+  await session.trustPrimary(asked.keyring)
+  const replay = new InMemoryRelayReplayStore()
+  const seen: unknown[] = []
+  let online = true
+  const relayFetch = createRelayDeviceFetch({
+    session,
+    keyring: asked.keyring && (() => asked.keyring),
+    workspaceId: adeaWorkspaceId,
+    runtimeNodeId: 'node-1',
+    deviceId,
+    post: async (path, envelope) => {
+      expect(path).toBe(`/v1/workspaces/${adeaWorkspaceId}/runtime-nodes/node-1/relay`)
+      // Adea sees only the opaque envelope.
+      expect(JSON.stringify(envelope)).not.toContain('prepare')
+      if (!online) return Response.json({ code: 'RELAY_DEVICE_OFFLINE' }, { status: 409 })
+      const opened = await openAuthenticatedRelayCommand({
+        envelope,
+        deviceId,
+        workspaceId,
+        keyring: asked.keyring,
+        recipient: primary.encryption,
+        replay,
+        now: now(),
+      })
+      const request = JSON.parse(new TextDecoder().decode(opened.plaintext))
+      seen.push(request)
+      return Response.json(
+        await sealAuthenticatedRelayResult({
+          command: opened.header,
+          payloadType: 'device_response',
+          payloadSchemaVersion: 1,
+          plaintext: new TextEncoder().encode(
+            JSON.stringify({ status: 201, body: { ok: true, path: request.path } })
+          ),
+          device: {
+            keyId: primary.signing.keyId,
+            principalId,
+            privateKey: primary.signing.privateKey,
+          },
+          issuedAt: now().toISOString(),
+          expiresAt: new Date(now().getTime() + 60_000).toISOString(),
+        })
+      )
+    },
+  })
+  const response = await relayFetch(
+    'https://device.invalid/v3/pi-durable/lead-dispatches/prepare',
+    {
+      method: 'POST',
+      body: JSON.stringify({ requestId: 'req_1' }),
+    }
+  )
+  expect(response.status).toBe(201)
+  expect(await response.json()).toEqual({
+    ok: true,
+    path: '/v3/pi-durable/lead-dispatches/prepare',
+  })
+  expect(seen).toEqual([
+    {
+      method: 'POST',
+      path: '/v3/pi-durable/lead-dispatches/prepare',
+      body: { requestId: 'req_1' },
+    },
+  ])
+  // A path outside the device surface is never sealed.
+  await expect(relayFetch('https://device.invalid/admin', { method: 'POST' })).rejects.toThrow(
+    'RELAY_REQUEST_INVALID'
+  )
+  // An offline machine is a typed error, not a response.
+  online = false
+  const offline = await relayFetch('https://device.invalid/v1/device').catch((error) => error)
+  expect(offline).toBeInstanceOf(RelayDeviceError)
+  expect(offline).toMatchObject({ code: 'RELAY_DEVICE_OFFLINE', status: 409 })
 })

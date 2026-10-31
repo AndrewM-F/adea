@@ -81,7 +81,7 @@ export function createRelaySession(options: {
   now?: () => Date
 }) {
   const now = options.now ?? (() => new Date())
-  const base = `/workspaces/${encodeURIComponent(options.workspaceId)}/relay`
+  const base = `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/relay`
 
   async function record(): Promise<RelaySessionRecord> {
     const stored = await options.store.load()
