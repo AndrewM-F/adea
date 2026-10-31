@@ -3,9 +3,9 @@ import { spawnSync } from 'node:child_process'
 // Runs the Playwright half of the E2E lane after scripts/e2e-run.mjs has
 // prepared the database, browser, and web build. When the Code Foundry E2E lane
 // fans out into shards (E2E_TOTAL_SHARDS > 1), the main spec run is partitioned
-// with Playwright's native --shard so each runner executes a slice of the suite
-// against its own runner-local database. Without shard variables the invocation
-// is unchanged.
+// by measured spec duration so each runner executes a slice of the suite against
+// its own runner-local database. Without shard variables the invocation is
+// unchanged.
 const specs = [
   'apps/web/e2e/workspace-guest.spec.ts',
   // The new-workspace creation draft: owner wording in the chat and Dev sidebars (#1264).
@@ -119,71 +119,73 @@ if (!Number.isInteger(index) || index < 1 || (total > 1 && index > total)) {
   process.exit(1)
 }
 // Whole-file wall seconds: the median over the eight-shard hosted runs
-// 41138634697, 41143544221, 41145894643, 41150845785, 41152226448, 41153855103,
-// 41155047469, 41161197407, 41162523321, 41166174519, 41166638868, 41167445568
-// and 41168368393. Each value is the gap between consecutive test completions in
-// the list reporter's timestamped log, so it includes retries, hooks and the
-// pauses between tests, rounded up per file. A new spec gets a conservative
-// estimate until a later run supplies data; weights affect placement only,
-// never which specs execute.
+// 41189710640, 41189927569, 41190096310, 41191597940, 41193589506, 41195107695,
+// 41195379592, 41196094549, 41199076285, 41200899445, 41200960848, 41203351987,
+// 41203354740, 41203377097, 41204956576 and 41205024412. Each value is the gap
+// between consecutive test completions in the list reporter's timestamped log,
+// so it includes retries, hooks and the pauses between tests, rounded up per
+// file. A new spec gets a conservative estimate until a later run supplies
+// data; weights affect placement only, never which specs execute.
 const measuredSeconds = {
-  'account-directory-auth.spec.ts': 17,
-  'agent-edit-revision.spec.ts': 19,
-  'agent-topics.spec.ts': 10,
-  'app-library-folder-picker-mount.spec.ts': 14,
-  'app-library-history.spec.ts': 20,
+  'account-directory-auth.spec.ts': 21,
+  'agent-edit-revision.spec.ts': 24,
+  'agent-topics.spec.ts': 5,
+  'app-library-folder-picker-mount.spec.ts': 13,
+  'app-library-history.spec.ts': 22,
   'app-library-navigation-mount.spec.ts': 6,
-  'appearance-theme-import.spec.ts': 8,
-  'appearance.spec.ts': 104,
-  'auth-verification-resend.spec.ts': 7,
+  'appearance-theme-import.spec.ts': 7,
+  'appearance.spec.ts': 96,
+  'auth-verification-resend.spec.ts': 5,
   'chat-continuity.spec.ts': 7,
-  'chat-transcript-composition.spec.ts': 4,
-  'cursor-check.spec.ts': 12,
+  'chat-transcript-composition.spec.ts': 5,
+  'cursor-check.spec.ts': 13,
   'desktop-chat-presentation.spec.ts': 1,
-  'desktop-first-run-chat.spec.ts': 4,
-  'dev-add-project-bridge-fallback.spec.ts': 4,
+  'desktop-first-run-chat.spec.ts': 6,
+  'dev-add-project-bridge-fallback.spec.ts': 8,
   'dev-add-project.spec.ts': 17,
-  'dev-browser-pane.spec.ts': 64,
-  'dev-session-chat.spec.ts': 10,
+  'dev-browser-pane.spec.ts': 71,
+  'dev-session-chat.spec.ts': 8,
   'dev-view-files-tree.spec.ts': 7,
   'dev-view-permissions.spec.ts': 19,
-  'dev-view-runtime-terminal.spec.ts': 63,
-  'dev-view-terminal.spec.ts': 6,
-  'dev-view.spec.ts': 93,
-  'direct-session-handoff.spec.ts': 116,
-  'group-addressing.spec.ts': 32,
-  'history-pane.spec.ts': 39,
-  'hosted-agent-sim.spec.ts': 53,
+  'dev-view-runtime-terminal.spec.ts': 29,
+  'dev-view-terminal.spec.ts': 11,
+  'dev-view.spec.ts': 109,
+  'direct-session-handoff.spec.ts': 135,
+  'group-addressing.spec.ts': 33,
+  'history-pane.spec.ts': 42,
+  'hosted-agent-sim.spec.ts': 50,
   'lead-model-pane.spec.ts': 12,
   'lead-payer-journey.spec.ts': 24,
-  'lead-role-choices.spec.ts': 24,
+  'lead-role-choices.spec.ts': 22,
   'plugins-loading.spec.ts': 2,
   'private-message.spec.ts': 6,
   'remote-result-crypto.spec.ts': 1,
-  'runtime-inventory.spec.ts': 57,
-  'sidebar-resize.spec.ts': 10,
+  'runtime-inventory.spec.ts': 56,
+  'sidebar-resize.spec.ts': 11,
   'source-control-app.spec.ts': 100,
-  'source-control-shell.spec.ts': 32,
-  'workspace-archive-lifecycle.spec.ts': 25,
+  'source-control-shell.spec.ts': 123,
+  'workspace-archive-lifecycle.spec.ts': 22,
   'workspace-archive-settings.spec.ts': 35,
-  'workspace-creation-owner.spec.ts': 10,
-  'workspace-deeplink-real.spec.ts': 8,
+  'workspace-creation-owner.spec.ts': 12,
+  'workspace-deeplink-real.spec.ts': 9,
   'workspace-form.spec.ts': 11,
-  'workspace-guest.spec.ts': 16,
+  'workspace-guest.spec.ts': 18,
   'workspace-loading.spec.ts': 1,
   'workspace-menu.spec.ts': 2,
-  'workspace-nav.spec.ts': 11,
-  'workspace-navigation-presentation.spec.ts': 18,
+  'workspace-nav.spec.ts': 12,
+  'workspace-navigation-presentation.spec.ts': 17,
   'workspace-platform-boundary.spec.ts': 2,
   'workspace-project-placement.spec.ts': 5,
   'workspace-settings.spec.ts': 40,
   'workspace-tooltip.spec.ts': 8,
-  'workspace-updates.spec.ts': 31,
+  'workspace-updates.spec.ts': 30,
 }
 
 let selectedSpecs = specs
-let shardArgs = total > 1 ? ['--shard', `${index}/${total}`] : []
-if (total === 8) {
+// Any sharded run is split by measured duration (longest-processing-time first)
+// instead of Playwright's --shard, which slices this serial, file-grouped suite
+// by test count and leaves one shard carrying the slow files.
+if (total > 1) {
   if (new Set(specs).size !== specs.length) throw new Error('Duplicate E2E spec in inventory')
   // Shard 1 also runs the event-listener probe below as a second Playwright
   // invocation; its measured median cost, server restart included, is 41s.
@@ -199,7 +201,6 @@ if (total === 8) {
   }
   selectedSpecs = specs.filter((spec) => bins[index - 1].specs.includes(spec))
   if (!selectedSpecs.length) throw new Error(`E2E shard ${index} has no specs`)
-  shardArgs = []
 }
 // Keep GitHub annotations and record each test's duration in the job log so
 // future shard assignments can be based on measured work, including retries.
@@ -213,13 +214,7 @@ function run(command, args) {
   }
 }
 
-run('playwright', [
-  'test',
-  '--config=playwright.config.ts',
-  ...reporterArgs,
-  ...shardArgs,
-  ...selectedSpecs,
-])
+run('playwright', ['test', '--config=playwright.config.ts', ...reporterArgs, ...selectedSpecs])
 
 // The event-listener regression probe is a single test. Running it once (on
 // shard 1 when sharded) keeps today's semantics exactly; it never depended on

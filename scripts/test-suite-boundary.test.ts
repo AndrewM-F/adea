@@ -169,7 +169,7 @@ describe('test suite boundaries', () => {
         calls.push({ command, args })
         return { status: 0 }
       },
-      process: { env: { CI: 'true', E2E_SHARD_INDEX: '2', E2E_TOTAL_SHARDS: '8' } },
+      process: { env: { CI: 'true', E2E_SHARD_INDEX: '2', E2E_TOTAL_SHARDS: '4' } },
       console,
     })
     expect(calls[0].args).toContain('--reporter=github,list')
@@ -196,23 +196,25 @@ describe('test suite boundaries', () => {
     const unsharded = callsFor(1, 1)[0].args.filter((arg) => arg.startsWith('apps/web/e2e/'))
     expect(unsharded).toContain('apps/web/e2e/runtime-inventory.spec.ts')
     expect(unsharded).toContain('apps/web/e2e/workspace-settings.spec.ts')
-    const selected: string[] = []
-    let listenerCalls = 0
-    for (let index = 1; index <= 8; index++) {
-      const calls = callsFor(index, 8)
-      expect(calls[0].args).not.toContain('--shard')
-      const slice = calls[0].args.filter((arg) => arg.startsWith('apps/web/e2e/'))
-      expect(slice.length).toBeGreaterThan(0)
-      selected.push(...slice)
-      listenerCalls += calls
-        .slice(1)
-        .filter(({ args }) =>
-          args.includes('repeated Chat and Library transitions release workspace event listeners')
-        ).length
+    for (let total = 2; total <= 8; total++) {
+      const selected: string[] = []
+      let listenerCalls = 0
+      for (let index = 1; index <= total; index++) {
+        const calls = callsFor(index, total)
+        expect(calls[0].args).not.toContain('--shard')
+        const slice = calls[0].args.filter((arg) => arg.startsWith('apps/web/e2e/'))
+        expect(slice.length).toBeGreaterThan(0)
+        selected.push(...slice)
+        listenerCalls += calls
+          .slice(1)
+          .filter(({ args }) =>
+            args.includes('repeated Chat and Library transitions release workspace event listeners')
+          ).length
+      }
+      expect(selected.toSorted()).toEqual(unsharded.toSorted())
+      expect(new Set(selected).size).toBe(unsharded.length)
+      expect(listenerCalls).toBe(1)
     }
-    expect(selected.toSorted()).toEqual(unsharded.toSorted())
-    expect(new Set(selected).size).toBe(unsharded.length)
-    expect(listenerCalls).toBe(1)
   })
 
   test('keeps the direct-session handoff journey (#1177) in the normal E2E shard', () => {
@@ -313,26 +315,26 @@ describe('test suite boundaries', () => {
       "import { spawnSync } from 'node:child_process'",
       ''
     )
-    for (const [index, total] of [
-      [1, 1],
-      [2, 2],
-    ]) {
-      const calls: { command: string; args: string[] }[] = []
-      runInNewContext(runner, {
-        spawnSync: (command: string, args: string[]) => {
-          calls.push({ command, args })
-          return { status: 0 }
-        },
-        process: { env: { E2E_SHARD_INDEX: String(index), E2E_TOTAL_SHARDS: String(total) } },
-        console,
-      })
-      const main = calls.find(
-        ({ command, args }) =>
-          command === 'playwright' && args.includes('apps/web/e2e/workspace-guest.spec.ts')
-      )
-      expect(main).toBeDefined()
-      expect(main!.args).toContain('apps/web/e2e/lead-role-choices.spec.ts')
-      expect(main!.args).toContain('apps/web/e2e/lead-payer-journey.spec.ts')
+    // The main suite is the first Playwright call of each shard; across all
+    // shards of a run it must select both lead specs.
+    for (const total of [1, 2, 4]) {
+      const selected: string[] = []
+      for (let index = 1; index <= total; index++) {
+        const calls: { command: string; args: string[] }[] = []
+        runInNewContext(runner, {
+          spawnSync: (command: string, args: string[]) => {
+            calls.push({ command, args })
+            return { status: 0 }
+          },
+          process: { env: { E2E_SHARD_INDEX: String(index), E2E_TOTAL_SHARDS: String(total) } },
+          console,
+        })
+        expect(calls[0].command).toBe('playwright')
+        selected.push(...calls[0].args)
+      }
+      expect(selected).toContain('apps/web/e2e/workspace-guest.spec.ts')
+      expect(selected).toContain('apps/web/e2e/lead-role-choices.spec.ts')
+      expect(selected).toContain('apps/web/e2e/lead-payer-journey.spec.ts')
     }
     for (const spec of ['lead-role-choices', 'lead-payer-journey']) {
       expect(existsSync(resolve(root, `apps/web/e2e/${spec}.spec.ts`))).toBeTrue()
@@ -493,7 +495,7 @@ describe('test suite boundaries', () => {
     )
   })
 
-  test('uses eight E2E shards in the required pull-request validation lane', () => {
+  test('uses four E2E shards in the required pull-request validation lane', () => {
     const config = Bun.YAML.parse(
       readFileSync(resolve(root, '.github/code-foundry.yml'), 'utf8')
     ) as { e2e_shards: number }
@@ -506,9 +508,9 @@ describe('test suite boundaries', () => {
         }
       }
     }
-    expect(config.e2e_shards).toBe(8)
-    expect(workflow.jobs.validation.with['e2e-shard-list']).toBe('1,2,3,4,5,6,7,8')
-    expect(workflow.jobs.validation.with['e2e-total-shards']).toBe(8)
+    expect(config.e2e_shards).toBe(4)
+    expect(workflow.jobs.validation.with['e2e-shard-list']).toBe('1,2,3,4')
+    expect(workflow.jobs.validation.with['e2e-total-shards']).toBe(4)
   })
 
   test('partitions the integration inventory explicitly instead of delegating to Bun --shard', () => {

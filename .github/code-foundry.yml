@@ -17,9 +17,12 @@ runner: ubuntu-latest
 ci_runner: ubuntu-latest
 test_runner: ubuntu-latest
 unit_runner: ubuntu-latest
-# Eight E2E shards parallelize the serial Playwright suite across runner-local
-# databases; this targets a sub-five-minute required-path wall without dropping specs.
-e2e_shards: 8
+# Four E2E shards parallelize the serial Playwright suite across runner-local
+# databases without dropping specs. Every shard pays ~96s of setup before its
+# first test, and on the shared hosted pool a run's jobs start one at a time
+# (~1.2-3.5 min apart), so each extra shard delays the last one to start more
+# than it shortens the run. scripts/e2e-playwright.mjs splits by measured duration.
+e2e_shards: 4
 # Two independent runner-local databases partition the full integration inventory.
 integration_shards: 2
 security_runner: ubuntu-latest

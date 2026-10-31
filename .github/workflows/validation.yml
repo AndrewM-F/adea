@@ -215,8 +215,8 @@ jobs:
       # The sync renderer rewrites both values from the e2e_shards config key;
       # the defaults keep repositories without that key on one unsharded job.
       integration-total-shards: 2
-      e2e-shard-list: 1,2,3,4,5,6,7,8
-      e2e-total-shards: 8
+      e2e-shard-list: 1,2,3,4
+      e2e-total-shards: 4
       idle-lanes: ${{ needs.mode.outputs.idle-lanes }}
       security-plan: ${{ needs.mode.outputs.security-plan }}
       codeql-plan: ${{ needs.mode.outputs.codeql-plan }}
