@@ -7,6 +7,8 @@ import {
   resolveAndLaunchComposer,
   resolveDecisionLayer,
   resolvedLocationLabel,
+  createControlPlaneDecisionLayerClient,
+  DecisionLayerDeniedError,
   DecisionLayerUnavailableError,
   saveComposerPreferences,
   type DecisionLayerResolution,
@@ -26,6 +28,7 @@ const baseRequest = {
     {
       runtimeDefinitionId: 'rtd_01',
       kind: 'local' as const,
+      host: 'desktop' as const,
       transport: 'direct-local' as const,
       harnessIds: ['pi'],
       capabilities: ['workspace.read'],
@@ -42,8 +45,9 @@ const resolution: DecisionLayerResolution = {
   schemaVersion: 1,
   requestId: 'req_01',
   workspaceId: 'wsp_01',
-  contractVersion: { major: 1, minor: 0 },
+  contractVersion: { major: 1, minor: 1 },
   resolvedAt: '2026-09-22T10:00:01.000Z',
+  mode: 'auto',
   resolution: {
     harness: { harnessId: 'pi' },
     model: { modelId: 'model-1' },
@@ -52,13 +56,19 @@ const resolution: DecisionLayerResolution = {
     runtime: {
       runtimeDefinitionId: 'rtd_01',
       kind: 'local',
+      host: 'desktop',
       transport: 'direct-local',
       harnessIds: ['pi'],
       capabilities: ['workspace.read'],
     },
     sandbox: { mode: 'managed', effectiveCapabilities: ['workspace.read'] },
     contextPackage: { mode: 'none' },
-    delegation: { fanOut: 'none', promotion: 'review-required' },
+    delegation: {
+      fanOut: 'none',
+      promotion: 'review-required',
+      identity: { servicePrincipalId: 'adea-desktop', workspaceId: 'wsp_01' },
+      childCeiling: { runtimeDefinitionId: 'rtd_01', capabilityNames: ['workspace.read'] },
+    },
   },
   trace: {},
   diagnostics: [],
@@ -68,7 +78,9 @@ const resolution: DecisionLayerResolution = {
 describe('chat decision-layer consumer', () => {
   test('Auto pins no local selection and Customize forwards explicit pins', () => {
     const auto = buildComposerDecisionRequest({ ...baseRequest, mode: 'auto' })
-    expect(auto.contractVersion).toEqual({ major: 1, minor: 0 })
+    expect(auto.contractVersion).toEqual({ major: 1, minor: 1 })
+    // The UI's Mode travels to the Control Plane, which refuses pins in Auto.
+    expect(auto.mode).toBe('auto')
     expect(auto.explicitPins).toEqual({})
 
     const customize = buildComposerDecisionRequest({
@@ -76,6 +88,7 @@ describe('chat decision-layer consumer', () => {
       mode: 'customize',
       explicitPins: { harness: { harnessId: 'pi' }, model: { modelId: 'model-1' } },
     })
+    expect(customize.mode).toBe('customize')
     expect(customize.explicitPins).toEqual({
       harness: { harnessId: 'pi' },
       model: { modelId: 'model-1' },
@@ -107,23 +120,70 @@ describe('chat decision-layer consumer', () => {
   })
 
   test('the resolved location is labelled from the resolution, not from the request (#37/#186)', () => {
-    const at = (
-      kind: 'local' | 'self-hosted' | 'cloud',
-      transport: 'direct-local' | 'remote-gateway'
-    ) =>
+    const on = (host: 'desktop' | 'vps') =>
       resolvedLocationLabel({
         ...resolution,
         resolution: {
           ...resolution.resolution,
-          runtime: { ...resolution.resolution.runtime, kind, transport },
+          runtime: { ...resolution.resolution.runtime, host },
         },
       })
-    expect(at('local', 'direct-local')).toBe('Local device · direct local')
-    expect(at('self-hosted', 'remote-gateway')).toBe('Self-hosted host · remote gateway')
-    expect(at('cloud', 'remote-gateway')).toBe('Adea cloud · remote gateway')
-    // The label is derived from the runtime the resolution selected, so a
-    // request that asked for one location and got another reports what ran.
-    expect(resolvedLocationLabel(resolution)).toBe('Local device · direct local')
+    // Every runtime is the Local composition; the host names the machine.
+    expect(on('desktop')).toBe('This device')
+    expect(on('vps')).toBe('Your VPS')
+    expect(resolvedLocationLabel(resolution)).toBe('This device')
+  })
+
+  test('the production client speaks decision.resolve and maps a denial to its diagnostic', async () => {
+    const sent: Array<Readonly<Record<string, unknown>>> = []
+    const client = (status: number, body: unknown) =>
+      createControlPlaneDecisionLayerClient({
+        apiContractVersion: { major: 3, minor: 0 },
+        transport: async (path, envelope) => {
+          expect(path).toBe('/v1/decisions/resolve')
+          sent.push(envelope)
+          return { status, body }
+        },
+      })
+    const request = buildComposerDecisionRequest({ ...baseRequest, mode: 'auto' })
+
+    await expect(
+      resolveDecisionLayer(client(200, { data: resolution }), request)
+    ).resolves.toMatchObject({ kind: 'resolved', resolution: { mode: 'auto' } })
+    // The envelope carries the identity at the Control API version; the decision
+    // inputs, including the Mode, ride as parameters.
+    expect(sent[0]).toMatchObject({
+      operation: 'decision.resolve',
+      contractVersion: { major: 3, minor: 0 },
+      caller: baseRequest.caller,
+      requestId: baseRequest.requestId,
+      workspaceId: baseRequest.workspaceId,
+      projectId: baseRequest.projectId,
+      requestedAt: baseRequest.requestedAt,
+      parameters: { mode: 'auto', objective: 'Fix the login flow', explicitPins: {} },
+    })
+    expect(sent[0]?.parameters).not.toHaveProperty('contractVersion')
+    expect(sent[0]?.parameters).not.toHaveProperty('caller')
+
+    await expect(
+      resolveDecisionLayer(
+        client(422, { error: { code: 'AUTO_MODE_EXPLICIT_PIN', class: 'validation' } }),
+        request
+      )
+    ).resolves.toMatchObject({ kind: 'failure', diagnostics: ['AUTO_MODE_EXPLICIT_PIN'] })
+    await expect(
+      client(422, { error: { code: 'DELEGATION_BEYOND_POLICY' } }).resolve(request)
+    ).rejects.toBeInstanceOf(DecisionLayerDeniedError)
+    await expect(resolveDecisionLayer(client(401, {}), request)).resolves.toMatchObject({
+      kind: 'failure',
+      status: 'auth_required',
+      action: 'sign_in',
+    })
+    await expect(resolveDecisionLayer(client(503, {}), request)).resolves.toMatchObject({
+      kind: 'failure',
+      status: 'unavailable',
+      action: 'retry',
+    })
   })
 
   test('submits to the client and hands the validated response to the #400 launch adapter', async () => {

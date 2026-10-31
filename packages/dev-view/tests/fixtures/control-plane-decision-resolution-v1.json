@@ -1,33 +1,81 @@
 {
   "schemaVersion": 1,
-  "requestId": "00000000-0000-4000-8000-00000000c001",
-  "workspaceId": "00000000-0000-4000-8000-00000000c002",
-  "contractVersion": { "major": 1, "minor": 0 },
-  "resolvedAt": "2026-09-23T00:00:00.000Z",
+  "requestId": "req_01JABCDEF0123456789ABCDEFG",
+  "workspaceId": "wsp_01JABCDEF0123456789ABCDEFG",
+  "contractVersion": { "major": 1, "minor": 1 },
+  "resolvedAt": "2026-10-31T09:00:00.000Z",
+  "mode": "customize",
   "resolution": {
     "harness": { "harnessId": "claude-code" },
     "model": { "modelId": "claude-sonnet-4" },
-    "skills": { "skillVersionIds": ["skill-version-1"] },
+    "skills": { "skillVersionIds": ["skv_01JABCDEF0123456789ABCDEFG"] },
     "capabilities": { "capabilityNames": ["repo.read", "repo.write"] },
     "runtime": {
-      "runtimeDefinitionId": "00000000-0000-4000-8000-00000000c003",
+      "runtimeDefinitionId": "rtd_01JABCDEF0123456789ABCDEFG",
       "kind": "local",
+      "host": "desktop",
       "transport": "direct-local",
-      "harnessIds": ["claude-code"],
-      "capabilities": ["fs.read", "fs.write", "terminal"]
+      "harnessIds": ["claude-code", "pi-durable"],
+      "capabilities": ["repo.read", "repo.write", "terminal"]
     },
-    "sandbox": { "mode": "managed", "effectiveCapabilities": ["fs.read"] },
+    "sandbox": { "mode": "managed", "effectiveCapabilities": ["repo.read", "repo.write"] },
     "contextPackage": { "mode": "none" },
-    "delegation": { "fanOut": "none", "promotion": "review-required" }
+    "delegation": {
+      "fanOut": "none",
+      "promotion": "review-required",
+      "identity": {
+        "servicePrincipalId": "svc_adea-desktop",
+        "workspaceId": "wsp_01JABCDEF0123456789ABCDEFG"
+      },
+      "childCeiling": {
+        "runtimeDefinitionId": "rtd_01JABCDEF0123456789ABCDEFG",
+        "capabilityNames": ["repo.read", "repo.write"]
+      }
+    }
   },
   "trace": {
-    "harness": { "source": "project-default", "value": { "harnessId": "claude-code" } },
-    "model": { "source": "profile-default", "value": { "modelId": "claude-sonnet-4" } },
+    "harness": { "source": "explicit-pin", "value": { "harnessId": "claude-code" } },
+    "model": { "source": "project-default", "value": { "modelId": "claude-sonnet-4" } },
+    "skills": {
+      "source": "profile-default",
+      "value": { "skillVersionIds": ["skv_01JABCDEF0123456789ABCDEFG"] }
+    },
+    "capabilities": {
+      "source": "profile-default",
+      "value": { "capabilityNames": ["repo.read", "repo.write"] }
+    },
     "runtime": {
       "source": "policy-default",
-      "value": { "runtimeDefinitionId": "00000000-0000-4000-8000-00000000c003" }
+      "value": {
+        "runtimeDefinitionId": "rtd_01JABCDEF0123456789ABCDEFG",
+        "kind": "local",
+        "host": "desktop",
+        "transport": "direct-local",
+        "harnessIds": ["claude-code", "pi-durable"],
+        "capabilities": ["repo.read", "repo.write", "terminal"]
+      }
+    },
+    "sandbox": {
+      "source": "policy-default",
+      "value": { "mode": "managed", "effectiveCapabilities": ["repo.read", "repo.write"] }
+    },
+    "contextPackage": { "source": "policy-default", "value": { "mode": "none" } },
+    "delegation": {
+      "source": "policy-default",
+      "value": {
+        "fanOut": "none",
+        "promotion": "review-required",
+        "identity": {
+          "servicePrincipalId": "svc_adea-desktop",
+          "workspaceId": "wsp_01JABCDEF0123456789ABCDEFG"
+        },
+        "childCeiling": {
+          "runtimeDefinitionId": "rtd_01JABCDEF0123456789ABCDEFG",
+          "capabilityNames": ["repo.read", "repo.write"]
+        }
+      }
     }
   },
   "diagnostics": [],
-  "resolutionDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  "resolutionDigest": "sha256:250b5961a581396d3bb9525007a8bf93b1b40473d85ce959f394014c605b19b1"
 }
