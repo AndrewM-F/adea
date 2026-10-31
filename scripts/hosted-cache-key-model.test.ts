@@ -194,19 +194,17 @@ describe('the qualification lane’s own key under a prefix restore', () => {
     }
   })
 
-  test('the toolchain in the key is the toolchain the lane installs', () => {
-    const bun = /bun-version:\s*(\S+)/.exec(workflow)?.[1]
-    const node = /node-version:\s*(\S+)/.exec(workflow)?.[1]
+  test('manifest-driven installs and the cache digest share the same toolchain inputs', () => {
+    expect(workflow).toContain('bun-version-file: package.json')
+    expect(workflow).toContain('node-version-file: package.json')
     const vitePlus = (rootPackage.devDependencies ?? rootPackage.dependencies ?? {})['vite-plus']
-    expect(bun).toBeDefined()
-    expect(node).toBeDefined()
     expect(vitePlus).toMatch(/^\d+\.\d+\.\d+$/)
-    const key = primaryOf(baseContext)
-    expect(key).toContain(`-node${node}-bun${bun}-vp${vitePlus}-`)
-    // A different toolchain version is a different namespace: nothing of the old one is reachable.
-    const older = key.replace(`node${node}`, 'node22.22.0')
-    const context = { ...baseContext, runId: '1002' }
-    expect(lookup([{ key: older, createdAt: 1 }], primaryOf(context), restoreKeysOf(context))).toBe(
+    expect(stepKey(RESTORE_STEP)).toContain("'package.json'")
+    expect(stepKey(RESTORE_STEP)).toContain("'.mise.toml'")
+    expect(stepKey(RESTORE_STEP)).toContain("'.github/workflows/task-cache-qualification.yml'")
+    const saved = primaryOf({ ...baseContext, hash: 'previous-toolchain-digest' })
+    const current = { ...baseContext, hash: 'current-toolchain-digest', runId: '1002' }
+    expect(lookup([{ key: saved, createdAt: 1 }], primaryOf(current), restoreKeysOf(current))).toBe(
       null
     )
   })

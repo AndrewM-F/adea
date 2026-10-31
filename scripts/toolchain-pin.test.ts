@@ -22,7 +22,6 @@ const manifest = JSON.parse(read('package.json')) as {
 
 const bunPin = manifest.packageManager?.replace(/^bun@/, '') ?? ''
 const nodePin = manifest.engines?.node ?? ''
-const vitePlusPin = manifest.devDependencies?.['vite-plus'] ?? ''
 
 /** The mise tool table, as the two pins it declares. */
 function miseTools(): Record<string, string> {
@@ -217,8 +216,7 @@ function withoutRestoreKeys(text: string): string {
 
 /** The workflow text with the prefix it restores changed to one that names another version of the key. */
 function withAlteredRestorePrefix(text: string): string {
-  const wrong =
-    'production-tasks-v1-${{ runner.os }}-${{ runner.arch }}-node24.21.0-bun1.4.3-vp1.3.0-'
+  const wrong = 'production-tasks-wrong-${{ runner.os }}-${{ runner.arch }}-'
   const lines = text.split('\n')
   for (let index = 0; index < lines.length; index += 1) {
     const match = /^([ \t]*)restore-keys:[ \t]*(.*)$/.exec(lines[index])
@@ -235,12 +233,17 @@ function withAlteredRestorePrefix(text: string): string {
 }
 
 describe('the Actions task-cache key', () => {
-  test('the key names the pinned Bun, Node and Vite+ versions', () => {
+  test('the key partitions all toolchain and workflow inputs without copied version literals', () => {
     const key = keyTemplate()
-    expect(key).not.toBe('')
-    expect(key).toContain(`-node${nodePin}-`)
-    expect(key).toContain(`-bun${bunPin}-`)
-    expect(key).toContain(`-vp${vitePlusPin}-`)
+    expect(key).toContain('production-tasks-v3-')
+    expect(key).toContain(
+      "hashFiles('bun.lock', 'vite.config.ts', 'package.json', '.mise.toml', '.github/workflows/task-cache-qualification.yml')"
+    )
+    expect(key).not.toMatch(/-(?:node|bun|vp)\d/)
+    const workflow = read('.github/workflows/task-cache-qualification.yml')
+    expect(workflow).toContain('bun-version-file: package.json')
+    expect(workflow).toContain('node-version-file: package.json')
+    expect(workflow.match(/- '\.mise\.toml'/g)?.length).toBe(2)
   })
 
   test('the key names the runner platform and architecture, so one platform never restores another', () => {
