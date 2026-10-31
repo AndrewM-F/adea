@@ -36,8 +36,8 @@ import { downloadVerifiedRelease } from '@adea-ai/app-framework/update-download'
 
 import releaseConfig from '../../../release-config.json' with { type: 'json' }
 
-export const CLI_UPDATE_REPOSITORY = 'adea-ai/adea'
-export const CLI_UPDATE_CHANNELS = ['stable', 'daily', 'dev'] as const
+const CLI_UPDATE_REPOSITORY = 'adea-ai/adea'
+const CLI_UPDATE_CHANNELS = ['stable', 'daily', 'dev'] as const
 export type CliUpdateChannel = (typeof CLI_UPDATE_CHANNELS)[number]
 export type CliPlatform = 'macos-arm64' | 'linux-x64' | 'windows-x64'
 
@@ -192,7 +192,7 @@ function filesUnder(root: string, directory = root, found: string[] = []): strin
 }
 
 /** The unpacked release matches its own manifest exactly: the same files, sizes and digests. */
-export function checkReleaseManifest(root: string, version: string): void {
+function checkReleaseManifest(root: string, version: string): void {
   let manifest: { version?: unknown; files?: Record<string, { sha256?: unknown; bytes?: unknown }> }
   try {
     manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'))
