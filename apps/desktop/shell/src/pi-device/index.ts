@@ -34,6 +34,7 @@ import {
   type RelaySessionApprovalPrompt,
 } from './relay-keyring'
 import { pinRelayPrimary } from './relay-pin'
+import type { PiDeviceSyncHandle, startPiDeviceSync } from './sync'
 
 /**
  * The pi-host bundle this app version runs, pinned (pi-host-pin.json) by the Control Plane release
@@ -102,6 +103,8 @@ export function createPiDeviceManager(
      * comparing both fingerprints. Without it the primary device approves nothing.
      */
     confirmRelaySession?: (prompt: RelaySessionApprovalPrompt) => Promise<boolean>
+    /** The encrypted synced folder (adea-ai/adea#1866); off unless a folder is named. */
+    deviceSync?: Readonly<{ root: string }>
     fetchImpl?: typeof fetch
     start?: Readonly<{
       host?: typeof startPiHost
@@ -109,6 +112,7 @@ export function createPiDeviceManager(
       keyring?: typeof publishPrimaryRelayKeyring
       approvals?: typeof answerRelaySessionApprovals
       departures?: typeof revokeDepartedMembers
+      sync?: typeof startPiDeviceSync
     }>
   }>
 ): {
@@ -123,6 +127,7 @@ export function createPiDeviceManager(
   const publishKeyring = options.start?.keyring ?? publishPrimaryRelayKeyring
   const answerApprovals = options.start?.approvals ?? answerRelaySessionApprovals
   const revokeDepartures = options.start?.departures ?? revokeDepartedMembers
+  const startSync = options.start?.sync ?? loadPiDeviceSync
   let running:
     | {
         key: string
@@ -267,6 +272,10 @@ export function createPiDeviceManager(
               })
           }, RELAY_MEMBERSHIP_POLL_MS)
         : undefined
+    // The synced folder follows the relay: same session, workspace and keys, stopped with it.
+    const sync = options.deviceSync
+      ? startSync({ ...keyringInput, dataDir: options.dataDir, root: options.deviceSync.root })
+      : undefined
     running = {
       key,
       local: Object.freeze({
@@ -282,6 +291,7 @@ export function createPiDeviceManager(
       stop() {
         if (approvals) clearInterval(approvals)
         if (departures) clearInterval(departures)
+        sync?.stop()
         relay.stop()
         host.stop()
       },
@@ -302,6 +312,24 @@ export function createPiDeviceManager(
     },
     localHost: () => running?.local,
     stop: stopRunning,
+  }
+}
+
+/** Loads the sync engine only when a synced folder is configured, so a machine without one never
+ *  loads it. */
+const loadPiDeviceSync: typeof startPiDeviceSync = (input) => {
+  let handle: PiDeviceSyncHandle | undefined
+  let stopped = false
+  void import('./sync')
+    .then((sync) => {
+      if (!stopped) handle = sync.startPiDeviceSync(input)
+    })
+    .catch(() => 'unavailable')
+  return {
+    stop() {
+      stopped = true
+      handle?.stop()
+    },
   }
 }
 

@@ -1,0 +1,604 @@
+// The desktop end of encrypted device sync for the `files` namespace: one synced folder kept the
+// same on every device through the workspace's sealed, signed log (adea-ai/adea#1866).
+//
+// A round pulls and folds the log onto the heads this device knows, writes each item's winning
+// version into the folder, sends local adds, edits and deletes with the heads they replace as
+// parents, and pulls again so its own writes fold in. Concurrent versions keep the winner at the
+// path and each losing version beside it as `name (conflict <key>).ext`; the device that wrote a
+// losing version turns it into an item of its own and merges the heads, so the conflict ends
+// everywhere. Superseded objects are released once they have been history for 30 days.
+//
+// Errors are logged as codes only: a path, a file name or a byte of content never reaches a log.
+import { mkdirSync, realpathSync, watch, type FSWatcher } from 'node:fs'
+import { basename } from 'node:path'
+
+import {
+  DeviceSyncError,
+  foldSyncItems,
+  MAX_SYNC_OBJECT_BYTES,
+  newSyncItemId,
+  type SyncHlc,
+  type SyncItemVersion,
+} from '@adea-ai/runtime-gateway-protocol/device-sync'
+
+import {
+  DeviceSyncRequestError,
+  type createDeviceSync,
+  type OpenedSyncEntry,
+} from '../../../../../../packages/api-client/src/device-sync'
+import {
+  readFile,
+  removeFile,
+  scanFolder,
+  sha256Hex,
+  statFile,
+  writeFileAtomic,
+  type LocalFile,
+} from './folder'
+import { conflictPath, isIgnoredName, PiSyncPathError, resolveInRoot } from './paths'
+import {
+  readPiSyncState,
+  writePiSyncState,
+  type PiSyncState,
+  type SyncedItem,
+  type SyncHead,
+} from './state'
+
+export const PI_SYNC_INTERVAL_MS = 60_000
+export const PI_SYNC_DEBOUNCE_MS = 2_000
+/** How long a replaced or deleted version stays recoverable before its object is released. */
+export const PI_SYNC_HISTORY_MS = 30 * 24 * 60 * 60_000
+
+export type PiSyncClient = Pick<
+  ReturnType<typeof createDeviceSync>,
+  'clock' | 'putObject' | 'deleteItem' | 'pull' | 'getObject' | 'release'
+>
+
+export type PiSyncResult = Readonly<{
+  status: 'synced' | 'waiting_for_key' | 'failed' | 'stopped'
+  code?: string
+}>
+
+export type PiSyncEngineOptions = Readonly<{
+  /** The synced folder; made when missing. */
+  root: string
+  statePath: string
+  /** This device's keyring key id: the author of its entries and of its losing versions. */
+  keyId: string
+  /** The sync client, given the clock reading this device persisted. */
+  client: (hlc: SyncHlc | undefined) => PiSyncClient
+  now?: () => Date
+  intervalMs?: number
+  debounceMs?: number
+  /** Whether to sync soon after the folder changes; on by default. */
+  watch?: boolean
+  /** Receives error codes only, never a path or a name. */
+  log?: (code: string) => void
+}>
+
+type Resolution = {
+  item: SyncedItem
+  winner: SyncItemVersion | undefined
+  mine: SyncItemVersion[]
+  heads: string[]
+}
+
+export function createPiSyncEngine(options: PiSyncEngineOptions) {
+  const now = options.now ?? (() => new Date())
+  const log = options.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
+  let root: string | undefined
+  let state: PiSyncState | undefined
+  let client: PiSyncClient | undefined
+  let running: Promise<PiSyncResult> | undefined
+  let again = false
+  let stopped = false
+  let interval: ReturnType<typeof setInterval> | undefined
+  let debounce: ReturnType<typeof setTimeout> | undefined
+  let watcher: FSWatcher | undefined
+
+  function prepare() {
+    if (!root) {
+      mkdirSync(options.root, { recursive: true })
+      // Every containment check compares against the real folder, not a link to it.
+      root = realpathSync(options.root)
+    }
+    state ??= readPiSyncState(options.statePath)
+    client ??= options.client(state.hlc)
+    return { root, state, client }
+  }
+
+  function save() {
+    if (!state) return
+    state.hlc = client?.clock() ?? state.hlc
+    writePiSyncState(options.statePath, state)
+  }
+
+  function forget(item: SyncedItem) {
+    delete item.path
+    delete item.sha256
+    delete item.size
+    delete item.mtimeMs
+    delete item.entryId
+    delete item.objectId
+    delete item.dataKey
+    delete item.base
+    item.deletedAt ??= now().toISOString()
+  }
+
+  /** Folds newly pulled entries onto each item's known heads. */
+  function foldIn(current: PiSyncState, folder: string, entries: readonly OpenedSyncEntry[]) {
+    const byItem = new Map<string, OpenedSyncEntry[]>()
+    for (const entry of entries) {
+      // Phase 1 syncs the folder only; other namespaces belong to other writers.
+      if (entry.namespace !== 'files') continue
+      byItem.set(entry.itemId, [...(byItem.get(entry.itemId) ?? []), entry])
+    }
+    for (const [itemId, list] of byItem) {
+      const item: SyncedItem = current.items[itemId] ?? { itemId, heads: [] }
+      const writes = [
+        ...item.heads,
+        ...list.filter((entry): entry is SyncHead => entry.kind !== 'rewrap'),
+      ]
+      if (writes.length === 0) continue
+      const named = new Set(writes.flatMap((entry) => entry.parents))
+      const heads = writes.filter((entry) => !named.has(entry.entryId))
+      // A rewrap replaces the sealed data key of the version holding its object.
+      const folded = foldSyncItems([
+        ...heads,
+        ...list.filter((entry) => entry.kind === 'rewrap'),
+      ]).get(itemId)
+      const versions = [...(folded?.current ? [folded.current] : []), ...(folded?.conflicts ?? [])]
+      const nextHeads = heads.map((head) => {
+        const version = versions.find((candidate) => candidate.entryId === head.entryId)
+        return head.kind === 'put' && version ? { ...head, dataKey: version.dataKey } : head
+      })
+      const at = now().toISOString()
+      for (const write of writes)
+        if (
+          write.kind === 'put' &&
+          named.has(write.entryId) &&
+          !current.superseded.some((entry) => entry.objectId === write.objectId)
+        )
+          current.superseded.push({ objectId: write.objectId, at })
+      // A local edit made before this change arrived replaces the heads it was made on.
+      if (!item.base && item.heads.length > 0 && locallyModified(folder, item))
+        item.base = headIds(item)
+      if (item.sent && list.some((entry) => entry.entryId === item.sent)) delete item.sent
+      item.heads = nextHeads
+      current.items[itemId] = item
+    }
+  }
+
+  async function applyWinner(
+    current: PiSyncState,
+    folder: string,
+    sync: PiSyncClient,
+    item: SyncedItem,
+    winner: SyncItemVersion
+  ) {
+    // A remote path is checked like a local one before anything is read or written for it.
+    resolveInRoot(folder, winner.path)
+    let path = winner.path
+    let adopt = false
+    const holder = Object.values(current.items).find(
+      (other) => other.itemId !== item.itemId && other.path === path
+    )
+    const disk = statFile(folder, path)
+    // The bytes are here already: at the path, or beside it while something else holds the path.
+    if (
+      item.path &&
+      item.sha256 === winner.plaintextSha256 &&
+      (item.path === winner.path || holder || disk)
+    ) {
+      item.entryId = winner.entryId
+      item.objectId = winner.objectId
+      item.dataKey = winner.dataKey
+      return
+    }
+    if (holder || (disk && path !== item.path)) {
+      // Something else is at the path: the same bytes (a conflict copy this device already
+      // wrote, say) become this item; different bytes keep their place and the version goes beside.
+      if (!holder && disk && sha256Hex(readFile(folder, path)) === winner.plaintextSha256)
+        adopt = true
+      else {
+        const target = copyTarget(current, folder, winner, item)
+        if (!target) throw new PiSyncPathError('SYNC_PATH_INVALID')
+        path = target.path
+        adopt = target.present
+      }
+    }
+    const file = adopt
+      ? statFile(folder, path)!
+      : writeFileAtomic(folder, path, await sync.getObject(winner), winner.mtimeMs)
+    if (item.path && item.path !== path && item.sha256 && statFile(folder, item.path))
+      removeFile(folder, item.path)
+    for (const other of Object.values(current.items))
+      other.copies = other.copies?.filter((copy) => copy.path !== path)
+    record(item, file, winner.plaintextSha256)
+    item.entryId = winner.entryId
+    item.objectId = winner.objectId
+    item.dataKey = winner.dataKey
+    delete item.base
+    delete item.deletedAt
+  }
+
+  /** Writes another device's losing version beside the winner, once. */
+  async function keepCopy(
+    current: PiSyncState,
+    folder: string,
+    sync: PiSyncClient,
+    item: SyncedItem,
+    version: SyncItemVersion
+  ) {
+    if (item.copies?.some((copy) => copy.entryId === version.entryId)) return
+    const target = copyTarget(current, folder, version)
+    if (!target) throw new PiSyncPathError('SYNC_PATH_INVALID')
+    if (!target.present)
+      writeFileAtomic(folder, target.path, await sync.getObject(version), version.mtimeMs)
+    item.copies = [
+      ...(item.copies ?? []),
+      { entryId: version.entryId, path: target.path, sha256: version.plaintextSha256 },
+    ]
+  }
+
+  /** Brings the folder to each item's folded state; returns this device's conflicts to resolve. */
+  async function materialize(
+    current: PiSyncState,
+    folder: string,
+    sync: PiSyncClient
+  ): Promise<Resolution[]> {
+    const resolutions: Resolution[] = []
+    for (const item of Object.values(current.items)) {
+      const folded = foldSyncItems(item.heads).get(item.itemId)
+      // A local change not sent yet wins the file until it is sent and folded.
+      if (!folded || locallyModified(folder, item)) continue
+      try {
+        if (folded.current) await applyWinner(current, folder, sync, item, folded.current)
+        else if (item.path || item.sha256) {
+          if (item.path && statFile(folder, item.path)) removeFile(folder, item.path)
+          forget(item)
+        } else item.deletedAt ??= now().toISOString()
+        const mine: SyncItemVersion[] = []
+        for (const version of folded.conflicts) {
+          if (version.authorKeyId === options.keyId) {
+            if (!item.resolved?.includes(version.entryId)) mine.push(version)
+          } else await keepCopy(current, folder, sync, item, version)
+        }
+        if (mine.length > 0)
+          resolutions.push({ item, winner: folded.current, mine, heads: headIds(item) })
+      } catch (error) {
+        log(codeOf(error))
+      }
+      // A conflict that ended leaves its copy as an ordinary file.
+      const live = new Set(folded.conflicts.map((version) => version.entryId))
+      item.copies = item.copies?.filter((copy) => live.has(copy.entryId))
+      item.resolved = item.resolved?.filter((entryId) => live.has(entryId))
+      if (item.copies?.length === 0) delete item.copies
+      if (item.resolved?.length === 0) delete item.resolved
+    }
+    return resolutions
+  }
+
+  /**
+   * This device's losing versions become items of their own at their conflict names, and one
+   * write on the original item replaces every head with the winner, so the conflict ends.
+   */
+  async function resolve(
+    current: PiSyncState,
+    folder: string,
+    sync: PiSyncClient,
+    resolutions: readonly Resolution[]
+  ) {
+    for (const { item, winner, mine, heads } of resolutions) {
+      for (const version of mine) {
+        const target = copyTarget(current, folder, version)
+        if (!target) throw new PiSyncPathError('SYNC_PATH_INVALID')
+        const bytes = await sync.getObject(version)
+        const file = target.present
+          ? statFile(folder, target.path)!
+          : writeFileAtomic(folder, target.path, bytes, version.mtimeMs)
+        const itemId = newSyncItemId()
+        const copy: SyncedItem = { itemId, heads: [] }
+        record(copy, file, version.plaintextSha256)
+        current.items[itemId] = copy
+        const put = await sync.putObject('files', itemId, bytes, {
+          path: target.path,
+          parents: [],
+          ...(version.mtimeMs === undefined ? {} : { mtimeMs: version.mtimeMs }),
+        })
+        copy.sent = put.entryId
+        item.copies = item.copies?.filter((entry) => entry.path !== target.path)
+      }
+      if (winner) {
+        const local =
+          item.path === winner.path && item.sha256 === winner.plaintextSha256
+            ? readFile(folder, winner.path)
+            : undefined
+        const bytes =
+          local && sha256Hex(local) === winner.plaintextSha256
+            ? local
+            : await sync.getObject(winner)
+        item.sent = (
+          await sync.putObject('files', item.itemId, bytes, {
+            path: winner.path,
+            parents: heads,
+            ...(winner.mtimeMs === undefined ? {} : { mtimeMs: winner.mtimeMs }),
+          })
+        ).entryId
+      } else item.sent = (await sync.deleteItem('files', item.itemId, { parents: heads })).entryId
+      item.resolved = [...(item.resolved ?? []), ...mine.map((version) => version.entryId)]
+      save()
+    }
+  }
+
+  /** Sends local adds, edits and deletes; true when anything was sent. */
+  async function pushLocal(
+    current: PiSyncState,
+    folder: string,
+    sync: PiSyncClient
+  ): Promise<boolean> {
+    const files = scanFolder(folder)
+    const handled = new Set<string>()
+    let sent = false
+    for (const item of Object.values(current.items)) {
+      for (const copy of item.copies ?? []) {
+        const file = files.get(copy.path)
+        // An untouched copy stays local; an edited one becomes an item below; a removed one is gone.
+        if (file && sha256Hex(readFile(folder, copy.path)) === copy.sha256) handled.add(copy.path)
+        else item.copies = item.copies?.filter((entry) => entry !== copy)
+      }
+      if (!item.path) continue
+      handled.add(item.path)
+      const file = files.get(item.path)
+      try {
+        if (!file) {
+          const parents = parentsFor(item)
+          // A delete names what it replaces; an item whose first write has not come back waits.
+          if (parents.length === 0) continue
+          item.sent = (await sync.deleteItem('files', item.itemId, { parents })).entryId
+          forget(item)
+          sent = true
+        } else if (file.size !== item.size || file.mtimeMs !== item.mtimeMs) {
+          if (file.size > MAX_SYNC_OBJECT_BYTES) throw new DeviceSyncError('SYNC_BLOB_TOO_LARGE')
+          const bytes = readFile(folder, item.path)
+          const sha256 = sha256Hex(bytes)
+          if (sha256 !== item.sha256) {
+            item.sent = (
+              await sync.putObject('files', item.itemId, bytes, {
+                path: item.path,
+                parents: parentsFor(item),
+                mtimeMs: Math.floor(file.mtimeMs),
+              })
+            ).entryId
+            delete item.base
+            sent = true
+          }
+          record(item, file, sha256)
+        }
+      } catch (error) {
+        log(codeOf(error))
+      }
+      save()
+    }
+    for (const file of files.values()) {
+      if (handled.has(file.path)) continue
+      try {
+        if (file.size > MAX_SYNC_OBJECT_BYTES) throw new DeviceSyncError('SYNC_BLOB_TOO_LARGE')
+        const bytes = readFile(folder, file.path)
+        const itemId = newSyncItemId()
+        const put = await sync.putObject('files', itemId, bytes, {
+          path: file.path,
+          parents: [],
+          mtimeMs: Math.floor(file.mtimeMs),
+        })
+        const item: SyncedItem = { itemId, heads: [], sent: put.entryId }
+        record(item, file, sha256Hex(bytes))
+        current.items[itemId] = item
+        sent = true
+      } catch (error) {
+        log(codeOf(error))
+      }
+      save()
+    }
+    return sent
+  }
+
+  /** Pulls, folds and applies; true when the pull stopped at a content key not held yet. */
+  async function pullRound(
+    current: PiSyncState,
+    folder: string,
+    sync: PiSyncClient,
+    resolveConflicts: boolean
+  ): Promise<boolean> {
+    const pulled = await sync.pull(current.cursor)
+    for (const rejected of pulled.rejected) log(rejected.code)
+    foldIn(current, folder, pulled.entries)
+    current.cursor = pulled.cursor
+    save()
+    const resolutions = await materialize(current, folder, sync)
+    save()
+    // With part of the log unread, this device's view is behind: write nothing on top of it.
+    if (pulled.waitingForKey) return true
+    if (resolveConflicts && resolutions.length > 0) {
+      await resolve(current, folder, sync, resolutions)
+      return pullRound(current, folder, sync, false)
+    }
+    return false
+  }
+
+  async function release(current: PiSyncState, sync: PiSyncClient) {
+    const at = now().getTime()
+    const referenced = new Set(
+      Object.values(current.items).flatMap((item) =>
+        item.heads.flatMap((head) => (head.kind === 'put' ? [head.objectId] : []))
+      )
+    )
+    const due = current.superseded.filter(
+      (entry) => !referenced.has(entry.objectId) && at - Date.parse(entry.at) >= PI_SYNC_HISTORY_MS
+    )
+    if (due.length > 0) {
+      await sync.release(due.map((entry) => entry.objectId))
+      const released = new Set(due.map((entry) => entry.objectId))
+      current.superseded = current.superseded.filter((entry) => !released.has(entry.objectId))
+    }
+    // A deletion past the history window needs no heads kept: nothing can be restored from it.
+    for (const item of Object.values(current.items))
+      if (
+        !item.path &&
+        item.deletedAt &&
+        at - Date.parse(item.deletedAt) >= PI_SYNC_HISTORY_MS &&
+        item.heads.every((head) => head.kind === 'delete')
+      )
+        delete current.items[item.itemId]
+    save()
+  }
+
+  async function round(): Promise<PiSyncResult> {
+    try {
+      const { root: folder, state: current, client: sync } = prepare()
+      if (await pullRound(current, folder, sync, true)) {
+        log('SYNC_WAITING_FOR_KEY')
+        return { status: 'waiting_for_key' }
+      }
+      if (
+        (await pushLocal(current, folder, sync)) &&
+        (await pullRound(current, folder, sync, true))
+      ) {
+        log('SYNC_WAITING_FOR_KEY')
+        return { status: 'waiting_for_key' }
+      }
+      await release(current, sync)
+      return { status: 'synced' }
+    } catch (error) {
+      const code = codeOf(error)
+      log(code)
+      return { status: 'failed', code }
+    }
+  }
+
+  function syncOnce(): Promise<PiSyncResult> {
+    if (stopped) return Promise.resolve({ status: 'stopped' })
+    // Never two rounds at once: a request during a round runs one more round after it.
+    if (running) {
+      again = true
+      return running
+    }
+    running = (async () => {
+      let result: PiSyncResult
+      for (;;) {
+        again = false
+        result = await round()
+        if (!again || stopped) break
+      }
+      running = undefined
+      return result
+    })()
+    return running
+  }
+
+  function schedule() {
+    if (stopped) return
+    if (debounce) clearTimeout(debounce)
+    debounce = setTimeout(() => {
+      debounce = undefined
+      void syncOnce()
+    }, options.debounceMs ?? PI_SYNC_DEBOUNCE_MS)
+  }
+
+  return {
+    start() {
+      if (interval || stopped) return
+      interval = setInterval(() => void syncOnce(), options.intervalMs ?? PI_SYNC_INTERVAL_MS)
+      if (options.watch !== false) {
+        try {
+          const { root: folder } = prepare()
+          watcher = watch(folder, { recursive: true }, (_event, name) => {
+            // The engine's own temporary files and machine noise never start a round.
+            if (name && isIgnoredName(basename(String(name)))) return
+            schedule()
+          })
+          watcher.on('error', () => {
+            log('SYNC_WATCH_FAILED')
+            watcher?.close()
+            watcher = undefined
+          })
+        } catch (error) {
+          log(codeOf(error))
+        }
+      }
+      void syncOnce()
+    },
+    stop() {
+      stopped = true
+      if (interval) clearInterval(interval)
+      if (debounce) clearTimeout(debounce)
+      watcher?.close()
+      interval = undefined
+      debounce = undefined
+      watcher = undefined
+    },
+    syncOnce,
+  }
+}
+
+const headIds = (item: SyncedItem) => item.heads.map((head) => head.entryId)
+
+/** The heads a local change replaces: what the edit was based on, or this device's last send. */
+const parentsFor = (item: SyncedItem) =>
+  item.base ??
+  (item.sent && !item.heads.some((head) => head.entryId === item.sent)
+    ? [item.sent]
+    : headIds(item))
+
+/** Whether the file differs from what the log last gave or took for this item. */
+function locallyModified(folder: string, item: SyncedItem): boolean {
+  if (!item.path || !item.sha256) return false
+  const file = statFile(folder, item.path)
+  if (!file) return true
+  if (file.size === item.size && file.mtimeMs === item.mtimeMs) return false
+  return sha256Hex(readFile(folder, item.path)) !== item.sha256
+}
+
+function record(item: SyncedItem, file: LocalFile, sha256: string) {
+  item.path = file.path
+  item.sha256 = sha256
+  item.size = file.size
+  item.mtimeMs = file.mtimeMs
+}
+
+/**
+ * A path for a conflict copy that no other item holds, or the one already holding the version's
+ * bytes. `self` is the item being placed, whose own file never blocks it.
+ */
+function copyTarget(
+  current: PiSyncState,
+  folder: string,
+  version: SyncItemVersion,
+  self?: SyncedItem
+): Readonly<{ path: string; present: boolean }> | undefined {
+  for (let attempt = 1; attempt <= 8; attempt += 1) {
+    const path = conflictPath(version.path, version.authorKeyId, attempt)
+    resolveInRoot(folder, path)
+    const held = Object.values(current.items).some((item) => item !== self && item.path === path)
+    const disk = statFile(folder, path)
+    if (!held && !disk) return { path, present: false }
+    if (!held && disk && sha256Hex(readFile(folder, path)) === version.plaintextSha256)
+      return { path, present: true }
+  }
+  return undefined
+}
+
+/** A code for a log line: the sync codes, a file system errno, or a generic failure. */
+export function codeOf(error: unknown): string {
+  if (
+    error instanceof DeviceSyncError ||
+    error instanceof DeviceSyncRequestError ||
+    error instanceof PiSyncPathError
+  )
+    return error.code
+  const errno = (error as { code?: unknown } | null)?.code
+  if (typeof errno === 'string' && /^E[A-Z]+$/.test(errno)) return `SYNC_FS_${errno}`
+  // This package's own errors carry a code as their message, never data.
+  if (error instanceof Error && /^(?:SYNC|PI)_[A-Z_]+$/.test(error.message)) return error.message
+  return 'SYNC_FAILED'
+}

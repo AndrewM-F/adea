@@ -32,7 +32,7 @@ import { contentKeyStatePath, publishContentKeyWraps } from './relay-content-key
 
 export type RelayKeyringPublication = 'not_primary' | 'published' | 'kept' | 'refused'
 
-type KeyringInput = Readonly<{
+export type KeyringInput = Readonly<{
   cloudOrigin: string
   shellOrigin: string
   session: DesktopSessionCredential
@@ -349,6 +349,38 @@ async function revokeSenderKeys(
   return { revoked }
 }
 
+/**
+ * The workspace keyring this machine trusts: on the primary device the one it signed and keeps,
+ * elsewhere the newest one Adea stores, verified against the pinned primary device key and never
+ * older than `minimumRevision`. Adea only forwards it; a keyring that does not verify is refused.
+ */
+export async function verifiedRelayKeyring(
+  input: KeyringInput & Readonly<{ minimumRevision?: number }>
+): Promise<AuthorizedSenderKeyring> {
+  const { pairing } = input
+  if (pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId) {
+    const current = await primaryKeyring(input)
+    if (typeof current === 'string') throw new Error('PI_RELAY_KEYRING_UNAVAILABLE')
+    return current.keyring
+  }
+  const response = await (input.fetchImpl ?? fetch)(
+    `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/keyring`,
+    { method: 'GET', headers: desktopHeaders(input) }
+  )
+  if (!response.ok) throw new Error('PI_RELAY_KEYRING_UNAVAILABLE')
+  const answer = (await response.json().catch(() => null)) as { keyring?: unknown } | null
+  return verifyAuthorizedSenderKeyring({
+    keyring: answer?.keyring,
+    pinned: {
+      primaryDeviceId: pairing.relay.primaryDeviceId,
+      keyId: await relaySigningKeyId('device', pairing.relay.primarySigningPublicKey),
+      publicKey: pairing.relay.primarySigningPublicKey,
+    },
+    workspaceId: pairing.controlPlaneWorkspaceId,
+    ...(input.minimumRevision === undefined ? {} : { minimumRevision: input.minimumRevision }),
+  })
+}
+
 /** Whether the session's signing key, the one its person compares, signed its encryption key. */
 async function vouchesForEncryptionKey(approval: PiRelaySessionApproval): Promise<boolean> {
   try {
@@ -371,7 +403,7 @@ async function vouchesForEncryptionKey(approval: PiRelaySessionApproval): Promis
 }
 
 /** This primary device's signing key and its stored keyring, made on first use. */
-async function primaryKeyring(input: KeyringInput) {
+export async function primaryKeyring(input: KeyringInput) {
   const { pairing, identity } = input
   if (pairing.runtimeNodeRefId !== pairing.relay.primaryDeviceId) return 'not_primary' as const
   const primary = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
@@ -390,7 +422,10 @@ async function primaryKeyring(input: KeyringInput) {
   return { primary, keyring }
 }
 
-function desktopHeaders(input: KeyringInput): Record<string, string> {
+/** The signed-in desktop's headers for Adea's workspace routes. */
+export function desktopHeaders(
+  input: Pick<KeyringInput, 'shellOrigin' | 'session'>
+): Record<string, string> {
   return {
     accept: 'application/json',
     'content-type': 'application/json',

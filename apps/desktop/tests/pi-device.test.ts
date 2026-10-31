@@ -829,6 +829,10 @@ describe('Pi device manager', () => {
           started.push(`keyring:${input.statePath.endsWith(`${CP_WORKSPACE}.keyring.json`)}`)
           return 'published'
         },
+        sync: (input) => {
+          started.push(`sync:${input.root}:${input.dataDir === directory}`)
+          return { stop: () => stopped.push('sync') }
+        },
       },
       onStatus: (status) => statuses.push(status),
       ...overrides,
@@ -875,6 +879,25 @@ describe('Pi device manager', () => {
     state.session = undefined
     expect(await instance.reconcile()).toBe('idle')
     expect(stopped).toEqual(['relay', 'host'])
+  })
+
+  test('starts the synced folder with the relay only when one is configured, and stops it first', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    const { instance, state, started, stopped } = manager({
+      credentialStore: store,
+      deviceSync: { root: '/Users/me/Adea/Synced' },
+    })
+    expect(await instance.reconcile()).toBe('running')
+    expect(started).toEqual([
+      'host:true',
+      'relay:http://127.0.0.1:3210',
+      'keyring:true',
+      'sync:/Users/me/Adea/Synced:true',
+    ])
+    state.session = undefined
+    expect(await instance.reconcile()).toBe('idle')
+    expect(stopped).toEqual(['sync', 'relay', 'host'])
   })
 
   test('reports the host starting until it is ready, and not ready when /ready refuses', async () => {

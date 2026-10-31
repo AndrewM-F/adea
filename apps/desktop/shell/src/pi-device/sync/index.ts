@@ -1,0 +1,81 @@
+// Starts this machine's synced folder for the paired workspace: the device's relay signing key
+// signs requests and entries, the keyring verified against the pinned primary device checks every
+// author, and the content keys are derived (primary device) or unwrapped (any other device).
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+import { relaySigningKeyPairFromSeed } from '@adea-ai/runtime-gateway-protocol/device-relay'
+
+import { createDeviceSync } from '../../../../../../packages/api-client/src/device-sync'
+import { desktopHeaders, type KeyringInput } from '../relay-keyring'
+import { syncContentKeys } from './content-keys'
+import { codeOf, createPiSyncEngine, type PiSyncEngineOptions } from './engine'
+import { syncKeyring } from './keyring'
+import { piSyncStatePath } from './state'
+
+/** Where the synced folder lives unless the person picks another. */
+export function defaultPiSyncRoot(home = homedir()): string {
+  return join(home, 'Adea', 'Synced')
+}
+
+export type PiDeviceSyncInput = KeyringInput &
+  Readonly<{
+    dataDir: string
+    /** The synced folder. */
+    root: string
+    log?: (code: string) => void
+    engine?: Partial<Pick<PiSyncEngineOptions, 'intervalMs' | 'debounceMs' | 'watch' | 'now'>>
+  }>
+
+export type PiDeviceSyncHandle = Readonly<{ stop(): void }>
+
+export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle {
+  const log = input.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
+  let engine: ReturnType<typeof createPiSyncEngine> | undefined
+  let stopped = false
+  const headers = () => desktopHeaders(input)
+  void (async () => {
+    const signingKey = await relaySigningKeyPairFromSeed(
+      'device',
+      input.identity.relaySecrets.signingSeed
+    )
+    const keyring = syncKeyring(input)
+    const contentKeys = syncContentKeys({
+      cloudOrigin: input.cloudOrigin,
+      workspaceId: input.workspaceId,
+      pairing: input.pairing,
+      identity: input.identity,
+      recipientKeyId: signingKey.keyId,
+      keyringStatePath: input.statePath,
+      headers,
+      ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+    })
+    if (stopped) return
+    engine = createPiSyncEngine({
+      ...input.engine,
+      root: input.root,
+      statePath: piSyncStatePath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
+      keyId: signingKey.keyId,
+      log,
+      client: (hlc) =>
+        createDeviceSync({
+          ...(input.fetchImpl ? { fetch: input.fetchImpl } : {}),
+          baseUrl: `${input.cloudOrigin}/api`,
+          authHeaders: headers,
+          workspaceId: input.workspaceId,
+          controlPlaneWorkspaceId: input.pairing.controlPlaneWorkspaceId,
+          signingKey: () => signingKey,
+          keyring,
+          contentKeys,
+          ...(hlc ? { hlc } : {}),
+        }),
+    })
+    engine.start()
+  })().catch((error: unknown) => log(codeOf(error)))
+  return {
+    stop() {
+      stopped = true
+      engine?.stop()
+    },
+  }
+}

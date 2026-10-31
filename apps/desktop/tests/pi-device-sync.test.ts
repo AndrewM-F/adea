@@ -1,0 +1,602 @@
+// The desktop synced folder (adea-ai/adea#1866): two devices sharing one in-memory sync route
+// and object store converge on adds, edits and deletes, keep concurrent edits as conflict copies,
+// refuse remote paths that would leave the folder, wait for a content key they lack, release
+// history after 30 days, and never hand the server a name, a path or a byte of content.
+import { describe, expect, test } from 'bun:test'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import {
+  generateContentKey,
+  importContentKey,
+  wrapContentKey,
+  type ContentKey,
+} from '@adea-ai/runtime-gateway-protocol/content-key'
+import {
+  generateRelaySigningKeyPair,
+  relayEncryptionKeyPairFromPrivateKey,
+  relaySigningKeyPairFromSeed,
+  signAuthorizedSenderKeyring,
+  type AuthorizedSenderKeyring,
+  type RelaySigningKeyPair,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
+import {
+  DeviceSyncError,
+  newSyncItemId,
+  SYNC_REQUEST_HEADER,
+  verifySyncRequest,
+  type SyncHlc,
+} from '@adea-ai/runtime-gateway-protocol/device-sync'
+
+import { createDeviceSync } from '../../../packages/api-client/src/device-sync'
+import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
+import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
+import { primaryContentKey } from '../shell/src/pi-device/relay-content-keys'
+import { syncContentKeys } from '../shell/src/pi-device/sync/content-keys'
+import { codeOf, createPiSyncEngine, PI_SYNC_HISTORY_MS } from '../shell/src/pi-device/sync/engine'
+import {
+  conflictPath,
+  PiSyncPathError,
+  resolveInRoot,
+  syncPathSegments,
+} from '../shell/src/pi-device/sync/paths'
+import { readPiSyncState } from '../shell/src/pi-device/sync/state'
+
+const ADEA_WORKSPACE = '6f1c2a3e-1b2c-4d5e-8f90-0a1b2c3d4e5f'
+const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
+const route = `/api/v1/workspaces/${ADEA_WORKSPACE}/sync/`
+const DAY_MS = 24 * 60 * 60_000
+
+const json = (body: unknown, status = 200) => Response.json(body, { status })
+
+type Stored = Record<string, unknown> & { seq: number; entryId: string; objectIds: string[] }
+type SyncBody = {
+  objectId: string
+  objectIds: string[]
+  size: number
+  ciphertextSha256: string
+  entries: Stored[]
+  afterSeq: number
+  limit?: number
+}
+
+/** An in-memory Adea sync route and object store that check what a real one checks. */
+function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
+  const objects = new Map<
+    string,
+    { size: number; checksum: string; bytes?: Uint8Array<ArrayBuffer> }
+  >()
+  const log: Stored[] = []
+  const released: string[] = []
+  const requests: { url: string; headers: Headers; body: string }[] = []
+  const fetch = async (input: string | URL | Request, init: RequestInit = {}) => {
+    const url = new URL(String(input), 'https://octy.ink')
+    const headers = new Headers(init.headers)
+    const raw = init.body ? new Uint8Array(init.body as Uint8Array) : new Uint8Array()
+    requests.push({
+      url: url.toString(),
+      headers,
+      body: Buffer.from(raw).toString('latin1'),
+    })
+    if (url.hostname === 'r2.example') {
+      const objectId = url.pathname.split('/').at(-1) ?? ''
+      const object = objects.get(objectId)
+      if (!object) return new Response(null, { status: 404 })
+      if (init.method === 'PUT') {
+        if (
+          headers.get('content-length') !== String(object.size) ||
+          headers.get('x-amz-checksum-sha256') !== object.checksum ||
+          raw.byteLength !== object.size
+        )
+          return new Response(null, { status: 403 })
+        object.bytes = raw
+        return new Response(null, { status: 200 })
+      }
+      return object.bytes ? new Response(object.bytes) : new Response(null, { status: 404 })
+    }
+    if (!url.pathname.startsWith(route)) return json({ code: 'NOT_FOUND' }, 404)
+    let author
+    try {
+      author = await verifySyncRequest({
+        header: headers.get(SYNC_REQUEST_HEADER),
+        method: init.method ?? 'GET',
+        path: url.pathname,
+        body: raw,
+        keyring,
+        workspaceId: CP_WORKSPACE,
+        now: now(),
+      })
+    } catch (error) {
+      return json({ code: error instanceof DeviceSyncError ? error.code : 'SYNC_UNAVAILABLE' }, 401)
+    }
+    const request = JSON.parse(new TextDecoder().decode(raw)) as SyncBody
+    switch (url.pathname.slice(route.length)) {
+      case 'uploads': {
+        const { objectId, size, ciphertextSha256 } = request
+        const checksum = Buffer.from(ciphertextSha256.slice(7), 'hex').toString('base64')
+        objects.set(objectId, { size, checksum })
+        return json({
+          objectId,
+          url: `https://r2.example/sync/v1/${CP_WORKSPACE}/${objectId}`,
+          headers: { 'content-length': String(size), 'x-amz-checksum-sha256': checksum },
+          expiresAt: new Date(now().getTime() + 600_000).toISOString(),
+        })
+      }
+      case 'commits': {
+        const object = objects.get(request.objectId)
+        if (!object?.bytes) return json({ code: 'SYNC_OBJECT_NOT_COMMITTED' }, 409)
+        return json({ objectId: request.objectId, size: object.size })
+      }
+      case 'downloads': {
+        const found = request.objectIds.filter((id) => objects.get(id)?.bytes)
+        return json({
+          downloads: found.map((objectId) => ({
+            objectId,
+            url: `https://r2.example/sync/v1/${CP_WORKSPACE}/${objectId}`,
+            size: objects.get(objectId)!.size,
+          })),
+          missing: request.objectIds.filter((id) => !found.includes(id)),
+          expiresAt: new Date(now().getTime() + 600_000).toISOString(),
+        })
+      }
+      case 'releases':
+        released.push(...request.objectIds)
+        return json({ released: request.objectIds.length })
+      case 'append': {
+        if (request.entries.some((entry) => entry.authorKeyId !== author.senderKeyId))
+          return json({ code: 'SYNC_AUTHOR_MISMATCH' }, 403)
+        return json({
+          entries: request.entries.map((entry) => {
+            const seq = log.length + 1
+            log.push({ ...entry, seq, createdAt: now().toISOString() })
+            return { entryId: entry.entryId, seq }
+          }),
+        })
+      }
+      case 'log': {
+        const { afterSeq, limit = 500 } = request
+        return json({
+          entries: log.filter((entry) => entry.seq > afterSeq).slice(0, limit),
+          headSeq: log.length,
+        })
+      }
+      default:
+        return json({ code: 'NOT_FOUND' }, 404)
+    }
+  }
+  return { fetch: fetch as typeof globalThis.fetch, objects, log, released, requests }
+}
+
+async function world() {
+  const keys = {
+    a: await generateRelaySigningKeyPair('device'),
+    b: await generateRelaySigningKeyPair('device'),
+  }
+  const entry = (key: RelaySigningKeyPair, deviceId: string) => ({
+    senderKeyId: key.keyId,
+    kind: 'device' as const,
+    principalId: 'user:user-1',
+    deviceId,
+    signingPublicKey: key.publicKey,
+    approvedAt: '2026-10-31T00:00:00.000Z',
+  })
+  const keyring = await signAuthorizedSenderKeyring(
+    {
+      keyringVersion: 1,
+      workspaceId: CP_WORKSPACE,
+      revision: 1,
+      issuedAt: '2026-10-31T00:00:00.000Z',
+      primaryDeviceId: 'device-a',
+      primarySigningKeyId: keys.a.keyId,
+      entries: [entry(keys.a, 'device-a'), entry(keys.b, 'device-b')],
+    },
+    keys.a
+  )
+  const ck1 = await importContentKey(1, (await generateContentKey(1)).raw)
+  const ck2 = await importContentKey(2, (await generateContentKey(2)).raw)
+  const clock = { ms: Date.parse('2026-10-31T00:10:00.000Z') }
+  // Every reading moves on, so each write is later than the last one any device saw.
+  const now = () => new Date((clock.ms += 1000))
+  const server = fakeServer(keyring, now)
+  const directory = mkdtempSync(join(tmpdir(), 'pi-sync-'))
+  const client = (key: RelaySigningKeyPair, held: () => readonly ContentKey[], hlc?: SyncHlc) =>
+    createDeviceSync({
+      fetch: server.fetch,
+      authHeaders: () => ({ authorization: 'Desktop session-token' }),
+      workspaceId: ADEA_WORKSPACE,
+      controlPlaneWorkspaceId: CP_WORKSPACE,
+      signingKey: () => key,
+      keyring: () => keyring,
+      contentKeys: async () => held(),
+      now,
+      ...(hlc ? { hlc } : {}),
+    })
+  const device = (name: 'a' | 'b') => {
+    const key = keys[name]
+    const root = join(directory, name, 'Synced')
+    const statePath = join(directory, name, 'state.json')
+    const logs: string[] = []
+    const held = { keys: [ck1] as readonly ContentKey[] }
+    const engine = createPiSyncEngine({
+      root,
+      statePath,
+      keyId: key.keyId,
+      now,
+      watch: false,
+      log: (code) => logs.push(code),
+      client: (hlc) => client(key, () => held.keys, hlc),
+    })
+    const file = (path: string) => join(root, ...path.split('/'))
+    return {
+      key,
+      root,
+      statePath,
+      logs,
+      held,
+      engine,
+      sync: () => engine.syncOnce(),
+      write(path: string, text: string) {
+        mkdirSync(join(file(path), '..'), { recursive: true })
+        writeFileSync(file(path), text)
+      },
+      read: (path: string) => readFileSync(file(path), 'utf8'),
+      exists: (path: string) => existsSync(file(path)),
+      file,
+      /** Every file in the folder, temporary ones included. */
+      list(): string[] {
+        const out: string[] = []
+        const walk = (at: string, prefix: string) => {
+          for (const item of readdirSync(at, { withFileTypes: true })) {
+            const path = prefix ? `${prefix}/${item.name}` : item.name
+            if (item.isDirectory()) walk(join(at, item.name), path)
+            else out.push(path)
+          }
+        }
+        if (existsSync(root)) walk(root, '')
+        return out.toSorted()
+      },
+    }
+  }
+  return {
+    server,
+    a: device('a'),
+    b: device('b'),
+    ck1,
+    ck2,
+    clock,
+    directory,
+    /** A raw client signing as device A, to write entries the engine itself would never write. */
+    rawA: () => client(keys.a, () => [ck1]),
+  }
+}
+
+describe('desktop synced folder', () => {
+  test('two devices converge on adds, edits and deletes, with mtimes and no temporary files', async () => {
+    const w = await world()
+    w.a.write('notes.md', 'hello from A')
+    w.a.write('docs/plan.txt', 'plan v1')
+    w.a.write('.DS_Store', 'finder noise')
+    w.a.write('draft.tmp', 'half written')
+    expect(await w.a.sync()).toEqual({ status: 'synced' })
+    expect(await w.b.sync()).toEqual({ status: 'synced' })
+    expect(w.b.list()).toEqual(['docs/plan.txt', 'notes.md'])
+    expect(w.b.read('notes.md')).toBe('hello from A')
+    expect(w.b.read('docs/plan.txt')).toBe('plan v1')
+    expect(Math.floor(lstatSync(w.b.file('notes.md')).mtimeMs)).toBe(
+      Math.floor(lstatSync(w.a.file('notes.md')).mtimeMs)
+    )
+
+    w.b.write('notes.md', 'hello, edited on device B')
+    await w.b.sync()
+    await w.a.sync()
+    expect(w.a.read('notes.md')).toBe('hello, edited on device B')
+
+    rmSync(w.a.file('docs/plan.txt'))
+    await w.a.sync()
+    await w.b.sync()
+    expect(w.b.exists('docs/plan.txt')).toBe(false)
+    expect(w.a.list()).toEqual(['.DS_Store', 'draft.tmp', 'notes.md'])
+    expect(w.b.list()).toEqual(['notes.md'])
+
+    // Nothing changed, so another round writes nothing.
+    const entries = w.server.log.length
+    await w.a.sync()
+    await w.b.sync()
+    expect(w.server.log.length).toBe(entries)
+    const state = readPiSyncState(w.b.statePath)
+    expect(state.cursor).toBe(entries)
+    // The clock is persisted with the cursor, at or past the newest write B saw.
+    expect(state.hlc?.wallMs).toBeGreaterThan(0)
+    expect(w.a.logs).toEqual([])
+    expect(w.b.logs).toEqual([])
+  })
+
+  test('a concurrent edit keeps the winner at the path and the other version as a conflict copy', async () => {
+    const w = await world()
+    w.a.write('x.txt', 'base')
+    await w.a.sync()
+    await w.b.sync()
+    w.a.write('x.txt', 'edit by A')
+    w.b.write('x.txt', 'edit by B, a little longer')
+    await w.a.sync()
+    // B saw A's edit first, so its own is later and wins; A's version is kept beside it.
+    await w.b.sync()
+    const copy = conflictPath('x.txt', w.a.key.keyId)
+    expect(copy).toBe(`x (conflict ${w.a.key.keyId.slice(4, 12)}).txt`)
+    expect(w.b.read('x.txt')).toBe('edit by B, a little longer')
+    expect(w.b.read(copy)).toBe('edit by A')
+
+    // A wrote the losing version: it makes the copy an item of its own and merges the heads.
+    await w.a.sync()
+    await w.b.sync()
+    for (const device of [w.a, w.b]) {
+      expect(device.list()).toEqual([copy, 'x.txt'])
+      expect(device.read('x.txt')).toBe('edit by B, a little longer')
+      expect(device.read(copy)).toBe('edit by A')
+      const items = Object.values(readPiSyncState(device.statePath).items)
+      expect(items.map((item) => item.path).toSorted()).toEqual([copy, 'x.txt'])
+      expect(items.every((item) => item.heads.length === 1 && !item.copies)).toBe(true)
+    }
+    const entries = w.server.log.length
+    await w.a.sync()
+    await w.b.sync()
+    expect(w.server.log.length).toBe(entries)
+  })
+
+  test('refuses remote paths that leave the folder, pass through a link, or name a drive', async () => {
+    for (const path of [
+      '../escape.txt',
+      'a/../../escape.txt',
+      '/etc/passwd',
+      'C:/Windows/evil.txt',
+      'a\\..\\evil.txt',
+      'a//b',
+      './a',
+      'a/.DS_Store',
+      '',
+    ])
+      expect(syncPathSegments(path)).toBeUndefined()
+    expect(syncPathSegments('docs/a b/c.txt')).toEqual(['docs', 'a b', 'c.txt'])
+
+    const w = await world()
+    const outside = join(w.directory, 'outside')
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'secret.txt'), 'not for syncing')
+    mkdirSync(w.b.root, { recursive: true })
+    symlinkSync(outside, w.b.file('link'))
+    expect(() => resolveInRoot(w.b.root, 'link/evil.txt')).toThrow(PiSyncPathError)
+
+    // A real folder on A named like B's link, and a drive-lettered path only a raw client writes.
+    w.a.write('link/evil.txt', 'through the link')
+    await w.a.sync()
+    await w.rawA().putObject('files', newSyncItemId(), new Uint8Array([1]), {
+      path: 'C:/evil.txt',
+    })
+    await w.b.sync()
+    expect(readdirSync(outside)).toEqual(['secret.txt'])
+    expect(w.b.exists('C:')).toBe(false)
+    expect(w.b.logs).toContain('SYNC_PATH_LINK')
+    expect(w.b.logs).toContain('SYNC_PATH_INVALID')
+    // B's link is never followed outward either: nothing behind it reached A.
+    await w.a.sync()
+    expect(w.a.list()).toEqual(['link/evil.txt'])
+  })
+
+  test('waits at an entry under a content key it lacks, writes nothing meanwhile, then resumes', async () => {
+    const w = await world()
+    w.a.write('one.txt', 'under ck 1')
+    await w.a.sync()
+    w.a.held.keys = [w.ck2, w.ck1]
+    w.a.write('two.txt', 'under ck 2')
+    await w.a.sync()
+    expect(w.server.log.map((entry) => entry.ckv)).toEqual([1, 2])
+
+    w.b.write('local.txt', 'made on B')
+    expect(await w.b.sync()).toEqual({ status: 'waiting_for_key' })
+    expect(w.b.read('one.txt')).toBe('under ck 1')
+    expect(w.b.exists('two.txt')).toBe(false)
+    expect(w.b.logs).toEqual(['SYNC_WAITING_FOR_KEY'])
+    expect(w.server.log.every((entry) => entry.authorKeyId === w.a.key.keyId)).toBe(true)
+    expect(readPiSyncState(w.b.statePath).cursor).toBe(1)
+
+    w.b.held.keys = [w.ck2, w.ck1]
+    expect(await w.b.sync()).toEqual({ status: 'synced' })
+    expect(w.b.read('two.txt')).toBe('under ck 2')
+    await w.a.sync()
+    expect(w.a.read('local.txt')).toBe('made on B')
+  })
+
+  test('releases a replaced version once it has been history for 30 days', async () => {
+    const w = await world()
+    w.a.write('r.txt', 'version 1')
+    await w.a.sync()
+    w.a.write('r.txt', 'version two, longer')
+    await w.a.sync()
+    const [first, second] = w.server.log.map((entry) => entry.objectIds[0])
+    expect(w.server.released).toEqual([])
+
+    w.clock.ms += PI_SYNC_HISTORY_MS - DAY_MS
+    await w.a.sync()
+    expect(w.server.released).toEqual([])
+    w.clock.ms += 2 * DAY_MS
+    await w.a.sync()
+    expect(w.server.released).toEqual([first!])
+    expect(w.server.released).not.toContain(second)
+    expect(readPiSyncState(w.a.statePath).superseded).toEqual([])
+  })
+
+  test('start syncs at once and again soon after the folder changes; stop ends both', async () => {
+    const w = await world()
+    const engine = createPiSyncEngine({
+      root: w.a.root,
+      statePath: join(w.directory, 'watched.json'),
+      keyId: w.a.key.keyId,
+      client: () => w.rawA(),
+      intervalMs: 60_000,
+      debounceMs: 20,
+      log: () => undefined,
+    })
+    engine.start()
+    const until = async (done: () => boolean) => {
+      for (let waited = 0; !done() && waited < 3_000; waited += 20) await Bun.sleep(20)
+    }
+    await until(() => existsSync(join(w.directory, 'watched.json')))
+    w.a.write('watched.txt', 'seen by the watcher')
+    await until(() => w.server.log.length === 1)
+    expect(w.server.log).toHaveLength(1)
+    engine.stop()
+    expect(await engine.syncOnce()).toEqual({ status: 'stopped' })
+  })
+
+  test('no plaintext name, path or content reaches the server or a log line', async () => {
+    const w = await world()
+    w.a.write('canary-dir-7c21/canary-name-7c21.txt', 'canary-body-7c21')
+    await w.a.sync()
+    await w.b.sync()
+    w.b.write('canary-dir-7c21/canary-name-7c21.txt', 'canary-body-7c21 edited')
+    w.a.write('canary-dir-7c21/canary-name-7c21.txt', 'canary-body-7c21 also edited')
+    await w.b.sync()
+    await w.a.sync()
+    await w.b.sync()
+    expect(w.b.read('canary-dir-7c21/canary-name-7c21.txt')).toContain('canary-body-7c21')
+
+    const seen = [
+      JSON.stringify(w.server.log),
+      ...[...w.server.objects.values()].map((object) =>
+        Buffer.from(object.bytes ?? []).toString('latin1')
+      ),
+      ...w.server.requests.flatMap((request) => [
+        request.url,
+        request.body,
+        JSON.stringify([...request.headers.entries()]),
+      ]),
+      ...w.a.logs,
+      ...w.b.logs,
+    ].join('\n')
+    expect(seen).not.toContain('canary')
+    expect(seen).not.toContain('7c21')
+  })
+})
+
+describe('sync keys and codes', () => {
+  test('a primary device derives its versions; another device opens only the pinned primary wraps', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-sync-keys-'))
+    const primaryIdentity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
+    const deviceIdentity = derivePiDeviceIdentity(Buffer.alloc(32, 9))
+    const primary = await relaySigningKeyPairFromSeed(
+      'device',
+      primaryIdentity.relaySecrets.signingSeed
+    )
+    const device = await relaySigningKeyPairFromSeed(
+      'device',
+      deviceIdentity.relaySecrets.signingSeed
+    )
+    const encryption = await relayEncryptionKeyPairFromPrivateKey(
+      deviceIdentity.relaySecrets.encryptionPrivateKey
+    )
+    const keyring = await signAuthorizedSenderKeyring(
+      {
+        keyringVersion: 1,
+        workspaceId: CP_WORKSPACE,
+        revision: 1,
+        issuedAt: '2026-10-31T00:00:00.000Z',
+        primaryDeviceId: 'rnr_PRIMARY',
+        primarySigningKeyId: primary.keyId,
+        entries: [
+          {
+            senderKeyId: primary.keyId,
+            kind: 'device',
+            principalId: 'user:user-1',
+            deviceId: 'rnr_PRIMARY',
+            signingPublicKey: primary.publicKey,
+            approvedAt: '2026-10-31T00:00:00.000Z',
+          },
+          {
+            senderKeyId: device.keyId,
+            kind: 'device',
+            principalId: 'user:user-1',
+            deviceId: 'rnr_OTHER',
+            signingPublicKey: device.publicKey,
+            encryptionKeyId: encryption.keyId,
+            encryptionPublicKey: encryption.publicKey,
+            approvedAt: '2026-10-31T00:00:00.000Z',
+          },
+        ],
+      },
+      primary
+    )
+    const pairing = (runtimeNodeRefId: string): PiDevicePairing => ({
+      runtimeNodeId: 'node-1',
+      runtimeNodeRefId,
+      assertionIssuer: 'https://runtime-nodes.adea.invalid/node',
+      keyId: 'key-1',
+      controlPlaneWorkspaceId: CP_WORKSPACE,
+      relay: {
+        principalId: 'user:user-1',
+        primaryDeviceId: 'rnr_PRIMARY',
+        primarySigningPublicKey: primary.publicKey,
+      },
+    })
+    const keyringStatePath = join(directory, 'ws.keyring.json')
+    writeFileSync(`${keyringStatePath}.content-keys.json`, JSON.stringify({ ckv: 3 }))
+    const own = await syncContentKeys({
+      cloudOrigin: 'https://octy.ink',
+      workspaceId: ADEA_WORKSPACE,
+      pairing: pairing('rnr_PRIMARY'),
+      identity: primaryIdentity,
+      recipientKeyId: primary.keyId,
+      keyringStatePath,
+      headers: () => ({}),
+    })()
+    expect(own.map((key) => key.ckv)).toEqual([3, 2, 1])
+
+    const wrap = (ckv: number, signer = primary) =>
+      wrapContentKey({
+        contentKey: primaryContentKey(primaryIdentity, CP_WORKSPACE, ckv),
+        keyring: { ...keyring, primarySigningKeyId: signer.keyId },
+        recipientKeyId: device.keyId,
+        primary: signer,
+        now: new Date('2026-10-31T00:00:00.000Z'),
+      })
+    const forger = await generateRelaySigningKeyPair('device')
+    const wraps = [await wrap(1), await wrap(2), await wrap(3, forger)]
+    const urls: string[] = []
+    const other = await syncContentKeys({
+      cloudOrigin: 'https://octy.ink',
+      workspaceId: ADEA_WORKSPACE,
+      pairing: pairing('rnr_OTHER'),
+      identity: deviceIdentity,
+      recipientKeyId: device.keyId,
+      keyringStatePath: join(directory, 'none.json'),
+      headers: () => ({ authorization: 'Desktop token' }),
+      fetchImpl: (async (url: string) => {
+        urls.push(url)
+        return Response.json({ wraps })
+      }) as unknown as typeof fetch,
+    })()
+    expect(urls).toEqual([
+      `https://octy.ink/api/v1/workspaces/${ADEA_WORKSPACE}/relay/content-keys/${device.keyId}`,
+    ])
+    // The forged version 3 is skipped; the others match what the primary derives.
+    expect(other.map((key) => key.ckv)).toEqual([2, 1])
+  })
+
+  test('log codes never carry a message', () => {
+    expect(codeOf(new DeviceSyncError('SYNC_BLOB_INVALID'))).toBe('SYNC_BLOB_INVALID')
+    expect(codeOf(Object.assign(new Error('/Users/me/secret.txt'), { code: 'ENOENT' }))).toBe(
+      'SYNC_FS_ENOENT'
+    )
+    expect(codeOf(new Error('open /Users/me/secret.txt failed'))).toBe('SYNC_FAILED')
+  })
+})

@@ -147,6 +147,11 @@ export function contentKeyStatePath(keyringPath: string): string {
   return `${keyringPath}.content-keys.json`
 }
 
+/** The newest content key version this primary device made, from its state file. */
+export function currentContentKeyVersion(statePath: string): number | undefined {
+  return readState(statePath)?.ckv
+}
+
 function readState(path: string): ContentKeyState | undefined {
   try {
     const value = JSON.parse(readFileSync(path, 'utf8')) as ContentKeyState
