@@ -1,4 +1,8 @@
-import type { AgentHqApiClient, ApiMarketplaceInstallResponse } from '@adea-ai/api-client'
+import type {
+  AgentHqApiClient,
+  ApiMarketplaceCatalogResponse,
+  ApiMarketplaceInstallResponse,
+} from '@adea-ai/api-client'
 
 import type {
   WorkspacePlugin,
@@ -700,8 +704,39 @@ export async function loadRegistryArtifacts(
   return {
     ...verified,
     state: response.state,
-    installations: response.installations ?? [],
+    installations: await readAllInstallations(client, workspaceId, response),
   }
+}
+
+/** Bounds the installation walk: 100 pages of 100 is far past any real workspace. */
+export const MARKETPLACE_INSTALLATION_PAGES_MAX = 100
+
+/**
+ * The Control Plane returns a workspace's installations at most 100 per read
+ * and names the next page with `installationsPage.nextCursor`. Follow it to
+ * the end so the App Library sees every installation; no cursor means done.
+ * Later pages repeat the catalog artifacts, which are ignored here.
+ */
+async function readAllInstallations(
+  client: AgentHqApiClient,
+  workspaceId: string,
+  first: ApiMarketplaceCatalogResponse
+): Promise<NonNullable<ApiMarketplaceCatalogResponse['installations']>> {
+  const installations = [...(first.installations ?? [])]
+  const seen = new Set<string>()
+  let cursor = first.installationsPage?.nextCursor
+  for (let pages = 1; cursor !== undefined; pages += 1) {
+    if (seen.has(cursor) || pages >= MARKETPLACE_INSTALLATION_PAGES_MAX)
+      throw new MarketplaceCatalogError(
+        'unavailable',
+        'Control Plane did not finish listing marketplace installations'
+      )
+    seen.add(cursor)
+    const page = await client.getMarketplaceCatalog(workspaceId, { cursor })
+    installations.push(...(page.installations ?? []))
+    cursor = page.installationsPage?.nextCursor
+  }
+  return installations
 }
 
 export function installationResponseState(

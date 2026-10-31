@@ -452,7 +452,12 @@ export type ApiMarketplaceCatalogResponse = Readonly<{
       | 'installed'
       | 'superseded'
   }>[]
+  /** Present while more installations remain; pass `nextCursor` back as `cursor`. */
+  installationsPage?: Readonly<{ nextCursor?: string }>
 }>
+
+/** One page of a catalog read's installations (at most 100 each). */
+export type ApiMarketplaceCatalogPage = Readonly<{ cursor?: string; limit?: number }>
 
 export type ApiMarketplaceInstallInput = Readonly<{
   pluginId: string
@@ -917,11 +922,14 @@ export class AgentHqApiClient {
     )
   }
 
-  async getMarketplaceCatalog(workspaceId: string): Promise<ApiMarketplaceCatalogResponse> {
+  async getMarketplaceCatalog(
+    workspaceId: string,
+    page: ApiMarketplaceCatalogPage = {}
+  ): Promise<ApiMarketplaceCatalogResponse> {
     // Streaming proxies forward the Control Plane envelope verbatim, so the
     // payload can arrive wrapped in `data` instead of unwrapped.
     const parsed: unknown = await this.request<unknown>('/marketplace/catalog', {
-      body: JSON.stringify({ workspaceId }),
+      body: JSON.stringify({ ...page, workspaceId }),
       headers: { 'Content-Type': 'application/json' },
       method: 'POST',
     })

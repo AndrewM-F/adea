@@ -13,6 +13,7 @@ import {
 } from '../../../../server/workspace-response'
 import {
   inboundCorrelation,
+  marketplaceCatalogPage,
   MarketplaceProxyError,
   proxyMarketplaceCatalog,
 } from '../../../../server/marketplace-proxy'
@@ -59,6 +60,8 @@ async function post(request: Request) {
   }
   const workspaceId = isObject(body) && typeof body.workspaceId === 'string' ? body.workspaceId : ''
   if (!workspaceId || workspaceId.length > 256) return invalidRequest(request)
+  const page = isObject(body) ? marketplaceCatalogPage(body) : null
+  if (!page) return invalidRequest(request)
   const authorization = await authorizeWorkspace(
     resolution.principal,
     'workspace.read',
@@ -68,6 +71,7 @@ async function post(request: Request) {
   try {
     const response = await proxyMarketplaceCatalog(
       {
+        ...page,
         userId: resolution.principal.userId,
         workspaceId,
       },

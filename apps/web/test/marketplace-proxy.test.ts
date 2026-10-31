@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 
 import {
   inboundCorrelation,
+  marketplaceCatalogPage,
   proxyMarketplaceCatalog,
   MAX_REINSTALL_GENERATIONS,
   proxyMarketplaceInstall,
@@ -541,5 +542,52 @@ describe('marketplace installation get and uninstall', () => {
     }
     expect(reinstallIdempotencyKey(long, 1)).not.toBe(reinstallIdempotencyKey(long, 2))
     expect(reinstallIdempotencyKey('key-0000000000000000', 0)).toBe('key-0000000000000000')
+  })
+})
+
+describe('marketplace catalog installation paging', () => {
+  test('forwards the caller cursor and limit as catalog read parameters', async () => {
+    await configureSigning()
+    const requests: Record<string, unknown>[] = []
+    globalThis.fetch = async (_input, init) => {
+      requests.push(JSON.parse(String(init?.body)) as Record<string, unknown>)
+      return Response.json({ data: { ok: true } })
+    }
+
+    await proxyMarketplaceCatalog({ userId: 'user-1', workspaceId: 'workspace-1' }, {}, mapped)
+    await proxyMarketplaceCatalog(
+      { cursor: 'cur_bmV4dC1wYWdl', limit: 25, userId: 'user-1', workspaceId: 'workspace-1' },
+      {},
+      mapped
+    )
+
+    // Unpaged reads send neither field, so the Control Plane default applies.
+    expect(requests[0]?.parameters).toEqual({
+      workspaceIdentity: { userId: 'user-1', workspaceId: SCOPE },
+    })
+    expect(requests[1]?.parameters).toEqual({
+      cursor: 'cur_bmV4dC1wYWdl',
+      limit: 25,
+      workspaceIdentity: { userId: 'user-1', workspaceId: SCOPE },
+    })
+  })
+
+  test('accepts only Control Plane cursors and limits from 1 to 100', () => {
+    expect(marketplaceCatalogPage({ workspaceId: 'w' })).toEqual({})
+    expect(marketplaceCatalogPage({ cursor: 'cur_abcd', limit: 100 })).toEqual({
+      cursor: 'cur_abcd',
+      limit: 100,
+    })
+    for (const invalid of [
+      { limit: 0 },
+      { limit: 101 },
+      { limit: 2.5 },
+      { limit: '2' },
+      { cursor: 'cur_!' },
+      { cursor: 'cur_abc' },
+      { cursor: `cur_${'a'.repeat(509)}` },
+      { cursor: 7 },
+    ])
+      expect(marketplaceCatalogPage(invalid)).toBeNull()
   })
 })

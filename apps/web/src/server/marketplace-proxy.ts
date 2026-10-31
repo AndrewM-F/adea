@@ -43,8 +43,40 @@ export function inboundCorrelation(request: Request | undefined): InboundCorrela
   }
 }
 
+/**
+ * One page of the catalog's installations (Control Plane 3.x). The Control
+ * Plane returns at most `limit` (default and maximum 100) installations per
+ * read and `data.installationsPage.nextCursor` while more remain; the caller
+ * passes that cursor back to read the next page.
+ */
+export type MarketplaceCatalogPage = Readonly<{ cursor?: string; limit?: number }>
+
+export const MARKETPLACE_INSTALLATIONS_PAGE_MAX = 100
+const CURSOR_PATTERN = /^cur_[A-Za-z0-9_-]{4,508}$/u
+
+/** Reads `cursor`/`limit` from a caller's body; `null` when either is malformed. */
+export function marketplaceCatalogPage(
+  body: Readonly<Record<string, unknown>>
+): MarketplaceCatalogPage | null {
+  const { cursor, limit } = body
+  if (cursor !== undefined && (typeof cursor !== 'string' || !CURSOR_PATTERN.test(cursor)))
+    return null
+  if (
+    limit !== undefined &&
+    (typeof limit !== 'number' ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > MARKETPLACE_INSTALLATIONS_PAGE_MAX)
+  )
+    return null
+  return {
+    ...(typeof cursor === 'string' ? { cursor } : {}),
+    ...(typeof limit === 'number' ? { limit } : {}),
+  }
+}
+
 export async function proxyMarketplaceCatalog(
-  input: Readonly<{ workspaceId: string; userId: string }>,
+  input: Readonly<{ workspaceId: string; userId: string } & MarketplaceCatalogPage>,
   inbound: InboundCorrelation = {},
   dependencies: MarketplaceProxyDependencies = {}
 ): Promise<Response> {
@@ -64,6 +96,8 @@ export async function proxyMarketplaceCatalog(
       // this boundary, and an identity outside the envelope workspace is
       // rejected before any catalog read.
       parameters: {
+        ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+        ...(input.limit === undefined ? {} : { limit: input.limit }),
         workspaceIdentity: { userId: input.userId, workspaceId: credential.workspaceId },
       },
       requestId,

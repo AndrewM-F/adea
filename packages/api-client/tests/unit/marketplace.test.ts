@@ -120,4 +120,33 @@ describe('Marketplace API client', () => {
         workspaceId: 'workspace-1',
       })
   })
+
+  test('sends the installation page cursor and limit with the catalog read', async () => {
+    const bodies: unknown[] = []
+    const client = new AgentHqApiClient({
+      baseUrl: '/api',
+      fetchImpl: async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        return Response.json({
+          data: {
+            catalogId: 'catalog:test',
+            installations: [],
+            installationsPage: { nextCursor: 'cur_bmV4dA' },
+          },
+        })
+      },
+    })
+
+    await client.getMarketplaceCatalog('workspace-1')
+    const page = await client.getMarketplaceCatalog('workspace-1', {
+      cursor: 'cur_Zmlyc3Q',
+      limit: 50,
+    })
+
+    expect(bodies).toEqual([
+      { workspaceId: 'workspace-1' },
+      { cursor: 'cur_Zmlyc3Q', limit: 50, workspaceId: 'workspace-1' },
+    ])
+    expect(page.installationsPage?.nextCursor).toBe('cur_bmV4dA')
+  })
 })

@@ -8,6 +8,7 @@ import {
   canonicalJson,
   compiledBrandMarks,
   loadBrowsingCatalog,
+  loadRegistryArtifacts,
   mapRegistryCatalog,
   navigationCatalogIndexUrl,
   verifyRegistryArtifacts,
@@ -22,6 +23,16 @@ import {
   workspacePluginCategoryOrder,
 } from '../../src/plugins'
 import type { RegistryArtifactBundle, RegistryCatalog } from '../../src/marketplace-catalog'
+
+function pagedInstallation(n: number) {
+  return {
+    canonicalContentDigest: `sha256:${'a'.repeat(64)}`,
+    installationId: `ins_${n}`,
+    pluginId: `plugin:test:p${n}`,
+    releaseId: `release:${'b'.repeat(64)}`,
+    state: 'installed' as const,
+  }
+}
 
 async function fixtureArtifacts(options: { catalogIndexUrl?: string } = {}): Promise<{
   artifacts: RegistryArtifactBundle
@@ -367,6 +378,71 @@ describe('registry marketplace catalog', () => {
     await expect(provider.requestUninstall!(installation.pluginId)).rejects.toMatchObject({
       state: 'unavailable',
     })
+  })
+
+  test('follows the installation cursor until the Control Plane reports no next page', async () => {
+    // The Control Plane lists at most 100 installations per catalog read; a
+    // workspace with more must page or the App Library loses the rest.
+    const fixture = await fixtureArtifacts()
+    const installation = pagedInstallation
+    const pages: Record<string, { installations: unknown[]; next?: string }> = {
+      first: { installations: [installation(1), installation(2)], next: 'cur_cGFnZTI' },
+      cur_cGFnZTI: { installations: [installation(3), installation(4)], next: 'cur_cGFnZTM' },
+      cur_cGFnZTM: { installations: [installation(5)] },
+    }
+    const calls: unknown[] = []
+    const client = {
+      getMarketplaceCatalog: async (workspaceId: string, page?: { cursor?: string }) => {
+        calls.push([workspaceId, page])
+        const { installations, next } = pages[page?.cursor ?? 'first']!
+        return {
+          artifacts: fixture.artifacts,
+          catalogId: fixture.catalog.catalogId,
+          installations,
+          installationsPage: next === undefined ? {} : { nextCursor: next },
+          releaseId: fixture.catalog.catalogId,
+          state: 'ready' as const,
+        }
+      },
+    } as unknown as AgentHqApiClient
+
+    const loaded = await loadRegistryArtifacts(client, 'workspace-1')
+
+    expect(loaded.installations.map((entry) => entry.installationId)).toEqual([
+      'ins_1',
+      'ins_2',
+      'ins_3',
+      'ins_4',
+      'ins_5',
+    ])
+    expect(calls).toEqual([
+      ['workspace-1', undefined],
+      ['workspace-1', { cursor: 'cur_cGFnZTI' }],
+      ['workspace-1', { cursor: 'cur_cGFnZTM' }],
+    ])
+  })
+
+  test('fails closed when the installation cursor repeats instead of truncating', async () => {
+    const fixture = await fixtureArtifacts()
+    let reads = 0
+    const client = {
+      getMarketplaceCatalog: async () => {
+        reads += 1
+        return {
+          artifacts: fixture.artifacts,
+          catalogId: fixture.catalog.catalogId,
+          installations: [],
+          installationsPage: { nextCursor: 'cur_c3R1Y2s' },
+          releaseId: fixture.catalog.catalogId,
+          state: 'ready' as const,
+        }
+      },
+    } as unknown as AgentHqApiClient
+
+    await expect(loadRegistryArtifacts(client, 'workspace-1')).rejects.toMatchObject({
+      state: 'unavailable',
+    })
+    expect(reads).toBe(2)
   })
 
   test('skips the full read when the published index reports the identity already held', async () => {
