@@ -118,70 +118,77 @@ if (!Number.isInteger(index) || index < 1 || (total > 1 && index > total)) {
   console.error(`Unsupported E2E_SHARD_INDEX ${process.env.E2E_SHARD_INDEX} for ${total} shard(s)`)
   process.exit(1)
 }
-// Whole-file timings in seconds from complete hosted run 40652694415. Values
-// sum the individual Playwright durations, including retry attempts, rounded
-// up per file. A new spec gets a conservative estimate until a later run
-// supplies data; weights affect placement only, never which specs execute.
+// Whole-file wall seconds: the median over the eight-shard hosted runs
+// 41138634697, 41143544221, 41145894643, 41150845785, 41152226448, 41153855103,
+// 41155047469, 41161197407, 41162523321, 41166174519, 41166638868, 41167445568
+// and 41168368393. Each value is the gap between consecutive test completions in
+// the list reporter's timestamped log, so it includes retries, hooks and the
+// pauses between tests, rounded up per file. A new spec gets a conservative
+// estimate until a later run supplies data; weights affect placement only,
+// never which specs execute.
 const measuredSeconds = {
-  'account-directory-auth.spec.ts': 16,
-  'agent-edit-revision.spec.ts': 21,
-  'agent-topics.spec.ts': 8,
-  'app-library-folder-picker-mount.spec.ts': 11,
-  'app-library-history.spec.ts': 12,
-  'app-library-navigation-mount.spec.ts': 5,
-  'appearance-theme-import.spec.ts': 6,
-  'appearance.spec.ts': 109,
-  'auth-verification-resend.spec.ts': 3,
-  'chat-continuity.spec.ts': 6,
+  'account-directory-auth.spec.ts': 17,
+  'agent-edit-revision.spec.ts': 19,
+  'agent-topics.spec.ts': 10,
+  'app-library-folder-picker-mount.spec.ts': 14,
+  'app-library-history.spec.ts': 20,
+  'app-library-navigation-mount.spec.ts': 6,
+  'appearance-theme-import.spec.ts': 8,
+  'appearance.spec.ts': 104,
+  'auth-verification-resend.spec.ts': 7,
+  'chat-continuity.spec.ts': 7,
   'chat-transcript-composition.spec.ts': 4,
   'cursor-check.spec.ts': 12,
   'desktop-chat-presentation.spec.ts': 1,
   'desktop-first-run-chat.spec.ts': 4,
-  'desktop-runtime-chat.spec.ts': 12,
+  'desktop-runtime-chat.spec.ts': 16,
   'dev-add-project-bridge-fallback.spec.ts': 4,
-  'dev-add-project.spec.ts': 15,
-  'dev-browser-pane.spec.ts': 56,
+  'dev-add-project.spec.ts': 17,
+  'dev-browser-pane.spec.ts': 64,
+  'dev-session-chat.spec.ts': 10,
   'dev-view-files-tree.spec.ts': 7,
-  'dev-view-permissions.spec.ts': 21,
-  'dev-view-runtime-terminal.spec.ts': 60,
-  'dev-view-terminal.spec.ts': 5,
-  'dev-view.spec.ts': 102,
-  'direct-session-handoff.spec.ts': 112,
-  'group-addressing.spec.ts': 31,
-  'history-pane.spec.ts': 48,
-  'hosted-agent-sim.spec.ts': 60,
-  'lead-model-pane.spec.ts': 10,
-  'lead-payer-journey.spec.ts': 21,
-  'lead-role-choices.spec.ts': 23,
-  'plugins-loading.spec.ts': 3,
-  'private-message.spec.ts': 7,
+  'dev-view-permissions.spec.ts': 19,
+  'dev-view-runtime-terminal.spec.ts': 63,
+  'dev-view-terminal.spec.ts': 6,
+  'dev-view.spec.ts': 93,
+  'direct-session-handoff.spec.ts': 116,
+  'group-addressing.spec.ts': 32,
+  'history-pane.spec.ts': 39,
+  'hosted-agent-sim.spec.ts': 53,
+  'lead-model-pane.spec.ts': 12,
+  'lead-payer-journey.spec.ts': 24,
+  'lead-role-choices.spec.ts': 24,
+  'plugins-loading.spec.ts': 2,
+  'private-message.spec.ts': 6,
   'remote-result-crypto.spec.ts': 1,
-  'runtime-inventory.spec.ts': 51,
-  'sidebar-resize.spec.ts': 8,
-  'source-control-app.spec.ts': 65,
-  'source-control-shell.spec.ts': 27,
-  'workspace-archive-lifecycle.spec.ts': 24,
-  'workspace-archive-settings.spec.ts': 29,
-  'workspace-creation-owner.spec.ts': 8,
-  'workspace-deeplink-real.spec.ts': 7,
-  'workspace-form.spec.ts': 12,
-  'workspace-guest.spec.ts': 15,
+  'runtime-inventory.spec.ts': 57,
+  'sidebar-resize.spec.ts': 10,
+  'source-control-app.spec.ts': 100,
+  'source-control-shell.spec.ts': 32,
+  'workspace-archive-lifecycle.spec.ts': 25,
+  'workspace-archive-settings.spec.ts': 35,
+  'workspace-creation-owner.spec.ts': 10,
+  'workspace-deeplink-real.spec.ts': 8,
+  'workspace-form.spec.ts': 11,
+  'workspace-guest.spec.ts': 16,
   'workspace-loading.spec.ts': 1,
-  'workspace-menu.spec.ts': 4,
-  'workspace-nav.spec.ts': 10,
-  'workspace-navigation-presentation.spec.ts': 22,
+  'workspace-menu.spec.ts': 2,
+  'workspace-nav.spec.ts': 11,
+  'workspace-navigation-presentation.spec.ts': 18,
   'workspace-platform-boundary.spec.ts': 2,
-  'workspace-project-placement.spec.ts': 4,
-  'workspace-settings.spec.ts': 28,
+  'workspace-project-placement.spec.ts': 5,
+  'workspace-settings.spec.ts': 40,
   'workspace-tooltip.spec.ts': 8,
-  'workspace-updates.spec.ts': 29,
+  'workspace-updates.spec.ts': 31,
 }
 
 let selectedSpecs = specs
 let shardArgs = total > 1 ? ['--shard', `${index}/${total}`] : []
 if (total === 8) {
   if (new Set(specs).size !== specs.length) throw new Error('Duplicate E2E spec in inventory')
-  const bins = Array.from({ length: total }, (_, i) => ({ seconds: i === 0 ? 31 : 0, specs: [] }))
+  // Shard 1 also runs the event-listener probe below as a second Playwright
+  // invocation; its measured median cost, server restart included, is 41s.
+  const bins = Array.from({ length: total }, (_, i) => ({ seconds: i === 0 ? 41 : 0, specs: [] }))
   const weight = (spec) => measuredSeconds[spec.slice('apps/web/e2e/'.length)] ?? 30
   const ordered = specs.toSorted((a, b) => weight(b) - weight(a) || (a < b ? -1 : a > b ? 1 : 0))
   for (const spec of ordered) {
