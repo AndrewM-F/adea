@@ -16,6 +16,11 @@ const labels: Readonly<Record<ApiLeadTurnStatus['state'], string>> = {
   unknown: 'Execution outcome unknown',
 }
 
+/** Why a turn that is bound to one machine was not continued on another, by that machine's name. */
+export function leadTurnMachineMismatchCopy(machine: string): string {
+  return `This turn runs on ${machine}. It can only continue there, so nothing was sent to another machine. Start a new message to use the machine you picked.`
+}
+
 /** Execution observation and public answer delivery are separate facts. */
 export function leadTurnPresentation(
   turn: ApiLeadTurnStatus | null,

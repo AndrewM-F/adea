@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test'
 import type { ApiLeadTurnProgressResponse, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
 
+import { publishMachineSelection } from '../../src/machine-selection'
 import {
   createLeadTurnViewController,
   leadChildAllowanceText,
+  leadTurnRefusalState,
   type LeadTurnPort,
   type LeadTurnScope,
 } from '../../src/lead-turn-state'
@@ -679,5 +681,62 @@ test("a lead profile the machine can't run reads as that state on prepare and st
   await other.controller.start(funded())
   expect(other.controller.view.notice).toBe(
     'Lead status is unavailable. Your saved message and draft are preserved.'
+  )
+})
+
+test('a step from another machine reads as the machine-mismatch state, naming the bound machine', async () => {
+  const desk = `rnr_${'1'.repeat(26)}`
+  const refusal = Object.assign(new Error('Conflict'), {
+    status: 409,
+    code: 'LEAD_TURN_MACHINE_MISMATCH',
+  })
+  expect(leadTurnRefusalState(refusal)).toBe('lead_turn_machine_mismatch')
+  expect(leadTurnRefusalState({ code: 'lead_turn_machine_mismatch' })).toBe(
+    'lead_turn_machine_mismatch'
+  )
+  expect(leadTurnRefusalState({ code: 'lead_profile_not_on_device' })).toBe(
+    'lead_profile_not_on_device'
+  )
+  // Only Adea's 409 is the mismatch; the same code on another status is a plain failure.
+  expect(leadTurnRefusalState({ code: 'LEAD_TURN_MACHINE_MISMATCH', status: 500 })).toBeNull()
+  expect(leadTurnRefusalState(new Error('RUNTIME_UNAVAILABLE'))).toBeNull()
+
+  publishMachineSelection('workspace', {
+    machines: [
+      {
+        deviceId: desk,
+        runtimeNodeId: 'n-desk',
+        name: 'Desk',
+        primary: true,
+        state: 'online',
+        lastSeenAt: null,
+      },
+    ] as never,
+    choice: null,
+  })
+  const blocked = fixture({
+    ...admitted(),
+    state: 'blocked',
+    preparationRef: undefined,
+    preparationExpiresAt: undefined,
+    runtimeNodeRefId: desk,
+  })
+  blocked.overrides.prepare = async () => {
+    throw refusal
+  }
+  await blocked.controller.prepare()
+  // Nothing more is asked: a refresh would only hide why.
+  expect(blocked.calls).toEqual(['prepare'])
+  expect(blocked.controller.view.notice).toBe(
+    'This turn runs on Desk. It can only continue there, so nothing was sent to another machine. Start a new message to use the machine you picked.'
+  )
+
+  const ready = fixture()
+  ready.overrides.start = async () => {
+    throw refusal
+  }
+  await ready.controller.start(funded())
+  expect(ready.controller.view.notice).toBe(
+    'This turn runs on the machine it started on. It can only continue there, so nothing was sent to another machine. Start a new message to use the machine you picked.'
   )
 })

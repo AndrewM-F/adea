@@ -27,6 +27,13 @@ export function isDeviceLeadProfilePin(
  */
 export const LEAD_PROFILE_NOT_ON_DEVICE = 'lead_profile_not_on_device'
 
+/**
+ * A lead turn is bound to the machine that prepared it, and a step was sent from another machine
+ * (Adea's 409 `LEAD_TURN_MACHINE_MISMATCH`). Nothing was carried to the other machine; the turn can
+ * only continue where it started.
+ */
+export const LEAD_TURN_MACHINE_MISMATCH = 'lead_turn_machine_mismatch'
+
 /** The Pi host's own refusals for a profile it cannot serve, read as the same state. */
 export const DEVICE_LEAD_PROFILE_REFUSAL_CODES: readonly string[] = Object.freeze([
   'PI_HOST_PROFILE_NOT_PUBLISHED',

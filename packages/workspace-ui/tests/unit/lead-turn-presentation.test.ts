@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
-import { leadTurnPresentation } from '../../src/lead-turn-presentation'
+import { leadTurnMachineMismatchCopy, leadTurnPresentation } from '../../src/lead-turn-presentation'
 
 const observed = (patch: Partial<ApiLeadTurnStatus> = {}): ApiLeadTurnStatus => ({
   schemaVersion: 'adea-lead-turn/v1',
@@ -138,4 +138,10 @@ test('a held refusal applies only to an unprepared turn and never overrides a sp
       'QUOTA_EXHAUSTED'
     ).notice?.kind
   ).toBe('model')
+})
+
+test('the machine-mismatch copy names the machine the turn is bound to', () => {
+  expect(leadTurnMachineMismatchCopy('Desk')).toBe(
+    'This turn runs on Desk. It can only continue there, so nothing was sent to another machine. Start a new message to use the machine you picked.'
+  )
 })
