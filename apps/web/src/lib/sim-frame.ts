@@ -2,15 +2,29 @@ import {
   canonicalBridgeOrigin,
   createCharacterSaveClient,
   parseHostMessage,
+  parseHostSceneMessage,
   SIM_BRIDGE_CHANNEL,
   SIM_BRIDGE_VERSION,
   type SimFrameMessage,
+  type SimFrameSceneMessage,
   type SimHostMessage,
+  type SimHostSceneMessage,
   type SimNavigateTarget,
 } from '@adea-ai/spatial/sim-bridge'
 
-type Mount = { unmount(): void }
+/** `scene` takes validated workspace scene messages; an engine without it refuses them. */
+type Mount = { unmount(): void; scene?: { receive(message: SimHostSceneMessage): void } }
 type Launch = Extract<SimHostMessage, { type: 'host.launch' }>['payload']
+
+const REFUSED_SCENE_REASONS = new Set(['invalid', 'too_large', 'version_unsupported'] as const)
+
+function sceneRevision(data: unknown): number | null {
+  const payload = (data as { payload?: { revision?: unknown } } | null)?.payload
+  const revision = payload && typeof payload === 'object' ? payload.revision : undefined
+  return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0
+    ? revision
+    : null
+}
 
 /** Hosted-frame lifecycle. Private engine bytes are loaded only after session exchange. */
 export function startSimFrame(options: {
@@ -25,6 +39,8 @@ export function startSimFrame(options: {
     actions: {
       saveCharacter(character: string): Promise<boolean>
       navigate(target: SimNavigateTarget): void
+      /** The engine's scene answers: ack, refusal and measurements. */
+      scene(message: SimFrameSceneMessage): void
     }
   ) => Promise<Mount>
 }) {
@@ -64,7 +80,37 @@ export function startSimFrame(options: {
     win.removeEventListener('message', message)
     win.removeEventListener('pagehide', stop)
   }
+  // Workspace scene messages (docs/specs/sim-bridge-scene.md) reach the engine only while it runs,
+  // only after the scene validator, and a refusal that names a revision is answered once.
+  const scene = (event: MessageEvent) => {
+    if (stopped || !handle) return
+    const context = { parentOrigin, parentWindow: win.parent, bridgeId }
+    const parsed = parseHostSceneMessage(event, context)
+    const refuse = (code: 'invalid' | 'too_large' | 'version_unsupported') => {
+      const revision = sceneRevision(event.data)
+      if (revision !== null) post({ type: 'frame.scene.nack', payload: { revision, code } })
+    }
+    if (!parsed.ok) {
+      const ours =
+        event.origin === parentOrigin &&
+        event.source === win.parent &&
+        (event.data as { bridgeId?: unknown }).bridgeId === bridgeId
+      if (ours && REFUSED_SCENE_REASONS.has(parsed.reason as 'invalid'))
+        refuse(parsed.reason as 'invalid')
+      return
+    }
+    if (!handle.scene) {
+      refuse('version_unsupported')
+      return
+    }
+    handle.scene.receive(parsed.message)
+  }
   const message = async (event: MessageEvent) => {
+    const type = (event.data as { type?: unknown } | null)?.type
+    if (typeof type === 'string' && type.startsWith('host.scene.')) {
+      scene(event)
+      return
+    }
     const parsed = parseHostMessage(event, { parentOrigin, parentWindow: win.parent, bridgeId })
     if (!parsed.ok) return
     saves.receive(parsed.message)
@@ -101,6 +147,7 @@ export function startSimFrame(options: {
               type: 'frame.navigate',
               payload: { target, requestId: `navigate${++navigationId}` },
             }),
+          scene: post,
         }
       )
       if (stopped) {

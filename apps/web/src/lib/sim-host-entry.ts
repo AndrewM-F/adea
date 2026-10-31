@@ -1,3 +1,4 @@
+import type { SimFrameSceneMessage, SimHostSceneMessage } from '@adea-ai/spatial/sim-bridge'
 import { startSimFrame } from './sim-frame'
 import { prepareSimHostDocument, readSimHostConfiguration } from './sim-host-configuration'
 import { parseSimHostContract, SIM_SURFACES, type SimSurface } from './sim-host-contract'
@@ -12,7 +13,8 @@ type Runtime = {
     onCharacterSave: (character: string) => Promise<boolean>
     onOpenRoomDesigner: () => void
     onOpenCharacterDesigner: () => void
-  }): Promise<{ unmount(): void }>
+    onSceneMessage: (message: SimFrameSceneMessage) => void
+  }): Promise<{ unmount(): void; scene?: { receive(message: SimHostSceneMessage): void } }>
 }
 
 const root = document.getElementById('sim')
@@ -79,6 +81,7 @@ if (
         onCharacterSave: actions.saveCharacter,
         onOpenRoomDesigner: () => actions.navigate('room-designer'),
         onOpenCharacterDesigner: () => actions.navigate('character-designer'),
+        onSceneMessage: actions.scene,
       })
     },
   })

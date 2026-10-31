@@ -165,3 +165,73 @@ test('HQ requests a host designer transition without changing its own URL', asyn
     },
   })
 })
+
+const sceneEntity = {
+  id: 'workspace:ws-1',
+  kind: 'workspace',
+  label: 'Home',
+  status: 'idle',
+  animation: 'rest',
+  tone: 'neutral',
+  rect: { x: 0, y: 0, width: 240, height: 150 },
+}
+const sceneSnapshot = (revision: number, extra: Record<string, unknown> = {}) => ({
+  sceneVersion: 1,
+  workspaceId: 'ws-1',
+  revision,
+  part: 1,
+  parts: 1,
+  entities: [sceneEntity],
+  ...extra,
+})
+const frameValue = (type: string, payload: unknown) => ({
+  origin: parentOrigin,
+  value: { channel: 'adea.agent-sim.bridge', version: 1, bridgeId, type, payload },
+})
+
+test('scene messages reach a running engine only after validation, and its answers go to the host', async () => {
+  const received: unknown[] = []
+  let answer!: (message: { type: 'frame.scene.ack'; payload: { revision: number } }) => void
+  const f = fixture({
+    mount: async (_launch, _scene, _close, actions) => {
+      answer = actions.scene
+      return { unmount() {}, scene: { receive: (message) => received.push(message) } }
+    },
+  })
+  await f.message('host.scene.snapshot', sceneSnapshot(1))
+  expect(received).toHaveLength(0)
+  await f.message('host.launch', launch)
+  await f.message('host.scene.snapshot', sceneSnapshot(2))
+  expect(received).toEqual([{ type: 'host.scene.snapshot', payload: sceneSnapshot(2) }])
+  answer({ type: 'frame.scene.ack', payload: { revision: 2 } })
+  expect(f.posts.at(-1)).toEqual(frameValue('frame.scene.ack', { revision: 2 }))
+
+  const posted = f.posts.length
+  await f.message('host.scene.snapshot', sceneSnapshot(3), 'https://foreign.example')
+  await f.message('host.scene.snapshot', sceneSnapshot(3), parentOrigin, {})
+  expect(f.posts).toHaveLength(posted)
+  await f.message('host.scene.snapshot', sceneSnapshot(3, { extra: true }))
+  expect(f.posts.at(-1)).toEqual(frameValue('frame.scene.nack', { revision: 3, code: 'invalid' }))
+  await f.message('host.scene.diff', { ...sceneSnapshot(4), sceneVersion: 2 })
+  expect(f.posts.at(-1)).toEqual(
+    frameValue('frame.scene.nack', { revision: 4, code: 'version_unsupported' })
+  )
+  await f.message('host.scene.snapshot', sceneSnapshot(5, { entities: 'x'.repeat(70_000) }))
+  expect(f.posts.at(-1)).toEqual(frameValue('frame.scene.nack', { revision: 5, code: 'too_large' }))
+  const before = f.posts.length
+  await f.message('host.scene.snapshot', { revision: 'six' })
+  expect(f.posts).toHaveLength(before)
+  expect(received).toHaveLength(1)
+  f.stop()
+  await f.message('host.scene.snapshot', sceneSnapshot(7))
+  expect(received).toHaveLength(1)
+})
+
+test('an engine without the scene channel refuses scene messages as unsupported', async () => {
+  const f = fixture()
+  await f.message('host.launch', launch)
+  await f.message('host.scene.snapshot', sceneSnapshot(1))
+  expect(f.posts.at(-1)).toEqual(
+    frameValue('frame.scene.nack', { revision: 1, code: 'version_unsupported' })
+  )
+})

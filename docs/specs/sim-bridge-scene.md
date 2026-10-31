@@ -243,10 +243,14 @@ The host-side budgets (graph, layout, diff) are enforced in
 
 ## Engine checklist (frame side)
 
-1. On `host.launch` success and `frame.state: running`, listen for `host.scene.*` with
-   `parseHostSceneMessage(event, { parentOrigin, parentWindow, bridgeId })`. Answer a refused message
-   with `frame.scene.nack` (`invalid`, `too_large` or `version_unsupported`) when it names a
-   revision. Otherwise drop it.
+1. The frame glue (`apps/web/src/lib/sim-frame.ts`) does this part. Once `frame.state: running`
+   is posted, it validates `host.scene.*` with
+   `parseHostSceneMessage(event, { parentOrigin, parentWindow, bridgeId })` and hands the message
+   to the engine's mount handle (`scene.receive`). It answers a refused message from the embedding
+   window on this bridge with `frame.scene.nack` (`invalid`, `too_large` or
+   `version_unsupported`) when it names a revision, and drops anything else. An engine whose
+   handle has no `scene` gets `version_unsupported`. The engine posts its answers through the
+   `onSceneMessage` mount option.
 2. Keep `revision` and an id → object map. Apply snapshots after their last part and diffs only on
    their base. Ack with `frame.scene.ack`.
 3. Resolve `characterRef` through the engine's character catalog. Use the explicit default character
