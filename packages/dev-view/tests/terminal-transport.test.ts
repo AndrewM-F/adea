@@ -47,6 +47,10 @@ function makeHarness(
 ) {
   let server: FakeServer | null = null
   let connectAttempt = 0
+  // Liveness is judged against this clock, which only the test moves. The fake server never
+  // sends heartbeats, so on the wall clock a loaded runner could outlive the heartbeat window
+  // mid-test and silently swap in a fresh socket. A test about liveness advances it explicitly.
+  let clockMs = 0
   const sockets: FakeServer[] = []
   const contexts: TerminalAttachContext[] = []
   const output: Array<{ sequence: string; text: string }> = []
@@ -126,6 +130,7 @@ function makeHarness(
     onSequenceGap: (expected, received) => gaps.push({ expected, received }),
     onResyncRequired: (anchor) => resyncs.push(anchor),
     onInputOverflow: (max) => overflows.push(max),
+    now: () => clockMs,
     limits: {
       reconnectBaseMs: 4,
       reconnectMaxMs: 8,
@@ -137,6 +142,9 @@ function makeHarness(
 
   return {
     transport,
+    advanceClock(ms: number) {
+      clockMs += ms
+    },
     get server() {
       return server
     },
@@ -197,7 +205,7 @@ describe('terminal transport', () => {
     harness.server!.deliver(data('10', 'accepted'))
     await Bun.sleep(5)
     harness.server!.close(1006, 'network flap')
-    await Bun.sleep(40)
+    await waitFor(() => harness.contexts.length === 2, 'the reconnect')
 
     expect(harness.contexts[0]).toEqual({ fromSequence: '10' })
     expect(harness.contexts[1]).toEqual({ fromSequence: '11', generation: 1 })
@@ -238,7 +246,10 @@ describe('terminal transport', () => {
     await Bun.sleep(5)
     const stale = harness.sockets[0]!
     stale.close(1006, 'network flap')
-    await Bun.sleep(40)
+    await waitFor(
+      () => harness.sockets.length === 2 && harness.transport.snapshot().state === 'open',
+      'the replacement connection'
+    )
     expect(harness.sockets).toHaveLength(2)
 
     stale.deliver(data('0', 'must be ignored'))
@@ -288,14 +299,18 @@ describe('terminal transport', () => {
     const full = 2 * 1024 * 1024
     const harness = makeHarness({}, { generations: [3, 4], sequences: ['0', '0'] })
     harness.transport.start('0')
-    await Bun.sleep(5)
+    await waitFor(() => harness.transport.snapshot().state === 'open', 'generation three open')
     harness.sockets[0]!.bufferedAmount = full
     expect(harness.transport.write(new TextEncoder().encode('belongs to generation three'))).toBe(
       true
     )
     harness.sockets[0]!.close(1006, 'network flap')
-    await Bun.sleep(40)
+    await waitFor(
+      () => harness.errors.some((error) => error.code === 'stale_generation'),
+      'generation four open and old input discarded'
+    )
 
+    expect(harness.sockets).toHaveLength(2)
     expect(harness.transport.snapshot()).toMatchObject({ state: 'open', pendingInputBytes: 0 })
     expect(harness.errors).toContainEqual(
       expect.objectContaining({ code: 'stale_generation', retryable: false })
@@ -303,7 +318,7 @@ describe('terminal transport', () => {
     expect(harness.sockets[1]!.frames.filter((frame) => frame.type === 'input')).toHaveLength(0)
 
     harness.sockets[1]!.deliver(data('0', 'new generation output'))
-    await Bun.sleep(5)
+    await waitFor(() => harness.output.length === 1, 'new generation output')
     expect(harness.output.map((entry) => entry.text)).toEqual(['new generation output'])
     expect(harness.transport.write(new TextEncoder().encode('new input'))).toBe(true)
     expect(harness.sockets[1]!.frames).toContainEqual({
@@ -420,7 +435,10 @@ describe('terminal transport', () => {
       }
     )
     temporary.transport.start('0')
-    await Bun.sleep(25)
+    await waitFor(
+      () => temporary.contexts.length === 2 && temporary.transport.snapshot().state === 'open',
+      'the retried attach'
+    )
     expect(temporary.contexts).toHaveLength(2)
     expect(temporary.transport.snapshot().state).toBe('open')
     expect(temporary.errors).toContainEqual({
@@ -459,13 +477,15 @@ describe('terminal transport', () => {
         harness.server!.deliver(data('0', 'ack trigger'))
         await Bun.sleep(5)
       }
-      if (frameType === 'heartbeat') await Bun.sleep(10)
+      if (frameType === 'heartbeat') {
+        await waitFor(() => harness.sockets[0]!.closed.length > 0, 'the failed heartbeat send')
+      }
 
       expect(harness.sockets[0]!.closed).toContainEqual({
         code: 4001,
         reason: `${frameType} send failed`,
       })
-      await Bun.sleep(25)
+      await waitFor(() => harness.sockets.length >= 2, 'the reconnect')
       expect(harness.sockets.length).toBeGreaterThanOrEqual(2)
       harness.transport.dispose()
     }
@@ -477,20 +497,27 @@ describe('terminal transport', () => {
       { heartbeatMode: 'server_only' }
     )
     harness.transport.start('0')
-    await Bun.sleep(18)
+    // Two heartbeat ticks (every 10ms) pass; neither may send a client heartbeat.
+    await Bun.sleep(25)
 
     expect(harness.server!.frames.filter((frame) => frame.type === 'heartbeat')).toHaveLength(0)
+    harness.advanceClock(40)
     harness.server!.deliver({
       type: 'heartbeat',
       observedAt: new Date().toISOString(),
       throughSequence: '0',
     })
+    // `deliver` hops a microtask; let the heartbeat land at clock 40 before moving on.
+    await Bun.sleep(0)
+    // 80ms after open but 40ms after the host's heartbeat: that heartbeat kept it healthy.
+    harness.advanceClock(40)
     await Bun.sleep(25)
     expect(harness.contexts).toHaveLength(1)
 
     // Listening continues in server-only mode: when the host stops sending
     // heartbeats, the client still times out and requests a fresh grant.
-    await Bun.sleep(55)
+    harness.advanceClock(11)
+    await waitFor(() => harness.contexts.length >= 2, 'the heartbeat-timeout reconnect')
     expect(harness.contexts.length).toBeGreaterThanOrEqual(2)
     expect(harness.sockets.flatMap((socket) => socket.frames)).not.toContainEqual(
       expect.objectContaining({ type: 'heartbeat' })
@@ -508,7 +535,10 @@ describe('terminal transport', () => {
       type: 'error',
       error: { code: 'timeout', retryable: true, message: 'temporary failure' },
     })
-    await Bun.sleep(40)
+    await waitFor(
+      () => harness.contexts.length === 2 && harness.transport.snapshot().state === 'open',
+      'the reconnect'
+    )
 
     expect(harness.contexts[1]).toEqual({ fromSequence: '1', generation: 1 })
     expect(harness.transport.snapshot().state).toBe('open')
@@ -582,14 +612,17 @@ describe('terminal transport', () => {
     expect(harness.transport.write(new TextEncoder().encode('b'))).toBe(true)
     expect(harness.server!.frames.filter((frame) => frame.type === 'input')).toHaveLength(1)
     harness.server!.bufferedAmount = 0
-    await Bun.sleep(10)
+    await waitFor(
+      () => harness.server!.frames.filter((frame) => frame.type === 'input').length === 2,
+      'the queued input to drain'
+    )
     expect(harness.server!.frames.filter((frame) => frame.type === 'input').length).toBe(2)
     harness.transport.dispose()
   })
 
   test('queued input is snapshotted before the caller can mutate its byte buffer', async () => {
     const full = 2 * 1024 * 1024
-    const harness = makeHarness({ heartbeatUnhealthyAfterMs: 60_000 }, { bufferedAmounts: [full] })
+    const harness = makeHarness({}, { bufferedAmounts: [full] })
     harness.transport.start('0')
     await Bun.sleep(5)
     const bytes = new TextEncoder().encode('original input')
@@ -612,7 +645,7 @@ describe('terminal transport', () => {
   test('synchronous terminal error during send does not underflow discarded input accounting', async () => {
     const full = 2 * 1024 * 1024
     const harness = makeHarness(
-      { heartbeatUnhealthyAfterMs: 60_000 },
+      {},
       {
         bufferedAmounts: [full],
         synchronousSendFrames: [
@@ -649,7 +682,7 @@ describe('terminal transport', () => {
   test('an ambiguous input send failure is reported, closed, and never replayed', async () => {
     for (const queued of [false, true]) {
       const harness = makeHarness(
-        { heartbeatUnhealthyAfterMs: 60_000 },
+        {},
         { sendFailures: [{ attempt: 0, type: 'input', afterDelivery: true }] }
       )
       harness.transport.start('0')
@@ -659,7 +692,10 @@ describe('terminal transport', () => {
         harness.sockets[0]!.bufferedAmount = 2 * 1024 * 1024
         expect(harness.transport.write(bytes)).toBe(true)
         harness.sockets[0]!.bufferedAmount = 0
-        await Bun.sleep(25)
+        await waitFor(
+          () => harness.errors.some((error) => error.code === 'delivery_ambiguous'),
+          'the queued send to fail'
+        )
       } else {
         expect(harness.transport.write(bytes)).toBe(false)
       }
@@ -680,22 +716,25 @@ describe('terminal transport', () => {
 
   test('queued input keeps polling after reconnect when the new socket is backpressured', async () => {
     const full = 2 * 1024 * 1024
-    const harness = makeHarness(
-      { heartbeatUnhealthyAfterMs: 60_000 },
-      { bufferedAmounts: [0, full] }
-    )
+    const harness = makeHarness({}, { bufferedAmounts: [0, full] })
     harness.transport.start('0')
     await Bun.sleep(5)
     harness.server!.bufferedAmount = full
     expect(harness.transport.write(new TextEncoder().encode('after-reconnect'))).toBe(true)
     harness.sockets[0]!.close(1006, 'network flap')
-    await Bun.sleep(40)
+    await waitFor(
+      () => harness.sockets.length === 2 && harness.transport.snapshot().state === 'open',
+      'the replacement connection'
+    )
     expect(harness.sockets).toHaveLength(2)
     expect(harness.sockets[1]!.frames.filter((frame) => frame.type === 'input')).toHaveLength(0)
 
     harness.sockets[1]!.bufferedAmount = 0
-    // The bounded drain poll backs off to 100ms while the new socket is full.
-    await Bun.sleep(120)
+    // The drain poll, backed off to at most 100ms while the new socket was full, sends it.
+    await waitFor(
+      () => harness.sockets[1]!.frames.some((frame) => frame.type === 'input'),
+      'the drain poll to send the queued input'
+    )
     expect(harness.sockets[1]!.frames).toContainEqual({
       type: 'input',
       sequence: '0',
@@ -711,10 +750,9 @@ describe('terminal transport', () => {
   // (which returns credit) wakes the drain immediately, and a poll that makes
   // no progress backs off instead of retrying at the fast rate forever.
   test('a credit frame wakes queued input immediately and a stalled drain backs off', async () => {
-    // A generous heartbeat budget so the observation window below cannot be cut
-    // short by the harness's own 60ms timeout (which would silently hand the
-    // test a brand-new fake socket with no frames).
-    const harness = makeHarness({ heartbeatUnhealthyAfterMs: 60_000 })
+    // The harness clock stands still, so the observation window below cannot be cut short
+    // by a heartbeat timeout handing the test a brand-new fake socket with no frames.
+    const harness = makeHarness()
     harness.transport.start('0')
     await Bun.sleep(5)
     harness.transport.write(new TextEncoder().encode('a'))
@@ -746,7 +784,7 @@ describe('terminal transport', () => {
     harness.server!.close(1006, 'network flap')
     await Bun.sleep(5)
     expect(harness.states).toContain('reconnecting')
-    await Bun.sleep(40)
+    await waitFor(() => harness.sockets.length >= 2, 'the reconnect')
     // A fresh authenticated stream (new grant) replaced the dead socket.
     expect(harness.sockets.length).toBeGreaterThanOrEqual(2)
     expect(
@@ -774,7 +812,10 @@ describe('terminal transport', () => {
     expect(harness.transport.snapshot().state).toBe('closed')
     const socketsBefore = harness.sockets.length
     harness.transport.resume()
-    await Bun.sleep(20)
+    await waitFor(
+      () => harness.sockets.length > socketsBefore && harness.transport.snapshot().state === 'open',
+      'the resumed connection'
+    )
     expect(harness.sockets.length).toBeGreaterThan(socketsBefore)
     // The cursor survived the suspend/resume cycle.
     harness.server!.deliver(data('0', 'still ordered'))
