@@ -57,13 +57,15 @@ describe('desktop shell command surface', () => {
     try {
       const bare = createCommandSurface(dataDir)
       expect(await bare('relay_approvals_list')).toEqual({ ok: true, value: [] })
-      expect(
-        await bare('relay_approval_answer', { requestId: 'r', approved: true })
-      ).toEqual({ ok: false, error: 'relay_approval_not_waiting' })
+      expect(await bare('relay_approval_answer', { requestId: 'r', approved: true })).toEqual({
+        ok: false,
+        error: 'relay_approval_not_waiting',
+      })
 
       const relayApprovals = createRelayApprovalQueue()
       const answered = relayApprovals.confirm({
         requestId: 'r1',
+        kind: 'session',
         memberName: 'Dana',
         isSelf: true,
         access: 'commands',
@@ -75,15 +77,16 @@ describe('desktop shell command surface', () => {
       const wired = createCommandSurface(dataDir, { relayApprovals })
       expect(await wired('relay_approvals_list')).toMatchObject({
         ok: true,
-        value: [{ requestId: 'r1', sessionFingerprint: 'AAAA-BBBB' }],
+        value: [{ requestId: 'r1', kind: 'session', sessionFingerprint: 'AAAA-BBBB' }],
       })
       expect(await wired('relay_approval_answer', { requestId: 'r1' })).toEqual({
         ok: false,
         error: 'relay_approval_invalid',
       })
-      expect(
-        await wired('relay_approval_answer', { requestId: 'r1', approved: true })
-      ).toEqual({ ok: true, value: null })
+      expect(await wired('relay_approval_answer', { requestId: 'r1', approved: true })).toEqual({
+        ok: true,
+        value: null,
+      })
       expect(await answered).toBe(true)
       expect(await wired('relay_approvals_list')).toEqual({ ok: true, value: [] })
     } finally {

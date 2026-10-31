@@ -3,8 +3,12 @@ import { describe, expect, test } from 'bun:test'
 import { createRelayApprovalQueue } from '../shell/src/pi-device/relay-approval-queue'
 import type { RelaySessionApprovalPrompt } from '../shell/src/pi-device/relay-keyring'
 
-const prompt = (requestId: string): RelaySessionApprovalPrompt => ({
+const prompt = (
+  requestId: string,
+  kind: RelaySessionApprovalPrompt['kind'] = 'session'
+): RelaySessionApprovalPrompt => ({
   requestId,
+  kind,
   memberName: 'Dana',
   isSelf: false,
   access: 'content',
@@ -46,5 +50,19 @@ describe('relay approval queue', () => {
     expect(queue.list()).toHaveLength(1)
     queue.answer('same', true)
     expect(await later).toBe(true)
+  })
+
+  test("another of the member's machines waits and is answered the same way", async () => {
+    const queue = createRelayApprovalQueue()
+    const machine = queue.confirm(prompt('machine', 'device'))
+    const session = queue.confirm(prompt('browser'))
+    expect(queue.list().map((request) => [request.requestId, request.kind])).toEqual([
+      ['machine', 'device'],
+      ['browser', 'session'],
+    ])
+    queue.answer('machine', true)
+    queue.answer('browser', false)
+    expect(await machine).toBe(true)
+    expect(await session).toBe(false)
   })
 })
