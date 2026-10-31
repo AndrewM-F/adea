@@ -21,6 +21,13 @@ on:
 permissions:
   contents: read
 
+# A superseded pull-request head must not keep a runner from the shared pool.
+# Main pushes and dispatches queue instead: a dispatch can deploy the frame
+# host, and cancelling one midway would leave the deployment unverified.
+concurrency:
+  group: sim-frame-host-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate:
     name: Validate source and build Worker

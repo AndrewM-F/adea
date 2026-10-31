@@ -37,27 +37,45 @@ describe('test suite boundaries', () => {
     const workflow = Bun.YAML.parse(
       readFileSync(resolve(root, '.github/workflows/tanstack-start.yml'), 'utf8')
     ) as {
-      jobs: { verify: { steps: { run?: string; id?: string; wait?: string[] }[] } }
+      jobs: {
+        gate: {
+          steps: {
+            name?: string
+            run?: string
+            id?: string
+            background?: boolean
+            'wait-all'?: boolean
+          }[]
+        }
+      }
     }
-    const steps = workflow.jobs.verify.steps
+    const steps = workflow.jobs.gate.steps
     const dependencies = steps.findIndex((step) => step.run === 'bun install --frozen-lockfile')
     const browser = steps.findIndex((step) => step.id === 'playwright-install')
+    const fixture = steps.findIndex((step) => step.id === 'stream-disconnect')
     const suite = steps.findIndex((step) => step.run?.includes('start:test:browser'))
-    const join = steps.findIndex((step) => step.wait?.includes('playwright-install'))
+    const joins = steps.flatMap((step, index) => (step['wait-all'] === true ? [index] : []))
 
     expect(dependencies).toBeGreaterThanOrEqual(0)
     expect(browser).toBeGreaterThan(dependencies)
-    expect(join).toBeGreaterThan(browser)
-    expect(suite).toBeGreaterThan(join)
+    expect(steps[browser]!.background).toBe(true)
+    expect(steps[fixture]!.background).toBe(true)
+    // The first join closes the browser download before the fixture starts, so it only ever waits
+    // for Playwright; the second joins the fixture after the suite, before the evidence upload.
+    expect(joins).toHaveLength(2)
+    expect(joins[0]).toBeGreaterThan(browser)
+    expect(joins[0]).toBeLessThan(fixture)
+    expect(suite).toBeGreaterThan(joins[0]!)
+    expect(joins[1]).toBeGreaterThan(suite)
   })
 
   test('runs every start:verify check and both local suites in the Start host lane', () => {
     const workflow = Bun.YAML.parse(
       readFileSync(resolve(root, '.github/workflows/tanstack-start.yml'), 'utf8')
     ) as {
-      jobs: { verify: { steps: { run?: string; id?: string; wait?: string[] }[] } }
+      jobs: { gate: { steps: { run?: string; id?: string; 'wait-all'?: boolean }[] } }
     }
-    const steps = workflow.jobs.verify.steps
+    const steps = workflow.jobs.gate.steps
     const web = JSON.parse(readFileSync(resolve(root, 'apps/web/package.json'), 'utf8')) as {
       scripts: Record<string, string>
     }
@@ -76,9 +94,10 @@ describe('test suite boundaries', () => {
     const disconnect = steps.findIndex((step) => step.id === 'stream-disconnect')
     expect(steps[disconnect]?.run).toBe('bun run --cwd apps/web start:test:disconnect')
     expect(disconnect).toBeGreaterThan(build)
-    expect(steps.findIndex((step) => step.wait?.includes('stream-disconnect'))).toBe(
-      steps.length - 2
-    )
+    // The fixture is joined (wait-all) after every foreground check, right before the evidence
+    // upload, so its failure fails the lane.
+    expect(steps.findLastIndex((step) => step['wait-all'] === true)).toBe(steps.length - 2)
+    expect(steps.findLastIndex((step) => step['wait-all'] === true)).toBeGreaterThan(disconnect)
   })
 
   test('exposes Code Foundry entry points for every test category', () => {
@@ -538,12 +557,7 @@ describe('test suite boundaries', () => {
       .find((rule) => rule.type === 'required_status_checks')!
       .parameters!.required_status_checks.map((check) => check.context)
 
-    for (const [file, gateName, laneJob] of [
-      ['visual-lane.yml', 'Visual gate', 'visual'],
-      ['tanstack-start.yml', 'Host gate', 'verify'],
-    ] as const) {
-      const source = readFileSync(resolve(root, `.github/workflows/${file}`), 'utf8')
-      const workflow = Bun.YAML.parse(source) as Workflow
+    const triggerContract = (workflow: Workflow) => {
       // A path filter never reports on an unrelated pull request, so a required check cannot have
       // one; applicability is decided inside the run instead.
       expect(workflow.on.pull_request.paths).toBeUndefined()
@@ -555,17 +569,59 @@ describe('test suite boundaries', () => {
         'synchronize',
         'ready_for_review',
       ])
-      expect(workflow.jobs.changes!.if).toContain('github.event.pull_request.draft == false')
-      expect(workflow.jobs.gate!.if).toContain('github.event.pull_request.draft == false')
-      expect(workflow.jobs.gate!.name).toBe(gateName)
-      expect(workflow.jobs.gate!.needs).toEqual(['changes', laneJob])
-      expect(workflow.jobs.gate!.if).toContain('always()')
-      expect(workflow.jobs[laneJob]!.needs).toBe('changes')
-      expect(source).toContain(
-        `node scripts/ci-lane-selection.mjs ${laneJob === 'visual' ? 'visual' : 'host'}`
-      )
-      expect(required).toContain(gateName)
     }
+
+    // The visual lane fans out into shards, so a selection job feeds them and an aggregate gate
+    // reports the verdict.
+    const visualSource = readFileSync(resolve(root, '.github/workflows/visual-lane.yml'), 'utf8')
+    const visual = Bun.YAML.parse(visualSource) as Workflow
+    triggerContract(visual)
+    expect(visual.jobs.changes!.if).toContain('github.event.pull_request.draft == false')
+    expect(visual.jobs.gate!.if).toContain('github.event.pull_request.draft == false')
+    expect(visual.jobs.gate!.name).toBe('Visual gate')
+    expect(visual.jobs.gate!.needs).toEqual(['changes', 'visual'])
+    expect(visual.jobs.gate!.if).toContain('always()')
+    expect(visual.jobs.visual!.needs).toBe('changes')
+    expect(visualSource).toContain('node scripts/ci-lane-selection.mjs visual')
+    expect(required).toContain('Visual gate')
+
+    // The host lane is one runner: the required job selects, verifies and reports itself, so it
+    // pays one queue wait instead of three. Every verification step is conditioned on the
+    // selection, and nothing may swallow a failure.
+    type Step = {
+      id?: string
+      name?: string
+      run?: string
+      uses?: string
+      if?: string
+      'continue-on-error'?: boolean
+      'wait-all'?: boolean
+    }
+    const hostSource = readFileSync(resolve(root, '.github/workflows/tanstack-start.yml'), 'utf8')
+    const host = Bun.YAML.parse(hostSource) as Workflow & {
+      jobs: Record<string, { steps: Step[]; 'continue-on-error'?: boolean }>
+    }
+    triggerContract(host)
+    expect(Object.keys(host.jobs)).toEqual(['gate'])
+    const hostGate = host.jobs.gate!
+    expect(hostGate.name).toBe('Host gate')
+    expect(hostGate.needs).toBeUndefined()
+    expect(hostGate.if).toContain('github.event.pull_request.draft == false')
+    expect(hostGate['continue-on-error']).toBeUndefined()
+    const selection = hostGate.steps.findIndex((step) => step.id === 'select')
+    expect(hostGate.steps[selection]!.run).toBe('node scripts/ci-lane-selection.mjs host')
+    expect(hostGate.steps[selection]!.if).toBeUndefined()
+    const applicable = "steps.select.outputs.applicable == 'true'"
+    for (const [index, step] of hostGate.steps.entries()) {
+      expect(step['continue-on-error']).toBeUndefined()
+      if (index <= selection || step['wait-all'] === true) continue
+      if (step.name === 'Report an inapplicable change') {
+        expect(step.if).toBe("steps.select.outputs.applicable != 'true'")
+        continue
+      }
+      expect(step.if === applicable || step.if === `always() && ${applicable}`).toBe(true)
+    }
+    expect(required).toContain('Host gate')
     expect(required).toContain('Validation / Gate')
 
     // The pixel suites are chosen from the change, never by pull-request number parity.

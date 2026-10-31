@@ -12,18 +12,24 @@ permissions:
 concurrency:
   group: start-host-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
-# The host lane always triggers on a pull request and ends in `Host gate`, a
+# The host lane always triggers on a pull request and reports `Host gate`, a
 # required check. A workflow-level path filter never reports on a pull request
 # that touches none of its paths, which a required check cannot tolerate, so
 # scripts/ci-lane-selection.mjs decides applicability inside the run instead.
+#
+# Selection, verification and the verdict share one job. The org's hosted
+# runner pool is saturated, so every extra job is another trip through the
+# runner queue: the former `Host changes` -> `verify` -> `Host gate` chain paid
+# three queue waits for one result. The check fails closed exactly as before:
+# a selector failure fails the job, a failed verification step fails it, a
+# cancelled run cancels it, and only an inapplicable change or a full pass
+# reports success.
 jobs:
-  changes:
-    name: Host changes
+  gate:
+    name: Host gate
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      applicable: ${{ steps.select.outputs.applicable }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,23 +38,20 @@ jobs:
       - name: Select whether the host lane applies
         id: select
         run: node scripts/ci-lane-selection.mjs host
-
-  verify:
-    needs: changes
-    if: needs.changes.outputs.applicable == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
+      - name: Report an inapplicable change
+        if: steps.select.outputs.applicable != 'true'
+        run: |
+          echo "PASS: the change touches none of the host lane's inputs."
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        if: steps.select.outputs.applicable == 'true'
         with:
           node-version: '24.21.0'
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        if: steps.select.outputs.applicable == 'true'
         with:
           bun-version: '1.4.4'
-      - run: bun install --frozen-lockfile
+      - if: steps.select.outputs.applicable == 'true'
+        run: bun install --frozen-lockfile
       # Resolve Playwright from the frozen workspace before downloading its
       # browsers. Running bunx first fetches a different release and revision.
       # The browser download (network + apt) never touches the workspace the
@@ -57,34 +60,47 @@ jobs:
       # surfaces at the wait below, before the suite starts.
       - name: Install Playwright Chromium in the background
         id: playwright-install
+        if: steps.select.outputs.applicable == 'true'
         run: bunx playwright install --with-deps chromium
         background: true
       # The deployment build (workspace dependencies plus the stamped Worker
       # build) is the one `start:verify` would otherwise repeat; build once and
       # run the rest of `start:verify` against it.
-      - run: bun run build:cloudflare
+      - if: steps.select.outputs.applicable == 'true'
+        run: bun run build:cloudflare
+      # A wait step has no `if` support, so the joins below use wait-all: on an
+      # inapplicable change no background step started and each join is a
+      # no-op. The browser download finishes well inside the Worker build, so
+      # joining it here, before the disconnect fixture starts, costs nothing
+      # and keeps the fixture running beside the checks and the browser suite.
+      - name: Wait for the Playwright install
+        wait-all: true
       # The stream-disconnect fixture owns its own Compose project, database
       # and Worker, and spends most of its two minutes in fixed settled
       # windows, so it runs beside the remaining checks and the browser suite.
       - name: Stream disconnect fixture in the background
         id: stream-disconnect
+        if: steps.select.outputs.applicable == 'true'
         run: bun run --cwd apps/web start:test:disconnect
         background: true
-      - run: bun run --cwd apps/web start:test
-      - run: bun run --cwd apps/web typecheck
-      - run: bun run --cwd apps/web start:check-bundle
+      - if: steps.select.outputs.applicable == 'true'
+        run: bun run --cwd apps/web start:test
+      - if: steps.select.outputs.applicable == 'true'
+        run: bun run --cwd apps/web typecheck
+      - if: steps.select.outputs.applicable == 'true'
+        run: bun run --cwd apps/web start:check-bundle
       # Route surface and asset-caching gate against the production build
       # (`start:check-routes` boots the built Worker on its own).
       - name: Route surface check
+        if: steps.select.outputs.applicable == 'true'
         run: bun run --cwd apps/web start:check-routes
-      - name: Wait for the Playwright install
-        wait: [playwright-install]
       - name: Isolated Worker and browser suite
+        if: steps.select.outputs.applicable == 'true'
         run: bun run --cwd apps/web start:test:browser
       - name: Wait for the stream disconnect fixture
-        wait: [stream-disconnect]
+        wait-all: true
       - name: Upload validation evidence
-        if: always()
+        if: always() && steps.select.outputs.applicable == 'true'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: tanstack-start-host
@@ -96,35 +112,3 @@ jobs:
             apps/web/start/.checks/local-*/worker-*.log
           include-hidden-files: true
           retention-days: 14
-
-  # The required check: a pass when the change touches none of the host lane's
-  # inputs or the lane passed, a failure when the lane failed or was cancelled.
-  # While the lane runs the gate has not reported, so the merge stays blocked.
-  gate:
-    name: Host gate
-    needs: [changes, verify]
-    if: always() && github.event_name == 'pull_request' && github.event.pull_request.draft == false
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Evaluate the host result
-        env:
-          CHANGES_RESULT: ${{ needs.changes.result }}
-          APPLICABLE: ${{ needs.changes.outputs.applicable }}
-          VERIFY_RESULT: ${{ needs.verify.result }}
-        run: |
-          set -euo pipefail
-          echo "changes=$CHANGES_RESULT applicable=$APPLICABLE verify=$VERIFY_RESULT"
-          if [ "$CHANGES_RESULT" != 'success' ]; then
-            echo "::error::Change detection did not succeed, so the host result is unknown."
-            exit 1
-          fi
-          if [ "$APPLICABLE" != 'true' ]; then
-            echo "PASS: the change touches none of the host lane's inputs."
-            exit 0
-          fi
-          if [ "$VERIFY_RESULT" != 'success' ]; then
-            echo "::error::The host lane did not pass ($VERIFY_RESULT)."
-            exit 1
-          fi
-          echo "PASS: the host lane passed."
