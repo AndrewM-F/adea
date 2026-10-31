@@ -43,7 +43,7 @@ appear on the desktop, because nothing supplies the service there.
 
 - `bun run typecheck` and `bun run lint` (oxlint and knip) pass.
 - `packages/workspace-ui`: 606 tests pass. `packages/dev-view`: 1,314 tests pass (on `a6df1d73`).
-- An intermittent empty message body in the Agent view browser tests came from `68e258a4` and was fixed by `b10ab0b4`. With it, the Threads and "open direct conversation in Agent view" tests pass 8 of 8.
+- An intermittent empty message body in the Agent view browser tests came from `68e258a4`. `b10ab0b4` installs the content key straight after approval, and `834d07dd` (queued) lets a row that was listed before the key arrived show its opened text. With `b10ab0b4` the Threads and "open direct conversation in Agent view" tests passed 8 of 8 here; the remaining cold-start race is covered by the encryption thread's new e2e.
 
 ## Still open
 
