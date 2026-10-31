@@ -1,4 +1,4 @@
-// Lazy entry for the Control Plane catalog and vault panes (ADR 0013): Skills and Cloud
-// connections read the same catalog and vault queries and share one confirm-dialog stack.
+// Lazy entry for the Skills and Provider keys panes: they share the settings model and one
+// confirm-dialog stack.
 export { default as SkillsPane } from './skills-pane'
-export { default as CloudConnectionsPane } from './cloud-connections-pane'
+export { default as ProviderKeysPane } from './provider-keys-pane'

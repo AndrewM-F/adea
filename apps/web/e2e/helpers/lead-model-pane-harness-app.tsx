@@ -8,7 +8,7 @@ import type {
   ApiModelDefaultsResponse,
   ApiModelDefaultsSetInput,
 } from '@adea-ai/api-client/model-connections'
-import type { ApiCloudConnectionsResponse } from '@adea-ai/api-client'
+import type { ApiProviderKeysResponse } from '@adea-ai/api-client'
 import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
 import { createSignal } from 'solid-js'
@@ -27,7 +27,7 @@ type Scenario = {
   holdReads: boolean
   inventory: ApiModelConnectionsResponse
   defaults: ApiModelDefaultsResponse
-  credentials: ApiCloudConnectionsResponse
+  credentials: ApiProviderKeysResponse
   lead: unknown
 }
 
@@ -36,7 +36,7 @@ type Call = { op: string; input: unknown }
 type PaneState = {
   inventory: ApiModelConnectionsResponse
   defaults: ApiModelDefaultsResponse
-  credentials: ApiCloudConnectionsResponse
+  credentials: ApiProviderKeysResponse
   lead: unknown
   calls: Call[]
   failNext: string[]
@@ -161,8 +161,8 @@ function createFakeClient(state: PaneState): AgentHqApiClient {
       state.inventory = { ...state.inventory, connections }
       return { connection: clone(revoked) }
     },
-    async listCloudConnections(workspaceId: string) {
-      record('listCloudConnections', { workspaceId })
+    async listProviderKeys(workspaceId: string) {
+      record('listProviderKeys', { workspaceId })
       return clone(state.credentials)
     },
     async getWorkspaceLead(workspaceId: string) {

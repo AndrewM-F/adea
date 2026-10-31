@@ -19,11 +19,11 @@ const MemoryPane = lazy(() => import('./memory-pane'))
 const ConnectionsPane = lazy(() =>
   import('./connections-pane').then((module) => ({ default: module.ConnectionsPane }))
 )
-// The Control Plane panes (ADR 0013) load from two entries: the catalog and vault panes (Cloud
-// connections) and the host and model panes (Runtime nodes, Lead model). Neither reaches
-// Lead chat's code, which has its own entry in `lead-chat.ts`.
-const CloudConnectionsPane = lazy(() =>
-  import('./control-plane-catalog').then((module) => ({ default: module.CloudConnectionsPane }))
+// The settings panes beside Connections load from two entries: the catalog entry (Provider
+// keys) and the host and model panes (Runtime nodes, Lead model). Neither reaches Lead chat's
+// code, which has its own entry in `lead-chat.ts`.
+const ProviderKeysPane = lazy(() =>
+  import('./control-plane-catalog').then((module) => ({ default: module.ProviderKeysPane }))
 )
 const RuntimeNodesPane = lazy(() =>
   import('./control-plane-hosts').then((module) => ({ default: module.RuntimeNodesPane }))
@@ -129,8 +129,8 @@ export function WorkspaceSettingsSectionBody(props: {
         <Suspense fallback={<p role="status">Loading agent models…</p>}>
           <LeadModelPane client={apiClient()} workspaceId={props.workspace.id} />
         </Suspense>
-        <Suspense fallback={<p role="status">Loading cloud connections…</p>}>
-          <CloudConnectionsPane client={apiClient()} workspaceId={props.workspace.id} />
+        <Suspense fallback={<p role="status">Loading provider keys…</p>}>
+          <ProviderKeysPane client={apiClient()} workspaceId={props.workspace.id} />
         </Suspense>
       </Show>
     </>

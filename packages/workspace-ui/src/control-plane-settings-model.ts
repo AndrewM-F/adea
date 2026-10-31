@@ -1,11 +1,11 @@
-// Pure presentation and validation for Workspace settings › Skills and
-// › Connections › Cloud (ADR 0013). No Solid, no network: the panes import
+// Pure presentation and validation for Workspace settings › Skills (ADR 0013)
+// and › Connections › Provider keys. No Solid, no network: the panes import
 // these and the unit suite exercises them directly.
 import type {
   ApiCatalogItem,
   ApiCatalogLifecycle,
-  ApiCloudConnection,
-  ApiCloudConnectionStatus,
+  ApiProviderKey,
+  ApiProviderKeyStatus,
 } from '@adea-ai/api-client'
 
 export type StatusTone = 'destructive' | 'outline' | 'secondary' | 'success' | 'warning'
@@ -51,29 +51,29 @@ export function canRetire(item: ApiCatalogItem, action: 'deprecate' | 'revoke'):
   return action === 'revoke' || lifecycle !== 'deprecated'
 }
 
-const connectionStatusLabels: Readonly<Record<ApiCloudConnectionStatus, string>> = {
+const connectionStatusLabels: Readonly<Record<ApiProviderKeyStatus, string>> = {
   active: 'Active',
   expired: 'Expired',
   revoked: 'Revoked',
   secret_required: 'Secret required',
 }
 
-const connectionStatusTones: Readonly<Record<ApiCloudConnectionStatus, StatusTone>> = {
+const connectionStatusTones: Readonly<Record<ApiProviderKeyStatus, StatusTone>> = {
   active: 'success',
   expired: 'warning',
   revoked: 'destructive',
   secret_required: 'warning',
 }
 
-export function connectionStatusLabel(connection: ApiCloudConnection): string {
+export function connectionStatusLabel(connection: ApiProviderKey): string {
   return connectionStatusLabels[connection.status]
 }
 
-export function connectionStatusTone(connection: ApiCloudConnection): StatusTone {
+export function connectionStatusTone(connection: ApiProviderKey): StatusTone {
   return connectionStatusTones[connection.status]
 }
 
-export function connectionDetail(connection: ApiCloudConnection): string {
+export function connectionDetail(connection: ApiProviderKey): string {
   const parts = [connection.connectorRef, `revision ${connection.revision}`]
   if (connection.rotatedAt) parts.push(`rotated ${shortDate(connection.rotatedAt)}`)
   else parts.push(`added ${shortDate(connection.createdAt)}`)
@@ -87,8 +87,8 @@ function shortDate(value: string): string {
   return Number.isFinite(time) ? new Date(time).toISOString().slice(0, 10) : value
 }
 
-/** Rotate and revoke apply to connections the vault still holds. */
-export function canChangeConnection(connection: ApiCloudConnection): boolean {
+/** Rotate and revoke apply to keys the machine's vault still holds. */
+export function canChangeConnection(connection: ApiProviderKey): boolean {
   return connection.status !== 'revoked'
 }
 
@@ -109,6 +109,20 @@ export function controlPlaneLoadNotice(subject: string, error: unknown): string 
   return `${subject} could not be loaded. Try again.`
 }
 
+/**
+ * Text for provider keys that could not load. Only the desktop app on the workspace's machine
+ * answers for them, so anywhere else the list is missing rather than failing.
+ */
+export function providerKeysLoadNotice(error: unknown): string {
+  const { code, status } = errorFields(error)
+  if (code === 'pi_device_unavailable')
+    return "This machine's Pi host is not running for this workspace. Start it to manage its provider keys."
+  if (status === 404)
+    return "Provider keys stay on the workspace's machine. Manage them in the Adea desktop app there."
+  if (status === 401) return 'Sign in to see this.'
+  return 'Provider keys could not be loaded. Try again.'
+}
+
 /** Text for a failed change; `action` names what was attempted. */
 export function controlPlaneActionNotice(action: string, error: unknown): string {
   const { code, status } = errorFields(error)
@@ -125,7 +139,11 @@ export function controlPlaneActionNotice(action: string, error: unknown): string
       return 'The vault did not accept that secret.'
     case 'CREDENTIAL_CONNECTOR_IN_USE':
     case 'CREDENTIAL_EXISTS':
-      return 'A cloud connection for that connector already exists. Rotate it instead.'
+      return 'A key for that connector already exists on this machine. Rotate it instead.'
+    case 'provider_not_supported_on_device':
+      return "This machine's Pi host cannot use keys for that provider, and Adea never stores provider keys in the cloud."
+    case 'pi_device_unavailable':
+      return "This machine's Pi host is not running for this workspace. Start it and try again."
     default:
       break
   }
@@ -143,18 +161,18 @@ export function controlPlaneActionNotice(action: string, error: unknown): string
 const PROVIDER_PATTERN = /^[a-z][a-z0-9.-]{0,127}$/u
 const CONNECTOR_REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/u
 
-export type CloudConnectionDraft = Readonly<{
+export type ProviderKeyDraft = Readonly<{
   provider: string
   connectorRef: string
   secret: string
 }>
 
-/** The default connector reference for a provider, as the vault fixtures name them. */
+/** The default connector reference for a provider. */
 export function defaultConnectorRef(provider: string): string {
   return `connector:${provider.trim()}`
 }
 
-/** A user-facing problem with a secret, or null when the vault would accept it. */
+/** A user-facing problem with a secret, or null when the machine's vault would accept it. */
 export function secretProblem(secret: string): string | null {
   if (secret.length < 8) return 'The secret must be at least 8 characters.'
   if (secret.length > 65_536) return 'The secret is too long.'
@@ -166,9 +184,9 @@ export function secretProblem(secret: string): string | null {
   return null
 }
 
-export function cloudConnectionDraftProblem(draft: CloudConnectionDraft): string | null {
+export function providerKeyDraftProblem(draft: ProviderKeyDraft): string | null {
   if (!PROVIDER_PATTERN.test(draft.provider.trim()))
-    return 'Use a lowercase provider name such as github or openai.'
+    return 'Use a lowercase provider name such as openai.'
   const connectorRef = draft.connectorRef.trim() || defaultConnectorRef(draft.provider)
   if (!CONNECTOR_REF_PATTERN.test(connectorRef))
     return 'The connector reference may use letters, numbers and . _ : / -'

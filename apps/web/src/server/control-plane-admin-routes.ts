@@ -1,30 +1,21 @@
 /**
- * Route handlers for Workspace settings › Skills and › Connections › Cloud
- * (ADR 0013). The file routes under `src/start/routes/api/workspaces/` wire
- * these to the real principal, authorization and Control Plane dependencies
+ * Route handlers for Workspace settings › Skills (ADR 0013). The file routes
+ * under `src/start/routes/api/workspaces/` wire these to the real principal,
+ * authorization and Control Plane dependencies
  * (`control-plane-admin-dependencies.ts`); tests inject fakes.
  *
- * Authorization: any workspace member may read; publishing, deprecating,
- * revoking and every cloud connection write need `workspace.update` (owners
- * and admins). A non-member gets the uniform 404; a member without the write
- * permission gets 403. Secrets never reach a log line or a response from here.
+ * Authorization: any workspace member may read; publishing, deprecating and
+ * revoking need `workspace.update` (owners and admins). A non-member gets the
+ * uniform 404; a member without the write permission gets 403.
  *
  * No `server-only` marker: Bun-run unit tests import this module directly.
  */
-import type {
-  ApiCatalogListResponse,
-  ApiCloudConnectionResponse,
-  ApiCloudConnectionsResponse,
-} from '@adea-ai/api-client'
+import type { ApiCatalogListResponse } from '@adea-ai/api-client'
 import type { UserPrincipalRef, WorkspacePermission } from '@adea-ai/types'
 
 import {
   catalogIdPatterns,
-  isCredentialId,
   parseCatalogLifecycle,
-  parseCloudConnectionCreate,
-  parseCloudConnectionRevoke,
-  parseCloudConnectionRotate,
   parseListQuery,
   parseSkillPublish,
 } from './control-plane-admin-request'
@@ -40,12 +31,6 @@ import {
   adminCorrelation,
   type ControlPlaneHopDependencies,
 } from './control-plane-client'
-import {
-  createCloudConnection,
-  listCloudConnections,
-  revokeCloudConnection,
-  rotateCloudConnection,
-} from './control-plane-credentials-proxy'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 
 /** Request bodies are small JSON; anything larger is refused before parsing. */
@@ -188,100 +173,6 @@ export async function handleCatalogLifecycle(
       dependencies.hop(workspaceId)
     )
     return dependencies.json(changed, access.resolution, request, noStore)
-  } catch (error) {
-    return proxyFailure(request, error, dependencies)
-  }
-}
-
-export async function handleCloudConnectionsList(
-  request: Request,
-  workspaceId: string,
-  dependencies: AdminRouteDependencies
-): Promise<Response> {
-  const access = await authorized(request, workspaceId, 'read', dependencies)
-  if ('response' in access) return access.response
-  const query = parseListQuery(request)
-  if (!query) return dependencies.invalid(request)
-  try {
-    const [page, canManage] = await Promise.all([
-      listCloudConnections(query, adminCorrelation(request), dependencies.hop(workspaceId)),
-      dependencies.canManage(access.resolution.principal, workspaceId),
-    ])
-    const payload: ApiCloudConnectionsResponse = { canManage, ...page }
-    return dependencies.json(payload, access.resolution, request, noStore)
-  } catch (error) {
-    return proxyFailure(request, error, dependencies)
-  }
-}
-
-export async function handleCloudConnectionCreate(
-  request: Request,
-  workspaceId: string,
-  dependencies: AdminRouteDependencies
-): Promise<Response> {
-  const access = await authorized(request, workspaceId, 'manage', dependencies)
-  if ('response' in access) return access.response
-  const input = parseCloudConnectionCreate(await readBody(request))
-  if (!input) return dependencies.invalid(request)
-  try {
-    const payload: ApiCloudConnectionResponse = {
-      connection: await createCloudConnection(
-        input,
-        adminCorrelation(request),
-        dependencies.hop(workspaceId)
-      ),
-    }
-    return dependencies.json(payload, access.resolution, request, { ...noStore, status: 201 })
-  } catch (error) {
-    return proxyFailure(request, error, dependencies)
-  }
-}
-
-export async function handleCloudConnectionRotate(
-  request: Request,
-  workspaceId: string,
-  credentialId: string,
-  dependencies: AdminRouteDependencies
-): Promise<Response> {
-  const access = await authorized(request, workspaceId, 'manage', dependencies)
-  if ('response' in access) return access.response
-  if (!isCredentialId(credentialId)) return dependencies.invalid(request)
-  const input = parseCloudConnectionRotate(await readBody(request))
-  if (!input) return dependencies.invalid(request)
-  try {
-    const payload: ApiCloudConnectionResponse = {
-      connection: await rotateCloudConnection(
-        { ...input, credentialId },
-        adminCorrelation(request),
-        dependencies.hop(workspaceId)
-      ),
-    }
-    return dependencies.json(payload, access.resolution, request, noStore)
-  } catch (error) {
-    return proxyFailure(request, error, dependencies)
-  }
-}
-
-export async function handleCloudConnectionRevoke(
-  request: Request,
-  workspaceId: string,
-  credentialId: string,
-  dependencies: AdminRouteDependencies
-): Promise<Response> {
-  const access = await authorized(request, workspaceId, 'manage', dependencies)
-  if ('response' in access) return access.response
-  if (!isCredentialId(credentialId)) return dependencies.invalid(request)
-  const input = parseCloudConnectionRevoke(await readBody(request))
-  if (!input) return dependencies.invalid(request)
-  try {
-    const payload: ApiCloudConnectionResponse = {
-      connection: await revokeCloudConnection(
-        { ...input, credentialId },
-        adminCorrelation(request),
-        dependencies.hop(workspaceId)
-      ),
-    }
-    return dependencies.json(payload, access.resolution, request, noStore)
   } catch (error) {
     return proxyFailure(request, error, dependencies)
   }

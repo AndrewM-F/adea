@@ -1,21 +1,16 @@
 // Promotion wiring through the shared management API (M14.03.2, adea#1218).
 // The same gateway contract the sibling #1215 slice enforces for other
 // project operations applies here: the first authorization plus the late recheck, exact revision, and
-// explicit confirmation, on the human and lead lanes alike.
+// explicit confirmation.
 import { describe, expect, test } from 'bun:test'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
-import {
-  createManagementGateway,
-  type ManagementAuditDecision,
-  type ManagementCaller,
-} from '../src/server/management-gateway'
+import { createManagementGateway } from '../src/server/management-gateway'
 import {
   createManagementOperations,
   type ManagementExecutors,
 } from '../src/server/management-operations'
-import { MANAGEMENT_NOW, managementAuthorityDecision } from './helpers/management-authority'
 
 const WORKSPACE = '0f3a2e1c-0000-4000-8000-000000000001'
 const PROJECT = '0f3a2e1c-0000-4000-8000-000000000002'
@@ -39,14 +34,11 @@ const project = {
 
 type ExecutorCall = Readonly<{ args: readonly unknown[]; name: string }>
 
-function harness(caller: ManagementCaller, options: Readonly<{ allowed?: boolean }> = {}) {
+function harness(options: Readonly<{ allowed?: boolean }> = {}) {
   const calls: ExecutorCall[] = []
   const authorized: Readonly<{ permission: string; workspaceId: string }>[] = []
-  const audited: ManagementAuditDecision[] = []
   async function record(name: string, args: unknown[]) {
-    const assertEffectCurrent = args.at(-1)
-    if (typeof assertEffectCurrent === 'function') await assertEffectCurrent()
-    calls.push({ args: args.slice(0, -1), name })
+    calls.push({ args, name })
   }
   const executors: ManagementExecutors = {
     archiveWorkspace: async (...args: unknown[]) => {
@@ -78,22 +70,13 @@ function harness(caller: ManagementCaller, options: Readonly<{ allowed?: boolean
     updateProject: async () => project,
     updateWorkspace: async () => ({ ...project, version: 2 }),
   }
-  const gateway = createManagementGateway(
-    {
-      async assertCurrent() {},
-      async authorize(input) {
-        authorized.push({ permission: input.permission, workspaceId: input.workspaceId })
-        return options.allowed ?? true
-      },
-      async audit(decision) {
-        audited.push(decision)
-      },
+  const gateway = createManagementGateway({
+    async authorize(input) {
+      authorized.push({ permission: input.permission, workspaceId: input.workspaceId })
+      return options.allowed ?? true
     },
-    caller,
-    () => MANAGEMENT_NOW
-  )
+  })
   return {
-    audited,
     authorized,
     calls,
     operations: createManagementOperations({
@@ -120,11 +103,11 @@ function promoteInput(overrides: Readonly<Record<string, unknown>> = {}) {
 
 describe('project promotion through the shared management API (#1218)', () => {
   test('authorizes with workspace.update and executes the exact revisioned call', async () => {
-    const run = harness({ kind: 'human' })
-    const outcome = await run.operations.projectPromote(promoteInput(), undefined)
+    const run = harness()
+    const outcome = await run.operations.projectPromote(promoteInput())
     expect(outcome).toEqual({ ok: true, operation: 'project.promote', value: project })
-    // The combined gateway authorizes once and rechecks after the awaited
-    // authorize/audit, so a revocation during those waits stops the effect.
+    // The gateway authorizes once and rechecks after the awaited authorize,
+    // so a revocation during that wait stops the effect.
     expect(run.authorized).toEqual([
       { permission: 'workspace.update', workspaceId: WORKSPACE },
       { permission: 'workspace.update', workspaceId: WORKSPACE },
@@ -144,8 +127,8 @@ describe('project promotion through the shared management API (#1218)', () => {
   })
 
   test('a denied authorization never reaches the executor', async () => {
-    const run = harness({ kind: 'human' }, { allowed: false })
-    const outcome = await run.operations.projectPromote(promoteInput(), undefined)
+    const run = harness({ allowed: false })
+    const outcome = await run.operations.projectPromote(promoteInput())
     expect(outcome.ok).toBe(false)
     if (outcome.ok) throw new Error('unreachable')
     expect(outcome.failure).toMatchObject({ code: 'forbidden', operation: 'project.promote' })
@@ -153,7 +136,7 @@ describe('project promotion through the shared management API (#1218)', () => {
   })
 
   test('a stale revision projects to the typed stale-revision failure', async () => {
-    const run = harness({ kind: 'human' })
+    const run = harness()
     run.setExecutor('promoteProjectState', async () => {
       // The real class names its message `Project promotion conflict`; the
       // gateway maps on that stable public refusal, not on a private field.
@@ -161,7 +144,7 @@ describe('project promotion through the shared management API (#1218)', () => {
         name: 'ProjectStatePromotionError',
       })
     })
-    const outcome = await run.operations.projectPromote(promoteInput(), undefined)
+    const outcome = await run.operations.projectPromote(promoteInput())
     expect(outcome.ok).toBe(false)
     if (outcome.ok) throw new Error('unreachable')
     expect(outcome.failure).toMatchObject({
@@ -172,7 +155,7 @@ describe('project promotion through the shared management API (#1218)', () => {
   })
 
   test('a missing confirmation projects to a typed conflict, never a silent promotion', async () => {
-    const run = harness({ kind: 'human' })
+    const run = harness()
     run.setExecutor(
       'promoteProjectState',
       async (_database, _workspace, _project, _principal, input) => {
@@ -188,43 +171,5 @@ describe('project promotion through the shared management API (#1218)', () => {
       message: 'Management target requires explicit confirmation',
       operation: 'project.promote',
     })
-  })
-
-  test('a lead caller takes the identical authorization and audit path', async () => {
-    const decision = await managementAuthorityDecision({
-      input: { confirmed: true, expectedVersion: PROJECT_VERSION },
-      operation: 'project.promote',
-      targetId: PROJECT,
-    })
-    const lead: ManagementCaller = {
-      decision,
-      kind: 'lead',
-      reference: {
-        authorityRef: decision.authorityRef,
-        intentId: decision.intentId,
-        leadAgentId: decision.leadAgentId,
-      },
-    }
-    const run = harness(lead)
-    const outcome = await run.operations.projectPromote(promoteInput(), decision.binding)
-    expect(outcome).toEqual({ ok: true, operation: 'project.promote', value: project })
-    expect(run.authorized).toEqual([
-      { permission: 'workspace.update', workspaceId: WORKSPACE },
-      { permission: 'workspace.update', workspaceId: WORKSPACE },
-    ])
-    expect(run.audited).toEqual([
-      {
-        authorityRef: decision.authorityRef,
-        binding: decision.binding,
-        caller: lead,
-        decision: 'allowed',
-        decisionId: decision.decisionId,
-        operation: 'project.promote',
-        permission: 'workspace.update',
-        principal: PRINCIPAL,
-        reason: 'lead_management_allowed',
-        workspaceId: WORKSPACE,
-      },
-    ])
   })
 })

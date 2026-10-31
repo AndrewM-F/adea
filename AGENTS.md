@@ -85,8 +85,7 @@ Run from the repository root unless a package directory is specified.
   `db:migrate` and `db:verify` both execute `src/verify-migrations.ts`, use
   `DATABASE_MIGRATION_URL`, apply migrations twice and compare history. Neither
   command is a read-only schema check; `db:check` invokes Drizzle's check command.
-- `scripts/test-integration.mjs` owns integration setup; its joined Control Plane
-  lane is exposed as `bun run test:integration:control-plane-joined`.
+- `scripts/test-integration.mjs` owns integration setup.
 - Web type checking runs Cloudflare type generation before TypeScript. The web
   build also synchronizes assets and checks UI sources; a plain TypeScript
   invocation does not exercise those build steps.

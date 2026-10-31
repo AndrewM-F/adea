@@ -15,7 +15,7 @@ import {
   workspaceUnavailableResponse,
 } from './workspace-response'
 
-/** The production wiring for the workspace Skills and Cloud connections routes. */
+/** The production wiring for the workspace Skills routes. */
 export const controlPlaneAdminDependencies: AdminRouteDependencies = {
   authorize: async (principal, permission, workspaceId) =>
     (await authorizeWorkspace(principal, permission, workspaceId)).allowed,

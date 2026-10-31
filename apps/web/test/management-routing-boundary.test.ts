@@ -3,10 +3,10 @@ import { readdir, readFile } from 'node:fs/promises'
 import { join, relative } from 'node:path'
 
 /**
- * Management routing boundary (#1215): the human HTTP controls and the lead
- * tool host must reach management mutations through the shared gateway, never
- * by importing the database function directly. `management-composition.ts` is
- * the one sanctioned binding site.
+ * Management routing boundary (#1215): the human HTTP controls must reach
+ * management mutations through the shared gateway, never by importing the
+ * database function directly. `management-composition.ts` is the one
+ * sanctioned binding site.
  */
 const MANAGEMENT_DB_FUNCTIONS = new Set([
   'archiveProject',
@@ -69,17 +69,7 @@ describe('management routing boundary (#1215)', () => {
     ])
   })
 
-  test('the lead tool surface imports the shared operations, never the database', async () => {
-    const source = await readFile(
-      join(import.meta.dir, '../src/server/lead-management-tools.ts'),
-      'utf8'
-    )
-    expect(importedDbFunctions(source)).toEqual([])
-    expect(source).toContain("from './management-operations'")
-    expect(source).toContain("from './management-gateway'")
-  })
-
-  test('workspace archive routes through the same shared operation as lead tools', async () => {
+  test('workspace archive routes through the shared operations', async () => {
     const source = await readFile(
       join(import.meta.dir, '../src/server/workspace-archive-handler.ts'),
       'utf8'

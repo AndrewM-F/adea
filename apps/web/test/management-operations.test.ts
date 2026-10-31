@@ -2,17 +2,11 @@ import { describe, expect, test } from 'bun:test'
 import type { AgentHqDatabase } from '@adea-ai/db'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
-import {
-  createManagementGateway,
-  type ManagementAuditDecision,
-  type ManagementCaller,
-} from '../src/server/management-gateway'
-import type { ManagementAuthorityDecision, ManagementOperationId } from '@adea-ai/types/management'
+import { createManagementGateway } from '../src/server/management-gateway'
 import {
   createManagementOperations,
   type ManagementExecutors,
 } from '../src/server/management-operations'
-import { MANAGEMENT_NOW, managementAuthorityDecision } from './helpers/management-authority'
 
 const WORKSPACE = '0f3a2e1c-0000-4000-8000-000000000001'
 const PROJECT = '0f3a2e1c-0000-4000-8000-000000000002'
@@ -35,27 +29,12 @@ const project = {
 
 type ExecutorCall = Readonly<{ args: readonly unknown[]; name: string }>
 
-function leadCaller(decision: ManagementAuthorityDecision): ManagementCaller {
-  return {
-    decision,
-    kind: 'lead',
-    reference: {
-      authorityRef: decision.authorityRef,
-      intentId: decision.intentId,
-      leadAgentId: decision.leadAgentId,
-    },
-  }
-}
-
-function harness(caller: ManagementCaller) {
+function harness() {
   const calls: ExecutorCall[] = []
-  const audited: ManagementAuditDecision[] = []
   const authorized: Readonly<{ permission: string; workspaceId: string }>[] = []
   const overrides: Partial<ManagementExecutors> = {}
   async function record(name: string, args: unknown[]) {
-    const assertEffectCurrent = args.at(-1)
-    if (typeof assertEffectCurrent === 'function') await assertEffectCurrent()
-    calls.push({ args: args.slice(0, -1), name })
+    calls.push({ args, name })
   }
   function recorded(name: string, result: unknown) {
     return async (...args: unknown[]) => {
@@ -93,22 +72,13 @@ function harness(caller: ManagementCaller) {
     updateWorkspace: executor('updateWorkspace', { ...project, version: 2 }),
   }
   Object.assign(executors, overrides)
-  const gateway = createManagementGateway(
-    {
-      async assertCurrent() {},
-      async authorize(input) {
-        authorized.push({ permission: input.permission, workspaceId: input.workspaceId })
-        return true
-      },
-      async audit(decision) {
-        audited.push(decision)
-      },
+  const gateway = createManagementGateway({
+    async authorize(input) {
+      authorized.push({ permission: input.permission, workspaceId: input.workspaceId })
+      return true
     },
-    caller,
-    () => MANAGEMENT_NOW
-  )
+  })
   return {
-    audited,
     authorized,
     calls,
     operations: createManagementOperations({
@@ -127,7 +97,7 @@ function harness(caller: ManagementCaller) {
 
 describe('shared management operations (#1215)', () => {
   test('workspace update authorizes and executes the existing versioned API', async () => {
-    const run = harness({ kind: 'human' })
+    const run = harness()
     run.setResult('updateWorkspace', { ...project, version: 3 })
     const outcome = await run.operations.workspaceUpdate({
       expectedVersion: 2,
@@ -152,102 +122,8 @@ describe('shared management operations (#1215)', () => {
     ])
   })
 
-  test('a lead project update takes the identical authorization and executor path', async () => {
-    const decision = await managementAuthorityDecision({
-      input: { name: 'Lead rename' },
-      operation: 'project.update',
-      targetId: PROJECT,
-      workspaceId: WORKSPACE,
-    })
-    const lead: ManagementCaller = leadCaller(decision)
-    const run = harness(lead)
-    run.setResult('updateProject', { ...project, name: 'Lead rename' })
-    const outcome = await run.operations.projectUpdate(
-      {
-        name: 'Lead rename',
-        principal: PRINCIPAL,
-        projectId: PROJECT,
-        workspaceId: WORKSPACE,
-      },
-      decision.binding
-    )
-    expect(outcome).toEqual({
-      ok: true,
-      operation: 'project.update',
-      value: { ...project, name: 'Lead rename' },
-    })
-    expect(run.authorized).toEqual([
-      { permission: 'workspace.update', workspaceId: WORKSPACE },
-      { permission: 'workspace.update', workspaceId: WORKSPACE },
-    ])
-    expect(run.calls[0]?.name).toBe('updateProject')
-    expect(run.audited).toEqual([
-      {
-        authorityRef: decision.authorityRef,
-        binding: decision.binding,
-        caller: lead,
-        decision: 'allowed',
-        decisionId: decision.decisionId,
-        operation: 'project.update',
-        permission: 'workspace.update',
-        principal: PRINCIPAL,
-        reason: 'lead_management_allowed',
-        workspaceId: WORKSPACE,
-      },
-    ])
-  })
-
-  test('a lead operation without its exact-call binding performs zero executor calls', async () => {
-    const decision = await managementAuthorityDecision({
-      input: { name: 'Lead rename' },
-      operation: 'project.update',
-      targetId: PROJECT,
-      workspaceId: WORKSPACE,
-    })
-    const run = harness(leadCaller(decision))
-    const outcome = await run.operations.projectUpdate({
-      name: 'Lead rename',
-      principal: PRINCIPAL,
-      projectId: PROJECT,
-      workspaceId: WORKSPACE,
-    })
-    expect(outcome.ok).toBe(false)
-    if (outcome.ok) throw new Error('unreachable')
-    expect(outcome.failure.reason).toBe('authority_binding_mismatch')
-    expect(run.authorized).toEqual([])
-    expect(run.calls).toEqual([])
-  })
-
-  test('a lead audit record carries IDs and digests only, never raw input or secrets', async () => {
-    const canary = 'canary-secret-7f3d9a1c-do-not-echo'
-    const decision = await managementAuthorityDecision({
-      input: { name: canary },
-      operation: 'project.update',
-      targetId: PROJECT,
-      workspaceId: WORKSPACE,
-    })
-    const run = harness(leadCaller(decision))
-    run.setResult('updateProject', { ...project, name: canary })
-    await run.operations.projectUpdate(
-      {
-        name: canary,
-        principal: PRINCIPAL,
-        projectId: PROJECT,
-        workspaceId: WORKSPACE,
-      },
-      decision.binding
-    )
-    const serialized = JSON.stringify(run.audited)
-    expect(serialized).not.toContain(canary)
-    expect(serialized).not.toContain('7f3d9a1c')
-    expect(run.audited[0]?.decisionId).toBe(decision.decisionId)
-    expect(run.audited[0]?.binding?.actionDigest).toBe(decision.binding.actionDigest)
-    expect(run.audited[0]?.binding?.inputDigest).toBe(decision.binding.inputDigest)
-    expect(run.audited[0]?.binding?.targetDigest).toBe(decision.binding.targetDigest)
-  })
-
   test('maps a stale workspace revision to a typed failure without leaking detail', async () => {
-    const run = harness({ kind: 'human' })
+    const run = harness()
     run.setExecutor('updateWorkspace', async () => {
       // The real class names its message `Workspace version conflict`; the
       // gateway maps on that stable public refusal, not on a private field.
@@ -268,7 +144,7 @@ describe('shared management operations (#1215)', () => {
   })
 
   test('maps a project order conflict to the same stale-revision contract', async () => {
-    const run = harness({ kind: 'human' })
+    const run = harness()
     run.setExecutor('reorderProjects', async () => {
       throw new Error('Project order conflict')
     })
@@ -283,7 +159,7 @@ describe('shared management operations (#1215)', () => {
   })
 
   test('confirmation operations route through their dedicated executor and null value', async () => {
-    const run = harness({ kind: 'human' })
+    const run = harness()
     const archived = await run.operations.projectArchive({
       principal: PRINCIPAL,
       projectId: PROJECT,
@@ -300,7 +176,7 @@ describe('shared management operations (#1215)', () => {
   })
 
   test('reopen passes the archived workspace authorization option', async () => {
-    const run = harness({ kind: 'human' })
+    const run = harness()
     run.setResult('reopenWorkspace', { ...project, deleted: false })
     await run.operations.workspaceReopen({ principal: PRINCIPAL, workspaceId: WORKSPACE })
     expect(run.calls[0]).toEqual({
@@ -310,7 +186,7 @@ describe('shared management operations (#1215)', () => {
   })
 
   test('workspace archive requires confirmation and executes through the shared gateway', async () => {
-    const run = harness({ kind: 'human' })
+    const run = harness()
     const unconfirmed = await run.operations.workspaceArchive({
       confirmed: false,
       principal: PRINCIPAL,
@@ -342,184 +218,154 @@ describe('shared management operations (#1215)', () => {
     ])
   })
 
-  test('every advertised lead operation takes the identical authorization and executor path', async () => {
+  test('every cloud operation authorizes its permission and runs its own executor', async () => {
     const USER = '0f3a2e1c-0000-4000-8000-0000000000cc'
-    const cases: ReadonlyArray<{
-      operation: ManagementOperationId
-      targetId: string | null
-      input: Record<string, unknown>
-      invoke: (
-        operations: ManagementOperations,
-        binding: ManagementAuthorityDecision['binding']
-      ) => Promise<unknown>
-    }> = [
-      {
-        operation: 'config.workspace.update',
-        targetId: WORKSPACE,
-        input: { expectedVersion: 2, update: { name: 'Renamed' } },
-        invoke: (operations, binding) =>
-          operations.workspaceUpdate(
-            {
-              expectedVersion: 2,
-              principal: PRINCIPAL,
-              update: { name: 'Renamed' },
-              workspaceId: WORKSPACE,
-            },
-            binding
-          ),
-      },
-      {
-        operation: 'config.workspace.reopen',
-        targetId: WORKSPACE,
-        input: {},
-        invoke: (operations, binding) =>
-          operations.workspaceReopen({ principal: PRINCIPAL, workspaceId: WORKSPACE }, binding),
-      },
-      {
-        operation: 'config.workspace.archive',
-        targetId: WORKSPACE,
-        input: { confirmed: true },
-        invoke: (operations, binding) =>
-          operations.workspaceArchive(
-            { confirmed: true, principal: PRINCIPAL, workspaceId: WORKSPACE },
-            binding
-          ),
-      },
-      {
-        operation: 'project.create',
-        targetId: null,
-        input: { iconKey: 'box', name: 'Created' },
-        invoke: (operations, binding) =>
-          operations.projectCreate(
-            { iconKey: 'box', name: 'Created', principal: PRINCIPAL, workspaceId: WORKSPACE },
-            binding
-          ),
-      },
-      {
-        operation: 'project.update',
-        targetId: PROJECT,
-        input: { name: 'Renamed' },
-        invoke: (operations, binding) =>
-          operations.projectUpdate(
-            { name: 'Renamed', principal: PRINCIPAL, projectId: PROJECT, workspaceId: WORKSPACE },
-            binding
-          ),
-      },
-      {
-        operation: 'project.archive',
-        targetId: PROJECT,
-        input: {},
-        invoke: (operations, binding) =>
-          operations.projectArchive(
-            { principal: PRINCIPAL, projectId: PROJECT, workspaceId: WORKSPACE },
-            binding
-          ),
-      },
-      {
-        operation: 'project.promote',
-        targetId: PROJECT,
-        input: { confirmed: true, expectedVersion: 1 },
-        invoke: (operations, binding) =>
-          operations.projectPromote(
-            {
-              confirmed: true,
-              expectedVersion: 1,
-              principal: PRINCIPAL,
-              projectId: PROJECT,
-              workspaceId: WORKSPACE,
-            },
-            binding
-          ),
-      },
-      {
-        operation: 'project.delete',
-        targetId: PROJECT,
-        input: {},
-        invoke: (operations, binding) =>
-          operations.projectDelete(
-            { principal: PRINCIPAL, projectId: PROJECT, workspaceId: WORKSPACE },
-            binding
-          ),
-      },
-      {
-        operation: 'project.reorder',
-        targetId: null,
-        input: { projectIds: [PROJECT] },
-        invoke: (operations, binding) =>
-          operations.projectReorder(
-            { principal: PRINCIPAL, projectIds: [PROJECT], workspaceId: WORKSPACE },
-            binding
-          ),
-      },
-      {
-        operation: 'project.visibility.set',
-        targetId: PROJECT,
-        input: { visibility: 'workspace' },
-        invoke: (operations, binding) =>
-          operations.projectVisibilitySet(
-            {
-              principal: PRINCIPAL,
-              projectId: PROJECT,
-              visibility: 'workspace',
-              workspaceId: WORKSPACE,
-            },
-            binding
-          ),
-      },
-      {
-        operation: 'project.member.set',
-        targetId: USER,
-        input: { projectId: PROJECT, role: 'editor' },
-        invoke: (operations, binding) =>
-          operations.projectMemberSet(
-            {
-              principal: PRINCIPAL,
-              projectId: PROJECT,
-              role: 'editor',
-              userId: USER,
-              workspaceId: WORKSPACE,
-            },
-            binding
-          ),
-      },
-      {
-        operation: 'project.member.remove',
-        targetId: USER,
-        input: { projectId: PROJECT },
-        invoke: (operations, binding) =>
-          operations.projectMemberRemove(
-            { principal: PRINCIPAL, projectId: PROJECT, userId: USER, workspaceId: WORKSPACE },
-            binding
-          ),
-      },
+    const cases: ReadonlyArray<
+      readonly [
+        executor: keyof ManagementExecutors,
+        permission: string,
+        invoke: (operations: ReturnType<typeof harness>['operations']) => Promise<unknown>,
+      ]
+    > = [
+      [
+        'updateWorkspace',
+        'workspace.update',
+        (operations) =>
+          operations.workspaceUpdate({
+            expectedVersion: 2,
+            principal: PRINCIPAL,
+            update: { name: 'Renamed' },
+            workspaceId: WORKSPACE,
+          }),
+      ],
+      [
+        'reopenWorkspace',
+        'workspace.update',
+        (operations) =>
+          operations.workspaceReopen({ principal: PRINCIPAL, workspaceId: WORKSPACE }),
+      ],
+      [
+        'archiveWorkspace',
+        'workspace.archive',
+        (operations) =>
+          operations.workspaceArchive({
+            confirmed: true,
+            principal: PRINCIPAL,
+            workspaceId: WORKSPACE,
+          }),
+      ],
+      [
+        'createProject',
+        'workspace.update',
+        (operations) =>
+          operations.projectCreate({
+            iconKey: 'box',
+            name: 'Created',
+            principal: PRINCIPAL,
+            workspaceId: WORKSPACE,
+          }),
+      ],
+      [
+        'updateProject',
+        'workspace.update',
+        (operations) =>
+          operations.projectUpdate({
+            name: 'Renamed',
+            principal: PRINCIPAL,
+            projectId: PROJECT,
+            workspaceId: WORKSPACE,
+          }),
+      ],
+      [
+        'archiveProject',
+        'workspace.update',
+        (operations) =>
+          operations.projectArchive({
+            principal: PRINCIPAL,
+            projectId: PROJECT,
+            workspaceId: WORKSPACE,
+          }),
+      ],
+      [
+        'promoteProjectState',
+        'workspace.update',
+        (operations) =>
+          operations.projectPromote({
+            confirmed: true,
+            expectedVersion: 1,
+            principal: PRINCIPAL,
+            projectId: PROJECT,
+            workspaceId: WORKSPACE,
+          }),
+      ],
+      [
+        'softDeleteProject',
+        'workspace.update',
+        (operations) =>
+          operations.projectDelete({
+            principal: PRINCIPAL,
+            projectId: PROJECT,
+            workspaceId: WORKSPACE,
+          }),
+      ],
+      [
+        'reorderProjects',
+        'workspace.update',
+        (operations) =>
+          operations.projectReorder({
+            principal: PRINCIPAL,
+            projectIds: [PROJECT],
+            workspaceId: WORKSPACE,
+          }),
+      ],
+      [
+        'setProjectVisibility',
+        'membership.manage',
+        (operations) =>
+          operations.projectVisibilitySet({
+            principal: PRINCIPAL,
+            projectId: PROJECT,
+            visibility: 'workspace',
+            workspaceId: WORKSPACE,
+          }),
+      ],
+      [
+        'setProjectMember',
+        'membership.manage',
+        (operations) =>
+          operations.projectMemberSet({
+            principal: PRINCIPAL,
+            projectId: PROJECT,
+            role: 'editor',
+            userId: USER,
+            workspaceId: WORKSPACE,
+          }),
+      ],
+      [
+        'removeProjectMember',
+        'membership.manage',
+        (operations) =>
+          operations.projectMemberRemove({
+            principal: PRINCIPAL,
+            projectId: PROJECT,
+            userId: USER,
+            workspaceId: WORKSPACE,
+          }),
+      ],
     ]
 
-    for (const entry of cases) {
-      const decision = await managementAuthorityDecision({
-        input: entry.input,
-        operation: entry.operation,
-        targetId: entry.targetId,
-        workspaceId: WORKSPACE,
-      })
-      const human = harness({ kind: 'human' })
-      const humanOutcome = await entry.invoke(human.operations, decision.binding)
-      const lead = harness(leadCaller(decision))
-      const leadOutcome = await entry.invoke(lead.operations, decision.binding)
-      // The lead path must not add, skip or reorder any authorization or
-      // executor step: only the caller identity and its audit row differ.
-      expect(lead.authorized, entry.operation).toEqual(human.authorized)
-      expect(lead.calls, entry.operation).toEqual(human.calls)
-      expect(leadOutcome, entry.operation).toEqual(humanOutcome)
-      expect(lead.audited, entry.operation).toHaveLength(1)
-      expect(lead.audited[0], entry.operation).toMatchObject({
-        decision: 'allowed',
-        operation: entry.operation,
-        // The lead audit attributes exactly the permission the human path
-        // authorized for the same operation.
-        permission: human.authorized[0]?.permission,
-        reason: 'lead_management_allowed',
-        workspaceId: WORKSPACE,
-      })
+    for (const [executor, permission, invoke] of cases) {
+      const run = harness()
+      const outcome = (await invoke(run.operations)) as { ok: boolean }
+      expect(outcome.ok, executor).toBe(true)
+      expect(
+        run.calls.map((call) => call.name),
+        executor
+      ).toEqual([executor])
+      expect(run.authorized, executor).toEqual([
+        { permission, workspaceId: WORKSPACE },
+        { permission, workspaceId: WORKSPACE },
+      ])
     }
   })
 })

@@ -1,7 +1,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { ApiModelChoice, ApiModelRole } from '@adea-ai/api-client/model-connections'
 import { settledData } from '@adea-ai/data'
-import { useCloudConnectionsQuery } from '@adea-ai/data/control-plane'
+import { useProviderKeysQuery } from '@adea-ai/data/control-plane'
 import {
   useModelConnectionsQuery,
   useWorkspaceModelDefaultsQuery,
@@ -83,7 +83,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
   const connections = useModelConnectionsQuery(props.client, () => props.workspaceId)
   const defaults = useWorkspaceModelDefaultsQuery(props.client, () => props.workspaceId)
   const save = useSetWorkspaceModelDefaultsMutation(props.client, () => props.workspaceId)
-  const credentials = useCloudConnectionsQuery(props.client, () => props.workspaceId)
+  const credentials = useProviderKeysQuery(props.client, () => props.workspaceId)
   const register = useCreateModelConnectionMutation(props.client, () => props.workspaceId)
   const disconnect = useRevokeModelConnectionMutation(props.client, () => props.workspaceId)
   const [notice, setNotice] = createSignal<string>()
@@ -253,7 +253,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
           {(credential) => (
             <SettingsRow
               label={`Review ${credential.provider} for model use`}
-              help="The server checks provider account, model and grant eligibility. A connector credential alone does not qualify a model."
+              help="The server checks provider account, model and grant eligibility. A provider key alone does not qualify a model."
             >
               <Button
                 size="sm"
@@ -296,8 +296,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
         when={inventory()?.availability === 'available' && inventory()?.connections.length === 0}
       >
         <EmptyDescription role="status">
-          No model connections are available. Add a supported provider credential in Connections,
-          then refresh.
+          No model connections are available. Add a provider key in Connections, then refresh.
         </EmptyDescription>
       </Show>
       <For each={inventory()?.connections ?? []}>

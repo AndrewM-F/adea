@@ -115,7 +115,7 @@ const defaultTrigger = (page: Page, label: string) =>
 const ROLE_LABELS = ['Workspace Lead', 'Workspace Threads', 'Direct Sessions'] as const
 
 const noConnectionsCopy =
-  'No model connections are available. Add a supported provider credential in Connections, then refresh.'
+  'No model connections are available. Add a provider key in Connections, then refresh.'
 
 test('a fresh install shows no model connections, no selected defaults and no model actions', async ({
   page,

@@ -41,19 +41,17 @@ against the environment you mean to change.
   - `projectIds: [<mapped prj_>]`, or `[]` for workspace routes;
   - only the scopes the route needs.
 
-  | Call                                    | Scopes                     | `projectIds` |
-  | --------------------------------------- | -------------------------- | ------------ |
-  | Marketplace catalog, installation get   | `marketplace:read`         | `[]`         |
-  | Marketplace install, install-plan       | `marketplace:install`      | `[]`         |
-  | Marketplace installation uninstall      | `marketplace:uninstall`    | `[]`         |
-  | Project-state initialization            | `project-state:initialize` | `[<prj_>]`   |
-  | Workspace skills and profiles: list     | `catalog:read`             | `[]`         |
-  | Exact Agent profile/version inspection  | `catalog:read`             | `[]`         |
-  | Agent profile approval/resolution       | `profile:resolve`          | `[]`         |
-  | Workspace skill publish                 | `catalog:publish`          | `[]`         |
-  | Skill/profile deprecate, revoke         | `catalog:manage`           | `[]`         |
-  | Cloud connections: list                 | `credential:read`          | `[]`         |
-  | Cloud connection create, rotate, revoke | `credential:write`         | `[]`         |
+  | Call                                   | Scopes                     | `projectIds` |
+  | -------------------------------------- | -------------------------- | ------------ |
+  | Marketplace catalog, installation get  | `marketplace:read`         | `[]`         |
+  | Marketplace install, install-plan      | `marketplace:install`      | `[]`         |
+  | Marketplace installation uninstall     | `marketplace:uninstall`    | `[]`         |
+  | Project-state initialization           | `project-state:initialize` | `[<prj_>]`   |
+  | Workspace skills and profiles: list    | `catalog:read`             | `[]`         |
+  | Exact Agent profile/version inspection | `catalog:read`             | `[]`         |
+  | Agent profile approval/resolution      | `profile:resolve`          | `[]`         |
+  | Workspace skill publish                | `catalog:publish`          | `[]`         |
+  | Skill/profile deprecate, revoke        | `catalog:manage`           | `[]`         |
 
   The Control Plane trusted keys (`CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS`)
   carry only `keyId` and `publicKey`; they do not restrict scopes. Each route
@@ -78,21 +76,22 @@ against the environment you mean to change.
   initialization failed, or that predates this change, is initialized on
   first use. No project-scoped call exists yet.
 
-- **Workspace Skills and cloud connections.** The catalog and credential
-  vault routes (Workspace settings › Skills and › Connections › Cloud) speak
-  contract major 3
-  (`/v1/catalog/{skills,profiles}/*`, `/v1/credentials/*`) and, like every
+- **Workspace Skills.** The catalog routes (Workspace settings › Skills)
+  speak contract major 3 (`/v1/catalog/{skills,profiles}/*`) and, like every
   Control Plane route, run only under a signed credential for the caller's
-  own mapped workspace. Any member
-  may read; publish, deprecate, revoke and every credential write need
-  `workspace.update` (owners and admins). The cloud connection secret is
-  write-only: Adea accepts it on create and rotate, forwards it once in the
-  request payload, leaves it out of `payloadHash` (the Control Plane hashes
-  the same non-secret fields), never logs it, never stores it, and rebuilds
-  every response from an allow-list of metadata fields. Adea's database holds
-  nothing for cloud connections; the Control Plane is the source of truth.
-  Proxy failures log one `control_plane.admin.failed` line with the
-  operation, status, a sanitized code and the request id — never a body.
+  own mapped workspace. Any member may read; publish, deprecate and revoke
+  need `workspace.update` (owners and admins). Proxy failures log one
+  `control_plane.admin.failed` line with the operation, status, a sanitized
+  code and the request id — never a body.
+- **Provider keys never reach a hosted Control Plane.** Model provider API
+  keys (Workspace settings › Connections › Provider keys) live only in the
+  vault of the Pi host on the workspace's machine. No Adea web route accepts
+  one: the desktop app on that machine answers every
+  `/api/workspaces/{id}/provider-keys` call itself against the loopback host
+  (`apps/desktop/shell/src/pi-device/local-credentials.ts`), signed by the
+  machine's local service key, and asks the cloud only whether the caller may
+  manage the workspace. A provider the host cannot use is refused, never
+  forwarded.
 
   The administration hop uses the published `@adea-ai/sdk` **1.11.0** and
   `@adea-ai/contracts` **1.14.0**, pinned exactly in the web manifest and Bun
@@ -114,8 +113,8 @@ against the environment you mean to change.
   namespace. The Control Plane keys installs by (workspace, key), and the
   install-plan key hashes the scoped payload.
 - **No fallback.** There is no static-token path. A deployment without
-  `CONTROL_PLANE_SIGNING_KEY` has no Control Plane credential: marketplace,
-  Skills and cloud connection requests fail closed with
+  `CONTROL_PLANE_SIGNING_KEY` has no Control Plane credential: marketplace
+  and Skills requests fail closed with
   `503 CONTROL_PLANE_UNAVAILABLE` without calling the Control Plane, and
   project-state initialization is skipped with a
   `control_plane.project_state.initialize_skipped` debug line (the lazy path

@@ -599,17 +599,17 @@ export type ApiSkillPublishResponse = Readonly<{
 }>
 
 /**
- * Cloud connections (ADR 0013): connector credentials held in the Control
- * Plane vault for cloud executions. Metadata only: the secret is write-only,
- * sent once on create or rotate and never returned.
+ * Provider keys: model provider API keys held in the vault of the Pi host on the workspace's
+ * machine. Only the desktop app on that machine answers these calls; no cloud route serves them.
+ * Metadata only: the secret is write-only, sent once on create or rotate and never returned.
  */
-export type ApiCloudConnectionStatus = 'active' | 'expired' | 'revoked' | 'secret_required'
+export type ApiProviderKeyStatus = 'active' | 'expired' | 'revoked' | 'secret_required'
 
-export type ApiCloudConnection = Readonly<{
+export type ApiProviderKey = Readonly<{
   credentialId: string
   provider: string
   connectorRef: string
-  status: ApiCloudConnectionStatus
+  status: ApiProviderKeyStatus
   revision: number
   createdAt: string
   rotatedAt?: string
@@ -617,27 +617,26 @@ export type ApiCloudConnection = Readonly<{
   revokedAt?: string
 }>
 
-export type ApiCloudConnectionsResponse = Readonly<{
+export type ApiProviderKeysResponse = Readonly<{
   canManage: boolean
-  connections: readonly ApiCloudConnection[]
-  nextCursor?: string
+  connections: readonly ApiProviderKey[]
 }>
 
-export type ApiCloudConnectionResponse = Readonly<{ connection: ApiCloudConnection }>
+export type ApiProviderKeyResponse = Readonly<{ connection: ApiProviderKey }>
 
-export type ApiCloudConnectionCreateInput = Readonly<{
+export type ApiProviderKeyCreateInput = Readonly<{
   idempotencyKey: string
   provider: string
   connectorRef: string
-  /** Write-only. Sent once to the vault; never stored in Adea or echoed. */
+  /** Write-only. Sent once to the machine's vault; never stored in Adea or echoed. */
   secret: string
   expiresAt?: string
 }>
 
-export type ApiCloudConnectionRotateInput = Readonly<{
+export type ApiProviderKeyRotateInput = Readonly<{
   idempotencyKey: string
   expectedRevision: number
-  /** Write-only. Sent once to the vault; never stored in Adea or echoed. */
+  /** Write-only. Sent once to the machine's vault; never stored in Adea or echoed. */
   secret: string
 }>
 
@@ -1238,41 +1237,38 @@ export class AgentHqApiClient {
     return this.models(workspaceId).getModelSelectionFunding(workspaceId, input)
   }
 
-  /** Cloud connection metadata (ADR 0013); never secret material. */
-  async listCloudConnections(
-    workspaceId: string,
-    cursor?: string
-  ): Promise<ApiCloudConnectionsResponse> {
-    return this.request(controlPlanePath(workspaceId, 'cloud-connections', cursor))
+  /** Provider key metadata from the workspace's machine; never secret material. */
+  async listProviderKeys(workspaceId: string): Promise<ApiProviderKeysResponse> {
+    return this.request(controlPlanePath(workspaceId, 'provider-keys'))
   }
 
   /** The secret travels in the body only, once; the response never carries it. */
-  async createCloudConnection(
+  async createProviderKey(
     workspaceId: string,
-    input: ApiCloudConnectionCreateInput
-  ): Promise<ApiCloudConnectionResponse> {
-    return this.postJson(controlPlanePath(workspaceId, 'cloud-connections'), input)
+    input: ApiProviderKeyCreateInput
+  ): Promise<ApiProviderKeyResponse> {
+    return this.postJson(controlPlanePath(workspaceId, 'provider-keys'), input)
   }
 
   /** The new secret travels in the body only, once; the response never carries it. */
-  async rotateCloudConnection(
+  async rotateProviderKey(
     workspaceId: string,
     credentialId: string,
-    input: ApiCloudConnectionRotateInput
-  ): Promise<ApiCloudConnectionResponse> {
+    input: ApiProviderKeyRotateInput
+  ): Promise<ApiProviderKeyResponse> {
     return this.postJson(
-      controlPlanePath(workspaceId, `cloud-connections/${encodeURIComponent(credentialId)}/rotate`),
+      controlPlanePath(workspaceId, `provider-keys/${encodeURIComponent(credentialId)}/rotate`),
       input
     )
   }
 
-  async revokeCloudConnection(
+  async revokeProviderKey(
     workspaceId: string,
     credentialId: string,
     input: Readonly<{ idempotencyKey: string }>
-  ): Promise<ApiCloudConnectionResponse> {
+  ): Promise<ApiProviderKeyResponse> {
     return this.postJson(
-      controlPlanePath(workspaceId, `cloud-connections/${encodeURIComponent(credentialId)}/revoke`),
+      controlPlanePath(workspaceId, `provider-keys/${encodeURIComponent(credentialId)}/revoke`),
       input
     )
   }

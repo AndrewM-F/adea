@@ -1,15 +1,14 @@
-// Provider keys for this machine's Pi host never leave the machine. The shell answers the cloud
-// connection calls for those providers itself, against the loopback Pi host's vault, before the
-// request would reach the cloud proxy: a key the user enters goes from the window to the host and
-// nowhere else. Every other connection call, and every call while no Pi host runs for the
-// workspace, still goes to the cloud unchanged.
+// Provider keys live only in the vault of this machine's Pi host. The shell answers every
+// provider key call itself, against the loopback host, and never forwards one to the cloud: a key
+// the user enters goes from the window to the host and nowhere else. A key the host cannot take
+// (a provider it does not serve, or no Pi host running for the workspace) is refused.
 //
-// The caller must present this machine's own desktop session, and the cloud must say that
-// session may manage the workspace's connections (the metadata read the window makes anyway), so
-// the cloud keeps deciding who may manage connections even though it never sees the key. The host
-// is reached with a short-lived service credential signed by this machine's local key, which only
-// this machine's host trusts. Responses are rebuilt from allow-listed metadata; the key is in one
-// outbound request body and never in a response, a log or an error.
+// The caller must present this machine's own desktop session, and the cloud must say that session
+// may manage the workspace (owners and admins), so the cloud keeps deciding who may change keys
+// even though it never sees one. The host is reached with a short-lived service credential signed
+// by this machine's local key, which only this machine's host trusts. Responses are rebuilt from
+// allow-listed metadata; the key is in one outbound request body and never in a response, a log or
+// an error.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
@@ -17,7 +16,11 @@ import { signPiDeviceAssertion } from './assertion'
 import type { PiDeviceIdentity } from './identity'
 import type { PiDevicePairing } from './pairing'
 
-/** Providers whose keys the Pi host selects, so they live in its vault on this machine. */
+/**
+ * Providers the pinned Pi host can use: its account check and model registry are OpenAI only
+ * (control-plane `createHostedOpenAiAccountAuthority`, `piDurableRegistryMetadata`). A key for any
+ * other provider is refused rather than sent anywhere.
+ */
 export const PI_DEVICE_CREDENTIAL_PROVIDERS: ReadonlySet<string> = new Set(['openai'])
 /** The `kid` of the local service key; the host trusts it beside Adea's own. */
 export const PI_DEVICE_LOCAL_KEY_ID = 'pi-device-local-v1'
@@ -37,7 +40,7 @@ const CONNECTOR_REF = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{16,96}$/
 const STATUSES = new Set(['active', 'expired', 'revoked', 'secret_required'])
 const ROUTE =
-  /^\/api\/workspaces\/([0-9a-f-]{36})\/cloud-connections(?:\/([A-Za-z0-9_]{1,64})\/(rotate|revoke))?$/
+  /^\/api\/workspaces\/([0-9a-f-]{36})\/provider-keys(?:\/([A-Za-z0-9_]{1,64})\/(rotate|revoke))?$/
 
 /** The Pi host this machine runs for one workspace, while it runs. */
 export type PiDeviceLocalHost = Readonly<{
@@ -50,7 +53,7 @@ export type PiDeviceLocalHost = Readonly<{
 export type LocalCredentialContext = Readonly<{
   host: () => PiDeviceLocalHost | undefined
   session: () => DesktopSessionCredential | undefined
-  /** Forwards a request to the cloud unchanged: the cloud proxy. */
+  /** Sends a request to the cloud: the cloud proxy, used only to ask who may manage keys. */
   cloud: (request: Request) => Promise<Response>
   fetchImpl?: typeof fetch
   now?: () => number
@@ -59,8 +62,8 @@ export type LocalCredentialContext = Readonly<{
 type Connection = Readonly<Record<string, string | number>>
 
 /**
- * Answers the request when it is a cloud connection call this machine's Pi host owns; otherwise
- * returns undefined and the caller forwards it to the cloud.
+ * Answers every provider key call on this machine; returns undefined only for any other path, which
+ * the caller forwards to the cloud.
  */
 export async function handlePiDeviceCredentialRequest(
   request: Request,
@@ -70,23 +73,49 @@ export async function handlePiDeviceCredentialRequest(
   const route = ROUTE.exec(url.pathname)
   if (!route) return undefined
   const [, workspaceId, credentialId, action] = route
-  const host = context.host()
-  if (!host || host.workspaceId !== workspaceId || !UUID.test(workspaceId!)) return undefined
+  const listing = request.method === 'GET' && !credentialId
+  if (!listing && request.method !== 'POST') return failure(405, 'method_not_allowed')
+  const text = listing ? '' : await boundedText(request)
+  if (text === null) return failure(413, 'request_too_large')
+  const body = listing ? null : parseJson(text)
+
+  if (!credentialId && !listing) {
+    if (!isRecord(body) || typeof body.provider !== 'string') return failure(400, 'invalid_request')
+    if (!PI_DEVICE_CREDENTIAL_PROVIDERS.has(body.provider))
+      return failure(
+        422,
+        'provider_not_supported_on_device',
+        "This machine's Pi host cannot use keys for that provider, and Adea does not store provider keys in the cloud"
+      )
+  }
+  if (credentialId && !CREDENTIAL_ID.test(credentialId)) return failure(400, 'invalid_request')
+
+  const running = context.host()
+  const host =
+    running && running.workspaceId === workspaceId && UUID.test(workspaceId!) ? running : undefined
+  if (!host) return failure(503, 'pi_device_unavailable')
   const client = hostClient(host, context)
 
-  if (request.method === 'GET' && !credentialId) return listWithDevice(request, client, context)
-  if (request.method !== 'POST') return undefined
+  if (listing) {
+    const access = await managerAccess(request, workspaceId!, context)
+    if (access instanceof Response) return access
+    try {
+      return Response.json(
+        { canManage: access, connections: await client.list() },
+        { headers: { 'cache-control': 'private, no-store' } }
+      )
+    } catch {
+      return failure(503, 'pi_device_unavailable')
+    }
+  }
+
+  const access = await managerAccess(request, workspaceId!, context)
+  if (access instanceof Response) return access
+  if (!access) return failure(403, 'forbidden')
 
   if (!credentialId) {
-    const text = await boundedText(request)
-    if (text === null) return failure(413, 'request_too_large')
-    const body = parseJson(text)
-    if (!isRecord(body) || typeof body.provider !== 'string') return forward(request, text, context)
-    if (!PI_DEVICE_CREDENTIAL_PROVIDERS.has(body.provider)) return forward(request, text, context)
-    const input = parseCreate(body, context.now?.() ?? Date.now())
+    const input = isRecord(body) ? parseCreate(body, context.now?.() ?? Date.now()) : null
     if (!input) return failure(400, 'invalid_request')
-    const denied = await authorize(request, context)
-    if (denied) return denied
     const metadata = {
       connectorRef: input.connectorRef,
       provider: input.provider,
@@ -95,27 +124,12 @@ export async function handlePiDeviceCredentialRequest(
     return client.command(
       '/v1/credentials/create',
       'credential.create',
-      `cloud-connection-create:${input.idempotencyKey}`,
+      `provider-key-create:${input.idempotencyKey}`,
       metadata,
       { ...metadata, secret: input.secret },
       201
     )
   }
-
-  // Rotation and revocation of a key this host holds stay here; any other id is the cloud's.
-  if (!CREDENTIAL_ID.test(credentialId)) return undefined
-  const text = await boundedText(request)
-  if (text === null) return failure(413, 'request_too_large')
-  let held: boolean
-  try {
-    held = await client.holds(credentialId)
-  } catch {
-    return failure(503, 'pi_device_unavailable')
-  }
-  if (!held) return forward(request, text, context)
-  const body = parseJson(text)
-  const denied = await authorize(request, context)
-  if (denied) return denied
   if (action === 'rotate') {
     const input = parseRotate(body)
     if (!input) return failure(400, 'invalid_request')
@@ -123,65 +137,41 @@ export async function handlePiDeviceCredentialRequest(
     return client.command(
       '/v1/credentials/rotate',
       'credential.rotate',
-      `cloud-connection-rotate:${input.idempotencyKey}`,
+      `provider-key-rotate:${input.idempotencyKey}`,
       target,
       { ...target, secret: input.secret },
       200
     )
   }
-  if (!isRecord(body) || Object.keys(body).join(',') !== 'idempotencyKey') {
-    return failure(400, 'invalid_request')
-  }
-  if (typeof body.idempotencyKey !== 'string' || !IDEMPOTENCY_KEY.test(body.idempotencyKey))
+  if (
+    !isRecord(body) ||
+    Object.keys(body).join(',') !== 'idempotencyKey' ||
+    typeof body.idempotencyKey !== 'string' ||
+    !IDEMPOTENCY_KEY.test(body.idempotencyKey)
+  )
     return failure(400, 'invalid_request')
   const target = { credentialId }
   return client.command(
     '/v1/credentials/revoke',
     'credential.revoke',
-    `cloud-connection-revoke:${body.idempotencyKey}`,
+    `provider-key-revoke:${body.idempotencyKey}`,
     target,
     target,
     200
   )
 }
 
-/** The cloud's list, with this machine's Pi keys after its last page. */
-async function listWithDevice(
-  request: Request,
-  client: HostClient,
-  context: LocalCredentialContext
-): Promise<Response> {
-  const response = await context.cloud(request)
-  if (response.status !== 200) return response
-  const listed: unknown = await response
-    .clone()
-    .json()
-    .catch(() => null)
-  if (!isRecord(listed) || !Array.isArray(listed.connections) || listed.nextCursor) return response
-  let device: Connection[]
-  try {
-    device = await client.list()
-  } catch {
-    // The cloud's own connections still list; this machine's are missing until the host answers.
-    return response
-  }
-  const headers = new Headers(response.headers)
-  headers.delete('content-length')
-  headers.set('cache-control', 'private, no-store')
-  return new Response(
-    JSON.stringify({ ...listed, connections: [...listed.connections, ...device] }),
-    { status: 200, headers }
-  )
-}
-
 /**
- * The caller holds this machine's own session, and the cloud says that session may manage the
- * workspace's connections. Anything else is refused before the host is called.
+ * Whether the caller may change the workspace's keys: it must hold this machine's own session, and
+ * the cloud must let that session read the workspace's invitations, which needs
+ * `membership.manage`, held by exactly the owners and admins who hold `workspace.update`. A
+ * response is a refusal to return as is.
  */
-async function authorize(
+async function managerAccess(
   request: Request,
+  workspaceId: string,
   context: LocalCredentialContext
-): Promise<Response | undefined> {
+): Promise<boolean | Response> {
   const session = context.session()
   const presented = request.headers.get('authorization') ?? ''
   if (
@@ -190,24 +180,21 @@ async function authorize(
     !sameText(request.headers.get('x-adea-desktop-session') ?? '', session.sessionId)
   )
     return failure(401, 'unauthenticated')
-  const url = new URL(request.url)
-  url.pathname = url.pathname.replace(/\/cloud-connections(?:\/.*)?$/, '/cloud-connections')
-  url.search = ''
-  const headers = new Headers()
-  for (const name of ['authorization', 'x-adea-desktop-session', 'x-adea-client', 'accept'])
+  const url = new URL(`/api/v1/workspaces/${workspaceId}/invitations`, request.url)
+  const headers = new Headers({ accept: 'application/json' })
+  for (const name of ['authorization', 'x-adea-desktop-session', 'x-adea-client'])
     if (request.headers.has(name)) headers.set(name, request.headers.get(name)!)
-  let canManage = false
   try {
     const response = await context.cloud(new Request(url, { method: 'GET', headers }))
-    const body: unknown = response.ok ? await response.json() : null
-    canManage = isRecord(body) && body.canManage === true
+    await response.body?.cancel()
+    if (response.status === 401) return failure(401, 'unauthenticated')
+    if (response.ok) return true
+    if (response.status === 403 || response.status === 404) return false
   } catch {
-    return failure(503, 'cloud_unreachable')
+    // The cloud could not answer; refused below like any other answer.
   }
-  return canManage ? undefined : failure(403, 'forbidden')
+  return failure(503, 'cloud_unreachable')
 }
-
-type HostClient = ReturnType<typeof hostClient>
 
 function hostClient(host: PiDeviceLocalHost, context: LocalCredentialContext) {
   const doFetch = context.fetchImpl ?? fetch
@@ -289,9 +276,6 @@ function hostClient(host: PiDeviceLocalHost, context: LocalCredentialContext) {
 
   return {
     list,
-    async holds(credentialId: string): Promise<boolean> {
-      return (await list()).some((value) => value.credentialId === credentialId)
-    },
     async command(
       path: string,
       operation: string,
@@ -422,7 +406,7 @@ function isSecret(value: unknown): value is string {
   return true
 }
 
-/** The body once, bounded, so it can be read here and still forwarded. Null when too large. */
+/** The body once, bounded. Null when too large. */
 async function boundedText(request: Request): Promise<string | null> {
   const declared = Number(request.headers.get('content-length') ?? '0')
   if (declared > MAX_BODY_BYTES) return null
@@ -430,15 +414,13 @@ async function boundedText(request: Request): Promise<string | null> {
   return bytes.byteLength > MAX_BODY_BYTES ? null : new TextDecoder().decode(bytes)
 }
 
-function forward(request: Request, text: string, context: LocalCredentialContext) {
-  return context.cloud(
-    new Request(request.url, { method: request.method, headers: request.headers, body: text })
-  )
-}
-
-function failure(status: number, code: string): Response {
+function failure(
+  status: number,
+  code: string,
+  message = 'This machine could not complete the request'
+): Response {
   return Response.json(
-    { code, message: 'This machine could not complete the request' },
+    { code, message },
     { status, headers: { 'cache-control': 'private, no-store' } }
   )
 }

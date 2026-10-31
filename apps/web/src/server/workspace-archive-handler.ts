@@ -10,8 +10,7 @@ import {
 
 /**
  * Archives one optional workspace through the shared management inventory.
- * The client must send the explicit confirmation captured by its dialog; the
- * lead lane binds the same confirmation into its signed exact-call decision.
+ * The client must send the explicit confirmation captured by its dialog.
  */
 export async function workspaceArchivePost(
   request: Request,

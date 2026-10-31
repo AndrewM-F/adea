@@ -37,17 +37,14 @@ import {
   nonUiLane,
   owningPackage,
   readReceipts,
-  readCrossRepositoryPin,
   readinessCriteriaForId,
   repositoryLaneFiles,
   repositoryLaneFor,
   requiredBuilds,
   REQUIRED_IDS,
-  runCrossProductJourney,
   testExecutionStatus,
   testRuntimeArguments,
   journeyStatus,
-  withFrozenCandidate,
   runPackageConsumerJourney,
   revisionDistance,
   summarize,
@@ -1306,39 +1303,6 @@ describe('what this runner can run', () => {
   })
 })
 
-describe('the cross-repository pin', () => {
-  test('the pin is read from the repository, never invented', () => {
-    const pin = readCrossRepositoryPin(root)
-    expect(pin).not.toBe(null)
-    expect(pin?.repository).toBe('adea-ai/control-plane')
-    expect(pin?.revision).toMatch(/^[0-9a-f]{40}$/)
-  })
-
-  test('a checkout that is not at the pinned revision is unavailable, not a pass', () => {
-    const pin = readCrossRepositoryPin(root)
-    const result = runCrossProductJourney({
-      root,
-      pin,
-      controlPlaneSource: root,
-      databaseUrl: 'postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:55473/agent_hq',
-    })
-    expect(result.status, result.stderr).toBe('unavailable')
-    expect(result.reason).toContain('not the pinned revision')
-  })
-
-  test('no checkout at all is unavailable, with the reason', () => {
-    const pin = readCrossRepositoryPin(root)
-    const result = runCrossProductJourney({
-      root,
-      pin,
-      controlPlaneSource: null,
-      databaseUrl: '',
-    })
-    expect(result.status, result.stderr).toBe('unavailable')
-    expect(result.reason).toContain('ADEA_CONTROL_PLANE_SOURCE')
-  })
-})
-
 describe('the lane a discovered lead belongs to', () => {
   test('a unit test is a source lead, a database-backed test a disposable lead', () => {
     expect(leadLane('packages/db/tests/unit/artifact-reference-policy.test.ts').lane).toBe('source')
@@ -1639,109 +1603,12 @@ test('a lexical discovery lead cannot certify a missing manifest row in the full
   )
 })
 
-test('joined-proof source is frozen at the requested Adea commit despite a different dirty working tree', () => {
-  const scratch = mkdtempSync(join(tmpdir(), 'adea-frozen-joined-'))
-  const git = (...args) => spawnSync('git', args, { cwd: scratch, encoding: 'utf8' })
-  try {
-    git('init', '-q')
-    git('config', 'user.email', 'source@example.invalid')
-    git('config', 'user.name', 'Source')
-    writeFileSync(join(scratch, 'proof.txt'), 'candidate bytes')
-    git('add', '.')
-    git('commit', '-qm', 'base')
-    const baseHead = git('rev-parse', 'HEAD').stdout.trim()
-    writeFileSync(join(scratch, 'proof.txt'), 'later committed bytes')
-    git('commit', '-qam', 'later')
-    writeFileSync(join(scratch, 'proof.txt'), 'dirty working bytes')
-    const observed = withFrozenCandidate({ root: scratch, baseHead }, (candidateRoot) =>
-      readFileSync(join(candidateRoot, 'proof.txt'), 'utf8')
-    )
-    expect(observed).toBe('candidate bytes')
-    expect(readFileSync(join(scratch, 'proof.txt'), 'utf8')).toBe('dirty working bytes')
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
-})
-
 test('clean-checkout execution preserves the package-native Solid transform preload', () => {
   const args = testRuntimeArguments(root, 'packages/data/tests/unit/events-audience.test.ts')
   expect(args).toContain('--preload')
   const preload = args[args.indexOf('--preload') + 1]!
   expect(preload.startsWith(root + '/')).toBe(true)
   expect(preload.endsWith('/@adea-ai/ui/src/testing/solid-transform.ts')).toBe(true)
-})
-
-test('joined execution runs after successful required builds and stops after a failed build', () => {
-  const scratch = mkdtempSync(join(tmpdir(), 'adea-joined-build-gate-'))
-  const cp = join(scratch, 'cp')
-  const source = join(scratch, 'adea')
-  const git = (cwd, ...args) => {
-    if (!cwd.startsWith(scratch + '/')) throw new Error('git fixture escaped its scratch directory')
-    const result = spawnSync('git', args, { cwd, encoding: 'utf8' })
-    expect(result.status, result.stderr).toBe(0)
-    return result.stdout.trim()
-  }
-  const init = (cwd) => {
-    mkdirSync(cwd, { recursive: true })
-    git(cwd, 'init', '-q')
-    git(cwd, 'config', 'user.email', 'source@example.invalid')
-    git(cwd, 'config', 'user.name', 'Source')
-  }
-  try {
-    init(cp)
-    git(cp, 'commit', '--allow-empty', '-qm', 'synthetic CP pin')
-    const pin = { repository: 'control-plane', revision: git(cp, 'rev-parse', 'HEAD') }
-    init(source)
-    const joined = join(source, 'apps/web/test/control-plane-joined')
-    const pkg = join(source, 'packages/probe')
-    mkdirSync(joined, { recursive: true })
-    mkdirSync(pkg, { recursive: true })
-    writeFileSync(join(source, 'package.json'), JSON.stringify({ workspaces: ['packages/*'] }))
-    writeFileSync(join(joined, 'control-plane-source.json'), JSON.stringify(pin))
-    writeFileSync(
-      join(pkg, 'package.json'),
-      JSON.stringify({
-        name: '@adea-ai/probe',
-        type: 'module',
-        exports: './dist.js',
-        scripts: { build: 'bun build.mjs' },
-      })
-    )
-    const marker = join(cp, 'joined-ran.txt')
-    writeFileSync(
-      join(joined, 'probe.test.mjs'),
-      `import { test, expect } from 'bun:test';
-import { value } from '@adea-ai/probe';
-import { writeFileSync } from 'node:fs';
-test('joined consumer uses built candidate', () => { expect(value).toBe(42); writeFileSync(${JSON.stringify(marker)}, 'ran'); });`
-    )
-    mkdirSync(join(source, 'node_modules/@adea-ai'), { recursive: true })
-    symlinkSync(pkg, join(source, 'node_modules/@adea-ai/probe'))
-    git(source, 'add', 'package.json', 'apps', 'packages')
-    for (const succeeds of [true, false]) {
-      writeFileSync(
-        join(pkg, 'build.mjs'),
-        succeeds
-          ? `import { writeFileSync } from 'node:fs'; writeFileSync('dist.js', 'export const value = 42;');`
-          : 'process.exit(7);'
-      )
-      git(source, 'add', 'packages')
-      git(source, 'commit', '-qm', succeeds ? 'successful build' : 'failed build')
-      rmSync(marker, { force: true })
-      const result = runCrossProductJourney({
-        root: source,
-        baseHead: git(source, 'rev-parse', 'HEAD'),
-        pin,
-        controlPlaneSource: cp,
-        databaseUrl: undefined,
-      })
-      expect(result.status, result.stderr).toBe(succeeds ? 'passed' : 'failed')
-      expect(result.builds.map((build) => build.status)).toEqual([succeeds ? 'built' : 'failed'])
-      expect(existsSync(marker)).toBe(succeeds)
-    }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
 })
 
 test('a depth-one synthetic merge reports unavailable historical comparison without carrying evidence', () => {

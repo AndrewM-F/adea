@@ -36,14 +36,12 @@ import { Route as ApiAuthDesktopExchangeRouteImport } from './routes/api/auth/de
 import { Route as ApiAuthDesktopLogoutRouteImport } from './routes/api/auth/desktop/logout'
 import { Route as ApiAuthDesktopRefreshRouteImport } from './routes/api/auth/desktop/refresh'
 import { Route as ApiAuthDesktopRevokeRouteImport } from './routes/api/auth/desktop/revoke'
-import { Route as ApiInternalPiDurableManagementRouteImport } from './routes/api/internal/pi-durable/management'
 import { Route as ApiMarketplaceInstallationsGetRouteImport } from './routes/api/marketplace/installations/get'
 import { Route as ApiMarketplaceInstallationsUninstallRouteImport } from './routes/api/marketplace/installations/uninstall'
 import { Route as ApiV1AccountAgentsRouteImport } from './routes/api/v1/account/agents'
 import { Route as ApiV1AccountConversationsRouteImport } from './routes/api/v1/account/conversations'
 import { Route as ApiV1AccountSummaryRouteImport } from './routes/api/v1/account/summary'
 import { Route as ApiWorkspacesWorkspaceIdArchiveRouteImport } from './routes/api/workspaces/$workspaceId/archive'
-import { Route as ApiWorkspacesWorkspaceIdCloudConnectionsRouteImport } from './routes/api/workspaces/$workspaceId/cloud-connections'
 import { Route as ApiWorkspacesWorkspaceIdDeleteRouteImport } from './routes/api/workspaces/$workspaceId/delete'
 import { Route as ApiWorkspacesWorkspaceIdReopenRouteImport } from './routes/api/workspaces/$workspaceId/reopen'
 import { Route as ApiWorkspacesWorkspaceIdSkillsRouteImport } from './routes/api/workspaces/$workspaceId/skills'
@@ -77,8 +75,6 @@ import { Route as ApiV1WorkspacesWorkspaceIdRetentionStatusRouteImport } from '.
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/index'
 import { Route as ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRouteImport } from './routes/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
 import { Route as ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteImport } from './routes/api/v1/workspaces/$workspaceId/tasks/$taskId'
-import { Route as ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRevokeRouteImport } from './routes/api/workspaces/$workspaceId/cloud-connections/$credentialId/revoke'
-import { Route as ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRotateRouteImport } from './routes/api/workspaces/$workspaceId/cloud-connections/$credentialId/rotate'
 import { Route as ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRouteImport } from './routes/api/workspaces/$workspaceId/skills/$skillId/deprecate'
 import { Route as ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRouteImport } from './routes/api/workspaces/$workspaceId/skills/$skillId/revoke'
 import { Route as ApiV1WorkspacesWorkspaceIdAgentsAgentIdPresentationRouteImport } from './routes/api/v1/workspaces/$workspaceId/agents/$agentId/presentation'
@@ -269,12 +265,6 @@ const ApiAuthDesktopRevokeRoute = ApiAuthDesktopRevokeRouteImport.update({
   path: '/api/auth/desktop/revoke',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiInternalPiDurableManagementRoute =
-  ApiInternalPiDurableManagementRouteImport.update({
-    id: '/api/internal/pi-durable/management',
-    path: '/api/internal/pi-durable/management',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 const ApiMarketplaceInstallationsGetRoute =
   ApiMarketplaceInstallationsGetRouteImport.update({
     id: '/api/marketplace/installations/get',
@@ -307,12 +297,6 @@ const ApiWorkspacesWorkspaceIdArchiveRoute =
   ApiWorkspacesWorkspaceIdArchiveRouteImport.update({
     id: '/archive',
     path: '/archive',
-    getParentRoute: () => ApiWorkspacesWorkspaceIdRoute,
-  } as any)
-const ApiWorkspacesWorkspaceIdCloudConnectionsRoute =
-  ApiWorkspacesWorkspaceIdCloudConnectionsRouteImport.update({
-    id: '/cloud-connections',
-    path: '/cloud-connections',
     getParentRoute: () => ApiWorkspacesWorkspaceIdRoute,
   } as any)
 const ApiWorkspacesWorkspaceIdDeleteRoute =
@@ -512,18 +496,6 @@ const ApiV1WorkspacesWorkspaceIdTasksTaskIdRoute =
     id: '/$taskId',
     path: '/$taskId',
     getParentRoute: () => ApiV1WorkspacesWorkspaceIdTasksRoute,
-  } as any)
-const ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRevokeRoute =
-  ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRevokeRouteImport.update({
-    id: '/$credentialId/revoke',
-    path: '/$credentialId/revoke',
-    getParentRoute: () => ApiWorkspacesWorkspaceIdCloudConnectionsRoute,
-  } as any)
-const ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRotateRoute =
-  ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRotateRouteImport.update({
-    id: '/$credentialId/rotate',
-    path: '/$credentialId/rotate',
-    getParentRoute: () => ApiWorkspacesWorkspaceIdCloudConnectionsRoute,
   } as any)
 const ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute =
   ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRouteImport.update({
@@ -860,14 +832,12 @@ export interface FileRoutesByFullPath {
   '/api/auth/desktop/logout': typeof ApiAuthDesktopLogoutRoute
   '/api/auth/desktop/refresh': typeof ApiAuthDesktopRefreshRoute
   '/api/auth/desktop/revoke': typeof ApiAuthDesktopRevokeRoute
-  '/api/internal/pi-durable/management': typeof ApiInternalPiDurableManagementRoute
   '/api/marketplace/installations/get': typeof ApiMarketplaceInstallationsGetRoute
   '/api/marketplace/installations/uninstall': typeof ApiMarketplaceInstallationsUninstallRoute
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/summary': typeof ApiV1AccountSummaryRoute
   '/api/workspaces/$workspaceId/archive': typeof ApiWorkspacesWorkspaceIdArchiveRoute
-  '/api/workspaces/$workspaceId/cloud-connections': typeof ApiWorkspacesWorkspaceIdCloudConnectionsRouteWithChildren
   '/api/workspaces/$workspaceId/delete': typeof ApiWorkspacesWorkspaceIdDeleteRoute
   '/api/workspaces/$workspaceId/reopen': typeof ApiWorkspacesWorkspaceIdReopenRoute
   '/api/workspaces/$workspaceId/skills': typeof ApiWorkspacesWorkspaceIdSkillsRouteWithChildren
@@ -900,8 +870,6 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
-  '/api/workspaces/$workspaceId/cloud-connections/$credentialId/revoke': typeof ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRevokeRoute
-  '/api/workspaces/$workspaceId/cloud-connections/$credentialId/rotate': typeof ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRotateRoute
   '/api/workspaces/$workspaceId/skills/$skillId/deprecate': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute
   '/api/workspaces/$workspaceId/skills/$skillId/revoke': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
@@ -981,14 +949,12 @@ export interface FileRoutesByTo {
   '/api/auth/desktop/logout': typeof ApiAuthDesktopLogoutRoute
   '/api/auth/desktop/refresh': typeof ApiAuthDesktopRefreshRoute
   '/api/auth/desktop/revoke': typeof ApiAuthDesktopRevokeRoute
-  '/api/internal/pi-durable/management': typeof ApiInternalPiDurableManagementRoute
   '/api/marketplace/installations/get': typeof ApiMarketplaceInstallationsGetRoute
   '/api/marketplace/installations/uninstall': typeof ApiMarketplaceInstallationsUninstallRoute
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/summary': typeof ApiV1AccountSummaryRoute
   '/api/workspaces/$workspaceId/archive': typeof ApiWorkspacesWorkspaceIdArchiveRoute
-  '/api/workspaces/$workspaceId/cloud-connections': typeof ApiWorkspacesWorkspaceIdCloudConnectionsRouteWithChildren
   '/api/workspaces/$workspaceId/delete': typeof ApiWorkspacesWorkspaceIdDeleteRoute
   '/api/workspaces/$workspaceId/reopen': typeof ApiWorkspacesWorkspaceIdReopenRoute
   '/api/workspaces/$workspaceId/skills': typeof ApiWorkspacesWorkspaceIdSkillsRouteWithChildren
@@ -1021,8 +987,6 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
-  '/api/workspaces/$workspaceId/cloud-connections/$credentialId/revoke': typeof ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRevokeRoute
-  '/api/workspaces/$workspaceId/cloud-connections/$credentialId/rotate': typeof ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRotateRoute
   '/api/workspaces/$workspaceId/skills/$skillId/deprecate': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute
   '/api/workspaces/$workspaceId/skills/$skillId/revoke': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
@@ -1103,14 +1067,12 @@ export interface FileRoutesById {
   '/api/auth/desktop/logout': typeof ApiAuthDesktopLogoutRoute
   '/api/auth/desktop/refresh': typeof ApiAuthDesktopRefreshRoute
   '/api/auth/desktop/revoke': typeof ApiAuthDesktopRevokeRoute
-  '/api/internal/pi-durable/management': typeof ApiInternalPiDurableManagementRoute
   '/api/marketplace/installations/get': typeof ApiMarketplaceInstallationsGetRoute
   '/api/marketplace/installations/uninstall': typeof ApiMarketplaceInstallationsUninstallRoute
   '/api/v1/account/agents': typeof ApiV1AccountAgentsRouteWithChildren
   '/api/v1/account/conversations': typeof ApiV1AccountConversationsRouteWithChildren
   '/api/v1/account/summary': typeof ApiV1AccountSummaryRoute
   '/api/workspaces/$workspaceId/archive': typeof ApiWorkspacesWorkspaceIdArchiveRoute
-  '/api/workspaces/$workspaceId/cloud-connections': typeof ApiWorkspacesWorkspaceIdCloudConnectionsRouteWithChildren
   '/api/workspaces/$workspaceId/delete': typeof ApiWorkspacesWorkspaceIdDeleteRoute
   '/api/workspaces/$workspaceId/reopen': typeof ApiWorkspacesWorkspaceIdReopenRoute
   '/api/workspaces/$workspaceId/skills': typeof ApiWorkspacesWorkspaceIdSkillsRouteWithChildren
@@ -1143,8 +1105,6 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/retention/status': typeof ApiV1WorkspacesWorkspaceIdRetentionStatusRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/pair': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesPairRoute
   '/api/v1/workspaces/$workspaceId/tasks/$taskId': typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteWithChildren
-  '/api/workspaces/$workspaceId/cloud-connections/$credentialId/revoke': typeof ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRevokeRoute
-  '/api/workspaces/$workspaceId/cloud-connections/$credentialId/rotate': typeof ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRotateRoute
   '/api/workspaces/$workspaceId/skills/$skillId/deprecate': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdDeprecateRoute
   '/api/workspaces/$workspaceId/skills/$skillId/revoke': typeof ApiWorkspacesWorkspaceIdSkillsSkillIdRevokeRoute
   '/api/v1/workspaces/$workspaceId/runtime-nodes/': typeof ApiV1WorkspacesWorkspaceIdRuntimeNodesIndexRoute
@@ -1226,14 +1186,12 @@ export interface FileRouteTypes {
     | '/api/auth/desktop/logout'
     | '/api/auth/desktop/refresh'
     | '/api/auth/desktop/revoke'
-    | '/api/internal/pi-durable/management'
     | '/api/marketplace/installations/get'
     | '/api/marketplace/installations/uninstall'
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
     | '/api/v1/account/summary'
     | '/api/workspaces/$workspaceId/archive'
-    | '/api/workspaces/$workspaceId/cloud-connections'
     | '/api/workspaces/$workspaceId/delete'
     | '/api/workspaces/$workspaceId/reopen'
     | '/api/workspaces/$workspaceId/skills'
@@ -1266,8 +1224,6 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/retention/status'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
-    | '/api/workspaces/$workspaceId/cloud-connections/$credentialId/revoke'
-    | '/api/workspaces/$workspaceId/cloud-connections/$credentialId/rotate'
     | '/api/workspaces/$workspaceId/skills/$skillId/deprecate'
     | '/api/workspaces/$workspaceId/skills/$skillId/revoke'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/'
@@ -1347,14 +1303,12 @@ export interface FileRouteTypes {
     | '/api/auth/desktop/logout'
     | '/api/auth/desktop/refresh'
     | '/api/auth/desktop/revoke'
-    | '/api/internal/pi-durable/management'
     | '/api/marketplace/installations/get'
     | '/api/marketplace/installations/uninstall'
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
     | '/api/v1/account/summary'
     | '/api/workspaces/$workspaceId/archive'
-    | '/api/workspaces/$workspaceId/cloud-connections'
     | '/api/workspaces/$workspaceId/delete'
     | '/api/workspaces/$workspaceId/reopen'
     | '/api/workspaces/$workspaceId/skills'
@@ -1387,8 +1341,6 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/retention/status'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
-    | '/api/workspaces/$workspaceId/cloud-connections/$credentialId/revoke'
-    | '/api/workspaces/$workspaceId/cloud-connections/$credentialId/rotate'
     | '/api/workspaces/$workspaceId/skills/$skillId/deprecate'
     | '/api/workspaces/$workspaceId/skills/$skillId/revoke'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes'
@@ -1468,14 +1420,12 @@ export interface FileRouteTypes {
     | '/api/auth/desktop/logout'
     | '/api/auth/desktop/refresh'
     | '/api/auth/desktop/revoke'
-    | '/api/internal/pi-durable/management'
     | '/api/marketplace/installations/get'
     | '/api/marketplace/installations/uninstall'
     | '/api/v1/account/agents'
     | '/api/v1/account/conversations'
     | '/api/v1/account/summary'
     | '/api/workspaces/$workspaceId/archive'
-    | '/api/workspaces/$workspaceId/cloud-connections'
     | '/api/workspaces/$workspaceId/delete'
     | '/api/workspaces/$workspaceId/reopen'
     | '/api/workspaces/$workspaceId/skills'
@@ -1508,8 +1458,6 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/retention/status'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/pair'
     | '/api/v1/workspaces/$workspaceId/tasks/$taskId'
-    | '/api/workspaces/$workspaceId/cloud-connections/$credentialId/revoke'
-    | '/api/workspaces/$workspaceId/cloud-connections/$credentialId/rotate'
     | '/api/workspaces/$workspaceId/skills/$skillId/deprecate'
     | '/api/workspaces/$workspaceId/skills/$skillId/revoke'
     | '/api/v1/workspaces/$workspaceId/runtime-nodes/'
@@ -1585,7 +1533,6 @@ export interface RootRouteChildren {
   ApiAuthDesktopLogoutRoute: typeof ApiAuthDesktopLogoutRoute
   ApiAuthDesktopRefreshRoute: typeof ApiAuthDesktopRefreshRoute
   ApiAuthDesktopRevokeRoute: typeof ApiAuthDesktopRevokeRoute
-  ApiInternalPiDurableManagementRoute: typeof ApiInternalPiDurableManagementRoute
   ApiMarketplaceInstallationsGetRoute: typeof ApiMarketplaceInstallationsGetRoute
   ApiMarketplaceInstallationsUninstallRoute: typeof ApiMarketplaceInstallationsUninstallRoute
   ApiV1AccountAgentsRoute: typeof ApiV1AccountAgentsRouteWithChildren
@@ -1816,13 +1763,6 @@ declare module '@tanstack/solid-router' {
       preLoaderRoute: typeof ApiAuthDesktopRevokeRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/internal/pi-durable/management': {
-      id: '/api/internal/pi-durable/management'
-      path: '/api/internal/pi-durable/management'
-      fullPath: '/api/internal/pi-durable/management'
-      preLoaderRoute: typeof ApiInternalPiDurableManagementRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/marketplace/installations/get': {
       id: '/api/marketplace/installations/get'
       path: '/api/marketplace/installations/get'
@@ -1863,13 +1803,6 @@ declare module '@tanstack/solid-router' {
       path: '/archive'
       fullPath: '/api/workspaces/$workspaceId/archive'
       preLoaderRoute: typeof ApiWorkspacesWorkspaceIdArchiveRouteImport
-      parentRoute: typeof ApiWorkspacesWorkspaceIdRoute
-    }
-    '/api/workspaces/$workspaceId/cloud-connections': {
-      id: '/api/workspaces/$workspaceId/cloud-connections'
-      path: '/cloud-connections'
-      fullPath: '/api/workspaces/$workspaceId/cloud-connections'
-      preLoaderRoute: typeof ApiWorkspacesWorkspaceIdCloudConnectionsRouteImport
       parentRoute: typeof ApiWorkspacesWorkspaceIdRoute
     }
     '/api/workspaces/$workspaceId/delete': {
@@ -2102,20 +2035,6 @@ declare module '@tanstack/solid-router' {
       fullPath: '/api/v1/workspaces/$workspaceId/tasks/$taskId'
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdTasksTaskIdRouteImport
       parentRoute: typeof ApiV1WorkspacesWorkspaceIdTasksRoute
-    }
-    '/api/workspaces/$workspaceId/cloud-connections/$credentialId/revoke': {
-      id: '/api/workspaces/$workspaceId/cloud-connections/$credentialId/revoke'
-      path: '/$credentialId/revoke'
-      fullPath: '/api/workspaces/$workspaceId/cloud-connections/$credentialId/revoke'
-      preLoaderRoute: typeof ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRevokeRouteImport
-      parentRoute: typeof ApiWorkspacesWorkspaceIdCloudConnectionsRoute
-    }
-    '/api/workspaces/$workspaceId/cloud-connections/$credentialId/rotate': {
-      id: '/api/workspaces/$workspaceId/cloud-connections/$credentialId/rotate'
-      path: '/$credentialId/rotate'
-      fullPath: '/api/workspaces/$workspaceId/cloud-connections/$credentialId/rotate'
-      preLoaderRoute: typeof ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRotateRouteImport
-      parentRoute: typeof ApiWorkspacesWorkspaceIdCloudConnectionsRoute
     }
     '/api/workspaces/$workspaceId/skills/$skillId/deprecate': {
       id: '/api/workspaces/$workspaceId/skills/$skillId/deprecate'
@@ -2463,24 +2382,6 @@ declare module '@tanstack/solid-router' {
   }
 }
 
-interface ApiWorkspacesWorkspaceIdCloudConnectionsRouteChildren {
-  ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRevokeRoute: typeof ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRevokeRoute
-  ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRotateRoute: typeof ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRotateRoute
-}
-
-const ApiWorkspacesWorkspaceIdCloudConnectionsRouteChildren: ApiWorkspacesWorkspaceIdCloudConnectionsRouteChildren =
-  {
-    ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRevokeRoute:
-      ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRevokeRoute,
-    ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRotateRoute:
-      ApiWorkspacesWorkspaceIdCloudConnectionsCredentialIdRotateRoute,
-  }
-
-const ApiWorkspacesWorkspaceIdCloudConnectionsRouteWithChildren =
-  ApiWorkspacesWorkspaceIdCloudConnectionsRoute._addFileChildren(
-    ApiWorkspacesWorkspaceIdCloudConnectionsRouteChildren,
-  )
-
 interface ApiWorkspacesWorkspaceIdSkillsProfilesRouteChildren {
   ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRoute: typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdDeprecateRoute
   ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRoute: typeof ApiWorkspacesWorkspaceIdSkillsProfilesProfileIdRevokeRoute
@@ -2522,7 +2423,6 @@ const ApiWorkspacesWorkspaceIdSkillsRouteWithChildren =
 
 interface ApiWorkspacesWorkspaceIdRouteChildren {
   ApiWorkspacesWorkspaceIdArchiveRoute: typeof ApiWorkspacesWorkspaceIdArchiveRoute
-  ApiWorkspacesWorkspaceIdCloudConnectionsRoute: typeof ApiWorkspacesWorkspaceIdCloudConnectionsRouteWithChildren
   ApiWorkspacesWorkspaceIdDeleteRoute: typeof ApiWorkspacesWorkspaceIdDeleteRoute
   ApiWorkspacesWorkspaceIdReopenRoute: typeof ApiWorkspacesWorkspaceIdReopenRoute
   ApiWorkspacesWorkspaceIdSkillsRoute: typeof ApiWorkspacesWorkspaceIdSkillsRouteWithChildren
@@ -2531,8 +2431,6 @@ interface ApiWorkspacesWorkspaceIdRouteChildren {
 const ApiWorkspacesWorkspaceIdRouteChildren: ApiWorkspacesWorkspaceIdRouteChildren =
   {
     ApiWorkspacesWorkspaceIdArchiveRoute: ApiWorkspacesWorkspaceIdArchiveRoute,
-    ApiWorkspacesWorkspaceIdCloudConnectionsRoute:
-      ApiWorkspacesWorkspaceIdCloudConnectionsRouteWithChildren,
     ApiWorkspacesWorkspaceIdDeleteRoute: ApiWorkspacesWorkspaceIdDeleteRoute,
     ApiWorkspacesWorkspaceIdReopenRoute: ApiWorkspacesWorkspaceIdReopenRoute,
     ApiWorkspacesWorkspaceIdSkillsRoute:
@@ -2925,7 +2823,6 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthDesktopLogoutRoute: ApiAuthDesktopLogoutRoute,
   ApiAuthDesktopRefreshRoute: ApiAuthDesktopRefreshRoute,
   ApiAuthDesktopRevokeRoute: ApiAuthDesktopRevokeRoute,
-  ApiInternalPiDurableManagementRoute: ApiInternalPiDurableManagementRoute,
   ApiMarketplaceInstallationsGetRoute: ApiMarketplaceInstallationsGetRoute,
   ApiMarketplaceInstallationsUninstallRoute:
     ApiMarketplaceInstallationsUninstallRoute,

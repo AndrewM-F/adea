@@ -424,8 +424,8 @@ test('a host without workspace updates renders General read-only', async ({ page
   expect(errors).toEqual([])
 })
 
-/** Inert canary standing in for a connector secret; it must never reappear on the page. */
-const CLOUD_SECRET_CANARY = 'canary-cloud-secret-0b7e'
+/** Inert canary standing in for a provider key; it must never reappear on the page. */
+const KEY_SECRET_CANARY = 'canary-provider-key-0b7e'
 
 async function openControlPlaneHarness(
   page: Page,
@@ -505,63 +505,63 @@ test('Skills lists workspace and read-only system skills and deprecates after co
   expect(errors).toEqual([])
 })
 
-test('Cloud connections adds a connection with a write-only secret, rotates and revokes', async ({
+test('Provider keys rotates and revokes a key, then adds one with a write-only secret', async ({
   page,
 }) => {
   const errors = await openControlPlaneHarness(page, 'scoped', 'connections')
   const panel = settingsPanel(page, 'Connections')
-  await expect(panel.getByRole('heading', { name: 'Cloud' })).toBeVisible()
-  await expect(panel.getByText('connector:github · revision 1 · added 2026-10-06')).toBeVisible()
+  await expect(panel.getByRole('heading', { name: 'Provider keys' })).toBeVisible()
+  await expect(panel.getByText('openai:default · revision 1 · added 2026-10-06')).toBeVisible()
 
-  await panel.getByRole('button', { name: 'Add cloud connection…' }).click()
-  await panel.getByLabel('Provider').fill('openai')
+  await panel.getByRole('button', { name: 'Rotate the openai secret' }).click()
+  await panel.getByRole('textbox', { name: 'New openai secret' }).fill(`${KEY_SECRET_CANARY}-2`)
+  await panel.getByRole('button', { name: 'Rotate secret' }).click()
+  await expect(
+    panel.getByRole('status').filter({ hasText: 'openai secret rotated.' })
+  ).toBeVisible()
+  await expect(panel.getByText(/revision 2 · rotated 2026-10-07/u)).toBeVisible()
+
+  await panel.getByRole('button', { name: 'Revoke the openai key' }).click()
+  const confirm = page.getByRole('alertdialog')
+  await expect(confirm).toContainText('Revoke the openai key?')
+  await confirm.getByRole('button', { name: 'Revoke', exact: true }).click()
+  await expect(panel.getByText('Revoked', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Rotate the openai secret' })).toHaveCount(0)
+
+  await panel.getByRole('button', { name: 'Add provider key…' }).click()
+  await panel.getByRole('textbox', { name: 'Provider', exact: true }).fill('openai')
   const secret = panel.getByLabel('Secret', { exact: true })
   await expect(secret).toHaveAttribute('type', 'password')
-  await secret.fill(CLOUD_SECRET_CANARY)
-  await panel.getByRole('button', { name: 'Add connection' }).click()
-  await expect(
-    panel.getByRole('status').filter({ hasText: 'openai cloud connection added.' })
-  ).toBeVisible()
-  await expect(panel.getByText('openai', { exact: true })).toBeVisible()
+  await secret.fill(KEY_SECRET_CANARY)
+  await panel.getByRole('button', { name: 'Add key' }).click()
+  await expect(panel.getByRole('status').filter({ hasText: 'openai key added.' })).toBeVisible()
+  await expect(panel.getByText('connector:openai · revision 1 · added 2026-10-06')).toBeVisible()
   await expect(panel.getByLabel('Secret', { exact: true })).toHaveCount(0)
 
   const created = (await recordedRequests(page)).find(
-    ({ method, path }) => method === 'POST' && path.endsWith('/cloud-connections')
+    ({ method, path }) => method === 'POST' && path.endsWith('/provider-keys')
   )
   // The fixture records only the secret's length, so the page itself never holds it.
   expect(created?.body).toMatchObject({
     connectorRef: 'connector:openai',
     provider: 'openai',
-    secret: `<${CLOUD_SECRET_CANARY.length} characters>`,
+    secret: `<${KEY_SECRET_CANARY.length} characters>`,
   })
 
-  await panel.getByRole('button', { name: 'Rotate the github secret' }).click()
-  await panel.getByRole('textbox', { name: 'New github secret' }).fill(`${CLOUD_SECRET_CANARY}-2`)
-  await panel.getByRole('button', { name: 'Rotate secret' }).click()
-  await expect(
-    panel.getByRole('status').filter({ hasText: 'github secret rotated.' })
-  ).toBeVisible()
-  await expect(panel.getByText(/revision 2 · rotated 2026-10-07/u)).toBeVisible()
-
-  await panel.getByRole('button', { name: 'Revoke the github cloud connection' }).click()
-  const confirm = page.getByRole('alertdialog')
-  await expect(confirm).toContainText('Revoke the github connection?')
-  await confirm.getByRole('button', { name: 'Revoke', exact: true }).click()
-  await expect(panel.getByText('Revoked', { exact: true })).toBeVisible()
-  await expect(panel.getByRole('button', { name: 'Rotate the github secret' })).toHaveCount(0)
-
   // The secret left once per write and never appears anywhere in the page.
-  expect(await page.content()).not.toContain(CLOUD_SECRET_CANARY)
+  expect(await page.content()).not.toContain(KEY_SECRET_CANARY)
   expect(errors).toEqual([])
 })
 
-test('an unconfigured deployment explains why cloud connections are unavailable', async ({
+test('outside the desktop app provider keys say they stay on the workspace machine', async ({
   page,
 }) => {
   const errors = await openControlPlaneHarness(page, 'unavailable', 'connections')
   const connections = settingsPanel(page, 'Connections')
-  await expect(connections.getByText(/The Control Plane is unavailable right now/u)).toBeVisible()
-  await expect(connections.getByRole('button', { name: 'Add cloud connection…' })).toHaveCount(0)
+  await expect(
+    connections.getByText(/Provider keys stay on the workspace's machine/u)
+  ).toBeVisible()
+  await expect(connections.getByRole('button', { name: 'Add provider key…' })).toHaveCount(0)
   expect(errors).toEqual([])
 })
 

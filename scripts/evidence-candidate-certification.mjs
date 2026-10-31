@@ -1974,178 +1974,6 @@ export function classifyRunnable(file) {
   return { runnable: true, reason: null }
 }
 
-/**
- * The cross-repository pin this repository already commits.
- *
- * `apps/web/test/control-plane-joined/control-plane-source.json` names the
- * control-plane revision the joined proof runs against. It is an existing,
- * committed pin, so the pair is read from the repository and never invented
- * here.
- */
-export function readCrossRepositoryPin(root) {
-  const path = join(
-    root,
-    'apps',
-    'web',
-    'test',
-    'control-plane-joined',
-    'control-plane-source.json'
-  )
-  if (!existsSync(path)) return null
-  let parsed
-  try {
-    parsed = JSON.parse(readFileSync(path, 'utf8'))
-  } catch {
-    return null
-  }
-  if (typeof parsed?.repository !== 'string' || typeof parsed?.revision !== 'string') return null
-  return parsed
-}
-
-/**
- * Runs the joined cross-product proof.
- *
- * The proof runs from the control-plane checkout, because the control-plane
- * sources compile under the control plane's own TypeScript configuration. The
- * checkout has to be at the pinned revision with no tracked changes; the proof
- * checks that itself and refuses otherwise.
- *
- * The result is a source-level proof that the two repositories agree on the
- * fence-v2 contract. It is not production qualification, and it does not
- * certify a *candidate* pair: the control-plane side is a pinned consumer
- * contract revision, not a published candidate head.
- */
-/** Run a callback only against the exact committed Adea candidate bytes. */
-export function withFrozenCandidate({ root, baseHead }, run) {
-  const checkout = repositoryCheckout(root)
-  if (!SHA.test(baseHead ?? '') || !checkout.commitExists(baseHead))
-    throw new Error('cross-product journey requires an exact Adea base commit')
-  const scratch = mkdtempSync(join(tmpdir(), 'adea-cross-product-candidate-'))
-  try {
-    const exported = exportCleanCheckout(checkout, baseHead, scratch)
-    if (exported.missing.length > 0 || exported.extra.length > 0)
-      throw new Error('cross-product export differs from its pinned Adea commit')
-    return run(scratch)
-  } finally {
-    rmSync(scratch, { recursive: true, force: true })
-  }
-}
-
-export function runCrossProductJourney({
-  root,
-  baseHead,
-  pin,
-  controlPlaneSource,
-  databaseUrl,
-  timeoutMs = 900_000,
-}) {
-  if (
-    controlPlaneSource === undefined ||
-    controlPlaneSource === null ||
-    controlPlaneSource === ''
-  ) {
-    return {
-      kind: 'cross-product',
-      status: 'unavailable',
-      exitCode: null,
-      pinnedRevision: pin.revision,
-      reason:
-        'ADEA_CONTROL_PLANE_SOURCE is not set, so the joined proof has no control-plane checkout to run against',
-    }
-  }
-  if (!existsSync(controlPlaneSource)) {
-    return {
-      kind: 'cross-product',
-      status: 'unavailable',
-      exitCode: null,
-      pinnedRevision: pin.revision,
-      reason: `the control-plane checkout ${controlPlaneSource} does not exist`,
-    }
-  }
-  const head = runCommand('git', ['rev-parse', 'HEAD'], { cwd: controlPlaneSource }).trim()
-  if (head !== pin.revision) {
-    return {
-      kind: 'cross-product',
-      status: 'unavailable',
-      exitCode: null,
-      pinnedRevision: pin.revision,
-      checkoutHead: head,
-      reason: `the control-plane checkout is at ${head}, not the pinned revision ${pin.revision}`,
-    }
-  }
-  return withFrozenCandidate({ root, baseHead }, (candidateRoot) => {
-    const joinedDirectory = join(candidateRoot, 'apps', 'web', 'test', 'control-plane-joined')
-    if (!existsSync(joinedDirectory))
-      return {
-        kind: 'cross-product',
-        status: 'unavailable',
-        exitCode: null,
-        reason: 'the pinned Adea candidate has no joined cross-product proof directory',
-      }
-    const candidatePin = readCrossRepositoryPin(candidateRoot)
-    if (candidatePin?.revision !== pin.revision || candidatePin?.repository !== pin.repository)
-      return {
-        kind: 'cross-product',
-        status: 'unavailable',
-        exitCode: null,
-        reason: 'the requested CP pin does not match the pinned Adea candidate',
-      }
-    installWorkspaceDependencies(root, candidateRoot)
-    const files = readdirSync(joinedDirectory)
-      .filter((file) => TEST_FILE_NAME.test(file))
-      .map((file) => relative(candidateRoot, join(joinedDirectory, file)))
-    const builds = requiredBuilds(candidateRoot, files)
-    const buildResults = builds.length === 0 ? [] : buildWorkspacePackages(candidateRoot, builds)
-    if (buildResults.some((result) => result.status !== 'built'))
-      return {
-        kind: 'cross-product',
-        status: 'failed',
-        exitCode: 1,
-        builds: buildResults,
-        reason: 'pinned Adea candidate packages could not be built',
-      }
-    const started = process.hrtime.bigint()
-    const result = spawnSync(
-      'bun',
-      ['test', '--conditions=react-server', '--timeout', String(timeoutMs), joinedDirectory],
-      {
-        cwd: controlPlaneSource,
-        encoding: 'utf8',
-        timeout: timeoutMs,
-        maxBuffer: 1024 * 1024 * 64,
-        env: {
-          ...process.env,
-          CI: '1',
-          ADEA_CONTROL_PLANE_SOURCE: controlPlaneSource,
-          DATABASE_URL: databaseUrl,
-          DATABASE_URL_UNPOOLED: databaseUrl,
-        },
-      }
-    )
-    const durationMs = Number(process.hrtime.bigint() - started) / 1_000_000
-    return {
-      kind: 'cross-product',
-      status: result.status === 0 ? 'passed' : 'failed',
-      exitCode: result.status,
-      durationMs: Math.round(durationMs),
-      command: `bun test --conditions=react-server --timeout ${timeoutMs} apps/web/test/control-plane-joined (cwd the control-plane checkout)`,
-      adeaBaseHead: baseHead,
-      builds: buildResults,
-      repository: pin.repository,
-      pinnedRevision: pin.revision,
-      checkoutHead: head,
-      componentHeads: {
-        cp1043Squash: pin.cp1043Squash ?? null,
-        leadFenceConsumer: pin.leadFenceConsumer ?? null,
-      },
-      reason:
-        result.status === 0
-          ? null
-          : `the joined proof failed: ${(result.stderr ?? result.stdout ?? '').trim().split('\n').slice(-3).join(' ')}. The proof needs a fresh disposable database, like the repository's own lane provisions; a database that already holds rows makes it fail on its fixed identifiers.`,
-    }
-  })
-}
-
 /** The cited test files of the non-UI lane, with their declared titles. */
 export function nonUiLane(entries) {
   const files = new Map()
@@ -2529,11 +2357,6 @@ export function summarize(report) {
     lines.push(
       `journey ${journey.kind}: ${journey.status}${journey.exitCode === null ? '' : ` (exit ${journey.exitCode})`} ${journey.command ?? ''}`
     )
-    if (journey.kind === 'cross-product') {
-      lines.push(
-        `  pair ${journey.repository}@${String(journey.pinnedRevision).slice(0, 8)} with adea@${report.candidate.commit.slice(0, 8)}`
-      )
-    }
     for (const build of journey.builds ?? []) {
       lines.push(
         `  build ${build.status} ${build.package}${build.durationMs ? ` ${Math.round(build.durationMs)}ms` : ''}`
@@ -2587,7 +2410,6 @@ export function runCertificationCommand(
   const repoRoot = repositoryRoot
   const cleanJourney = operations.clean ?? runCleanCheckoutJourney
   const disposableJourney = operations.disposable ?? runDisposableIntegrationJourney
-  const crossJourney = operations.cross ?? runCrossProductJourney
   const json = args.includes('--json')
   const strict = args.includes('--strict')
   const run = args.includes('--run')
@@ -2595,7 +2417,6 @@ export function runCertificationCommand(
   let baseOverride = null
   let databaseUrl = null
   let databaseMigrationUrl = null
-  let controlPlaneSource = null
   let candidateManifestPath = defaultCandidateArtifacts
   try {
     for (let index = 0; index < args.length; index += 1) {
@@ -2605,7 +2426,6 @@ export function runCertificationCommand(
       else if (arg === '--database-migration-url') databaseMigrationUrl = args[(index += 1)] ?? null
       else if (arg === '--candidate-manifest')
         candidateManifestPath = args[(index += 1)] ?? defaultCandidateArtifacts
-      else if (arg === '--control-plane-source') controlPlaneSource = args[(index += 1)] ?? null
       else if (arg === '--repo') index += 1
       else if (arg === '--json' || arg === '--strict' || arg === '--run') {
         // A boolean flag; its effect was already read from the argument list.
@@ -2830,18 +2650,6 @@ export function runCertificationCommand(
       journeys.push(disposable)
       for (const result of disposable.results ?? []) {
         reproduced.set(result.file, { status: result.status, passing: result.passing })
-      }
-      const pin = readCrossRepositoryPin(repoRoot)
-      if (pin !== null) {
-        journeys.push(
-          crossJourney({
-            root: repoRoot,
-            baseHead,
-            pin,
-            controlPlaneSource: controlPlaneSource ?? null,
-            databaseUrl: databaseUrl ?? '',
-          })
-        )
       }
     }
     const candidatePackageVersion = (() => {

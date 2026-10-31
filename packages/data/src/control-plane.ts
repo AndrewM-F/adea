@@ -1,28 +1,29 @@
 import type {
   AgentHqApiClient,
   ApiCatalogLifecycleInput,
-  ApiCloudConnectionCreateInput,
-  ApiCloudConnectionRotateInput,
+  ApiProviderKeyCreateInput,
+  ApiProviderKeyRotateInput,
   ApiSkillPublishInput,
 } from '@adea-ai/api-client'
 import { type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/solid-query'
 
 /**
- * Workspace Skills and Cloud connections (ADR 0013), served by the Control
- * Plane through Adea's workspace routes. Keys sit under the workspace prefix
- * so leaving a workspace releases them with the rest of its cache. Every
- * mutation mints its own idempotency key unless the caller supplies one, and
- * refreshes the list it changed.
+ * Workspace Skills (ADR 0013), served by the Control Plane through Adea's
+ * workspace routes, and provider keys, answered by the desktop app on the
+ * workspace's machine. Keys sit under the workspace prefix so leaving a
+ * workspace releases them with the rest of its cache. Every mutation mints its
+ * own idempotency key unless the caller supplies one, and refreshes the list
+ * it changed.
  *
- * Cloud connection secrets pass through `mutationFn` once and are never part
- * of a query key, cached result or invalidation.
+ * Provider key secrets pass through `mutationFn` once and are never part of a
+ * query key, cached result or invalidation.
  */
 export const controlPlaneQueryKeys = {
   all: (workspaceId: string) => ['workspaces', workspaceId, 'control-plane'] as const,
   agentProfiles: (workspaceId: string) =>
     ['workspaces', workspaceId, 'control-plane', 'agent-profiles'] as const,
-  cloudConnections: (workspaceId: string) =>
-    ['workspaces', workspaceId, 'control-plane', 'cloud-connections'] as const,
+  providerKeys: (workspaceId: string) =>
+    ['workspaces', workspaceId, 'control-plane', 'provider-keys'] as const,
   skills: (workspaceId: string) => ['workspaces', workspaceId, 'control-plane', 'skills'] as const,
 }
 
@@ -38,10 +39,10 @@ export const controlPlaneQueryOptions = {
     queryKey: controlPlaneQueryKeys.agentProfiles(workspaceId ?? ''),
     retry: false,
   }),
-  cloudConnections: (client: AgentHqApiClient, workspaceId?: string, enabled = true) => ({
+  providerKeys: (client: AgentHqApiClient, workspaceId?: string, enabled = true) => ({
     enabled: Boolean(workspaceId) && enabled,
-    queryFn: () => client.listCloudConnections(workspaceId!),
-    queryKey: controlPlaneQueryKeys.cloudConnections(workspaceId ?? ''),
+    queryFn: () => client.listProviderKeys(workspaceId!),
+    queryKey: controlPlaneQueryKeys.providerKeys(workspaceId ?? ''),
     retry: false,
   }),
   skills: (client: AgentHqApiClient, workspaceId?: string, enabled = true) => ({
@@ -86,22 +87,18 @@ export const controlPlaneMutationOptions = {
       })
     },
   }),
-  createCloudConnection: (
-    client: AgentHqApiClient,
-    queryClient: QueryClient,
-    workspaceId: string
-  ) => ({
+  createProviderKey: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     // The variables carry the write-only secret: drop the finished mutation
     // from the cache at once instead of keeping it for the default window.
     gcTime: 0,
-    mutationFn: (input: WithOptionalKey<ApiCloudConnectionCreateInput>) =>
-      client.createCloudConnection(workspaceId, {
+    mutationFn: (input: WithOptionalKey<ApiProviderKeyCreateInput>) =>
+      client.createProviderKey(workspaceId, {
         ...input,
         idempotencyKey: input.idempotencyKey ?? controlPlaneIdempotencyKey(),
       }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
-        queryKey: controlPlaneQueryKeys.cloudConnections(workspaceId),
+        queryKey: controlPlaneQueryKeys.providerKeys(workspaceId),
       })
     },
   }),
@@ -115,42 +112,34 @@ export const controlPlaneMutationOptions = {
       await queryClient.invalidateQueries({ queryKey: controlPlaneQueryKeys.skills(workspaceId) })
     },
   }),
-  revokeCloudConnection: (
-    client: AgentHqApiClient,
-    queryClient: QueryClient,
-    workspaceId: string
-  ) => ({
+  revokeProviderKey: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     mutationFn: (variables: Readonly<{ credentialId: string; idempotencyKey?: string }>) =>
-      client.revokeCloudConnection(workspaceId, variables.credentialId, {
+      client.revokeProviderKey(workspaceId, variables.credentialId, {
         idempotencyKey: variables.idempotencyKey ?? controlPlaneIdempotencyKey(),
       }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
-        queryKey: controlPlaneQueryKeys.cloudConnections(workspaceId),
+        queryKey: controlPlaneQueryKeys.providerKeys(workspaceId),
       })
     },
   }),
-  rotateCloudConnection: (
-    client: AgentHqApiClient,
-    queryClient: QueryClient,
-    workspaceId: string
-  ) => ({
+  rotateProviderKey: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     // The variables carry the write-only secret: drop the finished mutation
     // from the cache at once instead of keeping it for the default window.
     gcTime: 0,
     mutationFn: (
       variables: Readonly<{
         credentialId: string
-        input: WithOptionalKey<ApiCloudConnectionRotateInput>
+        input: WithOptionalKey<ApiProviderKeyRotateInput>
       }>
     ) =>
-      client.rotateCloudConnection(workspaceId, variables.credentialId, {
+      client.rotateProviderKey(workspaceId, variables.credentialId, {
         ...variables.input,
         idempotencyKey: variables.input.idempotencyKey ?? controlPlaneIdempotencyKey(),
       }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({
-        queryKey: controlPlaneQueryKeys.cloudConnections(workspaceId),
+        queryKey: controlPlaneQueryKeys.providerKeys(workspaceId),
       })
     },
   }),
@@ -172,11 +161,11 @@ export function useWorkspaceAgentProfilesQuery(
   return useQuery(() => controlPlaneQueryOptions.agentProfiles(client, workspaceId()))
 }
 
-export function useCloudConnectionsQuery(
+export function useProviderKeysQuery(
   client: AgentHqApiClient,
   workspaceId: Accessor<string | undefined>
 ) {
-  return useQuery(() => controlPlaneQueryOptions.cloudConnections(client, workspaceId()))
+  return useQuery(() => controlPlaneQueryOptions.providerKeys(client, workspaceId()))
 }
 
 export function useCatalogLifecycleMutation(
@@ -196,32 +185,32 @@ export function usePublishSkillMutation(client: AgentHqApiClient, workspaceId: A
   )
 }
 
-export function useCreateCloudConnectionMutation(
+export function useCreateProviderKeyMutation(
   client: AgentHqApiClient,
   workspaceId: Accessor<string>
 ) {
   const queryClient = useQueryClient()
   return useMutation(() =>
-    controlPlaneMutationOptions.createCloudConnection(client, queryClient, workspaceId())
+    controlPlaneMutationOptions.createProviderKey(client, queryClient, workspaceId())
   )
 }
 
-export function useRotateCloudConnectionMutation(
+export function useRotateProviderKeyMutation(
   client: AgentHqApiClient,
   workspaceId: Accessor<string>
 ) {
   const queryClient = useQueryClient()
   return useMutation(() =>
-    controlPlaneMutationOptions.rotateCloudConnection(client, queryClient, workspaceId())
+    controlPlaneMutationOptions.rotateProviderKey(client, queryClient, workspaceId())
   )
 }
 
-export function useRevokeCloudConnectionMutation(
+export function useRevokeProviderKeyMutation(
   client: AgentHqApiClient,
   workspaceId: Accessor<string>
 ) {
   const queryClient = useQueryClient()
   return useMutation(() =>
-    controlPlaneMutationOptions.revokeCloudConnection(client, queryClient, workspaceId())
+    controlPlaneMutationOptions.revokeProviderKey(client, queryClient, workspaceId())
   )
 }

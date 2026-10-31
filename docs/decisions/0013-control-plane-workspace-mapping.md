@@ -1,6 +1,8 @@
 # Control Plane Workspace and Project Mapping
 
-- Status: Accepted (2026-10-06).
+- Status: Accepted (2026-10-06). Cloud connections withdrawn (2026-10-31):
+  provider keys live only in the vault of the Pi host on the workspace's
+  machine and are never stored by a hosted Control Plane; see Status below.
 - Date: 2026-10-06
 - Extends: [ADR 0011](0011-unified-workspace-projects.md) (workspaces and
   projects as the isolation boundary) and
@@ -137,13 +139,13 @@ Status (2026-10-06):
   Control Plane), and deprecates or revokes workspace items after a
   destructive confirmation. Agent profiles are listed and managed but not
   published from Adea; publishing a profile stays a Control Plane task.
-- Workspace settings › Connections › Cloud: delivered in Adea against the
-  Control Plane `feat/credential-vault-api` contract (`/v1/credentials/*`,
-  `credential:read`, `credential:write`). It lists, adds, rotates and revokes
-  vault credentials; Adea stores nothing for them and forwards the secret
-  once, never returning it. Until that API is deployed the section reports
-  that the Control Plane does not offer cloud connections yet.
-- Both surfaces refuse the unscoped static-token fallback
+- Workspace settings › Connections › Cloud: withdrawn on 2026-10-31. Nothing
+  leased a secret from the hosted vault, and provider keys must never be
+  stored server side. Adea's web routes, proxy and pane for it are removed;
+  Workspace settings › Connections › Provider keys lists, adds, rotates and
+  revokes keys held by the Pi host on the workspace's machine, answered only
+  by the desktop app there ([runbook](../control-plane-credentials.md)).
+- The Skills surface refuses the unscoped static-token fallback
   (`503 CONTROL_PLANE_UNSCOPED`) rather than write into its shared workspace
   ([runbook](../control-plane-credentials.md)).
 - Static-token fallback: removed from Adea on 2026-10-07 after the signer was

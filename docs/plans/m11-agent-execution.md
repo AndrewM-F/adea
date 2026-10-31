@@ -88,7 +88,7 @@ decision. Live certification and the #475 owner journey remain separate gates.
 
 The web administration hop consumes `@adea-ai/sdk` 1.11.0 and
 `@adea-ai/contracts` 1.14.0 directly from npm, with exact manifest pins and
-lockfile integrity. Skills and cloud Connections use public operation schemas,
+lockfile integrity. Skills uses public operation schemas,
 contract compatibility, a five-second deadline, redirect refusal and propagated
 request/trace headers. Adea additionally checks its signed workspace scope and
 response identity and suppresses upstream error text. Runtime SDK/schema code

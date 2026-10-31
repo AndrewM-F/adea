@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { createApiClient } from '../../src'
 
-describe('Workspace Skills and Cloud connections API client', () => {
+describe('Workspace Skills and provider keys API client', () => {
   test('reads one registered node inventory with encoded workspace, node and cursor', async () => {
     let request: Request | undefined
     const client = createApiClient({
@@ -49,19 +49,19 @@ describe('Workspace Skills and Cloud connections API client', () => {
       { action: 'revoke', id: 'prf_1', kind: 'profile' },
       { idempotencyKey: key, reason: 'Retired' }
     )
-    await client.listCloudConnections('workspace 1')
-    await client.createCloudConnection('workspace 1', {
-      connectorRef: 'connector:github',
+    await client.listProviderKeys('workspace 1')
+    await client.createProviderKey('workspace 1', {
+      connectorRef: 'openai:default',
       idempotencyKey: key,
-      provider: 'github',
+      provider: 'openai',
       secret: 'secret-value-canary',
     })
-    await client.rotateCloudConnection('workspace 1', 'crd_1', {
+    await client.rotateProviderKey('workspace 1', 'crd_1', {
       expectedRevision: 1,
       idempotencyKey: key,
       secret: 'secret-value-canary',
     })
-    await client.revokeCloudConnection('workspace 1', 'crd_1', { idempotencyKey: key })
+    await client.revokeProviderKey('workspace 1', 'crd_1', { idempotencyKey: key })
 
     expect(
       requests.map((request) => [
@@ -74,10 +74,10 @@ describe('Workspace Skills and Cloud connections API client', () => {
       ['POST', '/api/workspaces/workspace%201/skills'],
       ['POST', '/api/workspaces/workspace%201/skills/skl_1/deprecate'],
       ['POST', '/api/workspaces/workspace%201/skills/profiles/prf_1/revoke'],
-      ['GET', '/api/workspaces/workspace%201/cloud-connections'],
-      ['POST', '/api/workspaces/workspace%201/cloud-connections'],
-      ['POST', '/api/workspaces/workspace%201/cloud-connections/crd_1/rotate'],
-      ['POST', '/api/workspaces/workspace%201/cloud-connections/crd_1/revoke'],
+      ['GET', '/api/workspaces/workspace%201/provider-keys'],
+      ['POST', '/api/workspaces/workspace%201/provider-keys'],
+      ['POST', '/api/workspaces/workspace%201/provider-keys/crd_1/rotate'],
+      ['POST', '/api/workspaces/workspace%201/provider-keys/crd_1/revoke'],
     ])
     for (const request of requests) expect(request.url).not.toContain('secret-value-canary')
     expect(await requests[6]!.json()).toMatchObject({ secret: 'secret-value-canary' })

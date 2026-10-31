@@ -45,16 +45,13 @@ export async function restoreProjectRequest(
       ? { confirmed: true, expectedVersion }
       : null
   if (!input) return workspaceInvalidRequestResponse(request)
-  const outcome = await applicationManagementOperations().projectPromote(
-    {
-      confirmed: input.confirmed,
-      expectedVersion: input.expectedVersion,
-      principal: resolution.principal,
-      projectId,
-      workspaceId,
-    },
-    undefined
-  )
+  const outcome = await applicationManagementOperations().projectPromote({
+    confirmed: input.confirmed,
+    expectedVersion: input.expectedVersion,
+    principal: resolution.principal,
+    projectId,
+    workspaceId,
+  })
   if (!outcome.ok) {
     if (outcome.failure.code === 'stale_revision' || outcome.failure.code === 'conflict') {
       return workspaceJsonResponse(

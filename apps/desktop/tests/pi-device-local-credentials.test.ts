@@ -1,5 +1,5 @@
-// Keys for this machine's Pi host: the shell answers those cloud connection calls itself against
-// the loopback host, so the key never reaches the cloud, and every other call still goes there.
+// Provider keys: the shell answers every provider key call itself, against the loopback host, so a
+// key never reaches the cloud; one the host cannot take is refused.
 import { describe, expect, test } from 'bun:test'
 import { createHash, createPublicKey, verify } from 'node:crypto'
 
@@ -15,7 +15,6 @@ const WORKSPACE = '0b5c1f7e-2d3a-4b6c-8d9e-0f1a2b3c4d5e'
 const OTHER_WORKSPACE = '1c6d2a8f-3e4b-4c7d-9e0f-1a2b3c4d5e6f'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
 const HELD = 'crd_01JABCDEF0123456789ABCDEFG'
-const ELSEWHERE = 'crd_01JABCDEF0123456789ABCDEFH'
 const SECRET = 'sk-test-0123456789abcdef'
 const session = { sessionId: 'dss_1', credential: 'desktop-credential-1' }
 const identity = derivePiDeviceIdentity(Buffer.alloc(32, 9))
@@ -44,23 +43,13 @@ const record = (credentialId: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 
-function harness(
-  options: { canManage?: boolean; held?: string[]; cloudCursor?: string; running?: boolean } = {}
-) {
+function harness(options: { manager?: boolean; running?: boolean; cloudStatus?: number } = {}) {
   const cloudCalls: Request[] = []
-  const cloudBodies: string[] = []
   const hostCalls: Array<{ path: string; headers: Headers; body: Record<string, any> }> = []
-  const held = options.held ?? [HELD]
   const cloud = async (request: Request) => {
     cloudCalls.push(request)
-    cloudBodies.push(request.method === 'GET' ? '' : await request.text())
-    if (request.method === 'GET')
-      return Response.json({
-        canManage: options.canManage ?? true,
-        connections: [record('crd_01JABCDEF0123456789CLOUD0', { provider: 'github' })],
-        ...(options.cloudCursor ? { nextCursor: options.cloudCursor } : {}),
-      })
-    return Response.json({ forwarded: true }, { status: 201 })
+    const status = options.cloudStatus ?? (options.manager === false ? 404 : 200)
+    return Response.json(status === 200 ? { invitations: [] } : { code: 'x' }, { status })
   }
   const fetchImpl = (async (url: URL | string, init?: RequestInit) => {
     const path = new URL(url).pathname
@@ -68,8 +57,7 @@ function harness(
     hostCalls.push({ path, headers: new Headers(init?.headers), body })
     const answer = (data: unknown) =>
       Response.json({ requestId: body.requestId, correlation: body.correlation, data })
-    if (path === '/v1/credentials/list')
-      return answer({ credentials: held.map((id) => record(id)) })
+    if (path === '/v1/credentials/list') return answer({ credentials: [record(HELD)] })
     // The host echoing the secret back must never reach the window.
     return answer({ credential: { ...record(HELD), secret: SECRET, revision: 2 } })
   }) as typeof fetch
@@ -79,7 +67,7 @@ function harness(
     cloud,
     fetchImpl,
   }
-  return { context, cloudCalls, cloudBodies, hostCalls }
+  return { context, cloudCalls, hostCalls }
 }
 
 const request = (path: string, init: RequestInit & { auth?: boolean } = {}) =>
@@ -123,11 +111,27 @@ function claims(token: string) {
   }
 }
 
-describe('Pi device keys stay on the machine', () => {
+const KEYS = `/api/workspaces/${WORKSPACE}/provider-keys`
+const rotateBody = JSON.stringify({
+  expectedRevision: 1,
+  idempotencyKey: 'rotate-key-0123456789',
+  secret: SECRET,
+})
+const revokeBody = JSON.stringify({ idempotencyKey: 'revoke-key-0123456789' })
+
+/** The only cloud call the shell makes: who may manage the workspace, never a key. */
+function expectOnlyManagerCheck(calls: Request[]) {
+  for (const call of calls) {
+    expect(call.method).toBe('GET')
+    expect(new URL(call.url).pathname).toBe(`/api/v1/workspaces/${WORKSPACE}/invitations`)
+  }
+}
+
+describe('provider keys stay on the machine', () => {
   test('an OpenAI key goes to the loopback host only, signed by the local key', async () => {
     const h = harness()
     const response = await handlePiDeviceCredentialRequest(
-      request(`/api/workspaces/${WORKSPACE}/cloud-connections`, { method: 'POST', body: create() }),
+      request(KEYS, { method: 'POST', body: create() }),
       h.context
     )
     expect(response?.status).toBe(201)
@@ -141,12 +145,9 @@ describe('Pi device keys stay on the machine', () => {
       revision: 2,
       status: 'active',
     })
-    // The cloud saw only the metadata read that decides who may manage connections.
-    expect(h.cloudCalls.map((call) => call.method)).toEqual(['GET'])
-    expect(h.cloudBodies.join('')).not.toContain(SECRET)
-    expect(new URL(h.cloudCalls[0]!.url).pathname).toBe(
-      `/api/workspaces/${WORKSPACE}/cloud-connections`
-    )
+    expect(h.cloudCalls).toHaveLength(1)
+    expectOnlyManagerCheck(h.cloudCalls)
+    expect(h.cloudCalls[0]!.headers.get('authorization')).toBe(`Desktop ${session.credential}`)
 
     const [call] = h.hostCalls
     expect(call!.path).toBe('/v1/credentials/create')
@@ -157,7 +158,7 @@ describe('Pi device keys stay on the machine', () => {
         .update('{"connectorRef":"openai:default","provider":"openai"}')
         .digest('hex')
     )
-    expect(call!.body.idempotencyKey).toBe('cloud-connection-create:create-key-0123456789')
+    expect(call!.body.idempotencyKey).toBe('provider-key-create:create-key-0123456789')
     const token = call!.headers.get('authorization')!.replace(/^Bearer /, '')
     const parsed = claims(token)
     expect(parsed.signed).toBe(true)
@@ -173,39 +174,70 @@ describe('Pi device keys stay on the machine', () => {
     expect(Date.parse(parsed.claims.expiresAt) - Date.parse(parsed.claims.issuedAt)).toBe(60_000)
   })
 
-  test('other providers, other workspaces and a stopped host all go to the cloud', async () => {
-    const other = harness()
-    const forwarded = await handlePiDeviceCredentialRequest(
-      request(`/api/workspaces/${WORKSPACE}/cloud-connections`, {
-        method: 'POST',
-        body: create('github'),
-      }),
-      other.context
-    )
-    expect(await forwarded!.json()).toEqual({ forwarded: true })
-    expect(other.cloudBodies).toEqual([create('github')])
-    expect(other.hostCalls).toEqual([])
+  test('a key the host cannot take is refused, never sent anywhere', async () => {
+    // Providers the pinned host cannot use, whether or not a host runs for the workspace.
+    for (const provider of ['anthropic', 'github']) {
+      for (const running of [true, false]) {
+        const h = harness({ running })
+        const refused = await handlePiDeviceCredentialRequest(
+          request(KEYS, { method: 'POST', body: create(provider) }),
+          h.context
+        )
+        expect(refused?.status).toBe(422)
+        const text = await refused!.text()
+        expect(JSON.parse(text).code).toBe('provider_not_supported_on_device')
+        expect(text).not.toContain(SECRET)
+        expect(h.cloudCalls).toEqual([])
+        expect(h.hostCalls).toEqual([])
+      }
+    }
 
-    const elsewhere = harness()
-    expect(
-      await handlePiDeviceCredentialRequest(
-        request(`/api/workspaces/${OTHER_WORKSPACE}/cloud-connections`, {
-          method: 'POST',
-          body: create(),
-        }),
-        elsewhere.context
+    // No host for the workspace: another workspace, or the host stopped. Every call is refused.
+    for (const [path, running] of [
+      [`/api/workspaces/${OTHER_WORKSPACE}/provider-keys`, true],
+      [KEYS, false],
+    ] as const) {
+      for (const init of [
+        { method: 'GET' },
+        { method: 'POST', body: create() },
+        { method: 'POST', body: rotateBody, suffix: `/${HELD}/rotate` },
+        { method: 'POST', body: revokeBody, suffix: `/${HELD}/revoke` },
+      ]) {
+        const h = harness({ running })
+        const { suffix = '', ...rest } = init as RequestInit & { suffix?: string }
+        const refused = await handlePiDeviceCredentialRequest(
+          request(`${path}${suffix}`, rest),
+          h.context
+        )
+        expect(refused?.status).toBe(503)
+        expect((await refused!.json()).code).toBe('pi_device_unavailable')
+        expect(h.cloudCalls).toEqual([])
+        expect(h.hostCalls).toEqual([])
+      }
+    }
+
+    // A body without a provider, or a malformed key id, is invalid, not passed on.
+    for (const [path, body] of [
+      [KEYS, JSON.stringify({ secret: SECRET })],
+      [`${KEYS}/crd_bad/rotate`, rotateBody],
+    ] as const) {
+      const h = harness()
+      const invalid = await handlePiDeviceCredentialRequest(
+        request(path, { method: 'POST', body }),
+        h.context
       )
-    ).toBeUndefined()
-    const stopped = harness({ running: false })
+      expect(invalid?.status).toBe(400)
+      expect(h.cloudCalls).toEqual([])
+      expect(h.hostCalls).toEqual([])
+    }
+
+    const deleted = harness()
     expect(
-      await handlePiDeviceCredentialRequest(
-        request(`/api/workspaces/${WORKSPACE}/cloud-connections`, {
-          method: 'POST',
-          body: create(),
-        }),
-        stopped.context
-      )
-    ).toBeUndefined()
+      (await handlePiDeviceCredentialRequest(request(KEYS, { method: 'DELETE' }), deleted.context))
+        ?.status
+    ).toBe(405)
+
+    // Any other path is not a provider key call.
     expect(
       await handlePiDeviceCredentialRequest(
         request(`/api/workspaces/${WORKSPACE}/skills`, { method: 'POST', body: '{}' }),
@@ -214,42 +246,50 @@ describe('Pi device keys stay on the machine', () => {
     ).toBeUndefined()
   })
 
-  test('a caller without this machine session, or not allowed to manage, never reaches the host', async () => {
+  test('a caller without this machine session, or not a manager, never reaches the host', async () => {
     const anonymous = harness()
     const refused = await handlePiDeviceCredentialRequest(
-      request(`/api/workspaces/${WORKSPACE}/cloud-connections`, {
-        method: 'POST',
-        body: create(),
-        auth: false,
-      }),
+      request(KEYS, { method: 'POST', body: create(), auth: false }),
       anonymous.context
     )
     expect(refused?.status).toBe(401)
     expect(anonymous.cloudCalls).toEqual([])
     expect(anonymous.hostCalls).toEqual([])
 
-    const member = harness({ canManage: false })
-    const forbidden = await handlePiDeviceCredentialRequest(
-      request(`/api/workspaces/${WORKSPACE}/cloud-connections`, { method: 'POST', body: create() }),
-      member.context
+    for (const [path, body] of [
+      [KEYS, create()],
+      [`${KEYS}/${HELD}/rotate`, rotateBody],
+      [`${KEYS}/${HELD}/revoke`, revokeBody],
+    ] as const) {
+      const member = harness({ manager: false })
+      const forbidden = await handlePiDeviceCredentialRequest(
+        request(path, { method: 'POST', body }),
+        member.context
+      )
+      expect(forbidden?.status).toBe(403)
+      expectOnlyManagerCheck(member.cloudCalls)
+      expect(member.hostCalls).toEqual([])
+    }
+
+    const offline = harness({ cloudStatus: 502 })
+    const unreachable = await handlePiDeviceCredentialRequest(
+      request(KEYS, { method: 'POST', body: create() }),
+      offline.context
     )
-    expect(forbidden?.status).toBe(403)
-    expect(member.hostCalls).toEqual([])
+    expect(unreachable?.status).toBe(503)
+    expect(offline.hostCalls).toEqual([])
 
     const malformed = harness()
     const invalid = await handlePiDeviceCredentialRequest(
-      request(`/api/workspaces/${WORKSPACE}/cloud-connections`, {
-        method: 'POST',
-        body: create('openai', { secret: 'short' }),
-      }),
+      request(KEYS, { method: 'POST', body: create('openai', { secret: 'short' }) }),
       malformed.context
     )
     expect(invalid?.status).toBe(400)
-    expect(malformed.cloudCalls).toEqual([])
+    expect(malformed.hostCalls).toEqual([])
 
     const large = harness()
     const tooLarge = await handlePiDeviceCredentialRequest(
-      request(`/api/workspaces/${WORKSPACE}/cloud-connections`, {
+      request(KEYS, {
         method: 'POST',
         body: create('openai', { secret: 'x'.repeat(200_000) }),
       }),
@@ -260,81 +300,67 @@ describe('Pi device keys stay on the machine', () => {
     expect(large.hostCalls).toEqual([])
   })
 
-  test('rotation and revocation stay with the vault that holds the key', async () => {
+  test('rotation and revocation go to the host', async () => {
     const h = harness()
-    const rotate = JSON.stringify({
-      expectedRevision: 1,
-      idempotencyKey: 'rotate-key-0123456789',
-      secret: SECRET,
-    })
     const rotated = await handlePiDeviceCredentialRequest(
-      request(`/api/workspaces/${WORKSPACE}/cloud-connections/${HELD}/rotate`, {
-        method: 'POST',
-        body: rotate,
-      }),
+      request(`${KEYS}/${HELD}/rotate`, { method: 'POST', body: rotateBody }),
       h.context
     )
     expect(rotated?.status).toBe(200)
     expect(await rotated!.text()).not.toContain(SECRET)
-    expect(h.hostCalls.map((call) => call.path)).toEqual([
-      '/v1/credentials/list',
-      '/v1/credentials/rotate',
-    ])
-    expect(h.hostCalls[1]!.body.payload).toEqual({
+    expect(h.hostCalls.map((call) => call.path)).toEqual(['/v1/credentials/rotate'])
+    expect(h.hostCalls[0]!.body.payload).toEqual({
       credentialId: HELD,
       expectedRevision: 1,
       secret: SECRET,
     })
-    expect(h.cloudBodies.join('')).not.toContain(SECRET)
+    expect(h.hostCalls[0]!.body.idempotencyKey).toBe('provider-key-rotate:rotate-key-0123456789')
 
     const revoked = await handlePiDeviceCredentialRequest(
-      request(`/api/workspaces/${WORKSPACE}/cloud-connections/${HELD}/revoke`, {
-        method: 'POST',
-        body: JSON.stringify({ idempotencyKey: 'revoke-key-0123456789' }),
-      }),
+      request(`${KEYS}/${HELD}/revoke`, { method: 'POST', body: revokeBody }),
       h.context
     )
     expect(revoked?.status).toBe(200)
     expect(h.hostCalls.at(-1)!.path).toBe('/v1/credentials/revoke')
     expect(h.hostCalls.at(-1)!.body.payload).toEqual({ credentialId: HELD })
-
-    // A key the host does not hold is the cloud's, body intact.
-    const cloudKey = harness()
-    const forwarded = await handlePiDeviceCredentialRequest(
-      request(`/api/workspaces/${WORKSPACE}/cloud-connections/${ELSEWHERE}/rotate`, {
-        method: 'POST',
-        body: rotate,
-      }),
-      cloudKey.context
-    )
-    expect(await forwarded!.json()).toEqual({ forwarded: true })
-    expect(cloudKey.cloudBodies).toEqual([rotate])
-    expect(cloudKey.hostCalls.map((call) => call.path)).toEqual(['/v1/credentials/list'])
+    expectOnlyManagerCheck(h.cloudCalls)
   })
 
-  test('listing adds this machine keys after the cloud last page only', async () => {
-    const last = harness()
-    const listed = await handlePiDeviceCredentialRequest(
-      request(`/api/workspaces/${WORKSPACE}/cloud-connections`, { method: 'GET' }),
-      last.context
-    )
-    const body = await listed!.json()
-    expect(body.canManage).toBe(true)
-    expect(body.connections.map((value: { credentialId: string }) => value.credentialId)).toEqual([
-      'crd_01JABCDEF0123456789CLOUD0',
-      HELD,
-    ])
-    expect(last.hostCalls[0]!.headers.get('authorization')).toStartWith('Bearer ')
-    expect(claims(last.hostCalls[0]!.headers.get('authorization')!.slice(7)).claims.scopes).toEqual(
-      ['credential:read']
-    )
+  test("listing shows this machine's keys only, with whether the caller may manage them", async () => {
+    for (const manager of [true, false]) {
+      const h = harness({ manager })
+      const listed = await handlePiDeviceCredentialRequest(
+        request(KEYS, { method: 'GET' }),
+        h.context
+      )
+      expect(listed?.status).toBe(200)
+      expect(listed!.headers.get('cache-control')).toBe('private, no-store')
+      const body = await listed!.json()
+      expect(body).toEqual({
+        canManage: manager,
+        connections: [
+          {
+            connectorRef: 'openai:default',
+            createdAt: '2026-10-30T15:00:00.000Z',
+            credentialId: HELD,
+            provider: 'openai',
+            revision: 1,
+            status: 'active',
+          },
+        ],
+      })
+      expectOnlyManagerCheck(h.cloudCalls)
+      expect(claims(h.hostCalls[0]!.headers.get('authorization')!.slice(7)).claims.scopes).toEqual([
+        'credential:read',
+      ])
+    }
 
-    const paged = harness({ cloudCursor: 'next-page' })
-    const first = await handlePiDeviceCredentialRequest(
-      request(`/api/workspaces/${WORKSPACE}/cloud-connections`, { method: 'GET' }),
-      paged.context
+    const anonymous = harness()
+    const refused = await handlePiDeviceCredentialRequest(
+      request(KEYS, { method: 'GET', auth: false }),
+      anonymous.context
     )
-    expect((await first!.json()).connections).toHaveLength(1)
-    expect(paged.hostCalls).toEqual([])
+    expect(refused?.status).toBe(401)
+    expect(anonymous.hostCalls).toEqual([])
   })
 })

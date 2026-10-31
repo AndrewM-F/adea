@@ -442,8 +442,6 @@ test('CLI run partitions native/browser/database lanes and cannot certify unmapp
           'postgres://localhost/synthetic',
           '--candidate-manifest',
           'absent.json',
-          '--control-plane-source',
-          'unused',
         ],
         {
           clean: (options) => {

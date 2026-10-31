@@ -3,10 +3,9 @@
  *
  * Every cloud management operation below runs through the shared gateway
  * (`management-gateway.ts`), which applies the inventory's lane support,
- * exact-call authority binding, authorization, revision/confirmation and audit
- * contract to the exact existing database API. HTTP routes and lead tools both
- * call these functions, so a management action cannot take a second,
- * unaudited path.
+ * authorization and revision/confirmation contract to the exact existing
+ * database API. HTTP routes call these functions, so a management action
+ * cannot take a second, unchecked path.
  *
  * The executor map is injected: the composition module wires the real
  * `@adea-ai/db` functions, while focused tests substitute fakes without a
@@ -23,27 +22,21 @@ import type {
   WorkspaceSummary,
   WorkspaceUpdate,
 } from '@adea-ai/types'
-import type { ManagementCallBinding, ManagementOperationId } from '@adea-ai/types/management'
+import type { ManagementOperationId } from '@adea-ai/types/management'
 
-import type {
-  ManagementEffectAssertion,
-  ManagementGateway,
-  ManagementOutcome,
-} from './management-gateway'
+import type { ManagementGateway, ManagementOutcome } from './management-gateway'
 
 export type ManagementExecutors = Readonly<{
   archiveProject(
     database: AgentHqDatabase,
     workspaceId: string,
     projectId: string,
-    principal: UserPrincipalRef,
-    assertEffectCurrent: ManagementEffectAssertion
+    principal: UserPrincipalRef
   ): Promise<void>
   archiveWorkspace(
     database: AgentHqDatabase,
     workspaceId: string,
-    principal: UserPrincipalRef,
-    assertEffectCurrent: ManagementEffectAssertion
+    principal: UserPrincipalRef
   ): Promise<void>
   createProject(
     database: AgentHqDatabase,
@@ -54,60 +47,52 @@ export type ManagementExecutors = Readonly<{
       id?: string
       name: string
       sourceKind?: ProjectSourceKind
-    }>,
-    assertEffectCurrent: ManagementEffectAssertion
+    }>
   ): Promise<ProjectSummary>
   promoteProjectState(
     database: AgentHqDatabase,
     workspaceId: string,
     projectId: string,
     principal: UserPrincipalRef,
-    input: Readonly<{ confirmed: boolean; expectedVersion: number }>,
-    assertEffectCurrent: ManagementEffectAssertion
+    input: Readonly<{ confirmed: boolean; expectedVersion: number }>
   ): Promise<ProjectSummary>
   removeProjectMember(
     database: AgentHqDatabase,
     workspaceId: string,
     projectId: string,
     principal: UserPrincipalRef,
-    userId: string,
-    assertEffectCurrent: ManagementEffectAssertion
+    userId: string
   ): Promise<boolean>
   reopenWorkspace(
     database: AgentHqDatabase,
     workspaceId: string,
-    principal: UserPrincipalRef,
-    assertEffectCurrent: ManagementEffectAssertion
+    principal: UserPrincipalRef
   ): Promise<WorkspaceSummary>
   reorderProjects(
     database: AgentHqDatabase,
     workspaceId: string,
     principal: UserPrincipalRef,
-    projectIds: readonly string[],
-    assertEffectCurrent: ManagementEffectAssertion
+    projectIds: readonly string[]
   ): Promise<readonly ProjectSummary[]>
   setProjectMember(
     database: AgentHqDatabase,
     workspaceId: string,
     projectId: string,
     principal: UserPrincipalRef,
-    input: Readonly<{ role: ProjectMemberRole; userId: string }>,
-    assertEffectCurrent: ManagementEffectAssertion
+    input: Readonly<{ role: ProjectMemberRole; userId: string }>
   ): Promise<ProjectMemberSummary>
   setProjectVisibility(
     database: AgentHqDatabase,
     workspaceId: string,
     projectId: string,
     principal: UserPrincipalRef,
-    visibility: ProjectVisibility,
-    assertEffectCurrent: ManagementEffectAssertion
+    visibility: ProjectVisibility
   ): Promise<ProjectSummary>
   softDeleteProject(
     database: AgentHqDatabase,
     workspaceId: string,
     projectId: string,
-    principal: UserPrincipalRef,
-    assertEffectCurrent: ManagementEffectAssertion
+    principal: UserPrincipalRef
   ): Promise<void>
   updateProject(
     database: AgentHqDatabase,
@@ -119,28 +104,19 @@ export type ManagementExecutors = Readonly<{
       iconKey?: string
       name?: string
       sourceKind?: ProjectSourceKind
-    }>,
-    assertEffectCurrent: ManagementEffectAssertion
+    }>
   ): Promise<ProjectSummary>
   updateWorkspace(
     database: AgentHqDatabase,
     workspaceId: string,
     principal: UserPrincipalRef,
-    input: Readonly<{ expectedVersion: number; update: WorkspaceUpdate }>,
-    assertEffectCurrent: ManagementEffectAssertion
+    input: Readonly<{ expectedVersion: number; update: WorkspaceUpdate }>
   ): Promise<WorkspaceSummary>
 }>
 
-/**
- * A lead caller must pass the exact-call binding its decision was issued for;
- * a human caller omits it. The gateway refuses a lead invocation without it.
- */
-export type ManagementBindingArgument = ManagementCallBinding | undefined
-
 export type ManagementOperations = Readonly<{
   projectArchive(
-    input: Readonly<{ principal: UserPrincipalRef; projectId: string; workspaceId: string }>,
-    binding?: ManagementBindingArgument
+    input: Readonly<{ principal: UserPrincipalRef; projectId: string; workspaceId: string }>
   ): Promise<ManagementOutcome<null>>
   projectCreate(
     input: Readonly<{
@@ -150,12 +126,10 @@ export type ManagementOperations = Readonly<{
       principal: UserPrincipalRef
       sourceKind?: ProjectSourceKind
       workspaceId: string
-    }>,
-    binding?: ManagementBindingArgument
+    }>
   ): Promise<ManagementOutcome<ProjectSummary>>
   projectDelete(
-    input: Readonly<{ principal: UserPrincipalRef; projectId: string; workspaceId: string }>,
-    binding?: ManagementBindingArgument
+    input: Readonly<{ principal: UserPrincipalRef; projectId: string; workspaceId: string }>
   ): Promise<ManagementOutcome<null>>
   projectPromote(
     input: Readonly<{
@@ -164,8 +138,7 @@ export type ManagementOperations = Readonly<{
       principal: UserPrincipalRef
       projectId: string
       workspaceId: string
-    }>,
-    binding: ManagementBindingArgument
+    }>
   ): Promise<ManagementOutcome<ProjectSummary>>
   projectMemberRemove(
     input: Readonly<{
@@ -173,8 +146,7 @@ export type ManagementOperations = Readonly<{
       projectId: string
       userId: string
       workspaceId: string
-    }>,
-    binding?: ManagementBindingArgument
+    }>
   ): Promise<ManagementOutcome<boolean>>
   projectMemberSet(
     input: Readonly<{
@@ -183,16 +155,14 @@ export type ManagementOperations = Readonly<{
       role: ProjectMemberRole
       userId: string
       workspaceId: string
-    }>,
-    binding?: ManagementBindingArgument
+    }>
   ): Promise<ManagementOutcome<ProjectMemberSummary>>
   projectReorder(
     input: Readonly<{
       principal: UserPrincipalRef
       projectIds: readonly string[]
       workspaceId: string
-    }>,
-    binding?: ManagementBindingArgument
+    }>
   ): Promise<ManagementOutcome<readonly ProjectSummary[]>>
   projectUpdate(
     input: Readonly<{
@@ -203,8 +173,7 @@ export type ManagementOperations = Readonly<{
       projectId: string
       sourceKind?: ProjectSourceKind
       workspaceId: string
-    }>,
-    binding?: ManagementBindingArgument
+    }>
   ): Promise<ManagementOutcome<ProjectSummary>>
   projectVisibilitySet(
     input: Readonly<{
@@ -212,16 +181,13 @@ export type ManagementOperations = Readonly<{
       projectId: string
       visibility: ProjectVisibility
       workspaceId: string
-    }>,
-    binding?: ManagementBindingArgument
+    }>
   ): Promise<ManagementOutcome<ProjectSummary>>
   workspaceReopen(
-    input: Readonly<{ principal: UserPrincipalRef; workspaceId: string }>,
-    binding?: ManagementBindingArgument
+    input: Readonly<{ principal: UserPrincipalRef; workspaceId: string }>
   ): Promise<ManagementOutcome<WorkspaceSummary>>
   workspaceArchive(
-    input: Readonly<{ confirmed: boolean; principal: UserPrincipalRef; workspaceId: string }>,
-    binding?: ManagementBindingArgument
+    input: Readonly<{ confirmed: boolean; principal: UserPrincipalRef; workspaceId: string }>
   ): Promise<ManagementOutcome<null>>
   workspaceUpdate(
     input: Readonly<{
@@ -229,8 +195,7 @@ export type ManagementOperations = Readonly<{
       principal: UserPrincipalRef
       update: WorkspaceUpdate
       workspaceId: string
-    }>,
-    binding?: ManagementBindingArgument
+    }>
   ): Promise<ManagementOutcome<WorkspaceSummary>>
 }>
 
@@ -244,10 +209,9 @@ function run<T>(
   gateway: ManagementGateway,
   operation: ManagementOperationId,
   input: Readonly<{ includeArchived?: boolean; principal: UserPrincipalRef; workspaceId: string }>,
-  binding: ManagementBindingArgument,
-  execute: (assertEffectCurrent: ManagementEffectAssertion) => Promise<T>
+  execute: () => Promise<T>
 ) {
-  return gateway.run(operation, binding ? { ...input, binding } : input, execute)
+  return gateway.run(operation, input, execute)
 }
 
 export function createManagementOperations(
@@ -255,64 +219,53 @@ export function createManagementOperations(
 ): ManagementOperations {
   const { database, executors, gateway } = options
   return Object.freeze({
-    projectArchive: (input, binding) =>
+    projectArchive: (input) =>
       run(
         gateway,
         'project.archive',
         input,
-        binding,
-        async (assertEffectCurrent) =>
+        async () =>
           (await executors.archiveProject(
             database(),
             input.workspaceId,
             input.projectId,
-            input.principal,
-            assertEffectCurrent
+            input.principal
           )) ?? null
       ),
-    projectCreate: (input, binding) =>
-      run(gateway, 'project.create', input, binding, (assertEffectCurrent) =>
-        executors.createProject(
-          database(),
-          input.workspaceId,
-          input.principal,
-          {
-            iconKey: input.iconKey,
-            ...(input.id ? { id: input.id } : {}),
-            name: input.name,
-            ...(input.sourceKind ? { sourceKind: input.sourceKind } : {}),
-          },
-          assertEffectCurrent
-        )
+    projectCreate: (input) =>
+      run(gateway, 'project.create', input, () =>
+        executors.createProject(database(), input.workspaceId, input.principal, {
+          iconKey: input.iconKey,
+          ...(input.id ? { id: input.id } : {}),
+          name: input.name,
+          ...(input.sourceKind ? { sourceKind: input.sourceKind } : {}),
+        })
       ),
-    projectDelete: (input, binding) =>
+    projectDelete: (input) =>
       run(
         gateway,
         'project.delete',
         input,
-        binding,
-        async (assertEffectCurrent) =>
+        async () =>
           (await executors.softDeleteProject(
             database(),
             input.workspaceId,
             input.projectId,
-            input.principal,
-            assertEffectCurrent
+            input.principal
           )) ?? null
       ),
-    projectMemberRemove: (input, binding) =>
-      run(gateway, 'project.member.remove', input, binding, (assertEffectCurrent) =>
+    projectMemberRemove: (input) =>
+      run(gateway, 'project.member.remove', input, () =>
         executors.removeProjectMember(
           database(),
           input.workspaceId,
           input.projectId,
           input.principal,
-          input.userId,
-          assertEffectCurrent
+          input.userId
         )
       ),
-    projectMemberSet: (input, binding) =>
-      run(gateway, 'project.member.set', input, binding, (assertEffectCurrent) =>
+    projectMemberSet: (input) =>
+      run(gateway, 'project.member.set', input, () =>
         executors.setProjectMember(
           database(),
           input.workspaceId,
@@ -321,73 +274,47 @@ export function createManagementOperations(
           {
             role: input.role,
             userId: input.userId,
-          },
-          assertEffectCurrent
+          }
         )
       ),
-    projectPromote: (input, binding) =>
-      run(gateway, 'project.promote', input, binding, (assertEffectCurrent) =>
+    projectPromote: (input) =>
+      run(gateway, 'project.promote', input, () =>
         executors.promoteProjectState(
           database(),
           input.workspaceId,
           input.projectId,
           input.principal,
-          { confirmed: input.confirmed, expectedVersion: input.expectedVersion },
-          assertEffectCurrent
+          { confirmed: input.confirmed, expectedVersion: input.expectedVersion }
         )
       ),
-    projectReorder: (input, binding) =>
-      run(gateway, 'project.reorder', input, binding, (assertEffectCurrent) =>
-        executors.reorderProjects(
-          database(),
-          input.workspaceId,
-          input.principal,
-          input.projectIds,
-          assertEffectCurrent
-        )
+    projectReorder: (input) =>
+      run(gateway, 'project.reorder', input, () =>
+        executors.reorderProjects(database(), input.workspaceId, input.principal, input.projectIds)
       ),
-    projectUpdate: (input, binding) =>
-      run(gateway, 'project.update', input, binding, (assertEffectCurrent) =>
-        executors.updateProject(
-          database(),
-          input.workspaceId,
-          input.projectId,
-          input.principal,
-          {
-            ...(input.accent !== undefined ? { accent: input.accent } : {}),
-            ...(input.iconKey !== undefined ? { iconKey: input.iconKey } : {}),
-            ...(input.name !== undefined ? { name: input.name } : {}),
-            ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
-          },
-          assertEffectCurrent
-        )
+    projectUpdate: (input) =>
+      run(gateway, 'project.update', input, () =>
+        executors.updateProject(database(), input.workspaceId, input.projectId, input.principal, {
+          ...(input.accent !== undefined ? { accent: input.accent } : {}),
+          ...(input.iconKey !== undefined ? { iconKey: input.iconKey } : {}),
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
+        })
       ),
-    projectVisibilitySet: (input, binding) =>
-      run(gateway, 'project.visibility.set', input, binding, (assertEffectCurrent) =>
+    projectVisibilitySet: (input) =>
+      run(gateway, 'project.visibility.set', input, () =>
         executors.setProjectVisibility(
           database(),
           input.workspaceId,
           input.projectId,
           input.principal,
-          input.visibility,
-          assertEffectCurrent
+          input.visibility
         )
       ),
-    workspaceReopen: (input, binding) =>
-      run(
-        gateway,
-        'config.workspace.reopen',
-        { ...input, includeArchived: true },
-        binding,
-        (assertEffectCurrent) =>
-          executors.reopenWorkspace(
-            database(),
-            input.workspaceId,
-            input.principal,
-            assertEffectCurrent
-          )
+    workspaceReopen: (input) =>
+      run(gateway, 'config.workspace.reopen', { ...input, includeArchived: true }, () =>
+        executors.reopenWorkspace(database(), input.workspaceId, input.principal)
       ),
-    workspaceArchive: (input, binding) =>
+    workspaceArchive: (input) =>
       input.confirmed !== true
         ? Promise.resolve({
             failure: {
@@ -397,27 +324,16 @@ export function createManagementOperations(
             },
             ok: false as const,
           })
-        : run(gateway, 'config.workspace.archive', input, binding, async (assertEffectCurrent) => {
-            await executors.archiveWorkspace(
-              database(),
-              input.workspaceId,
-              input.principal,
-              assertEffectCurrent
-            )
+        : run(gateway, 'config.workspace.archive', input, async () => {
+            await executors.archiveWorkspace(database(), input.workspaceId, input.principal)
             return null
           }),
-    workspaceUpdate: (input, binding) =>
-      run(gateway, 'config.workspace.update', input, binding, (assertEffectCurrent) =>
-        executors.updateWorkspace(
-          database(),
-          input.workspaceId,
-          input.principal,
-          {
-            expectedVersion: input.expectedVersion,
-            update: input.update,
-          },
-          assertEffectCurrent
-        )
+    workspaceUpdate: (input) =>
+      run(gateway, 'config.workspace.update', input, () =>
+        executors.updateWorkspace(database(), input.workspaceId, input.principal, {
+          expectedVersion: input.expectedVersion,
+          update: input.update,
+        })
       ),
   })
 }

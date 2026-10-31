@@ -1070,8 +1070,7 @@ bun scripts/evidence-candidate-certification.mjs --json
 bun scripts/evidence-candidate-certification.mjs --run --json \
   --base 85be87e3f9e9da0d5cde917c4faf37b7b364b693 \
   --database-url "postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:55473/agent_hq?sslmode=disable" \
-  --database-migration-url "postgresql://agent_hq_local_migration:agent_hq_local_migration@127.0.0.1:55473/agent_hq?sslmode=disable" \
-  --control-plane-source <a control-plane checkout at 1aa42ff20c7fe1b0d9cc484983a7a631f4589746>
+  --database-migration-url "postgresql://agent_hq_local_migration:agent_hq_local_migration@127.0.0.1:55473/agent_hq?sslmode=disable"
 
 # the disposable-integration journey on its own
 bun scripts/evidence-candidate-certification.mjs --run \

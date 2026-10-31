@@ -1,20 +1,16 @@
-// Workspace settings › Connections › Cloud (ADR 0013). Lazy: loaded only
-// when the Connections section opens. Cloud connections are connector
-// credentials held in the Control Plane vault for cloud executions; local
-// runs keep using the device bindings above. The secret is write-only: it
-// lives in a password field until it is sent once, is cleared on every
-// outcome, and no list or response ever carries it back.
-import type {
-  AgentHqApiClient,
-  ApiCloudConnection,
-  ApiCloudConnectionsResponse,
-} from '@adea-ai/api-client'
+// Workspace settings › Connections › Provider keys. Lazy: loaded only when the
+// Connections section opens. Provider keys are model provider API keys held in
+// the vault of the Pi host on the workspace's machine; only the desktop app on
+// that machine answers for them, and no key is ever stored in the cloud. The
+// secret is write-only: it lives in a password field until it is sent once, is
+// cleared on every outcome, and no list or response ever carries it back.
+import type { AgentHqApiClient, ApiProviderKey, ApiProviderKeysResponse } from '@adea-ai/api-client'
 import { settledData } from '@adea-ai/data'
 import {
-  useCloudConnectionsQuery,
-  useCreateCloudConnectionMutation,
-  useRevokeCloudConnectionMutation,
-  useRotateCloudConnectionMutation,
+  useProviderKeysQuery,
+  useCreateProviderKeyMutation,
+  useRevokeProviderKeyMutation,
+  useRotateProviderKeyMutation,
 } from '@adea-ai/data/control-plane'
 import {
   SettingsField,
@@ -41,23 +37,23 @@ import { For, Show, createSignal } from 'solid-js'
 
 import {
   canChangeConnection,
-  cloudConnectionDraftProblem,
+  providerKeyDraftProblem,
   connectionDetail,
   connectionStatusLabel,
   connectionStatusTone,
   controlPlaneActionNotice,
-  controlPlaneLoadNotice,
+  providerKeysLoadNotice,
   defaultConnectorRef,
   secretProblem,
 } from './control-plane-settings-model'
 
 type Notice = Readonly<{ tone: 'alert' | 'status'; text: string }>
 
-const CLOUD_TITLE = 'Cloud'
-const CLOUD_HELP =
-  'Connector credentials cloud agents use, kept in the Control Plane vault. A secret is sent once and never shown again.'
+const TITLE = 'Provider keys'
+const HELP =
+  "Model provider API keys, kept in this workspace's machine vault and never in the cloud. A key is sent once and never shown again."
 
-export default function CloudConnectionsPane(props: {
+export default function ProviderKeysPane(props: {
   client?: AgentHqApiClient
   workspaceId: string
 }) {
@@ -65,31 +61,31 @@ export default function CloudConnectionsPane(props: {
     <Show
       when={props.client}
       fallback={
-        <SettingsSection title={CLOUD_TITLE} help={CLOUD_HELP}>
+        <SettingsSection title={TITLE} help={HELP}>
           <EmptyDescription role="status">
-            Cloud connections are unavailable in this view.
+            Provider keys are unavailable in this view.
           </EmptyDescription>
         </SettingsSection>
       }
     >
-      {(client) => <CloudConnectionsContent client={client()} workspaceId={props.workspaceId} />}
+      {(client) => <ProviderKeysContent client={client()} workspaceId={props.workspaceId} />}
     </Show>
   )
 }
 
-function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId: string }) {
+function ProviderKeysContent(props: { client: AgentHqApiClient; workspaceId: string }) {
   const workspaceId = () => props.workspaceId
-  const connections = useCloudConnectionsQuery(props.client, workspaceId)
-  const create = useCreateCloudConnectionMutation(props.client, workspaceId)
-  const rotate = useRotateCloudConnectionMutation(props.client, workspaceId)
-  const revoke = useRevokeCloudConnectionMutation(props.client, workspaceId)
+  const connections = useProviderKeysQuery(props.client, workspaceId)
+  const create = useCreateProviderKeyMutation(props.client, workspaceId)
+  const rotate = useRotateProviderKeyMutation(props.client, workspaceId)
+  const revoke = useRevokeProviderKeyMutation(props.client, workspaceId)
   const [notice, setNotice] = createSignal<Notice>()
   const [adding, setAdding] = createSignal(false)
   const [provider, setProvider] = createSignal('')
   const [connectorRef, setConnectorRef] = createSignal('')
   const [secret, setSecret] = createSignal('')
 
-  const page = (): ApiCloudConnectionsResponse | undefined => settledData(connections)
+  const page = (): ApiProviderKeysResponse | undefined => settledData(connections)
   const canManage = () => Boolean(page()?.canManage)
   const busy = () => create.isPending || rotate.isPending || revoke.isPending
 
@@ -102,7 +98,7 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
 
   const submitAdd = () => {
     const draft = { connectorRef: connectorRef(), provider: provider(), secret: secret() }
-    const problem = cloudConnectionDraftProblem(draft)
+    const problem = providerKeyDraftProblem(draft)
     if (problem) {
       setNotice({ tone: 'alert', text: problem })
       return
@@ -119,10 +115,10 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
         onError: (error) =>
           setNotice({
             tone: 'alert',
-            text: controlPlaneActionNotice('Adding the cloud connection', error),
+            text: controlPlaneActionNotice('Adding the provider key', error),
           }),
         onSuccess: () => {
-          setNotice({ tone: 'status', text: `${name} cloud connection added.` })
+          setNotice({ tone: 'status', text: `${name} key added.` })
           closeAdd()
         },
         onSettled: () => {
@@ -134,7 +130,7 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
     )
   }
 
-  const submitRotate = (connection: ApiCloudConnection, value: string, done: () => void) => {
+  const submitRotate = (connection: ApiProviderKey, value: string, done: () => void) => {
     const problem = secretProblem(value)
     if (problem) {
       setNotice({ tone: 'alert', text: problem })
@@ -162,7 +158,7 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
     )
   }
 
-  const submitRevoke = (connection: ApiCloudConnection) => {
+  const submitRevoke = (connection: ApiProviderKey) => {
     setNotice(undefined)
     revoke.mutate(
       { credentialId: connection.credentialId },
@@ -172,8 +168,7 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
             tone: 'alert',
             text: controlPlaneActionNotice(`Revoking ${connection.provider}`, error),
           }),
-        onSuccess: () =>
-          setNotice({ tone: 'status', text: `${connection.provider} cloud connection revoked.` }),
+        onSuccess: () => setNotice({ tone: 'status', text: `${connection.provider} key revoked.` }),
       }
     )
   }
@@ -181,8 +176,8 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
   return (
     <>
       <SettingsSection
-        title={CLOUD_TITLE}
-        help={CLOUD_HELP}
+        title={TITLE}
+        help={HELP}
         action={
           <Show when={canManage() && !adding()}>
             <Button
@@ -193,7 +188,7 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
                 setAdding(true)
               }}
             >
-              Add cloud connection…
+              Add provider key…
             </Button>
           </Show>
         }
@@ -203,8 +198,8 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
           fallback={
             <EmptyDescription role="status">
               {connections.isPending
-                ? 'Loading cloud connections…'
-                : controlPlaneLoadNotice('Cloud connections', connections.error)}
+                ? 'Loading provider keys…'
+                : providerKeysLoadNotice(connections.error)}
             </EmptyDescription>
           }
         >
@@ -213,7 +208,7 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
               when={current().connections.length > 0}
               fallback={
                 <EmptyDescription role="status">
-                  No cloud connections yet. Cloud agents run without connector credentials.
+                  No provider keys on this machine yet. Add one to register a model connection.
                 </EmptyDescription>
               }
             >
@@ -234,7 +229,7 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
       </SettingsSection>
       <Show when={canManage() && adding()}>
         <form
-          aria-label="Add a cloud connection"
+          aria-label="Add a provider key"
           autocomplete="off"
           onSubmit={(event) => {
             event.preventDefault()
@@ -242,14 +237,14 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
           }}
         >
           <SettingsSection
-            title="Add a cloud connection"
-            help="The secret goes to the vault once. Adea keeps only the connection's id, provider and status."
+            title="Add a provider key"
+            help="The key goes to this machine's vault once. Adea never stores it."
           >
-            <SettingsField label="Provider" htmlFor="cloud-connection-provider">
+            <SettingsField label="Provider" htmlFor="provider-key-provider">
               <Input
-                id="cloud-connection-provider"
+                id="provider-key-provider"
                 maxLength={128}
-                placeholder="github"
+                placeholder="openai"
                 autocomplete="off"
                 value={provider()}
                 onInput={(event) => setProvider(event.currentTarget.value)}
@@ -258,20 +253,20 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
             <SettingsField
               label="Connector reference"
               description="Defaults to connector:<provider>."
-              htmlFor="cloud-connection-connector"
+              htmlFor="provider-key-connector"
             >
               <Input
-                id="cloud-connection-connector"
+                id="provider-key-connector"
                 maxLength={256}
-                placeholder={defaultConnectorRef(provider().trim() || 'github')}
+                placeholder={defaultConnectorRef(provider().trim() || 'openai')}
                 autocomplete="off"
                 value={connectorRef()}
                 onInput={(event) => setConnectorRef(event.currentTarget.value)}
               />
             </SettingsField>
-            <SettingsField label="Secret" htmlFor="cloud-connection-secret">
+            <SettingsField label="Secret" htmlFor="provider-key-secret">
               <Input
-                id="cloud-connection-secret"
+                id="provider-key-secret"
                 type="password"
                 autocomplete="new-password"
                 spellcheck={false}
@@ -282,7 +277,7 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
             </SettingsField>
             <div class="flex items-center gap-2 p-4">
               <Button type="submit" disabled={create.isPending}>
-                {create.isPending ? 'Adding…' : 'Add connection'}
+                {create.isPending ? 'Adding…' : 'Add key'}
               </Button>
               <Button type="button" variant="ghost" onClick={closeAdd}>
                 Cancel
@@ -309,9 +304,9 @@ function CloudConnectionsContent(props: { client: AgentHqApiClient; workspaceId:
 function ConnectionRow(props: {
   busy: boolean
   canManage: boolean
-  connection: ApiCloudConnection
-  onRevoke: (connection: ApiCloudConnection) => void
-  onRotate: (connection: ApiCloudConnection, secret: string, done: () => void) => void
+  connection: ApiProviderKey
+  onRevoke: (connection: ApiProviderKey) => void
+  onRotate: (connection: ApiProviderKey, secret: string, done: () => void) => void
 }) {
   const [rotating, setRotating] = createSignal(false)
   const [secret, setSecret] = createSignal('')
@@ -346,25 +341,23 @@ function ConnectionRow(props: {
                 type="button"
                 variant="ghost"
                 size="sm"
-                aria-label={`Revoke the ${props.connection.provider} cloud connection`}
+                aria-label={`Revoke the ${props.connection.provider} key`}
                 disabled={props.busy}
               >
                 Revoke
               </AlertDialogTrigger>
               <AlertDialogContent>
                 <AlertDialogHeader>
-                  <AlertDialogTitle>
-                    Revoke the {props.connection.provider} connection?
-                  </AlertDialogTitle>
+                  <AlertDialogTitle>Revoke the {props.connection.provider} key?</AlertDialogTitle>
                   <AlertDialogDescription>
-                    The vault revokes every secret revision and outstanding lease at once. Cloud
-                    agents in this workspace lose access to {props.connection.connectorRef}. This
-                    cannot be undone; add a new connection to restore access.
+                    This machine's vault revokes every revision of the key and its outstanding
+                    leases at once, and model connections that use it stop working. This cannot be
+                    undone; add a new key to restore access.
                   </AlertDialogDescription>
                 </AlertDialogHeader>
                 <AlertDialogFooter>
                   <AlertDialogCancel as={Button} type="button" variant="outline">
-                    Keep connection
+                    Keep key
                   </AlertDialogCancel>
                   <AlertDialogAction
                     as={Button}
@@ -392,7 +385,7 @@ function ConnectionRow(props: {
           <SettingsRow
             orientation="vertical"
             label={`New ${props.connection.provider} secret`}
-            help="Stores the new secret as the next revision of this connection."
+            help="Stores the new key as the next revision on this machine."
           >
             <div class="flex items-center gap-2">
               <Input

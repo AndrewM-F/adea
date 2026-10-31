@@ -46,9 +46,10 @@ updatedAt, revision }`, where `source` is `user` or `agent`.
 
 ### Connections: git hosting credentials and harness accounts, per workspace
 
-Amended by [ADR 0013](0013-control-plane-workspace-mapping.md): a workspace may
-also hold cloud connections stored in the Control Plane credential vault for
-cloud executions; device-local bindings below are unchanged.
+Amended by [ADR 0013](0013-control-plane-workspace-mapping.md), which added
+cloud connections in the Control Plane credential vault and withdrew them on
+2026-10-31; device-local bindings below are unchanged, and model provider keys
+stay in the vault of the Pi host on the workspace's machine.
 
 - A **connection** binds a workspace to credential material the user already
   holds. Two kinds land first:

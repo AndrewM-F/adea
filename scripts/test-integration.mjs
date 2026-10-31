@@ -50,7 +50,6 @@ import { cleanupOwnedResources, runBounded } from './disposable-postgres-volume-
 import { proveSelfHostedAuthLifecycle } from './self-hosted-auth-lifecycle.ts'
 
 const root = resolve(import.meta.dirname, '..')
-const controlPlaneJoined = process.argv.includes('--control-plane-joined')
 
 /** Docker's answer when a network is not there. */
 const ABSENT_NETWORK = /no such network|not found/iu
@@ -392,18 +391,6 @@ const localDatabaseEnvironment = {
 }
 const localAuthDatabaseUrl = `postgresql://agent_hq_local_admin:agent_hq_local_admin@127.0.0.1:${identity.port}/agent_hq?sslmode=disable`
 
-// The opt-in joined proof (apps/web/test/control-plane-joined) mounts one pinned control-plane
-// checkout. It is not part of the default lanes: `--control-plane-joined` runs only that proof,
-// on this lane's provisioning, and a missing checkout fails the run instead of skipping it.
-
-const controlPlaneJoinedDirectory = resolve(root, 'apps', 'web', 'test', 'control-plane-joined')
-const controlPlaneSource = process.env.ADEA_CONTROL_PLANE_SOURCE
-if (controlPlaneJoined && !controlPlaneSource) {
-  throw new Error(
-    'ADEA_CONTROL_PLANE_SOURCE must name a checkout of the pinned control-plane revision (apps/web/test/control-plane-joined/control-plane-source.json)'
-  )
-}
-
 function run(command, args, environment, cwd = root) {
   const result = spawnSync(command, args, {
     cwd,
@@ -623,66 +610,49 @@ try {
     )
   }
 
-  if (controlPlaneJoined) {
-    // Run from the control-plane checkout so its sources compile under its own TypeScript
-    // configuration (decorators); the Adea modules load by relative path from this directory.
+  await runTest(
+    'bun',
+    [
+      '--conditions=react-server',
+      'test',
+      '--timeout',
+      String(timeoutMs),
+      ...plan.packageFiles.map((file) => resolve(root, file)),
+    ],
+    environment
+  )
+  // The route flow imports the compiled @adea-ai/api-client entry (the package
+  // suites above read their own src relatively; the database entry is already
+  // built before provisioning), so it must be built on a clean checkout before
+  // the route tests run. Like the builds above, this keeps integration
+  // runnable independently from a workspace-wide `vp run` build.
+  if (plan.routeFiles.length > 0) {
+    run('bun', ['run', '--cwd', 'packages/api-client', 'build'], process.env)
+    // Data consumers import packages/data/src, whose state dependency resolves
+    // through its compiled package entry under the react-server condition.
+    run('bun', ['run', '--cwd', 'packages/state', 'build'], process.env)
+    // The apps/web route-flow tests run under the react-server export condition, which the runner
+    // supplies: the route modules carry the `server-only` marker and cannot initialize under bun's
+    // default conditions. The shared database environment and the same latency-sized ceiling apply.
+    // These files install different `mock.module` route/auth seams, so per-file workers keep the
+    // route contracts and their module registries from leaking into one another.
+    // Route modules reach `.tsx` through `@adea-ai/data` and the workspace UI. Bun's default JSX transform compiles those as
+    // automatic dev JSX, which solid-js cannot link (no `jsxDEV`), so this run loads the same Solid transform
+    // the package `test` scripts pass with `--preload` (the root bunfig preload line is pinned by the target guard).
     await runTest(
       'bun',
       [
         'test',
+        '--parallel',
         '--conditions=react-server',
+        '--preload',
+        '@adea-ai/ui/testing/solid-transform',
         '--timeout',
         String(timeoutMs),
-        controlPlaneJoinedDirectory,
-      ],
-      { ...environment, ADEA_CONTROL_PLANE_SOURCE: controlPlaneSource },
-      controlPlaneSource
-    )
-  } else {
-    await runTest(
-      'bun',
-      [
-        '--conditions=react-server',
-        'test',
-        '--timeout',
-        String(timeoutMs),
-        ...plan.packageFiles.map((file) => resolve(root, file)),
+        ...plan.routeFiles.map((file) => resolve(root, file)),
       ],
       environment
     )
-    // The route flow imports the compiled @adea-ai/api-client entry (the package
-    // suites above read their own src relatively; the database entry is already
-    // built before provisioning), so it must be built on a clean checkout before
-    // the route tests run. Like the builds above, this keeps integration
-    // runnable independently from a workspace-wide `vp run` build.
-    if (plan.routeFiles.length > 0) {
-      run('bun', ['run', '--cwd', 'packages/api-client', 'build'], process.env)
-      // Data consumers import packages/data/src, whose state dependency resolves
-      // through its compiled package entry under the react-server condition.
-      run('bun', ['run', '--cwd', 'packages/state', 'build'], process.env)
-      // The apps/web route-flow tests run under the react-server export condition, which the runner
-      // supplies: the route modules carry the `server-only` marker and cannot initialize under bun's
-      // default conditions. The shared database environment and the same latency-sized ceiling apply.
-      // These files install different `mock.module` route/auth seams, so per-file workers keep the
-      // route contracts and their module registries from leaking into one another.
-      // Route modules reach `.tsx` through `@adea-ai/data` and the workspace UI. Bun's default JSX transform compiles those as
-      // automatic dev JSX, which solid-js cannot link (no `jsxDEV`), so this run loads the same Solid transform
-      // the package `test` scripts pass with `--preload` (the root bunfig preload line is pinned by the target guard).
-      await runTest(
-        'bun',
-        [
-          'test',
-          '--parallel',
-          '--conditions=react-server',
-          '--preload',
-          '@adea-ai/ui/testing/solid-transform',
-          '--timeout',
-          String(timeoutMs),
-          ...plan.routeFiles.map((file) => resolve(root, file)),
-        ],
-        environment
-      )
-    }
   }
 } catch (error) {
   primaryFailure = error

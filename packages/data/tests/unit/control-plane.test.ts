@@ -18,13 +18,13 @@ function recordingClient() {
     }
   const api = {
     changeWorkspaceCatalogLifecycle: record('lifecycle'),
-    createCloudConnection: record('create'),
-    listCloudConnections: record('connections'),
+    createProviderKey: record('create'),
+    listProviderKeys: record('connections'),
     listWorkspaceAgentProfiles: record('profiles'),
     listWorkspaceSkills: record('skills'),
     publishWorkspaceSkill: record('publish'),
-    revokeCloudConnection: record('revoke'),
-    rotateCloudConnection: record('rotate'),
+    revokeProviderKey: record('revoke'),
+    rotateProviderKey: record('rotate'),
   } as unknown as AgentHqApiClient
   return { api, calls }
 }
@@ -53,19 +53,19 @@ describe('control plane query contracts', () => {
       'control-plane',
       'agent-profiles',
     ])
-    expect(controlPlaneQueryKeys.cloudConnections('w')).toEqual([
+    expect(controlPlaneQueryKeys.providerKeys('w')).toEqual([
       'workspaces',
       'w',
       'control-plane',
-      'cloud-connections',
+      'provider-keys',
     ])
     expect(controlPlaneQueryOptions.skills(api, undefined).enabled).toBe(false)
-    expect(controlPlaneQueryOptions.cloudConnections(api, 'w', false).enabled).toBe(false)
+    expect(controlPlaneQueryOptions.providerKeys(api, 'w', false).enabled).toBe(false)
     // A refusal (unconfigured deployment, missing route) is a state, not a retry loop.
     expect(controlPlaneQueryOptions.skills(api, 'w').retry).toBe(false)
     await controlPlaneQueryOptions.skills(api, 'w').queryFn()
     await controlPlaneQueryOptions.agentProfiles(api, 'w').queryFn()
-    await controlPlaneQueryOptions.cloudConnections(api, 'w').queryFn()
+    await controlPlaneQueryOptions.providerKeys(api, 'w').queryFn()
     expect(calls).toEqual([
       ['skills', 'w'],
       ['profiles', 'w'],
@@ -94,19 +94,19 @@ describe('control plane query contracts', () => {
       manifest: { semanticVersion: '1.0.0' },
     })
     await publish.onSuccess()
-    const create = controlPlaneMutationOptions.createCloudConnection(api, queryClient, 'w')
+    const create = controlPlaneMutationOptions.createProviderKey(api, queryClient, 'w')
     await create.mutationFn({
-      connectorRef: 'connector:github',
-      provider: 'github',
+      connectorRef: 'openai:default',
+      provider: 'openai',
       secret: 's3cr3t-value',
     })
     await create.onSuccess()
-    const rotate = controlPlaneMutationOptions.rotateCloudConnection(api, queryClient, 'w')
+    const rotate = controlPlaneMutationOptions.rotateProviderKey(api, queryClient, 'w')
     await rotate.mutationFn({
       credentialId: 'crd_1',
       input: { expectedRevision: 1, secret: 's3cr3t-value' },
     })
-    const revoke = controlPlaneMutationOptions.revokeCloudConnection(api, queryClient, 'w')
+    const revoke = controlPlaneMutationOptions.revokeProviderKey(api, queryClient, 'w')
     await revoke.mutationFn({ credentialId: 'crd_1' })
     await revoke.onSuccess()
 
@@ -121,9 +121,9 @@ describe('control plane query contracts', () => {
       'create',
       'w',
       {
-        connectorRef: 'connector:github',
+        connectorRef: 'openai:default',
         idempotencyKey: expect.stringMatching(/^adea-/u),
-        provider: 'github',
+        provider: 'openai',
         secret: 's3cr3t-value',
       },
     ])
@@ -132,8 +132,8 @@ describe('control plane query contracts', () => {
     expect(invalidated).toEqual([
       controlPlaneQueryKeys.agentProfiles('w'),
       controlPlaneQueryKeys.skills('w'),
-      controlPlaneQueryKeys.cloudConnections('w'),
-      controlPlaneQueryKeys.cloudConnections('w'),
+      controlPlaneQueryKeys.providerKeys('w'),
+      controlPlaneQueryKeys.providerKeys('w'),
     ])
     // Mutations carrying a secret are not kept in the mutation cache.
     expect(create.gcTime).toBe(0)

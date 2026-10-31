@@ -9,11 +9,12 @@ function record(method: string, path: string, body: unknown) {
 }
 
 /**
- * An in-memory stand-in for Adea's workspace Skills and Cloud connections
- * routes, for the settings harness. `scoped` serves a workspace skill, a
- * read-only system skill and the cloud connections it holds; `unavailable`
- * answers every route the way a deployment without a signing key does
- * (`503 CONTROL_PLANE_UNAVAILABLE`). Each request's
+ * An in-memory stand-in for Adea's workspace Skills routes and the desktop
+ * app's provider key answers, for the settings harness. `scoped` serves a
+ * workspace skill, a read-only system skill and the machine's provider keys;
+ * `unavailable` answers the Skills routes the way a deployment without a
+ * signing key does (`503 CONTROL_PLANE_UNAVAILABLE`) and provider keys the way
+ * a page outside the desktop app does (no route, `404`). Each request's
  * method, path and body are appended to `data-requests` on the harness root
  * so the spec can assert what left the page.
  */
@@ -22,10 +23,10 @@ export function controlPlaneSettingsClient(mode: 'scoped' | 'unavailable'): Agen
   let skillLifecycle = 'published'
   const connections: Record<string, unknown>[] = [
     {
-      connectorRef: 'connector:github',
+      connectorRef: 'openai:default',
       createdAt: '2026-10-06T12:00:00.000Z',
       credentialId: 'crd_01JABCDEF0123456789ABCDEFG',
-      provider: 'github',
+      provider: 'openai',
       revision,
       status: 'active',
     },
@@ -81,6 +82,8 @@ export function controlPlaneSettingsClient(mode: 'scoped' | 'unavailable'): Agen
           ? { ...body, secret: `<${body.secret.length} characters>` }
           : body
       )
+      if (mode === 'unavailable' && url.pathname.includes('/provider-keys'))
+        return Response.json({ code: 'NOT_FOUND' }, { status: 404 })
       if (mode === 'unavailable')
         return Response.json(
           { code: 'CONTROL_PLANE_UNAVAILABLE', message: 'Control Plane is not configured' },
@@ -102,9 +105,9 @@ export function controlPlaneSettingsClient(mode: 'scoped' | 'unavailable'): Agen
         skillLifecycle = 'deprecated'
         return Response.json({ changed: [], item: skills().items[0] })
       }
-      if (path === 'cloud-connections' && method === 'GET')
+      if (path === 'provider-keys' && method === 'GET')
         return Response.json({ canManage: true, connections })
-      if (path === 'cloud-connections' && method === 'POST') {
+      if (path === 'provider-keys' && method === 'POST') {
         const connection = {
           connectorRef: String(body?.connectorRef),
           createdAt: '2026-10-06T13:00:00.000Z',

@@ -1,32 +1,22 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { createHash } from 'node:crypto'
 
 import {
   parseCatalogLifecycle,
-  parseCloudConnectionCreate,
-  parseCloudConnectionRotate,
   parseListQuery,
   parseSkillPublish,
 } from '../src/server/control-plane-admin-request'
 import {
   handleCatalogLifecycle,
   handleCatalogList,
-  handleCloudConnectionCreate,
-  handleCloudConnectionRevoke,
-  handleCloudConnectionRotate,
-  handleCloudConnectionsList,
   handleSkillPublish,
   type AdminRouteDependencies,
 } from '../src/server/control-plane-admin-routes'
-import { canonicalJson } from '../src/server/control-plane-client'
-import { CLOUD_CONNECTION_SECRET_FIELDS } from '../src/server/control-plane-credentials-proxy'
 import type { WorkspacePrincipalResolution } from '../src/server/workspace-principal'
 
 const WSP = 'wsp_01JABCDEF0123456789ABCDEFG'
 const SKILL = 'skl_01JABCDEF0123456789ABCDEFG'
 const SKILL_VERSION = 'skv_01JABCDEF0123456789ABCDEFG'
 const PROFILE = 'prf_01JABCDEF0123456789ABCDEFG'
-const CREDENTIAL = 'crd_01JABCDEF0123456789ABCDEFG'
 const ORIGIN = 'https://control-plane.example'
 const KEY = 'idempotency-key-0001'
 /** Inert canary standing in for a real secret; it must never come back out. */
@@ -84,17 +74,6 @@ const skillVersion = {
   skillId: SKILL,
   skillVersionId: SKILL_VERSION,
 }
-const credentialRecord = {
-  connectorRef: 'connector:github',
-  createdAt: '2026-10-06T12:00:00.000Z',
-  createdBy: 'svc_agent-hq',
-  credentialId: CREDENTIAL,
-  provider: 'github',
-  revision: 1,
-  status: 'active',
-  workspaceId: WSP,
-}
-
 /** A Control Plane double answering by path with the real response identity. */
 function controlPlane(
   answer: (path: string, body: Record<string, unknown>) => Response = defaultAnswer
@@ -153,9 +132,7 @@ function defaultAnswer(path: string): Response {
       changed: [{ ...skillVersion, lifecycle: 'deprecated', revision: 3 }],
       skill: skillRecord,
     })
-  if (path === '/v1/credentials/list')
-    return envelope({ credentials: [credentialRecord], nextCursor: 'cur_abcdefgh' })
-  return envelope({ credential: credentialRecord })
+  throw new Error(`unexpected Control Plane path ${path}`)
 }
 
 const member: WorkspacePrincipalResolution = {
@@ -408,156 +385,6 @@ describe('workspace skills proxy', () => {
   })
 })
 
-describe('cloud connections proxy', () => {
-  test('creates with credential:write, hashes without the secret, and never echoes it', async () => {
-    const readCalls = captureConsole()
-    const upstream = controlPlane()
-    const response = await handleCloudConnectionCreate(
-      request('/api/workspaces/adea-ws-1/cloud-connections', {
-        connectorRef: 'connector:github',
-        idempotencyKey: KEY,
-        provider: 'github',
-        secret: CANARY,
-      }),
-      'adea-ws-1',
-      dependencies('admin', {
-        environment: await scopedEnvironment(),
-        fetchImpl: upstream.fetchImpl,
-      })
-    )
-    expect(response.status).toBe(201)
-    const text = await response.text()
-    expect(text).not.toContain(CANARY)
-    expect(text).not.toContain(CANARY.slice(0, 12))
-    expect(JSON.parse(text)).toEqual({
-      connection: {
-        connectorRef: 'connector:github',
-        createdAt: '2026-10-06T12:00:00.000Z',
-        credentialId: CREDENTIAL,
-        provider: 'github',
-        revision: 1,
-        status: 'active',
-      },
-    })
-    expect(response.headers.get('cache-control')).toBe('private, no-store')
-
-    const [hop] = upstream.requests
-    expect(hop?.url).toBe('/v1/credentials/create')
-    expect(claims(hop!.authorization)).toMatchObject({
-      scopes: ['credential:write'],
-      workspaceIds: [WSP],
-    })
-    // The secret is forwarded exactly once, in the payload, and nowhere else.
-    expect(JSON.stringify(hop?.body).split(CANARY)).toHaveLength(2)
-    expect(hop?.body.payload).toEqual({
-      connectorRef: 'connector:github',
-      provider: 'github',
-      secret: CANARY,
-    })
-    expect(hop?.body.payloadHash).toBe(
-      createHash('sha256')
-        .update(canonicalJson({ connectorRef: 'connector:github', provider: 'github' }))
-        .digest('hex')
-    )
-    expect(readCalls()).not.toContain(CANARY)
-  })
-
-  test('rotation, revocation and listing never return secret material', async () => {
-    const readCalls = captureConsole()
-    const upstream = controlPlane()
-    const deps = dependencies('admin', {
-      environment: await scopedEnvironment(),
-      fetchImpl: upstream.fetchImpl,
-    })
-    const rotated = await handleCloudConnectionRotate(
-      request(`/api/workspaces/adea-ws-1/cloud-connections/${CREDENTIAL}/rotate`, {
-        expectedRevision: 1,
-        idempotencyKey: KEY,
-        secret: CANARY,
-      }),
-      'adea-ws-1',
-      CREDENTIAL,
-      deps
-    )
-    const revoked = await handleCloudConnectionRevoke(
-      request(`/api/workspaces/adea-ws-1/cloud-connections/${CREDENTIAL}/revoke`, {
-        idempotencyKey: KEY,
-      }),
-      'adea-ws-1',
-      CREDENTIAL,
-      deps
-    )
-    const listed = await handleCloudConnectionsList(
-      request('/api/workspaces/adea-ws-1/cloud-connections'),
-      'adea-ws-1',
-      deps
-    )
-    for (const response of [rotated, revoked, listed]) {
-      expect(response.status).toBe(200)
-      expect(await response.text()).not.toContain(CANARY.slice(0, 12))
-    }
-    const [rotate, revoke, list] = upstream.requests
-    expect(rotate?.body.payload).toEqual({
-      credentialId: CREDENTIAL,
-      expectedRevision: 1,
-      secret: CANARY,
-    })
-    expect(rotate?.body.payloadHash).toBe(
-      createHash('sha256')
-        .update(canonicalJson({ credentialId: CREDENTIAL, expectedRevision: 1 }))
-        .digest('hex')
-    )
-    expect(revoke?.body.payload).toEqual({ credentialId: CREDENTIAL })
-    expect(claims(revoke!.authorization).scopes).toEqual(['credential:write'])
-    expect(claims(list!.authorization).scopes).toEqual(['credential:read'])
-    expect(list?.body.operation).toBe('credential.list')
-    expect(readCalls()).not.toContain(CANARY)
-  })
-
-  test('a failed create logs no secret and returns no upstream text', async () => {
-    const readCalls = captureConsole()
-    const upstream = controlPlane(() =>
-      Response.json(
-        {
-          error: {
-            class: 'conflict',
-            code: 'CREDENTIAL_EXISTS',
-            message: `duplicate ${CANARY}`,
-            retryable: false,
-            source: 'persistence',
-          },
-          echo: CANARY,
-        },
-        { status: 409 }
-      )
-    )
-    const response = await handleCloudConnectionCreate(
-      request('/api/workspaces/adea-ws-1/cloud-connections', {
-        connectorRef: 'connector:github',
-        idempotencyKey: KEY,
-        provider: 'github',
-        secret: CANARY,
-      }),
-      'adea-ws-1',
-      dependencies('admin', {
-        environment: await scopedEnvironment(),
-        fetchImpl: upstream.fetchImpl,
-      })
-    )
-    expect(response.status).toBe(409)
-    const text = await response.text()
-    expect(JSON.parse(text)).toMatchObject({ code: 'CREDENTIAL_EXISTS' })
-    expect(text).not.toContain(CANARY)
-    const logged = readCalls()
-    expect(logged).toContain('control_plane.admin.failed')
-    expect(logged).not.toContain(CANARY)
-  })
-
-  test('names the secret field for redaction', () => {
-    expect(CLOUD_CONNECTION_SECRET_FIELDS).toEqual(['secret'])
-  })
-})
-
 describe('fail closed', () => {
   test('foreign-workspace records and secret-bearing replies cannot cross the product boundary', async () => {
     const environment = await scopedEnvironment()
@@ -577,21 +404,15 @@ describe('fail closed', () => {
         },
       },
       {
-        kind: 'credential',
-        data: {
-          credentials: [{ ...credentialRecord, workspaceId: 'wsp_01JABCDEF0123456789ABCDEFH' }],
-        },
+        kind: 'skill',
+        data: { items: [{ skill: { ...skillRecord, secret: CANARY } }], page: {} },
       },
-      { kind: 'credential', data: { credentials: [{ ...credentialRecord, secret: CANARY }] } },
     ]
     for (const entry of cases) {
       const readCalls = captureConsole()
       const upstream = controlPlane(() => envelope(entry.data))
       const deps = dependencies('member', { environment, fetchImpl: upstream.fetchImpl })
-      const response =
-        entry.kind === 'skill'
-          ? await handleCatalogList('skill', request('/skills'), 'adea-ws-1', deps)
-          : await handleCloudConnectionsList(request('/cloud-connections'), 'adea-ws-1', deps)
+      const response = await handleCatalogList('skill', request('/skills'), 'adea-ws-1', deps)
       expect(response.status).toBe(503)
       const body = await response.text()
       expect(body).not.toContain(CANARY)
@@ -611,21 +432,6 @@ describe('fail closed', () => {
       handleCatalogList(
         'profile',
         request('/api/workspaces/adea-ws-1/skills/profiles'),
-        'adea-ws-1',
-        deps
-      ),
-      handleCloudConnectionsList(
-        request('/api/workspaces/adea-ws-1/cloud-connections'),
-        'adea-ws-1',
-        deps
-      ),
-      handleCloudConnectionCreate(
-        request('/api/workspaces/adea-ws-1/cloud-connections', {
-          connectorRef: 'connector:github',
-          idempotencyKey: KEY,
-          provider: 'github',
-          secret: CANARY,
-        }),
         'adea-ws-1',
         deps
       ),
@@ -651,8 +457,9 @@ describe('fail closed', () => {
 
   test('an unconfigured or unmapped deployment fails closed as unavailable', async () => {
     const upstream = controlPlane()
-    const unconfigured = await handleCloudConnectionsList(
-      request('/api/workspaces/adea-ws-1/cloud-connections'),
+    const unconfigured = await handleCatalogList(
+      'skill',
+      request('/api/workspaces/adea-ws-1/skills'),
       'adea-ws-1',
       dependencies('member', {
         environment: { CONTROL_PLANE_ORIGIN: ORIGIN },
@@ -710,34 +517,6 @@ function writes(deps: AdminRouteDependencies): Promise<Response>[] {
       PROFILE,
       deps
     ),
-    handleCloudConnectionCreate(
-      request('/api/workspaces/adea-ws-1/cloud-connections', {
-        connectorRef: 'connector:github',
-        idempotencyKey: KEY,
-        provider: 'github',
-        secret: CANARY,
-      }),
-      'adea-ws-1',
-      deps
-    ),
-    handleCloudConnectionRotate(
-      request(`/api/workspaces/adea-ws-1/cloud-connections/${CREDENTIAL}/rotate`, {
-        expectedRevision: 1,
-        idempotencyKey: KEY,
-        secret: CANARY,
-      }),
-      'adea-ws-1',
-      CREDENTIAL,
-      deps
-    ),
-    handleCloudConnectionRevoke(
-      request(`/api/workspaces/adea-ws-1/cloud-connections/${CREDENTIAL}/revoke`, {
-        idempotencyKey: KEY,
-      }),
-      'adea-ws-1',
-      CREDENTIAL,
-      deps
-    ),
   ]
 }
 
@@ -750,16 +529,9 @@ describe('route authorization', () => {
     })
     const responses = await Promise.all([
       handleCatalogList('skill', request('/api/workspaces/adea-ws-1/skills'), 'adea-ws-1', deps),
-      handleCloudConnectionsList(
-        request('/api/workspaces/adea-ws-1/cloud-connections'),
-        'adea-ws-1',
-        deps
-      ),
       ...writes(deps),
     ])
-    expect(responses.map((response) => response.status)).toEqual([
-      404, 404, 404, 404, 404, 404, 404, 404,
-    ])
+    expect(responses.map((response) => response.status)).toEqual([404, 404, 404, 404])
     expect(upstream.requests).toEqual([])
   })
 
@@ -770,15 +542,15 @@ describe('route authorization', () => {
       fetchImpl: upstream.fetchImpl,
     })
     const responses = await Promise.all(writes(deps))
-    expect(responses.map((response) => response.status)).toEqual([403, 403, 403, 403, 403, 403])
-    for (const response of responses) expect(await response.text()).not.toContain(CANARY)
+    expect(responses.map((response) => response.status)).toEqual([403, 403, 403])
     expect(upstream.requests).toEqual([])
     expect(
       deps.authorizations.filter((entry) => entry.startsWith('workspace.update'))
-    ).toHaveLength(6)
+    ).toHaveLength(3)
 
-    const listed = await handleCloudConnectionsList(
-      request('/api/workspaces/adea-ws-1/cloud-connections'),
+    const listed = await handleCatalogList(
+      'skill',
+      request('/api/workspaces/adea-ws-1/skills'),
       'adea-ws-1',
       deps
     )
@@ -800,8 +572,9 @@ describe('route authorization', () => {
       anonymous
     )
     expect(response.status).toBe(401)
-    const guarded = await handleCloudConnectionsList(
-      request('/api/workspaces/adea-ws-1/cloud-connections'),
+    const guarded = await handleCatalogList(
+      'skill',
+      request('/api/workspaces/adea-ws-1/skills'),
       'adea-ws-1',
       { ...anonymous, guard: () => new Response(null, { status: 403 }) }
     )
@@ -827,26 +600,6 @@ describe('route authorization', () => {
         'not-a-skill',
         deps
       ),
-      handleCloudConnectionRotate(
-        request('/api/workspaces/adea-ws-1/cloud-connections/crd_bad/rotate', {
-          expectedRevision: 1,
-          idempotencyKey: KEY,
-          secret: CANARY,
-        }),
-        'adea-ws-1',
-        'crd_bad',
-        deps
-      ),
-      handleCloudConnectionCreate(
-        request('/api/workspaces/adea-ws-1/cloud-connections', {
-          connectorRef: 'connector:github',
-          idempotencyKey: KEY,
-          provider: 'github',
-          secret: `${CANARY}\n`,
-        }),
-        'adea-ws-1',
-        deps
-      ),
       handleCatalogList(
         'skill',
         request('/api/workspaces/adea-ws-1/skills?cursor=nope'),
@@ -854,53 +607,13 @@ describe('route authorization', () => {
         deps
       ),
     ])
-    for (const response of responses) {
-      expect(response.status).toBe(400)
-      expect(await response.text()).not.toContain(CANARY)
-    }
+    for (const response of responses) expect(response.status).toBe(400)
     expect(upstream.requests).toEqual([])
   })
 })
 
 describe('strict request decoding', () => {
-  test('cloud connection create accepts exactly the contract fields', () => {
-    const now = Date.UTC(2026, 9, 6)
-    const valid = {
-      connectorRef: 'connector:github',
-      idempotencyKey: KEY,
-      provider: 'github',
-      secret: CANARY,
-    }
-    expect(parseCloudConnectionCreate(valid, now)).toEqual(valid)
-    expect(
-      parseCloudConnectionCreate({ ...valid, expiresAt: '2027-01-01T00:00:00+00:00' }, now)
-    ).toEqual({ ...valid, expiresAt: '2027-01-01T00:00:00.000Z' })
-    for (const invalid of [
-      { ...valid, extra: true },
-      { ...valid, secret: 'short' },
-      { ...valid, secret: 'has\u0007bell-char' },
-      { ...valid, provider: 'GitHub' },
-      { ...valid, connectorRef: '-leading' },
-      { ...valid, idempotencyKey: 'short' },
-      { ...valid, expiresAt: '2020-01-01T00:00:00.000Z' },
-      { ...valid, expiresAt: 'tomorrow' },
-      [valid],
-      null,
-    ])
-      expect(parseCloudConnectionCreate(invalid, now)).toBeNull()
-    // Whitespace can be part of a secret; it is never trimmed.
-    expect(parseCloudConnectionCreate({ ...valid, secret: ` ${CANARY} ` }, now)?.secret).toBe(
-      ` ${CANARY} `
-    )
-  })
-
-  test('rotate, lifecycle, publish and list queries reject anything extra', () => {
-    expect(
-      parseCloudConnectionRotate({ expectedRevision: 0, idempotencyKey: KEY, secret: CANARY })
-    ).toBeNull()
-    expect(
-      parseCloudConnectionRotate({ expectedRevision: 2, idempotencyKey: KEY, secret: CANARY })
-    ).toEqual({ expectedRevision: 2, idempotencyKey: KEY, secret: CANARY })
+  test('lifecycle, publish and list queries reject anything extra', () => {
     expect(parseCatalogLifecycle('skill', { idempotencyKey: KEY, reason: '  ' })).toBeNull()
     expect(
       parseCatalogLifecycle('skill', { idempotencyKey: KEY, reason: 'x', versionId: SKILL_VERSION })

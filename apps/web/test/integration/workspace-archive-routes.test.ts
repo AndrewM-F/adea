@@ -71,23 +71,20 @@ describe.skipIf(!connectionUrl)('workspace archive route flow (#1175)', () => {
   function dependencies(caller: UserPrincipalRef) {
     return {
       operations: () =>
-        applicationManagementOperations(
-          { kind: 'human' },
-          {
-            database: () => connection.db,
-            authorize: async ({ permission, principal: actor, workspaceId }) =>
-              (
-                await authorizeWorkspaceAction(
-                  { permission, principal: actor, workspaceId },
-                  {
-                    audit: (record) => recordWorkspaceAuthorizationDecision(connection.db, record),
-                    findMembership: ({ principal: member, workspaceId: id }) =>
-                      findWorkspaceMembership(connection.db, id, member),
-                  }
-                )
-              ).allowed,
-          }
-        ),
+        applicationManagementOperations({
+          database: () => connection.db,
+          authorize: async ({ permission, principal: actor, workspaceId }) =>
+            (
+              await authorizeWorkspaceAction(
+                { permission, principal: actor, workspaceId },
+                {
+                  audit: (record) => recordWorkspaceAuthorizationDecision(connection.db, record),
+                  findMembership: ({ principal: member, workspaceId: id }) =>
+                    findWorkspaceMembership(connection.db, id, member),
+                }
+              )
+            ).allowed,
+        }),
       resolvePrincipal: async (): Promise<WorkspacePrincipalResolution> => ({
         clearTemporaryCredential: false,
         principal: caller,

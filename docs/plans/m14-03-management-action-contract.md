@@ -38,8 +38,8 @@
 ## What this lane consumes from #1215
 
 `packages/types/src/management.ts`, `apps/web/src/server/management-gateway.ts`,
-`management-operations.ts`, `management-composition.ts` and
-`lead-management-tools.ts` are the sibling's shared surface. This lane adds
+`management-operations.ts` and `management-composition.ts` are the sibling's
+shared surface. This lane adds
 one inventory entry and wires the promotion through the same gateway; it does
 not fork the gateway, authorization or audit paths.
 
@@ -88,7 +88,7 @@ not fork the gateway, authorization or audit paths.
 - `bun --conditions=react-server test packages/db/tests/integration` (isolated
   local database) — includes the independently-archived-channel regression,
   concurrent promotion and concurrent channel restore.
-- `bun test --conditions=browser apps/web/test/{management-operations,management-gateway,lead-management-tools,management-routing-boundary,project-promotion-management}.test.ts`
+- `bun test --conditions=browser apps/web/test/{management-operations,management-gateway,management-routing-boundary,project-promotion-management}.test.ts`
 - `bun test packages/types/tests/{management,dev-runtime}.test.ts`
 - `bunx turbo run typecheck` + `lint` over db, types, api-client, data, web,
   desktop and dev-view.

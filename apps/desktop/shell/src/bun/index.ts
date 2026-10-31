@@ -918,7 +918,7 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
           if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
             const cloud = (forwarded: Request) =>
               proxyCloudRequest(forwarded, CLOUD_ORIGIN, SHELL_ORIGIN)
-            // Keys for this machine's Pi host are answered here and never reach the cloud.
+            // Provider keys are answered here, by this machine's Pi host, and never reach the cloud.
             const local = await handlePiDeviceCredentialRequest(request, {
               host: () => piDevice.localHost(),
               session: () => readSealedDesktopSession(DATA_DIR),
