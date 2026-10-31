@@ -1,4 +1,4 @@
-import { createSignal, onCleanup, onMount, type Accessor } from 'solid-js'
+import { createEffect, createSignal, on, onCleanup, onMount, type Accessor } from 'solid-js'
 
 import type { WorkspacePlugin } from './platform'
 
@@ -459,40 +459,55 @@ export type CortanaMemoryProposalService = Readonly<{
 
 const PROPOSAL_POLL_MS = 5_000
 
-/** The add-on's proposals for the Agent view to review; none without a service. */
+/**
+ * The add-on's proposals for the Agent view to review; none without a service. The host may offer
+ * the service later (the add-on activates) or withdraw it (the add-on stops), so an accessor is
+ * read on every poll.
+ */
 export function useCortanaMemoryProposals(
-  service: CortanaMemoryProposalService | undefined
+  service:
+    | CortanaMemoryProposalService
+    | undefined
+    | Accessor<CortanaMemoryProposalService | undefined>
 ): Readonly<{
   proposals: Accessor<readonly CortanaProposalView[]>
   decide(view: CortanaProposalView, decision: 'approved' | 'rejected'): Promise<void>
   reconcile(view: CortanaProposalView): Promise<void>
 }> {
+  const current = typeof service === 'function' ? service : () => service
   const [proposals, setProposals] = createSignal<readonly CortanaProposalView[]>([])
   async function refresh() {
-    if (!service) return
+    const offered = current()
+    if (!offered) {
+      setProposals([])
+      return
+    }
     try {
-      setProposals(await service.list())
+      setProposals(await offered.list())
     } catch {
       setProposals([])
     }
   }
   // A failed action rejects so the card says nothing changed; the list is read again either way.
-  async function act(action: () => Promise<void>) {
+  async function act(action: (offered: CortanaMemoryProposalService) => Promise<void>) {
+    const offered = current()
+    if (!offered) throw new Error('CORTANA_ADD_ON_INACTIVE')
     try {
-      await action()
+      await action(offered)
     } finally {
       await refresh()
     }
   }
+  // Read at once, and again whenever the host offers or withdraws the service.
+  createEffect(on(current, () => void refresh()))
   onMount(() => {
-    if (!service) return
-    void refresh()
+    if (typeof service !== 'function' && !service) return
     const timer = setInterval(() => void refresh(), PROPOSAL_POLL_MS)
     onCleanup(() => clearInterval(timer))
   })
   return {
     proposals,
-    decide: (view, decision) => act(() => service!.decide(view, decision)),
-    reconcile: (view) => act(() => service!.reconcile(view)),
+    decide: (view, decision) => act((offered) => offered.decide(view, decision)),
+    reconcile: (view) => act((offered) => offered.reconcile(view)),
   }
 }

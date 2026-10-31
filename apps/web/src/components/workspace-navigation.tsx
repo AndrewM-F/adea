@@ -721,7 +721,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // closed Threads counts them on its toggle so none waits unseen.
   const relayApprovals = useRelayApprovals(props.services.relayApprovals)
   const approvalRequests = createMemo(() => relayApprovals.approvals().map(relayApprovalRequest))
-  const memoryProposals = useCortanaMemoryProposals(props.services.cortanaMemoryProposals)
+  const memoryProposals = useCortanaMemoryProposals(() => props.services.cortanaMemoryProposals)
   // A browser reads the workspace's history only once the main machine approves it; while Threads
   // is open it says so above every thread. The desktop holds its own keys and never asks.
   const relayAccessRead = createMemo(() => {

@@ -23,6 +23,7 @@ import {
 import { isAppIconVariant, type AppIconVariant } from './app-icon'
 import { loadDeviceKey } from './device-key'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
+import type { CortanaAddOnHost } from './cortana-add-on/host'
 import type { RelayApprovalPrompt } from './pi-device/relay-approval-queue'
 import {
   MemoryStoreError,
@@ -223,6 +224,14 @@ export function createCommandSurface(
     deviceSync?: Readonly<{
       handlers: Readonly<Record<string, (args?: Record<string, unknown>) => unknown>>
     }>
+    /**
+     * The Cortana add-on's memory proposals for Agent HQ (`cortana_add_on_state`,
+     * `cortana_memory_proposals_list`, `cortana_memory_proposal_decide`,
+     * `cortana_memory_proposal_reconcile`), always for the authorized workspace and as its
+     * approver. Absent, or while the add-on is not active, the state is inactive and every
+     * proposal command is refused.
+     */
+    cortana?: Pick<CortanaAddOnHost, 'access' | 'proposals'>
   }
 ) {
   const APP_VERSION = options?.appVersion ?? PACKAGE_VERSION
@@ -314,6 +323,14 @@ export function createCommandSurface(
   const memory =
     options?.memory ??
     createMemoryStore({ contentDir, key: () => loadDeviceKey(join(stateDir, 'device.key')) })
+  function cortanaWorkspace() {
+    const workspaceId = options?.authorizedWorkspaceId?.()
+    const cortana = options?.cortana
+    if (!workspaceId || !cortana?.access(workspaceId)) throw new Error('cortana_add_on_inactive')
+    options?.assertWorkspaceActive?.(workspaceId)
+    return { cortana, workspaceId }
+  }
+
   function memoryWorkspace(args?: Record<string, unknown>): string {
     const authorized = options?.authorizedWorkspaceId?.()
     const requested = assertMemoryWorkspaceId(args?.workspaceId)
@@ -602,6 +619,37 @@ export function createCommandSurface(
       if (!options?.relayApprovals?.answer(requestId, args.approved))
         throw new Error('relay_approval_not_waiting')
       return null
+    },
+    // The Cortana add-on, while it runs: Agent HQ reads and decides this workspace's memory
+    // proposals as the workspace's approver principal. The approver ref is public; its token
+    // never leaves the shell.
+    cortana_add_on_state: () => {
+      const workspaceId = options?.authorizedWorkspaceId?.()
+      const lane = workspaceId ? options?.cortana?.access(workspaceId) : undefined
+      return lane ? { active: true, approverRef: lane.approverRef } : { active: false }
+    },
+    cortana_memory_proposals_list: () => {
+      const { cortana, workspaceId } = cortanaWorkspace()
+      return cortana.proposals.list(workspaceId)
+    },
+    cortana_memory_proposal_decide: (args) => {
+      const { cortana, workspaceId } = cortanaWorkspace()
+      const decision = args?.decision
+      if (!decision || typeof decision !== 'object' || Array.isArray(decision))
+        throw new Error('cortana_proposal_decision_invalid')
+      const value = decision as Record<string, unknown>
+      return cortana.proposals.decide(workspaceId, {
+        proposal_id: String(value.proposal_id ?? ''),
+        proposal_digest: String(value.proposal_digest ?? ''),
+        decision: value.decision as 'approved' | 'rejected',
+        approver_ref: String(value.approver_ref ?? ''),
+        approval_ref: String(value.approval_ref ?? ''),
+      })
+    },
+    cortana_memory_proposal_reconcile: (args) => {
+      const { cortana, workspaceId } = cortanaWorkspace()
+      if (typeof args?.proposalId !== 'string') throw new Error('cortana_proposal_invalid')
+      return cortana.proposals.reconcile(workspaceId, args.proposalId)
     },
     // App metadata for the client's version surface.
     adea_app_version: () => APP_VERSION,

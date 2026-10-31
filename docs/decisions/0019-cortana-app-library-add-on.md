@@ -54,10 +54,10 @@ holds accounts, configuration, and relay brokering only.
 ## Consequences
 
 - `cortanaContextDisposition`, `resolveAddOnActivation`, and the proposal
-  helpers in `cortana-add-on.ts` are the Adea-side contract. The
-  `CortanaMemoryProposals` review card is built and exported but not mounted;
-  the Agent view thread places it in the Agent view approval area, shown only
-  while the add-on is active.
+  helpers in `cortana-add-on.ts` are the Adea-side contract. Threads mounts
+  the `CortanaMemoryProposals` review card only while the desktop host offers
+  `services.cortanaMemoryProposals`, which it does only while the add-on is
+  active for the workspace.
 - **Trust and compatibility.** `cortanaAddOnTrustedKey` is Adea's trust set for the add-on:
   the dedicated release key `cortana-addon-2026` and its raw Ed25519 public key in base64. The
   key stays empty until the Cortana release owner publishes it, and with no key every manifest is
@@ -68,11 +68,24 @@ holds accounts, configuration, and relay brokering only.
   digest, then the artifact bytes against `artifact_digest`. Each Cortana release publishes the
   artifact and its signed manifest per platform at
   `https://adea.dev/releases/cortana/<tag>/cortana-addon-<tag>-<platform>` and `….addon.json`.
-- Installing the add-on through the desktop host (fetching the signed
-  artifact, supervising the optional `cortana` component, provisioning the
-  Agent HQ approver credential, and registering Cortana with the co-located
-  Control Plane) is host work that lands with the Pi Durable and release
-  owners. Until then the entry resolves to `catalog-only` or `not-installed`
-  and the baseline is unchanged.
+- The desktop host (`apps/desktop/shell/src/cortana-add-on/`) verifies the
+  signed release (an Ed25519 manifest signature under a compiled release key,
+  then the artifact's SHA-256), installs it under `addons/cortana` with
+  owner-only permissions, writes Cortana's install record, `config.toml` and
+  `state/lane.json` (one agent and one Agent HQ approver principal per
+  workspace), and supervises `cortana serve --addon-root` as the optional
+  `cortana` component of the M10 supervision engine. Tokens are minted per
+  activation, held in memory, and reach Cortana through its environment; only
+  their variable names are written. The Pi host is pointed at
+  `/v1/provider/local/context` on loopback. Agent HQ reads and decides
+  proposals through the shell, which posts the decision as the approver and
+  then applies an approval. Uninstall offers a memory export
+  (`cortana memory export`) and then removes the whole root.
+- The desktop gate (`cortana-add-on/artifact.ts`) runs the same checks in the
+  same order on the files on disk, with Node's Ed25519 verifier, because the
+  shell's main process does not load `workspace-ui`. Its `CORTANA_RELEASE_KEYS`
+  is empty like `cortanaAddOnTrustedKey`; publishing the release key fills
+  both. Until then every artifact is refused and the entry stays
+  `catalog-only` or `not-installed`.
 - The certification lanes that moved out of #130 run in the Cortana
   repository (`tests/addon_certification.rs`), not in Adea's gates.

@@ -13,6 +13,7 @@
 import { join } from 'node:path'
 
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
+import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import {
   startPiHost,
@@ -95,6 +96,11 @@ export function createPiDeviceManager(
     platform: string
     softwareVersion: string
     port?: number
+    /**
+     * The Cortana add-on's lane for a workspace while the add-on runs. The host is pointed at it;
+     * a change of lane restarts the host on the next reconcile.
+     */
+    cortanaLane?: (workspaceId: string) => CortanaWorkspaceAccess | undefined
     /** The executable that runs the pi-host bundle; this process's own Bun when not named. */
     runtime?: string
     /** Each reconcile's status, and each later change of the running host's readiness. */
@@ -174,7 +180,8 @@ export function createPiDeviceManager(
       stopRunning()
       return 'idle'
     }
-    const key = `${session.sessionId}\u0000${workspaceId}`
+    const cortana = options.cortanaLane?.(workspaceId)
+    const key = `${session.sessionId}\u0000${workspaceId}\u0000${cortana?.contextEndpoint ?? ''}`
     if (running?.key === key) {
       reconcileSync(running)
       return hostStatus(running)
@@ -220,6 +227,7 @@ export function createPiDeviceManager(
       port,
       pairing,
       identity,
+      ...(cortana ? { cortana } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
       onState: (state) => {
         hostState = state

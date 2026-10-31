@@ -1,0 +1,793 @@
+// The desktop host side of the Cortana App Library add-on (ADR 0019, cortana#2336). Installing is
+// the opt-in: a verified, signed release lands under <data>/addons/cortana and nothing else.
+// Activating provisions the loopback lane (state/lane.json, one agent and one Agent HQ approver
+// principal per workspace, tokens held in memory and handed to Cortana through its environment)
+// and supervises `cortana serve --addon-root` through the M10 supervision engine as an optional
+// component. The co-located control plane reads context at /v1/provider/local/context on
+// loopback; nothing here routes through a gateway or the cloud. Uninstalling offers a memory
+// export first, then removes the add-on root and reports any residue. Agents work without it.
+import { createHash, randomBytes } from 'node:crypto'
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  rmdirSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
+
+import {
+  decodeComponentManifest,
+  type ComponentManifest,
+  type ComponentSpec,
+} from '../supervision/component-manifest'
+import {
+  buildComponentEnv,
+  createProcessAdapter,
+  type ComponentCommand,
+} from '../supervision/process-adapter'
+import { createRecordStore } from '../supervision/records'
+import {
+  createSupervisor,
+  type SupervisionAdapter,
+  type Supervisor,
+} from '../supervision/supervisor'
+import {
+  CORTANA_ADD_ON_CONTRACT_VERSION,
+  CORTANA_ADD_ON_DATA_LOCATION,
+  CORTANA_ADD_ON_ENTRY_ID,
+  CORTANA_ADD_ON_PERMISSIONS,
+  sha256File,
+  verifyCortanaArtifact,
+  type CortanaAddOnPermission,
+  type CortanaArtifactRefusal,
+  type CortanaReleaseKey,
+  type VerifiedCortanaArtifact,
+} from './artifact'
+
+const CORTANA_COMPONENT_ID = 'cortana'
+/** Cortana's loopback port as an add-on, beside the Pi host's 3210. */
+export const CORTANA_ADD_ON_DEFAULT_PORT = 3211
+const CORTANA_LOCAL_CONTEXT_PATH = '/v1/provider/local/context'
+const PROPOSALS_PATH = '/v1/provider/local/memory-proposals'
+const INTEGRATION_CONTRACT_VERSION = 'cortana.integration.v1'
+const LOCAL_LANE_CONTRACT_VERSION = 'cortana.local-lane.v1'
+/** The consumer every Adea mapping names. */
+const CONSUMER_ID = 'adea-agent-hq'
+const OPAQUE_ID = /^[A-Za-z0-9._:-]{1,200}$/
+const SCOPE_DIGEST = /^sha256:[0-9a-f]{64}$/
+const PROPOSAL_DIGEST = /^[0-9a-f]{64}$/
+const PROPOSAL_REQUEST_TIMEOUT_MS = 10_000
+
+export type CortanaAddOnPaths = Readonly<{
+  root: string
+  executable: string
+  signedManifest: string
+  install: string
+  config: string
+  state: string
+  lane: string
+  store: string
+  supervision: string
+}>
+
+function cortanaAddOnPaths(dataDir: string): CortanaAddOnPaths {
+  const root = join(dataDir, CORTANA_ADD_ON_DATA_LOCATION)
+  const state = join(root, 'state')
+  return {
+    root,
+    executable: join(root, 'bin', 'cortana'),
+    signedManifest: join(root, 'manifest.json'),
+    install: join(root, 'install.json'),
+    config: join(root, 'config.toml'),
+    state,
+    lane: join(state, 'lane.json'),
+    store: join(root, 'store'),
+    supervision: join(state, 'supervision'),
+  }
+}
+
+type Activation = 'installed' | 'active' | 'disabled'
+
+/** Cortana's `AddonInstallRecord`, field for field. */
+type CortanaInstallRecord = Readonly<{
+  contract_version: string
+  entry_id: string
+  version: string
+  manifest_digest: string
+  approved_permissions: readonly CortanaAddOnPermission[]
+  activation: Activation
+  installed_at: string
+  updated_at: string
+}>
+
+export type CortanaAddOnAvailability =
+  | 'not_installed'
+  | 'installed'
+  | 'active'
+  | 'disabled'
+  | 'corrupt'
+
+/** One workspace the owner mapped to a Cortana project. */
+export type CortanaWorkspaceLane = Readonly<{
+  workspaceId: string
+  projectId: string
+  /** The scope digest the control plane sends for this workspace. */
+  scopeDigest: string
+  /** Who approved the mapping (the workspace owner's principal). */
+  approvedBy: string
+}>
+
+/** What the co-located control plane and Agent HQ need for one workspace. Tokens stay in memory. */
+export type CortanaWorkspaceAccess = Readonly<{
+  workspaceId: string
+  projectId: string
+  scopeDigest: string
+  contextEndpoint: string
+  principalRef: string
+  agentToken: string
+  approverRef: string
+  approverToken: string
+}>
+
+type CortanaAddOnFailure =
+  | CortanaArtifactRefusal
+  | 'permissions_not_approved'
+  | 'already_installed_different_version'
+  | 'not_installed'
+  | 'corrupt'
+  | 'integrity_failure'
+  | 'lane_invalid'
+  | 'start_failed'
+  | 'export_failed'
+  | 'export_destination_invalid'
+
+type Result<T> = { ok: true; value: T } | { ok: false; code: CortanaAddOnFailure }
+
+export type CortanaProposalDecisionInput = Readonly<{
+  proposal_id: string
+  proposal_digest: string
+  decision: 'approved' | 'rejected'
+  approver_ref: string
+  approval_ref: string
+}>
+
+export type CortanaRemovalReport = Readonly<{
+  removed: boolean
+  exportedTo: string | null
+  residue: readonly string[]
+}>
+
+export type CortanaExportRunner = (
+  argv: readonly string[],
+  env: Record<string, string>
+) => Promise<string>
+
+function timestamp(at: Date): string {
+  return at.toISOString().replace(/\.\d{3}Z$/, 'Z')
+}
+
+function writePrivateFile(path: string, contents: string) {
+  const temporary = `${path}.${process.pid}.tmp`
+  writeFileSync(temporary, contents, { mode: 0o600 })
+  renameSync(temporary, path)
+}
+
+function ownerOnlyDir(path: string) {
+  mkdirSync(path, { recursive: true, mode: 0o700 })
+  chmodSync(path, 0o700)
+}
+
+function tomlString(value: string): string {
+  return JSON.stringify(value)
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const offset = relative(resolve(root), resolve(candidate))
+  return offset === '' || (!offset.startsWith('..') && !offset.startsWith(sep))
+}
+
+function residueUnder(root: string): string[] {
+  if (!existsSync(root)) return []
+  const found: string[] = [root]
+  try {
+    for (const entry of readdirSync(root, { recursive: true }))
+      found.push(join(root, String(entry)))
+  } catch {}
+  return found
+}
+
+function defaultExportRunner(argv: readonly string[], env: Record<string, string>) {
+  const child = Bun.spawn([...argv], { env, stdout: 'pipe', stderr: 'ignore' })
+  return Promise.all([new Response(child.stdout).text(), child.exited]).then(([text, code]) => {
+    if (code !== 0) throw new Error(`cortana memory export exited ${code}`)
+    return text
+  })
+}
+
+/** Cortana's mapping id: `map_` and the first 24 hex of the sorted-key JSON digest. */
+function mappingId(lane: CortanaWorkspaceLane): string {
+  const digest = createHash('sha256')
+    .update(
+      JSON.stringify({
+        consumer_id: CONSUMER_ID,
+        cortana_project_id: lane.projectId,
+        external_workspace_id: lane.workspaceId,
+      })
+    )
+    .digest('hex')
+  return `map_${digest.slice(0, 24)}`
+}
+
+function agentPrincipal(workspaceId: string) {
+  return `adea-agent-${workspaceId}`
+}
+
+function approverPrincipal(workspaceId: string) {
+  return `adea-agent-hq-${workspaceId}`
+}
+
+function validLanes(lanes: readonly CortanaWorkspaceLane[]): boolean {
+  const workspaces = new Set<string>()
+  for (const lane of lanes) {
+    if (
+      !OPAQUE_ID.test(lane.workspaceId) ||
+      !OPAQUE_ID.test(lane.projectId) ||
+      !OPAQUE_ID.test(lane.approvedBy) ||
+      !SCOPE_DIGEST.test(lane.scopeDigest) ||
+      workspaces.has(lane.workspaceId)
+    )
+      return false
+    workspaces.add(lane.workspaceId)
+  }
+  return true
+}
+
+function proposalPath(proposalId: string, action?: 'decision' | 'apply' | 'reconcile') {
+  if (!OPAQUE_ID.test(proposalId)) throw new Error('cortana_proposal_invalid')
+  return `${PROPOSALS_PATH}/${proposalId}${action ? `/${action}` : ''}`
+}
+
+/** The supervision manifest for the one optional component this add-on runs. */
+function cortanaComponentManifest(
+  verified: VerifiedCortanaArtifact,
+  input: Readonly<{
+    appVersion: string
+    platform: ComponentSpec['platform']
+    arch: ComponentSpec['arch']
+  }>
+): ComponentManifest {
+  const decoded = decodeComponentManifest({
+    schemaVersion: 1,
+    components: [
+      {
+        id: CORTANA_COMPONENT_ID,
+        product: verified.signed.manifest.product,
+        version: verified.signed.manifest.version,
+        platform: input.platform,
+        arch: input.arch,
+        digestSha256: verified.signed.manifest.artifact_digest,
+        signature: verified.signed.signature,
+        compatibility: { minAppVersion: input.appVersion, maxAppVersion: input.appVersion },
+        installLocation: `${CORTANA_ADD_ON_DATA_LOCATION}/bin/cortana`,
+        installKind: 'managed-data-dir',
+        dataLocation: `${CORTANA_ADD_ON_DATA_LOCATION}/store`,
+        startupPhase: 2,
+        dependsOn: [],
+        healthProbe: { kind: 'process', intervalMs: 15_000, unhealthyAfterMs: 45_000 },
+        protocol: null,
+        rollbackTargetVersion: null,
+        required: false,
+      },
+    ],
+  })
+  if (!decoded.ok) throw new Error(`cortana component manifest ${decoded.reason}`)
+  return decoded.manifest
+}
+
+export type CortanaAddOnHost = ReturnType<typeof createCortanaAddOnHost>
+
+export function createCortanaAddOnHost(
+  input: Readonly<{
+    dataDir: string
+    appVersion: string
+    /** The loopback port Cortana serves on. */
+    port: number
+    trustedKeys?: readonly CortanaReleaseKey[]
+    platform?: ComponentSpec['platform']
+    arch?: ComponentSpec['arch']
+    /** Supervision adapter seam; production runs the real process adapter. */
+    adapter?: (
+      commands: Record<string, ComponentCommand>,
+      paths: CortanaAddOnPaths
+    ) => SupervisionAdapter
+    runExport?: CortanaExportRunner
+    fetchImpl?: typeof fetch
+    now?: () => Date
+    token?: () => string
+    /** How often a running Cortana's process identity is re-observed. */
+    watchIntervalMs?: number
+  }>
+) {
+  const paths = cortanaAddOnPaths(input.dataDir)
+  const now = input.now ?? (() => new Date())
+  const token = input.token ?? (() => randomBytes(32).toString('base64url'))
+  const doFetch = input.fetchImpl ?? fetch
+  const runExport = input.runExport ?? defaultExportRunner
+  const endpointBase = `http://127.0.0.1:${input.port}`
+  let supervisor: Supervisor | undefined
+  let adapter: SupervisionAdapter | undefined
+  let watch: ReturnType<typeof setInterval> | undefined
+  let access = new Map<string, CortanaWorkspaceAccess>()
+  let launches = 0
+
+  function readRecord(): CortanaInstallRecord | null | 'corrupt' {
+    if (!existsSync(paths.install)) return null
+    try {
+      const record = JSON.parse(readFileSync(paths.install, 'utf8')) as CortanaInstallRecord
+      if (
+        record.contract_version !== CORTANA_ADD_ON_CONTRACT_VERSION ||
+        record.entry_id !== CORTANA_ADD_ON_ENTRY_ID ||
+        !['installed', 'active', 'disabled'].includes(record.activation)
+      )
+        return 'corrupt'
+      return record
+    } catch {
+      return 'corrupt'
+    }
+  }
+
+  function writeRecord(record: CortanaInstallRecord) {
+    writePrivateFile(paths.install, `${JSON.stringify(record, null, 2)}\n`)
+  }
+
+  function setActivation(record: CortanaInstallRecord, activation: Activation) {
+    writeRecord({ ...record, activation, updated_at: timestamp(now()) })
+  }
+
+  function availability(): CortanaAddOnAvailability {
+    const record = readRecord()
+    if (record === null) return existsSync(paths.root) ? 'corrupt' : 'not_installed'
+    if (record === 'corrupt') return 'corrupt'
+    return record.activation
+  }
+
+  /** The installed release, re-verified from disk: the copy must still be the signed artifact. */
+  function installedRelease(record: CortanaInstallRecord): VerifiedCortanaArtifact | null {
+    let signedManifest: unknown
+    try {
+      signedManifest = JSON.parse(readFileSync(paths.signedManifest, 'utf8'))
+    } catch {
+      return null
+    }
+    const verified = verifyCortanaArtifact({
+      signedManifest,
+      artifactPath: paths.executable,
+      trustedKeys: input.trustedKeys,
+    })
+    if (!verified.ok || verified.verified.digest !== record.manifest_digest) return null
+    return verified.verified
+  }
+
+  function install(
+    request: Readonly<{
+      signedManifest: unknown
+      artifactPath: string
+      approvedPermissions: readonly string[]
+    }>
+  ): Result<CortanaInstallRecord> {
+    const verified = verifyCortanaArtifact({
+      signedManifest: request.signedManifest,
+      artifactPath: request.artifactPath,
+      trustedKeys: input.trustedKeys,
+    })
+    if (!verified.ok) return verified
+    const manifest = verified.verified.signed.manifest
+    if (!manifest.requested_permissions.every((p) => request.approvedPermissions.includes(p)))
+      return { ok: false, code: 'permissions_not_approved' }
+    const existing = readRecord()
+    if (existing === 'corrupt') return { ok: false, code: 'corrupt' }
+    if (existing) {
+      return existing.manifest_digest === verified.verified.digest
+        ? { ok: true, value: existing }
+        : { ok: false, code: 'already_installed_different_version' }
+    }
+    ownerOnlyDir(paths.root)
+    ownerOnlyDir(dirname(paths.executable))
+    ownerOnlyDir(paths.state)
+    ownerOnlyDir(paths.store)
+    copyFileSync(request.artifactPath, paths.executable)
+    chmodSync(paths.executable, 0o700)
+    // The copy is what runs, so the copy is what must match the signed digest.
+    if (sha256File(paths.executable) !== manifest.artifact_digest) {
+      rmSync(paths.root, { recursive: true, force: true })
+      return { ok: false, code: 'artifact_mismatch' }
+    }
+    writePrivateFile(paths.signedManifest, `${JSON.stringify(verified.verified.signed, null, 2)}\n`)
+    const at = timestamp(now())
+    const record: CortanaInstallRecord = {
+      contract_version: CORTANA_ADD_ON_CONTRACT_VERSION,
+      entry_id: CORTANA_ADD_ON_ENTRY_ID,
+      version: manifest.version,
+      manifest_digest: verified.verified.digest,
+      approved_permissions: CORTANA_ADD_ON_PERMISSIONS.filter((permission) =>
+        manifest.requested_permissions.includes(permission)
+      ),
+      activation: 'installed',
+      installed_at: at,
+      updated_at: at,
+    }
+    writeRecord(record)
+    return { ok: true, value: record }
+  }
+
+  /** Writes state/lane.json and config.toml for these workspaces and mints their tokens. */
+  function provision(lanes: readonly CortanaWorkspaceLane[]) {
+    const at = timestamp(now())
+    const bindings: unknown[] = []
+    const principals: unknown[] = []
+    const tokens: Array<{ principal: string; env: string; value: string; acl: string }> = []
+    const next = new Map<string, CortanaWorkspaceAccess>()
+    const ordered = lanes.toSorted((a, b) => (a.workspaceId < b.workspaceId ? -1 : 1))
+    for (const [index, lane] of ordered.entries()) {
+      const mapping = mappingId(lane)
+      bindings.push({
+        mapping: {
+          contract_version: INTEGRATION_CONTRACT_VERSION,
+          mapping_id: mapping,
+          consumer_id: CONSUMER_ID,
+          external_workspace_id: lane.workspaceId,
+          cortana_project_id: lane.projectId,
+          capability_ref: `capability-${lane.workspaceId}`,
+          permitted_acl: [lane.projectId],
+          status: 'active',
+          revision: 2,
+          created_at: at,
+          updated_at: at,
+          approved_by: lane.approvedBy,
+        },
+        consumer_scope_digest: lane.scopeDigest,
+      })
+      const agent = agentPrincipal(lane.workspaceId)
+      const approver = approverPrincipal(lane.workspaceId)
+      for (const [principal, role, scopes] of [
+        [agent, 'query_and_memory', ['query', 'status', 'memory']],
+        [approver, 'integration_admin', ['query', 'status', 'memory', 'admin']],
+      ] as const) {
+        principals.push({
+          contract_version: INTEGRATION_CONTRACT_VERSION,
+          principal_id: principal,
+          role,
+          mapping_ref: mapping,
+          credential_ref: `credential_ref_${principal}`,
+          scopes,
+          acl: [lane.projectId],
+          status: 'active',
+          revision: 1,
+          created_at: at,
+        })
+      }
+      const agentToken = token()
+      const approverToken = token()
+      tokens.push(
+        {
+          principal: agent,
+          env: `CORTANA_ADDON_AGENT_TOKEN_${index}`,
+          value: agentToken,
+          acl: lane.projectId,
+        },
+        {
+          principal: approver,
+          env: `CORTANA_ADDON_APPROVER_TOKEN_${index}`,
+          value: approverToken,
+          acl: lane.projectId,
+        }
+      )
+      next.set(lane.workspaceId, {
+        workspaceId: lane.workspaceId,
+        projectId: lane.projectId,
+        scopeDigest: lane.scopeDigest,
+        contextEndpoint: `${endpointBase}${CORTANA_LOCAL_CONTEXT_PATH}`,
+        principalRef: agent,
+        agentToken,
+        approverRef: approver,
+        approverToken,
+      })
+    }
+    writePrivateFile(
+      paths.lane,
+      `${JSON.stringify({ contract_version: LOCAL_LANE_CONTRACT_VERSION, bindings, principals }, null, 2)}\n`
+    )
+    // Only environment variable names reach the disk; the values live in this process and in
+    // Cortana's environment.
+    const config = [
+      `data_dir = ${tomlString(paths.store)}`,
+      '',
+      ...tokens.flatMap((entry) => [
+        '[[auth.tokens]]',
+        `principal = ${tomlString(entry.principal)}`,
+        `token_env = ${tomlString(entry.env)}`,
+        'scopes = ["query", "status", "memory"]',
+        `acl = [${tomlString(entry.acl)}]`,
+        '',
+      ]),
+    ].join('\n')
+    writePrivateFile(paths.config, config)
+    return {
+      access: next,
+      env: Object.fromEntries(tokens.map((entry) => [entry.env, entry.value])),
+    }
+  }
+
+  function stopWatch() {
+    if (watch !== undefined) clearInterval(watch)
+    watch = undefined
+  }
+
+  async function stopProcess() {
+    stopWatch()
+    if (!supervisor) return
+    await supervisor.stop(CORTANA_COMPONENT_ID, { escalate: true })
+    supervisor = undefined
+    adapter = undefined
+  }
+
+  /** Re-observes the running process; a vanished one is an unexpected exit (restart or crash loop). */
+  async function observe() {
+    if (!supervisor || !adapter) return
+    const component = supervisor.snapshot().components.find((c) => c.id === CORTANA_COMPONENT_ID)
+    if (!component?.launch || component.state !== 'running') return
+    const current = await adapter.currentIdentity(component.launch.identity.pid)
+    if (
+      !current ||
+      current.pidStartIdentity !== component.launch.identity.pidStartIdentity ||
+      current.executableIdentity !== component.launch.identity.executableIdentity
+    )
+      await supervisor.reportUnexpectedExit(CORTANA_COMPONENT_ID)
+  }
+
+  async function activate(
+    request: Readonly<{ lanes: readonly CortanaWorkspaceLane[] }>
+  ): Promise<Result<readonly CortanaWorkspaceAccess[]>> {
+    const record = readRecord()
+    if (record === null) return { ok: false, code: 'not_installed' }
+    if (record === 'corrupt') return { ok: false, code: 'corrupt' }
+    const verified = installedRelease(record)
+    if (!verified) return { ok: false, code: 'integrity_failure' }
+    if (
+      !verified.signed.manifest.requested_permissions.every((permission) =>
+        record.approved_permissions.includes(permission)
+      )
+    )
+      return { ok: false, code: 'permissions_not_approved' }
+    if (!validLanes(request.lanes)) return { ok: false, code: 'lane_invalid' }
+    await stopProcess()
+    const provisioned = provision(request.lanes)
+    const commands: Record<string, ComponentCommand> = {
+      [CORTANA_COMPONENT_ID]: {
+        argv: [
+          paths.executable,
+          '--config',
+          paths.config,
+          'serve',
+          '--addon-root',
+          input.dataDir,
+          '--address',
+          `127.0.0.1:${input.port}`,
+          '--no-web',
+        ],
+        env: provisioned.env,
+        cwd: paths.root,
+      },
+    }
+    adapter = input.adapter
+      ? input.adapter(commands, paths)
+      : createProcessAdapter(commands, { dataDir: paths.state })
+    supervisor = createSupervisor({
+      manifest: cortanaComponentManifest(verified, {
+        appVersion: input.appVersion,
+        platform: input.platform ?? (process.platform === 'darwin' ? 'darwin' : 'linux'),
+        arch: input.arch ?? (process.arch === 'arm64' ? 'arm64' : 'x64'),
+      }),
+      adapter,
+      records: createRecordStore(paths.supervision),
+    })
+    launches += 1
+    const started = await supervisor.start({
+      componentId: CORTANA_COMPONENT_ID,
+      idempotencyKey: `${record.manifest_digest}:${launches}`,
+    })
+    if (!started.ok) {
+      supervisor = undefined
+      adapter = undefined
+      return { ok: false, code: 'start_failed' }
+    }
+    setActivation(record, 'active')
+    access = provisioned.access
+    watch = setInterval(() => void observe(), input.watchIntervalMs ?? 15_000)
+    return { ok: true, value: [...access.values()] }
+  }
+
+  /** The lanes the last activation provisioned, read back from state/lane.json. */
+  function provisionedLanes(): CortanaWorkspaceLane[] | null {
+    try {
+      const lane = JSON.parse(readFileSync(paths.lane, 'utf8')) as {
+        bindings: Array<{
+          mapping: {
+            external_workspace_id: string
+            cortana_project_id: string
+            approved_by: string
+          }
+          consumer_scope_digest: string
+        }>
+      }
+      return lane.bindings.map((binding) => ({
+        workspaceId: binding.mapping.external_workspace_id,
+        projectId: binding.mapping.cortana_project_id,
+        scopeDigest: binding.consumer_scope_digest,
+        approvedBy: binding.mapping.approved_by,
+      }))
+    } catch {
+      return null
+    }
+  }
+
+  /** At shell start: an add-on the owner left active runs again on its provisioned lanes. */
+  async function resume(): Promise<Result<readonly CortanaWorkspaceAccess[]> | null> {
+    if (availability() !== 'active') return null
+    const lanes = provisionedLanes()
+    if (!lanes) return { ok: false, code: 'corrupt' }
+    return activate({ lanes })
+  }
+
+  async function deactivate(): Promise<Result<null>> {
+    await stopProcess()
+    access = new Map()
+    const record = readRecord()
+    if (record === null) return { ok: false, code: 'not_installed' }
+    if (record === 'corrupt') return { ok: false, code: 'corrupt' }
+    setActivation(record, 'disabled')
+    return { ok: true, value: null }
+  }
+
+  /**
+   * Removes the add-on. When `offerMemoryExport` resolves a destination outside the add-on root,
+   * Cortana's memories are exported there first; a failed export stops the removal so nothing the
+   * owner asked to keep is lost. Then the whole root goes, and an emptied `addons/` with it.
+   */
+  async function uninstall(
+    request: Readonly<{ offerMemoryExport?: () => Promise<string | null> }> = {}
+  ): Promise<Result<CortanaRemovalReport>> {
+    await stopProcess()
+    access = new Map()
+    if (!existsSync(paths.root))
+      return { ok: true, value: { removed: false, exportedTo: null, residue: [] } }
+    let exportedTo: string | null = null
+    const record = readRecord()
+    if (request.offerMemoryExport && record && record !== 'corrupt' && installedRelease(record)) {
+      const destination = await request.offerMemoryExport()
+      if (destination !== null) {
+        if (isInside(paths.root, destination))
+          return { ok: false, code: 'export_destination_invalid' }
+        try {
+          const exported = await runExport(
+            [paths.executable, '--config', paths.config, 'memory', 'export'],
+            buildComponentEnv(process.env as Record<string, string | undefined>)
+          )
+          writeFileSync(destination, exported, { mode: 0o600 })
+          exportedTo = destination
+        } catch {
+          return { ok: false, code: 'export_failed' }
+        }
+      }
+    }
+    rmSync(paths.root, { recursive: true, force: true })
+    const addons = dirname(paths.root)
+    try {
+      if (readdirSync(addons).length === 0) rmdirSync(addons)
+    } catch {}
+    return {
+      ok: true,
+      value: { removed: true, exportedTo, residue: residueUnder(paths.root) },
+    }
+  }
+
+  async function proposalCall(
+    workspaceId: string,
+    path: string,
+    init: Readonly<{ method: 'GET' | 'POST'; body?: unknown }>
+  ): Promise<unknown> {
+    const lane = access.get(workspaceId)
+    if (!lane || availability() !== 'active') throw new Error('cortana_add_on_inactive')
+    const response = await doFetch(`${endpointBase}${path}`, {
+      method: init.method,
+      redirect: 'error',
+      signal: AbortSignal.timeout(PROPOSAL_REQUEST_TIMEOUT_MS),
+      headers: {
+        authorization: `Bearer ${lane.approverToken}`,
+        accept: 'application/json',
+        ...(init.body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    })
+    const body: unknown = await response.json().catch(() => null)
+    if (!response.ok) {
+      const error =
+        body && typeof body === 'object' && 'error' in body ? String(body.error) : response.status
+      throw new Error(`cortana_proposal_${error}`)
+    }
+    return body
+  }
+
+  /** Agent HQ's side of the proposal flow, always as the workspace's approver principal. */
+  const proposals = {
+    list: (workspaceId: string) => proposalCall(workspaceId, PROPOSALS_PATH, { method: 'GET' }),
+    /** Posts the owner's decision; an approval is then applied, idempotently. */
+    async decide(workspaceId: string, decision: CortanaProposalDecisionInput) {
+      const lane = access.get(workspaceId)
+      if (
+        !lane ||
+        decision.approver_ref !== lane.approverRef ||
+        !PROPOSAL_DIGEST.test(decision.proposal_digest) ||
+        !OPAQUE_ID.test(decision.approval_ref) ||
+        (decision.decision !== 'approved' && decision.decision !== 'rejected')
+      )
+        throw new Error('cortana_proposal_decision_invalid')
+      const body = {
+        proposal_id: decision.proposal_id,
+        proposal_digest: decision.proposal_digest,
+        decision: decision.decision,
+        approver_ref: decision.approver_ref,
+        approval_ref: decision.approval_ref,
+      }
+      const decided = await proposalCall(
+        workspaceId,
+        proposalPath(decision.proposal_id, 'decision'),
+        { method: 'POST', body }
+      )
+      if (decision.decision !== 'approved') return decided
+      return proposalCall(workspaceId, proposalPath(decision.proposal_id, 'apply'), {
+        method: 'POST',
+      })
+    },
+    reconcile: async (workspaceId: string, proposalId: string) =>
+      proposalCall(workspaceId, proposalPath(proposalId, 'reconcile'), { method: 'POST' }),
+  }
+
+  return {
+    paths,
+    availability,
+    install,
+    activate,
+    resume,
+    deactivate,
+    uninstall,
+    /** The lane for one workspace while the add-on runs; undefined otherwise. */
+    access: (workspaceId: string) =>
+      availability() === 'active' ? access.get(workspaceId) : undefined,
+    proposals,
+    /** Runs one identity observation now (the watch loop runs it on its interval). */
+    observe,
+    /** Stops the supervised process; the install stays as it is. */
+    stop: stopProcess,
+    /**
+     * The shell is exiting and cannot wait for the engine's observed stop: signal the process this
+     * shell launched, once, so it never outlives the app.
+     */
+    terminateOnExit() {
+      stopWatch()
+      const launch = supervisor
+        ?.snapshot()
+        .components.find((component) => component.id === CORTANA_COMPONENT_ID)?.launch
+      if (!launch) return
+      try {
+        process.kill(launch.identity.pid, 'SIGTERM')
+      } catch {}
+    },
+  }
+}

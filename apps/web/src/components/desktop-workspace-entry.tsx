@@ -25,6 +25,7 @@ import {
   type DesktopDevScopeSelector,
 } from '../lib/desktop-dev-scope'
 import { localContentAuthority } from '../lib/desktop-local-content'
+import { useDesktopCortanaMemoryProposals } from '../lib/desktop-cortana-memory-proposals'
 import { desktopMemoryService } from '../lib/desktop-memory'
 import { desktopRelayApprovals } from '../lib/desktop-relay-approvals'
 import {
@@ -543,6 +544,8 @@ function DesktopWorkspace(props: {
     temporary: !signedIn(),
     workspaceId: props.activeWorkspace.id,
   })
+  // Offered only while the Cortana add-on runs for this workspace.
+  const cortanaMemoryProposals = useDesktopCortanaMemoryProposals()
   const services = (): WorkspacePlatformServices => ({
     account: {
       authenticated: signedIn(),
@@ -562,6 +565,7 @@ function DesktopWorkspace(props: {
     memory: desktopMemoryService,
     privateContent: localContentAuthority,
     relayApprovals: desktopRelayApprovals,
+    cortanaMemoryProposals: cortanaMemoryProposals(),
     plugins: props.plugins,
     settings: desktopSettingsProvider,
     updates: {

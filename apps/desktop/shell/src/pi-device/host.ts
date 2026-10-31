@@ -12,6 +12,7 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import { buildComponentEnv } from '../supervision/process-adapter'
 import type { PiDeviceIdentity } from './identity'
 import { PI_DEVICE_LOCAL_KEY_ID } from './local-credentials'
@@ -46,10 +47,12 @@ export function piHostEnvironment(
     port: number
     pairing: PiDevicePairing
     localServicePublicKey: string
+    /** The Cortana add-on's lane for this workspace, while the add-on runs. */
+    cortana?: CortanaWorkspaceAccess
     inherited?: Record<string, string | undefined>
   }>
 ): Record<string, string> {
-  const { pairing } = input
+  const { pairing, cortana } = input
   return buildComponentEnv(input.inherited ?? (process.env as Record<string, string | undefined>), {
     PI_DURABLE_HOSTED: '1',
     PI_HOST_INITIALIZE_STATE: '1',
@@ -68,6 +71,16 @@ export function piHostEnvironment(
     ]),
     CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS: '[]',
     PI_HOST_RELAY_WORKSPACE_ID: pairing.controlPlaneWorkspaceId,
+    // The co-located Cortana add-on: the host reads context straight from it on loopback. The
+    // lane coordinates are public; its token is a secret and never goes in the environment.
+    ...(cortana
+      ? {
+          CORTANA_CONTEXT_ENDPOINT: cortana.contextEndpoint,
+          CORTANA_CONTEXT_PRINCIPAL_REF: cortana.principalRef,
+          CORTANA_CONTEXT_PROJECT_REF: cortana.projectId,
+          CORTANA_CONTEXT_SCOPE_DIGEST: cortana.scopeDigest,
+        }
+      : {}),
   })
 }
 
@@ -127,6 +140,8 @@ export function startPiHost(
     port: number
     pairing: PiDevicePairing
     identity: PiDeviceIdentity
+    /** The Cortana add-on's lane for this workspace, while the add-on runs. */
+    cortana?: CortanaWorkspaceAccess
     /** The executable that runs the bundle; the shell's own Bun by default. */
     runtime?: string
     spawn?: PiHostSpawn

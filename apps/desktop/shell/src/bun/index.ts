@@ -88,6 +88,7 @@ import {
   SIDECAR_COMPONENT_ID,
 } from './boot-supervision'
 import { devSidecarPlan, packagedSidecarPlan, type ShellSidecarPlan } from './boot-sidecar-plan'
+import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
 import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
 import { createDeviceSyncSettings } from '../device-sync-settings'
 import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
@@ -344,9 +345,18 @@ const deviceSyncSettings = createDeviceSyncSettings({
   reconcile: () => piDevice.reconcile(),
   pickFolder,
 })
+// The opt-in Cortana App Library add-on (cortana-add-on/host.ts). Nothing runs unless the owner
+// installed and activated it; an add-on left active resumes here, supervised as an optional
+// component, and the Pi host below is pointed at its loopback lane.
+const cortanaAddOn = createCortanaAddOnHost({
+  dataDir: DATA_DIR,
+  appVersion: APP_VERSION,
+  port: CORTANA_ADD_ON_DEFAULT_PORT,
+})
 const baseInvoke = createCommandSurface(DATA_DIR, {
   appVersion: APP_VERSION,
   relayApprovals,
+  cortana: cortanaAddOn,
   updates,
   cloudOrigin: CLOUD_ORIGIN,
   onChatPresentation: (candidate) => presentedRuntimeSession.set(candidate),
@@ -863,9 +873,17 @@ const piDevice = createPiDeviceManager({
   confirmRelaySession: (prompt) => relayApprovals.confirm(prompt),
   // The encrypted synced folder, while the person has it on in Settings › Device sync.
   deviceSync: () => deviceSyncSettings.target(),
+  cortanaLane: (workspaceId) => cortanaAddOn.access(workspaceId),
 })
-process.on('exit', () => piDevice.stop())
-void piDevice.reconcile()
+process.on('exit', () => {
+  piDevice.stop()
+  cortanaAddOn.terminateOnExit()
+})
+void cortanaAddOn.resume().then((resumed) => {
+  if (resumed && !resumed.ok)
+    console.error(`desktop shell: the Cortana add-on did not resume (${resumed.code})`)
+  void piDevice.reconcile()
+})
 identity.onBindingChanged(() => {
   recomposeHost()
   queueBootSteps()

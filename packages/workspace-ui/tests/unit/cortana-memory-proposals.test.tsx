@@ -162,3 +162,31 @@ test('without a service the hook holds no proposals', async () => {
   expect(hook.proposals()).toEqual([])
   stop()
 })
+
+test('the hook follows a service the host offers later and withdraws', async () => {
+  const { createRoot, createSignal } = await import('solid-js')
+  const { useCortanaMemoryProposals } = await import('../../src/cortana-add-on')
+  const service = {
+    list: async () => [view('p1', { state: 'pending_approval' })],
+    decide: async () => {},
+    reconcile: async () => {},
+  }
+  const [offered, setOffered] = createSignal<typeof service | undefined>(undefined)
+  let hook!: ReturnType<typeof useCortanaMemoryProposals>
+  const stop = createRoot((done) => {
+    hook = useCortanaMemoryProposals(offered)
+    return done
+  })
+  await settle()
+  expect(hook.proposals()).toEqual([])
+  await expect(hook.decide(view('p1', { state: 'pending_approval' }), 'approved')).rejects.toThrow(
+    'CORTANA_ADD_ON_INACTIVE'
+  )
+  setOffered(service)
+  await settle()
+  expect(hook.proposals().map((item) => item.record.proposal.proposal_id)).toEqual(['p1'])
+  setOffered(undefined)
+  await settle()
+  expect(hook.proposals()).toEqual([])
+  stop()
+})
