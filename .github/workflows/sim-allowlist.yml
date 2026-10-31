@@ -65,4 +65,5 @@ jobs:
           SIM_ALLOWLIST_OWNER_EMAIL: ${{ inputs.owner_email }}
           SIM_ALLOWLIST_WORKSPACE_NAME: ${{ inputs.workspace_name }}
           SIM_ALLOWLIST_SURFACES: ${{ inputs.surfaces }}
-        run: bun src/sim-allowlist-run.ts
+        # Workspace packages resolve to source; nothing is built in this job.
+        run: bun --conditions=development src/sim-allowlist-run.ts
