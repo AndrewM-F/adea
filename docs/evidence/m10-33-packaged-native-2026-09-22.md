@@ -3,7 +3,7 @@
 ## Result
 
 The stable Electrobun payload was built from source commit
-`aa47a7a7c2f0a7dba9253925b148d820da5d0deb` and its bundled Bun 1.4.0
+`aa47a7a7c2f0a7dba9253925b148d820da5d0deb` and its bundled Bun 1.4.4
 executable ran the native capability probe successfully. The parent generates
 the synthetic Keychain service ID and passes it to the bundled child; the
 child deletes the item in a `finally` cleanup path, and the parent runs a
@@ -25,7 +25,7 @@ The redacted machine result is retained at
 | Item                           | Value                                                              |
 | ------------------------------ | ------------------------------------------------------------------ |
 | Channel                        | stable payload                                                     |
-| Bun runtime                    | 1.4.0                                                              |
+| Bun runtime                    | 1.4.4                                                              |
 | Payload archive SHA-256        | `f6a8979c443b2b7713e8462a880154089b81df9e43e571b0950a6c0aca8157a2` |
 | Bundled Bun executable SHA-256 | `539598c775882420b9d8deb7dc14d845f20f7d26f5600c50ab067dde6ac3f3bf` |
 | `version.json` SHA-256         | `41499997bc791d0235b40ed2c47e83787dc6db5e76e2c3dbbca2cb26d42bf960` |

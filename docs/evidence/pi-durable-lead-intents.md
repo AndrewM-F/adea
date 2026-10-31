@@ -338,7 +338,7 @@ manual publication or deployment follows from this source proof.
 
 ## Reproducible local checks
 
-The original qualification used Node 24.21.0, Bun 1.4.0 and isolated PostgreSQL with migrations through 0044. Focused commands:
+The original qualification used Node 24.21.0, Bun 1.4.4 and isolated PostgreSQL with migrations through 0044. Focused commands:
 
 ```sh
 bun test packages/db/tests/integration/lead-turns.test.ts

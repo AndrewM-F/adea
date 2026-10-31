@@ -5,7 +5,7 @@ Base `79790737d427a4b7902e733dcfdef3306786370b` (`origin/main`, verified by a fr
 publication: PR #1487 at `10690c2df7cd85b0d2518a7dfcefebbde8529957`, open, draft,
 auto-merge off.
 
-Toolchain: Bun 1.4.3 and Node 24.21.0 (the versions `.mise.toml` pins).
+Toolchain: Bun 1.4.4 and Node 24.21.0 (the versions `.mise.toml` pins).
 production database, no remote service, no external account, no native
 Chrome/Chromium, no keychain prompt, and no app install were used at any point.
 

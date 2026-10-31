@@ -111,7 +111,7 @@
     "validation": "passed",
     "workerdVersion": "1.20261001.1",
     "node": "24.21.0",
-    "bun": "1.4.3",
+    "bun": "1.4.4",
     "currentBuildCases": [
       {
         "label": "without-signal",

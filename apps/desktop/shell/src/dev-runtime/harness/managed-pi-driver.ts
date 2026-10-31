@@ -83,7 +83,7 @@ const MANAGED_PI_DOWNLOAD_TIMEOUT_MS = 120_000
  * the desktop lane is built and tested against, with a typed `incompatible`.
  * Bundled and cached sources still install on any runtime.
  */
-export const MANAGED_PI_MIN_RUNTIME_VERSION = '1.4.0'
+export const MANAGED_PI_MIN_RUNTIME_VERSION = '1.4.4'
 /** The on-disk install manifest is bounded; anything larger is drift. */
 const INSTALL_MANIFEST_MAX_BYTES = 65_536
 

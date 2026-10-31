@@ -62,7 +62,7 @@ describe('Bun.secrets vault key-store migration', () => {
     const migrated = await createBunSecretsVaultKeyStore({
       legacyStore: legacy,
       secrets: native,
-      runtimeVersion: '1.4.0',
+      runtimeVersion: '1.4.4',
     })
 
     expect(migrated.get(SERVICE, ACCOUNT)?.equals(legacyKey)).toBe(true)
@@ -79,7 +79,7 @@ describe('Bun.secrets vault key-store migration', () => {
     const migrated = await createBunSecretsVaultKeyStore({
       legacyStore: legacy,
       secrets: native,
-      runtimeVersion: '1.4.2',
+      runtimeVersion: '1.4.4',
     })
 
     expect(migrated.get(SERVICE, ACCOUNT)?.equals(nativeKey)).toBe(true)
@@ -96,7 +96,7 @@ describe('Bun.secrets vault key-store migration', () => {
       const migrated = await createBunSecretsVaultKeyStore({
         legacyStore: legacy,
         secrets: native,
-        runtimeVersion: '1.4.0',
+        runtimeVersion: '1.4.4',
       })
       const approvalVerifier = {
         recordIssuance: () => undefined,
@@ -151,7 +151,7 @@ describe('Bun.secrets vault key-store migration', () => {
         createBunSecretsVaultKeyStore({
           legacyStore: legacy,
           secrets: native,
-          runtimeVersion: '1.4.0',
+          runtimeVersion: '1.4.4',
         }),
       'corrupt_state'
     )
@@ -178,7 +178,7 @@ describe('Bun.secrets vault key-store migration', () => {
           createBunSecretsVaultKeyStore({
             legacyStore: legacy,
             secrets: native,
-            runtimeVersion: '1.4.0',
+            runtimeVersion: '1.4.4',
           }),
         'auth_required'
       )
@@ -203,7 +203,7 @@ describe('Bun.secrets vault key-store migration', () => {
         createBunSecretsVaultKeyStore({
           legacyStore: legacy,
           secrets: native,
-          runtimeVersion: '1.4.0',
+          runtimeVersion: '1.4.4',
         }),
       'auth_required'
     )
@@ -226,7 +226,7 @@ describe('Bun.secrets vault key-store migration', () => {
         createBunSecretsVaultKeyStore({
           legacyStore: legacy,
           secrets: native,
-          runtimeVersion: '1.4.0',
+          runtimeVersion: '1.4.4',
         }),
       'auth_required'
     )
@@ -249,7 +249,7 @@ describe('Bun.secrets vault key-store migration', () => {
     const selected = await createBunSecretsVaultKeyStore({
       legacyStore: legacy,
       secrets: native,
-      runtimeVersion: '1.3.99',
+      runtimeVersion: '0.0.0',
     })
 
     expect(selected).toBe(legacy)
@@ -268,7 +268,7 @@ describe('Bun.secrets vault key-store migration', () => {
         createBunSecretsVaultKeyStore({
           legacyStore: legacy,
           secrets: native,
-          runtimeVersion: '1.4.0',
+          runtimeVersion: '1.4.4',
         }),
       'auth_required'
     )

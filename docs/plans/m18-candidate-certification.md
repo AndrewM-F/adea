@@ -847,7 +847,7 @@ demonstrably not.
 | Field        | Value                                                                                                       |
 | ------------ | ----------------------------------------------------------------------------------------------------------- |
 | Head         | `0c9110f4d407f6406711c4c8460240943eac0b82` on `codex/f3w5-adea-20261021`, tree clean                        |
-| Environment  | `node` 24.21.0 (mise) on `PATH`, the workspace packages built, `bun` 1.4.2                                  |
+| Environment  | `node` 24.21.0 (mise) on `PATH`, the workspace packages built, `bun` 1.4.4                                  |
 | Prohibitions | no provider call, no live acceptance, no calibration claim, no promotion; synthetic and local evidence only |
 
 The focused set is every file that owns a failure name the wider lane

@@ -26,7 +26,7 @@ in finally. The pack guard now measures 100% functions / 89.47% lines.
 reporters are unchanged; no threshold reduction or new exclusion was added.
 The real-runner regression requires a 50%-function/100%-line fixture to exit 1
 and a 100%/100% fixture to exit 0. It passes with the actual repository settings
-on pinned Bun 1.4.3. The controls and boundary tests also pass.
+on pinned Bun 1.4.4. The controls and boundary tests also pass.
 
 | File                                                               | Functions % | Lines % |
 | ------------------------------------------------------------------ | ----------: | ------: |

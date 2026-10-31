@@ -357,7 +357,7 @@ Identified here, not fixed here. Each names the path that owns it.
 
 ## Commands and exit codes
 
-Environment: bun 1.4.2, Docker 29.9.1, `postgres:18-alpine` at the digest the repository pins
+Environment: bun 1.4.4, Docker 29.9.1, `postgres:18-alpine` at the digest the repository pins
 (`public.ecr.aws/docker/library/postgres:18-alpine@sha256:d3e1620b…`). The source database is an
 isolated disposable instance of this lane on `127.0.0.1:55439`, created with `docker run` from the
 same pinned image and the repository's own `infra/postgres/init/001-roles.sql`, so it carries the

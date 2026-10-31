@@ -26,7 +26,7 @@ The archive's inner application:
 | -------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Bundle               | `Adea.app`                                                                                                   |
 | Identity             | version `0.98.0`, channel **stable**, name `Adea`, identifier `dev.adea.desktop`, build hash `3mh2iucsb6iyg` |
-| Runtime              | Electrobun **2.0.4**, bundled CEF, bundled Bun 1.4.0, `defaultRenderer: native`                              |
+| Runtime              | Electrobun **2.0.4**, bundled CEF, bundled Bun 1.4.4, `defaultRenderer: native`                              |
 | URL scheme           | `adea` (`CFBundleURLTypes` → `CFBundleURLSchemes`)                                                           |
 | Client target record | `{"mode":"release","cloudOrigin":"https://adea.dev"}`                                                        |
 | Archive entries      | 827                                                                                                          |

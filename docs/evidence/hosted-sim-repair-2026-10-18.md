@@ -73,7 +73,7 @@ before handing the real handle to the seam. The 600 ms readiness window,
 behavior are unchanged. All ten diagnostic tests pass after that repair.
 
 Coverage configuration had a separate enforcement defect: singular `line` and
-`function` keys are ignored by Bun 1.4.3. A disposable fixture confirmed exit 0
+`function` keys are ignored by Bun 1.4.4. A disposable fixture confirmed exit 0
 at 50% functions / 100% lines under the old keys, versus exit 1 under documented
 `lines`/`functions`. Both owned repositories now retain the intended 0.8 values
 under the supported keys, with a real-runner regression and a passing 100%
@@ -81,8 +81,8 @@ control. This strengthens enforcement rather than lowering the goal. The
 initial broad coverage run passed 1,302 tests but measured 74.15% functions /
 86.71% lines, so its old exit 0 did not establish the intended function goal.
 
-Adea uses its pinned Node 24.21.0 and Bun 1.4.3; private AgentSim uses its pinned
-Node 24.22.0 and Bun 1.4.3. Executed checks:
+Adea uses its pinned Node 24.21.0 and Bun 1.4.4; private AgentSim uses its pinned
+Node 24.22.0 and Bun 1.4.4. Executed checks:
 
 - Clean `bun install --frozen-lockfile`: passes, unchanged lockfile.
 - Focused CSP, scanner and documentation checks: 14 pass.
@@ -548,7 +548,7 @@ now writes that explicit view record together with its theme after clearing
 storage, preserving its original screenshot subject. **No snapshot image or
 pixel threshold changed.** Fresh-default tests retain independent contexts.
 
-Qualification with Node 24.21.0 / Bun 1.4.3: zero-warning lint passes 19/19 plus
+Qualification with Node 24.21.0 / Bun 1.4.4: zero-warning lint passes 19/19 plus
 root; full types pass 33/33. The actual repaired navigation/history and global
 utility test sources pass all four desktop/mobile cases through a disposable
 API fixture. Existing fresh-guest tests pass 5/5. The complete Chat visual suite

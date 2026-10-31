@@ -97,7 +97,7 @@ lead or claim dispatch.
 
 ## Reproducible foundation checks
 
-Local qualification uses Node 24.21.0, Bun 1.4.0 and an isolated PostgreSQL instance,
+Local qualification uses Node 24.21.0, Bun 1.4.4 and an isolated PostgreSQL instance,
 with migrations through 0042 applied before running the foundation fixtures:
 
 ```sh

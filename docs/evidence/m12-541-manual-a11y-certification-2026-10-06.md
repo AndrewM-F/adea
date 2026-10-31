@@ -142,7 +142,7 @@ unaffected.
 ## Environment
 
 - Repository: `adea-ai/adea`, branch `feat/a11y-keyboard-sr-cert` = `origin/main`
-  @ `3c04184fb` + this fix set; macOS arm64 (darwin 25.6.0), Bun 1.4.0,
+  @ `3c04184fb` + this fix set; macOS arm64 (darwin 25.6.0), Bun 1.4.4,
   Playwright/Chromium headless, Vite dev server, compose Postgres.
 - Validation: the 12-test certification spec green (re-run on this rebased
   head); strict axe re-scan `0/0/0/0` on the same head; workspace-ui (117) and

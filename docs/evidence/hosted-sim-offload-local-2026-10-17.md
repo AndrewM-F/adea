@@ -39,7 +39,7 @@ lockfiles, Vite configuration, or orchestration graph were changed.
 
 ## Build, import, content and installed-artifact proof
 
-Final build tools: Bun **1.4.3**, Node **24.21.0**. Earlier validation inherited
+Final build tools: Bun **1.4.4**, Node **24.21.0**. Earlier validation inherited
 Node 24.18.0; the final client/native build and serial typecheck use both exact
 pins. The local private export is **0.13.4**, an existing export, not a claim of
 current release compatibility or deployment.

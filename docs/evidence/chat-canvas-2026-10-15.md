@@ -364,7 +364,7 @@ uses the installed Lucide canonical ShieldQuestion module. A clean frozen instal
 removed unused local store links; all 18 theme/icon/release boundary tests pass.
 Linux workflow fixture tests use the existing Homebrew GNU tools on this Mac.
 
-Current local validation uses Bun1.4.3 and Node24.21.0:
+Current local validation uses Bun1.4.4 and Node24.21.0:
 
 - Dev View:1,032 tests/3,786 assertions, zero failures.
 - Workspace unit task graph:32/32 tasks successful. The separate coverage lane

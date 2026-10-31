@@ -6,7 +6,7 @@ The stable Electrobun payload was built from source commit
 `10589041b10f64e5528330c98e7dd9c46fbdbe33` (the bundle input commit includes
 PR #577). The harness bundles the production
 `apps/desktop/shell/src/dev-runtime/vault.ts` adapter and executes it with the
-Bun 1.4.0 executable shipped inside that app payload.
+Bun 1.4.4 executable shipped inside that app payload.
 
 The run passed all application-level checks:
 
@@ -28,7 +28,7 @@ legacy and Bun slots. The recorded run reports both cleanup paths succeeded.
 | Item                           | Value                                                              |
 | ------------------------------ | ------------------------------------------------------------------ |
 | Channel                        | stable payload                                                     |
-| Bun runtime                    | 1.4.0                                                              |
+| Bun runtime                    | 1.4.4                                                              |
 | Payload archive SHA-256        | `22090b2cd35902ec9eb639675812a78e0de48297981cbddfc6a7c36bd334cab6` |
 | Bundled Bun executable SHA-256 | `539598c775882420b9d8deb7dc14d845f20f7d26f5600c50ab067dde6ac3f3bf` |
 | Probe SHA-256                  | `c5f8f83ddd28dbf69183c5438c66beb3f4c42413df32f3762947f2f772689a10` |

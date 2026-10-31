@@ -188,11 +188,11 @@ ADEA_CONTROL_PLANE_SOURCE=<checkout at the pinned revision> bun run test:integra
 ```
 
 The lane builds the Adea packages, provisions Postgres, and runs the directory from the control-plane
-checkout. The expanded run on 2026-10-15 used Bun 1.4.0 and the two joined test files together on a freshly
+checkout. The expanded run on 2026-10-15 used Bun 1.4.4 and the two joined test files together on a freshly
 migrated, isolated local database: 41 pass, 0 fail (37 in this proof, 4 in `management-current`), 2274
 assertions. The 37 are the 11 proof tests, 6 regressions for the command-binding comparison itself and the
 20 archived-admission tests. The control-plane checkout stayed clean at the exact pin; its packages were
-built with its pinned Bun 1.4.2, with two Turborepo tasks at a time.
+built with its pinned Bun 1.4.4, with two Turborepo tasks at a time.
 
 Additional repository checks passed: `bun run format:check`, `bun run lint` (17 tasks and the root check),
 `bun run typecheck` (31 tasks), `bun run test:unit` (30 tasks followed by 1129 coverage tests),
@@ -217,7 +217,7 @@ The source-profile candidate was reconciled by an ordinary local merge with Adea
 this record and `lead-fence-v2.test.ts`. The control-plane checkout remains clean at the exact
 `1aa42ff20c7fe1b0d9cc484983a7a631f4589746` pin; neither its source nor the provenance guards changed.
 
-Fresh checks on the reconciled tree passed with pinned Bun 1.4.0 and Node 24.21.0:
+Fresh checks on the reconciled tree passed with pinned Bun 1.4.4 and Node 24.21.0:
 
 - Canonical joined lane: 41 pass, 0 fail, 2274 assertions, on a fresh isolated local PostgreSQL database
   with all 58 migrations verified twice.

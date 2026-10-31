@@ -220,7 +220,7 @@ export function createInMemoryVaultKeyStore(): VaultKeyStore {
 
 const VAULT_KEY_SERVICE = 'com.adea.desktop.dev-runtime'
 const VAULT_KEY_ACCOUNT = 'master-key-v1'
-const BUN_SECRETS_MIN_VERSION = '1.4.0'
+const BUN_SECRETS_MIN_VERSION = '1.4.4'
 
 export type BunSecretsApi = Readonly<{
   get(options: { service: string; name: string }): Promise<string | null>

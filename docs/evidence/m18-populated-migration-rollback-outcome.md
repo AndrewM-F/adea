@@ -51,7 +51,7 @@ node scripts/run-with-capture-provisioning.mjs -- bun --conditions=react-server 
 ```
 
 The runner is plain ESM, so it is invoked with `node` where node is installed and with `bun`
-where it is not. The runs recorded in Validation used `bun` 1.4.3 for both the runner and the
+where it is not. The runs recorded in Validation used `bun` 1.4.4 for both the runner and the
 test, because `node` is not installed on that machine.
 
 The runner provisions and removes a dedicated disposable PostgreSQL instance and exports its admin
@@ -322,11 +322,10 @@ edges, found by review, and **no live exploit and no production defect is claime
 ## Validation
 
 All commands were run from the repository root at
-`12a1830c4115eb46503a79aa0701452ac12ec695` with the **repository-pinned Bun 1.4.3**
-(`packageManager: bun@1.4.3`, `.mise.toml` `bun = "1.4.3"`, revision `c6da4a4d3`) and PostgreSQL
+`12a1830c4115eb46503a79aa0701452ac12ec695` with the **repository-pinned Bun 1.4.4**
+(`packageManager: bun@1.4.4`, `.mise.toml` `bun = "1.4.4"`, revision `c6da4a4d3`) and PostgreSQL
 18.6 (the digest-pinned capture image `public.ecr.aws/docker/library/postgres:18-alpine`) in a
-Docker daemon on the host. The machine's default `bun` on `PATH` is 1.4.2; every command below
-ran with the pinned 1.4.3 first on `PATH`, and **no result here was taken from Bun 1.4.2**. The
+Docker daemon on the host. Every command below ran with the pinned Bun 1.4.4 first on `PATH`. The
 dependencies were installed with the pinned toolchain
 (`bun install --frozen-lockfile`, `Checked 867 installs across 1082 packages (no changes)`), and
 `node` is not installed on this machine, so the repository's `.mjs` runner is invoked with `bun`

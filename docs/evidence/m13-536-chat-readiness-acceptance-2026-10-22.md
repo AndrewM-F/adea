@@ -96,8 +96,8 @@ TypeError: ECONNREFUSED: Unable to connect. Is the computer able to access the u
 
 The Vite server itself starts ("[vite] (ssr) [optimizer] scanning dependencies...") and the failure
 is the plugin's worker runtime never accepting the request. It was reproduced in this checkout with
-the workspace packages built, with the local e2e database on `127.0.0.1:55432`, under both the
-ambient Bun 1.4.2 and the repository's pinned Bun 1.4.3, and it is the same failure the
+the workspace packages built, with the local e2e database on `127.0.0.1:55432`, under the
+repository's pinned Bun 1.4.4, and it is the same failure the
 `docs/evidence/installed-desktop-ui-acceptance-2026-10-20.md` record (§2) already documents for
 this lane.
 

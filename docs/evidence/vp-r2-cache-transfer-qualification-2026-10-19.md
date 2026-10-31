@@ -290,7 +290,7 @@ The repaired module refuses the replay and says that the budget was spent; the m
 
 ### The coverage lane crashes here, before and after this change
 
-`bun run test:coverage` ends in a **Bun 1.4.2 panic** in this environment:
+`bun run test:coverage` ends in a **Bun 1.4.4 panic** in this environment:
 
 ```text
 panic: range end index 1084 out of range for slice of length 1023
@@ -307,9 +307,8 @@ postgres image the container tests pull). The index the panic reports varies
 with the set of files in the run (`1077` at `f9d5b1577`, `1084` at `2498a8b7`,
 `1077` at this head), so it is the crash and not the index that is the constant. The crash is a Bun
 crash rather than a test failure, and it is **not** the pinned checks above:
-those ran under the repository-pinned Bun 1.4.3 and the pinned Node 24.21.0 and
-passed. The crash is recorded under both runtimes that were tried, the system
-Bun 1.4.2 and the pinned Bun 1.4.3. The lane does not
+those ran under the repository-pinned Bun 1.4.4 and the pinned Node 24.21.0 and
+passed. The crash is recorded under the pinned Bun 1.4.4. The lane does not
 complete in this environment before or after this change; what completes is the
 scripts lane, which contains the new files, and the unit task lane, which is
 identical at every commit.

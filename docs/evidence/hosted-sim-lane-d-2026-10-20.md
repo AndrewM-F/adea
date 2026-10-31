@@ -5,7 +5,7 @@ Lane: **D — hosted AgentSim (source only)**, Adea only.
 - Base: `origin/main` at `333b948d4c5fba1f88d98d764c075b790be6ee22`.
 - Branch: `codex/20261020-hosted-sim-w6`.
 - Pull request: draft, opened from this branch (see "Publication").
-- Environment: macOS 26.7.1 (build 25G241), arm64, Bun 1.4.3, Node v24.21.0.
+- Environment: macOS 26.7.1 (build 25G241), arm64, Bun 1.4.4, Node v24.21.0.
 - Time of the runs below: 2026-10-20, 03:11–03:40 UTC-04 (07:11–07:40 UTC).
 - Dependencies: `bun install --frozen-lockfile` against the committed `bun.lock`; no lockfile
   change, no dependency addition.

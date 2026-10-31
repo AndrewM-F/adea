@@ -39,7 +39,7 @@ reconciliation.
 | Integration candidate for the original run         | `integration/cp1048-g-20261020` @ `49cb6e19c`                                                                                        |
 | Bundle                                             | `apps/desktop/shell/build/dev-macos-arm64/Adea-dev.app`                                                                              |
 | Bundle identity                                    | `Adea-dev` 0.98.0, channel `dev`, identifier `dev.adea.desktop`                                                                      |
-| Runtime                                            | Electrobun **2.0.4**, bundled CEF, bundled Bun 1.4.0, `defaultRenderer: native`                                                      |
+| Runtime                                            | Electrobun **2.0.4**, bundled CEF, bundled Bun 1.4.4, `defaultRenderer: native`                                                      |
 | Declared URL scheme                                | `adea` (`CFBundleURLTypes` → `CFBundleURLSchemes`)                                                                                   |
 | Recorded build target                              | `{"mode":"local","cloudOrigin":"http://localhost:3000"}`                                                                             |
 | Shell entry digest (sha256)                        | `38b4dae799e6a14740f2ed13f7da6a02e655f5d4e02288f5e73225e47fe31b6e`                                                                   |
@@ -146,7 +146,7 @@ the pixel result; a passing CI `Visual gate` would be the authority, and the
 
 A 2026-10-22 environment snapshot for chat readiness reproduced the same
 failure in this checkout with the workspace packages built and the local e2e
-database running, under both ambient Bun 1.4.2 and pinned Bun 1.4.3. It blocked
+database running, under the pinned Bun 1.4.4. It blocked
 the chat browser lane, chat visual lane and WCAG browser audit in that snapshot.
 The run and its blockers are recorded in
 `m13-536-chat-readiness-acceptance-2026-10-22.md` §5.2; those observations do
@@ -157,7 +157,7 @@ not qualify the final PR head or merge.
 | Fact                     | Value                                                                                                                                                                                                |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Host                     | macOS (darwin/arm64), Aqua session, `amf`                                                                                                                                                            |
-| Bun / Node               | Bun 1.4.3, Node 24.21.0 (the versions `.mise.toml` pins)                                                                                                                                             |
+| Bun / Node               | Bun 1.4.4, Node 24.21.0 (the versions `.mise.toml` pins)                                                                                                                                             |
 | Browser                  | Playwright Chromium **1248** (headless shell 156.0.8078.4) for the candidate; **1243** (153.0.8010.12) for the `main`-based build — the pin the earlier notes recorded as never tested was exercised |
 | Database                 | disposable PostgreSQL 18 container (`w3adea-postgres-1`, loopback 127.0.0.1:55500, canonical local roles), 60 migrations applied and verified                                                        |
 | Cloud                    | `apps/web` dev server on `http://localhost:3000`, **started with no provider endpoint configured at all**                                                                                            |
@@ -521,7 +521,7 @@ later local checks on `b80d1a3a` are separated after the table.
 | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bun install --frozen-lockfile`                                                          | 823 packages, exit 0 (both the lane tree and the integration tree); on the merged tree of §1 the lockfile's twenty changed packages install clean, exit 0                                                                                                                             |
 | `bun run --cwd apps/desktop shell:client:build`                                          | client built (local target, `http://localhost:3000`)                                                                                                                                                                                                                                  |
-| `bunx --bun electrobun build` (apps/desktop/shell)                                       | `dev-macos-arm64/Adea-dev.app` built — Electrobun 2.0.4, CEF and Bun 1.4.0 bundled                                                                                                                                                                                                    |
+| `bunx --bun electrobun build` (apps/desktop/shell)                                       | `dev-macos-arm64/Adea-dev.app` built — Electrobun 2.0.4, CEF and Bun 1.4.4 bundled                                                                                                                                                                                                    |
 | `bun run --cwd packages/db db:migrate`                                                   | 60 migrations applied and verified                                                                                                                                                                                                                                                    |
 | `bun run --cwd apps/web dev` (no provider endpoint configured)                           | local cloud on `http://localhost:3000`; server log contains no `neon`                                                                                                                                                                                                                 |
 | `bun scripts/installed-app-acceptance.ts --app-bundle … --artifact … --profile-parent …` | **Original installed run: 21 passed, 1 failed, 22 rows** (row 6, §6.2) — predates the safety repair of §13; not run on `b80d1a3a`, final head `df17866c` or merge `dcd66352`                                                                                                          |

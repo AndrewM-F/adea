@@ -56,8 +56,8 @@ prove native authorization or offline cloud execution.
 
 ## Fresh local desktop artifact
 
-The client and native build use Bun 1.4.3 / Node 24.21.0. The private export uses
-its unchanged mise Bun 1.4.2 / Node 24.21.0. The stable-format artifact is local
+The client and native build use Bun 1.4.4 / Node 24.21.0. The private export uses
+its unchanged mise Bun 1.4.4 / Node 24.21.0. The stable-format artifact is local
 and unsigned; no release, installation, or publication is performed.
 
 | Measurement                           | Result                                                                                  |

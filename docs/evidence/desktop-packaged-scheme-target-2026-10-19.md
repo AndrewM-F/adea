@@ -64,7 +64,7 @@ credential-store operations; see
 
 | Step                                                          | Result                                                                                                      |
 | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Build                                                         | `Adea-dev.app` generated on darwin-arm64 (`bun 1.4.3`, `node 24.21.0`, Electrobun `2.0.1`)                  |
+| Build                                                         | `Adea-dev.app` generated on darwin-arm64 (`bun 1.4.4`, `node 24.21.0`, Electrobun `2.0.1`)                  |
 | `CFBundleURLTypes`                                            | one entry: `CFBundleURLName = dev.adea.desktop`, `CFBundleTypeRole = Viewer`, `CFBundleURLSchemes = [adea]` |
 | `CFBundleURLName` vs `CFBundleIdentifier`                     | both `dev.adea.desktop`                                                                                     |
 | Embedded `Resources/app/client/adea-desktop-target.json`      | `{"mode":"local","cloudOrigin":"http://localhost:3000"}`                                                    |

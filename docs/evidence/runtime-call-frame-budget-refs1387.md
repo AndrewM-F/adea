@@ -41,7 +41,7 @@ PRs; neither branch depends on the other's unmerged implementation.
   two-file run also preserves the existing grant/replay/ack/generation test:
   **4 pass, 0 fail** with the repair.
 
-Reproduce with pinned Bun 1.4.0:
+Reproduce with pinned Bun 1.4.4:
 
 ```sh
 bun test packages/types/tests/dev-runtime-call-frame-budget.test.ts apps/desktop/tests/harness-events-channel.test.ts

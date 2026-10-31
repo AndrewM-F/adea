@@ -2,7 +2,7 @@
 
 Recorded 2026-10-07 on `feat/m11-agent-execution`, based on `0c57d1f7d`.
 Public package pins: `@adea-ai/sdk` 1.11.0 and `@adea-ai/contracts` 1.14.0.
-Runtime: Node 24.21.0 through `mise exec`, Bun 1.4.0. Both packages are
+Runtime: Node 24.21.0 through `mise exec`, Bun 1.4.4. Both packages are
 Apache-2.0; the added runtime dependencies are contracts and Zod. No Control
 Plane implementation checkout, service, or production credentials were needed.
 

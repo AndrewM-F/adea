@@ -126,7 +126,7 @@ function makeFixtureAppBundle(): string {
 }
 
 /** The scripted too-old runtime for the fetch-guard seam. */
-const oldRuntime = (): string => '1.3.9'
+const oldRuntime = (): string => '0.0.0'
 
 /** Seeds a durable record that claims `ready` at the pin. */
 function seedReadyRecord(dataDir: string): void {

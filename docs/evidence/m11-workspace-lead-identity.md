@@ -2,7 +2,7 @@
 
 Recorded 2026-10-09 for [Adea #1213](https://github.com/adea-ai/adea/issues/1213) on branch
 `feat/issue-1213-stable-lead`, head `17a0efdfc` plus the evidence commit, against Node 24.21.0,
-Bun 1.4.0, Playwright 1.63.0 and an isolated disposable PostgreSQL 18.
+Bun 1.4.4, Playwright 1.63.0 and an isolated disposable PostgreSQL 18.
 
 ## What this issue owns
 

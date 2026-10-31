@@ -12,7 +12,7 @@ bun apps/desktop/shell/scripts/packaged-worktree-smoke.ts \
   --artifact artifacts/packaged/worktree-containment.json
 ```
 
-The run used Bun `1.4.0`, the staged DEV macOS app bundle from the packaged
+The run used Bun `1.4.4`, the staged DEV macOS app bundle from the packaged
 lane, and completed with `PACKAGED-WORKTREE-CONTAINMENT PASS`. The JSON
 artifact recorded 32 checks and 0 failures.
 

@@ -121,7 +121,7 @@ describe('the boot credential store decision', () => {
     const resolved = await resolveBootCredentialStore({
       legacyStore: emptyLegacyStore(),
       secrets: workingSecrets(key),
-      runtimeVersion: '1.4.3',
+      runtimeVersion: '1.4.4',
     })
     expect(resolved.degraded).toBe(false)
     expect(resolved.reason).toBeNull()
@@ -137,7 +137,7 @@ describe('the boot credential store decision', () => {
         get: async () => null,
         set: async () => {},
       },
-      runtimeVersion: '1.4.3',
+      runtimeVersion: '1.4.4',
     })
     expect(resolved.degraded).toBe(true)
     expect(resolved.reason).toBe(UNAVAILABLE_CREDENTIAL_STORE_REASON)
@@ -153,7 +153,7 @@ describe('the boot credential store decision', () => {
         get: async () => null,
         set: async () => {},
       },
-      runtimeVersion: '1.4.3',
+      runtimeVersion: '1.4.4',
     })
     expect(resolved.reason).toBe(UNAVAILABLE_CREDENTIAL_STORE_REASON)
     expect(resolved.reason).not.toContain('master-key-v1')
@@ -170,7 +170,7 @@ describe('a refusal that arrives after the store is resolved', () => {
     // or the shell takes the application down with it.
     const resolved = await resolveBootCredentialStore({
       legacyStore: refusingTypedLegacyStore(),
-      runtimeVersion: '1.3.0',
+      runtimeVersion: '0.0.0',
     })
     expect(resolved.degraded).toBe(false)
     expect(resolved.reason).toBeNull()
@@ -188,7 +188,7 @@ describe('a refusal that arrives after the store is resolved', () => {
   test('the fixed reason carries no store detail, and the refusal is kept as the cause', async () => {
     const resolved = await resolveBootCredentialStore({
       legacyStore: refusingTypedLegacyStore(),
-      runtimeVersion: '1.3.0',
+      runtimeVersion: '0.0.0',
     })
     let thrown: unknown
     try {
@@ -211,7 +211,7 @@ describe('a refusal that arrives after the store is resolved', () => {
     const key = Buffer.alloc(32, 7).toString('base64')
     const resolved = await resolveBootCredentialStore({
       legacyStore: legacyStoreWithKey(key),
-      runtimeVersion: '1.3.0',
+      runtimeVersion: '0.0.0',
     })
     expect(resolved.degraded).toBe(false)
     expect(resolved.store.get('com.adea.desktop.dev-runtime', 'master-key-v1')).toBeInstanceOf(
@@ -231,7 +231,7 @@ describe('an integrity fault is not the store being unable to answer', () => {
       await resolveBootCredentialStore({
         legacyStore: legacyStoreWithKey(legacyKey),
         secrets: workingSecrets(bunKey),
-        runtimeVersion: '1.4.3',
+        runtimeVersion: '1.4.4',
       })
     } catch (error) {
       thrown = error
@@ -252,7 +252,7 @@ describe('an integrity fault is not the store being unable to answer', () => {
     // read it.
     const resolved = await resolveBootCredentialStore({
       legacyStore: corruptLegacyStore(),
-      runtimeVersion: '1.3.0',
+      runtimeVersion: '0.0.0',
     })
     expect(resolved.degraded).toBe(false)
     let thrown: unknown
