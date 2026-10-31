@@ -9,6 +9,7 @@ import { join } from 'node:path'
 
 import { createCommandSurface } from '../shell/src/commands'
 import { SETTINGS_PANES, createMacPermissionService } from '../shell/src/desktop-permissions'
+import { createRelayApprovalQueue } from '../shell/src/pi-device/relay-approval-queue'
 
 describe('desktop shell command surface', () => {
   test('serves the update commands from the injected updater, unavailable without one', async () => {
@@ -46,6 +47,45 @@ describe('desktop shell command surface', () => {
       await wired('desktop_update_channel')
       await wired('desktop_update_channel_save', { channel: 'dev' })
       expect(calls).toEqual(['status', 'check', 'install:2026.10.30', 'channel', 'save:dev'])
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('lists and answers waiting relay approvals, refusing anything not waiting', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const bare = createCommandSurface(dataDir)
+      expect(await bare('relay_session_approvals_list')).toEqual({ ok: true, value: [] })
+      expect(
+        await bare('relay_session_approval_answer', { requestId: 'r', approved: true })
+      ).toEqual({ ok: false, error: 'relay_approval_not_waiting' })
+
+      const relayApprovals = createRelayApprovalQueue()
+      const answered = relayApprovals.confirm({
+        requestId: 'r1',
+        memberName: 'Dana',
+        isSelf: true,
+        access: 'commands',
+        label: 'Firefox on Linux',
+        sessionFingerprint: 'AAAA-BBBB',
+        deviceFingerprint: 'CCCC-DDDD',
+        requestedAt: '2026-10-31T12:00:00.000Z',
+      })
+      const wired = createCommandSurface(dataDir, { relayApprovals })
+      expect(await wired('relay_session_approvals_list')).toMatchObject({
+        ok: true,
+        value: [{ requestId: 'r1', sessionFingerprint: 'AAAA-BBBB' }],
+      })
+      expect(await wired('relay_session_approval_answer', { requestId: 'r1' })).toEqual({
+        ok: false,
+        error: 'relay_approval_invalid',
+      })
+      expect(
+        await wired('relay_session_approval_answer', { requestId: 'r1', approved: true })
+      ).toEqual({ ok: true, value: null })
+      expect(await answered).toBe(true)
+      expect(await wired('relay_session_approvals_list')).toEqual({ ok: true, value: [] })
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }

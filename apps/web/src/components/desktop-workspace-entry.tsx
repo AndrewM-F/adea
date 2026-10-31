@@ -26,6 +26,7 @@ import {
 } from '../lib/desktop-dev-scope'
 import { localContentAuthority } from '../lib/desktop-local-content'
 import { desktopMemoryService } from '../lib/desktop-memory'
+import { desktopRelayApprovals } from '../lib/desktop-relay-approvals'
 import {
   desktopAppIconService,
   desktopCapabilityProvider,
@@ -539,6 +540,7 @@ function DesktopWorkspace(props: {
     nativeSessionInventoryDiagnostics: nativeSessionInventoryDiagnostics(),
     memory: desktopMemoryService,
     privateContent: localContentAuthority,
+    relayApprovals: desktopRelayApprovals,
     plugins: props.plugins,
     settings: desktopSettingsProvider,
     updates: {

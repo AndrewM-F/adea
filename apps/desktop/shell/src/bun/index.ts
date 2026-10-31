@@ -90,6 +90,7 @@ import {
 import { devSidecarPlan, packagedSidecarPlan, type ShellSidecarPlan } from './boot-sidecar-plan'
 import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
 import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
+import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
 
 // The client is copied into the bundle (`electrobun.config.ts` build.copy), so
 // the packaged app serves `Resources/app/client`. Running from the repo
@@ -323,8 +324,11 @@ const updates = await createDesktopUpdater({
     restart: async () => {},
   })
 })
+// Members' sessions waiting for this machine's approval; the app window lists and answers them.
+const relayApprovals = createRelayApprovalQueue()
 const baseInvoke = createCommandSurface(DATA_DIR, {
   appVersion: APP_VERSION,
+  relayApprovals,
   updates,
   cloudOrigin: CLOUD_ORIGIN,
   onChatPresentation: (candidate) => presentedRuntimeSession.set(candidate),
@@ -840,25 +844,8 @@ const piDevice = createPiDeviceManager({
       console.error(`desktop shell: this machine's Pi host is not running (${status})`)
   },
   // A member's browser or phone session asks for this workspace's keys. Approving adds its key to
-  // the keyring this machine signs, so the person compares both fingerprints first.
-  confirmRelaySession: async (prompt) =>
-    (
-      await Utils.showMessageBox({
-        type: 'question',
-        title: 'Allow a new session?',
-        message: `${prompt.isSelf ? 'Your session' : prompt.memberName} "${prompt.label}" asks to ${
-          prompt.access === 'commands'
-            ? "read this workspace's conversations and run work on your machines."
-            : "read this workspace's conversations."
-        }`,
-        detail:
-          `Approve only if the session shows this code: ${prompt.sessionFingerprint}\n\n` +
-          `Then check that it shows this machine's code: ${prompt.deviceFingerprint}`,
-        buttons: ['Deny', 'Approve'],
-        defaultId: 0,
-        cancelId: 0,
-      })
-    ).response === 1,
+  // the keyring this machine signs, so the person compares both fingerprints in the app.
+  confirmRelaySession: (prompt) => relayApprovals.confirm(prompt),
 })
 process.on('exit', () => piDevice.stop())
 void piDevice.reconcile()
