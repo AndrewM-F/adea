@@ -249,8 +249,13 @@ test('the Agents entry provisions the structural lead once and keeps the roster 
     'funding_blocked',
     { timeout: 30_000 }
   )
-  // The available roster agent is not the lead: setup never reads as ready.
-  await expect(leadStatus(page)).not.toContainText('ready')
+  // The available roster agent is not the lead: setup never reads as ready. The blocked copy
+  // itself says "Choose a ready model", so the proof is the state and the ready-state sentence.
+  await expect(leadStatus(page).getByTestId('lead-setup-state')).not.toHaveAttribute(
+    'data-state',
+    'setup_ready'
+  )
+  await expect(leadStatus(page)).not.toContainText('A ready model is selected for the lead')
   await expect(page.getByText('Research Agent').first()).toBeVisible()
   expect(state.posts).toBe(1)
   expect(state.modelConnectionRequests).toEqual([])

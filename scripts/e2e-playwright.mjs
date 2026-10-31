@@ -87,6 +87,17 @@ const specs = [
   // targeted settings harness for the confirmation, refusal and retry cases.
   'apps/web/e2e/workspace-archive-lifecycle.spec.ts',
   'apps/web/e2e/workspace-archive-settings.spec.ts',
+  // Real-backend Home readiness (#1214): Home and a blank workspace provision one structural lead
+  // each with no model call, Home refuses deletion, and without an approved machine the lead stays
+  // blocked with no hosted model-connections fallback. No route mocks; needs the E2E database.
+  'apps/web/e2e/home-readiness-real.spec.ts',
+  // The production shell's Agents entry (#1214): provisions the lead once and keeps the roster
+  // usable, over a mocked workspace API with no model-connections route. No database.
+  'apps/web/e2e/workspace-lead-entry.spec.ts',
+  // Before-key readiness and key-revoke no-fallback (#1214, #1211) on the machine-relay path: the
+  // real Provider keys and Agent models sections over the production relay client and a fake
+  // machine and provider. No database.
+  'apps/web/e2e/lead-readiness-machine.spec.ts',
   // Real-backend deep link (#1267, receipt 1725): a `?workspace=` link selects its
   // target and a revisit by the same ID selects it again. No route mocks.
   'apps/web/e2e/workspace-deeplink-real.spec.ts',
@@ -153,9 +164,11 @@ const measuredSeconds = {
   'direct-session-handoff.spec.ts': 135,
   'group-addressing.spec.ts': 33,
   'history-pane.spec.ts': 42,
+  'home-readiness-real.spec.ts': 45,
   'hosted-agent-sim.spec.ts': 50,
   'lead-model-pane.spec.ts': 12,
   'lead-payer-journey.spec.ts': 24,
+  'lead-readiness-machine.spec.ts': 30,
   'lead-role-choices.spec.ts': 22,
   'plugins-loading.spec.ts': 2,
   'private-message.spec.ts': 6,
@@ -170,6 +183,7 @@ const measuredSeconds = {
   'workspace-deeplink-real.spec.ts': 9,
   'workspace-form.spec.ts': 11,
   'workspace-guest.spec.ts': 18,
+  'workspace-lead-entry.spec.ts': 40,
   'workspace-loading.spec.ts': 1,
   'workspace-menu.spec.ts': 2,
   'workspace-nav.spec.ts': 12,

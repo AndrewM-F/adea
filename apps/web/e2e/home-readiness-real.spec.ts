@@ -13,10 +13,12 @@ import { and, eq } from 'drizzle-orm'
 import { createDatabase, type DatabaseConnection } from '../../../packages/db/src/connection'
 import { agents, leadTurnIntents, messages, workspaces } from '../../../packages/db/src/schema'
 
-const databaseUrl = process.env.DATABASE_URL
-if (!databaseUrl) {
-  throw new Error('DATABASE_URL is required for the Home real-backend journey; it never skips')
-}
+// Same fallback contract as playwright.config.ts: CI provides DATABASE_URL; local shells fall back
+// to the compose Postgres that `bun run test:e2e` starts (scripts/e2e-setup.mjs). A missing or
+// unreachable database fails the journey; it never skips.
+const databaseUrl =
+  process.env.DATABASE_URL ??
+  'postgresql://agent_hq_local_app:agent_hq_local_app@127.0.0.1:55432/agent_hq?sslmode=disable'
 
 type Bootstrap = {
   activeWorkspace: { id: string; name: string; isPersonal?: boolean } | null
@@ -25,7 +27,7 @@ type Bootstrap = {
 
 let connection: DatabaseConnection
 test.beforeAll(async ({ browser }) => {
-  connection = createDatabase(databaseUrl!)
+  connection = createDatabase(databaseUrl)
   // A cold dev server re-optimizes its dependencies on the first page loads; one warm-up walk
   // through the Home shell runs before the proofs, so the first proof is not the cold one.
   const context = await browser.newContext()
@@ -388,6 +390,6 @@ test('without an approved machine the lead stays blocked before a key, with no h
     contentType: 'application/json',
   })
   expect(removed.status).toBe(404)
-  expect(await executionFootprint(home.id)).toEqual({ intents: 0, messages: 0, submissions: 0 })
+  expect(await executionFootprint(home.id)).toEqual({ intents: 0, messages: 0 })
   await context.close()
 })

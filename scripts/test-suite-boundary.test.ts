@@ -302,6 +302,35 @@ describe('test suite boundaries', () => {
     expect(main!.args).toContain('apps/web/e2e/workspace-archive-settings.spec.ts')
   })
 
+  test('keeps the Home readiness and lead readiness specs (#1214, #1211) in the normal E2E shard', () => {
+    const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8').replace(
+      "import { spawnSync } from 'node:child_process'",
+      ''
+    )
+    const calls: { command: string; args: string[] }[] = []
+    runInNewContext(runner, {
+      spawnSync: (command: string, args: string[]) => {
+        calls.push({ command, args })
+        return { status: 0 }
+      },
+      process: { env: {} },
+      console,
+    })
+    const main = calls.find(
+      ({ command, args }) =>
+        command === 'playwright' && args.includes('apps/web/e2e/home-readiness-real.spec.ts')
+    )
+    expect(main).toBeDefined()
+    for (const spec of [
+      'apps/web/e2e/home-readiness-real.spec.ts',
+      'apps/web/e2e/workspace-lead-entry.spec.ts',
+      'apps/web/e2e/lead-readiness-machine.spec.ts',
+    ]) {
+      expect(main!.args.filter((arg) => arg === spec)).toHaveLength(1)
+      expect(existsSync(resolve(root, spec))).toBeTrue()
+    }
+  })
+
   test('keeps the workspace creation-draft browser specs in the normal E2E shard exactly once', () => {
     const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8').replace(
       "import { spawnSync } from 'node:child_process'",
