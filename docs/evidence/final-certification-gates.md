@@ -104,6 +104,11 @@ brokering, and never runs a turn.
 | A475-L3 | Canary absent from Worker, Durable Object and PostgreSQL           | **live** | `bunx wrangler tail --format json`, `pg_dump --data-only … \| grep -c CANARY-` = 0                          |
 | A475-L4 | Relay latency and 24-hour soak                                     | **live** | `bun run test:soak:dev-runtime`; runbook PERF-06                                                            |
 
-## Recorded offline run
+## Recorded offline run (2026-10-31)
 
-See the section below, added after the lane ran.
+Run with `CONTROL_PLANE_DIR=<control-plane checkout> bun scripts/final-certification-gates.mjs run`
+at `f110db5f` (base `2a97fafd`) in a Linux x64 container, Bun 1.4.4. It is a
+pre-candidate rehearsal, not exact-candidate evidence. All 22 offline rows
+passed (A42-09 ran the Control Plane's CP74 rows at control-plane `ad05fdba`).
+The 15 live-only rows have no evidence yet; they need the packaged desktop
+build, a VPS, a phone and a browser, and production read access.
