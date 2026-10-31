@@ -84,3 +84,95 @@ test('each step relays the machine signed answers to Adea in order', async () =>
   // A turn that was never prepared cannot start.
   await expect(turn.start(intentId, base)).rejects.toThrow('RELAY_LEAD_NOT_PREPARED')
 })
+
+test('child jobs are read and cancelled on the machine, then recorded with what was asked', async () => {
+  const bodies: { path: string; body: Record<string, unknown> }[] = []
+  const asked: unknown[] = []
+  const lead = {
+    children: async (dispatchId: string, page: unknown) => {
+      asked.push(['children', dispatchId, page])
+      return { data: {}, answer: answer('pi-durable.lead.children') }
+    },
+    childCancel: async (dispatchId: string, delegationId: string, issuedAt: string) => {
+      asked.push(['child-cancel', dispatchId, delegationId, issuedAt])
+      return { data: {}, answer: answer('pi-durable.lead.child-cancel') }
+    },
+  }
+  const turn = createRelayLeadTurn({
+    request: async <T>(path: string, init: RequestInit) => {
+      bodies.push({ path, body: JSON.parse(String(init.body)) })
+      return {} as T
+    },
+    workspaceId,
+    lead: lead as never,
+    now: () => new Date(admittedAt),
+  })
+  const running = { ...base, dispatchId: 'dsp', state: 'running' as const }
+  const delegationId = 'dlg_01JABCDEFGHJKMNPQRSTVWXYZ0'
+  await turn.children(intentId, running, { limit: 50 })
+  await turn.childCancel(intentId, running, delegationId)
+  expect(asked).toEqual([
+    ['children', 'dsp', { limit: 50 }],
+    ['child-cancel', 'dsp', delegationId, admittedAt],
+  ])
+  expect(bodies.map(({ path, body }) => [path.split('/').pop(), body])).toEqual([
+    ['children', { page: { limit: 50 }, answers: [answer('pi-durable.lead.children')] }],
+    ['child-cancel', { delegationId, answers: [answer('pi-durable.lead.child-cancel')] }],
+  ])
+  // A turn that never reached its machine has no children there.
+  await expect(turn.children(intentId, base)).rejects.toThrow('RELAY_LEAD_NOT_DISPATCHED')
+})
+
+test('finished children are delivered with the page and one publication per published child', async () => {
+  const bodies: { path: string; body: Record<string, unknown> }[] = []
+  const published = 'dlg_01JABCDEFGHJKMNPQRSTVWXYZ0'
+  const running = 'dlg_01JABCDEFGHJKMNPQRSTVWXYZ1'
+  const lead = {
+    children: async (_dispatchId: string, page: unknown) => {
+      expect(page).toEqual({ limit: 256 })
+      return {
+        data: {
+          children: [
+            { delegationId: published, outcome: { publication: { status: 'published' } } },
+            { delegationId: running },
+          ],
+        },
+        answer: answer('pi-durable.lead.children'),
+      }
+    },
+    childPublication: async (_d: string, ref: string, delegationId: string) => ({
+      data: {},
+      answer: { ...answer('pi-durable.child.publication.current'), delegationId, ref },
+    }),
+  }
+  const turn = createRelayLeadTurn({
+    request: async <T>(path: string, init: RequestInit) => {
+      bodies.push({ path, body: JSON.parse(String(init.body)) })
+      return { published: 1 } as T
+    },
+    workspaceId,
+    lead: lead as never,
+  })
+  const current = {
+    ...base,
+    dispatchId: 'dsp',
+    preparationRef: 'prep',
+    state: 'completed' as const,
+  }
+  expect(await turn.publishChildren(intentId, current)).toEqual({ published: 1 })
+  expect(bodies).toEqual([
+    {
+      path: `/v1/workspaces/${workspaceId}/lead-turns/${intentId}/relay/child-publication`,
+      body: {
+        answers: [
+          answer('pi-durable.lead.children'),
+          {
+            ...answer('pi-durable.child.publication.current'),
+            delegationId: published,
+            ref: 'prep',
+          },
+        ],
+      },
+    },
+  ])
+})

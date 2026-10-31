@@ -1,3 +1,4 @@
+import type { createRelayLeadTurn } from './relay-lead-turn'
 import {
   createModelConnectionsAdapter,
   type AgentHqModelConnectionsClient,
@@ -249,6 +250,7 @@ import type {
   ApiHandoffTarget,
   ApiLeadTurnResponse,
   ApiLeadTurnProgressResponse,
+  ApiLeadTurnStatus,
   ApiChannelLeadTurnResponse,
 } from './lead-turns'
 
@@ -757,6 +759,18 @@ function groupGrantRejections(value: unknown): readonly ApiGroupGrantRejection[]
   return parsed
 }
 
+type RelayLeadTurn = ReturnType<typeof createRelayLeadTurn>
+const SETTLED_LEAD_STATES = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
+
+/** Whether a turn still has news on its machine: running, or completed but not yet published. */
+function machineObserves(turn: ApiLeadTurnStatus) {
+  if (turn.state === 'dispatch_pending') return true
+  if (!turn.dispatchId) return false
+  return (
+    !SETTLED_LEAD_STATES.has(turn.state) || (turn.state === 'completed' && !turn.publishedMessageId)
+  )
+}
+
 export class AgentHqApiClient {
   /** Optional hosted Sim configuration. This uses the same identity as workspace REST calls. */
   simConfiguration(
@@ -782,6 +796,7 @@ export class AgentHqApiClient {
   private readonly getDesktopSession?: () => ApiDesktopSessionCredential | undefined
   private readonly getTemporaryCredential?: () => string | undefined
   private readonly machineModels = new Map<string, AgentHqModelConnectionsClient>()
+  private readonly machineLeadTurns = new Map<string, RelayLeadTurn>()
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = options.baseUrl ?? '/api'
@@ -1133,6 +1148,29 @@ export class AgentHqApiClient {
   useMachineModelConnections(workspaceId: string, models: AgentHqModelConnectionsClient | null) {
     if (models) this.machineModels.set(workspaceId, models)
     else this.machineModels.delete(workspaceId)
+  }
+
+  /**
+   * Drives a workspace's lead turns on its machine over the device relay, once this session's
+   * relay is approved; null routes them back to Adea.
+   */
+  useMachineLeadTurns(workspaceId: string, turns: RelayLeadTurn | null) {
+    if (turns) this.machineLeadTurns.set(workspaceId, turns)
+    else this.machineLeadTurns.delete(workspaceId)
+  }
+
+  /** The machine driver for a turn, with Adea's record of it, when the machine drives it. */
+  private async machineLeadTurn(workspaceId: string, intentId: string) {
+    const turns = this.machineLeadTurns.get(workspaceId)
+    if (!turns) return null
+    const { leadTurn } = await this.recordedLeadTurn(workspaceId, intentId)
+    return { turns, leadTurn }
+  }
+
+  private recordedLeadTurn(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}`
+    )
   }
 
   private models(workspaceId: string): AgentHqModelConnectionsClient {
@@ -1935,6 +1973,8 @@ export class AgentHqApiClient {
   }
 
   async dispatchLeadTurn(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
+    const machine = await this.machineLeadTurn(workspaceId, intentId)
+    if (machine) return machine.turns.start(intentId, machine.leadTurn)
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}`,
       {
@@ -1946,6 +1986,8 @@ export class AgentHqApiClient {
   }
 
   async prepareLeadTurn(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
+    const turns = this.machineLeadTurns.get(workspaceId)
+    if (turns) return turns.prepare(intentId)
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/prepare`,
       {
@@ -1968,10 +2010,13 @@ export class AgentHqApiClient {
     )
   }
 
+  /** Adea's record of the turn; a turn with news on its machine is read there and recorded. */
   async getLeadTurnStatus(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}`
-    )
+    const recorded = await this.recordedLeadTurn(workspaceId, intentId)
+    const turns = this.machineLeadTurns.get(workspaceId)
+    return turns && machineObserves(recorded.leadTurn)
+      ? turns.status(intentId, recorded.leadTurn)
+      : recorded
   }
 
   async getLeadTurnProgress(
@@ -1981,6 +2026,9 @@ export class AgentHqApiClient {
   ): Promise<ApiLeadTurnProgressResponse> {
     if (!Number.isSafeInteger(afterSequence) || afterSequence < 0)
       throw new Error('Invalid lead progress cursor')
+    const machine = await this.machineLeadTurn(workspaceId, intentId)
+    if (machine?.leadTurn.dispatchId)
+      return machine.turns.progress(intentId, machine.leadTurn, afterSequence)
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/progress?afterSequence=${afterSequence}`
     )
@@ -1991,6 +2039,9 @@ export class AgentHqApiClient {
     intentId: string,
     page: ApiLeadTurnChildrenQuery = {}
   ): Promise<ApiLeadTurnChildrenResponse> {
+    const machine = await this.machineLeadTurn(workspaceId, intentId)
+    if (machine?.leadTurn.dispatchId)
+      return machine.turns.children(intentId, machine.leadTurn, page)
     const query = new URLSearchParams()
     if (page.limit !== undefined) query.set('limit', String(page.limit))
     if (page.after) {
@@ -2011,6 +2062,9 @@ export class AgentHqApiClient {
   ): Promise<ApiLeadTurnChildTargetResponse> {
     if (!/^dlg_[0-9A-HJKMNP-TV-Z]{26}$/.test(delegationId))
       throw new Error('Invalid child delegation')
+    const machine = await this.machineLeadTurn(workspaceId, intentId)
+    if (machine?.leadTurn.dispatchId)
+      return machine.turns.childTarget(intentId, machine.leadTurn, delegationId)
     const query = new URLSearchParams({ targetDelegationId: delegationId })
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/children?${query}`
@@ -2022,6 +2076,9 @@ export class AgentHqApiClient {
     workspaceId: string,
     intentId: string
   ): Promise<Readonly<{ published: number }>> {
+    const machine = await this.machineLeadTurn(workspaceId, intentId)
+    if (machine?.leadTurn.dispatchId)
+      return machine.turns.publishChildren(intentId, machine.leadTurn)
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/children`,
       { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }
@@ -2036,6 +2093,9 @@ export class AgentHqApiClient {
   ): Promise<ApiLeadTurnChildCancelResponse> {
     if (!/^dlg_[0-9A-HJKMNP-TV-Z]{26}$/.test(delegationId))
       throw new Error('Invalid child delegation')
+    const machine = await this.machineLeadTurn(workspaceId, intentId)
+    if (machine?.leadTurn.dispatchId)
+      return machine.turns.childCancel(intentId, machine.leadTurn, delegationId)
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/child-cancel`,
       {
@@ -2047,6 +2107,8 @@ export class AgentHqApiClient {
   }
 
   async cancelLeadTurn(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
+    const machine = await this.machineLeadTurn(workspaceId, intentId)
+    if (machine) return machine.turns.cancel(intentId, machine.leadTurn)
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/cancel`,
       {

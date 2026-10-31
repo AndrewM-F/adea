@@ -17,7 +17,7 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 
 import { ArtifactDetail } from './artifact-detail'
 import { ConversationSurface } from './conversation-surface'
-import { connectMachineModels } from './machine-relay'
+import { connectMachine } from './machine-relay'
 import { canManageSharing } from './project-share-model'
 import { TaskBoardSurface } from './task-board-surface'
 import type { DevProjectFlow } from './create-project-flow'
@@ -168,7 +168,7 @@ export function ConventionalWorkspaceShell(props: {
   createEffect(
     on([() => controller.workspaceId, sessionIdentity], ([workspaceId, userId]) => {
       if (!workspaceId || !userId) return
-      void connectMachineModels({
+      void connectMachine({
         client: controller.client,
         workspaceId,
         canManage: async () =>

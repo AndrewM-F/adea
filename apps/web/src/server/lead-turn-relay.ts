@@ -14,15 +14,21 @@ import type { RelayPrimaryDevice } from './pi-device-relay-primary'
 
 /** A relayed answer older than this is not taken as the device's current word. */
 export const RELAY_LEAD_ANSWER_MAX_AGE_MS = 120_000
-const MAX_ANSWERS = 8
+const MAX_ANSWERS = 16
 const OPERATION = /^[a-z][a-z.-]{2,63}$/
+const DELEGATION_ID = /^dlg_[0-9A-HJKMNP-TV-Z]{26}$/
+
+/** Answers about one child are kept per child, so one step can carry several children's. */
+function answerKey(operation: string, delegationId: unknown) {
+  return typeof delegationId === 'string' ? `${operation}#${delegationId}` : operation
+}
 
 /** One device answer a session relays: the Control Plane operation it answered, signed and sealed. */
 export type RelayLeadAnswer = Readonly<{ status: number; body: unknown }>
 
 /**
  * Checks the answers a session relays from its machine, and returns each by the Control Plane
- * operation it answers. The keyring must verify against the primary device Adea paired first; each
+ * operation it answers, and the child it is about when it names one. The keyring must verify against the primary device Adea paired first; each
  * answer must be signed by a paired machine of the workspace in that keyring, recent, and match the
  * plaintext the session presents. A session therefore cannot forge a state, a binding or an answer;
  * Adea never holds a key that opens a sealed payload. Undefined when anything fails.
@@ -64,7 +70,10 @@ export async function attestedLeadAnswers(input: {
       !isRecord(candidate) ||
       typeof candidate.operation !== 'string' ||
       !OPERATION.test(candidate.operation) ||
-      answers.has(candidate.operation) ||
+      (candidate.delegationId !== undefined &&
+        (typeof candidate.delegationId !== 'string' ||
+          !DELEGATION_ID.test(candidate.delegationId))) ||
+      answers.has(answerKey(candidate.operation, candidate.delegationId)) ||
       typeof candidate.plaintext !== 'string' ||
       !isRecord(candidate.result) ||
       typeof candidate.result.targetDeviceId !== 'string' ||
@@ -102,7 +111,10 @@ export async function attestedLeadAnswers(input: {
       answer.status > 599
     )
       return undefined
-    answers.set(candidate.operation, { status: answer.status, body: answer.body ?? null })
+    answers.set(answerKey(candidate.operation, candidate.delegationId), {
+      status: answer.status,
+      body: answer.body ?? null,
+    })
   }
   return answers
 }
@@ -112,8 +124,8 @@ export async function attestedLeadAnswers(input: {
  * call with no answer is unavailable; a refusal keeps only the agreed readiness vocabulary.
  */
 export function relayedLeadCall(answers: ReadonlyMap<string, RelayLeadAnswer>): LeadSdkCall {
-  return async (method, operation) => {
-    const answer = answers.get(operation)
+  return async (method, operation, parameters) => {
+    const answer = answers.get(answerKey(operation, parameters.delegationId))
     if (!answer) throw new Error('RUNTIME_UNAVAILABLE')
     if (answer.status < 200 || answer.status > 299) {
       const error = isRecord(answer.body) && isRecord(answer.body.error) ? answer.body.error : {}

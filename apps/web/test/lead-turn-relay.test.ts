@@ -182,3 +182,38 @@ test('a relayed refusal keeps only the agreed readiness reason', async () => {
     call('cancelPiDurableLead', 'pi-durable.lead.cancel', {}, 'execution:cancel')
   ).rejects.toThrow('RUNTIME_UNAVAILABLE')
 })
+
+test('answers about several children are kept per child and given to the call about that child', async () => {
+  const w = await world()
+  const first = `dlg_${'A'.repeat(26)}`
+  const second = `dlg_${'B'.repeat(26)}`
+  const about = async (delegationId: string) => ({
+    ...(await w.answer('pi-durable.child.publication.current', {
+      status: 200,
+      body: { data: { delegationId } },
+    })),
+    delegationId,
+  })
+  const answers = await check({
+    answers: [await about(first), await about(second)],
+    keyring: w.keyring,
+    primary: w.primary,
+  })
+  expect(answers?.size).toBe(2)
+  const call = relayedLeadCall(answers!)
+  const read = (delegationId: string) =>
+    call(
+      'getPiDurableChildPublication',
+      'pi-durable.child.publication.current',
+      { delegationId },
+      'execution:read'
+    ).catch((error: Error) => error.message)
+  expect(await read(first)).not.toBe('RUNTIME_UNAVAILABLE')
+  // A child the session brought no answer for is unavailable, not another child's answer.
+  expect(await read(`dlg_${'C'.repeat(26)}`)).toBe('RUNTIME_UNAVAILABLE')
+  // A label that is not a child is refused.
+  const mislabeled = { ...(await about(first)), delegationId: 'dlg_x' }
+  expect(
+    await check({ answers: [mislabeled], keyring: w.keyring, primary: w.primary })
+  ).toBeUndefined()
+})

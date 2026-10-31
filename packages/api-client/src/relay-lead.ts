@@ -20,8 +20,13 @@ export type RelayLeadIntent = Readonly<{
   requestedModelSelections?: unknown
 }>
 
-/** One relayed answer as Adea records it: the operation it answers and its attestation. */
-export type RelayLeadAnswer = Readonly<{ operation: string; result: unknown; plaintext: string }>
+/** One relayed answer as Adea records it: the operation it answers, any child, and its attestation. */
+export type RelayLeadAnswer = Readonly<{
+  operation: string
+  delegationId?: string
+  result: unknown
+  plaintext: string
+}>
 
 /** A machine's answer to one lead call: its data, and the attested answer for Adea. */
 export type RelayLeadResult = Readonly<{ data: Record<string, unknown>; answer: RelayLeadAnswer }>
@@ -42,6 +47,8 @@ export class RelayLeadError extends Error {
 /** Every relay command runs on the machine as this in-process principal. */
 const RELAY_PRINCIPAL_ID = 'svc_pi-relay'
 const CONTRACT_VERSION = Object.freeze({ major: 3, minor: 0 })
+/** The child-target read that names a child's remote owner, as Adea reads it. */
+const CHILD_TARGET_CONTRACT_VERSION = Object.freeze({ major: 3, minor: 3 })
 const LEAD = '/v3/pi-durable/lead-dispatches'
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const CODE = /^[A-Z][A-Z0-9_]{2,63}$/
@@ -99,7 +106,14 @@ export function relayControlCalls(options: RelayControlOptions) {
 
   async function post(path: string, operation: string, body: unknown, requestId?: string) {
     const reply = await options.call({ method: 'POST', path, body })
-    const answer = { operation, ...reply.attestation }
+    // An answer about one child names it, so Adea can hold several children's answers at once.
+    const subject = isRecord(body) ? (body.parameters ?? body.payload) : undefined
+    const delegationId = isRecord(subject) ? subject.delegationId : undefined
+    const answer = {
+      operation,
+      ...(typeof delegationId === 'string' ? { delegationId } : {}),
+      ...reply.attestation,
+    }
     if (reply.status < 200 || reply.status > 299) {
       const candidate = isRecord(reply.body)
         ? isRecord(reply.body.error)
@@ -128,7 +142,12 @@ export function relayControlCalls(options: RelayControlOptions) {
     }
   }
 
-  function read(path: string, operation: string, parameters: Record<string, unknown>) {
+  function read(
+    path: string,
+    operation: string,
+    parameters: Record<string, unknown>,
+    contractVersion: Readonly<{ major: number; minor: number }> = CONTRACT_VERSION
+  ) {
     const at = now()
     const requestId = opaqueId('req', at)
     return post(
@@ -136,7 +155,7 @@ export function relayControlCalls(options: RelayControlOptions) {
       operation,
       {
         caller: { servicePrincipalId: RELAY_PRINCIPAL_ID },
-        contractVersion: CONTRACT_VERSION,
+        contractVersion,
         correlation: { traceId },
         operation,
         parameters,
@@ -237,7 +256,12 @@ export function createRelayLeadClient(options: RelayControlOptions) {
     children: (dispatchId: string, page: Record<string, unknown> = {}) =>
       read(`${LEAD}/children`, 'pi-durable.lead.children', { dispatchId, ...page }),
     childTarget: (dispatchId: string, delegationId: string) =>
-      read(`${LEAD}/child-target`, 'pi-durable.lead.child-target', { dispatchId, delegationId }),
+      read(
+        `${LEAD}/child-target`,
+        'pi-durable.lead.child-target',
+        { dispatchId, delegationId },
+        CHILD_TARGET_CONTRACT_VERSION
+      ),
     /** The machine's current publication authority for a completed lead, which Adea checks. */
     leadPublication: (dispatchId: string, preparationRef: string) =>
       read('/v1/pi-durable/lead-publication/current', 'pi-durable.lead.publication.current', {

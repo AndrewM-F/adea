@@ -1,5 +1,12 @@
-import type { ApiLeadTurnResponse, ApiLeadTurnStatus } from './lead-turns.js'
-import type { ApiModelFundingBinding, ApiModelFundingResponse } from './model-connections.js'
+import type {
+  ApiLeadTurnChildCancelResponse,
+  ApiLeadTurnChildrenQuery,
+  ApiLeadTurnChildrenResponse,
+  ApiLeadTurnChildTargetResponse,
+  ApiLeadTurnProgressResponse,
+  ApiLeadTurnResponse,
+  ApiLeadTurnStatus,
+} from './lead-turns.js'
 import {
   RelayLeadError,
   type createRelayLeadClient,
@@ -8,6 +15,10 @@ import {
 } from './relay-lead.js'
 
 type LeadClient = ReturnType<typeof createRelayLeadClient>
+/** Adea delivers every child of a turn from one page; a larger turn is refused there. */
+const CHILD_PUBLICATION_PAGE = { limit: 256 } as const
+/** Each published child takes one answer, beside the page, within Adea's limit of 16. */
+const MAX_PUBLISHED_CHILDREN = 15
 
 /** Runs sealed calls in order, stopping at a refusal, and keeps every signed answer. */
 async function answered(calls: readonly (() => Promise<{ answer: RelayLeadAnswer }>)[]) {
@@ -22,6 +33,14 @@ async function answered(calls: readonly (() => Promise<{ answer: RelayLeadAnswer
     }
   }
   return answers
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+function dispatched(current: ApiLeadTurnStatus) {
+  if (!current.dispatchId) throw new RelayLeadError('RELAY_LEAD_NOT_DISPATCHED', 0)
+  return current.dispatchId
 }
 
 /**
@@ -67,16 +86,6 @@ export function createRelayLeadTurn(options: {
         intentId,
         'prepare',
         await answered([() => options.lead.prepare(intentId, admittedAt)])
-      )
-    },
-
-    /** The payer the machine discloses for this exact execution, for the person to confirm. */
-    async funding(intentId: string, binding: ApiModelFundingBinding) {
-      return record<ApiModelFundingResponse>(
-        intentId,
-        'funding',
-        await answered([() => options.lead.funding(binding)]),
-        { binding }
       )
     },
 
@@ -144,6 +153,109 @@ export function createRelayLeadTurn(options: {
         intentId,
         'cancel',
         await answered([() => options.lead.cancel(dispatchId, issuedAt)])
+      )
+    },
+
+    /** The turn's progress events after `afterSequence`, as the machine reports them. */
+    async progress(
+      intentId: string,
+      current: ApiLeadTurnStatus,
+      afterSequence: number
+    ): Promise<ApiLeadTurnProgressResponse> {
+      const dispatchId = dispatched(current)
+      return record<ApiLeadTurnProgressResponse>(
+        intentId,
+        'progress',
+        await answered([() => options.lead.progress(dispatchId, afterSequence)]),
+        { afterSequence }
+      )
+    },
+
+    /** One child's sampled native target, as the machine reports it. */
+    async childTarget(
+      intentId: string,
+      current: ApiLeadTurnStatus,
+      delegationId: string
+    ): Promise<ApiLeadTurnChildTargetResponse> {
+      const dispatchId = dispatched(current)
+      return record<ApiLeadTurnChildTargetResponse>(
+        intentId,
+        'child-target',
+        await answered([() => options.lead.childTarget(dispatchId, delegationId)]),
+        { delegationId }
+      )
+    },
+
+    /**
+     * Delivers the turn's finished children to Adea: the machine's page of children, and its
+     * current publication for each child it published.
+     */
+    async publishChildren(
+      intentId: string,
+      current: ApiLeadTurnStatus
+    ): Promise<Readonly<{ published: number }>> {
+      const dispatchId = dispatched(current)
+      if (!current.preparationRef) throw new RelayLeadError('RELAY_LEAD_NOT_PREPARED', 0)
+      const preparationRef = current.preparationRef
+      const answers: RelayLeadAnswer[] = []
+      let published: string[] = []
+      answers.push(
+        ...(await answered([
+          async () => {
+            const reply = await options.lead.children(dispatchId, CHILD_PUBLICATION_PAGE)
+            published = (Array.isArray(reply.data.children) ? reply.data.children : [])
+              .filter(
+                (child): child is { delegationId: string } =>
+                  isRecord(child) &&
+                  typeof child.delegationId === 'string' &&
+                  isRecord(child.outcome) &&
+                  isRecord(child.outcome.publication) &&
+                  child.outcome.publication.status === 'published'
+              )
+              .map((child) => child.delegationId)
+            return reply
+          },
+        ]))
+      )
+      if (published.length > MAX_PUBLISHED_CHILDREN)
+        throw new RelayLeadError('RELAY_LEAD_TOO_MANY_CHILDREN', 0)
+      for (const delegationId of published)
+        answers.push(
+          ...(await answered([
+            () => options.lead.childPublication(dispatchId, preparationRef, delegationId),
+          ]))
+        )
+      return record<{ published: number }>(intentId, 'child-publication', answers)
+    },
+
+    /** One page of the turn's children as the machine reports them. */
+    async children(
+      intentId: string,
+      current: ApiLeadTurnStatus,
+      page: ApiLeadTurnChildrenQuery = {}
+    ): Promise<ApiLeadTurnChildrenResponse> {
+      const dispatchId = dispatched(current)
+      return record<ApiLeadTurnChildrenResponse>(
+        intentId,
+        'children',
+        await answered([() => options.lead.children(dispatchId, page)]),
+        { page }
+      )
+    },
+
+    /** Cancels one child on the machine; the lead and its siblings keep running. */
+    async childCancel(
+      intentId: string,
+      current: ApiLeadTurnStatus,
+      delegationId: string
+    ): Promise<ApiLeadTurnChildCancelResponse> {
+      const dispatchId = dispatched(current)
+      const issuedAt = now().toISOString()
+      return record<ApiLeadTurnChildCancelResponse>(
+        intentId,
+        'child-cancel',
+        await answered([() => options.lead.childCancel(dispatchId, delegationId, issuedAt)]),
+        { delegationId }
       )
     },
   }

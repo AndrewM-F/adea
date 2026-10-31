@@ -1,17 +1,19 @@
 import { expect, test } from 'bun:test'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { connectMachineModels, type MachineRelaySession } from '../../src/machine-relay'
+import { connectMachine, type MachineRelaySession } from '../../src/machine-relay'
 
 const primaryDeviceId = 'rtn_primary'
 
 function client(nodes: readonly Record<string, unknown>[]) {
-  const routed: (string | null)[] = []
+  const routed: string[] = []
   return {
     routed,
     client: {
       listRuntimeNodes: async () => ({ nodes }),
       useMachineModelConnections: (workspaceId: string, models: unknown) =>
-        routed.push(models ? workspaceId : null),
+        routed.push(models ? `models:${workspaceId}` : 'models:adea'),
+      useMachineLeadTurns: (workspaceId: string, turns: unknown) =>
+        routed.push(turns ? `leads:${workspaceId}` : 'leads:adea'),
     } as unknown as AgentHqApiClient,
   }
 }
@@ -31,37 +33,37 @@ const paired = {
   controlPlaneRuntimeNodeRefId: primaryDeviceId,
 }
 
-test('an approved browser reads model connections from its main machine', async () => {
+test('an approved browser runs lead turns and model connections on its main machine', async () => {
   const host = client([paired])
-  const connected = await connectMachineModels({
+  const connected = await connectMachine({
     client: host.client,
     workspaceId: 'workspace',
     canManage: async () => true,
     session: session('approved'),
   })
   expect(connected).toBe(true)
-  expect(host.routed).toEqual(['workspace'])
+  expect(host.routed).toEqual(['models:workspace', 'leads:workspace'])
 })
 
-test('without approval or a paired main machine, model connections stay on Adea', async () => {
+test('without approval or a paired main machine, the workspace stays on Adea', async () => {
   const pending = client([paired])
   expect(
-    await connectMachineModels({
+    await connectMachine({
       client: pending.client,
       workspaceId: 'workspace',
       canManage: async () => true,
       session: session('pending'),
     })
   ).toBe(false)
-  expect(pending.routed).toEqual([null])
+  expect(pending.routed).toEqual(['models:adea', 'leads:adea'])
   const unpaired = client([{ ...paired, pairingState: 'revoked' }])
   expect(
-    await connectMachineModels({
+    await connectMachine({
       client: unpaired.client,
       workspaceId: 'workspace',
       canManage: async () => true,
       session: session('approved'),
     })
   ).toBe(false)
-  expect(unpaired.routed).toEqual([null])
+  expect(unpaired.routed).toEqual(['models:adea', 'leads:adea'])
 })

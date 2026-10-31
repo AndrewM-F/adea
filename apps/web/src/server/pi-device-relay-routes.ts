@@ -12,14 +12,10 @@ import { isPiRelaySenderKeyId, PI_DEVICE_RELAY_MAX_ENVELOPE } from '@adea-ai/typ
 import { applicationDatabase } from './database'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
 import { leadIntentEvidence, readFenceEnvelope } from './lead-product-reader'
-import { isRecord } from './control-plane-client'
 import { leadTurnDependencies } from './lead-turn-composition'
 import { createLeadTurnProduct } from './lead-turn-product'
+import { leadTurnChildrenQuery } from './lead-turn-children'
 import { attestedLeadAnswers, relayedLeadCall } from './lead-turn-relay'
-import {
-  isModelFundingBinding,
-  projectModelSelectionFunding,
-} from '@adea-ai/api-client/model-projections'
 import { relayPrimaryDevice } from './pi-device-relay-primary'
 import {
   publishRelayKeyring,
@@ -325,7 +321,26 @@ export async function handlePiDeviceRelayLeadIntent(
 }
 
 /** The lead-turn steps a session drives over the relay and then records here. */
-const RELAY_LEAD_TURN_STEPS = ['prepare', 'dispatch', 'status', 'cancel', 'funding'] as const
+const RELAY_LEAD_TURN_STEPS = [
+  'prepare',
+  'dispatch',
+  'status',
+  'cancel',
+  'progress',
+  'children',
+  'child-target',
+  'child-cancel',
+  'child-publication',
+] as const
+const DELEGATION_ID = /^dlg_[0-9A-HJKMNP-TV-Z]{26}$/
+
+function childrenPage(value: unknown) {
+  try {
+    return leadTurnChildrenQuery(value ?? {})
+  } catch {
+    return null
+  }
+}
 
 /**
  * Records one lead-turn step the member's session drove on its machine. The session relays the
@@ -363,42 +378,41 @@ export async function handleLeadTurnRelay(
     now: new Date(now),
   })
   if (!answers) return workspaceInvalidRequestResponse(request)
-  if (operation === 'funding') {
-    // The payer the machine disclosed for this exact execution, projected as the proxy does.
-    if (!isModelFundingBinding(body.binding)) return workspaceInvalidRequestResponse(request)
-    try {
-      const response = await relayedLeadCall(answers)(
-        'getModelSelectionFunding',
-        'model-selection.funding.get',
-        {},
-        'credential:read'
-      )
-      const data = isRecord(response) && isRecord(response.data) ? response.data : {}
-      const funding = projectModelSelectionFunding(
-        data.funding,
-        params.workspaceId,
-        access.workspaceId,
-        body.binding,
-        now
-      )
-      return workspaceJsonResponse({ funding }, access.resolution, request, {
-        headers: { 'cache-control': 'private, no-store' },
-      })
-    } catch {
-      return workspaceUnavailableResponse(request)
-    }
-  }
   const service = createLeadTurnProduct(
     database,
     leadTurnDependencies(access.workspaceId, relayedLeadCall(answers), undefined, () => now)
   )
+  const scope = {
+    workspaceId: params.workspaceId,
+    intentId: params.intentId,
+    userId: access.resolution.principal.userId,
+  }
+  const page = operation === 'children' ? childrenPage(body.page) : null
   try {
-    const leadTurn = await service[operation]({
-      workspaceId: params.workspaceId,
-      intentId: params.intentId,
-      userId: access.resolution.principal.userId,
-    })
-    return workspaceJsonResponse({ leadTurn }, access.resolution, request, {
+    // The page and child are the ones the session asked its machine about; the runtime checks the
+    // signed answer against them.
+    const delegationId =
+      typeof body.delegationId === 'string' && DELEGATION_ID.test(body.delegationId)
+        ? body.delegationId
+        : null
+    const afterSequence =
+      Number.isSafeInteger(body.afterSequence) && (body.afterSequence as number) >= 0
+        ? (body.afterSequence as number)
+        : null
+    const payload =
+      operation === 'progress'
+        ? afterSequence !== null && (await service.progress(scope, afterSequence))
+        : operation === 'children'
+          ? page && (await service.children(scope, page))
+          : operation === 'child-target'
+            ? delegationId && (await service.childTarget(scope, delegationId))
+            : operation === 'child-cancel'
+              ? delegationId && (await service.childCancel(scope, delegationId))
+              : operation === 'child-publication'
+                ? await service.publishChildren(scope)
+                : { leadTurn: await service[operation](scope) }
+    if (!payload) return workspaceInvalidRequestResponse(request)
+    return workspaceJsonResponse(payload, access.resolution, request, {
       headers: { 'cache-control': 'private, no-store' },
     })
   } catch {

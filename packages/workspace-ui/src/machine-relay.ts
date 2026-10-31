@@ -71,61 +71,57 @@ async function primaryMachineCall(input: {
 }
 
 /**
- * A lead turn driven from this browser on the workspace's main machine: the sealed device call,
- * the Control Plane envelopes, and the steps that relay each signed answer to Adea.
+ * Once this browser's relay is approved, runs the workspace on its main machine: lead turns and
+ * their children are driven there and recorded on Adea, and model connections are read and changed
+ * there, where the provider keys live. Returns whether the machine now serves them.
  */
-export async function machineRelayLeadTurn(input: {
-  client: AgentHqApiClient
-  workspaceId: string
-  session: MachineRelaySession
-  keyring: AuthorizedSenderKeyring
-}) {
-  const [call, { createRelayLeadClient }, { createRelayLeadTurn }] = await Promise.all([
-    primaryMachineCall(input),
-    import('@adea-ai/api-client/relay-lead'),
-    import('@adea-ai/api-client/relay-lead-turn'),
-  ])
-  if (!call) return null
-  return createRelayLeadTurn({
-    request: (path, init) => input.client.relayJson(path, init),
-    workspaceId: input.workspaceId,
-    lead: createRelayLeadClient({ call, workspaceId: input.keyring.workspaceId }),
-  })
-}
-
-/**
- * Once this browser's relay is approved, reads and changes the workspace's model connections on
- * its main machine, which holds the provider keys. Returns whether the machine now serves them.
- */
-export async function connectMachineModels(input: {
+export async function connectMachine(input: {
   client: AgentHqApiClient
   workspaceId: string
   /** Whether this member may change the workspace's connections and defaults. */
   canManage: () => Promise<boolean>
   session?: MachineRelaySession
 }): Promise<boolean> {
+  const disconnect = () => {
+    input.client.useMachineModelConnections(input.workspaceId, null)
+    input.client.useMachineLeadTurns(input.workspaceId, null)
+    return false
+  }
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
   // A browser that never trusted a main machine stays quiet: no key, no request.
   const approval = (await session.pinned()) ? await session.approval() : null
-  if (approval?.state !== 'approved') {
-    input.client.useMachineModelConnections(input.workspaceId, null)
-    return false
-  }
-  const [call, { createRelayModelConnections }, canManage] = await Promise.all([
+  if (approval?.state !== 'approved') return disconnect()
+  const [
+    call,
+    { createRelayModelConnections },
+    { createRelayLeadClient },
+    { createRelayLeadTurn },
+    canManage,
+  ] = await Promise.all([
     primaryMachineCall({ ...input, session, keyring: approval.keyring }),
     import('@adea-ai/api-client/relay-model-connections'),
+    import('@adea-ai/api-client/relay-lead'),
+    import('@adea-ai/api-client/relay-lead-turn'),
     input.canManage(),
   ])
+  if (!call) return disconnect()
+  const workspaceId = approval.keyring.workspaceId
   input.client.useMachineModelConnections(
     input.workspaceId,
-    call
-      ? createRelayModelConnections({
-          call,
-          workspaceId: approval.keyring.workspaceId,
-          adeaWorkspaceId: input.workspaceId,
-          canManage,
-        })
-      : null
+    createRelayModelConnections({
+      call,
+      workspaceId,
+      adeaWorkspaceId: input.workspaceId,
+      canManage,
+    })
   )
-  return call !== null
+  input.client.useMachineLeadTurns(
+    input.workspaceId,
+    createRelayLeadTurn({
+      request: (path, init) => input.client.relayJson(path, init),
+      workspaceId: input.workspaceId,
+      lead: createRelayLeadClient({ call, workspaceId }),
+    })
+  )
+  return true
 }
