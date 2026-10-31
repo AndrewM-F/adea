@@ -315,6 +315,10 @@ export or named in the ledger, so a new table cannot reach an export by default.
 - Credentials: sessions, identity bindings, invitation tokens and emails, runtime node keys,
   exchange credentials, challenges, desktop authorization material.
 - Synchronized ciphertext and its keys (#193): cloud replicas are never exported.
+- Sealed message bodies (`SealedMessageBody`, #1821): the body travels as
+  `{ kind: 'sealed', sealed }`, the ciphertext and its binding unchanged, and the restore writes it
+  back. No content key travels, and the server never holds the plaintext. See
+  [m18-02-2-export-residency.md](m18-02-2-export-residency.md).
 - Local-authority bodies: a content ref travels as metadata. Its body never travels.
 - Artifact bytes, storage locators, runtime and harness references, and artifact links (#86):
   deferred until Agent HQ object storage promotion is operational.
