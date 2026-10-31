@@ -21,7 +21,6 @@ import {
   type PortableAgent,
   type PortableChannel,
   type PortableContentRef,
-  type PortableExecutionAttempt,
   type PortableMessage,
   type PortableMessageBody,
   type PortableParticipant,
@@ -40,7 +39,6 @@ import type {
   projectMembers,
   projects,
   taskDependencies,
-  taskExecutionAttempts,
   tasks,
   workspaces,
 } from './schema'
@@ -230,7 +228,6 @@ export type ReadInputs = Readonly<{
   channels: readonly ChannelSummary[]
   contentRefRows: readonly ContentRefRow[]
   dependencyRows: readonly (typeof taskDependencies.$inferSelect)[]
-  attemptRows: readonly (typeof taskExecutionAttempts.$inferSelect)[]
   memberRows: readonly MemberRow[]
   messages: readonly MessageSummary[]
   projectRows: readonly ProjectRow[]
@@ -469,28 +466,12 @@ export function mapPortableContent(
     sizeBudget
   )
 
-  // Cloud-location attempts only. Runtime-location attempts carry node bindings
-  // and are excluded by the ledger.
-  const exportedAttempts: PortableExecutionAttempt[] = mapByKeyWithBudget(
-    input.attemptRows.filter(
-      (row) => taskIds.has(row.taskId) && row.locationKind === 'agent_hq_cloud'
-    ),
-    (row) => ({
-      attempt: row.attempt,
-      change: row.change,
-      createdAt: iso(row.createdAt),
-      locationKind: 'agent_hq_cloud',
-      taskId: row.taskId,
-    }),
-    (row) => `${row.taskId}#${String(row.attempt).padStart(12, '0')}`,
-    sizeBudget
-  )
-
   return {
     agents: exportedAgents,
     channels: exportedChannels,
     contentRefs: exportedContentRefs,
-    executionAttempts: exportedAttempts,
+    // Execution attempts are runtime state: version 1 keeps the list, always empty.
+    executionAttempts: [],
     messages: exportedMessages,
     projects: exportedProjects,
     taskDependencies: exportedDependencies,

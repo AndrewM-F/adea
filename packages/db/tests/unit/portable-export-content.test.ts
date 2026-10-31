@@ -66,7 +66,6 @@ function inputs(overrides: Partial<ReadInputs> = {}): ReadInputs {
   })
   const base = {
     agentRows: [],
-    attemptRows: [],
     channels: [
       {
         createdAt: iso,
@@ -321,40 +320,15 @@ describe('portable export mapping', () => {
     expect(hidden?.channelId).toBeNull()
   })
 
-  test('only dependencies whose both ends are exported survive, and only cloud-location attempts are kept', () => {
+  test('only dependencies whose both ends are exported survive', () => {
     const content = mapPortableContent(
       inputs({
-        attemptRows: [
-          {
-            attempt: 1,
-            change: 'initial',
-            createdAt: at,
-            locationKind: 'agent_hq_cloud',
-            taskId: ids.task,
-          },
-          {
-            attempt: 2,
-            change: 'authorized_reroute',
-            createdAt: at,
-            locationKind: 'local_device',
-            taskId: ids.task,
-          },
-        ] as unknown as ReadInputs['attemptRows'],
         dependencyRows: [
           { dependsOnTaskId: ids.taskHidden, taskId: ids.task },
           { dependsOnTaskId: ids.taskMissing, taskId: ids.task },
         ] as unknown as ReadInputs['dependencyRows'],
       })
     )
-    expect(content.executionAttempts).toEqual([
-      {
-        attempt: 1,
-        change: 'initial',
-        createdAt: at.toISOString(),
-        locationKind: 'agent_hq_cloud',
-        taskId: ids.task,
-      },
-    ])
     expect(content.taskDependencies).toEqual([
       { dependsOnTaskId: ids.taskHidden, taskId: ids.task },
     ])

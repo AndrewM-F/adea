@@ -105,6 +105,45 @@ describe('portable import guards', () => {
     )
   })
 
+  test('refuses a bundle that carries execution attempts, which are runtime state', () => {
+    const document = minimalDocument()
+    const taskId = '00000000-0000-4000-8000-0000000000cc'
+    const content: PortableWorkspaceExportContent = {
+      ...document.content,
+      executionAttempts: [
+        { attempt: 1, change: 'initial', createdAt: at, locationKind: 'agent_hq_cloud', taskId },
+      ],
+      tasks: [
+        {
+          agentId: null,
+          channelId: null,
+          createdAt: at,
+          creatorUserId: ownerId,
+          kind: 'chore',
+          lifecycleState: 'completed',
+          messageId: null,
+          objective: 'Run it in the cloud.',
+          objectiveContentRefId: null,
+          priority: 'normal',
+          projectId: null,
+          taskId,
+          threadRootMessageId: null,
+          title: 'Ran in the cloud',
+          updatedAt: at,
+          version: 1,
+        },
+      ],
+      users: [{ displayName: 'Owner', userId: ownerId }],
+    }
+    const error = refusalOf({
+      ...document,
+      content,
+      contentDigest: { algorithm: 'sha256', value: portableContentDigest(content) },
+    })
+    expect(error.code).toBe('invalid_document')
+    expect(error.issues.map((issue) => issue.path)).toEqual(['document.content.executionAttempts'])
+  })
+
   test('refuses a non-object bundle as an invalid document', () => {
     expect(refusalOf('not a bundle').code).toBe('invalid_document')
     expect(refusalOf(null).code).toBe('invalid_document')

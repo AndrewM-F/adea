@@ -49,6 +49,20 @@ export function checkPortableBundle(bundle: unknown): PortableWorkspaceExport {
       validation.issues
     )
   const document: PortableWorkspaceExport = validation.document
+  // Version 1 keeps an execution-attempt list, but attempts are runtime state: an export leaves it
+  // empty, and a bundle that carries one is refused rather than restored.
+  if (document.content.executionAttempts.length > 0)
+    throw new PortableImportError(
+      'invalid_document',
+      'the bundle carries execution attempts, which are not restored',
+      [
+        {
+          code: 'invariant',
+          message: 'execution attempts are runtime state and are not restored',
+          path: 'document.content.executionAttempts',
+        },
+      ]
+    )
   if (portableContentDigest(document.content) !== document.contentDigest.value)
     throw new PortableImportError('digest_mismatch', 'the bundle content does not match its digest')
   return document

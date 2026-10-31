@@ -1131,7 +1131,6 @@ describe('residual portable export and residency acceptance', () => {
     expect(content.projects.length).toBeGreaterThan(0)
     expect(content.tasks.length).toBeGreaterThan(0)
     expect(content.taskDependencies.length).toBeGreaterThan(0)
-    expect(content.executionAttempts.length).toBeGreaterThan(0)
     expect(content.agents.length).toBeGreaterThan(0)
     expect(content.users.length).toBeGreaterThan(0)
     expect(content.messages.some((message) => message.mentions.length > 0)).toBe(true)
@@ -1570,7 +1569,6 @@ describe('residual portable export and residency acceptance', () => {
       'project_members',
       'projects',
       'task_dependencies',
-      'task_execution_attempts',
       'tasks',
       'workspace_event_dispatches',
       'workspace_event_sequences',
@@ -1588,7 +1586,8 @@ describe('residual portable export and residency acceptance', () => {
     expect(counts.projects).toBe(content.projects.length)
     expect(counts.tasks).toBe(content.tasks.length)
     expect(counts.task_dependencies).toBe(content.taskDependencies.length)
-    expect(counts.task_execution_attempts).toBe(content.executionAttempts.length)
+    // Execution attempts are runtime state: the seeded attempt does not travel.
+    expect(counts.task_execution_attempts ?? 0).toBe(0)
     expect(counts.agents).toBe(content.agents.length)
     expect(counts.project_members).toBe(
       content.projects.reduce((total, project) => total + project.members.length, 0)

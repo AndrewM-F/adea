@@ -62,7 +62,6 @@ import {
   projectMembers,
   projects,
   taskDependencies,
-  taskExecutionAttempts,
   tasks,
   users,
   workspaces,
@@ -964,28 +963,12 @@ async function finishInputs(
       )
     : []
   bounded(dependencyRows, 'task dependencies')
-  const attemptRows = taskIds.length
-    ? await readExportRows(transaction, (readTransaction) =>
-        readTransaction
-          .select()
-          .from(taskExecutionAttempts)
-          .where(
-            and(
-              eq(taskExecutionAttempts.workspaceId, workspaceId),
-              inArray(taskExecutionAttempts.taskId, taskIds)
-            )
-          )
-          .limit(PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS + 1)
-      )
-    : []
-  bounded(attemptRows, 'execution attempts')
 
   return {
     agentRows,
     channels: partial.channels,
     contentRefRows: partial.contentRefRows,
     dependencyRows,
-    attemptRows,
     memberRows,
     messages: partial.messages,
     projectRows: partial.projectRows,

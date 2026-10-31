@@ -20,7 +20,6 @@ const portable: Readonly<Record<string, string>> = {
   project_members: 'projects.members',
   projects: 'projects',
   task_dependencies: 'taskDependencies',
-  task_execution_attempts: 'executionAttempts',
   tasks: 'tasks',
   users: 'users',
   workspaces: 'workspace',
@@ -70,6 +69,7 @@ const excluded: Readonly<Record<string, string>> = {
   // The allowlist is an operator-managed entitlement grant for the hosted Sim service, not workspace
   // content; it must not travel with an export or reach another installation.
   sim_workspace_allowlist: 'authority_grants',
+  task_execution_attempts: 'runtime_execution_state',
   task_mutations: 'derived_and_personal_state',
   temporary_user_sessions: 'credentials',
   thread_read_states: 'derived_and_personal_state',

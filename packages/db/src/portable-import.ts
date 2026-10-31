@@ -54,7 +54,6 @@ import {
   projectMembers,
   projects,
   taskDependencies,
-  taskExecutionAttempts,
   tasks,
   users,
   workspaceDeletions,
@@ -96,7 +95,6 @@ export type PortableImportResult = Readonly<{
     channelParticipants: number
     channels: number
     contentRefs: number
-    executionAttempts: number
     messageMentions: number
     messages: number
     projectMembers: number
@@ -453,20 +451,6 @@ export async function importPortableWorkspace(
         }))
       )
     )
-    await insertBatched(content.executionAttempts, (batch) =>
-      transaction.insert(taskExecutionAttempts).values(
-        batch.map((attempt) => ({
-          attempt: attempt.attempt,
-          change: attempt.change,
-          createdAt: new Date(attempt.createdAt),
-          locationKind: attempt.locationKind,
-          runtimeNodeId: null,
-          taskId: attempt.taskId,
-          updatedAt: new Date(attempt.createdAt),
-          workspaceId,
-        }))
-      )
-    )
 
     // A group's audience is its admissions under live grants, not its participant rows. Admit each
     // restored participant afresh, since neither grants nor join points travel in a bundle. The
@@ -578,7 +562,6 @@ export async function importPortableWorkspace(
         channelParticipants: participantRows.length,
         channels: content.channels.length,
         contentRefs: content.contentRefs.length,
-        executionAttempts: content.executionAttempts.length,
         messageMentions: mentionRows.length,
         messages: content.messages.length,
         projectMembers: memberRows.length,
