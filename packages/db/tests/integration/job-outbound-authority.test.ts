@@ -2,8 +2,6 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { exportPortableWorkspace } from '../../src/portable-export'
 import { and, eq, sql } from 'drizzle-orm'
 
-import { generateRemoteCommandKeyPair, sealRemoteContent } from '@adea-ai/remote-content'
-
 import { createAgent } from '../../src/agents'
 import { accountConversationInbox } from '../../src/account-inbox'
 import { accountWorkspaceSummaries } from '../../src/account-summary'
@@ -48,9 +46,9 @@ import {
   tasks,
   workspaceMemberships,
 } from '../../src/schema'
-import { enqueueTaskSubmission, type TaskSubmissionInput } from '../../src/task-submissions'
 import { createTask } from '../../src/tasks'
 import { createWorkspaceWithOwner, removeWorkspaceMembership } from '../../src/workspaces'
+import { recordJobOriginalActor } from '../fixtures/job-original-actor'
 
 /**
  * Two-connection proofs for the #1217 outbound authority (#1216 grants). Each test parks
@@ -170,10 +168,7 @@ describe.skipIf(!url)('job outbound authority under parked writes and parked rea
       { agentId: agent.id, projectId: project.id, title: 'Outbound job', objective: 'PROMPT' },
       { idempotencyKey: crypto.randomUUID(), requestId: crypto.randomUUID() }
     )
-    const encryption = await generateRemoteCommandKeyPair()
-    const publicKey = Buffer.from(
-      await crypto.subtle.exportKey('raw', encryption.publicKey)
-    ).toString('base64url')
+    const publicKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
     const challenge = await createRuntimeNodeChallenge(connection.db, {
       createdByUserId: owner.principal.userId,
       kind: 'remote_host',
@@ -198,32 +193,11 @@ describe.skipIf(!url)('job outbound authority under parked writes and parked rea
       softwareVersion: '1.0.0',
       workspaceId: source.id,
     })
-    const requestId = crypto.randomUUID()
-    const keyId = node.keys.find((key) => key.role === 'command_encryption')!.keyId
-    const envelope = await sealRemoteContent({
-      keyId,
-      recipientPublicKey: encryption.publicKey,
-      aad: {
-        workspaceId: source.id,
-        runtimeNodeId: node.id,
-        requestId,
-        payloadType: 'command.input',
-        schemaVersion: 1,
-        issuedAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      },
-      plaintext: new TextEncoder().encode('CONTEXT'),
-    })
-    const input: TaskSubmissionInput = {
+    await recordJobOriginalActor(connection.db, {
+      workspaceId: source.id,
+      taskId: task.id,
+      actorUserId: owner.principal.userId,
       runtimeNodeId: node.id,
-      queueWhenOffline: false,
-      profile,
-      envelope,
-    }
-    await enqueueTaskSubmission(connection.db, source.id, task.id, owner.principal, input, {
-      idempotencyKey: 'initial-submission',
-      requestId,
-      expectedVersion: task.version,
     })
     const artifact = await createArtifact(connection.db, source.id, owner.principal, {
       availability: 'available',

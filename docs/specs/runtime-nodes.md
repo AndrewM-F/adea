@@ -11,14 +11,14 @@ same commit as the update to this page (see `.github/CONTRIBUTING.md`).
 
 ## Scope
 
-This page describes **identity** and authenticated outbound delivery: registering
-a node, proving it is alive, rotating its keys, revoking it, and pulling its
-encrypted commands. It is the substrate the local and self-hosted runtime work
+This page describes **identity**: registering a node, proving it is alive,
+rotating its keys, revoking it, and accepting its signed retention receipts.
+It is the substrate the local and self-hosted runtime work
 builds on. Execution acceptance belongs to the host: this subsystem does not
 decrypt content or make a machine run anything.
 
 A registered node has no user session or cookie. Its signing key authenticates
-only its own delivery and liveness; every request that registers, rotates, or revokes one is
+only its own liveness and receipts; every request that registers, rotates, or revokes one is
 authorized as a _user_ who holds `runtime.invoke` on the workspace (owner or
 admin, see `packages/types/src/index.ts`). This is what keeps a compromised
 node's key from granting itself user, administration, execution or history authority.
@@ -31,10 +31,10 @@ carried on every challenge, and is signed into pairing messages.
 
 Every node holds exactly two keys, and the classes are not interchangeable:
 
-| Role                 | Algorithm | Purpose                                            |
-| -------------------- | --------- | -------------------------------------------------- |
-| `signing`            | `ed25519` | Proves identity and liveness; signs outbound pulls |
-| `command_encryption` | `x25519`  | Receives encrypted command material; never signs   |
+| Role                 | Algorithm | Purpose                                                |
+| -------------------- | --------- | ------------------------------------------------------ |
+| `signing`            | `ed25519` | Proves identity and liveness; signs retention receipts |
+| `command_encryption` | `x25519`  | Receives encrypted command material; never signs       |
 
 The role/algorithm pair is enforced twice, because the cost of a confused
 signing key is a node that can be impersonated:
@@ -222,7 +222,7 @@ signal. The `discovery` field reports only whether this inventory read succeeded
 it is not an overall readiness or host-reachability result. The DTO must not infer
 `direct_local` or `remote_gateway` from location or change connection identity.
 Actual execution resolution owns the selected transport. Discovery remains a
-read model, never an execution or authorization proof; submission must freshly
+read model, never an execution or authorization proof; execution must freshly
 admit the registered node and respect the Control Plane's policy/capability gates.
 
 An unconfigured signer, inaccessible service, rejected or invalid discovery reply
@@ -419,71 +419,28 @@ scheduled job calls; nothing runs it automatically, so the local database and CI
 never depend on a timer and a missing scheduler cannot silently shorten a
 challenge's life.
 
-## Task queue admission
+## Node-signed retention receipts
 
-Task queue admission (`packages/db/src/task-submissions.ts`) holds a shared
-node lock and verified active signing/encryption-key locks through its commit.
-Rotation, revocation and liveness mutation lock the node first, keeping lock
-order consistent with admission. Public key read models expose each key row's
-UUID as `keyId`; command envelopes address that exact verified encryption key.
-Queue admission records intent only. Delivery must recheck revocation, retired
-keys, task/profile authorization and expiry before releasing a command.
-`packages/db/tests/integration/task-submissions.test.ts` pins admission/key-change
-races and rejection after revocation.
+`POST .../runtime-nodes/:runtimeNodeId/retention/cleanup-receipts` accepts a
+cleanup receipt signed by the paired node's active verified Ed25519 key (#1221).
+It never resolves or mints a user session. The streamed body is bounded to
+4 KiB and holds `{ category, envelope, receipt }`, where the envelope is
+`{ version: 1, keyId, nonce, issuedAt, signature }` with canonical UUIDs, UTC
+millisecond timestamps and a 64-byte base64url signature. The signed bytes are
+the UTF-8 JSON serialization of `['adea-runtime-node-delivery', 1,
+'retention.cleanup_receipt', workspaceId, runtimeNodeId, keyId, nonce, issuedAt,
+bodyDigest]`, where `bodyDigest` is the SHA-256 of the category and receipt
+fields. `@adea-ai/types/runtime-node-retention-receipt` supplies the parser,
+message builder and WebCrypto verifier. Validity is two minutes with at most
+30 seconds of future skew.
 
-## Authenticated outbound command pull
-
-`POST .../runtime-nodes/:runtimeNodeId/commands/pull` accepts only the paired
-node's active verified Ed25519 proof. It never resolves or mints a user session.
-Pairing, rotation and revocation retain their user authorization. Node possession
-grants only its delivery/liveness boundary, never administration or history access.
-
-The exact streamed-byte-bounded 1 KiB body is `{ version: 1, keyId, nonce,
-issuedAt, signature }`. UUIDs, UTC millisecond timestamps and 64-byte base64url
-signatures must be canonical. The signed bytes are UTF-8 JSON serialization of
-`['adea-runtime-node-delivery', 1, 'commands.pull', workspaceId, runtimeNodeId,
-keyId, nonce, issuedAt]`; `@adea-ai/types/runtime-node-delivery` supplies the
-shared builder and WebCrypto verifier. Validity is two minutes with at most
-30 seconds of future skew. Operation/scope binding cannot authenticate pairing,
-rotation, another workspace or another node.
-
-Each verified pull atomically claims a durable node/nonce identity. A node has
-60 pulls per minute including empty polls; replay is 409 and exhaustion is 429
-with Retry-After. Foreign/retired keys, revoked nodes and unavailable workspaces
-share a refusal. Invalid proofs consume nothing. Request records retain both
-the proof window and a full minute of rate accounting; they hold no signature,
-private key, credential or content.
-
-`pruneRuntimeNodeDeliveryRequests` deletes at most 1,000 expired records using
-SKIP LOCKED, retaining the full minute rate window even for old proofs. An
-operator schedules it; no in-process timer determines replay correctness.
-
-Expired Task submission ciphertext has a separate
-[workspace-scoped cleanup contract](remote-content.md#cloud-relay-ciphertext-retention).
-It removes the outbox envelope while retaining submission, node/key identity and
-all execution/history state. The supported operator entry defaults to dry-run;
-neither nonce cleanup nor ciphertext cleanup is host acknowledgement or
-execution cancellation. Production scheduling remains separately configured.
-
-The transaction preserves admission's membership/workspace, Task, Agent, node
-and key lock order. It rechecks the original owner/admin, Task version,
-project, Agent pin/revision, node and expiry before releasing one envelope.
-Legacy actors are recovered only from unambiguous queue audit provenance;
-missing authority remains withheld. Node possession cannot replace it.
-
-Valid pulls update proof/last-seen timestamps. The first proof per minute emits
-`runtime_node.proof_accepted` with an explicit `runtime_node` actor; every pull
-remains in the nonce ledger. Responses are private/no-store and set no session
-cookie. The separate client omits user credentials, rejects redirects and has
-a five-second native Fetch deadline including response-body reading.
-
-Delivery is at least once: reconnect obtains the same command, submission,
-request identity and ciphertext. Pull never acknowledges delivery, creates an
-attempt or changes Task lifecycle. Durable host inbox/receipts, local policy,
-SDK acceptance/reconciliation and deployed outbound host operation remain.
-
-The boundary is pinned by the runtime-node-delivery integration suite and the
-shared-message, bounded request and API-client tests in their owning packages.
+Foreign or retired keys, revoked nodes and unavailable workspaces share one
+`runtime_node_unavailable` refusal. Admission
+(`packages/db/src/runtime-node-retention-receipt.ts`) re-verifies the key under
+the retention subject, workspace, node and key locks, so a key rotated while the
+receipt waits is refused. The envelope nonce is the receipt's idempotency key.
+Recording a receipt deletes nothing; it is only an append-only record under a
+live deletion request.
 
 ## What pins this
 
@@ -507,6 +464,10 @@ shared-message, bounded request and API-client tests in their owning packages.
   content unavailability.
 - `packages/api-client/tests/unit/control-plane.test.ts` — encoded node discovery
   requests alongside the catalog and credential API contracts.
+- `packages/types/tests/runtime-node-retention-receipt.test.ts` and
+  `packages/db/tests/integration/runtime-node-retention-receipt.test.ts` — the
+  signed receipt wire format, exact parsing, purpose/scope/digest binding, the
+  verifying fingerprint, and refusal after key rotation or expiry while waiting.
 - `apps/web/start/browser/runtime-nodes.e2e.ts` — the whole flow against an
   isolated host and PostgreSQL, including the desktop-origin guard.
 - `scripts/event-stream-authorization-boundary.test.ts` — the stream authorizes

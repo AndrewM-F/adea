@@ -1,39 +1,31 @@
-/** Narrow outbound node transport: this signature grants no user/session authority. */
-export type RuntimeNodePullRequest = Readonly<{
+/** The node-signed envelope around a receipt: this signature grants no user/session authority. */
+export type RuntimeNodeSignedEnvelope = Readonly<{
   version: 1
   keyId: string
   nonce: string
   issuedAt: string
   signature: string
 }>
-export type RuntimeNodeDeliveryScope = Readonly<{ workspaceId: string; runtimeNodeId: string }>
-export const RUNTIME_NODE_PULL_WINDOW_MS = 120_000
-export const RUNTIME_NODE_PULL_FUTURE_MS = 30_000
-export const RUNTIME_NODE_PULLS_PER_MINUTE = 60
-export type RuntimeNodeCommandDelivery = Readonly<{
-  version: 1
-  commandId: string
-  submissionId: string
-  taskId: string
-  agentId: string
-  runtimeNodeId: string
-  requestId: string
-  taskVersion: number
-  profile: Readonly<{ id: string; version: string; revision: number }>
-  controlPlane: Readonly<{
-    workspaceId: string
-    projectId: string
-    taskId: string
-    agentId: string
-    runtimeNodeRefId: string
+export type RuntimeNodeScope = Readonly<{ workspaceId: string; runtimeNodeId: string }>
+export const RUNTIME_NODE_RECEIPT_WINDOW_MS = 120_000
+export const RUNTIME_NODE_RECEIPT_FUTURE_MS = 30_000
+
+/** Node-to-cloud purpose for trusted cleanup receipts (#1221). */
+export const RUNTIME_NODE_RETENTION_RECEIPT_PURPOSE = 'retention.cleanup_receipt' as const
+
+/** The receipt body a node signs with its active signing key. */
+export type RuntimeNodeRetentionReceiptRequest = Readonly<{
+  envelope: RuntimeNodeSignedEnvelope
+  category: string
+  receipt: Readonly<{
+    coverage: string
+    observedAt: string
+    operation: string
+    outcome: string
+    requestId: string
+    residualCount: number
+    subjectId: string
   }>
-  conversation: Readonly<{
-    channelId: string | null
-    messageId: string | null
-    threadRootMessageId: string | null
-  }>
-  objectiveContentRefId: string | null
-  envelope: unknown
 }>
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
@@ -57,7 +49,7 @@ function decode(value: unknown, size: number): Uint8Array | null {
   }
 }
 
-export function parseRuntimeNodePullRequest(value: unknown): RuntimeNodePullRequest | null {
+function parseSignedEnvelope(value: unknown): RuntimeNodeSignedEnvelope | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const input = value as Record<string, unknown>
   if (
@@ -83,57 +75,6 @@ export function parseRuntimeNodePullRequest(value: unknown): RuntimeNodePullRequ
   })
 }
 
-/**
- * The signed bytes for every node-initiated delivery request. The purpose is part
- * of the message, so a signature made for one purpose never verifies for another.
- * Optional trailing fields bind a body digest; the pull message has none.
- */
-function runtimeNodeDeliveryMessage(
-  scope: RuntimeNodeDeliveryScope,
-  input: Omit<RuntimeNodePullRequest, 'signature'>,
-  purpose: 'commands.pull' | typeof RUNTIME_NODE_RETENTION_RECEIPT_PURPOSE,
-  bodyDigest?: string
-): string {
-  if (!uuid.test(scope.workspaceId) || !uuid.test(scope.runtimeNodeId))
-    throw new Error('Invalid delivery scope')
-  return JSON.stringify([
-    'adea-runtime-node-delivery',
-    input.version,
-    purpose,
-    scope.workspaceId,
-    scope.runtimeNodeId,
-    input.keyId,
-    input.nonce,
-    input.issuedAt,
-    ...(bodyDigest === undefined ? [] : [bodyDigest]),
-  ])
-}
-
-export function runtimeNodePullMessage(
-  scope: RuntimeNodeDeliveryScope,
-  input: Omit<RuntimeNodePullRequest, 'signature'>
-): string {
-  return runtimeNodeDeliveryMessage(scope, input, 'commands.pull')
-}
-
-/** Node-to-cloud purpose for trusted cleanup receipts (#1221). */
-export const RUNTIME_NODE_RETENTION_RECEIPT_PURPOSE = 'retention.cleanup_receipt' as const
-
-/** The receipt body a node signs with its active signing key. */
-export type RuntimeNodeRetentionReceiptRequest = Readonly<{
-  envelope: RuntimeNodePullRequest
-  category: string
-  receipt: Readonly<{
-    coverage: string
-    observedAt: string
-    operation: string
-    outcome: string
-    requestId: string
-    residualCount: number
-    subjectId: string
-  }>
-}>
-
 const receiptKeys = 'coverage,observedAt,operation,outcome,requestId,residualCount,subjectId'
 const opaque = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 
@@ -147,7 +88,7 @@ export function parseRuntimeNodeRetentionReceiptRequest(
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const body = value as Record<string, unknown>
   if (Object.keys(body).toSorted().join(',') !== 'category,envelope,receipt') return null
-  const envelope = parseRuntimeNodePullRequest(body.envelope)
+  const envelope = parseSignedEnvelope(body.envelope)
   if (!envelope || typeof body.category !== 'string' || !opaque.test(body.category)) return null
   const receipt = body.receipt as Record<string, unknown> | null
   if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return null
@@ -210,21 +151,32 @@ export async function runtimeNodeRetentionReceiptDigest(
   return Buffer.from(digest).toString('base64url')
 }
 
+/**
+ * The signed bytes for a receipt. The domain tag and purpose are part of the
+ * wire format nodes sign, so a signature made for another purpose never verifies.
+ */
 export async function runtimeNodeRetentionReceiptMessage(
-  scope: RuntimeNodeDeliveryScope,
+  scope: RuntimeNodeScope,
   body: RuntimeNodeRetentionReceiptRequest
 ): Promise<string> {
-  return runtimeNodeDeliveryMessage(
-    scope,
-    body.envelope,
+  if (!uuid.test(scope.workspaceId) || !uuid.test(scope.runtimeNodeId))
+    throw new Error('Invalid receipt scope')
+  return JSON.stringify([
+    'adea-runtime-node-delivery',
+    body.envelope.version,
     RUNTIME_NODE_RETENTION_RECEIPT_PURPOSE,
-    await runtimeNodeRetentionReceiptDigest(body)
-  )
+    scope.workspaceId,
+    scope.runtimeNodeId,
+    body.envelope.keyId,
+    body.envelope.nonce,
+    body.envelope.issuedAt,
+    await runtimeNodeRetentionReceiptDigest(body),
+  ])
 }
 
-/** WebCrypto Ed25519 verification of a signed receipt body, as for pulls. */
+/** WebCrypto Ed25519 verification of a signed receipt body; no private-key persistence. */
 export async function verifyRuntimeNodeRetentionReceipt(
-  scope: RuntimeNodeDeliveryScope,
+  scope: RuntimeNodeScope,
   body: RuntimeNodeRetentionReceiptRequest,
   publicKey: string
 ): Promise<boolean> {
@@ -239,30 +191,6 @@ export async function verifyRuntimeNodeRetentionReceipt(
       key,
       decode(body.envelope.signature, 64)! as BufferSource,
       new TextEncoder().encode(await runtimeNodeRetentionReceiptMessage(scope, body))
-    )
-  } catch {
-    return false
-  }
-}
-
-/** WebCrypto only; no home-grown signature primitive or private-key persistence. */
-export async function verifyRuntimeNodePull(
-  scope: RuntimeNodeDeliveryScope,
-  input: RuntimeNodePullRequest,
-  publicKey: string
-): Promise<boolean> {
-  const parsed = parseRuntimeNodePullRequest(input)
-  const bytes = decode(publicKey, 32)
-  if (!parsed || !bytes) return false
-  try {
-    const key = await crypto.subtle.importKey('raw', bytes as BufferSource, 'Ed25519', false, [
-      'verify',
-    ])
-    return await crypto.subtle.verify(
-      'Ed25519',
-      key,
-      decode(parsed.signature, 64)! as BufferSource,
-      new TextEncoder().encode(runtimeNodePullMessage(scope, parsed))
     )
   } catch {
     return false

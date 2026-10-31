@@ -117,8 +117,8 @@ function visibilityGrew(before: string, after: string): boolean {
 // `stableIdOf`, which define the match rather than describe it. A captured
 // field missing from its family's entry would let drift report `identical`,
 // so the families added by #1219 compare every non-identity captured field:
-// artifactReferenceGrants, contentReplicas, leadTurnRuntime, nativeSessions,
-// runtimeNodes and taskSubmissions, and so do the group families (#1222):
+// artifactReferenceGrants, contentReplicas, leadTurnRuntime, nativeSessions
+// and runtimeNodes, and so do the group families (#1222):
 // groupAdmissions, groupAudienceGrants, groupEnlistmentGrants and groupSharingGrants. The new
 // quarantine family also compares every security and provenance field, including source and
 // withdrawal digests. Bindings are links (a change is a remap), digests are content/profile/version
@@ -328,13 +328,6 @@ const FAMILY_COMPARISONS: Readonly<Record<MigrationSnapshotFamily, FamilyCompari
     binding: ['kind', 'workspaceId'],
     digests: ['softwareVersion'],
   },
-  taskSubmissions: {
-    // The profile pin identity and dispatch location are links; the profile
-    // version and task version are content pins compared as digests.
-    attributes: [{ field: 'ciphertextPurged' }, { field: 'state' }],
-    binding: ['agentId', 'locationKind', 'profileId', 'runtimeNodeId', 'taskId', 'workspaceId'],
-    digests: ['profileRevision', 'profileVersion', 'taskVersion'],
-  },
 }
 
 /** Families whose rows ARE grants or audience membership: a new row in the
@@ -498,8 +491,6 @@ function stableIdOf(record: MigrationSnapshotRecord): string {
       return record.sessionRef
     case 'runtimeNodes':
       return record.runtimeNodeId
-    case 'taskSubmissions':
-      return record.submissionId
   }
 }
 

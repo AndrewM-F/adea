@@ -70,14 +70,9 @@ disposable PostgreSQL instance and set `MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL`
 running the proof directly without either runner fails explicitly unless a
 dedicated disposable provisioning URL is supplied.
 
-The root and package integration runners build the public `remote-content`
-and `types/runtime-node-delivery` entries before running the database producer tests, so a fresh checkout needs no
-previous workspace build.
-
-Outbound pulls retain the original submission actor, nonce/rate records and
-current authorization locks before releasing ciphertext. Migrations 0037/0038
-add those records and a distinct runtime-node event actor. Unrecoverable legacy
-authority remains withheld. Pull is not execution acceptance or a host receipt.
+The root and package integration runners build the `types` and `auth` packages
+before running the database tests, so a fresh checkout needs no previous
+workspace build.
 
 Migration 0039 is the [relay retention expansion phase](../../docs/evidence/m11-relay-retention-schema.md).
 It adds a nullable purge marker, partial expiry index and expiry constraint before

@@ -747,7 +747,7 @@ describe.skipIf(!connectionUrl)('Artifact reference grant store', () => {
     })
 
     // Observe the real lock wait before releasing it; no fixed sleep guesses
-    // the schedule (the runtime-node-delivery lane's pattern).
+    // the schedule.
     try {
       await waitForLockWait('artifact_reference_grants')
       expect(revocationSettled).toBe(false)

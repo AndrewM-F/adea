@@ -36,7 +36,7 @@ import {
 import {
   runtimeNodeRetentionReceiptMessage,
   type RuntimeNodeRetentionReceiptRequest,
-} from '@adea-ai/types/runtime-node-delivery'
+} from '@adea-ai/types/runtime-node-retention-receipt'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
 import { handleRuntimeNodeRetentionReceipt } from '../../src/server/retention-receipt-request'

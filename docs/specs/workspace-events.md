@@ -419,15 +419,6 @@ unreadChannels, mentions }] }` with `cache-control: private, no-store`. No
   invalidate it, so the active workspace is current immediately and the others
   within a minute.
 
-## Task delivery intent events
-
-`task.submission_queued` is a version-1 Task event. Its payload names the Task,
-submission, request, selected node, actor and delivery-intent state. Admission
-appends it in the same transaction as the intent row and command outbox record;
-it contains neither ciphertext nor prompt/context bodies, and grants no runtime
-acceptance or Task lifecycle transition. The rollback and duplicate-admission
-cases in `packages/db/tests/integration/task-submissions.test.ts` pin this boundary.
-
 ## Control Plane execution event privacy boundary
 
 `apps/web/src/server/control-plane-events.ts` decodes the pinned public
@@ -486,12 +477,6 @@ immutability. The client bundle denylist keeps this server boundary out of
 browser code. These tests require no Control Plane checkout or service.
 
 ## Pinned by
-
-Outbound pulls emit the version-1 `runtime_node.proof_accepted` event at most
-once per minute with node UUID, request UUID, signing fingerprint and explicit
-actor kind `runtime_node` (migration 0038). Nonce, liveness and event commit
-atomically. The log contains no signature/ciphertext or inferred user identity.
-This proves liveness, never execution acceptance.
 
 - `packages/db/tests/integration/workspace-events.test.ts`: atomicity with the
   domain mutation, rollback with no sequence gap, concurrent writers,

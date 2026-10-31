@@ -528,9 +528,7 @@ let childExitUnconfirmed = false
 attachRunnerCleanup()
 
 try {
-  // The database producer consumes the package's compiled public envelope
-  // entry. Integration also runs independently from the workspace build.
-  run('bun', ['run', '--cwd', 'packages/remote-content', 'build'], process.env)
+  // Integration runs independently from the workspace build.
   run('bun', ['run', '--cwd', 'packages/types', 'build'], process.env)
   run('bun', ['run', '--cwd', 'packages/auth', 'build'], process.env)
   // The joined Sim acceptance imports the hosted service's server modules, and those import the

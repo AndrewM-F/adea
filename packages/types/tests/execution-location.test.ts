@@ -25,7 +25,6 @@ import {
   normalizeExecutionRuntimeNodeAvailability,
 } from '../src/execution-location'
 import type { AgentProfileState } from '../src/index'
-import type { TaskSubmissionSummary } from '../src/task-submission'
 
 const now = '2026-09-22T12:00:00.000Z'
 const observedAt = '2026-09-22T11:59:00.000Z'
@@ -1193,17 +1192,5 @@ describe('contract conformance with the existing runtime contracts', () => {
     const backToExecution: readonly ExecutionProfileState[] = agentStates
 
     expect(backToExecution).toHaveLength(7)
-  })
-
-  test('the profile pin is the submission’s own profile reference', () => {
-    const submissionProfile: TaskSubmissionSummary['profile'] = {
-      id: 'prf_01',
-      revision: 3,
-      version: 'pfv_01',
-    }
-    const pin: ExecutionProfilePin = submissionProfile
-    const backToSubmission: TaskSubmissionSummary['profile'] = pin
-
-    expect(backToSubmission).toEqual(submissionProfile)
   })
 })

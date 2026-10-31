@@ -1,14 +1,14 @@
 import 'server-only'
 import {
   RetentionCleanupError,
-  RuntimeNodeDeliveryError,
   recordRuntimeNodeRetentionReceipt,
+  RuntimeNodeReceiptError,
   type AgentHqDatabase,
 } from '@adea-ai/db'
 
 import { applicationDatabase } from './database'
 import { guardDesktopWorkspaceRequest, withDesktopWorkspaceCors } from './desktop-workspace'
-import { readBoundedJsonBody } from './runtime-node-delivery-input'
+import { readBoundedJsonBody } from './bounded-request-body'
 
 /** Opaque ids here are UUIDs. Local to keep the handler free of the principal import chain. */
 function isUuid(value: unknown): value is string {
@@ -25,11 +25,11 @@ type Refusal = Readonly<{ code: string; status: number }>
 
 /**
  * Typed refusals. Unknown, unpaired, revoked, or unsigned nodes all answer as
- * `runtime_node_unavailable`, the same as a pull. Retention refusals keep their
- * code under the `retention_` prefix, so a caller can act on them.
+ * `runtime_node_unavailable`. Retention refusals keep their code under the
+ * `retention_` prefix, so a caller can act on them.
  */
 function refusalFor(error: unknown): Refusal {
-  if (error instanceof RuntimeNodeDeliveryError) {
+  if (error instanceof RuntimeNodeReceiptError) {
     return { code: 'runtime_node_unavailable', status: 404 }
   }
   if (error instanceof RetentionCleanupError) {

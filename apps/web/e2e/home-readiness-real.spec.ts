@@ -10,13 +10,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from '@pla
 import { and, eq } from 'drizzle-orm'
 
 import { createDatabase, type DatabaseConnection } from '../../../packages/db/src/connection'
-import {
-  agents,
-  leadTurnIntents,
-  messages,
-  taskSubmissions,
-  workspaces,
-} from '../../../packages/db/src/schema'
+import { agents, leadTurnIntents, messages, workspaces } from '../../../packages/db/src/schema'
 
 const databaseUrl = process.env.DATABASE_URL
 if (!databaseUrl) {
@@ -70,21 +64,17 @@ async function leadsIn(workspaceId: string) {
 
 /** Rows that model inference or execution would create, counted for one workspace. */
 async function executionFootprint(workspaceId: string) {
-  const [intents, submissions, chat] = await Promise.all([
+  const [intents, chat] = await Promise.all([
     connection.db
       .select({ id: leadTurnIntents.id })
       .from(leadTurnIntents)
       .where(eq(leadTurnIntents.workspaceId, workspaceId)),
     connection.db
-      .select({ id: taskSubmissions.id })
-      .from(taskSubmissions)
-      .where(eq(taskSubmissions.workspaceId, workspaceId)),
-    connection.db
       .select({ id: messages.id })
       .from(messages)
       .where(eq(messages.workspaceId, workspaceId)),
   ])
-  return { intents: intents.length, messages: chat.length, submissions: submissions.length }
+  return { intents: intents.length, messages: chat.length }
 }
 
 /** Requests the page sent after `reset()`, recorded without interfering with them. */
@@ -114,8 +104,7 @@ function isBrowseRead(entry: { body: string | null; url: string }): boolean {
   }
 }
 
-const EXECUTION_PATH =
-  /\/(lead-turn|lead-turns|submission|commands\/pull|prepare|progress)(\/|$|\?)/
+const EXECUTION_PATH = /\/(lead-turn|lead-turns|prepare|progress)(\/|$|\?)/
 
 test('Home bootstraps, provisions its lead once, and the server refuses to delete it', async ({
   browser,
@@ -236,13 +225,13 @@ test('a blank optional workspace gets its own lead and copies nothing from Home'
   const blankLeads = await leadsIn(blankId)
   expect(blankLeads).toHaveLength(1)
   expect(blankLeads[0]!.id).not.toBe(homeLead.id)
-  // Nothing from Home is copied: no Home agent, message, submission or intent exists here.
+  // Nothing from Home is copied: no Home agent, message or intent exists here.
   const blankAgents = await connection.db
     .select({ id: agents.id })
     .from(agents)
     .where(eq(agents.workspaceId, blankId))
   expect(blankAgents.map((row) => row.id)).toEqual([blankLeads[0]!.id])
-  expect(await executionFootprint(blankId)).toEqual({ intents: 0, messages: 0, submissions: 0 })
+  expect(await executionFootprint(blankId)).toEqual({ intents: 0, messages: 0 })
   await page.screenshot({ path: testInfo.outputPath('blank-lead.png') })
   expect(pageErrors).toEqual([])
   await context.close()

@@ -1,13 +1,11 @@
 import { expect, test } from 'bun:test'
 
 import {
-  parseRuntimeNodePullRequest,
   parseRuntimeNodeRetentionReceiptRequest,
-  runtimeNodePullMessage,
+  runtimeNodeRetentionReceiptDigest,
   runtimeNodeRetentionReceiptMessage,
-  verifyRuntimeNodePull,
   verifyRuntimeNodeRetentionReceipt,
-} from '../src/runtime-node-delivery'
+} from '../src/runtime-node-retention-receipt'
 
 const scope = {
   workspaceId: '12345678-1234-4234-8234-123456789012',
@@ -20,71 +18,6 @@ const input = {
   issuedAt: '2026-10-07T19:30:00.000Z',
   signature: Buffer.alloc(64).toString('base64url'),
 }
-
-test('pull signatures bind version, operation, workspace, node, key, nonce and time', async () => {
-  const keys = await crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify'])
-  const signed = {
-    ...input,
-    signature: Buffer.from(
-      await crypto.subtle.sign(
-        'Ed25519',
-        keys.privateKey,
-        new TextEncoder().encode(runtimeNodePullMessage(scope, input))
-      )
-    ).toString('base64url'),
-  }
-  const publicKey = Buffer.from(await crypto.subtle.exportKey('raw', keys.publicKey)).toString(
-    'base64url'
-  )
-  expect(await verifyRuntimeNodePull(scope, signed, publicKey)).toBe(true)
-  expect(runtimeNodePullMessage(scope, signed)).toBe(
-    JSON.stringify([
-      'adea-runtime-node-delivery',
-      1,
-      'commands.pull',
-      scope.workspaceId,
-      scope.runtimeNodeId,
-      input.keyId,
-      input.nonce,
-      input.issuedAt,
-    ])
-  )
-  for (const field of ['workspaceId', 'runtimeNodeId'] as const)
-    expect(await verifyRuntimeNodePull({ ...scope, [field]: input.nonce }, signed, publicKey)).toBe(
-      false
-    )
-  for (const field of ['keyId', 'nonce', 'issuedAt'] as const)
-    expect(
-      await verifyRuntimeNodePull(
-        scope,
-        {
-          ...signed,
-          [field]: field === 'issuedAt' ? '2026-10-07T19:30:01.000Z' : scope.workspaceId,
-        },
-        publicKey
-      )
-    ).toBe(false)
-  expect(await verifyRuntimeNodePull(scope, signed, Buffer.alloc(32).toString('base64url'))).toBe(
-    false
-  )
-})
-
-test('pull parser is exact, canonical and bounded with no user/session/content fields', () => {
-  expect(parseRuntimeNodePullRequest(input)).toEqual(input)
-  for (const value of [
-    null,
-    [],
-    { ...input, version: 2 },
-    { ...input, cookie: 'SECRET' },
-    { ...input, nonce: 'not-uuid' },
-    { ...input, issuedAt: '2026-10-07T19:30:00Z' },
-    { ...input, signature: input.signature + '=' },
-    { ...input, signature: 'A'.repeat(1000) },
-  ])
-    expect(parseRuntimeNodePullRequest(value)).toBeNull()
-  // Base64url's unused final bits must be canonical as well.
-  expect(parseRuntimeNodePullRequest({ ...input, signature: 'A'.repeat(85) + 'B' })).toBeNull()
-})
 
 const receiptBody = {
   category: 'messages',
@@ -121,20 +54,53 @@ test('retention receipt signatures bind the purpose, the body digest and the env
   expect(parsed).not.toBeNull()
   expect(await verifyRuntimeNodeRetentionReceipt(scope, parsed, publicKey)).toBe(true)
 
-  // A signature made for the pull purpose never verifies a receipt.
-  const pullSignature = Buffer.from(
+  // The signed bytes are a fixed wire format: domain tag, version, purpose, scope, envelope, digest.
+  expect(await runtimeNodeRetentionReceiptMessage(scope, parsed)).toBe(
+    JSON.stringify([
+      'adea-runtime-node-delivery',
+      1,
+      'retention.cleanup_receipt',
+      scope.workspaceId,
+      scope.runtimeNodeId,
+      input.keyId,
+      input.nonce,
+      input.issuedAt,
+      await runtimeNodeRetentionReceiptDigest(parsed),
+    ])
+  )
+
+  // A signature made for another purpose never verifies a receipt.
+  const otherPurposeSignature = Buffer.from(
     await crypto.subtle.sign(
       'Ed25519',
       keys.privateKey,
-      new TextEncoder().encode(runtimeNodePullMessage(scope, envelope))
+      new TextEncoder().encode(
+        JSON.stringify([
+          'adea-runtime-node-delivery',
+          1,
+          'another.purpose',
+          scope.workspaceId,
+          scope.runtimeNodeId,
+          input.keyId,
+          input.nonce,
+          input.issuedAt,
+        ])
+      )
     )
   ).toString('base64url')
   expect(
     await verifyRuntimeNodeRetentionReceipt(
       scope,
-      { ...parsed, envelope: { ...parsed.envelope, signature: pullSignature } },
+      { ...parsed, envelope: { ...parsed.envelope, signature: otherPurposeSignature } },
       publicKey
     )
+  ).toBe(false)
+  for (const field of ['workspaceId', 'runtimeNodeId'] as const)
+    expect(
+      await verifyRuntimeNodeRetentionReceipt({ ...scope, [field]: input.nonce }, parsed, publicKey)
+    ).toBe(false)
+  expect(
+    await verifyRuntimeNodeRetentionReceipt(scope, parsed, Buffer.alloc(32).toString('base64url'))
   ).toBe(false)
 
   // Any change to a receipt field, however small, breaks the signed digest.
@@ -169,6 +135,12 @@ test('retention receipt parser is exact: no extra fields, bounded and canonical'
     { ...valid, receipt: { ...receiptBody.receipt, subjectId: 'has space' } },
     { ...valid, category: '' },
     { ...valid, envelope: { ...input, extra: 1 } },
+    { ...valid, envelope: { ...input, version: 2 } },
+    { ...valid, envelope: { ...input, nonce: 'not-uuid' } },
+    { ...valid, envelope: { ...input, issuedAt: '2026-10-07T19:30:00Z' } },
+    { ...valid, envelope: { ...input, signature: input.signature + '=' } },
+    // Base64url's unused final bits must be canonical as well.
+    { ...valid, envelope: { ...input, signature: 'A'.repeat(85) + 'B' } },
   ]
   for (const value of invalid) expect(parseRuntimeNodeRetentionReceiptRequest(value)).toBeNull()
 })

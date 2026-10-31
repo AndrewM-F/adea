@@ -45,7 +45,7 @@ import {
   type RetentionCleanupStorePort,
   type RetentionReceiptDraft,
 } from '@adea-ai/db'
-import { runtimeNodeRetentionReceiptMessage } from '@adea-ai/types/runtime-node-delivery'
+import { runtimeNodeRetentionReceiptMessage } from '@adea-ai/types/runtime-node-retention-receipt'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
 import { handleRuntimeNodeRetentionReceipt } from '../../src/server/retention-receipt-request'

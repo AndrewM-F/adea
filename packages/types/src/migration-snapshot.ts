@@ -119,7 +119,6 @@ export const migrationSnapshotFamilies = [
   'projects',
   'readState',
   'runtimeNodes',
-  'taskSubmissions',
   'tasks',
   'temporarySessions',
   'workspaces',
@@ -566,23 +565,6 @@ export type RuntimeNodeSnapshotRecord = Readonly<{
   workspaceId: string
 }>
 
-/** A durable task submission (job dispatch) and its relay cleanup state. */
-export type TaskSubmissionSnapshotRecord = Readonly<{
-  family: 'taskSubmissions'
-  agentId: string
-  ciphertextPurged: boolean
-  locationKind: string
-  profileId: string
-  profileRevision: number
-  profileVersion: string
-  runtimeNodeId: string
-  state: string
-  submissionId: string
-  taskId: string
-  taskVersion: number
-  workspaceId: string
-}>
-
 /** A frozen record of one family. */
 export type MigrationSnapshotRecord =
   | AgentSnapshotRecord
@@ -608,7 +590,6 @@ export type MigrationSnapshotRecord =
   | ProjectSnapshotRecord
   | ReadStateSnapshotRecord
   | RuntimeNodeSnapshotRecord
-  | TaskSubmissionSnapshotRecord
   | TaskSnapshotRecord
   | TemporarySessionSnapshotRecord
   | WorkspaceSnapshotRecord
@@ -1287,27 +1268,6 @@ export function migrationSnapshotRecordIssue(
           typeof record.softwareVersion === 'string' && record.softwareVersion.length > 0
         ),
         check('revoked', isBoolean(record.revoked)),
-      ])
-    case 'taskSubmissions':
-      return firstIssue([
-        identifierField('submissionId', record.submissionId),
-        identifierField('workspaceId', record.workspaceId),
-        identifierField('taskId', record.taskId),
-        identifierField('agentId', record.agentId),
-        identifierField('runtimeNodeId', record.runtimeNodeId),
-        check('state', typeof record.state === 'string' && record.state.length > 0),
-        check(
-          'locationKind',
-          typeof record.locationKind === 'string' && record.locationKind.length > 0
-        ),
-        check('profileId', typeof record.profileId === 'string' && record.profileId.length > 0),
-        check(
-          'profileVersion',
-          typeof record.profileVersion === 'string' && record.profileVersion.length > 0
-        ),
-        check('profileRevision', isNonNegativeSafeInteger(record.profileRevision)),
-        check('taskVersion', isNonNegativeSafeInteger(record.taskVersion)),
-        check('ciphertextPurged', isBoolean(record.ciphertextPurged)),
       ])
   }
 }

@@ -153,35 +153,6 @@ host: validated node transport/receipts, durable relay/inbox delivery, reconnect
 key recovery, queued key lifecycle and product integration remain required.
 Result envelopes are transient execution transport, never synchronized history.
 
-## Initial durable submission intent
-
-The cloud producer now admits an immutable selected-node/profile Task intent,
-one bounded ciphertext outbox command and one metadata event in the same
-transaction. Exact retries reuse that identity; offline policy is explicit and
-does not select another node. [Queue evidence](../evidence/m11-task-submission-intent.md)
-records independent validation and the remaining host-delivery, SDK acceptance,
-reconciliation, expiry cleanup and product gates. Pending delivery is not runtime
-acceptance or a Task lifecycle transition.
-
-The [expired-ciphertext operator](../guides/relay-ciphertext-retention.md)
-provides bounded workspace-scoped dry-run/apply cleanup, preserving intent and
-all execution/history state. Its additive migration and supported entry need
-ordered rollout and separately configured scheduling before operational expiry
-acceptance. Host inbox/key retention and cross-product certification remain
-open; this implementation changes no criterion's verification state.
-[Retention evidence](../evidence/m11-relay-ciphertext-retention.md) separates
-local regression coverage from deployment and operational acceptance.
-
-## Authenticated outbound delivery
-
-The outbound node pull increment authenticates the selected node, claims
-durable nonce/rate records and rechecks original submission authority before
-releasing one unchanged encrypted command. Reconnect retains the original
-identity. Node liveness has a distinct audit actor. Host inbox, local policy,
-SDK acceptance and reconciliation remain the next delivery work.
-[Delivery evidence](../evidence/m11-runtime-node-delivery.md) records the
-independent database and compiled Worker checks and remaining acceptance gates.
-
 ## Authoritative profile availability on reads
 
 The authorized Agent list and single-Agent reads check the exact saved public

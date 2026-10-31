@@ -91,7 +91,6 @@ import {
   projects,
   runtimeNodes,
   taskExecutionAttempts,
-  taskSubmissions,
   tasks,
   temporaryUserSessions,
   threadReadStates,
@@ -693,8 +692,6 @@ function stableIdOf(record: MigrationSnapshotRecord): string {
       return record.sessionRef
     case 'runtimeNodes':
       return record.runtimeNodeId
-    case 'taskSubmissions':
-      return record.submissionId
   }
 }
 
@@ -1573,44 +1570,6 @@ async function captureFamilySectionByName(
           revoked: row.revokedAt !== null,
           runtimeNodeId: row.id,
           softwareVersion: row.softwareVersion,
-          workspaceId: row.workspaceId,
-        }),
-      })
-    case 'taskSubmissions':
-      return captureFamilySection(transaction, bound, {
-        fetchPage: (offset, rowsBound) =>
-          transaction
-            .select({
-              agentId: taskSubmissions.agentId,
-              ciphertextPurgedAt: taskSubmissions.ciphertextPurgedAt,
-              id: taskSubmissions.id,
-              locationKind: taskSubmissions.locationKind,
-              profileId: taskSubmissions.profileId,
-              profileRevision: taskSubmissions.profileRevision,
-              profileVersion: taskSubmissions.profileVersion,
-              runtimeNodeId: taskSubmissions.runtimeNodeId,
-              state: taskSubmissions.state,
-              taskId: taskSubmissions.taskId,
-              taskVersion: taskSubmissions.taskVersion,
-              workspaceId: taskSubmissions.workspaceId,
-            })
-            .from(taskSubmissions)
-            .orderBy(asc(taskSubmissions.id))
-            .limit(rowsBound)
-            .offset(offset),
-        toRecord: (row) => ({
-          agentId: row.agentId,
-          ciphertextPurged: row.ciphertextPurgedAt !== null,
-          family: 'taskSubmissions',
-          locationKind: row.locationKind,
-          profileId: row.profileId,
-          profileRevision: row.profileRevision,
-          profileVersion: row.profileVersion,
-          runtimeNodeId: row.runtimeNodeId,
-          state: row.state,
-          submissionId: row.id,
-          taskId: row.taskId,
-          taskVersion: row.taskVersion,
           workspaceId: row.workspaceId,
         }),
       })

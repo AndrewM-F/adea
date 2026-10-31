@@ -807,11 +807,6 @@ const familyProjectionCases = [
     'runtime_nodes',
     { runtimeNodeId: 'id-1', revoked: false, softwareVersion: '1.0.0' },
   ],
-  [
-    'taskSubmissions',
-    'task_submissions',
-    { submissionId: 'id-1', ciphertextPurged: false, taskVersion: 2 },
-  ],
 ] as const
 
 describe('snapshot projections through recording database rows', () => {

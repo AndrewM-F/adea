@@ -29,7 +29,6 @@ import {
   createTask,
   createTemporaryUserSession,
   createWorkspaceWithOwner,
-  enqueueTaskSubmission,
   channels,
   coordinationPlanRevisions,
   coordinationPlans,
@@ -39,14 +38,8 @@ import {
   setChannelParticipants,
   workspaceMemberships,
   type DatabaseConnection,
-  type TaskSubmissionInput,
 } from '@adea-ai/db'
-// The web package does not depend on the envelope package; the database package does. The
-// test seals a real command envelope with the same source the database verifies it against.
-import {
-  generateRemoteCommandKeyPair,
-  sealRemoteContent,
-} from '../../../../packages/remote-content/src/index'
+import { recordJobOriginalActor } from '../../../../packages/db/tests/fixtures/job-original-actor'
 
 import {
   createTemporaryCredential,
@@ -241,10 +234,9 @@ describe.skipIf(!url)(
         },
         { idempotencyKey: crypto.randomUUID(), requestId: crypto.randomUUID() }
       )
-      const encryption = await generateRemoteCommandKeyPair()
-      const publicKey = Buffer.from(
-        await crypto.subtle.exportKey('raw', encryption.publicKey)
-      ).toString('base64url')
+      const publicKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+        'base64url'
+      )
       const challenge = await createRuntimeNodeChallenge(connection.db, {
         createdByUserId: f.owner.principal.userId,
         kind: 'remote_host',
@@ -271,32 +263,11 @@ describe.skipIf(!url)(
         softwareVersion: '1.0.0',
         workspaceId: f.source.id,
       })
-      const requestId = crypto.randomUUID()
-      const keyId = node.keys.find((key) => key.role === 'command_encryption')!.keyId
-      const envelope = await sealRemoteContent({
-        keyId,
-        recipientPublicKey: encryption.publicKey,
-        aad: {
-          workspaceId: f.source.id,
-          runtimeNodeId: node.id,
-          requestId,
-          payloadType: 'command.input',
-          schemaVersion: 1,
-          issuedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        },
-        plaintext: new TextEncoder().encode('SOURCE_CONTEXT_SENTINEL'),
-      })
-      const input: TaskSubmissionInput = {
-        envelope,
-        profile,
-        queueWhenOffline: false,
+      await recordJobOriginalActor(connection.db, {
+        workspaceId: f.source.id,
+        taskId: task.id,
+        actorUserId: f.owner.principal.userId,
         runtimeNodeId: node.id,
-      }
-      await enqueueTaskSubmission(connection.db, f.source.id, task.id, f.owner.principal, input, {
-        idempotencyKey: crypto.randomUUID(),
-        requestId,
-        expectedVersion: task.version,
       })
       return { id: task.id, version: task.version }
     }
@@ -343,11 +314,7 @@ describe.skipIf(!url)(
     const REVISIONS = `${PLANS}/$planId/revisions`
     const REFERENCES = `${REVISIONS}/$revision/job-references`
     const NIL_UUID = '00000000-0000-4000-8000-000000000000'
-    const PRIVATE_SENTINELS = [
-      'SOURCE_PROMPT_SENTINEL',
-      'SOURCE_CONTEXT_SENTINEL',
-      'SOURCE_FILE_SENTINEL',
-    ]
+    const PRIVATE_SENTINELS = ['SOURCE_PROMPT_SENTINEL', 'SOURCE_FILE_SENTINEL']
 
     type PlanView = { createdAt: string; jobIds: string[]; planId: string; revision: number }
     type ReferencesView = {

@@ -4,7 +4,6 @@ import { drizzle } from 'drizzle-orm/postgres-js'
 import postgres from 'postgres'
 
 import * as schema from '../../src/schema'
-import { generateRemoteCommandKeyPair, sealRemoteContent } from '@adea-ai/remote-content'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
 import { createAgent } from '../../src/agents'
@@ -73,7 +72,6 @@ import {
   encodeJobOutboundBinding,
   summarySha256,
 } from '../../src/job-outbound-binding'
-import { enqueueTaskSubmission, type TaskSubmissionInput } from '../../src/task-submissions'
 import {
   COORDINATION_PLAN_MAX_CITATIONS,
   createCoordinationPlan,
@@ -87,6 +85,7 @@ import {
 } from '../../src/job-outbound-reference'
 import { completeTask, createTask, getTaskForUser, setTaskDependencies } from '../../src/tasks'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { recordJobOriginalActor } from '../fixtures/job-original-actor'
 
 /**
  * PostgreSQL lane for the #1217 publication and release path on real data. The job
@@ -228,10 +227,7 @@ describe.skipIf(!url)('job outbound publication and release on real data', () =>
       { idempotencyKey: crypto.randomUUID(), requestId: crypto.randomUUID() }
     )
 
-    const encryption = await generateRemoteCommandKeyPair()
-    const publicKey = Buffer.from(
-      await crypto.subtle.exportKey('raw', encryption.publicKey)
-    ).toString('base64url')
+    const publicKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
     const keys = [
       {
         algorithm: 'ed25519' as const,
@@ -257,32 +253,11 @@ describe.skipIf(!url)('job outbound publication and release on real data', () =>
       softwareVersion: '1.0.0',
       workspaceId: workspace.id,
     })
-    const requestId = crypto.randomUUID()
-    const keyId = node.keys.find((key) => key.role === 'command_encryption')!.keyId
-    const envelope = await sealRemoteContent({
-      keyId,
-      recipientPublicKey: encryption.publicKey,
-      aad: {
-        workspaceId: workspace.id,
-        runtimeNodeId: node.id,
-        requestId,
-        payloadType: 'command.input',
-        schemaVersion: 1,
-        issuedAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + 60_000).toISOString(),
-      },
-      plaintext: new TextEncoder().encode('PRIVATE_CONTEXT_SENTINEL'),
-    })
-    const input: TaskSubmissionInput = {
+    await recordJobOriginalActor(connection.db, {
+      workspaceId: workspace.id,
+      taskId: task.id,
+      actorUserId: owner.principal.userId,
       runtimeNodeId: node.id,
-      queueWhenOffline: false,
-      profile,
-      envelope,
-    }
-    await enqueueTaskSubmission(connection.db, workspace.id, task.id, owner.principal, input, {
-      idempotencyKey: 'initial-submission',
-      requestId,
-      expectedVersion: task.version,
     })
     if (options.complete !== false)
       await completeTask(connection.db, workspace.id, task.id, owner.principal, {
@@ -305,33 +280,12 @@ describe.skipIf(!url)('job outbound publication and release on real data', () =>
         },
         { idempotencyKey: crypto.randomUUID(), requestId: crypto.randomUUID() }
       )
-      const extraRequestId = crypto.randomUUID()
-      const extraEnvelope = await sealRemoteContent({
-        keyId,
-        recipientPublicKey: encryption.publicKey,
-        aad: {
-          workspaceId: workspace.id,
-          runtimeNodeId: node.id,
-          requestId: extraRequestId,
-          payloadType: 'command.input',
-          schemaVersion: 1,
-          issuedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        },
-        plaintext: new TextEncoder().encode('SECOND_CONTEXT_SENTINEL'),
+      await recordJobOriginalActor(connection.db, {
+        workspaceId: workspace.id,
+        taskId: extra.id,
+        actorUserId: owner.principal.userId,
+        runtimeNodeId: node.id,
       })
-      await enqueueTaskSubmission(
-        connection.db,
-        workspace.id,
-        extra.id,
-        owner.principal,
-        { runtimeNodeId: node.id, queueWhenOffline: false, profile, envelope: extraEnvelope },
-        {
-          idempotencyKey: crypto.randomUUID(),
-          requestId: extraRequestId,
-          expectedVersion: extra.version,
-        }
-      )
       return extra
     }
 

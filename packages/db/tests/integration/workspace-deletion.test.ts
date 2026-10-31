@@ -38,7 +38,6 @@ import {
   artifacts,
   runtimeNodes,
   runtimeNodeKeys,
-  runtimeNodeDeliveryRequests,
   authorizationAuditRecords,
   workspaces,
   workspaceMemberships,
@@ -255,23 +254,13 @@ describe.skipIf(!process.env.DATABASE_URL)('permanent workspace deletion', () =>
         controlPlaneRuntimeNodeRefId: mintControlPlaneIdentifier('rnr'),
       })
       .returning()
-    const [key] = await connection.db
-      .insert(runtimeNodeKeys)
-      .values({
-        runtimeNodeId: node!.id,
-        role: 'signing',
-        algorithm: 'ed25519',
-        publicKey: 'test-public-key',
-        fingerprint: crypto.randomUUID(),
-        keyVersion: 1,
-      })
-      .returning()
-    await connection.db.insert(runtimeNodeDeliveryRequests).values({
-      workspaceId,
+    await connection.db.insert(runtimeNodeKeys).values({
       runtimeNodeId: node!.id,
-      signingKeyId: key!.id,
-      nonce: crypto.randomUUID(),
-      expiresAt: new Date(Date.now() + 60_000),
+      role: 'signing',
+      algorithm: 'ed25519',
+      publicKey: 'test-public-key',
+      fingerprint: crypto.randomUUID(),
+      keyVersion: 1,
     })
     expect(await workspaceDeletionState(connection.db, workspaceId, owner.principal)).toBe('active')
     await removeFixtureWorkspace(connection, workspaceId, owner.principal)
@@ -288,7 +277,6 @@ describe.skipIf(!process.env.DATABASE_URL)('permanent workspace deletion', () =>
       contentReplicas,
       artifacts,
       runtimeNodes,
-      runtimeNodeDeliveryRequests,
       workspaceMemberships,
       authorizationAuditRecords,
     ]) {

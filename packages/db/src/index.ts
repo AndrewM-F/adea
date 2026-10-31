@@ -49,19 +49,13 @@ export {
   type NativeSessionInventorySource,
 } from './native-session-inventory'
 export {
-  pullRuntimeNodeCommand,
-  pruneRuntimeNodeDeliveryRequests,
   recordRuntimeNodeRetentionReceipt,
-  RuntimeNodeDeliveryError,
-} from './runtime-node-delivery'
+  RuntimeNodeReceiptError,
+} from './runtime-node-retention-receipt'
 
 export { accountWorkspaceSummaries } from './account-summary'
 export { accountAgentDirectory, findAccountAgent } from './account-directory'
 export { accountConversationInbox, findAccountConversation } from './account-inbox'
-export {
-  inspectExpiredTaskSubmissionCiphertext,
-  purgeExpiredTaskSubmissionCiphertext,
-} from './task-submission-retention'
 export {
   runRetentionCleanupExecutor,
   type RetentionCleanupExecution,
@@ -122,12 +116,6 @@ export {
   type StoredCleanupReceiptInput,
   type StoredCleanupReceiptRecord,
 } from './retention-cleanup'
-export {
-  enqueueTaskSubmission,
-  getTaskSubmissionForUser,
-  TaskSubmissionError,
-  type TaskSubmissionInput,
-} from './task-submissions'
 export {
   createArtifact,
   deleteArtifact,

@@ -328,7 +328,7 @@ export type ApiMessageCreateInput = Readonly<{
   threadRootMessageId?: string
 }>
 
-export function taskCommandHeaders(command: ApiTaskCommand): Record<string, string> {
+function taskCommandHeaders(command: ApiTaskCommand): Record<string, string> {
   return {
     'Content-Type': 'application/json',
     'Idempotency-Key': command.idempotencyKey,

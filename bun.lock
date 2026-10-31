@@ -159,7 +159,6 @@
       "version": "0.112.0",
       "dependencies": {
         "@adea-ai/auth": "workspace:*",
-        "@adea-ai/remote-content": "workspace:*",
         "@adea-ai/types": "workspace:*",
         "drizzle-orm": "^0.45.3",
         "postgres": "^4.0.0",

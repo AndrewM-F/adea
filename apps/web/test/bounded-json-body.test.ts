@@ -1,31 +1,21 @@
 import { expect, test } from 'bun:test'
-import {
-  readBoundedJsonBody,
-  readRuntimeNodePullInput,
-} from '../src/server/runtime-node-delivery-input'
+import { readBoundedJsonBody } from '../src/server/bounded-request-body'
 
-const body = {
-  version: 1,
-  keyId: '12345678-1234-4234-8234-123456789014',
-  nonce: '12345678-1234-4234-8234-123456789015',
-  issuedAt: '2026-10-07T19:30:00.000Z',
-  signature: Buffer.alloc(64).toString('base64url'),
-}
 const request = (value: string, headers = {}) =>
   new Request('https://adea.invalid', { method: 'POST', body: value, headers })
-test('node pull reads only a bounded exact signed body', async () => {
-  expect(await readRuntimeNodePullInput(request(JSON.stringify(body)))).toEqual(body)
+
+test('reads only bounded, well-formed JSON', async () => {
+  const value = { keyId: '12345678-1234-4234-8234-123456789014', version: 1 }
+  expect(await readBoundedJsonBody(request(JSON.stringify(value)), 1024)).toEqual(value)
   expect(
-    await readRuntimeNodePullInput(request(JSON.stringify({ ...body, prompt: 'SECRET' })))
+    await readBoundedJsonBody(request(' '.repeat(1025), { 'content-length': '1' }), 1024)
   ).toBeNull()
-  expect(
-    await readRuntimeNodePullInput(request(' '.repeat(1025), { 'content-length': '1' }))
-  ).toBeNull()
-  expect(await readRuntimeNodePullInput(request('{'))).toBeNull()
-  expect(await readRuntimeNodePullInput(request('{}', { 'content-length': '1025' }))).toBeNull()
+  expect(await readBoundedJsonBody(request('{'), 1024)).toBeNull()
+  expect(await readBoundedJsonBody(request('{}', { 'content-length': '1025' }), 1024)).toBeNull()
+  expect(await readBoundedJsonBody(request('{}', { 'content-length': '-1' }), 1024)).toBeNull()
 })
 
-test('a disconnected node cannot leave an unfinished pull body read pending', async () => {
+test('a disconnected client cannot leave an unfinished body read pending', async () => {
   const abort = new AbortController()
   let cancelled = false
   const stream = new ReadableStream<Uint8Array>({
@@ -39,7 +29,7 @@ test('a disconnected node cannot leave an unfinished pull body read pending', as
     signal: abort.signal,
     duplex: 'half',
   } as RequestInit)
-  const pending = readRuntimeNodePullInput(input)
+  const pending = readBoundedJsonBody(input, 1024)
   abort.abort()
   const result = await Promise.race([
     pending,
@@ -126,7 +116,7 @@ test('a rejected overflow cancellation cannot prevent refusal', async () => {
   expect(await readBoundedJsonBody(input, 1024)).toBeNull()
 })
 
-test('an interrupted HTTP node upload settles without parsing or storage', async () => {
+test('an interrupted HTTP upload settles without parsing or storage', async () => {
   const { createConnection } = await import('node:net')
   let finish!: (value: unknown) => void
   let started!: () => void
@@ -142,7 +132,7 @@ test('an interrupted HTTP node upload settles without parsing or storage', async
     async fetch(input) {
       started()
       try {
-        finish(await readRuntimeNodePullInput(input))
+        finish(await readBoundedJsonBody(input, 1024))
       } catch (error) {
         finish(error)
       }
@@ -155,7 +145,7 @@ test('an interrupted HTTP node upload settles without parsing or storage', async
       socket.once('connect', resolve)
       socket.once('error', reject)
     })
-    socket.write('POST /pull HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\n{')
+    socket.write('POST /upload HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1000\r\n\r\n{')
     await reading
     socket.destroy()
     const result = await Promise.race([

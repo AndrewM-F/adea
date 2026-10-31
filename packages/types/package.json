@@ -11,10 +11,10 @@
       "development": "./src/pi-device-relay.ts",
       "import": "./dist/pi-device-relay.js"
     },
-    "./runtime-node-delivery": {
-      "types": "./dist/runtime-node-delivery.d.ts",
-      "development": "./src/runtime-node-delivery.ts",
-      "import": "./dist/runtime-node-delivery.js"
+    "./runtime-node-retention-receipt": {
+      "types": "./dist/runtime-node-retention-receipt.d.ts",
+      "development": "./src/runtime-node-retention-receipt.ts",
+      "import": "./dist/runtime-node-retention-receipt.js"
     },
     ".": {
       "types": "./dist/index.d.ts",

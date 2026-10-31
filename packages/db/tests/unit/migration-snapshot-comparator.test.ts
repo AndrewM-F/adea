@@ -244,25 +244,6 @@ const runtimeNode = (
   ...overrides,
 })
 
-const submission = (
-  overrides: Partial<Extract<MigrationSnapshotRecord, { family: 'taskSubmissions' }>> = {}
-): MigrationSnapshotRecord => ({
-  agentId: 'agent-1',
-  ciphertextPurged: false,
-  family: 'taskSubmissions',
-  locationKind: 'remote_host',
-  profileId: 'prf-1',
-  profileRevision: 1,
-  profileVersion: 'pfv-1',
-  runtimeNodeId: 'node-1',
-  state: 'pending_delivery',
-  submissionId: 'sub-1',
-  taskId: 'task-1',
-  taskVersion: 1,
-  workspaceId: 'wsp-1',
-  ...overrides,
-})
-
 const grant = (
   overrides: Partial<Extract<MigrationSnapshotRecord, { family: 'artifactReferenceGrants' }>> = {}
 ): MigrationSnapshotRecord => ({
@@ -391,27 +372,6 @@ const FIELD_DRIFT_CASES: ReadonlyArray<{
     expectedClass: 'remapped_record',
     family: 'leadTurnRuntime',
     field: 'publishedMessageId',
-  },
-  {
-    after: submission({ profileId: 'prf-2' }),
-    before: submission(),
-    expectedClass: 'remapped_record',
-    family: 'taskSubmissions',
-    field: 'profileId',
-  },
-  {
-    after: submission({ profileVersion: 'pfv-2' }),
-    before: submission(),
-    expectedClass: 'digest_drift',
-    family: 'taskSubmissions',
-    field: 'profileVersion',
-  },
-  {
-    after: submission({ locationKind: 'local_device' }),
-    before: submission(),
-    expectedClass: 'remapped_record',
-    family: 'taskSubmissions',
-    field: 'locationKind',
   },
   {
     after: runtimeNode({ platform: 'linux' }),
@@ -1181,23 +1141,6 @@ describe('migration snapshot comparator', () => {
           revoked: false,
           runtimeNodeId: 'node-1',
           softwareVersion: '1.0.0',
-          workspaceId: 'wsp-1',
-        },
-      ]),
-      taskSubmissions: section([
-        {
-          agentId: 'agent-1',
-          ciphertextPurged: false,
-          family: 'taskSubmissions',
-          locationKind: 'local_device',
-          profileId: 'prf-1',
-          profileRevision: 1,
-          profileVersion: 'pfv-1',
-          runtimeNodeId: 'node-1',
-          state: 'prepared',
-          submissionId: 'sub-1',
-          taskId: 'task-1',
-          taskVersion: 1,
           workspaceId: 'wsp-1',
         },
       ]),

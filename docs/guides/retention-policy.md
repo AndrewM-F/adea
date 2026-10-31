@@ -337,7 +337,6 @@ neither.
   marks are enforced by a trigger.
 - Existing workspace deletion refuses to proceed while holds, authorities, or
   receipts exist (`restrict` foreign keys).
-- Changes to the existing relay ciphertext purge (`relay:purge`).
 - Approval of the per-category coverage sets. Pinning them and making the policy
   set total does not approve them: the sets remain the proposal above, and the
   periods, anchors and backup durations remain unset. Nothing here certifies a

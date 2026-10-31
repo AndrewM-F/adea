@@ -22,7 +22,7 @@ retains its original identity. The durable marker keeps purged summaries expired
 even when the application clock is behind the database. Cleanup neither
 acknowledges delivery nor accepts, cancels or resubmits execution.
 
-The supported [operator guide](../guides/relay-ciphertext-retention.md) documents
+The supported operator guide (`docs/guides/relay-ciphertext-retention.md`) documented
 `bun run relay:purge`. It defaults to preview, requires exact host/port/database,
 workspace and limit, and validates the private direct app-role connection before
 poolers are refused. Output contains a bounded count or a fixed error code,

@@ -12,7 +12,6 @@ export * from './migration-snapshot'
 export * from './native-session-inventory'
 export type * from './portable-export'
 export * from './retained-child-observation'
-export * from './task-submission'
 
 export type WorkspaceSceneId = 'home' | 'work'
 

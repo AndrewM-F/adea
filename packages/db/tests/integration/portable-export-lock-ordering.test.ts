@@ -16,7 +16,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { randomBytes, randomUUID } from 'node:crypto'
 
-import { generateRemoteCommandKeyPair, sealRemoteContent } from '@adea-ai/remote-content'
 import { validatePortableWorkspaceExport } from '@adea-ai/types/portable-export'
 import { eq } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
@@ -35,9 +34,9 @@ import { exportPortableWorkspace } from '../../src/portable-export'
 import { createProject } from '../../src/projects'
 import { createRuntimeNodeChallenge, registerRuntimeNode } from '../../src/runtime-nodes'
 import { artifactReferenceGrants, workspaceMemberships } from '../../src/schema'
-import { enqueueTaskSubmission } from '../../src/task-submissions'
 import { createTask } from '../../src/tasks'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { recordJobOriginalActor } from '../fixtures/job-original-actor'
 
 const provisioningUrl = process.env.MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL
 if (!provisioningUrl)
@@ -226,10 +225,7 @@ describe('portable export and a revocation of a publication grant order on the s
       profileId: profile.id,
       profileVersion: profile.version,
     })
-    const encryption = await generateRemoteCommandKeyPair()
-    const publicKey = Buffer.from(
-      await crypto.subtle.exportKey('raw', encryption.publicKey)
-    ).toString('base64url')
+    const publicKey = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url')
     const challenge = await createRuntimeNodeChallenge(db, {
       createdByUserId: owner.principal.userId,
       kind: 'remote_host',
@@ -254,7 +250,6 @@ describe('portable export and a revocation of a publication grant order on the s
       softwareVersion: '1.0.0',
       workspaceId: sourceWorkspace.id,
     })
-    const commandKeyId = node.keys.find((key) => key.role === 'command_encryption')!.keyId
 
     /** A submitted, not yet completed job in the source workspace. */
     async function submittedJob() {
@@ -270,29 +265,12 @@ describe('portable export and a revocation of a publication grant order on the s
         },
         { idempotencyKey: randomUUID(), requestId: randomUUID() }
       )
-      const requestId = randomUUID()
-      const envelope = await sealRemoteContent({
-        keyId: commandKeyId,
-        recipientPublicKey: encryption.publicKey,
-        aad: {
-          workspaceId: sourceWorkspace.id,
-          runtimeNodeId: node.id,
-          requestId,
-          payloadType: 'command.input',
-          schemaVersion: 1,
-          issuedAt: new Date().toISOString(),
-          expiresAt: new Date(Date.now() + 60_000).toISOString(),
-        },
-        plaintext: new TextEncoder().encode('CONTEXT'),
+      await recordJobOriginalActor(db, {
+        workspaceId: sourceWorkspace.id,
+        taskId: task.id,
+        actorUserId: owner.principal.userId,
+        runtimeNodeId: node.id,
       })
-      await enqueueTaskSubmission(
-        db,
-        sourceWorkspace.id,
-        task.id,
-        owner.principal,
-        { runtimeNodeId: node.id, queueWhenOffline: false, profile, envelope },
-        { idempotencyKey: randomUUID(), requestId, expectedVersion: task.version }
-      )
       return task
     }
 

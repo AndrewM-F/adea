@@ -296,22 +296,6 @@ function validRecord(family: (typeof migrationSnapshotFamilies)[number]): Migrat
         softwareVersion: '1.0.0',
         workspaceId: 'wsp-1',
       }
-    case 'taskSubmissions':
-      return {
-        agentId: 'agent-1',
-        ciphertextPurged: false,
-        family: 'taskSubmissions',
-        locationKind: 'local_device',
-        profileId: 'prf-1',
-        profileRevision: 1,
-        profileVersion: 'pfv-1',
-        runtimeNodeId: 'node-1',
-        state: 'prepared',
-        submissionId: 'sub-1',
-        taskId: 'task-1',
-        taskVersion: 1,
-        workspaceId: 'wsp-1',
-      }
   }
 }
 
@@ -360,7 +344,7 @@ describe('migration snapshot contract constants', () => {
   })
 
   test('every record family a migration must inventory is present, sorted and unique', () => {
-    expect(migrationSnapshotFamilies.length).toBe(27)
+    expect(migrationSnapshotFamilies.length).toBe(26)
     expect(isSorted([...migrationSnapshotFamilies])).toBe(true)
     expect(new Set(migrationSnapshotFamilies).size).toBe(migrationSnapshotFamilies.length)
     for (const family of [
@@ -386,7 +370,6 @@ describe('migration snapshot contract constants', () => {
       'projects',
       'readState',
       'runtimeNodes',
-      'taskSubmissions',
       'tasks',
       'temporarySessions',
       'workspaces',
