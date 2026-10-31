@@ -39,7 +39,7 @@ try {
   //    through the sign-in redirect. An open deployment renders the workspace
   //    instead, so this only applies to the allowlisted phase.
   if (phase === 'allowlisted') {
-    const response = await page.goto(`${origin}/?view=chat&scene=home`)
+    const response = await page.goto(`${origin}/?view=agent&scene=home`)
     record('deeplink.root_status', response?.status() === 200, `HTTP ${response?.status()}`)
     await page.waitForLoadState('domcontentloaded')
     const url = new URL(page.url())
@@ -52,7 +52,7 @@ try {
     record('deeplink.sign_in_page', Boolean(heading), heading ?? 'no auth panel')
     record(
       'deeplink.return_to_preserved',
-      url.searchParams.get('returnTo') === '/?view=chat&scene=home',
+      url.searchParams.get('returnTo') === '/?view=agent&scene=home',
       url.searchParams.get('returnTo') ?? 'none'
     )
   }
@@ -107,7 +107,7 @@ try {
     const password = `Acc-${randomUUID().slice(0, 18)}`
 
     await page.goto(
-      `${origin}/auth/sign-in?returnTo=${encodeURIComponent('/?view=chat&scene=home')}`
+      `${origin}/auth/sign-in?returnTo=${encodeURIComponent('/?view=agent&scene=home')}`
     )
     await page.click('button:has-text("Create account")')
     await page.fill('#name', 'Sign-In Acceptance')
@@ -117,7 +117,7 @@ try {
     await page.waitForURL((url) => new URL(url).pathname === '/', { timeout: 30_000 })
     const landed = new URL(page.url())
     record('signup.lands_on_return_to_path', landed.pathname === '/', landed.pathname)
-    record('signup.keeps_search', landed.searchParams.get('view') === 'chat', landed.search)
+    record('signup.keeps_search', landed.searchParams.get('view') === 'agent', landed.search)
 
     // A registered address on the sign-up form is reported as such.
     await page.goto(`${origin}/auth/sign-in`)

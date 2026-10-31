@@ -25,7 +25,7 @@ import {
   type JSX,
 } from 'solid-js'
 
-import { createViewAdapter, type NavMenuItemId, type NavView, type ViewAdapter } from './adapters'
+import { createViewAdapter, type NavMenuItemId, type ViewAdapter } from './adapters'
 import {
   activeWorkspace,
   emptyWorkspaceHint,
@@ -42,8 +42,6 @@ export type { WorkspaceCreationContext } from './workspace-creation-context'
 
 export type WorkspaceNavProps = {
   tree: NavTree
-  /** The view whose words and menus the tree uses; ignored when `adapter` is set. */
-  view?: NavView
   adapter?: ViewAdapter
   /** Show "Switch branch…" on checkout menus when the default adapter is used. */
   branchSwitching?: boolean
@@ -68,10 +66,8 @@ export type WorkspaceNavProps = {
   /** Controlled collapsed projects of the selected workspace. */
   collapsedProjectIds?: ReadonlySet<string>
   onProjectExpandedChange?: (projectId: string, expanded: boolean) => void
-  /** Host quick actions (Agents, Mark all read) above the projects. */
+  /** Host status and errors above the projects. */
   quickActions?: JSX.Element
-  /** The selected workspace's Conversations section. */
-  conversations?: JSX.Element
   /** The host's footer (archive shelf). */
   footer?: JSX.Element
   portalMount?: HTMLElement
@@ -93,14 +89,12 @@ export type WorkspaceNavProps = {
  * sidebar lists no other workspaces, no cross-workspace counts and no "needs
  * you" strip. From the top it holds the host's quick actions, the Projects
  * section (each project an independent accordion group of sessions, in the
- * chosen grouping), the workspace's Conversations and the host's footer.
+ * chosen grouping) and the host's footer. Conversations live in Agent view.
  * Presentational only: every datum and action arrives through props.
  */
 export function WorkspaceNav(props: WorkspaceNavProps) {
   const adapter = createMemo(
-    () =>
-      props.adapter ??
-      createViewAdapter(props.view ?? 'dev', { branchSwitching: props.branchSwitching })
+    () => props.adapter ?? createViewAdapter({ branchSwitching: props.branchSwitching })
   )
   const workspace = createMemo(() => activeWorkspace(props.tree))
   const projects = () => workspace()?.projects ?? []
@@ -227,7 +221,6 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
           />
         </Show>
       </section>
-      <Show when={props.conversations}>{props.conversations}</Show>
       <Show when={props.footer}>{props.footer}</Show>
     </nav>
   )

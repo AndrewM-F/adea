@@ -80,7 +80,7 @@ function operationStartedSignal() {
 }
 
 describe('shared archive utility owner', () => {
-  test('restores a Chat/Virtual archive with the row scope and exact session generation', async () => {
+  test('restores a Dev archive with the row scope and exact session generation', async () => {
     const commands: DevCommand[] = []
     const harness = createHarness(async (command) => {
       commands.push(command)
@@ -109,7 +109,7 @@ describe('shared archive utility owner', () => {
       } as never
     })
 
-    harness.owner.setView('virtual')
+    harness.owner.setView('dev')
     expect(harness.owner.context().runtimeSessionId).toBeUndefined()
     expect(await harness.owner.refreshArchiveShelf()).toBe(true)
     expect(harness.owner.archiveShelf().items).toEqual([
@@ -168,7 +168,7 @@ describe('shared archive utility owner', () => {
               : { ...archivedSession, worktreeId },
         } as never
       })
-      harness.owner.setView('chat')
+      harness.owner.setView('dev')
       expect(await harness.owner.refreshArchiveShelf()).toBe(true)
       expect(await harness.owner.restoreArchivedSession(archivedSession.id)).toBe(false)
       expect(commands.map((command) => command.operation)).toEqual([
@@ -196,7 +196,7 @@ describe('shared archive utility owner', () => {
           : { items: [secondArchivedSession] },
       } as never
     })
-    harness.owner.setView('virtual')
+    harness.owner.setView('dev')
 
     expect(await harness.owner.refreshArchiveShelf()).toBe(true)
     expect(commands).toHaveLength(2)
@@ -240,7 +240,7 @@ describe('shared archive utility owner', () => {
               },
       } as never
     })
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
 
     expect(await harness.owner.refreshArchiveShelf()).toBe(false)
     expect(commands).toHaveLength(2)
@@ -262,7 +262,7 @@ describe('shared archive utility owner', () => {
         value: { items: [archivedSession], nextCursor: 'repeated-token' },
       } as never
     })
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
 
     expect(await harness.owner.refreshArchiveShelf()).toBe(false)
     expect(commands).toHaveLength(2)
@@ -284,7 +284,7 @@ describe('shared archive utility owner', () => {
         value: { items: [], nextCursor: `page-token-${commands.length}` },
       } as never
     })
-    harness.owner.setView('virtual')
+    harness.owner.setView('dev')
 
     expect(await harness.owner.refreshArchiveShelf()).toBe(false)
     expect(commands).toHaveLength(20)
@@ -307,7 +307,7 @@ describe('shared archive utility owner', () => {
           listStarted.notify()
         })
     )
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
     const pending = harness.owner.refreshArchiveShelf()
     await listStarted.promise
     expect(commands).toHaveLength(1)
@@ -343,12 +343,12 @@ describe('shared archive utility owner', () => {
           listStarted.notify()
         })
     )
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
     const pending = harness.owner.refreshArchiveShelf()
     await listStarted.promise
     expect(commands).toHaveLength(1)
 
-    harness.owner.setView('virtual')
+    harness.owner.setView('workspace')
     resolveList?.({
       schemaVersion: 1,
       operation: 'dev.session.list',
@@ -374,14 +374,14 @@ describe('shared archive utility owner', () => {
         value: { items: [archivedSession] },
       } as never
     })
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
 
     const pending = harness.owner.refreshArchiveShelf()
     // The owner first awaits runtime readiness, then awaits the lazy module.
     // Yield once so the fence is captured and module import is in flight.
     await Promise.resolve()
     harness.owner.setView('workspace')
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
 
     expect(await pending).toBe(false)
     expect(commands).toEqual([])
@@ -408,11 +408,11 @@ describe('shared archive utility owner', () => {
       },
       { ready }
     )
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
 
     const pending = harness.owner.refreshArchiveShelf()
     harness.owner.setView('workspace')
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
     resolveReady?.()
 
     expect(await pending).toBe(false)
@@ -440,7 +440,7 @@ describe('shared archive utility owner', () => {
       },
       { ready }
     )
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
 
     const pending = harness.owner.refreshArchiveShelf()
     harness.setScope({ ...originalScope, runtimeNodeId: '00000000-0000-4000-8000-000000000004' })
@@ -472,7 +472,7 @@ describe('shared archive utility owner', () => {
       },
       { ready, initialScope: null }
     )
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
 
     const pending = harness.owner.refreshArchiveShelf()
     expect(commands).toEqual([])
@@ -507,7 +507,7 @@ describe('shared archive utility owner', () => {
       },
       { ready, initialScope: null }
     )
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
 
     const pending = harness.owner.refreshArchiveShelf()
     expect(commands).toEqual([])
@@ -545,7 +545,7 @@ describe('shared archive utility owner', () => {
       },
       { ready, state: () => availability }
     )
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
 
     const pending = harness.owner.refreshArchiveShelf()
     expect(commands).toEqual([])
@@ -573,7 +573,7 @@ describe('shared archive utility owner', () => {
         value: { items: [archivedSession] },
       } as never
     })
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
 
     const pending = harness.owner.refreshArchiveShelf()
     await Promise.resolve()
@@ -607,7 +607,7 @@ describe('shared archive utility owner', () => {
         nextListStarted.notify()
       })
     })
-    harness.owner.setView('chat')
+    harness.owner.setView('dev')
     expect(await harness.owner.refreshArchiveShelf()).toBe(true)
     expect(harness.owner.archiveShelf().items).toHaveLength(1)
 
@@ -657,7 +657,7 @@ describe('shared archive utility owner', () => {
           })
         throw new Error(`Unexpected operation: ${command.operation}`)
       })
-      const activeView = transition === 'hidden surface roundtrip' ? 'virtual' : 'chat'
+      const activeView = 'dev'
       harness.owner.setView(activeView)
       expect(await harness.owner.refreshArchiveShelf()).toBe(true)
 

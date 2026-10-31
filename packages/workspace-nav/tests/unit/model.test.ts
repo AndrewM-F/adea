@@ -5,7 +5,6 @@ import {
   emptyWorkspaceHint,
   groupTree,
   mergeLeaves,
-  navAgentCountLabel,
   navTimeAgo,
   projectCollapsedSummary,
   projectSummary,
@@ -333,14 +332,6 @@ describe('navTimeAgo', () => {
   test('future times read as now; unreadable times show nothing', () => {
     expect(ago(-5 * minute)?.text).toBe('now')
     expect(navTimeAgo('not a date', now)).toBeUndefined()
-  })
-})
-
-describe('navAgentCountLabel', () => {
-  test('counts agents, and an empty desk says so', () => {
-    expect(navAgentCountLabel(0)).toBe('empty')
-    expect(navAgentCountLabel(1)).toBe('1 agent')
-    expect(navAgentCountLabel(3)).toBe('3 agents')
   })
 })
 

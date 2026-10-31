@@ -14,7 +14,7 @@ export type WorkspaceApp = Readonly<{
   view: WorkspaceView
 }>
 
-/** Build-owned destinations. Only Chat/Dev are defaults; every extra requires
+/** Build-owned destinations. Only Agent/Dev are defaults; every extra requires
  * its explicit stored ID, including future registry entries. External plugin
  * metadata cannot register routes. */
 export const workspaceApps: readonly WorkspaceApp[] = Object.freeze([
@@ -25,10 +25,10 @@ export const workspaceApps: readonly WorkspaceApp[] = Object.freeze([
     view: 'virtual',
   },
   {
-    id: 'chat',
-    name: 'Chat',
-    description: 'Conversations with your agents.',
-    view: 'chat',
+    id: 'agent',
+    name: 'Agent',
+    description: 'Conversations with your durable agents, one-on-one or in groups.',
+    view: 'agent',
   },
   {
     id: 'dev',
@@ -40,7 +40,7 @@ export const workspaceApps: readonly WorkspaceApp[] = Object.freeze([
     id: 'kanban',
     name: 'Kanban',
     description: 'Plan and track tasks on a full-width board.',
-    view: 'chat',
+    view: 'agent',
   },
   {
     id: 'source-control',
@@ -133,7 +133,7 @@ export function resolveWorkspaceApp(
   const enabled = enabledWorkspaceApps(preferences)
   return (
     enabled.find((app) => app.id === requested) ??
-    enabled.find((app) => app.id === 'chat') ??
+    enabled.find((app) => app.id === 'agent') ??
     enabled.find((app) => app.id === 'dev')
   )
 }

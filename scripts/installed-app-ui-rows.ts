@@ -118,7 +118,7 @@ export function assessInterruptedNavigation(input: {
     return {
       status: 'pending',
       actual:
-        'the Dev view and the Chat view render the same content, so the settled view could not be distinguished',
+        'the Dev view and the Agent view render the same content, so the settled view could not be distinguished',
     }
   }
   if (input.settledSignature === input.devSignature) {
@@ -279,12 +279,12 @@ export async function runInstalledAppUiRows(
 
     // 1. The first run opens into a usable guest workspace.
     await page
-      .waitForFunction(() => (document.body?.innerText ?? '').includes('Chat view'), undefined, {
+      .waitForFunction(() => (document.body?.innerText ?? '').includes('Agent view'), undefined, {
         timeout: 60_000,
       })
       .catch(() => undefined)
     const firstRunText = await visibleText(page)
-    const railPresent = await hasControl(page, 'Chat view')
+    const railPresent = await hasControl(page, 'Agent view')
     add(
       row({
         id: 'ui-first-run-opens-a-guest-workspace',
@@ -301,17 +301,17 @@ export async function runInstalledAppUiRows(
 
     homeSignature = await viewSignature(page)
 
-    // 2. The Chat view opens.
-    const chatClicked = await clickControl(page, 'Chat view')
+    // 2. The Agent view opens.
+    const chatClicked = await clickControl(page, 'Agent view')
     chatSignature = await viewSignature(page)
     const chatText = await visibleText(page)
     add(
       row({
         id: 'ui-chat-view-opens',
-        expected: 'the Chat view opens and the rendered view changes',
+        expected: 'the Agent view opens and the rendered view changes',
         actual: chatClicked
-          ? `the Chat view rendered "${chatText.slice(0, 120)}"`
-          : 'the Chat view control was not present',
+          ? `the Agent view rendered "${chatText.slice(0, 120)}"`
+          : 'the Agent view control was not present',
         status: chatClicked && chatSignature !== homeSignature ? 'pass' : 'fail',
         evidence: 'installed-app-origin',
         screenshot: await shoot('chat-view'),
@@ -384,7 +384,7 @@ export async function runInstalledAppUiRows(
     )
 
     // 5. Back and forward.
-    await clickControl(page, 'Chat view')
+    await clickControl(page, 'Agent view')
     const afterChat = await viewSignature(page)
     const backClicked = await clickControl(page, 'Back')
     const afterBack = await viewSignature(page)
@@ -410,14 +410,14 @@ export async function runInstalledAppUiRows(
     )
 
     // 6. A repeated request is idempotent.
-    await clickControl(page, 'Chat view')
+    await clickControl(page, 'Agent view')
     // The first request is given time to settle before the signature is
     // read, so a transition in flight is not read as "the view changed".
     await page.waitForTimeout(2_500)
     const repeatedBefore = await viewSignature(page)
-    await clickControl(page, 'Chat view')
+    await clickControl(page, 'Agent view')
     await page.waitForTimeout(1_500)
-    await clickControl(page, 'Chat view')
+    await clickControl(page, 'Agent view')
     await page.waitForTimeout(2_500)
     const repeatedAfter = await viewSignature(page)
     add(
@@ -442,13 +442,13 @@ export async function runInstalledAppUiRows(
     // it is true by construction.
     // Both dispatches happen in ONE evaluation, so the second request is
     // issued before the first can settle. The previous version waited for the
-    // Chat view to settle first, which proved ordinary navigation rather than
+    // Agent view to settle first, which proved ordinary navigation rather than
     // an interruption.
     const issuedOverlapping = await page.evaluate(() => {
       const buttons = Array.from(document.querySelectorAll('button'))
-      const chat = buttons.find((element) => element.getAttribute('aria-label') === 'Chat view') as
-        | HTMLElement
-        | undefined
+      const chat = buttons.find(
+        (element) => element.getAttribute('aria-label') === 'Agent view'
+      ) as HTMLElement | undefined
       const dev = buttons.find((element) => element.getAttribute('aria-label') === 'Dev view') as
         | HTMLElement
         | undefined
@@ -494,7 +494,7 @@ export async function runInstalledAppUiRows(
     // 8. A reload brings the application back into its workspace.
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 60_000 })
     const reloaded = await page
-      .waitForFunction(() => (document.body?.innerText ?? '').includes('Chat view'), undefined, {
+      .waitForFunction(() => (document.body?.innerText ?? '').includes('Agent view'), undefined, {
         timeout: 60_000,
       })
       .then(() => true)

@@ -1,7 +1,7 @@
 // Chat canvas evidence: the behaviours the redesigned transcript promises.
 //
 // Everything runs against the development-only ChatView fixture
-// (`/?view=chat&chatE2e=visual&chatState=<state>`), which feeds the real
+// (`/?view=agent&chatE2e=visual&chatState=<state>`), which feeds the real
 // ChatView canonical RuntimeEvent windows. Each journey fails on any page or
 // console error.
 //
@@ -60,7 +60,7 @@ async function openCanvas(
   await page.route('**/api/v1/**', (route) =>
     route.fulfill({ contentType: 'application/json', json: {} })
   )
-  await page.goto(`/?view=chat&chatE2e=visual&chatState=${state}${options.query ?? ''}`)
+  await page.goto(`/?view=agent&chatE2e=visual&chatState=${state}${options.query ?? ''}`)
   await expect(page.locator('[data-chat-visual-state]')).toHaveAttribute(
     'data-chat-visual-state',
     state,

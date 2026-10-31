@@ -28,7 +28,12 @@ import { WorkspaceSettingsSectionBody } from './workspace-settings-panels'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
+import {
+  sessionSurfacePreferences,
+  setDefaultSessionSurface,
+} from '@adea-ai/dev-view/session-surface'
 
 // Lazy: the permissions pane (and its dev-view chunk) loads only when the
 // section opens, never with the workspace chrome.
@@ -319,6 +324,21 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         </Show>
       </Show>
       <Show when={props.section === 'agents'}>
+        <SettingsRow
+          label="Session UI"
+          description="How Dev view opens an agent session on this device: the harness in its terminal, or the same session as a chat. Any session can flip from its pane."
+        >
+          <ToggleGroup
+            aria-label="Session UI"
+            value={sessionSurfacePreferences().defaultSurface}
+            onChange={(value: string | null) => {
+              if (value === 'terminal' || value === 'chat') setDefaultSessionSurface(value)
+            }}
+          >
+            <ToggleGroupItem value="terminal">Terminal</ToggleGroupItem>
+            <ToggleGroupItem value="chat">Chat</ToggleGroupItem>
+          </ToggleGroup>
+        </SettingsRow>
         <For each={topAgentRows()}>
           {(entry) => (
             <SettingsRow

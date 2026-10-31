@@ -209,22 +209,22 @@ describe('Dev utility request context', () => {
       sessionGeneration: 4,
       worktreeId: 'worktree-a',
     }
-    owner.setView('chat')
-    owner.handoffCanonicalChatConversation(binding)
+    owner.setView('dev')
+    owner.selectDevSession(binding)
     const fences = createDevUtilityFenceSource(owner.context)
     const first = fences.capture('session')!
-    owner.setView('virtual')
-    owner.setView('chat')
-    owner.handoffCanonicalChatConversation(binding)
+    owner.setView('workspace')
+    owner.setView('dev')
+    owner.selectDevSession(binding)
     expect(first.isCurrent()).toBe(false)
 
     const second = fences.capture('session')!
-    owner.handoffCanonicalChatConversation({ ...binding, runtimeSessionId: 'session-b' })
-    owner.handoffCanonicalChatConversation(binding)
+    owner.selectDevSession({ ...binding, runtimeSessionId: 'session-b' })
+    owner.selectDevSession(binding)
     expect(second.isCurrent()).toBe(false)
 
     const unchanged = fences.capture('session')!
-    owner.handoffCanonicalChatConversation({ ...binding })
+    owner.selectDevSession({ ...binding })
     expect(unchanged.isCurrent()).toBe(true)
     testOwner.dispose()
   })
@@ -239,12 +239,12 @@ describe('Dev utility request context', () => {
     expect(fence.isCurrent()).toBe(false)
 
     const next = fences.capture('session')!
-    value = { ...value, view: 'chat' }
+    value = { ...value, view: 'workspace' }
     expect(next.isCurrent()).toBe(false)
 
-    const chat = fences.capture('session')!
+    const workspace = fences.capture('session')!
     value = { ...value, scope: { ...scope, workspaceId: 'workspace-b' } }
-    expect(chat.isCurrent()).toBe(false)
+    expect(workspace.isCurrent()).toBe(false)
   })
 
   test('does not create a session fence without an authoritative session generation', () => {
@@ -270,7 +270,7 @@ describe('Dev utility request context', () => {
     expect(fences.capture('session')).toBeUndefined()
   })
 
-  test('the shell owner publishes only explicit canonical Dev and Chat bindings', () => {
+  test('the shell owner publishes only explicit canonical Dev bindings', () => {
     activeScope = scope
     const testOwner = createTestOwner()
     const { owner } = testOwner
@@ -282,19 +282,19 @@ describe('Dev utility request context', () => {
       worktreeId: 'worktree-a',
     }
 
-    owner.setView('chat')
+    owner.setView('dev')
     expect(owner.context().runtimeSessionId).toBeUndefined()
-    expect(owner.handoffCanonicalChatConversation(binding)).toBe(true)
+    expect(owner.selectDevSession(binding)).toBe(true)
     expect(owner.context()).toMatchObject({
-      view: 'chat',
+      view: 'dev',
       projectId: 'project-a',
       runtimeSessionId: 'session-a',
       sessionGeneration: 4,
     })
 
-    owner.setView('virtual')
+    owner.setView('workspace')
     expect(owner.context().runtimeSessionId).toBeUndefined()
-    expect(owner.handoffCanonicalChatConversation(binding)).toBe(false)
+    expect(owner.selectDevSession(binding)).toBe(false)
 
     owner.setView('dev')
     expect(owner.selectDevSession(binding)).toBe(true)
@@ -308,12 +308,12 @@ describe('Dev utility request context', () => {
     activeScope = scope
     const testOwner = createTestOwner()
     const { owner } = testOwner
-    owner.setView('virtual')
+    owner.setView('workspace')
 
-    expect(owner.context()).toMatchObject({ view: 'virtual' })
+    expect(owner.context()).toMatchObject({ view: 'workspace' })
     expect(owner.context().runtimeSessionId).toBeUndefined()
     expect(
-      owner.handoffCanonicalChatConversation({
+      owner.selectDevSession({
         scope,
         projectId: 'room-9',
         runtimeSessionId: 'channel-4',
@@ -324,7 +324,7 @@ describe('Dev utility request context', () => {
     testOwner.dispose()
   })
 
-  test('the shell owner is the scoped V2 writer shared by Chat and Dev', async () => {
+  test('the shell owner is the scoped V2 writer for Dev', async () => {
     activeScope = scope
     const values = new Map<string, string>()
     const storage = {
@@ -346,8 +346,8 @@ describe('Dev utility request context', () => {
     const testOwner = createTestOwner(storage)
     const { owner } = testOwner
 
-    owner.setView('chat')
-    expect(owner.handoffCanonicalChatConversation(binding)).toBe(true)
+    owner.setView('dev')
+    expect(owner.selectDevSession(binding)).toBe(true)
     await waitForLayoutRevision(owner, 1)
     expect(owner.layoutLoadRevision()).toBe(1)
     owner.showUtilityPane('history', binding)
@@ -381,7 +381,7 @@ describe('Dev utility request context', () => {
     activeScope = scope
   })
 
-  test('sessionless Virtual keeps utility visibility without writing a session document', () => {
+  test('sessionless Dev keeps utility visibility without writing a session document', () => {
     activeScope = scope
     const values = new Map<string, string>()
     const storage = {
@@ -396,7 +396,7 @@ describe('Dev utility request context', () => {
     const testOwner = createTestOwner(storage)
     const { owner } = testOwner
 
-    owner.setView('virtual')
+    owner.setView('dev')
     owner.showUtilityPane('devices', null)
 
     expect(owner.context().runtimeSessionId).toBeUndefined()
@@ -411,7 +411,7 @@ describe('Dev utility request context', () => {
     testOwner.dispose()
   })
 
-  test('a utility opened before Chat attaches stays open after canonical handoff', async () => {
+  test('a utility opened before Dev selects a session stays open after the selection', async () => {
     activeScope = scope
     const values = new Map<string, string>()
     const storage = {
@@ -432,10 +432,10 @@ describe('Dev utility request context', () => {
       sessionGeneration: 4,
       worktreeId: 'worktree-a',
     }
-    owner.setView('chat')
+    owner.setView('dev')
     owner.showUtilityPane('devices', null)
     expect(owner.rightUtilityOpen()).toBe(true)
-    expect(owner.handoffCanonicalChatConversation(binding)).toBe(true)
+    expect(owner.selectDevSession(binding)).toBe(true)
     await waitForLayoutRevision(owner, 1)
 
     expect(owner.utilityPreferences().find((item) => item.pane === 'devices')?.visible).toBe(true)

@@ -2,7 +2,7 @@ import type { PaneLeaf } from '@adea-ai/types/dev-runtime'
 import { SplitLayout } from '@adea-ai/ui/components/layout/split-layout'
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import type { Accessor, JSX } from 'solid-js'
-import { Files, TerminalSquare } from 'lucide-solid'
+import { Files, MessageSquareText, TerminalSquare } from 'lucide-solid'
 import { Show, createMemo } from 'solid-js'
 
 import { countLeaves, type DevLayoutState } from './operations'
@@ -15,6 +15,8 @@ export type DevLayoutViewProps = Readonly<{
   renderEditorLeaf?(leaf: PaneLeaf): JSX.Element | undefined
   /** Renders an attached terminal when an authenticated stream is available. */
   renderTerminalLeaf?(leaf: PaneLeaf): JSX.Element | undefined
+  /** Whether a terminal leaf currently shows its session as chat, for the pane label. */
+  chatLeaf?(leaf: PaneLeaf): boolean
   onClose(leafId: string): string
   onFocus(leafId: string): void
   onResize(splitId: string, ratio: number): void
@@ -85,19 +87,23 @@ export function DevLayoutView(props: DevLayoutViewProps) {
   // cursor) drops out by not forwarding onMove until a second pane exists.
   // SplitLayout reads this prop reactively, so the grip returns live when an
   // editor split appears.
+  const paneName = (leaf: PaneLeaf) =>
+    leaf.pane !== 'terminal' ? 'Editor' : props.chatLeaf?.(leaf) ? 'Chat' : 'Terminal'
   return (
     <SplitLayout
       state={props.state}
       label="Developer center panes"
-      labelForLeaf={(leaf) => `${leaf.pane} pane`}
+      labelForLeaf={(leaf) => `${paneName(leaf).toLowerCase()} pane`}
       labelForSeparator={() => 'Resize workspace panes'}
       paneTabIndex={0}
       renderPaneLabel={(leaf) => (
         <span class="dev-center-pane-label">
           <Show when={leaf().pane === 'terminal'} fallback={<Files aria-hidden="true" />}>
-            <TerminalSquare aria-hidden="true" />
+            <Show when={props.chatLeaf?.(leaf())} fallback={<TerminalSquare aria-hidden="true" />}>
+              <MessageSquareText aria-hidden="true" />
+            </Show>
           </Show>
-          <span>{leaf().pane === 'terminal' ? 'Terminal' : 'Editor'}</span>
+          <span>{paneName(leaf())}</span>
         </span>
       )}
       renderLeaf={(leaf) => (

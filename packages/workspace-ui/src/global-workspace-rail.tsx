@@ -1,16 +1,7 @@
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { Separator } from '@adea-ai/ui/components/ui/separator'
 import { SideRailItem, SideRailSection } from '@adea-ai/ui/components/layout/side-rail'
-import {
-  Code2,
-  Home,
-  LayoutGrid,
-  GitBranch,
-  Map,
-  MessageSquareText,
-  Plug,
-  SquareKanban,
-} from 'lucide-solid'
+import { Bot, Code2, Home, LayoutGrid, GitBranch, Map, Plug, SquareKanban } from 'lucide-solid'
 import { createSignal, For, type JSX } from 'solid-js'
 
 import type { WorkspaceView } from './workspace-view-toggle'
@@ -18,7 +9,7 @@ import type { WorkspaceAppId } from './workspace-apps'
 
 const VIEW_ICONS: Record<string, typeof Home> = {
   virtual: Map,
-  chat: MessageSquareText,
+  agent: Bot,
   dev: Code2,
   kanban: SquareKanban,
   'source-control': GitBranch,
@@ -26,7 +17,7 @@ const VIEW_ICONS: Record<string, typeof Home> = {
 
 const VIEW_LABELS: Record<string, string> = {
   virtual: 'Virtual view',
-  chat: 'Chat view',
+  agent: 'Agent view',
   dev: 'Dev view',
   kanban: 'Kanban',
   'source-control': 'Source control',
@@ -140,7 +131,7 @@ export function globalWorkspaceRailSlots(props: {
               const Icon = VIEW_ICONS[view] ?? Map
               const active = () => !props.libraryActive && props.view === view
               const onIntent = () => {
-                if (view === 'virtual' || view === 'chat' || view === 'dev')
+                if (view === 'virtual' || view === 'agent' || view === 'dev')
                   props.onViewIntent?.(view)
               }
               const rowId = `rail-view:${view}`

@@ -3,16 +3,16 @@ import { describe, expect, test } from 'bun:test'
 import { createChatPresentationReporter } from '../src/lib/desktop-chat-presentation'
 
 describe('desktop chat presentation hint', () => {
-  test('prefers a mounted Chat conversation and falls back to the selected Dev session on disposal', async () => {
+  test('reports each change of the selected Dev session once', async () => {
     const sent: Array<string | undefined> = []
     const reporter = createChatPresentationReporter((sessionId) => sent.push(sessionId))
 
-    await reporter.setDevSession('dev-session')
-    await reporter.setChatSession('chat-session')
-    await reporter.setChatSession(undefined)
-    await reporter.setDevSession(undefined)
+    await reporter.setSession('dev-session')
+    await reporter.setSession('dev-session')
+    await reporter.setSession('other-session')
+    await reporter.setSession(undefined)
 
-    expect(sent).toEqual(['dev-session', 'chat-session', 'dev-session', undefined])
+    expect(sent).toEqual(['dev-session', 'other-session', undefined])
   })
 
   test('serializes asynchronous updates and keeps later selection after an earlier failure', async () => {
@@ -26,8 +26,8 @@ describe('desktop chat presentation hint', () => {
       sent.push(sessionId)
     })
 
-    const first = reporter.setChatSession('first')
-    const second = reporter.setChatSession('second')
+    const first = reporter.setSession('first')
+    const second = reporter.setSession('second')
     await Promise.resolve()
     rejectFirst?.(new Error('channel unavailable'))
     await Promise.all([first, second])
@@ -40,6 +40,6 @@ describe('desktop chat presentation hint', () => {
       throw new Error('channel unavailable')
     })
 
-    await expect(reporter.setChatSession('session')).resolves.toBeUndefined()
+    await expect(reporter.setSession('session')).resolves.toBeUndefined()
   })
 })

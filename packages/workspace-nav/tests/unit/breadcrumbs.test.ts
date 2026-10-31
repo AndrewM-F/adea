@@ -68,51 +68,24 @@ const tree: NavTree = {
   ],
 }
 
-const chat = createViewAdapter('chat')
-const virtual = createViewAdapter('virtual')
-const dev = createViewAdapter('dev')
+const dev = createViewAdapter()
 
 const texts = (crumbs: ReturnType<typeof breadcrumbsFor>) => crumbs.map(({ label }) => label.text)
 
 describe('breadcrumbsFor', () => {
-  test('Chat: project › task title, the leaf current; the workspace is not a crumb', () => {
-    const crumbs = breadcrumbsFor(tree, { leafId: 'copy' }, chat)
+  test('project › task title, the leaf current; the workspace is not a crumb', () => {
+    const crumbs = breadcrumbsFor(tree, { leafId: 'copy' }, dev)
     expect(texts(crumbs)).toEqual(['Launch', 'Write the launch copy'])
     expect(crumbs.map(({ kind }) => kind)).toEqual(['project', 'leaf'])
-    expect(crumbs.map(({ noun }) => noun)).toEqual(['Project', 'Task'])
+    expect(crumbs.map(({ noun }) => noun)).toEqual(['Project', 'Worktree'])
     expect(crumbs.map(({ current }) => current)).toEqual([false, true])
     expect(crumbs[1]!.label.mono).toBe(false)
     expect(crumbs[1]!.target).toBeUndefined()
   })
 
   test('the project crumb opens its default leaf', () => {
-    const crumbs = breadcrumbsFor(tree, { leafId: 'copy' }, chat)
+    const crumbs = breadcrumbsFor(tree, { leafId: 'copy' }, dev)
     expect(crumbs[0]!.target).toEqual({ projectId: 'launch', leafId: 'general' })
-  })
-
-  test('Virtual: room › desk nouns over the same tree', () => {
-    const crumbs = breadcrumbsFor(tree, { leafId: 'wt' }, virtual)
-    expect(texts(crumbs)).toEqual(['Launch', 'Launch page'])
-    expect(crumbs.map(({ noun }) => noun)).toEqual(['Room', 'Desk'])
-  })
-
-  test('Virtual: a room with its own name is the project crumb', () => {
-    const rooms: NavTree = {
-      ...tree,
-      workspaces: tree.workspaces.map((workspace) =>
-        workspace.id === 'acme'
-          ? {
-              ...workspace,
-              projects: [{ ...launch, roomName: 'Launch room' }, notes, empty],
-            }
-          : workspace
-      ),
-    }
-    expect(texts(breadcrumbsFor(rooms, { leafId: 'wt' }, virtual))).toEqual([
-      'Launch room',
-      'Launch page',
-    ])
-    expect(texts(breadcrumbsFor(rooms, { leafId: 'wt' }, chat))[0]).toBe('Launch')
   })
 
   test('Dev: project › branch in mono, the checkout its own leaf', () => {
@@ -127,17 +100,8 @@ describe('breadcrumbsFor', () => {
     expect(checkoutCrumbs[0]!.target).toBeUndefined()
   })
 
-  test('a Chat or Virtual default leaf does not repeat the project name', () => {
-    for (const adapter of [chat, virtual]) {
-      const crumbs = breadcrumbsFor(tree, { leafId: 'general' }, adapter)
-      expect(texts(crumbs)).toEqual(['Launch'])
-      expect(crumbs[0]!.current).toBe(true)
-      expect(crumbs[0]!.target).toBeUndefined()
-    }
-  })
-
   test('the project crumb never targets the leaf already shown', () => {
-    const crumbs = breadcrumbsFor(tree, { leafId: 'jot' }, chat)
+    const crumbs = breadcrumbsFor(tree, { leafId: 'jot' }, dev)
     expect(texts(crumbs)).toEqual(['Notes', 'Jot'])
     expect(crumbs[0]!.target).toBeUndefined()
   })
@@ -151,17 +115,17 @@ describe('breadcrumbsFor', () => {
   test('missing pieces fall back to an empty path', () => {
     // Nothing selected, or a leaf outside the tree (a direct conversation).
     for (const selection of [{}, { leafId: 'dm-1' }, { leafId: null, projectId: 'gone' }]) {
-      expect(breadcrumbsFor(tree, selection, chat)).toEqual([])
+      expect(breadcrumbsFor(tree, selection, dev)).toEqual([])
     }
     // An unknown leaf still resolves its project when the project is known.
-    expect(texts(breadcrumbsFor(tree, { leafId: 'gone', projectId: 'launch' }, chat))).toEqual([
+    expect(texts(breadcrumbsFor(tree, { leafId: 'gone', projectId: 'launch' }, dev))).toEqual([
       'Launch',
     ])
     // A workspace without projects yet.
     const bare: NavTree = { ...tree, workspaces: [{ ...tree.workspaces[0]!, projects: undefined }] }
-    expect(breadcrumbsFor(bare, { leafId: 'copy' }, chat)).toEqual([])
+    expect(breadcrumbsFor(bare, { leafId: 'copy' }, dev)).toEqual([])
     // No active workspace at all.
-    expect(breadcrumbsFor({ ...tree, activeWorkspaceId: 'missing' }, {}, chat)).toEqual([])
+    expect(breadcrumbsFor({ ...tree, activeWorkspaceId: 'missing' }, {}, dev)).toEqual([])
   })
 
   test('the project crumb has no target when it has no leaf', () => {
@@ -169,7 +133,7 @@ describe('breadcrumbsFor', () => {
       ...tree,
       workspaces: [{ ...tree.workspaces[0]!, projects: [empty] }],
     }
-    const crumbs = breadcrumbsFor(bare, { projectId: 'empty' }, chat)
+    const crumbs = breadcrumbsFor(bare, { projectId: 'empty' }, dev)
     expect(crumbs[0]!.current).toBe(true)
     expect(crumbs[0]!.target).toBeUndefined()
   })
@@ -182,7 +146,7 @@ describe('breadcrumbsFor', () => {
         workspaces: [{ ...tree.workspaces[0]!, projects: [{ ...launch, leaves: [untitled] }] }],
       },
       { leafId: 'u' },
-      chat
+      dev
     )
     expect(crumbs[1]!.label).toEqual({ text: 'Untitled', mono: false })
   })

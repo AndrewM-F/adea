@@ -8,7 +8,7 @@ export async function retainOptionalWorkspaceViews(page: Page): Promise<void> {
     if (localStorage.getItem(key) !== null) return
     localStorage.setItem(
       key,
-      JSON.stringify({ version: 1, order: ['virtual', 'chat', 'dev', 'kanban'], hidden: [] })
+      JSON.stringify({ version: 1, order: ['virtual', 'agent', 'dev', 'kanban'], hidden: [] })
     )
   })
 }

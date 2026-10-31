@@ -17,11 +17,6 @@
   grid-template-rows: minmax(0, 1fr);
 }
 
-/* Runtime Chat uses the same contextual hierarchy and semantic panel tokens. */
-.dev-workspace--chat {
-  grid-template-rows: minmax(0, 1fr);
-}
-
 .dev-toolbar {
   display: flex;
   align-items: center;

@@ -38,7 +38,7 @@ export function forbiddenClientModule(id) {
 export function desktopOnlyClientModule(id) {
   const path = id.replaceAll('\\', '/')
   return (
-    /\/apps\/web\/src\/components\/(?:desktop-workspace-entry|desktop-first-run-chat|version-dialog)\.tsx$/.test(
+    /\/apps\/web\/src\/components\/(?:desktop-workspace-entry|dev-session-chat|version-dialog)\.tsx$/.test(
       path
     ) || path.endsWith('/packages/workspace-ui/src/native-session-inventory-diagnostic.tsx')
   )

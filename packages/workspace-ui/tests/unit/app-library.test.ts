@@ -30,14 +30,14 @@ function plugin(overrides: Partial<WorkspacePlugin>): WorkspacePlugin {
   }
 }
 
-const chatEntryId = 'adea.app.chat'
+const agentEntryId = 'adea.app.agent'
 
 /** A catalog record that mirrors the compiled registry exactly. */
 function verifiedFirstPartyApp(overrides: Partial<WorkspacePlugin> = {}): WorkspacePlugin {
-  const entry = trustedFirstPartyAppEntries[chatEntryId] as TrustedFirstPartyEntry
+  const entry = trustedFirstPartyAppEntries[agentEntryId] as TrustedFirstPartyEntry
   return plugin({
-    id: 'plugin:adea:chat-app',
-    name: 'Chat',
+    id: 'plugin:adea:agent-app',
+    name: 'Agent',
     surfaces: ['app'],
     installed: true,
     installationStatus: 'installed',
@@ -51,7 +51,7 @@ function verifiedFirstPartyApp(overrides: Partial<WorkspacePlugin> = {}): Worksp
       approvalRequired: true,
     },
     appSurface: {
-      bundledEntryId: chatEntryId,
+      bundledEntryId: agentEntryId,
       supportedPlatforms: ['desktop', 'web'],
       capabilities: ['chat.send'],
       requestedPermissions: [],
@@ -121,12 +121,12 @@ describe('app library filters', () => {
 describe('the compiled trusted first-party entry registry', () => {
   test('the core views are compiled first-party entries with view bindings', () => {
     expect(Object.keys(trustedFirstPartyAppEntries)).toEqual([
-      'adea.app.chat',
+      'adea.app.agent',
       'adea.app.dev',
       'adea.app.virtual',
     ])
     expect(trustedFirstPartyAppEntries['adea.app.dev']?.view).toBe('dev')
-    expect(trustedFirstPartyAppEntries['adea.app.chat']?.entryDigest).toMatch(
+    expect(trustedFirstPartyAppEntries['adea.app.agent']?.entryDigest).toMatch(
       /^entry-v1-[0-9a-f]{16}$/
     )
   })
@@ -136,7 +136,7 @@ describe('app activation authority', () => {
   test('a verified first-party entry on an installed app can activate', () => {
     expect(resolveAppActivation(bundledApp)).toEqual({
       status: 'activatable',
-      entryId: chatEntryId,
+      entryId: agentEntryId,
     })
   })
 
@@ -219,7 +219,7 @@ describe('app activation authority', () => {
     expect(platformReexport).toBe(workspaceAppActivation)
     expect(workspaceAppActivation(bundledApp)).toEqual({
       status: 'activatable',
-      entryId: chatEntryId,
+      entryId: agentEntryId,
     })
     const forged = verifiedFirstPartyApp()
     forged.appSurface = { ...forged.appSurface!, bundledEntryId: 'adea.app.wallet' }

@@ -64,7 +64,7 @@ test('cert 2.4.1/2.4.3: the skip link is the first tab stop and bypasses the fra
   // dev-server hydration window lands nowhere (focus stays on <body>) and
   // measures the harness, not the frame. The activation target mounts after
   // the frame, so wait for it too before measuring the Enter.
-  await page.goto('/?view=chat')
+  await page.goto('/?view=agent')
   await expect(page.getByRole('main')).toBeVisible({ timeout: 60_000 })
   await page.locator('[data-slot="skip-link"]').waitFor({ state: 'attached' })
   await page.locator('#workspace-main').waitFor({ state: 'attached' })

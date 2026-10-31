@@ -302,7 +302,7 @@ test('Dev mobile sidebar closes after leaf selection and restores the global ope
   await expect(opener).toBeFocused()
 })
 
-test('the global shell owns exactly one right utility host across Dev, Chat, and Virtual', async ({
+test('the developer utilities sit beside Dev only; Agent and Virtual show Threads there', async ({
   page,
 }) => {
   await retainOptionalWorkspaceViews(page)
@@ -310,10 +310,17 @@ test('the global shell owns exactly one right utility host across Dev, Chat, and
   await page.goto('/?view=dev&devE2e=preserved')
   const rail = page.getByRole('navigation', { name: 'Adea navigation' })
   const host = page.getByRole('complementary', { name: 'Shared developer utilities' })
+  const threads = page.getByRole('complementary', { name: 'Threads' })
   const toolbar = page.getByLabel('Adea toolbar')
-  for (const view of ['Dev', 'Chat', 'Virtual', 'Dev']) {
+  for (const view of ['Dev', 'Agent', 'Virtual', 'Dev']) {
     await rail.getByRole('button', { name: `${view} view`, exact: true }).click()
     await expect(rail).toBeVisible()
+    if (view !== 'Dev') {
+      await expect(host).toHaveCount(0)
+      await expect(threads).toBeVisible()
+      continue
+    }
+    await expect(threads).toHaveCount(0)
     const expand = toolbar.getByRole('button', { name: 'Expand utility sidebar', exact: true })
     if (await expand.isVisible()) await expand.click()
     await expect(host).toHaveCount(1)
@@ -322,8 +329,8 @@ test('the global shell owns exactly one right utility host across Dev, Chat, and
     await expect(
       toolbar.getByRole('button', { name: 'Collapse utility sidebar', exact: true })
     ).toHaveCount(1)
-    // Every main view mounts the same slot beside its view, rather than nesting
-    // a second utility host inside the Dev center.
+    // The shell mounts the slot beside the view, rather than nesting a second
+    // utility host inside the Dev center.
     await expect(page.locator('.dev-workspace .dev-utility--right')).toHaveCount(0)
     await expect(
       page.locator('.workspace-contextual-utility-frame > .dev-utility--right')
@@ -642,8 +649,8 @@ test('Dev rail history, hierarchy, separator, focus, and utility controls are de
   await devSidebarControl(page, 'Expand utility sidebar').click()
   await expect(rightUtilities.getByRole('button', { name: 'Restore utility pane' })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Chat view' }).click()
-  await expect(page).toHaveURL(/view=chat/)
+  await page.getByRole('button', { name: 'Agent view' }).click()
+  await expect(page).toHaveURL(/view=agent/)
   await expect(page).toHaveURL(/sentinel=keep/)
   await expect(page.getByRole('button', { name: 'Split pane', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Collapse left utility sidebar' })).toHaveCount(0)
@@ -693,23 +700,6 @@ test('leaves show their harness status and the checkout keeps its house row', as
       .filter({ hasText: /^(Rename|Copy link|Open in Finder|Archive|Delete)$/ })
   ).toHaveCount(5)
   await page.keyboard.press('Escape')
-})
-
-test('the Dev sidebar carries the global Agents, Conversations and archive sections', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1280, height: 900 })
-  await page.goto('/?view=dev&devE2e=preserved')
-  const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
-  await expect(devLeaf(sidebar, 'feature/example')).toBeVisible({ timeout: 30_000 })
-  // ADR 0011: one shared nav in every view, not only Chat and Virtual.
-  await expect(sidebar.getByRole('button', { name: 'Agents', exact: true })).toBeVisible()
-  await expect(sidebar.getByRole('button', { name: 'Mark all read' })).toBeVisible()
-  await expect(sidebar.getByRole('region', { name: 'Conversations' })).toBeVisible()
-  await expect(sidebar.getByRole('button', { name: 'New conversation' })).toBeVisible()
-  // Agents opens the Chat Agents surface.
-  await sidebar.getByRole('button', { name: 'Agents', exact: true }).click()
-  await expect(page).toHaveURL(/view=chat/)
 })
 
 test('the project + names a new branch for a new session worktree', async ({ page }) => {

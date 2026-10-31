@@ -13,7 +13,7 @@ The package has no root entry point; import from these subpaths:
   running > in review > idle; checkout first), `projectSummary`,
   `workspaceChips` and `groupTree` for the Project, Status and Recent
   groupings.
-- `./adapters` holds `createViewAdapter('dev' | 'chat' | 'virtual')`: nouns,
+- `./adapters` holds `createViewAdapter(options)`, the Dev sidebar's nouns,
   labels, icons and row menus as data. The checkout menu never offers archive
   or delete; "Switch branch…" stays behind `branchSwitching`.
 - `./breadcrumbs` holds `breadcrumbsFor(tree, selection, adapter)`: the top
@@ -26,10 +26,9 @@ The package has no root entry point; import from these subpaths:
   `WorkspaceIdentityMark`. Row hooks live in
   `@adea-ai/app-ui/workspace-nav.css`.
 
-Chat and Virtual mount it through `@adea-ai/workspace-ui`'s
-`WorkspaceNavSidebar` (the data projection is `workspace-nav-source.ts` there);
-Dev and the desktop runtime Chat mount it through `@adea-ai/dev-view`'s
-`DevWorkspaceSidebar` (projection: `sidebar/dev-nav-model.ts`). The `dev`
+Only Dev view mounts it, through `@adea-ai/dev-view`'s `DevWorkspaceSidebar`
+(projection: `sidebar/dev-nav-model.ts`). Agent and Virtual view list
+conversations with `@adea-ai/workspace-ui`'s `AgentSidebar` instead. The
 adapter's menus add `add-repository` for a project with no local binding. The Workspaces heading's
 group-by and "New workspace" actions are always visible. A host that controls
 `creatingWorkspace` keeps the draft row open after Enter and can report

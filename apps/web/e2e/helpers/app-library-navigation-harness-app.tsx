@@ -23,7 +23,7 @@ import {
 // reduced to the signals below: no router, no workspace store and no native surface is involved.
 function Harness() {
   const [preferences, setPreferences] = createSignal<RailPreferencesV1>(defaultRailPreferences)
-  const [destination, setDestination] = createSignal<WorkspaceAppId>('chat')
+  const [destination, setDestination] = createSignal<WorkspaceAppId>('agent')
   const [libraryOpen, setLibraryOpen] = createSignal(true)
   const [history, setHistory] = createSignal<WorkspaceAppId[]>([])
 

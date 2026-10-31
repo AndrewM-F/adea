@@ -21,7 +21,7 @@ const origin = 'https://adea-start.test'
 const request = (path = '/', options: RequestInit = {}) => new Request(`${origin}${path}`, options)
 
 it('rejects native updater hosts in web output while allowing shared UI and workspace navigation', () => {
-  for (const name of ['desktop-workspace-entry', 'desktop-first-run-chat', 'version-dialog']) {
+  for (const name of ['desktop-workspace-entry', 'dev-session-chat', 'version-dialog']) {
     const path = `<repository>/apps/web/src/components/${name}.tsx`
     assert.equal(desktopOnlyClientModule(path), true)
     assert.equal(desktopOnlyClientModule(path.replaceAll('/', '\\')), true)

@@ -24,11 +24,11 @@ export type TrustedFirstPartyEntry = Readonly<{
 
 export const trustedFirstPartyAppEntries: Readonly<Record<string, TrustedFirstPartyEntry>> =
   Object.freeze({
-    'adea.app.chat': Object.freeze({
-      entryId: 'adea.app.chat',
-      label: 'Chat',
-      view: 'chat',
-      entryDigest: 'entry-v1-3f9c2b7a51d08e64',
+    'adea.app.agent': Object.freeze({
+      entryId: 'adea.app.agent',
+      label: 'Agent',
+      view: 'agent',
+      entryDigest: 'entry-v1-5d2a81c7e04f93b6',
     }),
     'adea.app.dev': Object.freeze({
       entryId: 'adea.app.dev',

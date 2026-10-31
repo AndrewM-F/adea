@@ -40,15 +40,15 @@ test('the strip removes only the one-shot deep-link keys', () => {
     message: 'm1',
     task: 't1',
     thread: 'th1',
-    view: 'chat',
+    view: 'agent',
     workspace: 'w1',
   })
 
-  expect(stripped).toEqual({ app: 'kanban', directory: 'inbox', view: 'chat' })
+  expect(stripped).toEqual({ app: 'kanban', directory: 'inbox', view: 'agent' })
   for (const key of WORKSPACE_DEEP_LINK_KEYS) expect(stripped).not.toHaveProperty(key)
 })
 
-test('legacy directory links normalize to the existing Chat surface and drop stale selections', () => {
+test('legacy directory links normalize to the existing Agent surface and drop stale selections', () => {
   expect(
     normalizeLegacyDirectorySearch({
       app: 'kanban',
@@ -62,7 +62,7 @@ test('legacy directory links normalize to the existing Chat surface and drop sta
     })
   ).toEqual({
     section: 'inbox',
-    search: { view: 'chat', workspace: 'workspace-2' },
+    search: { view: 'agent', workspace: 'workspace-2' },
   })
   expect(normalizeLegacyDirectorySearch({ directory: 'unknown', view: 'dev' })).toEqual({
     search: { view: 'dev' },

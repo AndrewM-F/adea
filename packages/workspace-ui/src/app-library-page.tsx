@@ -4,12 +4,12 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import {
   ArrowLeft,
   ArrowRight,
+  Bot,
   Check,
   Code2,
   GitBranch,
   GripVertical,
   Map,
-  MessageSquareText,
   Plus,
   Search,
   SquareKanban,
@@ -27,7 +27,7 @@ type RailDropPosition = 'after' | 'before'
 
 const APP_ICONS = {
   virtual: Map,
-  chat: MessageSquareText,
+  agent: Bot,
   dev: Code2,
   kanban: SquareKanban,
   'source-control': GitBranch,

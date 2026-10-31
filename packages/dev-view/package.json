@@ -138,6 +138,12 @@
       "development": "./src/resources/resources-sheet.tsx",
       "import": "./dist/resources/resources-sheet.js"
     },
+    "./session-surface": {
+      "types": "./dist/session-surface.d.ts",
+      "solid": "./src/session-surface.ts",
+      "development": "./src/session-surface.ts",
+      "import": "./dist/session-surface.js"
+    },
     "./utility-owner": {
       "types": "./dist/utility-owner.d.ts",
       "solid": "./src/utility-owner.ts",
@@ -149,12 +155,6 @@
       "solid": "./src/utility-host.tsx",
       "development": "./src/utility-host.tsx",
       "import": "./dist/utility-host.js"
-    },
-    "./utility-archive-shelf": {
-      "types": "./dist/utility-archive-shelf.d.ts",
-      "solid": "./src/utility-archive-shelf.tsx",
-      "development": "./src/utility-archive-shelf.tsx",
-      "import": "./dist/utility-archive-shelf.js"
     }
   },
   "scripts": {

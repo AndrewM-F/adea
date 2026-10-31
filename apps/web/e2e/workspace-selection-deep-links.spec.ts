@@ -45,7 +45,7 @@ async function mockTwoWorkspaceBootstrap(page: Page) {
         'adea:rail-preferences:v1',
         JSON.stringify({
           version: 1,
-          order: ['virtual', 'chat', 'dev', 'kanban'],
+          order: ['virtual', 'agent', 'dev', 'kanban'],
           hidden: [],
         })
       )

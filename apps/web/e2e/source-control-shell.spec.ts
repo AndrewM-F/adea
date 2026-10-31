@@ -204,7 +204,9 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
       // A stored width is applied by the conventional sidebar controller. SCM
       // reuses that frame property; it does not initialize storage itself.
       await page.evaluate(() =>
-        (window.workspaceNavigationPresentationHarness as { showChat(): Promise<void> }).showChat()
+        (
+          window.workspaceNavigationPresentationHarness as { showAgent(): Promise<void> }
+        ).showAgent()
       )
       await expect
         .poll(() =>

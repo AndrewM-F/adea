@@ -9,7 +9,6 @@ import {
   Show,
   Suspense,
   type ComponentProps,
-  type JSX,
 } from 'solid-js'
 import { settledData, usePrefetchChannelMessages } from '@adea-ai/data'
 import { cn } from '@adea-ai/app-ui/lib/utils'
@@ -20,9 +19,8 @@ import { ConversationSurface } from './conversation-surface'
 import { connectMachine } from './machine-relay'
 import { canManageSharing } from './project-share-model'
 import { TaskBoardSurface } from './task-board-surface'
-import type { DevProjectFlow } from './create-project-flow'
 import { useWorkspaceController } from './use-workspace-controller'
-import { WorkspaceNavSidebar, type WorkspaceNavHost } from './workspace-nav-sidebar'
+import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
 import { WorkspaceError, WorkspaceSkeleton } from './workspace-states'
 import type { SearchResult } from './workspace-utility-dialogs'
 import type { WorkspacePlatformServices } from './platform'
@@ -34,9 +32,6 @@ const CreateGroupDialog = lazy(() =>
   import('./create-workspace-dialogs').then((module) => ({
     default: module.ConnectedCreateGroupDialog,
   }))
-)
-const ProjectCreateDialog = lazy(() =>
-  import('./create-workspace-dialogs').then((module) => ({ default: module.ProjectCreateDialog }))
 )
 // The lead status is off the chat route's static graph: it loads when the Agents
 // surface opens, and the chat route budget measures only static imports.
@@ -68,15 +63,9 @@ const WorkspaceSearchDialog = lazy(() =>
   }))
 )
 
-type DialogId =
-  | 'conversation-search'
-  | 'create-group'
-  | 'create-project'
-  | 'details'
-  | 'search'
-  | null
+type DialogId = 'conversation-search' | 'create-group' | 'details' | 'search' | null
 
-export type { WorkspaceNavHost } from './workspace-nav-sidebar'
+export type { WorkspaceNavHost } from './agent-sidebar'
 
 export type WorkspaceDeepLink = Readonly<{
   channel?: string
@@ -89,16 +78,9 @@ export type WorkspaceDeepLink = Readonly<{
 export function ConventionalWorkspaceShell(props: {
   /** Router-backed deep link state. Reactive, so links apply on SPA navigation. */
   deepLink?: () => WorkspaceDeepLink
-  /** Shared archived-session affordance at the end of the common sidebar. */
-  archiveAction?: JSX.Element
   restoreFocusRef?: () => HTMLElement | undefined
   /** Render only the task board, full width with no workspace sidebar: the Kanban app. */
   taskBoardOnly?: boolean
-  /**
-   * Render the Chat surfaces without the workspace sidebar, for a host that
-   * keeps its own sidebar beside them (the desktop runtime Chat, ADR 0011).
-   */
-  embedded?: boolean
   /**
    * Opens the standalone task board, when the host has one. Search results and
    * deep links to a Task go there; without it the board opens in place.
@@ -115,13 +97,6 @@ export function ConventionalWorkspaceShell(props: {
   onViewChange?: (view: WorkspaceView) => void
   services?: WorkspacePlatformServices
   view?: WorkspaceView
-  /**
-   * The host's detailed create-project flow, sampled when "Add project"
-   * opens: present, the Dev dialog runs (name the project, optionally bind a
-   * repository); absent, the basic create dialog stays. Hosts without a Dev
-   * Runtime simply omit it.
-   */
-  createProjectFlow?: () => DevProjectFlow | undefined
   /**
    * The integrated frame's workspace switching. Without it the sidebar lists
    * the bootstrap workspaces and switches through the workspace store.
@@ -148,10 +123,9 @@ export function ConventionalWorkspaceShell(props: {
       return
     }
     workspaceStore.getState().setActiveSurface(surface)
-    if (props.taskBoardOnly) props.onViewChange?.('chat')
+    if (props.taskBoardOnly) props.onViewChange?.('agent')
   }
   const globalPanel = useWorkspaceState((state) => state.globalPanel)
-  const collapsedProjectIds = useWorkspaceState((state) => state.collapsedProjectIds)
   const drafts = useWorkspaceState((state) => state.drafts)
   const mobileSidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
   const selectedAgentId = useWorkspaceState((state) => state.selectedAgentId)
@@ -421,59 +395,32 @@ export function ConventionalWorkspaceShell(props: {
         <Show when={controller.activeWorkspace && controller.workspaceId}>
           <main
             class={cn('conventional-workspace', {
-              'conventional-workspace--board': props.taskBoardOnly || props.embedded,
+              'conventional-workspace--board': props.taskBoardOnly,
             })}
           >
-            <Show when={!props.taskBoardOnly && !props.embedded}>
-              <WorkspaceNavSidebar
-                view="chat"
-                client={controller.client}
+            <Show when={!props.taskBoardOnly}>
+              <AgentSidebar
+                view="agent"
                 activeWorkspace={controller.activeWorkspace}
                 host={workspaceHost()}
-                archiveAction={props.archiveAction}
                 agents={controller.agents}
                 restoreFocusRef={props.restoreFocusRef}
                 channelBusy={controller.channelBusy}
-                collapsedProjectIds={collapsedProjectIds()}
                 mobileOpen={mobileSidebarOpen()}
                 navigation={controller.navigation()}
-                tasks={controller.tasks}
-                taskBusy={controller.taskBusy}
                 onArchiveChannel={controller.channelActions.archive}
-                onArchiveTask={controller.taskActions.archive}
                 onCreateConversation={() => setDialog('create-group')}
-                onCreateProject={() => setDialog('create-project')}
                 onRenameChannel={controller.channelActions.rename}
-                onRenameTask={(task, title) => controller.taskActions.update(task, { title })}
                 onOpenAgents={() => {
                   setSelectedArtifactId(null)
                   setSurface('agents')
                 }}
-                onOpenTask={(task) => {
-                  setSelectedArtifactId(null)
-                  workspaceStore.getState().setSelectedTaskId(task.id)
-                  setSurface('tasks')
-                }}
                 onMarkAllRead={() => controller.readStateActions.markAllRead()}
                 onChannelIntent={prefetchChannelMessages}
-                onSelectChannel={selectChannel}
+                onSelectChannel={(channelId) => selectChannel(channelId)}
                 onToggleMobile={(open) => workspaceStore.getState().setMobileSidebarOpen(open)}
-                onToggleProject={(projectId) =>
-                  workspaceStore.getState().toggleProjectCollapsed(projectId)
-                }
-                onUpdateProject={controller.projectActions.update}
-                projectBusy={controller.projectBusy}
                 selectedChannelId={selectedChannelId()}
                 readState={controller.readState}
-                share={
-                  controller.workspaceId
-                    ? {
-                        client: controller.client,
-                        currentUserId: sessionIdentity(),
-                        workspaceId: controller.workspaceId,
-                      }
-                    : undefined
-                }
               />
             </Show>
 
@@ -716,16 +663,6 @@ export function ConventionalWorkspaceShell(props: {
                   load-time half of the dynamic-import boundary. The dialog
                   primitives already mount only while open, so opening and
                   closing behaves exactly as before. */}
-              <Show when={dialog() === 'create-project'}>
-                <ProjectCreateDialog
-                  busy={controller.createProjectBusy}
-                  createProjectFlow={props.createProjectFlow}
-                  workspace={controller.activeWorkspace!}
-                  onImported={controller.refreshAfterProjectCreate}
-                  onClose={() => setDialog(null)}
-                  onCreate={controller.createProject}
-                />
-              </Show>
               <Show when={dialog() === 'create-group'}>
                 <CreateGroupDialog
                   agents={controller.agents}

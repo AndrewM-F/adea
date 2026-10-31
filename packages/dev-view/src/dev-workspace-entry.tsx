@@ -24,6 +24,8 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import {
   Columns2,
   FolderTree,
+  MessageSquareText,
+  TerminalSquare,
   GitBranch,
   Maximize2,
   Minimize2,
@@ -43,8 +45,10 @@ import {
   onCleanup,
   onMount,
   untrack,
+  type JSX,
 } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { sessionSurfaceFor, sessionSurfacePreferences, setSessionSurface } from './session-surface'
 
 import { createDevKeyboardController } from './keyboard'
 import { TerminalEmptyState } from './terminal-empty-state'
@@ -177,6 +181,29 @@ export type DevWorkspaceEntryProps = Readonly<{
    * the host has one; the typed path input remains the fallback.
    */
   pickFolder?: () => Promise<string | null | undefined>
+  /**
+   * The host's chat surface for one session: the same RuntimeSession's
+   * structured transcript, composer and lead handoff. It replaces the
+   * session's primary terminal pane while that session's surface is Chat
+   * (Settings › Agents › Session UI, or the pane toolbar's flip). Absent, Dev
+   * view offers terminals only.
+   */
+  renderSessionChat?: (session: DevSessionChatTarget) => JSX.Element
+  /**
+   * The host's first run (identity, managed Pi, model access, first
+   * conversation), shown in the center while the runtime has no session.
+   * `fallback` is Dev view's own empty state.
+   */
+  renderFirstRun?: (
+    context: Readonly<{ fallback: JSX.Element; onAddProject: () => void }>
+  ) => JSX.Element
+}>
+
+/** The session a chat surface renders. */
+export type DevSessionChatTarget = Readonly<{
+  scope: Scope
+  projectId: string
+  runtimeSessionId: string
 }>
 
 export { devViewFixtureProjects } from './sidebar/fixture-scale'
@@ -402,6 +429,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
         (leaf) => leaf.pane === 'terminal' && leaf.resourceId === undefined
       )?.id
   )
+  const isSessionChatLeaf = (leaf: PaneLeaf) =>
+    leaf.pane === 'terminal' &&
+    (isTerminalPlaceholderLeaf(leaf) ||
+      leaf.id === firstUnboundTerminalLeafId() ||
+      (leaf.resourceId !== undefined && leaf.resourceId === selectedSessionRecord()?.terminalId))
   /**
    * How the last terminal close ended its instance: `freed` when the runtime
    * confirmed the terminate, `kept` when management was unavailable or the
@@ -572,6 +604,18 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const selectedSessionWorktreeId = createMemo(
     () => selectedSessionRecord()?.worktreeId || undefined
   )
+  // Chat needs a host surface and a selected session; otherwise the session stays a terminal.
+  const sessionSurface = () =>
+    props.renderSessionChat && selectedSession()
+      ? sessionSurfaceFor(sessionSurfacePreferences(), selectedSession())
+      : 'terminal'
+  const flipSessionSurface = () => {
+    const sessionId = selectedSession()
+    if (!sessionId) return
+    const next = sessionSurface() === 'chat' ? 'terminal' : 'chat'
+    setSessionSurface(sessionId, next)
+    setAnnouncement(next === 'chat' ? 'Session shown as chat' : 'Session shown as terminal')
+  }
   const selectedProjectLabel = createMemo(() => {
     const projectId = selectedProject()
     if (!projectId) return undefined
@@ -1010,6 +1054,29 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const devPaneActions = () => (
     <>
       {leftUtilityToggleControl()}
+      <Show when={props.renderSessionChat}>
+        <ActionButton
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          data-session-surface={sessionSurface()}
+          tooltip={
+            sessionSurface() === 'chat' ? 'Show session as terminal' : 'Show session as chat'
+          }
+          aria-label={
+            sessionSurface() === 'chat' ? 'Show session as terminal' : 'Show session as chat'
+          }
+          disabled={!selectedSession()}
+          onClick={flipSessionSurface}
+        >
+          <Show
+            when={sessionSurface() === 'chat'}
+            fallback={<MessageSquareText aria-hidden="true" />}
+          >
+            <TerminalSquare aria-hidden="true" />
+          </Show>
+        </ActionButton>
+      </Show>
       <ActionButton
         type="button"
         variant="ghost"
@@ -1196,6 +1263,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           <Suspense fallback={<p class="dev-pane-state__line">Loading workspace panes…</p>}>
             <DevLayoutView
               state={layout()}
+              chatLeaf={(leaf) => sessionSurface() === 'chat' && isSessionChatLeaf(leaf)}
               unavailable={runtimeState().status === 'unavailable'}
               renderTerminalLeaf={(leaf) => {
                 if (import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
@@ -1221,8 +1289,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       title="Terminal access requires an authenticated runtime scope."
                     />
                   )
-                if (!runtimeSessionId)
-                  return (
+                if (!runtimeSessionId) {
+                  const empty = (
                     <TerminalEmptyState
                       class="dev-empty-state--center-pane"
                       title="Select a project from the sidebar to begin."
@@ -1230,6 +1298,15 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       onAddProject={scope ? addProjectFromEmptyState : undefined}
                     />
                   )
+                  // A runtime with no session yet gets the host's first run instead.
+                  return props.renderFirstRun &&
+                    projects().every((project) => project.sessions.length === 0)
+                    ? props.renderFirstRun({
+                        fallback: empty,
+                        onAddProject: addProjectFromEmptyState,
+                      })
+                    : empty
+                }
                 if (!worktreeId)
                   return (
                     <TerminalEmptyState
@@ -1237,6 +1314,17 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       title="The selected session has no worktree binding."
                     />
                   )
+                // Chat takes the session's primary pane: the placeholder, the
+                // first unbound terminal leaf, or the leaf bound to its
+                // terminal. Extra terminals the person opened stay terminals.
+                const project = selectedProject()
+                if (
+                  props.renderSessionChat &&
+                  project &&
+                  sessionSurface() === 'chat' &&
+                  isSessionChatLeaf(leaf)
+                )
+                  return props.renderSessionChat({ scope, projectId: project, runtimeSessionId })
                 if (isTerminalPlaceholderLeaf(leaf))
                   return (
                     <TerminalEmptyState

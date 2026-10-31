@@ -60,7 +60,7 @@ describe('pure browser dependency boundaries', () => {
     expect(forbiddenClientModule('/repo/node_modules/reactive/index.js')).toBe(false)
   })
 
-  test.each(['desktop-workspace-entry', 'desktop-first-run-chat', 'version-dialog'])(
+  test.each(['desktop-workspace-entry', 'dev-session-chat', 'version-dialog'])(
     'identifies native-only host %s',
     (name) => {
       expect(desktopOnlyClientModule(`/repo/apps/web/src/components/${name}.tsx`)).toBe(true)

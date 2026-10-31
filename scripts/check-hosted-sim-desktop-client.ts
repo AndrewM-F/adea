@@ -93,19 +93,19 @@ try {
   const views = rail.getByRole('group', { name: 'Workspace views' }).locator('[data-row-id]')
   const simRequests = () => requests.filter((path) => path.startsWith('/api/sim/'))
   await page.goto(origin)
-  await expect(rail.getByRole('button', { name: 'Chat view', exact: true })).toHaveAttribute(
+  await expect(rail.getByRole('button', { name: 'Agent view', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true'
   )
   await expect(views).toHaveCount(2)
-  await expect(views.nth(0)).toHaveAttribute('aria-label', 'Chat view')
+  await expect(views.nth(0)).toHaveAttribute('aria-label', 'Agent view')
   await expect(views.nth(1)).toHaveAttribute('aria-label', 'Dev view')
   await rail.getByRole('button', { name: 'Dev view', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Developer workspace panes' })).toBeVisible({
     timeout: 30_000,
   })
   await page.goto(`${origin}/?view=virtual&characterDesigner=1&roomDesigner=1`)
-  await expect(page).toHaveURL(/view=chat/)
+  await expect(page).toHaveURL(/view=agent/)
   await expect(page.locator('[data-agent-sim-hosted], iframe')).toHaveCount(0)
   expect(simRequests()).toEqual([])
   expect(
@@ -126,7 +126,7 @@ try {
   for (const name of ['Virtual', 'Kanban', 'Source control'])
     await library.getByRole('button', { name: `Disable ${name}`, exact: true }).click()
   await page.goto(`${origin}/?view=virtual`)
-  await expect(page).toHaveURL(/view=chat/)
+  await expect(page).toHaveURL(/view=agent/)
   expect(simRequests()).toEqual([])
 
   // A real legacy record represents explicit existing choices, including
@@ -150,8 +150,8 @@ try {
   await expect(page.getByText('Agent Sim is unavailable right now', { exact: true })).toBeVisible({
     timeout: 30_000,
   })
-  await rail.getByRole('button', { name: 'Chat view', exact: true }).click()
-  await expect(page).toHaveURL(/view=chat/)
+  await rail.getByRole('button', { name: 'Agent view', exact: true }).click()
+  await expect(page).toHaveURL(/view=agent/)
   await expect(page.locator('[data-agent-sim-hosted]')).toHaveCount(0)
   await rail.getByRole('button', { name: 'Dev view', exact: true }).click()
   await expect(page).toHaveURL(/view=dev/)
@@ -163,8 +163,8 @@ try {
   const beforeOffline = grants
   await context.setOffline(true)
   await expect(page.getByText('Agent Sim is offline', { exact: true })).toBeVisible()
-  await rail.getByRole('button', { name: 'Chat view', exact: true }).click()
-  await expect(page).toHaveURL(/view=chat/)
+  await rail.getByRole('button', { name: 'Agent view', exact: true }).click()
+  await expect(page).toHaveURL(/view=agent/)
   await rail.getByRole('button', { name: 'Dev view', exact: true }).click()
   await expect(page).toHaveURL(/view=dev/)
   await expect(page.getByRole('region', { name: 'Developer workspace panes' })).toBeVisible()

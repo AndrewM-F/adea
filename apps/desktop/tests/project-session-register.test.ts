@@ -1138,7 +1138,7 @@ describe('session input transfer and projection retention', () => {
         projection: 'terminal_fallback',
       })
 
-      // The Chat view resolves the same native session; no second session is
+      // The Agent view resolves the same native session; no second session is
       // created for a fallback projection. Surface labeling is covered by the
       // chat-surface presentation tests.
       const fetched = provider(
@@ -1282,7 +1282,7 @@ describe('workspace deletion session detachment', () => {
         projection: 'terminal_fallback',
       })
 
-      // The Chat view resolves the same native session; no second session is
+      // The Agent view resolves the same native session; no second session is
       // created for a fallback projection (the surface label is proved by the
       // chat-surface presentation tests).
       const fetched = provider(

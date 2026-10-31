@@ -150,11 +150,11 @@ describe('fresh-install App Library preference persistence', () => {
     const preferences = readRailPreferences(storage)
 
     expect(preferences).toEqual(defaultRailPreferences)
-    expect(enabledWorkspaceApps(preferences).map((app) => app.id)).toEqual(['chat', 'dev'])
+    expect(enabledWorkspaceApps(preferences).map((app) => app.id)).toEqual(['agent', 'dev'])
     // A destination the profile never enabled resolves to the default surface
     // instead of leaving the App Library without a destination.
-    expect(resolveWorkspaceApp(preferences, 'chat')?.id).toBe('chat')
-    expect(resolveWorkspaceApp(preferences, 'kanban')?.id).toBe('chat')
+    expect(resolveWorkspaceApp(preferences, 'agent')?.id).toBe('agent')
+    expect(resolveWorkspaceApp(preferences, 'kanban')?.id).toBe('agent')
   })
 
   test('a profile without any storage degrades to the default destinations', () => {
@@ -172,11 +172,11 @@ describe('fresh-install App Library preference persistence', () => {
     const preferences = readRailPreferences(relaunched.storage)
 
     expect(preferences.hidden).toEqual(['dev'])
-    expect(enabledWorkspaceApps(preferences).map((app) => app.id)).toEqual(['chat'])
+    expect(enabledWorkspaceApps(preferences).map((app) => app.id)).toEqual(['agent'])
     // The hidden destination is still reachable through the App Library: the request
     // resolves to an enabled surface instead of leaving the flow without one.
-    expect(resolveWorkspaceApp(preferences, 'dev')?.id).toBe('chat')
-    expect(resolveWorkspaceApp(preferences, 'chat')?.id).toBe('chat')
+    expect(resolveWorkspaceApp(preferences, 'dev')?.id).toBe('agent')
+    expect(resolveWorkspaceApp(preferences, 'agent')?.id).toBe('agent')
   })
 
   test('a profile whose storage is denied keeps the default destinations', () => {
@@ -191,6 +191,6 @@ describe('fresh-install App Library preference persistence', () => {
 
     expect(readRailPreferences(denied)).toEqual(defaultRailPreferences)
     expect(() => writeRailPreferences(denied, defaultRailPreferences)).not.toThrow()
-    expect(resolveWorkspaceApp(defaultRailPreferences, 'chat')?.id).toBe('chat')
+    expect(resolveWorkspaceApp(defaultRailPreferences, 'agent')?.id).toBe('agent')
   })
 })

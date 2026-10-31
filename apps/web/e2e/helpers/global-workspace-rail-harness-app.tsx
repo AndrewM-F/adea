@@ -36,7 +36,7 @@ function Harness() {
         !event.shiftKey &&
         !event.altKey &&
         event.key.toLowerCase() === 'k' &&
-        view() === 'chat' &&
+        view() === 'agent' &&
         !libraryActive()
       ) {
         event.preventDefault()
@@ -54,9 +54,9 @@ function Harness() {
   const rail = globalWorkspaceRailSlots({
     accountMenu: null,
     activeWorkspace: work,
-    views: ['virtual', 'chat', 'dev'],
+    views: ['virtual', 'agent', 'dev'],
     onOpenPlugins: () => {},
-    onOpenAppLibrary: () => setMode('chat', true),
+    onOpenAppLibrary: () => setMode('agent', true),
     get libraryActive() {
       return libraryActive()
     },
@@ -69,9 +69,9 @@ function Harness() {
   return (
     <>
       <Button onClick={() => setMode('virtual')}>Use Virtual view</Button>
-      <Button onClick={() => setMode('chat')}>Use Chat view</Button>
+      <Button onClick={() => setMode('agent')}>Use Agent view</Button>
       <Button onClick={() => setMode('dev')}>Use Dev view</Button>
-      <Button onClick={() => setMode('chat', true)}>Use App Library</Button>
+      <Button onClick={() => setMode('agent', true)}>Use App Library</Button>
       <ApplicationShell
         name="Adea"
         mark={<WorkspaceLogo aria-hidden="true" class="size-9" />}

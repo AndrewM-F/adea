@@ -43,12 +43,12 @@ test("a signed-in owner's new-workspace draft names the account in the chat view
   page,
 }) => {
   await mockPrincipal(page, { temporary: false, displayName: 'Acme Ops', userId: 'owner-e2e' })
-  await page.goto('/?view=chat')
+  await page.goto('/?view=agent')
   const dialog = await openNewWorkspaceDialog(page)
   await expect(dialog.getByText('Owned by Acme Ops · Only you · Location unknown')).toBeVisible()
 })
 
-for (const view of ['/?view=virtual', '/?view=chat'] as const) {
+for (const view of ['/?view=virtual', '/?view=agent'] as const) {
   test(`a guest's new-workspace draft keeps the generic owner wording (${view})`, async ({
     page,
   }) => {

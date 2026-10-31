@@ -2,7 +2,7 @@
 //
 // The M13 chat slices (composer, transcript, streaming, approvals, reconnect,
 // Dev↔Chat switching) are driven through the development-only ChatView fixture
-// (`/?view=chat&chatE2e=visual`, `import.meta.env.DEV`-gated in
+// (`/?view=agent&chatE2e=visual`, `import.meta.env.DEV`-gated in
 // workspace-navigation.tsx) and, for the view-switch proof, the existing Dev
 // View `devE2e=preserved` fixtures. Everything asserted here is user-visible
 // state in the real window: the model-level counterparts of these guarantees
@@ -110,7 +110,7 @@ async function mockBootstrap(page: Page) {
 
 async function openChatFixture(page: Page, state: string) {
   await mockBootstrap(page)
-  await page.goto(`/?view=chat&chatE2e=visual&chatState=${state}`)
+  await page.goto(`/?view=agent&chatE2e=visual&chatState=${state}`)
   const fixture = page.locator('[data-chat-visual-state]')
   await expect(fixture).toHaveAttribute('data-chat-visual-state', state, { timeout: 30_000 })
   await expect(page.locator('[data-dev-chat]')).toBeVisible()
@@ -119,7 +119,7 @@ async function openChatFixture(page: Page, state: string) {
 async function openDraftChatFixture(page: Page, fallback = false) {
   await mockBootstrap(page)
   await page.goto(
-    `/?view=chat&chatE2e=visual&chatState=conversation&chatDraftTest=1${fallback ? '&chatDraftFallback=1' : ''}`
+    `/?view=agent&chatE2e=visual&chatState=conversation&chatDraftTest=1${fallback ? '&chatDraftFallback=1' : ''}`
   )
   await expect(page.locator('[data-chat-visual-state="conversation"]')).toBeVisible({
     timeout: 30_000,
@@ -699,8 +699,8 @@ test('repeated Dev↔Chat switches preserve the session state in the real window
   // and its URL mirror) and the collapsed hierarchy. Nothing relaunches or
   // resets; unknown params ride every patch.
   for (let cycle = 1; cycle <= 3; cycle += 1) {
-    await page.getByRole('button', { name: 'Chat view' }).click()
-    await expect(page).toHaveURL(/view=chat/)
+    await page.getByRole('button', { name: 'Agent view' }).click()
+    await expect(page).toHaveURL(/view=agent/)
     await expect(page).toHaveURL(/sentinel=keep/)
     await expect(page).toHaveURL(/devE2e=preserved/)
     await expect(page.locator('[data-dev-chat]')).toBeVisible({ timeout: 30_000 })
@@ -808,7 +808,7 @@ test('follows appended runtime rows only while the reader keeps follow intent', 
 // surface says about it, including what it must not claim.
 async function openQueueFixture(page: Page, mode: 'busy' | 'ready' | 'ambiguous' | 'unavailable') {
   await mockBootstrap(page)
-  await page.goto(`/?view=chat&chatE2e=visual&chatState=conversation&chatQueue=${mode}`)
+  await page.goto(`/?view=agent&chatE2e=visual&chatState=conversation&chatQueue=${mode}`)
   await expect(page.locator('[data-chat-visual-state="conversation"]')).toBeVisible({
     timeout: 30_000,
   })
@@ -894,7 +894,7 @@ test('offers no queue when the host does not provide one', async ({ page }) => {
 async function openRestoreFixture(page: Page, mode?: 'ok' | 'fail') {
   await mockBootstrap(page)
   await page.goto(
-    `/?view=chat&chatE2e=visual&chatState=results${mode ? `&chatRestore=${mode}` : ''}`
+    `/?view=agent&chatE2e=visual&chatState=results${mode ? `&chatRestore=${mode}` : ''}`
   )
   await expect(page.locator('[data-chat-visual-state="results"]')).toBeVisible({ timeout: 30_000 })
   await expect(page.locator('[data-dev-chat]')).toBeVisible()
@@ -956,7 +956,7 @@ type AttachMode =
 async function openAttachFixture(page: Page, mode?: AttachMode) {
   await mockBootstrap(page)
   await page.goto(
-    `/?view=chat&chatE2e=visual&chatState=conversation${mode ? `&chatAttach=${mode}` : ''}`
+    `/?view=agent&chatE2e=visual&chatState=conversation${mode ? `&chatAttach=${mode}` : ''}`
   )
   await expect(page.locator('[data-chat-visual-state="conversation"]')).toBeVisible({
     timeout: 30_000,

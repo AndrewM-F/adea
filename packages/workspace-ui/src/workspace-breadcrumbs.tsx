@@ -75,7 +75,7 @@ export function devBreadcrumbs(
       },
     ],
   }
-  return breadcrumbsFor(tree, { leafId, projectId: selection?.projectId }, createViewAdapter('dev'))
+  return breadcrumbsFor(tree, { leafId, projectId: selection?.projectId }, createViewAdapter())
 }
 
 function openCrumb(event: MouseEvent, crumb: WorkspaceBreadcrumb) {

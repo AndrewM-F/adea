@@ -7,7 +7,7 @@ export function RoomDesignerEntry(props: {
   restoreFocusRef?: () => HTMLElement | undefined
   onClose: () => void
   client: AgentHqApiClient
-  onOpenChat: () => void
+  onOpenAgent: () => void
 }) {
   return (
     <main class="workspace-shell workspace-shell--contextual">

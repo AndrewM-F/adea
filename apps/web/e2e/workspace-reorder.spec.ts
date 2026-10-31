@@ -38,7 +38,7 @@ async function mockWorkspaces(page: Page) {
       localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: 'light' }))
       localStorage.setItem(
         'adea:rail-preferences:v1',
-        JSON.stringify({ version: 1, order: ['virtual', 'chat', 'dev', 'kanban'], hidden: [] })
+        JSON.stringify({ version: 1, order: ['virtual', 'agent', 'dev', 'kanban'], hidden: [] })
       )
       sessionStorage.setItem('adea:e2e-initialized', 'true')
     }

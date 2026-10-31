@@ -348,7 +348,6 @@ const appRoute = createRoute({
             onSignIn: () => undefined,
             onSignOut: () => undefined,
           }}
-          chatEntry={(fallback) => fallback}
           client={client as never}
           platform={
             scmGeometry &&
@@ -376,7 +375,7 @@ const routeTree = rootRoute.addChildren([appRoute])
 const initialEntry =
   (window as unknown as { __harnessInitialEntry?: string }).__harnessInitialEntry ??
   (scmGeometry
-    ? '/?view=chat&scene=home'
+    ? '/?view=agent&scene=home'
     : '/?view=dev&devProject=fixture-adea&devSession=fixture-shell&devE2e=preserved')
 const router = createRouter({
   routeTree,
@@ -418,9 +417,9 @@ window.workspaceNavigationPresentationHarness = {
     delayNextArchiveList = true
   },
   releaseArchiveList: () => resolveArchiveList?.(),
-  showChat: () =>
+  showAgent: () =>
     router.navigate({
-      search: { view: 'chat', ...(scmGeometry ? { scene: 'home' } : {}) } as never,
+      search: { view: 'agent', ...(scmGeometry ? { scene: 'home' } : {}) } as never,
       replace: true,
     }),
   showVirtual: () => {
@@ -428,7 +427,7 @@ window.workspaceNavigationPresentationHarness = {
     return router.navigate({ search: { view: 'virtual' } as never, replace: true })
   },
   showSourceControl: () =>
-    router.navigate({ search: { view: 'chat', app: 'source-control' } as never, replace: true }),
+    router.navigate({ search: { view: 'agent', app: 'source-control' } as never, replace: true }),
 }
 
 declare global {
@@ -455,7 +454,7 @@ declare global {
       }
       delayNextArchiveList(): void
       releaseArchiveList(): void
-      showChat(): Promise<void>
+      showAgent(): Promise<void>
       showVirtual(): Promise<void>
       showSourceControl(): Promise<void>
     }

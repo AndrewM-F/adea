@@ -47,11 +47,6 @@ export type NavLeaf = Readonly<{
    * a manual unread mark with no count. Absent or zero shows nothing.
    */
   unread?: Readonly<{ count: number; marked: boolean }>
-  /**
-   * Agents at the leaf (Virtual shows it as the desk's meta): the agent
-   * participants of its conversation. Absent when the host does not know.
-   */
-  agentCount?: number
   /** ISO-8601 timestamp of the latest activity. */
   lastActivityAt: string
 }>
@@ -61,11 +56,6 @@ export type ProjectSource = 'none' | 'local_repo' | 'remote_only'
 export type NavProject = Readonly<{
   id: string
   name: string
-  /**
-   * The room's own name in Virtual ("Engineering"); the project name then
-   * shows beside it as a muted hint. Absent falls back to `name`.
-   */
-  roomName?: string
   iconKey?: string
   /** A theme accent painting the project's icon; null or absent inherits the workspace accent. */
   accent?: WorkspaceAccentId | null
@@ -441,12 +431,6 @@ export function navTimeAgo(iso: string, now: number): NavTimeAgo | undefined {
   }
   const date = new Date(then).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
   return { text: date, label: `Active ${date}` }
-}
-
-/** A desk's occupancy: "1 agent", "3 agents", or "empty". */
-export function navAgentCountLabel(count: number): string {
-  if (count <= 0) return 'empty'
-  return `${count} ${count === 1 ? 'agent' : 'agents'}`
 }
 
 /**

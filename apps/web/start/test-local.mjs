@@ -282,11 +282,11 @@ try {
   const signInRedirect = new URL(restricted.headers.location, baseURL)
   assert.equal(signInRedirect.pathname, '/auth/sign-in')
   assert.equal(signInRedirect.searchParams.get('returnTo'), '/')
-  const deepLink = await localHttps(`${baseURL}/?view=chat&scene=home`)
+  const deepLink = await localHttps(`${baseURL}/?view=agent&scene=home`)
   assert.equal(deepLink.status, 307)
   const deepRedirect = new URL(deepLink.headers.location, baseURL)
   assert.equal(deepRedirect.pathname, '/auth/sign-in')
-  assert.equal(deepRedirect.searchParams.get('returnTo'), '/?view=chat&scene=home')
+  assert.equal(deepRedirect.searchParams.get('returnTo'), '/?view=agent&scene=home')
   assert.equal((await localHttps(`${baseURL}/api/workspaces/bootstrap`, 'POST')).status, 401)
   delete host.vars.ADEA_ALLOWED_EMAILS
   await writeLocalWorkerConfig(hostConfig, host)

@@ -29,7 +29,7 @@ for (const width of [1280, 390]) {
         window.localStorage.removeItem('appearance')
         window.sessionStorage.setItem('appearance-popover-cleaned', '1')
       })
-      await page.goto('/?view=chat&scene=home')
+      await page.goto('/?view=agent&scene=home')
       await expect(page.getByRole('main')).toBeVisible()
     })
 

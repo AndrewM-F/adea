@@ -120,7 +120,7 @@ async function main() {
 
   try {
     // Surface 1 — chat workspace (the default view, guest mode).
-    await gotoAndWait(page, `${baseUrl}/?view=chat`, 'main', axeBundle)
+    await gotoAndWait(page, `${baseUrl}/?view=agent`, 'main', axeBundle)
     results.push(await runAxe(page, 'chat'))
 
     // Surface 2 — Dev View with the integrated terminal pane (fixture mode).
@@ -205,7 +205,7 @@ async function main() {
     // other tab triggers. The dialog can also dismiss mid-scan, so each step
     // re-opens it when needed instead of failing the lane.
     await page.setViewportSize({ width: 1280, height: 900 })
-    await gotoAndWait(page, `${baseUrl}/?view=chat`, 'main', axeBundle)
+    await gotoAndWait(page, `${baseUrl}/?view=agent`, 'main', axeBundle)
     const dialog = page.getByRole('dialog', { name: 'Settings' })
     const openSettings = async () => {
       await page.getByRole('button', { name: 'User settings' }).click()

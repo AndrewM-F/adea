@@ -99,7 +99,7 @@ export function normalizeLegacyDirectorySearch<T extends object>(
   delete next.directory
   if (value === 'agents' || value === 'inbox') {
     for (const key of ['channel', 'task', 'thread', 'message']) delete next[key]
-    next.view = 'chat'
+    next.view = 'agent'
     delete next.app
     delete next.roomDesigner
     delete next.characterDesigner

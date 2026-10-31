@@ -35,7 +35,7 @@ test('the rail carries a static product mark and the global shortcut dispatches 
   })
   expect(Math.abs(rhythm.mark - rhythm.item)).toBeLessThanOrEqual(1)
 
-  for (const [index, view] of ['Virtual view', 'Chat view', 'Dev view', 'App Library'].entries()) {
+  for (const [index, view] of ['Virtual view', 'Agent view', 'Dev view', 'App Library'].entries()) {
     await page.getByRole('button', { name: `Use ${view}` }).click()
     await page.keyboard.press('Control+k')
     await expect(page.getByRole('status', { name: 'Global search requests' })).toHaveText(

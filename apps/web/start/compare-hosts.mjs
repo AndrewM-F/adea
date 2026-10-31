@@ -70,7 +70,7 @@ try {
           if (path.startsWith('/api/v1/workspaces/') && response.status() >= 400)
             errors.push(`${path}: ${response.status()}`)
         })
-        const response = await page.goto(`${origins[name]}/?view=chat&scene=home`)
+        const response = await page.goto(`${origins[name]}/?view=agent&scene=home`)
         if (response.status() !== 200)
           throw new Error(`${name}: root returned ${response.status()}`)
         await page.getByRole('button', { name: 'User settings' }).waitFor()
@@ -103,7 +103,7 @@ try {
         const started = performance.now()
         await page.getByRole('button', { name: 'Virtual view', exact: true }).click()
         await page.getByRole('status', { name: 'Virtual view unavailable' }).waitFor()
-        await page.getByRole('button', { name: 'Chat view', exact: true }).click()
+        await page.getByRole('button', { name: 'Agent view', exact: true }).click()
         await page
           .locator('.conventional-workspace:not(.conventional-workspace--loading)')
           .waitFor()

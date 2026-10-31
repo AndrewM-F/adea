@@ -5,10 +5,9 @@ import { Text } from '@adea-ai/ui/components/ui/typography'
 import { CircleAlert, House, Plus, Settings2 } from 'lucide-solid'
 import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
 
-import type { NavLeafMetaKind, NavMenuItemId, ViewAdapter } from './adapters'
+import type { NavMenuItemId, ViewAdapter } from './adapters'
 import {
   groupTree,
-  navAgentCountLabel,
   navTimeAgo,
   projectCollapsedSummary,
   type LeafStatus,
@@ -181,12 +180,6 @@ export function NavLeafTree(props: NavLeafTreeProps) {
     // hierarchy gives the checkout its own house row.
     const isCheckoutRow = () =>
       !showProject && leaf.kind === 'checkout' && props.adapter.showCheckoutRow
-    // Recent rows carry the time beside the project name, so a view whose
-    // meta is the time does not repeat it at the row's end.
-    const metaKind = (): NavLeafMetaKind | undefined =>
-      placement === 'recent' && props.adapter.leafMeta === 'activity'
-        ? undefined
-        : props.adapter.leafMeta
     const recentTime = () =>
       placement === 'recent' ? navTimeAgo(leaf.lastActivityAt, now()) : undefined
     // Named for the noun, like the project menu: "Worktree options for main".
@@ -205,14 +198,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
         }
         trailing={
           <>
-            <Show
-              when={isCheckoutRow()}
-              fallback={
-                <Show when={metaKind()}>
-                  {(kind) => <LeafMeta kind={kind()} leaf={leaf} now={now()} />}
-                </Show>
-              }
-            >
+            <Show when={isCheckoutRow()} fallback={<LeafMeta leaf={leaf} />}>
               <Show when={leaf.status === 'running' || leaf.status === 'needs_you'}>
                 <span class="flex items-center">
                   <LeafStatusIcon status={leaf.status} class="size-3.5" />
@@ -435,44 +421,14 @@ function LeafUnread(props: { leaf: NavLeaf }) {
   )
 }
 
-/**
- * The leaf's meta column, per view: diff counts or the pull request number
- * (Dev), how long ago it was active (Chat), or its agent count (Virtual).
- * Glyphs and abbreviations are hidden; assistive technology reads words.
- * A Virtual leaf with no known agent count falls back to its changes.
- */
-function LeafMeta(props: { kind: NavLeafMetaKind; leaf: NavLeaf; now: number }) {
-  const time = () =>
-    props.kind === 'activity' ? navTimeAgo(props.leaf.lastActivityAt, props.now) : undefined
-  const agents = () => (props.kind === 'agents' ? props.leaf.agentCount : undefined)
-  const changes = () =>
-    (props.kind === 'changes' || (props.kind === 'agents' && agents() === undefined)) &&
-    Boolean(props.leaf.diff || props.leaf.pullRequest)
+/** The leaf's meta column: diff counts or the pull request number. */
+function LeafMeta(props: { leaf: NavLeaf }) {
   return (
-    <>
-      <Show when={time()}>
-        {(value) => (
-          <span class="workspace-nav-row-meta" data-meta="activity">
-            <Text variant="caption" tone="muted" numeric>
-              <span aria-hidden="true">{value().text}</span>
-              <span class="visually-hidden">{value().label}</span>
-            </Text>
-          </span>
-        )}
-      </Show>
-      <Show when={agents() !== undefined}>
-        <span class="workspace-nav-row-meta" data-meta="agents">
-          <Text variant="caption" tone="muted">
-            {navAgentCountLabel(agents() ?? 0)}
-          </Text>
-        </span>
-      </Show>
-      <Show when={changes()}>
-        <span class="workspace-nav-row-meta" data-meta="changes">
-          <LeafChanges leaf={props.leaf} />
-        </span>
-      </Show>
-    </>
+    <Show when={props.leaf.diff || props.leaf.pullRequest}>
+      <span class="workspace-nav-row-meta" data-meta="changes">
+        <LeafChanges leaf={props.leaf} />
+      </span>
+    </Show>
   )
 }
 

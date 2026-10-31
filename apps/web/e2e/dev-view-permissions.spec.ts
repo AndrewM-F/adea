@@ -65,7 +65,7 @@ async function setAppearanceFontRoles(page: Page) {
 }
 
 test.beforeEach(async ({ page }) => {
-  await page.goto('/?view=chat')
+  await page.goto('/?view=agent')
   await expect(page.getByRole('main')).toBeVisible({ timeout: 20_000 })
 })
 

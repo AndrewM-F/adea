@@ -197,25 +197,6 @@ test('cancelling the native picker keeps the typed path and issues no authorizat
   await expect(page.getByTestId('operations')).toHaveText('["dev.project.bookmarks"]')
 })
 
-test('the shared adapter keeps the basic cloud dialog when no runtime flow is injected', async ({
-  page,
-}) => {
-  await page.evaluate(() => {
-    ;(window as unknown as { basic: boolean }).basic = true
-  })
-  await page.getByRole('button', { name: 'New project', exact: true }).click()
-  const dialog = page.getByRole('dialog', { name: 'Add project', exact: true })
-  await expect(dialog).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Choose folder…' })).toHaveCount(0)
-  await expect(dialog.getByRole('tab', { name: 'From GitHub' })).toHaveCount(0)
-  await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill('Engineering')
-  await dialog.getByRole('button', { name: 'Add project', exact: true }).click()
-  await expect(dialog).toHaveCount(0)
-  await expect(page.getByTestId('created-names')).toHaveText('["Engineering"]')
-  await expect(page.getByTestId('operations')).toHaveText('[]')
-  await expect(page.getByTestId('refreshes')).toHaveText('0')
-})
-
 test('a project-list refresh preserves an open detailed dialog and its typed draft', async ({
   page,
 }) => {

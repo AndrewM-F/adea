@@ -58,8 +58,8 @@ type Scenario = Readonly<{
   gotoThrowsString?: boolean
 }>
 
-const ALL_CONTROLS = ['Chat view', 'Dev view', 'App Library', 'Back', 'Forward']
-const RAIL = ['Chat view', 'Dev view', 'App Library']
+const ALL_CONTROLS = ['Agent view', 'Dev view', 'App Library', 'Back', 'Forward']
+const RAIL = ['Agent view', 'Dev view', 'App Library']
 
 type FakeElement = {
   getAttribute: (name: string) => string | null
@@ -122,7 +122,7 @@ function createApp(scenario: Scenario) {
     getAttribute: (name) => (name === 'aria-label' ? label : null),
     textContent: label,
     click: () => {
-      if (label === 'Chat view') {
+      if (label === 'Agent view') {
         settling = true
         go('chat')
       } else if (label === 'Dev view') {
@@ -357,7 +357,7 @@ describe('a view that did not change is not a navigation', () => {
   })
 
   test('an interruption that cannot dispatch both requests stays pending', async () => {
-    const { byId } = await drive({ controls: ['Chat view', 'App Library', 'Back', 'Forward'] })
+    const { byId } = await drive({ controls: ['Agent view', 'App Library', 'Back', 'Forward'] })
     const interruption = byId('ui-interrupted-navigation-settles-on-the-last-request')
     expect(interruption.status).toBe('pending')
     expect(interruption.actual).toContain('not dispatched concurrently')

@@ -512,7 +512,7 @@ test.describe('the task board stays in the accessibility tree across sheet close
     // Kobalte-style write afterwards finds nothing left to repair it.
     await page
       .getByRole('navigation', { name: 'Adea navigation' })
-      .getByRole('button', { name: 'Chat view', exact: true })
+      .getByRole('button', { name: 'Agent view', exact: true })
       .click()
     await expect(page.getByRole('region', { name: 'Task board', exact: true })).toHaveCount(0)
     await page.evaluate(() => {

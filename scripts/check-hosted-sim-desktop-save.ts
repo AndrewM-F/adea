@@ -180,7 +180,7 @@ await context.addInitScript(() => {
       'adea:rail-preferences:v1',
       JSON.stringify({
         version: 1,
-        order: ['chat', 'dev', 'virtual'],
+        order: ['agent', 'dev', 'virtual'],
         hidden: [],
       })
     )

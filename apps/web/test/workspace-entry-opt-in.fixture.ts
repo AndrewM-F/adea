@@ -5,7 +5,7 @@ GlobalRegistrator.register()
 window.happyDOM.setURL('https://adea.test/?view=virtual&roomDesigner=1&characterDesigner=1')
 window.localStorage.setItem(
   'adea:rail-preferences:v1',
-  JSON.stringify({ version: 1, order: ['virtual', 'chat', 'dev'], hidden: [] })
+  JSON.stringify({ version: 1, order: ['virtual', 'agent', 'dev'], hidden: [] })
 )
 
 const warmTargets = [

@@ -2223,8 +2223,8 @@ the repository step. Mutations load on first use; refusals are shown inline
 and announced, never swallowed.
 
 The sidebar's shell is the published `@adea-ai/ui` `ContextualSidebar` and
-`PixelResizeHandle` composition, shared with the Chat/Virtual
-`WorkspaceNavSidebar`: landmark "Workspace navigation", one stored width
+`PixelResizeHandle` composition, shared with the Agent/Virtual
+`AgentSidebar`: landmark "Workspace navigation", one stored width
 (`adea:workspace-sidebar-width`, 208–448px, owned by the one
 `@adea-ai/workspace-nav/sidebar-width` module) projected into the workspace
 frame, the archive shelf in the footer. Shared UI owns the responsive
@@ -7987,14 +7987,18 @@ active workspace's accent themes the app while it is active, overriding the
 appearance accent; a workspace without an accent keeps the appearance accent,
 and collapsed workspace marks show their own accent (or the appearance accent)
 rather than the active one.
-The quick actions (Agents, Mark all read), the Conversations section and the
-archive footer are global: the Dev sidebar, which the desktop runtime Chat also
-mounts, carries the same sections through the `globalNav` slots of its
-workspace nav host, rendered from the active workspace's cloud data
-(`@adea-ai/workspace-ui/global-nav-sections`). Opening Agents or a
-conversation from them goes to Chat; on the desktop the team surface shows
-beside the runtime sidebar (the conventional shell in its `embedded` mode)
-until a runtime leaf is selected again.
+Agent view and Virtual view are separate from Dev's projects. Their sidebar
+(`@adea-ai/workspace-ui/agent-sidebar`) lists only conversations with the
+durable agents, one-on-one or in groups, with Octy's direct conversation
+first, under the Agents and Mark all read quick actions. Their right sidebar is
+Threads (`@adea-ai/workspace-ui/agent-threads`): the open conversation's current
+lead turn and the child sessions it started, each with its state and cancel,
+and the lead's session opens in Dev. The Dev sidebar lists projects only.
+Dev shows each agent session as its terminal or as a chat of the same
+RuntimeSession (`@adea-ai/dev-view/session-surface`): Settings › Agents ›
+Session UI sets the device default, the Dev toolbar flips one session, and the
+chat renders in the session's primary terminal pane. While the runtime has no
+session, Dev's centre shows first-run onboarding.
 The top bar's existing title slot shows the Workspace › Project › Leaf path as
 published `Breadcrumb` crumbs instead of the plain workspace name; there is no
 extra row and the slot keeps its single-line ellipsis and its sub-48rem hiding.
@@ -8578,6 +8582,13 @@ explicit spawn timeout for the same reason.
 Post-baseline contract changes are recorded here so issue mirrors and audits
 can distinguish intentional spec evolution from drift:
 
+- **2026-10-31 — Agent view and the Dev session surface.** Chat view is
+  Agent view: its sidebar and Virtual's list only conversations (Octy first)
+  and their right sidebar is the conversation's Threads. Projects, worktrees
+  and the developer utilities live in Dev only. Dev opens each session as a
+  terminal or a chat (Settings › Agents › Session UI, flipped per session from
+  the toolbar). The desktop first-run Chat entry, the Dev sidebar's global
+  sections and the shared archive footer are removed.
 - **2026-10-06 — shared workspace sidebar in the Dev view (ADR 0011, PR 10b).**
   `DevSidebarShell`/`DevSidebarNavigation` are replaced by the shared
   `WorkspaceNav` (`dev` adapter): cloud projects joined with local bindings by

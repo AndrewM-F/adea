@@ -6,4 +6,4 @@
  * `workspace-ui` is not a published package, so an unimported export here is
  * dead code rather than library surface. The type stays — the rail consumes it.
  */
-export type WorkspaceView = 'chat' | 'dev' | 'virtual'
+export type WorkspaceView = 'agent' | 'dev' | 'virtual'

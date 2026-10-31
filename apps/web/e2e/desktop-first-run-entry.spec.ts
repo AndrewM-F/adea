@@ -1,4 +1,4 @@
-// Direct first-run onboarding through the production DesktopFirstRunChat.
+// Direct first-run onboarding through Dev view's production DevFirstRun.
 // Lead configuration never gates direct sessions: the lead route is broken in
 // this harness and must never be called from the direct path.
 import { expect, test, type Page } from '@playwright/test'

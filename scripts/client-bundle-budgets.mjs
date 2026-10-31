@@ -24,7 +24,7 @@ export const CLIENT_BUNDLE_BUDGETS = {
   // Kept at the same rounding step rather than pinning to the build.
   // Re-measured for the shared workspace sidebar (2026-10-01, #861) on top of
   // the runtime-resources control and the rail drag-and-drop work: Chat and
-  // Virtual compose one WorkspaceSidebar (now WorkspaceNavSidebar), the
+  // Virtual compose one WorkspaceSidebar (now AgentSidebar), the
   // sidebar's shared Sheet adds raw
   // while the sidebar modules move into chunks both views import, and the
   // resources sheet rides its own lazy chunk. The aggregate lands at 2,341,306
@@ -204,7 +204,7 @@ export const CLIENT_BUNDLE_BUDGETS = {
   views: {
     // Re-measured for the shared workspace sidebar (2026-10-01, #861): the
     // Virtual view composes the shared WorkspaceSidebar (now
-    // WorkspaceNavSidebar) instead of its own
+    // AgentSidebar) instead of its own
     // room markup, so the route delta carries the sidebar and sidebar-nav
     // composites plus the shared Sheet: 77,771 raw / 26,357 gzip across 11
     // files (merged with main). Ratcheted past the measured value so the gate keeps ~3%
@@ -217,7 +217,7 @@ export const CLIENT_BUNDLE_BUDGETS = {
     // Re-measured for the workspace accordion (2026-10-06, ADR 0011 PR 10):
     // 123,997 raw / 41,925 gzip across 18 files against the same build of
     // main's 81,582 / 27,988 / 14. Virtual mounts the shared
-    // WorkspaceNavSidebar: the workspace-nav tree, the published Tree,
+    // AgentSidebar: the workspace-nav tree, the published Tree,
     // Badge, Input and typography composites, and the workspace identity
     // mark join the route; the Share host stays a lazy edge. Raw ratchets to
     // 124 KiB (~2.4% headroom); gzip to 42 KiB (~2.5%).
@@ -279,7 +279,7 @@ export const CLIENT_BUNDLE_BUDGETS = {
     // step; the dialog itself stays lazy and gzip keeps its cap.
     // Workspace accordion (2026-10-06, ADR 0011 PR 10): 304,387 raw /
     // 100,339 gzip across 42 files against the same build of main's 261,791
-    // / 86,447 / 39 — the same WorkspaceNavSidebar delta Virtual carries
+    // / 86,447 / 39 — the same AgentSidebar delta Virtual carries
     // (the views share the chunk, so a Chat-then-Virtual journey pays it
     // once). Raw ratchets to 300 KiB (~0.9% headroom) and gzip to 100 KiB
     // (~2%).
@@ -719,7 +719,7 @@ export function inspectClientBundle(input) {
   }
 
   const virtualRoot = chunkByPrefix(chunks, 'workspace-shell-', 'Virtual view')
-  const chatRoot = chunkByPrefix(chunks, 'conventional-workspace-entry-', 'Chat view')
+  const chatRoot = chunkByPrefix(chunks, 'conventional-workspace-entry-', 'Agent view')
   const libraryRoot = chunkByPrefix(chunks, 'app-library-page-', 'App Library route')
   const devEntry = uniqueChunk(
     chunks,
@@ -875,7 +875,7 @@ export function inspectClientBundle(input) {
 
   const views = {
     virtual: routeDelta('Virtual view', [virtualRoot], startupFiles, chunksByFile),
-    chat: routeDelta('Chat view', [chatRoot], startupFiles, chunksByFile),
+    chat: routeDelta('Agent view', [chatRoot], startupFiles, chunksByFile),
     appLibrary: routeDelta('App Library route', [libraryRoot], startupFiles, chunksByFile),
     devShell: routeDelta('Dev View', [devEntry, devLayout], startupFiles, chunksByFile),
     devUtilityPanes: asyncRouteDelta(

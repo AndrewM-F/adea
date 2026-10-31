@@ -45,11 +45,11 @@ describe('App Library selection', () => {
     const preferences = defaultRailPreferences
     const first = appLibraryNavigationForRequestedView({
       preferences,
-      requestedAppId: 'chat',
+      requestedAppId: 'agent',
     })
     const second = appLibraryNavigationForRequestedView({
       preferences,
-      requestedAppId: 'chat',
+      requestedAppId: 'agent',
     })
     expect(first).toEqual({ kind: 'stay' })
     expect(second).toEqual(first)
@@ -70,12 +70,12 @@ describe('App Library selection', () => {
 
   test('an interrupted selection does not dismiss the App Library', () => {
     // The user hides the destination they are on, from the library itself.
-    const changed = setWorkspaceAppEnabled(defaultRailPreferences, 'chat', false)
+    const changed = setWorkspaceAppEnabled(defaultRailPreferences, 'agent', false)
 
     // The library is open and the user has not chosen a destination yet.
     const navigation = appLibraryNavigationForPreferenceChange({
       preferences: changed,
-      requestedAppId: 'chat',
+      requestedAppId: 'agent',
       libraryOpen: true,
     })
 
@@ -85,7 +85,7 @@ describe('App Library selection', () => {
     expect(
       appLibraryNavigationForPreferenceChange({
         preferences: changed,
-        requestedAppId: 'chat',
+        requestedAppId: 'agent',
         libraryOpen: false,
       })
     ).toEqual({ kind: 'open-app', appId: 'dev', replace: true })
@@ -94,26 +94,26 @@ describe('App Library selection', () => {
   test('an interrupted selection still leaves a reachable destination', () => {
     // Every destination disabled: the App Library is the recovery destination.
     let preferences = setWorkspaceAppEnabled(defaultRailPreferences, 'dev', false)
-    preferences = setWorkspaceAppEnabled(preferences, 'chat', false)
+    preferences = setWorkspaceAppEnabled(preferences, 'agent', false)
     expect(
-      appLibraryNavigationForRecovery({ preferences, requestedAppId: 'chat', libraryOpen: true })
+      appLibraryNavigationForRecovery({ preferences, requestedAppId: 'agent', libraryOpen: true })
     ).toEqual({ kind: 'stay' })
     expect(
-      appLibraryNavigationForRecovery({ preferences, requestedAppId: 'chat', libraryOpen: false })
+      appLibraryNavigationForRecovery({ preferences, requestedAppId: 'agent', libraryOpen: false })
     ).toEqual({ kind: 'open-library', replace: true })
 
     // Enabling the first app again makes the request resolvable, and the
     // library is still where the user is.
-    const restored = setWorkspaceAppEnabled(preferences, 'chat', true)
+    const restored = setWorkspaceAppEnabled(preferences, 'agent', true)
     expect(
       appLibraryNavigationForRecovery({
         preferences: restored,
-        requestedAppId: 'chat',
+        requestedAppId: 'agent',
         libraryOpen: true,
       })
     ).toEqual({ kind: 'stay' })
     expect(
-      appLibraryNavigationForRequestedView({ preferences: restored, requestedAppId: 'chat' })
+      appLibraryNavigationForRequestedView({ preferences: restored, requestedAppId: 'agent' })
     ).toEqual({ kind: 'stay' })
   })
 
@@ -129,11 +129,11 @@ describe('App Library selection', () => {
   })
 
   test('a recorded change that hides the open destination moves to the one that resolves', () => {
-    const changed = setWorkspaceAppEnabled(defaultRailPreferences, 'chat', false)
+    const changed = setWorkspaceAppEnabled(defaultRailPreferences, 'agent', false)
 
     const navigation = appLibraryNavigationForPreferenceChange({
       preferences: changed,
-      requestedAppId: 'chat',
+      requestedAppId: 'agent',
       libraryOpen: false,
     })
 
@@ -149,11 +149,11 @@ describe('App Library selection', () => {
         requestedAppId: 'dev',
         libraryOpen: false,
       })
-    ).toEqual({ kind: 'open-app', appId: 'chat', replace: true })
+    ).toEqual({ kind: 'open-app', appId: 'agent', replace: true })
     expect(
       appLibraryNavigationForRecovery({
         preferences: changed,
-        requestedAppId: 'chat',
+        requestedAppId: 'agent',
         libraryOpen: false,
       })
     ).toEqual({ kind: 'stay' })

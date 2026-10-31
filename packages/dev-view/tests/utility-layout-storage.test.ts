@@ -69,8 +69,8 @@ function createOwner(
   return {
     owner,
     bind(runtimeSessionId = 'session-a') {
-      owner.setView('chat')
-      owner.handoffCanonicalChatConversation({
+      owner.setView('dev')
+      owner.selectDevSession({
         scope,
         projectId: 'project-a',
         runtimeSessionId,
@@ -426,7 +426,7 @@ describe('lazy shared layout storage', () => {
     owner.showUtilityPane('history')
     owner.setUtilityPaneSize('browser', 384)
 
-    owner.handoffCanonicalChatConversation({
+    owner.selectDevSession({
       scope,
       projectId: 'project-a',
       runtimeSessionId: 'session-b',
@@ -587,7 +587,7 @@ describe('lazy shared layout storage', () => {
       testOwner.bind('session-a')
       await testOwner.waitForLoaderCall(1)
       testOwner.owner.showUtilityPane('browser')
-      testOwner.owner.handoffCanonicalChatConversation({
+      testOwner.owner.selectDevSession({
         scope,
         projectId: 'project-a',
         runtimeSessionId: 'session-b',
@@ -595,7 +595,7 @@ describe('lazy shared layout storage', () => {
       })
       await testOwner.waitForLoaderCall(2)
       testOwner.owner.showUtilityPane('history')
-      testOwner.owner.handoffCanonicalChatConversation({
+      testOwner.owner.selectDevSession({
         scope,
         projectId: 'project-a',
         runtimeSessionId: 'session-a',

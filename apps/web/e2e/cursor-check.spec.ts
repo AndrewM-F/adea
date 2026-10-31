@@ -4,12 +4,10 @@ import { expect, test } from '@playwright/test'
 // so it is asserted for every interactive control on the workspace surface and
 // for the menu items inside a dropdown, which the button sweep cannot see.
 test('interactive controls show the pointer cursor', async ({ page }) => {
-  await page.goto('/?view=chat')
-  // The sidebar's always-visible group-by control opens a radio menu.
-  const groupBy = page
-    .getByRole('navigation', { name: 'Projects' })
-    .getByRole('button', { name: /^Group by/ })
-  await expect(groupBy).toBeVisible({ timeout: 60_000 })
+  await page.goto('/?view=agent')
+  // The top bar's workspace switcher opens a radio menu.
+  const switcher = page.getByRole('button', { name: /^Switch workspace, current:/ })
+  await expect(switcher).toBeVisible({ timeout: 60_000 })
 
   const result = await page.evaluate(() => {
     const buttons = [...document.querySelectorAll('button:not(:disabled)')]
@@ -27,7 +25,7 @@ test('interactive controls show the pointer cursor', async ({ page }) => {
   expect(result.total).toBeGreaterThan(0)
   expect(result.offenders).toEqual([])
 
-  await groupBy.click()
+  await switcher.click()
   const menuItems = page.locator('[data-slot="dropdown-menu-item"], [role="menuitemradio"]')
   await expect(menuItems.first()).toBeVisible()
   const menuCursors = await menuItems.evaluateAll((items) =>
@@ -51,7 +49,7 @@ test('resize separators show the pointer cursor on chat and dev surfaces', async
         }))
     )
 
-  await page.goto('/?view=chat')
+  await page.goto('/?view=agent')
   const chatHandle = page.getByRole('separator', { name: 'Resize workspace navigation' })
   await expect(chatHandle).toBeVisible({ timeout: 60_000 })
   const chatSeparators = await separatorCursors()

@@ -4,8 +4,7 @@ import { render } from 'solid-js/web'
 import { AboutDialog } from '@adea-ai/ui/components/composites/about-dialog'
 import {
   CreateGroupDialog,
-  CreateProjectDialog,
-  ProjectSettingsDialog,
+  CreateWorkspaceDialog,
   RenameConversationDialog,
 } from '../../../../packages/workspace-ui/src/create-workspace-dialogs'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -22,24 +21,14 @@ function Harness() {
   const close = () => setKind('')
   return (
     <>
-      <Button onClick={() => setKind('project')}>Open project</Button>
-      <Button onClick={() => setKind('edit')}>Open edit</Button>
+      <Button onClick={() => setKind('workspace')}>Open workspace</Button>
       <Button onClick={() => setKind('rename')}>Open rename</Button>
       <Button onClick={() => setKind('group')}>Open group</Button>
       <Button onClick={() => setKind('about')}>Open about</Button>
       <Input aria-label="Shared input reference" value="Reference" />
       <output aria-label="Requests">{JSON.stringify(calls())}</output>
-      <Show when={kind() === 'project'}>
-        <CreateProjectDialog open busy={false} onClose={close} onCreate={save} />
-      </Show>
-      <Show when={kind() === 'edit'}>
-        <ProjectSettingsDialog
-          open
-          busy={false}
-          initial={{ accent: null, iconKey: 'study', name: 'Study' }}
-          onClose={close}
-          onSave={save}
-        />
+      <Show when={kind() === 'workspace'}>
+        <CreateWorkspaceDialog open busy={false} onClose={close} onCreate={save} />
       </Show>
       <Show when={kind() === 'rename'}>
         <RenameConversationDialog

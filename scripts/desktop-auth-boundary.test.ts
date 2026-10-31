@@ -403,7 +403,7 @@ describe('desktop packaging and single-UI client boundary', () => {
     // The framework shell draws the rail, labelled after the application.
     expect(navigation).toContain('name="Adea"')
     expect(globalRail).toContain("'Virtual view'")
-    expect(globalRail).toContain("'Chat view'")
+    expect(globalRail).toContain("'Agent view'")
     // Appearance is a settings section, not a rail entry (#425): the rail
     // keeps the App Library, and the framework's appearance editor renders in
     // the shared settings dialog instead.

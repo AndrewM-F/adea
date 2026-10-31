@@ -6,7 +6,7 @@
 // and `-linux` snapshots for the `Workspace visual lane` workflow, which runs
 // inside the pinned Playwright container so rendering stays reproducible.
 // The captures render the development-only ChatView fixture
-// (`/?view=chat&chatE2e=visual`), so no database or runtime is needed — only
+// (`/?view=agent&chatE2e=visual`), so no database or runtime is needed — only
 // the bootstrap request is mocked.
 import { expect, test, type Page } from './helpers/visual'
 
@@ -40,7 +40,7 @@ async function applyTheme(page: Page, theme: Theme) {
     // Fresh Chat/Dev-only preferences are covered by the guest/default gates.
     localStorage.setItem(
       'adea:rail-preferences:v1',
-      JSON.stringify({ version: 1, order: ['virtual', 'chat', 'dev', 'kanban'], hidden: [] })
+      JSON.stringify({ version: 1, order: ['virtual', 'agent', 'dev', 'kanban'], hidden: [] })
     )
   }, theme)
 }
@@ -72,7 +72,7 @@ for (const state of states) {
           })
         )
 
-        await page.goto(`/?view=chat&chatE2e=visual&chatState=${state}`)
+        await page.goto(`/?view=agent&chatE2e=visual&chatState=${state}`)
         const fixture = page.locator('[data-chat-visual-state]')
         await expect(fixture).toBeVisible({ timeout: 30_000 })
         await expect(fixture).toHaveAttribute('data-chat-visual-state', state)
@@ -128,7 +128,7 @@ test('ChatView keeps an existing transcript row mounted when a stream event is a
     })
   )
 
-  await page.goto('/?view=chat&chatE2e=visual&chatState=streaming')
+  await page.goto('/?view=agent&chatE2e=visual&chatState=streaming')
   await expect(page.locator('[data-chat-visual-state="streaming"]')).toBeVisible({
     timeout: 30_000,
   })

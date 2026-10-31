@@ -33,7 +33,7 @@ export type WorkspaceSearch = {
   spawn?: string
   task?: string
   thread?: string
-  view?: 'chat' | 'dev' | 'virtual'
+  view?: 'agent' | 'dev' | 'virtual'
   workspace?: string
 }
 

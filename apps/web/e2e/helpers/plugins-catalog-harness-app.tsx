@@ -55,9 +55,9 @@ const [open, setOpen] = createSignal(true)
 let deferInstall = false
 let rejectInstall: (() => void) | undefined
 const navigation: AppLibraryNavigation = {
-  items: [{ id: 'chat', label: 'Chat', kind: 'core-view' }],
-  activeItemId: 'chat',
-  preferences: { version: 1, order: ['chat'], hidden: [] },
+  items: [{ id: 'agent', label: 'Agent', kind: 'core-view' }],
+  activeItemId: 'agent',
+  preferences: { version: 1, order: ['agent'], hidden: [] },
   onReorder: () => undefined,
   onSetHidden: () => undefined,
   onReset: () => undefined,

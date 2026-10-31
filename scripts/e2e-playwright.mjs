@@ -32,7 +32,7 @@ const specs = [
   // Keep it on the local lane until that resource is identified.
   // 'apps/web/e2e/dev-view-terminal-pane.spec.ts',
   'apps/web/e2e/chat-transcript-composition.spec.ts',
-  'apps/web/e2e/desktop-runtime-chat.spec.ts',
+  'apps/web/e2e/dev-session-chat.spec.ts',
   'apps/web/e2e/desktop-first-run-chat.spec.ts',
   // Direct-session handoff (#1177): mounted proof over the production
   // resolver with fixture transports — own ephemeral harness server,
@@ -141,7 +141,6 @@ const measuredSeconds = {
   'cursor-check.spec.ts': 12,
   'desktop-chat-presentation.spec.ts': 1,
   'desktop-first-run-chat.spec.ts': 4,
-  'desktop-runtime-chat.spec.ts': 16,
   'dev-add-project-bridge-fallback.spec.ts': 4,
   'dev-add-project.spec.ts': 17,
   'dev-browser-pane.spec.ts': 64,

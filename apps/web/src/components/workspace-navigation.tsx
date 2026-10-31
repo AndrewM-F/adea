@@ -34,11 +34,11 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { PanelRightClose, PanelRightOpen } from 'lucide-solid'
 import type { WorkspaceSummary } from '@adea-ai/types'
+import type { DevSessionChatTarget } from './dev-session-chat'
 import type {
   WorkspacePlatformServices,
   WorkspacePluginsProvider,
 } from '@adea-ai/workspace-ui/platform'
-import { devProjectFlow, type DevProjectFlow } from '@adea-ai/workspace-ui/create-project-flow'
 import type { RegistryPluginsProviderOptions } from '@adea-ai/workspace-ui/plugins'
 import type { RailPreferencesV1 } from '@adea-ai/workspace-ui/rail-preferences'
 import {
@@ -57,6 +57,7 @@ import {
   type SettingsSection,
 } from '@adea-ai/workspace-ui/workspace-settings-sections'
 import type { WorkspaceSettingsPanelProps } from '@adea-ai/workspace-ui/workspace-settings'
+import { createProjectShare, ProjectShareHost } from '@adea-ai/workspace-ui/project-share'
 import { updatePending } from '@adea-ai/workspace-ui/update-pending'
 import {
   ApplicationUtilities,
@@ -111,12 +112,7 @@ import {
   workspaceSearchKey,
   type LegacyDirectoryIntent,
 } from '../lib/workspace-search'
-import {
-  createDevWorkspaceNavHost,
-  type DevGlobalNavContext,
-  type DevGlobalNavSlots,
-  type DevWorkspaceNavHost,
-} from '../lib/dev-workspace-nav-host'
+import { createDevWorkspaceNavHost, type DevWorkspaceNavHost } from '../lib/dev-workspace-nav-host'
 import { RuntimeResourcesControl } from './runtime-resources-control'
 import type { WorkspaceSearch } from '../start/routes/__root'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
@@ -176,6 +172,7 @@ const DevWorkspace = lazyComponent(
           onBreadcrumbChange?: (crumb: DevBreadcrumbSelection | undefined) => void
           workspaceNav?: DevWorkspaceNavHost
           pickFolder?: () => Promise<string | null | undefined>
+          sessionChat?: DevSessionChatSlots
         }) => {
           const unavailable =
             entryProps.runtime ??
@@ -220,6 +217,8 @@ const DevWorkspace = lazyComponent(
               onBreadcrumbChange={entryProps.onBreadcrumbChange}
               workspaceNav={entryProps.workspaceNav}
               pickFolder={entryProps.pickFolder}
+              renderSessionChat={entryProps.sessionChat?.renderSessionChat}
+              renderFirstRun={entryProps.sessionChat?.renderFirstRun}
             />
           )
         }
@@ -262,21 +261,9 @@ const SharedDevUtilityHost = lazyComponent(
   { loading: () => null }
 )
 
-const SharedUtilityArchiveShelf = lazyComponent(
-  () =>
-    import('@adea-ai/dev-view/utility-archive-shelf').then(
-      ({ SharedUtilityArchiveShelf: Shelf }) => Shelf
-    ),
-  { loading: () => null }
-)
-
-// The global sidebar sections (ADR 0011) for the Dev sidebar, which the
-// desktop runtime Chat also uses; Chat and Virtual render their own.
-const WorkspaceGlobalNav = lazyComponent(
-  () =>
-    import('@adea-ai/workspace-ui/global-nav-sections').then(
-      ({ WorkspaceGlobalNav: Sections }) => Sections
-    ),
+// Agent and Virtual view's right sidebar: the open conversation's threads.
+const AgentThreads = lazyComponent(
+  () => import('@adea-ai/workspace-ui/agent-threads').then(({ AgentThreads: Panel }) => Panel),
   { loading: () => null }
 )
 
@@ -423,14 +410,13 @@ export function createDeferredPluginsProvider(
 }
 
 /**
- * The team Chat surfaces (a conversation, Agents) beside the desktop runtime
- * Chat's own sidebar. Opening one from the sidebar's global sections shows it;
- * selecting a runtime leaf returns to the runtime conversation.
+ * How a host with a Dev Runtime shows a Dev session as a chat, and what Dev
+ * shows before the runtime has any session. Without it, Dev sessions show as
+ * terminals only.
  */
-export type DesktopTeamChat = Readonly<{
-  active: Accessor<boolean>
-  surface: () => JSX.Element
-  onRuntimeSelection: () => void
+export type DevSessionChatSlots = Readonly<{
+  renderSessionChat: (session: DevSessionChatTarget) => JSX.Element
+  renderFirstRun: (context: { fallback: JSX.Element; onAddProject: () => void }) => JSX.Element
 }>
 
 export type WorkspaceNavigationAccount = Readonly<{
@@ -443,7 +429,6 @@ export type WorkspaceNavigationAccount = Readonly<{
 }>
 
 export type WorkspaceNavigationProps = Readonly<{
-  renderProjectDialog?: DevProjectFlow['renderDialog']
   remoteDevActive?: () => boolean
   remoteDevEntry?: () => JSX.Element | undefined
   account: WorkspaceNavigationAccount
@@ -454,13 +439,6 @@ export type WorkspaceNavigationProps = Readonly<{
    * the guard stays inert.
    */
   accountPrincipalId?: () => string | null | undefined
-  chatEntry?: (
-    fallback: JSX.Element,
-    archiveAction: JSX.Element,
-    sidebarOpener: () => HTMLElement | undefined,
-    workspaceNav: DevWorkspaceNavHost,
-    teamChat: DesktopTeamChat
-  ) => JSX.Element
   client: AgentHqApiClient
   /** Desktop authorizes local content per workspace before switching. */
   onAuthorizeWorkspace?(workspaceId: string): Promise<void>
@@ -468,6 +446,7 @@ export type WorkspaceNavigationProps = Readonly<{
   platform: 'desktop' | 'web'
   characterDesigner?: boolean
   roomDesigner?: boolean
+  devSessionChat?: DevSessionChatSlots
   services: WorkspacePlatformServices
   updates?: Readonly<{ open: boolean; onOpenChange(open: boolean): void }>
   virtual: boolean
@@ -475,6 +454,37 @@ export type WorkspaceNavigationProps = Readonly<{
   utilityOwner?: SharedDevUtilityOwner
   workspaces: readonly WorkspaceSummary[]
 }>
+
+const THREADS_OPEN_STORAGE_KEY = 'adea:agent-threads-open:v1'
+
+/** Below this width Threads overlays the conversation instead of sitting beside it. */
+const THREADS_OVERLAY_QUERY = '(max-width: 48rem)'
+
+/**
+ * Agent view's Threads sidebar starts open; a device remembers closing it. A
+ * narrow viewport overlays the sidebar on the conversation, so it starts closed.
+ */
+function readThreadsOpen(): boolean {
+  try {
+    if (window.matchMedia(THREADS_OVERLAY_QUERY).matches) return false
+    return window.localStorage.getItem(THREADS_OPEN_STORAGE_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
+function writeThreadsOpen(open: boolean): void {
+  try {
+    window.localStorage.setItem(THREADS_OPEN_STORAGE_KEY, open ? '1' : '0')
+  } catch {
+    // Storage refused: the choice lasts for this session only.
+  }
+}
+
+// A legacy `?directory=` link opens its Agent view surface.
+function applyLegacyDirectorySection(section: 'agents' | 'inbox') {
+  workspaceStore.getState().setActiveSurface(section === 'agents' ? 'agents' : 'conversation')
+}
 
 /** Whether a location hash addresses Settings. */
 function isSettingsLink(hash: string): boolean {
@@ -542,7 +552,6 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       typeof window === 'undefined' ? undefined : window.localStorage
     )
   if (!props.utilityOwner) onCleanup(() => utilityOwner.dispose())
-  const archiveAction = <SharedUtilityArchiveShelf owner={utilityOwner} />
   const [updatesOpener, setUpdatesOpener] = createSignal<HTMLButtonElement>()
   const [feedbackError, setFeedbackError] = createSignal('')
   // Send Feedback opens GitHub's prefilled issue form. The browser gives no
@@ -572,15 +581,15 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   const openExternal = isDesktopRuntime() ? openExternalUrl : undefined
   // The Dev sidebar's authorize step offers the shell's native folder picker
   // only on the desktop runtime; on web the typed path input stays the sole
-  // way in (mirrors the Chat lane's wiring).
+  // way in.
   const pickFolder = isDesktopRuntime() ? () => pickDesktopFolder() : undefined
   const [sidebarActionMount, setSidebarActionMount] = createSignal<HTMLDivElement>()
   const [toolbarMount, setToolbarMount] = createSignal<HTMLDivElement>()
-  // The chat shell reports its bootstrap fallback: while it renders the
+  // The Agent shell reports its bootstrap fallback: while it renders the
   // skeleton or the error state, no contextual sidebar is mounted, so the top
   // bar's contextual toggle has nothing to control and hides (mirroring the
   // trailing slot, which hides when no view supplies it).
-  const [chatShellBootstrapFallback, setChatShellBootstrapFallback] = createSignal(false)
+  const [agentShellBootstrapFallback, setAgentShellBootstrapFallback] = createSignal(false)
   const [utilityOpener, setUtilityOpener] = createSignal<HTMLButtonElement>()
   const [characterDesignerEnabled, setCharacterDesignerEnabled] = createSignal(
     props.characterDesigner ?? false
@@ -592,7 +601,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // field family's single writer); the URL request flows in through the
   // `devDeepLinkSelection` prop and the resolution back through
   // `applyDevSelection`, so nothing here mirrors the store into the URL. The
-  // session accessor feeds the desktop chat presentation hint only.
+  // session accessor feeds the desktop presentation hint only.
   const devSelectedSessionId = useWorkspaceState((state) => state.selectedRuntimeSessionId)
   const devFocusMode = useWorkspaceState((state) => state.devFocusMode)
   // Rail customization is a device-local versioned preference with unknown-
@@ -627,7 +636,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     if (navigation.kind === 'open-library') openAppLibrary(navigation.replace)
     else if (navigation.kind === 'open-app') changeApp(navigation.appId, navigation.replace)
   }
-  // The stream lives above view switching: chat/virtual/dev share the query
+  // The stream lives above view switching: agent/virtual/dev share the query
   // cache, so one subscription keeps every lane's lists fresh instead of
   // reconnecting and replaying on each surface change.
   useWorkspaceEventStream({
@@ -652,30 +661,57 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   const requestedAppId = () =>
     currentSearch().app ??
     (roomDesignerEnabled() || characterDesignerEnabled() ? 'virtual' : currentSearch().view) ??
-    (props.virtual ? 'virtual' : 'chat')
+    (props.virtual ? 'virtual' : 'agent')
   const activeApp = () => resolveWorkspaceApp(railPreferences(), requestedAppId())
-  const activeAppId = (): WorkspaceAppId => activeApp()?.id ?? 'chat'
+  const activeAppId = (): WorkspaceAppId => activeApp()?.id ?? 'agent'
   const libraryOpen = () => currentSearch().app === 'library' || !activeApp()
-  const view = (): WorkspaceView => activeApp()?.view ?? 'chat'
+  const view = (): WorkspaceView => activeApp()?.view ?? 'agent'
   const designerActive = () =>
     view() === 'virtual' && (roomDesignerEnabled() || characterDesignerEnabled())
   const contextualUtilitiesAvailable = () =>
-    ['dev', 'chat', 'virtual'].includes(activeAppId()) &&
+    ['dev', 'agent', 'virtual'].includes(activeAppId()) &&
     !libraryOpen() &&
     !designerActive() &&
     !(view() === 'dev' && props.remoteDevActive?.())
-  const contextualUtilitiesVisible = () =>
+  // Dev's utilities (history, files, …) sit beside Dev only; Agent and Virtual
+  // view put the open conversation's Threads there instead.
+  const devUtilitiesVisible = () =>
     contextualUtilitiesAvailable() &&
-    (view() !== 'dev' ||
-      (!devFocusMode() &&
-        !utilityOwner
-          .utilityPreferences()
-          .some((item) => item.side === 'left' && item.visible && item.fullWidth)))
-  createEffect(() => utilityOwner.setView(contextualUtilitiesAvailable() ? view() : 'workspace'))
+    view() === 'dev' &&
+    !devFocusMode() &&
+    !utilityOwner
+      .utilityPreferences()
+      .some((item) => item.side === 'left' && item.visible && item.fullWidth)
+  createEffect(() =>
+    utilityOwner.setView(contextualUtilitiesAvailable() && view() === 'dev' ? 'dev' : 'workspace')
+  )
+  const [threadsOpen, setThreadsOpen] = createSignal(readThreadsOpen())
+  // A window narrowed past the overlay width closes Threads rather than covering
+  // the conversation; widening it again restores the device's remembered choice.
+  const syncThreadsToViewport = () => setThreadsOpen(readThreadsOpen())
+  onMount(() => {
+    const overlay = window.matchMedia(THREADS_OVERLAY_QUERY)
+    overlay.addEventListener('change', syncThreadsToViewport)
+    onCleanup(() => overlay.removeEventListener('change', syncThreadsToViewport))
+  })
+  const toggleThreads = () => {
+    const next = !threadsOpen()
+    setThreadsOpen(next)
+    writeThreadsOpen(next)
+  }
+  const rightSidebarOpen = () =>
+    view() === 'dev' ? utilityOwner.rightUtilityOpen() : threadsOpen()
+  const toggleRightSidebar = () =>
+    view() === 'dev' ? utilityOwner.toggleRightUtility() : toggleThreads()
+  const rightSidebarLabel = () =>
+    view() === 'dev'
+      ? rightSidebarOpen()
+        ? 'Collapse utility sidebar'
+        : 'Expand utility sidebar'
+      : rightSidebarOpen()
+        ? 'Collapse threads'
+        : 'Expand threads'
   const orderedViews = () => enabledWorkspaceApps(railPreferences()).map((app) => app.id)
-  // The selected Dev session is a presentation hint only. Chat reports its
-  // visible canonical conversation from DesktopFirstRunChat; the conventional
-  // team Chat surface does not imply a RuntimeSession selection.
   const scene = () => {
     const value = currentSearch().scene
     return props.activeWorkspace?.scene ?? (value === 'work' ? 'work' : 'home')
@@ -690,9 +726,9 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       query.characterDesigner !== undefined && query.characterDesigner !== '0'
     )
   })
-  // Dev selection is presentation-only. Chat reports its visible canonical
-  // conversation separately; leaving Dev clears only this source.
-  bindDesktopChatPresentation('dev', () =>
+  // Dev selection is presentation-only, whether the session shows as a
+  // terminal or a chat; leaving Dev clears it.
+  bindDesktopChatPresentation(() =>
     view() === 'dev' ? (devSelectedSessionId() ?? undefined) : undefined
   )
   // The ChatView visual fixture selector (#536 evidence lane). Only a DEV
@@ -794,7 +830,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     if ('devProject' in patch || 'devSession' in patch) applySearch(patch)
   }
 
-  // Deep-link params are router state the chat surface consumes through
+  // Deep-link params are router state the Agent surface consumes through
   // accessors — reactive, so notification links apply on SPA navigation too.
   // `onConsumeDeepLink` strips the params once the surface applies them so a
   // stale link can't re-select the destination on later channel changes.
@@ -911,10 +947,10 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     deepLinks.start(workspace.id)
   })
 
-  // The top bar's title slot shows Workspace › Project › Leaf (ADR 0011).
-  // Chat and Virtual read the mounted shared sidebar's path; Dev, not on the
-  // shared sidebar yet, reports its selected project and branch. Every other
-  // surface keeps the plain title.
+  // The top bar's title slot shows Workspace › Project › Leaf (ADR 0011) in
+  // Dev, from its selected project and branch, and Workspace › Conversation in
+  // Agent and Virtual, from the mounted sidebar. Every other surface keeps the
+  // plain title.
   const [navBreadcrumbs, setNavBreadcrumbs] =
     createSignal<Accessor<readonly WorkspaceBreadcrumb[]>>()
   const [devBreadcrumb, setDevBreadcrumb] = createSignal<DevBreadcrumbSelection>()
@@ -922,7 +958,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     const workspace = props.activeWorkspace
     if (libraryOpen() || designerActive() || !workspace) return undefined
     if (activeAppId() === 'dev') return devBreadcrumbs(workspace, devBreadcrumb())
-    if (activeAppId() === 'chat' || activeAppId() === 'virtual') return navBreadcrumbs()?.()
+    if (activeAppId() === 'agent' || activeAppId() === 'virtual') return navBreadcrumbs()?.()
     return undefined
   }
 
@@ -938,50 +974,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     },
   }
 
-  // Agents, Mark all read and Conversations are global (ADR 0011): the Dev
-  // sidebar, which the desktop runtime Chat also uses, carries them too.
-  // Opening one goes to Chat; on the desktop the team surface shows beside
-  // the runtime sidebar until a runtime leaf is selected again.
-  const [teamChatActive, setTeamChatActive] = createSignal(false)
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
-  const activeSurface = useWorkspaceState((state) => state.activeSurface)
-  const openTeamChat = (surface: 'agents' | 'conversation', channelId?: string) => {
-    const store = workspaceStore.getState()
-    if (channelId) {
-      store.setSelectedProjectId(null)
-      store.setSelectedChannelId(channelId)
-    }
-    store.setActiveSurface(surface)
-    setTeamChatActive(true)
-    if (activeAppId() !== 'chat' || libraryOpen()) changeApp('chat')
-  }
-  const globalSection =
-    (section: 'quick-actions' | 'conversations') => (context: DevGlobalNavContext) => (
-      <WorkspaceGlobalNav
-        section={section}
-        client={props.client}
-        workspaceId={props.activeWorkspace?.id}
-        selectedChannelId={
-          teamChatActive() && view() === 'chat' && activeSurface() === 'conversation'
-            ? selectedChannelId()
-            : null
-        }
-        onOpenAgents={() => {
-          openTeamChat('agents')
-          context.closeSheet()
-        }}
-        onOpenConversation={(channelId) => {
-          openTeamChat('conversation', channelId)
-          context.closeSheet()
-        }}
-        portalMount={context.portalMount}
-        tooltips={!context.mobile}
-      />
-    )
-  const globalNav: DevGlobalNavSlots = {
-    quickActions: globalSection('quick-actions'),
-    conversations: globalSection('conversations'),
-  }
 
   // The Dev sidebar renders the same projects from the same cloud queries,
   // joined with the desktop runtime's local bindings (ADR 0011).
@@ -989,35 +982,14 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // get no owner, so the creation draft keeps its generic wording.
   const creationOwner = () =>
     props.account.authenticated ? { ownerLabel: props.account.label } : undefined
+  const projectShare = createProjectShare()
   const devNavHost = createDevWorkspaceNavHost({
-    globalNav,
     client: props.client,
     activeWorkspace: () => props.activeWorkspace,
     workspaces: () => orderedWorkspaces(),
-    // Dev renders the sidebar; desktop Chat renders it outside the Kanban board.
-    active: () =>
-      view() === 'dev' ||
-      (props.chatEntry !== undefined && view() !== 'virtual' && activeAppId() !== 'kanban'),
+    active: () => view() === 'dev',
+    onShareProject: projectShare.open,
   })
-
-  // One create-project flow everywhere a runtime can back it: when this host
-  // carries a ready Dev Runtime, the Chat/Virtual sidebars' "Add project" runs
-  // the detailed Dev dialog (name the project, optionally bind a repository)
-  // with the shell's native folder picker; without one (the web lane) the
-  // accessor resolves undefined and those sidebars keep the basic dialog.
-  // The production web entry has no Dev Runtime composition root.
-  const devProjectFlowHost = __ADEA_DESKTOP_COMPONENTS__
-    ? (): DevProjectFlow | undefined => {
-        const runtime = props.services.devRuntime
-        if (!runtime || !props.renderProjectDialog) return undefined
-        return devProjectFlow({
-          runtime,
-          renderDialog: props.renderProjectDialog,
-          knownProjectNames: (devNavHost.projects ?? []).map(({ name }) => name),
-          onCreateProject: (name) => devNavHost.onCreateProject!(name),
-        })
-      }
-    : undefined
 
   // The active workspace's accent themes the whole app while it is active
   // (ADR 0011): it overrides the appearance accent, and a workspace without
@@ -1035,7 +1007,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
 
   // Settings is the framework's shared dialog, controlled from here: the account
   // menu, the settings chord and `#settings/<section>` links ask it to open, and
-  // the top bar and Chat's search open it through the same state.
+  // the top bar and Agent view's search open it through the same state.
   const [hashSettingsOpen, setHashSettingsOpen] = createSignal(false)
   const [settingsSection, setSettingsSection] = createSignal<string>('account')
   const settingsOpen = () => globalPanel() === 'settings' || hashSettingsOpen()
@@ -1156,35 +1128,22 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       hash: '',
     })
   }
-  // History's "Go to" and Resume open a session where the user already is: Dev
-  // resolves it through its deep link, Chat selects it in the shared store.
-  const openHistorySession = (target: { runtimeSessionId: string; projectId: string }) => {
-    if (view() !== 'chat') return openDevSession(target)
-    const store = workspaceStore.getState()
-    if (store.selectedDevProjectId !== target.projectId)
-      store.setSelectedDevProjectId(target.projectId)
-    store.setSelectedRuntimeSessionId(target.runtimeSessionId)
-  }
   // Tasks are listed on the Kanban app only. A search result or link to a Task
-  // opens it there; with Kanban turned off the board opens inside Chat instead.
+  // opens it there; with Kanban turned off the board opens inside Agent view instead.
   const openTaskBoard = () =>
     resolveWorkspaceApp(railPreferences(), 'kanban')?.id === 'kanban'
       ? () => changeApp('kanban')
       : undefined
-  // Chat's team surfaces; `embedded` drops their sidebar beside the desktop
-  // runtime Chat's own, and the Kanban app renders the board alone.
-  const conventionalWorkspace = (embedded?: boolean) => (
+  // Agent view's conversations; the Kanban app renders the board alone.
+  const agentWorkspace = () => (
     <ConventionalWorkspace
-      archiveAction={archiveAction}
       restoreFocusRef={sidebarOpener}
-      embedded={embedded}
       taskBoardOnly={activeAppId() === 'kanban'}
       client={props.client}
-      createProjectFlow={devProjectFlowHost}
       deepLink={deepLink}
       onConsumeDeepLink={consumeDeepLink}
       onOpenTaskBoard={activeAppId() === 'kanban' ? undefined : openTaskBoard()}
-      onBootstrapFallbackChange={setChatShellBootstrapFallback}
+      onBootstrapFallbackChange={setAgentShellBootstrapFallback}
       onViewChange={changeView}
       services={props.services}
       workspaceHost={workspaceHost}
@@ -1216,13 +1175,9 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   }
 
   // Old shared links used `?directory=agents|inbox` to replace the workspace
-  // page. Consume them into the canonical Chat surfaces and remove the legacy
+  // page. Consume them into the canonical Agent surfaces and remove the legacy
   // key so a reload can never recreate a duplicate page. Unknown values are
   // discarded without changing the user's current surface.
-  const applyLegacyDirectorySection = (section: 'agents' | 'inbox') => {
-    workspaceStore.getState().setActiveSurface(section === 'agents' ? 'agents' : 'conversation')
-    setTeamChatActive(true)
-  }
   createEffect(() => {
     const sourceSearch = currentSearch()
     const value = sourceSearch.directory
@@ -1242,10 +1197,10 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       })
       return
     }
-    const chat = resolveWorkspaceApp(railPreferences(), 'chat')
+    const agent = resolveWorkspaceApp(railPreferences(), 'agent')
     const nextSearch = {
       ...normalized,
-      ...(chat?.id !== 'chat' ? { app: 'library' } : {}),
+      ...(agent?.id !== 'agent' ? { app: 'library' } : {}),
     }
     const targetWorkspaceId =
       typeof nextSearch.workspace === 'string' ? nextSearch.workspace : undefined
@@ -1266,7 +1221,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
         if (workspaceSearchKey(previous) !== sourceKey) return previous
         const { search: normalizedPrevious } = normalizeLegacyDirectorySearch(previous)
         const next = { ...normalizedPrevious }
-        if (chat?.id !== 'chat') next.app = 'library'
+        if (agent?.id !== 'agent') next.app = 'library'
         return next
       }) as never,
       hash: '',
@@ -1341,12 +1296,12 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       scmSearch.select()
       return
     }
-    if (resolveWorkspaceApp(railPreferences(), 'chat')?.id !== 'chat') {
+    if (resolveWorkspaceApp(railPreferences(), 'agent')?.id !== 'agent') {
       setLibrarySearchRequest((request) => request + 1)
       openAppLibrary()
       return
     }
-    if (libraryOpen() || view() !== 'chat') changeView('chat')
+    if (libraryOpen() || view() !== 'agent') changeView('agent')
     workspaceStore.getState().setGlobalPanel('search')
   }
   createEffect(() => {
@@ -1379,7 +1334,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
             onOpenAgents={() => {
               workspaceStore.getState().setActiveSurface('agents')
               closeSettings()
-              changeView('chat')
+              changeView('agent')
             }}
             onOpenWorkspace={(workspaceId) => {
               const owner = props.activeWorkspace?.id
@@ -1594,7 +1549,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       macosInset={macosInset}
       // Edit views run without a contextual sidebar, so the toggle has nothing to control.
       pane={
-        designerActive() || chatShellBootstrapFallback()
+        designerActive() || agentShellBootstrapFallback()
           ? undefined
           : {
               open: sidebarOpen(),
@@ -1621,32 +1576,21 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                   type="button"
                   variant="toolbar"
                   size="icon-sm"
-                  data-expanded={utilityOwner.rightUtilityOpen() ? '' : undefined}
-                  tooltip={
-                    utilityOwner.rightUtilityOpen()
-                      ? 'Collapse utility sidebar'
-                      : 'Expand utility sidebar'
-                  }
+                  data-expanded={rightSidebarOpen() ? '' : undefined}
+                  tooltip={rightSidebarLabel()}
                   tooltipIcon={
                     <Show
-                      when={utilityOwner.rightUtilityOpen()}
+                      when={rightSidebarOpen()}
                       fallback={<PanelRightOpen aria-hidden="true" />}
                     >
                       <PanelRightClose aria-hidden="true" />
                     </Show>
                   }
-                  aria-label={
-                    utilityOwner.rightUtilityOpen()
-                      ? 'Collapse utility sidebar'
-                      : 'Expand utility sidebar'
-                  }
-                  aria-expanded={utilityOwner.rightUtilityOpen()}
-                  onClick={() => utilityOwner.toggleRightUtility()}
+                  aria-label={rightSidebarLabel()}
+                  aria-expanded={rightSidebarOpen()}
+                  onClick={toggleRightSidebar}
                 >
-                  <Show
-                    when={utilityOwner.rightUtilityOpen()}
-                    fallback={<PanelRightOpen aria-hidden="true" />}
-                  >
+                  <Show when={rightSidebarOpen()} fallback={<PanelRightOpen aria-hidden="true" />}>
                     <PanelRightClose aria-hidden="true" />
                   </Show>
                 </ActionButton>
@@ -1674,7 +1618,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
             <div
               class={cn('workspace-contextual-utility-frame', {
                 'workspace-contextual-utility-frame--utility-full':
-                  contextualUtilitiesVisible() &&
+                  devUtilitiesVisible() &&
                   Boolean(
                     utilityOwner
                       .utilityPreferences()
@@ -1746,6 +1690,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                                       onBreadcrumbChange={setDevBreadcrumb}
                                       workspaceNav={devNavHost}
                                       pickFolder={pickFolder}
+                                      sessionChat={props.devSessionChat}
                                     />
                                   }
                                 >
@@ -1768,21 +1713,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                         fallback={
                           <Show
                             when={import.meta.env.DEV && currentSearch().chatE2e === 'visual'}
-                            fallback={
-                              props.chatEntry && activeAppId() !== 'kanban'
-                                ? props.chatEntry(
-                                    conventionalWorkspace(),
-                                    archiveAction,
-                                    sidebarOpener,
-                                    devNavHost,
-                                    {
-                                      active: teamChatActive,
-                                      onRuntimeSelection: () => setTeamChatActive(false),
-                                      surface: () => conventionalWorkspace(true),
-                                    }
-                                  )
-                                : conventionalWorkspace()
-                            }
+                            fallback={agentWorkspace()}
                           >
                             <ChatVisualFixture state={chatVisualState()} />
                           </Show>
@@ -1794,10 +1725,8 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                             <SpatialWorkspace
                               {...props.virtualProps}
                               initialCharacter={currentCharacter()}
-                              archiveAction={archiveAction}
                               restoreFocusRef={sidebarOpener}
                               apiClient={props.client}
-                              createProjectFlow={devProjectFlowHost}
                               initialScene={scene()}
                               onOpenRoomDesigner={() => setRoomDesignerRoute(true)}
                               onWorkspaceViewChange={changeView}
@@ -1813,7 +1742,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                               <RoomDesignerWorkspace
                                 client={props.client}
                                 restoreFocusRef={sidebarOpener}
-                                onOpenChat={() => changeView('chat')}
+                                onOpenAgent={() => changeView('agent')}
                                 initialCharacter={currentCharacter()}
                                 initialScene={scene()}
                                 onClose={() => setRoomDesignerRoute(false)}
@@ -1832,15 +1761,50 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                   </Show>
                 </Suspense>
               </div>
-              <Show when={contextualUtilitiesVisible() && utilityOwner.rightUtilityOpen()}>
+              <Show when={devUtilitiesVisible() && utilityOwner.rightUtilityOpen()}>
                 <SharedDevUtilityHost
                   owner={utilityOwner}
                   restoreFocusRef={utilityOpener}
-                  onOpenSession={openHistorySession}
+                  onOpenSession={openDevSession}
+                />
+              </Show>
+              <Show
+                when={
+                  contextualUtilitiesAvailable() &&
+                  view() !== 'dev' &&
+                  activeAppId() !== 'kanban' &&
+                  threadsOpen()
+                }
+              >
+                <AgentThreads
+                  client={props.client}
+                  workspaceId={props.activeWorkspace?.id}
+                  channelId={selectedChannelId()}
+                  onOpenSession={
+                    resolveWorkspaceApp(railPreferences(), 'dev')?.id === 'dev'
+                      ? (runtimeSessionId) => openDevSession({ runtimeSessionId })
+                      : undefined
+                  }
+                  onClose={() => {
+                    toggleThreads()
+                    utilityOpener()?.focus()
+                  }}
                 />
               </Show>
             </div>
           </div>
+          <Show when={props.activeWorkspace}>
+            {(workspace) => (
+              <ProjectShareHost
+                context={{
+                  client: props.client,
+                  currentUserId: props.accountPrincipalId?.() ?? undefined,
+                  workspaceId: workspace().id,
+                }}
+                share={projectShare}
+              />
+            )}
+          </Show>
           <Show when={creatingWorkspace()}>
             <CreateWorkspaceDialog
               busy={createWorkspace.isPending}

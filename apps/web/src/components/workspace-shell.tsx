@@ -1,5 +1,4 @@
 import { createEffect, createSignal, onMount } from 'solid-js'
-import type { JSX } from 'solid-js'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { HqSceneId } from '@adea-ai/app-core'
 import { workspaceStore } from '@adea-ai/state'
@@ -9,7 +8,6 @@ import { hqHomeManifest, hqWorkManifest, type SceneStartPosition } from '@adea-a
 // preloaded with the virtual scene.
 import { VirtualRoomControls } from '@adea-ai/workspace-ui/virtual-room-controls'
 import { HostedSimEntry } from './hosted-sim-entry'
-import type { DevProjectFlow } from '@adea-ai/workspace-ui/create-project-flow'
 import type { WorkspaceNavHost } from '@adea-ai/workspace-ui/conventional-workspace-shell'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
 import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
@@ -33,11 +31,8 @@ const sceneById = Object.fromEntries(sceneOptions.map((option) => [option.id, op
 >
 
 export type WorkspaceShellProps = {
-  archiveAction?: JSX.Element
   apiClient?: AgentHqApiClient
   restoreFocusRef?: () => HTMLElement | undefined
-  /** The host's detailed create-project flow; absent keeps the basic dialog. */
-  createProjectFlow?: () => DevProjectFlow | undefined
   initialScene: HqSceneId
   initialCharacter: string
   startPosition?: SceneStartPosition
@@ -70,11 +65,9 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
   return (
     <main class="workspace-shell workspace-shell--contextual">
       <VirtualRoomControls
-        archiveAction={props.archiveAction}
         client={apiClient()}
-        createProjectFlow={props.createProjectFlow}
         restoreFocusRef={props.restoreFocusRef}
-        openChat={() => props.onWorkspaceViewChange?.('chat')}
+        openAgent={() => props.onWorkspaceViewChange?.('agent')}
         workspaceHost={props.workspaceHost}
       />
       <div class="workspace-scene-viewport">

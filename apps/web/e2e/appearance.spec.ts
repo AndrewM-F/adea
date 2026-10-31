@@ -69,7 +69,7 @@ for (const saved of [undefined, { version: 99, fonts: { ui: { family: 'geist', s
     await page.route('**/*', (route) =>
       route.request().resourceType() === 'script' ? route.abort() : route.continue()
     )
-    await page.goto('/?view=chat')
+    await page.goto('/?view=agent')
     await expect(page.locator('html')).toHaveAttribute('data-font-settings', '')
     const projected = await page.evaluate(async () => {
       await document.fonts.ready
@@ -100,7 +100,7 @@ test.describe('appearance', () => {
       window.localStorage.removeItem('appearance')
       window.sessionStorage.setItem('appearance-scenario-cleaned', '1')
     })
-    await page.goto('/?view=chat')
+    await page.goto('/?view=agent')
     await expect(page.getByRole('main')).toBeVisible()
   })
 
@@ -452,7 +452,7 @@ test.describe('App Library navigation', () => {
       localStorage.removeItem('adea:rail-preferences:v1')
       sessionStorage.setItem('adea:library-scenario', '1')
     })
-    await page.goto('/?view=chat')
+    await page.goto('/?view=agent')
   })
 
   test('disabled views remain recoverable through the separate Library', async ({ page }) => {
@@ -485,14 +485,14 @@ test.describe('App Library navigation', () => {
     const rail = page.getByRole('navigation', { name: 'Adea navigation' })
     await rail.getByRole('button', { name: 'App Library', exact: true }).click()
     const library = page.getByRole('main', { name: 'App Library' })
-    await library.getByRole('button', { name: 'Disable Chat', exact: true }).click()
-    await page.goto('/?view=chat')
-    await expect(rail.getByRole('button', { name: 'Chat view', exact: true })).toHaveCount(0)
+    await library.getByRole('button', { name: 'Disable Agent', exact: true }).click()
+    await page.goto('/?view=agent')
+    await expect(rail.getByRole('button', { name: 'Agent view', exact: true })).toHaveCount(0)
     await expect(page.getByRole('complementary', { name: 'Workspace navigation' })).toBeVisible()
     await rail.getByRole('button', { name: 'App Library', exact: true }).click()
-    await library.getByRole('button', { name: 'Enable Chat', exact: true }).click()
-    await library.getByRole('button', { name: 'Open Chat', exact: true }).click()
-    await expect(rail.getByRole('button', { name: 'Chat view', exact: true })).toHaveAttribute(
+    await library.getByRole('button', { name: 'Enable Agent', exact: true }).click()
+    await library.getByRole('button', { name: 'Open Agent', exact: true }).click()
+    await expect(rail.getByRole('button', { name: 'Agent view', exact: true })).toHaveAttribute(
       'aria-pressed',
       'true'
     )
@@ -535,7 +535,7 @@ test('a saved catalogue theme paints from the stylesheet and never flashes while
   page.on('request', (request) => {
     if (/theme-catalogue/.test(request.url())) catalogueRequests.push(request.url())
   })
-  await page.goto('/?view=chat')
+  await page.goto('/?view=agent')
   await expect(page.getByRole('main')).toBeVisible()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'catppuccin-mocha')
   // The provider fetches the catalogue itself, because the saved selection names a theme
@@ -561,7 +561,7 @@ test('a corrupt stored appearance quarantines into the recovery envelope and sur
   await page.addInitScript(() => {
     window.localStorage.setItem('appearance', '{"version":2,"mode":"da')
   })
-  await page.goto('/?view=chat')
+  await page.goto('/?view=agent')
   await expect(page.getByRole('main')).toBeVisible()
 
   // The corrupt value is quarantined byte-for-byte once the provider mounts
@@ -598,7 +598,7 @@ test('cancel reverts the draft and the OS reduced-motion preference keeps the pa
   await page.addInitScript(() => {
     window.localStorage.removeItem('appearance')
   })
-  await page.goto('/?view=chat')
+  await page.goto('/?view=agent')
   await expect(page.getByRole('main')).toBeVisible()
 
   await page.emulateMedia({ reducedMotion: 'reduce' })
@@ -649,7 +649,7 @@ for (const [selectedMode, themeId] of [
       },
       { mode: selectedMode, id: themeId }
     )
-    await page.goto('/?view=chat')
+    await page.goto('/?view=agent')
     await expect(page.locator('html')).toHaveAttribute('data-theme', themeId)
     const panel = await openAppearance(page)
     const entry = resolve(process.cwd(), 'apps/web/e2e/helpers/destructive-action-probe.tsx')

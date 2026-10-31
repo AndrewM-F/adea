@@ -12,9 +12,8 @@ import type {
   UpdateChannelSetting,
 } from '@adea-ai/workspace-ui/platform'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
-import type { DevProjectFlow } from '@adea-ai/workspace-ui/create-project-flow'
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { invoke, listen, pickDesktopFolder } from '../lib/desktop-bridge'
+import { invoke, listen } from '../lib/desktop-bridge'
 import {
   createDesktopDevRuntimeService,
   createDesktopNativeSessionInventoryDiagnosticService,
@@ -46,10 +45,11 @@ import {
   type DesktopWorkspaceBootstrap,
 } from '../lib/desktop-workspace-session'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
-import { DesktopFirstRunChat } from './desktop-first-run-chat'
+import { DevFirstRun, DevSessionChat, type DevSessionChatHost } from './dev-session-chat'
 import { RemoteChildDevView, type RemoteChildSelection } from './remote-child-dev-view'
 import { createDesktopChatModelHost } from '../lib/desktop-chat-host'
 import { createSharedDevUtilityOwner } from '@adea-ai/dev-view/utility-owner'
+import { setSessionSurface } from '@adea-ai/dev-view/session-surface'
 import type { WorkspaceShellProps } from './workspace-shell'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
@@ -414,12 +414,6 @@ export function DesktopWorkspaceEntry(props: {
   )
 }
 
-const DevNewProjectDialog = lazy(() =>
-  import('@adea-ai/dev-view/sidebar/dev-nav-dialogs').then((module) => ({
-    default: module.DevNewProjectDialog,
-  }))
-)
-
 function DesktopWorkspace(props: {
   accountLabel?: string
   activeWorkspace: WorkspaceSummary
@@ -450,7 +444,6 @@ function DesktopWorkspace(props: {
   // would also rebuild the dev runtime service on every busy/version update.
   // The scope is read only after this workspace's selection settles; a shell
   // scope for any other workspace keeps Dev unavailable (fail closed).
-  const [projectAnnouncement, setProjectAnnouncement] = createSignal('')
   const [remoteDevSelection, setRemoteDevSelection] = createSignal<RemoteChildSelection>()
   createEffect(() => {
     void props.activeWorkspace.id
@@ -458,19 +451,6 @@ function DesktopWorkspace(props: {
     void props.accountPrincipalId()
     setRemoteDevSelection(undefined)
   })
-  const renderProjectDialog: DevProjectFlow['renderDialog'] = (dialog) => (
-    <DevNewProjectDialog
-      scope={dialog.flow.scope}
-      execute={dialog.flow.execute}
-      knownProjectNames={dialog.flow.knownProjectNames}
-      announce={setProjectAnnouncement}
-      pickFolder={() => pickDesktopFolder()}
-      workspaceName={dialog.workspaceName}
-      onCreateProject={dialog.flow.onCreateProject}
-      onImported={dialog.onImported}
-      onClose={dialog.onClose}
-    />
-  )
   const devRuntime = createDesktopDevRuntimeService({
     scopeSelection: props.devScope.ensure(props.devScopeWorkspaceId),
     expectedWorkspaceId: props.devScopeWorkspaceId,
@@ -522,6 +502,26 @@ function DesktopWorkspace(props: {
     typeof window === 'undefined' ? undefined : window.localStorage
   )
   onCleanup(() => utilityOwner.dispose())
+  // Opening a lead's remote child shows it in Dev in place of the local view.
+  const openRemoteDev = (selection: RemoteChildSelection) => {
+    setRemoteDevSelection(selection)
+    const nextUrl = new URL(window.location.href)
+    nextUrl.searchParams.set('view', 'dev')
+    nextUrl.searchParams.delete('app')
+    nextUrl.searchParams.delete('devProject')
+    nextUrl.searchParams.delete('devSession')
+    window.history.replaceState(null, '', nextUrl)
+    window.dispatchEvent(new PopStateEvent('popstate'))
+  }
+  const chatHost = (): DevSessionChatHost => ({
+    client: props.client,
+    runtime: devRuntime,
+    modelHost: chatModelHost,
+    onOpenRemoteDev: openRemoteDev,
+    onSignIn: props.onBeginSignIn,
+    temporary: !signedIn(),
+    workspaceId: props.activeWorkspace.id,
+  })
   const services = (): WorkspacePlatformServices => ({
     account: {
       authenticated: signedIn(),
@@ -551,7 +551,6 @@ function DesktopWorkspace(props: {
   return (
     <>
       <WorkspaceNavigation
-        renderProjectDialog={renderProjectDialog}
         account={{
           authenticated: signedIn(),
           busy: props.busy,
@@ -573,43 +572,28 @@ function DesktopWorkspace(props: {
             />
           ) : undefined
         }}
-        chatEntry={(fallback, archiveAction, sidebarOpener, workspaceNav, teamChat) => (
-          <DesktopFirstRunChat
-            workspaceNav={workspaceNav}
-            teamChat={teamChat}
-            sidebarOpener={sidebarOpener}
-            archiveAction={archiveAction}
-            client={props.client}
-            fallback={fallback}
-            onOpenRemoteDev={(selection) => {
-              setRemoteDevSelection(selection)
-              const nextUrl = new URL(window.location.href)
-              nextUrl.searchParams.set('view', 'dev')
-              nextUrl.searchParams.delete('app')
-              nextUrl.searchParams.delete('devProject')
-              nextUrl.searchParams.delete('devSession')
-              window.history.replaceState(null, '', nextUrl)
-              window.dispatchEvent(new PopStateEvent('popstate'))
-            }}
-            onOpenDev={() => {
-              setRemoteDevSelection(undefined)
-              const nextUrl = new URL(window.location.href)
-              nextUrl.searchParams.set('view', 'dev')
-              window.history.replaceState(null, '', nextUrl)
-              window.dispatchEvent(new PopStateEvent('popstate'))
-            }}
-            runtime={devRuntime}
-            modelHost={chatModelHost}
-            utilityOwner={utilityOwner}
-            onCanonicalConversation={(binding) =>
-              utilityOwner.handoffCanonicalChatConversation(binding)
-            }
-            onSignIn={props.onBeginSignIn}
-            pickFolder={() => pickDesktopFolder()}
-            temporary={!signedIn()}
-            workspaceId={props.activeWorkspace.id}
-          />
-        )}
+        devSessionChat={{
+          renderSessionChat: (target) => (
+            <DevSessionChat
+              {...chatHost()}
+              target={target}
+              onShowTerminal={() => setSessionSurface(target.runtimeSessionId, 'terminal')}
+            />
+          ),
+          renderFirstRun: (context) => (
+            <DevFirstRun
+              {...chatHost()}
+              fallback={context.fallback}
+              onAddProject={context.onAddProject}
+              onAttached={(conversation) => {
+                setSessionSurface(conversation.runtimeSessionId, 'chat')
+                const store = workspaceStore.getState()
+                store.setSelectedDevProjectId(conversation.projectId)
+                store.setSelectedRuntimeSessionId(conversation.runtimeSessionId)
+              }}
+            />
+          ),
+        }}
         client={props.client}
         accountPrincipalId={props.accountPrincipalId}
         onAuthorizeWorkspace={async (workspaceId) => {
@@ -628,9 +612,6 @@ function DesktopWorkspace(props: {
         virtualProps={props.virtualProps}
         workspaces={props.workspaces}
       />
-      <p class="sr-only" aria-live="polite">
-        {projectAnnouncement()}
-      </p>
     </>
   )
 }

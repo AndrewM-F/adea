@@ -1,15 +1,13 @@
 import '../../src/start/globals.css'
-import { createRoot, createSignal } from 'solid-js'
+import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { workspaceStore } from '@adea-ai/state'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { DevCommand, Scope } from '@adea-ai/types/dev-runtime'
-import { createSharedDevUtilityOwner } from '@adea-ai/dev-view/utility-owner'
-import { DesktopFirstRunChat } from '../../src/components/desktop-first-run-chat'
+import { DevFirstRun } from '../../src/components/dev-session-chat'
 import { createDesktopChatModelHost } from '../../src/lib/desktop-chat-host'
 
-// Mounts the production DesktopFirstRunChat (first-run path: no runtime sessions)
+// Mounts the production DevFirstRun (Dev with no runtime sessions)
 // with a fake runtime and client. The managed Pi status and the lead route are
 // controlled per test so the proof can show direct onboarding never depends on
 // lead configuration.
@@ -105,21 +103,7 @@ const client = {
 } as unknown as AgentHqApiClient
 
 const host = createDesktopChatModelHost(runtime)
-let disposeUtilityOwner: () => void = () => undefined
-const utilityOwner = createRoot((dispose) => {
-  disposeUtilityOwner = dispose
-  const owner = createSharedDevUtilityOwner(runtime)
-  owner.setView('chat')
-  return owner
-})
-
 const [mounted] = createSignal(true)
-workspaceStore.getState().setSelectedDevProjectId(projectId)
-workspaceStore.getState().setMobileSidebarOpen(false)
-window.addEventListener('pagehide', () => {
-  utilityOwner.dispose()
-  disposeUtilityOwner()
-})
 
 window.directFirstRunHarness = {
   setPi: (state) => {
@@ -142,17 +126,16 @@ render(
   () => (
     <>
       {mounted() && (
-        <DesktopFirstRunChat
+        <DevFirstRun
           runtime={runtime}
           modelHost={host}
-          utilityOwner={utilityOwner}
           client={client}
-          fallback={<p>Legacy team chat</p>}
+          fallback={<p>Dev empty state</p>}
           workspaceId={scope.workspaceId}
-          projectNames={new Map([[projectId, 'Canonical project']])}
           temporary={false}
           onSignIn={() => undefined}
-          onOpenDev={() => undefined}
+          onAddProject={() => undefined}
+          onAttached={() => undefined}
         />
       )}
     </>

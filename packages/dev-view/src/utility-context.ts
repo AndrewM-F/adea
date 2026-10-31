@@ -2,7 +2,7 @@ import type { Scope } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from './platform'
 
 /** The visible workspace surface that currently owns the contextual utilities. */
-export type DevUtilityView = 'dev' | 'chat' | 'virtual' | 'workspace'
+export type DevUtilityView = 'dev' | 'workspace'
 
 /**
  * Canonical context for reads and actions launched from a utility pane.
@@ -22,7 +22,7 @@ export type DevUtilityContext = Readonly<{
 
 export type DevUtilityContextInput = Omit<DevUtilityContext, 'revision'>
 
-/** A projection-validated session identity handed off by Dev or Desktop Chat. */
+/** A projection-validated session identity published by Dev. */
 export type CanonicalRuntimeBinding = Readonly<{
   scope: Scope
   projectId: string

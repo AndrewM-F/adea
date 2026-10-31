@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 
 const path = '/__desktop-chat-presentation-harness'
 
-test('reporter hook harness serializes Chat and Dev presentation hints', async ({ page }) => {
+test('reporter hook harness serializes the Dev presentation hint', async ({ page }) => {
   const pageErrors: string[] = []
   const failedRequests: string[] = []
   page.on('pageerror', (error) => pageErrors.push(error.message))
@@ -39,26 +39,18 @@ test('reporter hook harness serializes Chat and Dev presentation hints', async (
     .poll(presentation)
     .toEqual({ command: 'desktop_chat_presentation', sessionId: 'dev-1' })
 
-  await page.evaluate(() => window.desktopChatPresentationHarness.setChatSession('chat-1'))
+  await page.evaluate(() => window.desktopChatPresentationHarness.setSession('dev-2'))
   await expect
     .poll(presentation)
-    .toEqual({ command: 'desktop_chat_presentation', sessionId: 'chat-1' })
+    .toEqual({ command: 'desktop_chat_presentation', sessionId: 'dev-2' })
 
-  // A pending Chat attach clears its source and reveals the visible Dev selection.
-  await page.evaluate(() => window.desktopChatPresentationHarness.setChatSession(undefined))
+  // No selected session clears the hint; disposing Dev clears it too.
+  await page.evaluate(() => window.desktopChatPresentationHarness.setSession(undefined))
+  await expect.poll(presentation).toEqual({ command: 'desktop_chat_presentation', sessionId: null })
+  await page.evaluate(() => window.desktopChatPresentationHarness.setSession('dev-3'))
   await expect
     .poll(presentation)
-    .toEqual({ command: 'desktop_chat_presentation', sessionId: 'dev-1' })
-
-  // Disposing Chat clears only Chat; disposing Dev then clears the final hint.
-  await page.evaluate(() => window.desktopChatPresentationHarness.setChatSession('chat-2'))
-  await expect
-    .poll(presentation)
-    .toEqual({ command: 'desktop_chat_presentation', sessionId: 'chat-2' })
-  await page.evaluate(() => window.desktopChatPresentationHarness.unmountChat())
-  await expect
-    .poll(presentation)
-    .toEqual({ command: 'desktop_chat_presentation', sessionId: 'dev-1' })
+    .toEqual({ command: 'desktop_chat_presentation', sessionId: 'dev-3' })
   await page.evaluate(() => window.desktopChatPresentationHarness.unmountDev())
   await expect.poll(presentation).toEqual({ command: 'desktop_chat_presentation', sessionId: null })
 

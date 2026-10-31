@@ -23,24 +23,25 @@ if (typeof window !== 'undefined') {
     (characterDesigner !== null && characterDesigner !== '0')
       ? 'virtual'
       : params.get('view')) ??
-    'chat'
+    'agent'
   const destination = resolveWorkspaceApp(preferences, requested)
   if (requested !== 'library' && destination?.id === 'virtual') {
     void import('./workspace-shell')
     if (roomDesigner !== null && roomDesigner !== '0') void import('./room-designer-entry')
     if (characterDesigner !== null && characterDesigner !== '0')
       void import('./character-designer-entry')
-  } else if (requested !== 'library' && destination?.id === 'chat') {
+  } else if (requested !== 'library' && destination?.id === 'agent') {
     void import('./conventional-workspace-entry')
   }
-  // Chat is the fallback surface every lane can reach: once the predicted view
-  // is on the wire, warm it during idle so the first switch renders instantly.
-  // On the chat path itself the import already ran above and this deduplicates.
+  // Agent view is the fallback surface every lane can reach: once the predicted
+  // view is on the wire, warm it during idle so the first switch renders
+  // instantly. On the Agent path itself the import already ran above and this
+  // deduplicates.
   const idle =
     typeof requestIdleCallback === 'function'
       ? requestIdleCallback
       : (run: () => void) => setTimeout(run, 2_000)
-  if (resolveWorkspaceApp(preferences, 'chat')?.id === 'chat')
+  if (resolveWorkspaceApp(preferences, 'agent')?.id === 'agent')
     idle(() => void import('./conventional-workspace-entry'))
 }
 

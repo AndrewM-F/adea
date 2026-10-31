@@ -8,15 +8,11 @@ import {
   useTaskListQuery,
   useUpdateProjectMutation,
 } from '@adea-ai/data'
-import type {
-  DevGlobalNavContext,
-  DevGlobalNavSlots,
-  DevWorkspaceNavHost,
-} from '@adea-ai/dev-view/chat'
-import type { TaskLifecycleState, WorkspaceSummary } from '@adea-ai/types'
+import type { DevWorkspaceNavHost } from '@adea-ai/dev-view/chat'
+import type { ProjectSummary, TaskLifecycleState, WorkspaceSummary } from '@adea-ai/types'
 import { createMemo, type Accessor } from 'solid-js'
 
-export type { DevGlobalNavContext, DevGlobalNavSlots, DevWorkspaceNavHost }
+export type { DevWorkspaceNavHost }
 
 /** The icon a new project starts with; its settings change it. */
 const NEW_PROJECT_ICON_KEY = 'folder'
@@ -27,14 +23,14 @@ export type DevWorkspaceNavHostOptions = Readonly<{
   /**
    * Whether a Dev sidebar is rendered. The host lives at the navigation level
    * for every view, so its cloud queries subscribe only while a sidebar reads
-   * them: a second Task list observer under Chat's Kanban holds the board's
+   * them: a second Task list observer under Agent view's Kanban holds the board's
    * post-create refetch and leaves the closed Task panel's modal
    * `aria-hidden` on the workspace frame.
    */
   active?: Accessor<boolean>
   workspaces: Accessor<readonly WorkspaceSummary[]>
-  /** Agents, Mark all read and Conversations, the same sections Chat shows. */
-  globalNav?: DevGlobalNavSlots
+  /** Opens the project's Share dialog; without it the project menu offers no Share. */
+  onShareProject?: (project: ProjectSummary) => void
 }>
 
 function requestId(): string {
@@ -91,7 +87,6 @@ export function createDevWorkspaceNavHost(
   )
 
   return {
-    globalNav: options.globalNav,
     get activeWorkspaceId() {
       return workspaceId()
     },
@@ -131,5 +126,11 @@ export function createDevWorkspaceNavHost(
     onDeleteProject: async (projectId) => {
       await deleteProject.mutateAsync(projectId)
     },
+    onShareProject: options.onShareProject
+      ? (projectId) => {
+          const project = settledData(projectsQuery)?.find(({ id }) => id === projectId)
+          if (project) options.onShareProject?.(project)
+        }
+      : undefined,
   }
 }

@@ -31,7 +31,7 @@ test('enabling an app from the library keeps the library open and the destinatio
   await page.getByRole('button', { name: 'Enable Kanban', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Disable Kanban', exact: true })).toBeVisible()
   await expect(page.getByTestId('library-open')).toHaveText('yes')
-  await expect(page.getByTestId('destination')).toHaveText('chat')
+  await expect(page.getByTestId('destination')).toHaveText('agent')
   await expect(page.getByTestId('history')).toHaveText('')
 })
 
@@ -47,13 +47,13 @@ test('opening an enabled app from the library moves to it and closes the library
 test('a request for an app outside the rail opens the library instead of redirecting', async ({
   page,
 }) => {
-  await page.getByRole('button', { name: 'Open Chat', exact: true }).click()
+  await page.getByRole('button', { name: 'Open Agent', exact: true }).click()
   await expect(page.getByTestId('library-open')).toHaveText('no')
-  await expect(page.getByTestId('history')).toHaveText('chat')
+  await expect(page.getByTestId('history')).toHaveText('agent')
   await page.getByRole('button', { name: 'Request Source control', exact: true }).click()
   await expect(page.getByTestId('library-open')).toHaveText('yes')
-  await expect(page.getByTestId('destination')).toHaveText('chat')
-  await expect(page.getByTestId('history')).toHaveText('chat')
+  await expect(page.getByTestId('destination')).toHaveText('agent')
+  await expect(page.getByTestId('history')).toHaveText('agent')
 })
 
 test('the search text stays while enabling an app from the filtered library', async ({ page }) => {
@@ -70,5 +70,5 @@ test('Reset Navigation keeps the library open and restores the default rail', as
   await page.getByRole('button', { name: 'Reset Navigation', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Enable Kanban', exact: true })).toBeVisible()
   await expect(page.getByTestId('library-open')).toHaveText('yes')
-  await expect(page.getByTestId('destination')).toHaveText('chat')
+  await expect(page.getByTestId('destination')).toHaveText('agent')
 })

@@ -142,8 +142,6 @@ export type SharedDevUtilityOwner = Readonly<{
   setView(view: DevUtilityView): void
   /** Publish only the selection resolved by CurrentDevWorkspaceEntry. */
   selectDevSession(binding: CanonicalRuntimeBinding | undefined): boolean
-  /** Publish only after DesktopFirstRunChat has attached and validated it. */
-  handoffCanonicalChatConversation(binding: CanonicalRuntimeBinding | undefined): boolean
   preferences(): DevLayoutPreferencesV2 | undefined
   /** Increments only when a new session document has been loaded. */
   layoutLoadRevision(): number
@@ -258,7 +256,7 @@ const buildUtilityIntent = (
 /**
  * One shell-owned session identity for utilities shared across workspace views.
  * It does not infer a runtime session from a room/channel or a presentation
- * hint; Dev and Chat must publish their own authoritative binding.
+ * hint; Dev publishes its own authoritative binding.
  */
 export function createSharedDevUtilityOwner(
   runtime: DevRuntimeService,
@@ -345,7 +343,7 @@ export function createSharedDevUtilityOwner(
       const candidate = binding()
       const valid =
         !disposed &&
-        (view() === 'dev' || view() === 'chat') &&
+        view() === 'dev' &&
         candidate !== undefined &&
         sameDevUtilityScope(candidate.scope, scope) &&
         Boolean(candidate.projectId && candidate.runtimeSessionId) &&
@@ -385,7 +383,7 @@ export function createSharedDevUtilityOwner(
   const refreshArchiveShelf = async (): Promise<boolean> => {
     const requestedView = view()
     const requestedContextEpoch = contextEpoch()
-    if (disposed || !['dev', 'chat', 'virtual'].includes(requestedView)) return false
+    if (disposed || requestedView !== 'dev') return false
     if (fixtureArchiveActive && requestedView === 'dev') return true
     // Fence any authority that already exists before the runtime readiness
     // wait. A first scope may be published by `ready`, but an existing scope
@@ -484,7 +482,7 @@ export function createSharedDevUtilityOwner(
   const restoreArchivedSession = async (runtimeSessionId: string): Promise<boolean> => {
     const requestedView = view()
     const requestedContextEpoch = contextEpoch()
-    if (disposed || !['dev', 'chat', 'virtual'].includes(requestedView)) return false
+    if (disposed || requestedView !== 'dev') return false
     setArchiveHandoff(undefined)
     if (fixtureArchiveActive) {
       if (!archiveState().items.some((item) => item.id === runtimeSessionId)) return false
@@ -574,10 +572,7 @@ export function createSharedDevUtilityOwner(
     if (expected === undefined) return true
     if (expected === null) {
       const current = context()
-      return (
-        (current.view === 'dev' || current.view === 'chat' || current.view === 'virtual') &&
-        current.runtimeSessionId === undefined
-      )
+      return current.view === 'dev' && current.runtimeSessionId === undefined
     }
     const current = context()
     return Boolean(
@@ -930,7 +925,7 @@ export function createSharedDevUtilityOwner(
     const retryRevision = layoutLoadRetryRevision()
     const valid =
       !disposed &&
-      (activeView === 'dev' || activeView === 'chat') &&
+      activeView === 'dev' &&
       accepts(candidate) &&
       Boolean(scope && sameDevUtilityScope(candidate.scope, scope))
     const nextIdentity = valid ? preferenceIdentity(candidate!, scope!) : undefined
@@ -978,14 +973,6 @@ export function createSharedDevUtilityOwner(
     selectDevSession(candidate) {
       if (view() !== 'dev' || !accepts(candidate)) {
         if (view() === 'dev') publishBinding(undefined)
-        return false
-      }
-      publishBinding(candidate)
-      return true
-    },
-    handoffCanonicalChatConversation(candidate) {
-      if (view() !== 'chat' || !accepts(candidate)) {
-        if (view() === 'chat') publishBinding(undefined)
         return false
       }
       publishBinding(candidate)

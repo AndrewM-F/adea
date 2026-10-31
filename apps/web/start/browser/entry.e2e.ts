@@ -27,13 +27,13 @@ test('the real Start host serves a private document and a usable conventional wo
     })
   )
   const response = await page.goto(
-    '/?scene=home&view=chat&roomDesigner=0&characterDesigner=0&unknown=retained'
+    '/?scene=home&view=agent&roomDesigner=0&characterDesigner=0&unknown=retained'
   )
   expect(response?.status()).toBe(200)
   expect(response?.headers()['cache-control']).toBe('private, no-store')
   expect(response?.headers()['x-robots-tag']).toContain('noindex')
   await expect(page.getByRole('button', { name: 'User settings' })).toBeVisible({ timeout: 20_000 })
-  await expect(page.locator('.workspace-frame--chat')).toBeVisible()
+  await expect(page.locator('.workspace-frame--agent')).toBeVisible()
   await expect(page.getByRole('status', { name: 'Virtual view unavailable' })).toHaveCount(0)
   expect(new URL(page.url()).searchParams.get('roomDesigner')).toBe('0')
   expect(new URL(page.url()).searchParams.get('unknown')).toBe('retained')

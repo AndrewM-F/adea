@@ -18,7 +18,7 @@ expect(modules.every((id) => typeof id === 'string')).toBe(true)
 expect(Array.isArray(renderedModules) && renderedModules.length > 0).toBe(true)
 expect(renderedModules.every((id) => typeof id === 'string' && modules.includes(id))).toBe(true)
 expect(renderedModules.some((id) => id.endsWith('/terminal/fixture-terminal-pane.tsx'))).toBe(false)
-for (const component of ['desktop-workspace-entry', 'desktop-first-run-chat']) {
+for (const component of ['desktop-workspace-entry', 'dev-session-chat']) {
   expect(
     renderedModules.some((id) => id.endsWith(`/apps/web/src/components/${component}.tsx`))
   ).toBe(true)
@@ -84,7 +84,7 @@ try {
       nativeRequests.push(request.url())
   })
   page.on('pageerror', (error) => errors.push(error.message))
-  await page.goto(`${origin}/?view=chat`)
+  await page.goto(`${origin}/?view=agent`)
   await expect(
     page.getByRole('heading', { name: 'Your workspace, ready when you are.' })
   ).toBeVisible({ timeout: 15_000 })

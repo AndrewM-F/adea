@@ -12,12 +12,6 @@ const DevAddRepositoryDialog = lazy(() =>
   }))
 )
 
-const ProjectCreateDialog = lazy(() =>
-  import('../../../../packages/workspace-ui/src/create-workspace-dialogs').then((module) => ({
-    default: module.ProjectCreateDialog,
-  }))
-)
-
 const DevNewProjectDialog = lazy(() =>
   import('../../../../packages/dev-view/src/sidebar/dev-nav-dialogs').then((module) => ({
     default: module.DevNewProjectDialog,
@@ -180,50 +174,27 @@ function Harness() {
           />
         </Show>
         <Show when={newProjectOpen()}>
-          <ProjectCreateDialog
-            busy={false}
-            onCreate={async ({ name }) => {
-              setCreatedNames((current) => [...current, name])
+          <DevNewProjectDialog
+            scope={{ accountId: 'account', workspaceId: 'workspace', runtimeNodeId: 'node' }}
+            execute={execute}
+            knownProjectNames={knownNames()}
+            announce={setAnnouncement}
+            pickFolder={async () => {
+              setPickerCalls((current) => current + 1)
+              return (window as unknown as { cancelPicker?: boolean }).cancelPicker
+                ? null
+                : '/srv/checkout'
             }}
-            createProjectFlow={() =>
-              (window as unknown as { basic?: boolean }).basic
-                ? undefined
-                : {
-                    renderDialog: (dialog) => (
-                      <DevNewProjectDialog
-                        scope={dialog.flow.scope}
-                        execute={dialog.flow.execute}
-                        knownProjectNames={dialog.flow.knownProjectNames}
-                        announce={setAnnouncement}
-                        {...(dialog.flow.pickFolder ? { pickFolder: dialog.flow.pickFolder } : {})}
-                        workspaceName={dialog.workspaceName}
-                        onCreateProject={dialog.flow.onCreateProject}
-                        onImported={dialog.onImported}
-                        onClose={dialog.onClose}
-                      />
-                    ),
-                    scope: {
-                      accountId: 'account',
-                      workspaceId: 'workspace',
-                      runtimeNodeId: 'node',
-                    },
-                    execute,
-                    knownProjectNames: knownNames(),
-                    onCreateProject: async (name) => {
-                      setCreatedNames((current) => [...current, name])
-                      return PROJECT_ID
-                    },
-                    pickFolder: async () => {
-                      setPickerCalls((current) => current + 1)
-                      return (window as unknown as { cancelPicker?: boolean }).cancelPicker
-                        ? null
-                        : '/srv/checkout'
-                    },
-                  }
-            }
-            workspace={{ name: 'Fixture workspace', scene: 'work' }}
+            workspaceName="Fixture workspace"
+            onCreateProject={async (name) => {
+              setCreatedNames((current) => [...current, name])
+              return PROJECT_ID
+            }}
             onImported={() => setRefreshes((current) => current + 1)}
-            onClose={() => setNewProjectOpen(false)}
+            onClose={() => {
+              setNewProjectOpen(false)
+              setRefreshes((current) => current + 1)
+            }}
           />
         </Show>
       </Suspense>

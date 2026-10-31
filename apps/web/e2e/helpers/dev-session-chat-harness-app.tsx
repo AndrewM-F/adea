@@ -1,13 +1,10 @@
 import '../../src/start/globals.css'
-import { createRoot, createSignal, Show } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { workspaceStore } from '@adea-ai/state'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { DevCommand, RuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
-import { createSharedDevUtilityOwner } from '@adea-ai/dev-view/utility-owner'
-import { SharedUtilityArchiveShelf } from '@adea-ai/dev-view/utility-archive-shelf'
-import { DesktopFirstRunChat } from '../../src/components/desktop-first-run-chat'
+import { DevSessionChat } from '../../src/components/dev-session-chat'
 import { createDesktopChatModelHost } from '../../src/lib/desktop-chat-host'
 
 const scope: Scope = {
@@ -19,24 +16,6 @@ const projectId = '00000000-0000-4000-8000-000000000004'
 const firstId = '00000000-0000-4000-8000-000000000005'
 const secondId = '00000000-0000-4000-8000-000000000006'
 const calls: string[] = []
-const archiveCommands: DevCommand[] = []
-const presentations: (string | null)[] = []
-const utilityHandoffs: Array<{
-  scope: Scope
-  projectId: string
-  runtimeSessionId: string
-  sessionGeneration: number
-  worktreeId?: string
-} | null> = []
-window.__adeaDesktop = {
-  invoke: async (command, args) => {
-    if (command !== 'desktop_chat_presentation')
-      throw new Error(`Unexpected bridge command: ${command}`)
-    presentations.push(typeof args?.focusedSessionId === 'string' ? args.focusedSessionId : null)
-    return null
-  },
-  listen: async () => () => undefined,
-}
 let closes = 0
 let delayed = false
 const heldLists: Array<{ resolve(): void; reject(error: unknown): void }> = []
@@ -64,19 +43,6 @@ const sessions: RuntimeSession[] = [firstId, secondId].map((id, index) => ({
   generation: 3,
   version: 2,
 }))
-let archivedSessionAvailable = true
-const archivedSession: RuntimeSession = {
-  id: '00000000-0000-4000-8000-000000000009',
-  scope,
-  projectId,
-  repoId: '00000000-0000-4000-8000-000000000007',
-  worktreeId: '00000000-0000-4000-8000-000000000008',
-  displayName: 'Archived desktop conversation',
-  archived: true,
-  projection: 'structured',
-  generation: 9,
-  version: 4,
-}
 const runtime: DevRuntimeService = {
   state: () => ({ status: 'ready' }),
   preferenceScope: () => scope,
@@ -101,17 +67,9 @@ const runtime: DevRuntimeService = {
   },
   execute: async (command: DevCommand) => {
     calls.push(command.operation)
-    if (
-      command.operation === 'dev.session.list' ||
-      command.operation === 'dev.session.get' ||
-      command.operation === 'dev.session.unarchive'
-    )
-      archiveCommands.push(command)
-    // Hold the live session lists so the pending-attach window stays
-    // observable. The archive shelf's own list (archived: true) is not part of
-    // the attach path and never holds. A newer selection discards the held
-    // lists: a late attach must not replace it.
-    if (command.operation === 'dev.session.list' && delayed && command.body.archived !== true) {
+    // Hold the session lists so the pending-attach window stays observable. A
+    // newer target discards the held lists: a late attach must not replace it.
+    if (command.operation === 'dev.session.list' && delayed) {
       await new Promise<void>((resolve, reject) => {
         heldLists.push({ resolve, reject })
       })
@@ -123,27 +81,7 @@ const runtime: DevRuntimeService = {
       } as never
     let value: unknown = undefined
     if (command.operation === 'dev.session.list') {
-      value =
-        command.body.archived === true
-          ? archivedSessionAvailable
-            ? { items: [archivedSession] }
-            : { items: [] }
-          : { items: sessions }
-    } else if (command.operation === 'dev.session.get') {
-      value = archivedSession
-    } else if (command.operation === 'dev.session.unarchive') {
-      archivedSessionAvailable = false
-      value = {
-        id: '00000000-0000-4000-8000-000000000010',
-        scope,
-        runtimeSessionId: archivedSession.id,
-        worktreeId: archivedSession.worktreeId,
-        state: 'restored',
-        archivedAt: '2026-10-03T00:00:00.000Z',
-        archivedBy: 'e2e',
-        generation: archivedSession.generation,
-        restoredAt: '2026-10-03T00:00:00.000Z',
-      }
+      value = { items: sessions }
     } else if (command.operation === 'dev.project.list') {
       value = {
         items: [
@@ -199,45 +137,28 @@ const runtime: DevRuntimeService = {
   }),
 }
 const host = createDesktopChatModelHost(runtime)
-let disposeUtilityOwner: () => void = () => undefined
-const utilityOwner = createRoot((dispose) => {
-  disposeUtilityOwner = dispose
-  const owner = createSharedDevUtilityOwner(runtime)
-  owner.setView('chat')
-  return owner
-})
 const client = {
   getWorkspace: () => {
-    throw new Error('Returning Chat must not depend on onboarding authorities')
+    throw new Error('A Dev session chat must not depend on onboarding authorities')
   },
 } as unknown as AgentHqApiClient
 const [mounted, setMounted] = createSignal(true)
-workspaceStore.getState().setSelectedDevProjectId(projectId)
-workspaceStore.getState().setSelectedRuntimeSessionId(firstId)
-workspaceStore.getState().setMobileSidebarOpen(true)
+const [selected, setSelected] = createSignal(firstId)
+let terminalRequests = 0
 const root = document.getElementById('harness-root')!
-window.addEventListener('pagehide', () => {
-  utilityOwner.dispose()
-  disposeUtilityOwner()
-})
 render(
   () => (
-    <Show when={mounted()} fallback={<p>Dev surface</p>}>
-      <DesktopFirstRunChat
+    <Show when={mounted()} fallback={<p>Terminal surface</p>}>
+      <DevSessionChat
+        client={client}
         runtime={runtime}
         modelHost={host}
-        utilityOwner={utilityOwner}
-        archiveAction={<SharedUtilityArchiveShelf owner={utilityOwner} />}
-        client={client}
-        fallback={<p>Legacy team chat</p>}
-        workspaceId={scope.workspaceId}
-        projectNames={new Map([[projectId, 'Canonical project']])}
-        temporary={false}
         onSignIn={() => undefined}
-        onOpenDev={() => setMounted(false)}
-        onCanonicalConversation={(binding) => {
-          utilityHandoffs.push(binding ?? null)
-          utilityOwner.handoffCanonicalChatConversation(binding)
+        temporary={false}
+        workspaceId={scope.workspaceId}
+        target={{ scope, projectId, runtimeSessionId: selected() }}
+        onShowTerminal={() => {
+          terminalRequests += 1
         }}
       />
     </Show>
@@ -259,12 +180,12 @@ window.desktopRuntimeChatHarness = {
     refuse = value
   },
   selectFirst: () => {
-    // A newer selection supersedes the held attach: discard it and let this
-    // selection attach immediately.
+    // A newer target supersedes the held attach: discard it and let this
+    // target attach immediately.
     discardHeldLists()
-    workspaceStore.getState().setSelectedRuntimeSessionId(firstId)
+    setSelected(firstId)
   },
-  selectSecond: () => workspaceStore.getState().setSelectedRuntimeSessionId(secondId),
+  selectSecond: () => setSelected(secondId),
   // setDraft drops the write unless the identity's scopeKey matches the host's
   // scopeKey(scope) — the exact value chatDraftScopeKey builds in
   // packages/dev-view/src/chat/draft.ts and the real composer passes.
@@ -280,11 +201,8 @@ window.desktopRuntimeChatHarness = {
     ),
   report: () => ({
     calls: [...calls],
-    archiveCommands: [...archiveCommands],
-    presentations: [...presentations],
-    utilityHandoffs: [...utilityHandoffs],
     closes,
-    selected: workspaceStore.getState().selectedRuntimeSessionId,
+    terminalRequests,
     draft: host
       .get(scope)
       .project()
@@ -304,17 +222,8 @@ declare global {
       saveDraft(draft: string): unknown
       report(): {
         calls: string[]
-        archiveCommands: DevCommand[]
-        presentations: (string | null)[]
-        utilityHandoffs: Array<{
-          scope: Scope
-          projectId: string
-          runtimeSessionId: string
-          sessionGeneration: number
-          worktreeId?: string
-        } | null>
         closes: number
-        selected: string | null
+        terminalRequests: number
         draft?: string
       }
     }

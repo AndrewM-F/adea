@@ -1,0 +1,104 @@
+import { expect, test } from '@playwright/test'
+import { resolve } from 'node:path'
+
+async function mount(page: import('@playwright/test').Page) {
+  const path = '/__dev-session-chat'
+  await page.route('**' + path, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<html><head><style>html,body,#harness-root{margin:0;height:100%;}</style></head><body><div id="harness-root"></div></body></html>',
+    })
+  )
+  await page.goto(path)
+  const entry = resolve(process.cwd(), 'apps/web/e2e/helpers/dev-session-chat-harness-app.tsx')
+  await page.evaluate(async (moduleUrl) => {
+    await import(/* @vite-ignore */ moduleUrl)
+  }, '/@fs' + entry)
+  await expect(page.getByRole('heading', { name: 'First canonical session' })).toBeVisible()
+}
+
+test('a Dev session shown as chat does not imply that Control Plane selection is wired', async ({
+  page,
+}) => {
+  await mount(page)
+
+  await expect(page.getByLabel('Mode')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Resolve & launch' })).toHaveCount(0)
+  await expect(page.getByRole('textbox', { name: 'Message runtime' })).toBeVisible()
+  await expect(page.locator('[data-session-surface="chat"]')).toBeVisible()
+})
+
+test('a Dev session chat keeps its draft when it flips to the terminal and back', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await mount(page)
+  await page.evaluate(() => window.desktopRuntimeChatHarness.saveDraft('Scoped unfinished draft'))
+  await page.evaluate(() => window.desktopRuntimeChatHarness.unmount())
+  await expect(page.getByText('Terminal surface', { exact: true })).toBeVisible()
+  await page.evaluate(() => window.desktopRuntimeChatHarness.remount())
+  await expect(page.getByRole('heading', { name: 'First canonical session' })).toBeVisible()
+  const report = await page.evaluate(() => window.desktopRuntimeChatHarness.report())
+  expect(report.draft).toBe('Scoped unfinished draft')
+  expect(report.closes).toBeGreaterThan(0)
+  expect(
+    report.calls.filter(
+      (operation) =>
+        ![
+          'dev.project.list',
+          'dev.session.list',
+          'dev.session.events',
+          // The composer's one read of the host follow-up queue, to decide whether to offer Queue.
+          'dev.session.followUps',
+        ].includes(operation)
+    )
+  ).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('a late attach cannot replace a newer selected session', async ({ page }) => {
+  await mount(page)
+  await page.evaluate(() => {
+    window.desktopRuntimeChatHarness.delayNextAttach()
+    window.desktopRuntimeChatHarness.selectSecond()
+  })
+  await expect(page.getByText('Opening conversation…')).toBeVisible()
+  await page.evaluate(() => window.desktopRuntimeChatHarness.selectFirst())
+  await expect(page.getByRole('heading', { name: 'First canonical session' })).toBeVisible()
+  await page.evaluate(() => window.desktopRuntimeChatHarness.resolveAttach())
+  await expect(page.getByRole('heading', { name: 'First canonical session' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Second canonical session' })).toHaveCount(0)
+})
+
+test('a session without a chat transcript offers retry and its terminal', async ({ page }) => {
+  await mount(page)
+  await page.evaluate(() => {
+    window.desktopRuntimeChatHarness.refuseAttach(true)
+    window.desktopRuntimeChatHarness.selectSecond()
+  })
+  await expect(
+    page.getByText('This session has no chat transcript. Show it as a terminal instead.')
+  ).toBeVisible()
+
+  // The unavailable state is the published Empty surface centred in the chat
+  // column, not bare text pinned to the top-left.
+  const placement = await page.evaluate(() => {
+    const column = document.querySelector('.workspace-runtime-chat')
+    const empty = column?.querySelector('[data-slot="empty"]')
+    if (!column || !empty) throw new Error('unavailable state not rendered')
+    const columnBox = column.getBoundingClientRect()
+    const emptyBox = empty.getBoundingClientRect()
+    return Math.abs(emptyBox.left + emptyBox.width / 2 - (columnBox.left + columnBox.width / 2))
+  })
+  expect(placement).toBeLessThanOrEqual(2)
+
+  await page.getByRole('button', { name: 'Show as terminal' }).click()
+  await expect
+    .poll(() => page.evaluate(() => window.desktopRuntimeChatHarness.report().terminalRequests))
+    .toBe(1)
+
+  await page.evaluate(() => window.desktopRuntimeChatHarness.refuseAttach(false))
+  await page.getByRole('button', { name: 'Retry conversation' }).click()
+  await expect(page.getByRole('heading', { name: 'Second canonical session' })).toBeVisible()
+})

@@ -31,7 +31,7 @@ test('a guest can use a workspace before opening the optional persistence flow',
   await expect(userMenu.locator('svg.lucide-user-round')).toHaveCount(1)
   // A fresh guest requesting a disabled optional view lands in Chat.
   const freshRail = page.getByRole('navigation', { name: 'Adea navigation' })
-  await expect(freshRail.getByRole('button', { name: 'Chat view', exact: true })).toHaveAttribute(
+  await expect(freshRail.getByRole('button', { name: 'Agent view', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true'
   )
@@ -149,14 +149,14 @@ test('a guest can use a workspace before opening the optional persistence flow',
   })
   const shortcutSettings = page.getByRole('dialog', { name: 'Settings' })
   await expect(shortcutSettings).toBeVisible()
-  await expect(page).toHaveURL(/view=chat/)
+  await expect(page).toHaveURL(/view=agent/)
   await shortcutSettings.getByRole('button', { name: 'Close', exact: true }).click()
 
   await userMenu.click()
   await accountMenu.getByRole('menuitem', { name: 'Settings' }).click()
   const settings = page.getByRole('dialog', { name: 'Settings' })
   await expect(settings).toBeVisible()
-  await expect(page).toHaveURL(/view=chat/)
+  await expect(page).toHaveURL(/view=agent/)
   const signInButton = settings.getByRole('button', { name: 'Sign in', exact: true })
   await expect(signInButton).toBeVisible()
 
@@ -189,7 +189,7 @@ test('settings opens over chat without changing the current view', async ({ page
     })
   })
 
-  await page.goto('/?view=chat')
+  await page.goto('/?view=agent')
   const userMenu = page.getByRole('button', { name: 'User settings' })
   await expect(userMenu).toBeVisible({ timeout: 20_000 })
   await userMenu.click()
@@ -197,10 +197,10 @@ test('settings opens over chat without changing the current view', async ({ page
 
   const settings = page.getByRole('dialog', { name: 'Settings' })
   await expect(settings).toBeVisible({ timeout: 20_000 })
-  await expect(page).toHaveURL(/view=chat/)
+  await expect(page).toHaveURL(/view=agent/)
 })
 
-test('workspace search shortcut repeatedly focuses the disabled-chat App Library search', async ({
+test('workspace search shortcut repeatedly focuses the disabled-Agent App Library search', async ({
   page,
 }) => {
   await page.route('**/api/workspaces/bootstrap', async (route) => {
@@ -218,22 +218,22 @@ test('workspace search shortcut repeatedly focuses the disabled-chat App Library
       'adea:rail-preferences:v1',
       JSON.stringify({
         version: 1,
-        order: ['virtual', 'chat', 'dev'],
-        hidden: ['virtual', 'chat', 'dev'],
+        order: ['virtual', 'agent', 'dev'],
+        hidden: ['virtual', 'agent', 'dev'],
       })
     )
   })
 
   await page.goto('/?app=library')
   await expect(page.getByRole('heading', { name: 'App Library' })).toBeVisible({ timeout: 20_000 })
-  await expect(page.getByRole('button', { name: 'Enable Chat' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Enable Agent' })).toBeVisible()
   await page.keyboard.press('Control+k')
   await expect(page.getByRole('searchbox', { name: 'Search apps' })).toBeFocused()
   await expect(page).toHaveURL(/app=library/)
 
   const search = page.getByRole('searchbox', { name: 'Search apps' })
-  await page.getByRole('button', { name: 'Enable Chat' }).focus()
-  await expect(page.getByRole('button', { name: 'Enable Chat' })).toBeFocused()
+  await page.getByRole('button', { name: 'Enable Agent' }).focus()
+  await expect(page.getByRole('button', { name: 'Enable Agent' })).toBeFocused()
   await page.keyboard.press('Control+k')
   await expect(search).toBeFocused()
 

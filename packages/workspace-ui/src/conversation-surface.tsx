@@ -576,8 +576,8 @@ export function ConversationSurface(props: {
       when={props.channel}
       fallback={
         <WorkspaceEmpty
-          title="Choose a Project or conversation"
-          detail="Projects keep durable work, Agents, Tasks, and conversation history together."
+          title="Choose a conversation"
+          detail="Each conversation keeps its Agents, threads and history together."
         />
       }
     >

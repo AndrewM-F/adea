@@ -40,7 +40,7 @@ test('packed Plugins catalog keeps touch, failure, focus, and activation states 
   await dialog.getByRole('tab', { name: 'Navigation (1)', exact: true }).click()
   await expect(dialog.getByText(/Order and show the global rail entries/)).toBeVisible()
   await expect(dialog.getByRole('searchbox', { name: 'Search plugins' })).toHaveCount(0)
-  await expect(dialog.getByRole('button', { name: 'Move Chat up' })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Move Agent up' })).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Reset Navigation' })).toBeVisible()
   await expect(dialog.getByText('Active', { exact: true })).toBeVisible()
   await dialog.getByRole('tab', { name: 'Discover', exact: true }).click()

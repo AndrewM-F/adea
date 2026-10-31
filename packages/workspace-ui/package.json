@@ -55,13 +55,6 @@
       "import": "./dist/preferences.js",
       "default": "./dist/preferences.js"
     },
-    "./global-nav-sections": {
-      "types": "./dist/global-nav-sections.d.ts",
-      "solid": "./src/global-nav-sections.tsx",
-      "development": "./src/global-nav-sections.tsx",
-      "import": "./dist/global-nav-sections.js",
-      "default": "./dist/global-nav-sections.js"
-    },
     "./global-workspace-rail": {
       "types": "./dist/global-workspace-rail.d.ts",
       "solid": "./src/global-workspace-rail.tsx",
@@ -75,6 +68,13 @@
       "development": "./src/workspace-breadcrumbs.tsx",
       "import": "./dist/workspace-breadcrumbs.js",
       "default": "./dist/workspace-breadcrumbs.js"
+    },
+    "./agent-threads": {
+      "types": "./dist/agent-threads.d.ts",
+      "solid": "./src/agent-threads.tsx",
+      "development": "./src/agent-threads.tsx",
+      "import": "./dist/agent-threads.js",
+      "default": "./dist/agent-threads.js"
     },
     "./workspace-settings": {
       "types": "./dist/workspace-settings.d.ts",
@@ -103,13 +103,6 @@
       "development": "./src/create-workspace-dialogs.tsx",
       "import": "./dist/create-workspace-dialogs.js",
       "default": "./dist/create-workspace-dialogs.js"
-    },
-    "./create-project-flow": {
-      "types": "./dist/create-project-flow.d.ts",
-      "solid": "./src/create-project-flow.ts",
-      "development": "./src/create-project-flow.ts",
-      "import": "./dist/create-project-flow.js",
-      "default": "./dist/create-project-flow.js"
     },
     "./rail-preferences": {
       "types": "./dist/rail-preferences.d.ts",
@@ -167,12 +160,12 @@
       "import": "./dist/workspace-apps.js",
       "default": "./dist/workspace-apps.js"
     },
-    "./project-share-dialog": {
-      "types": "./dist/project-share-dialog.d.ts",
-      "solid": "./src/project-share-dialog.tsx",
-      "development": "./src/project-share-dialog.tsx",
-      "import": "./dist/project-share-dialog.js",
-      "default": "./dist/project-share-dialog.js"
+    "./project-share": {
+      "types": "./dist/project-share.d.ts",
+      "solid": "./src/project-share.tsx",
+      "development": "./src/project-share.tsx",
+      "import": "./dist/project-share.js",
+      "default": "./dist/project-share.js"
     },
     "./app-library-page": {
       "types": "./dist/app-library-page.d.ts",

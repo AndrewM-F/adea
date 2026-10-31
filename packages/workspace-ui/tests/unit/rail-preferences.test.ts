@@ -15,7 +15,7 @@ import {
 } from '../../src/rail-preferences'
 
 const items: readonly RailItem[] = [
-  ...railItemsForViews(['virtual', 'chat', 'dev']),
+  ...railItemsForViews(['virtual', 'agent', 'dev']),
   { id: 'app:roadmap', label: 'Roadmap', kind: 'optional-app' },
 ]
 
@@ -31,11 +31,11 @@ describe('rail preferences', () => {
   test('defaults keep the canonical core-view order and hide nothing', () => {
     expect(defaultRailPreferences).toEqual({
       version: 1,
-      order: ['chat', 'dev'],
+      order: ['agent', 'dev'],
       hidden: [],
     })
     expect(resolveRailItems(defaultRailPreferences, items).map((item) => item.id)).toEqual([
-      'chat',
+      'agent',
       'dev',
       'virtual',
       'app:roadmap',
@@ -44,41 +44,41 @@ describe('rail preferences', () => {
 
   test('ordering follows the stored order with unrecorded items appended', () => {
     const resolved = resolveRailItems(
-      { version: 1, order: ['dev', 'chat', 'virtual'], hidden: [] },
+      { version: 1, order: ['dev', 'agent', 'virtual'], hidden: [] },
       items
     )
-    expect(resolved.map((item) => item.id)).toEqual(['dev', 'chat', 'virtual', 'app:roadmap'])
+    expect(resolved.map((item) => item.id)).toEqual(['dev', 'agent', 'virtual', 'app:roadmap'])
   })
 
   test('unknown contributions preserved in the record keep their position', () => {
     const resolved = resolveRailItems(
-      { version: 1, order: ['chat', 'app:future', 'dev'], hidden: [] },
-      railItemsForViews(['virtual', 'chat', 'dev'])
+      { version: 1, order: ['agent', 'app:future', 'dev'], hidden: [] },
+      railItemsForViews(['virtual', 'agent', 'dev'])
     )
-    expect(resolved.map((item) => item.id)).toEqual(['chat', 'dev', 'virtual'])
+    expect(resolved.map((item) => item.id)).toEqual(['agent', 'dev', 'virtual'])
   })
 
   test('hidden items drop out, but the active view never disappears', () => {
-    const hidden = setRailItemHidden(defaultRailPreferences, 'chat', true)
+    const hidden = setRailItemHidden(defaultRailPreferences, 'agent', true)
     expect(resolveRailItems(hidden, items, 'dev').map((item) => item.id)).toEqual([
       'dev',
       'virtual',
       'app:roadmap',
     ])
-    // Chat is active: it stays visible despite being hidden.
-    expect(resolveRailItems(hidden, items, 'chat').map((item) => item.id)).toContain('chat')
+    // Agent is active: it stays visible despite being hidden.
+    expect(resolveRailItems(hidden, items, 'agent').map((item) => item.id)).toContain('agent')
   })
 
   test('reorder swaps neighbors and preserves unknown trailing ids', () => {
     const preferences = {
       version: 1 as const,
-      order: ['virtual', 'chat', 'dev', 'app:future'],
+      order: ['virtual', 'agent', 'dev', 'app:future'],
       hidden: [] as readonly string[],
     }
     expect(reorderRailItems(preferences, 'dev', 'up').order).toEqual([
       'virtual',
       'dev',
-      'chat',
+      'agent',
       'app:future',
     ])
     expect(reorderRailItems(preferences, 'virtual', 'up')).toBe(preferences)
@@ -88,16 +88,16 @@ describe('rail preferences', () => {
   test('reorder crosses disabled and unknown entries while preserving their slots', () => {
     const preferences = {
       version: 1 as const,
-      order: ['virtual', 'chat', 'app:future', 'dev'],
-      hidden: ['chat'],
+      order: ['virtual', 'agent', 'app:future', 'dev'],
+      hidden: ['agent'],
     }
     const enabledIds = ['virtual', 'dev']
     const moved = reorderRailItems(preferences, 'dev', 'up', enabledIds)
-    expect(moved.order).toEqual(['dev', 'chat', 'app:future', 'virtual'])
+    expect(moved.order).toEqual(['dev', 'agent', 'app:future', 'virtual'])
     expect(moved.hidden).toBe(preferences.hidden)
     expect(reorderRailItems(moved, 'dev', 'up', ['dev', 'virtual'])).toBe(moved)
     expect(reorderRailItems(moved, 'virtual', 'down', ['dev', 'virtual'])).toBe(moved)
-    expect(reorderRailItems(preferences, 'chat', 'up', enabledIds)).toBe(preferences)
+    expect(reorderRailItems(preferences, 'agent', 'up', enabledIds)).toBe(preferences)
     expect(reorderRailItems(moved, 'dev', 'down', ['dev', 'virtual']).order).toEqual(
       preferences.order
     )
@@ -106,40 +106,42 @@ describe('rail preferences', () => {
   test('a drop places the view directly before or after its target', () => {
     const preferences = {
       version: 1 as const,
-      order: ['virtual', 'chat', 'dev'],
+      order: ['virtual', 'agent', 'dev'],
       hidden: [] as readonly string[],
     }
     expect(reorderRailItemsRelativeTo(preferences, 'dev', 'virtual').order).toEqual([
       'dev',
       'virtual',
-      'chat',
+      'agent',
     ])
     expect(reorderRailItemsRelativeTo(preferences, 'virtual', 'dev', 'after').order).toEqual([
-      'chat',
+      'agent',
       'dev',
       'virtual',
     ])
     // A drop on itself, an unknown target, or an unrecorded id changes nothing.
-    expect(reorderRailItemsRelativeTo(preferences, 'chat', 'chat')).toBe(preferences)
-    expect(reorderRailItemsRelativeTo(preferences, 'chat', 'missing')).toBe(preferences)
-    expect(reorderRailItemsRelativeTo(preferences, 'missing', 'chat')).toBe(preferences)
+    expect(reorderRailItemsRelativeTo(preferences, 'agent', 'agent')).toBe(preferences)
+    expect(reorderRailItemsRelativeTo(preferences, 'agent', 'missing')).toBe(preferences)
+    expect(reorderRailItemsRelativeTo(preferences, 'missing', 'agent')).toBe(preferences)
   })
 
   test('a drop preserves hidden and unknown entries around the moved slot', () => {
     const preferences = {
       version: 1 as const,
-      order: ['virtual', 'chat', 'app:future', 'dev'],
-      hidden: ['chat'] as readonly string[],
+      order: ['virtual', 'agent', 'app:future', 'dev'],
+      hidden: ['agent'] as readonly string[],
     }
     const moved = reorderRailItemsRelativeTo(preferences, 'dev', 'virtual', 'after')
-    expect(moved.order).toEqual(['virtual', 'dev', 'chat', 'app:future'])
+    expect(moved.order).toEqual(['virtual', 'dev', 'agent', 'app:future'])
     expect(moved.hidden).toBe(preferences.hidden)
   })
 
   test('rail move announcements describe the landing position or the no-op', () => {
-    expect(railMoveAnnouncement('Chat view', 2, 3, true)).toBe('Chat view moved to position 2 of 3')
-    expect(railMoveAnnouncement('Chat view', 1, 3, false)).toBe(
-      'Chat view is already at position 1 of 3'
+    expect(railMoveAnnouncement('Agent view', 2, 3, true)).toBe(
+      'Agent view moved to position 2 of 3'
+    )
+    expect(railMoveAnnouncement('Agent view', 1, 3, false)).toBe(
+      'Agent view is already at position 1 of 3'
     )
   })
 
@@ -159,7 +161,7 @@ describe('rail preferences', () => {
 
   test('a record missing a core id is completed, never truncated', () => {
     const normalized = normalizeRailPreferences({ version: 1, order: ['dev'], hidden: [] })
-    expect(normalized.value.order).toEqual(['dev', 'chat'])
+    expect(normalized.value.order).toEqual(['dev', 'agent'])
   })
 
   test('storage round-trips and a blocked or corrupt store degrades to defaults', () => {

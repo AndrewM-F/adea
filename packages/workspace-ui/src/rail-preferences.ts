@@ -3,7 +3,7 @@ import type { WorkspaceView } from './workspace-view-toggle'
 /**
  * Global rail customization (Dev Runtime spec, "Appearance and App Library"):
  * ordering and visibility of the rail's view entries, persisted as a
- * versioned record. Chat/Dev are default core views — hideable only
+ * versioned record. Agent/Dev are default core views — hideable only
  * while inactive and always recoverable via App Library or Reset Navigation;
  * optional app contributions ride the same record and are preserved even when
  * the contribution itself is unknown to this build.
@@ -34,12 +34,12 @@ export const RAIL_PREFERENCES_QUARANTINE_KEY = 'adea:rail-preferences:quarantine
  */
 export const defaultRailPreferences: RailPreferencesV1 = Object.freeze({
   version: 1,
-  order: Object.freeze(['chat', 'dev']),
+  order: Object.freeze(['agent', 'dev']),
   hidden: Object.freeze([]),
 })
 
 export function railItemsForViews(
-  views: readonly WorkspaceView[] = ['chat', 'dev']
+  views: readonly WorkspaceView[] = ['agent', 'dev']
 ): readonly RailItem[] {
   return views.map((view) => ({
     id: view,
@@ -50,7 +50,7 @@ export function railItemsForViews(
 
 const VIEW_LABELS: Record<string, string> = {
   virtual: 'Virtual view',
-  chat: 'Chat view',
+  agent: 'Agent view',
   dev: 'Dev view',
 }
 

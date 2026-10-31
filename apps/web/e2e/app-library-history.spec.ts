@@ -24,7 +24,7 @@ async function mockWorkspaceBootstrap(page: Page) {
       // Explicit existing-user choices: Chat and Dev on the rail; Kanban is hidden so it can be enabled in place.
       localStorage.setItem(
         'adea:rail-preferences:v1',
-        JSON.stringify({ version: 1, order: ['chat', 'dev', 'kanban'], hidden: ['kanban'] })
+        JSON.stringify({ version: 1, order: ['agent', 'dev', 'kanban'], hidden: ['kanban'] })
       )
       sessionStorage.setItem('adea:e2e-initialized', 'true')
     }
@@ -74,7 +74,7 @@ const railButton = (page: Page, name: string) =>
   page
     .getByRole('navigation', { name: 'Adea navigation' })
     .getByRole('button', { name, exact: true })
-const chatRail = (page: Page) => railButton(page, 'Chat view')
+const chatRail = (page: Page) => railButton(page, 'Agent view')
 const devRail = (page: Page) => railButton(page, 'Dev view')
 const libraryRail = (page: Page) => railButton(page, 'App Library')
 
@@ -95,7 +95,7 @@ test('an app opened from the library is a history step: Back returns to the libr
   await openLibrary(page)
   await expect(devRail(page)).not.toHaveAttribute('aria-pressed', 'true')
 
-  await page.getByRole('button', { name: 'Open Chat', exact: true }).click()
+  await page.getByRole('button', { name: 'Open Agent', exact: true }).click()
   await expect(page).not.toHaveURL(/app=library/)
   await expect(page).not.toHaveURL(/view=dev/)
   await expect(chatRail(page)).toHaveAttribute('aria-pressed', 'true')
@@ -139,8 +139,8 @@ test('disabling the open destination from the library adds no history step, and 
 
   await openLibrary(page)
   // Chat is the requested destination; hiding it is a recorded change that must not dismiss the library.
-  await page.getByRole('button', { name: 'Disable Chat', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Enable Chat', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Disable Agent', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Enable Agent', exact: true })).toBeVisible()
   await expect(page).toHaveURL(/app=library/)
   await expect(libraryRail(page)).toHaveAttribute('aria-pressed', 'true')
 
