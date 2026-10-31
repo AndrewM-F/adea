@@ -1,16 +1,18 @@
-// The main machine's open questions about members' sessions. The keyring loop asks one at a time
-// and waits; the app window lists what is waiting and answers it, so the person decides in the app
-// beside both fingerprints instead of in a native box.
+// The main machine's open approval questions (members' sessions today, more request kinds later).
+// The keyring loop asks one at a time and waits; the app window lists what is waiting and answers
+// it, so the person decides in the app beside both fingerprints instead of in a native box.
 import type { RelaySessionApprovalPrompt } from './relay-keyring'
+
+/** Any request the queue can hold; each kind carries its own fields beside `requestId`. */
+export type RelayApprovalPrompt = Readonly<{ requestId: string }>
 
 /** How long a question waits before it is declined; the session asks again on its own. */
 export const RELAY_APPROVAL_TIMEOUT_MS = 10 * 60_000
 
-export function createRelayApprovalQueue(options: Readonly<{ timeoutMs?: number }> = {}) {
-  const waiting = new Map<
-    string,
-    { prompt: RelaySessionApprovalPrompt; settle: (approved: boolean) => void }
-  >()
+export function createRelayApprovalQueue<
+  Prompt extends RelayApprovalPrompt = RelaySessionApprovalPrompt,
+>(options: Readonly<{ timeoutMs?: number }> = {}) {
+  const waiting = new Map<string, { prompt: Prompt; settle: (approved: boolean) => void }>()
   const settle = (requestId: string, approved: boolean) => {
     const entry = waiting.get(requestId)
     if (!entry) return false
@@ -20,7 +22,7 @@ export function createRelayApprovalQueue(options: Readonly<{ timeoutMs?: number 
   }
   return {
     /** Asks the person and resolves with their answer; no answer in time is a decline. */
-    confirm(prompt: RelaySessionApprovalPrompt): Promise<boolean> {
+    confirm(prompt: Prompt): Promise<boolean> {
       // A request asked again replaces its earlier question, which is declined.
       settle(prompt.requestId, false)
       return new Promise<boolean>((resolve) => {
@@ -38,7 +40,7 @@ export function createRelayApprovalQueue(options: Readonly<{ timeoutMs?: number 
       })
     },
     /** The requests waiting now, oldest first. */
-    list(): readonly RelaySessionApprovalPrompt[] {
+    list(): readonly Prompt[] {
       return [...waiting.values()].map((entry) => entry.prompt)
     },
     /** Answers one waiting request; false when it is no longer waiting. */

@@ -23,7 +23,7 @@ import {
 import { isAppIconVariant, type AppIconVariant } from './app-icon'
 import { loadDeviceKey } from './device-key'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
-import type { RelaySessionApprovalPrompt } from './pi-device/relay-keyring'
+import type { RelayApprovalPrompt } from './pi-device/relay-approval-queue'
 import {
   MemoryStoreError,
   assertMemoryWorkspaceId,
@@ -188,11 +188,12 @@ export function createCommandSurface(
      */
     updates?: DesktopUpdater
     /**
-     * Members' sessions waiting for this main machine's approval (`relay_session_approvals_*`).
+     * Requests waiting for this main machine's approval (`relay_approvals_list`,
+     * `relay_approval_answer`), whatever their kind.
      * Absent, nothing is waiting and every answer is refused.
      */
     relayApprovals?: Readonly<{
-      list(): readonly RelaySessionApprovalPrompt[]
+      list(): readonly RelayApprovalPrompt[]
       answer(requestId: string, approved: boolean): boolean
     }>
   }
@@ -564,11 +565,10 @@ export function createCommandSurface(
       )
       return null
     },
-    // App metadata for the client's version surface.
-    // A member's session asks for this workspace's keys; the person answers in the app after
-    // comparing both fingerprints.
-    relay_session_approvals_list: () => options?.relayApprovals?.list() ?? [],
-    relay_session_approval_answer: (args) => {
+    // A request for this workspace's keys waits on this machine; the person answers in the app
+    // after comparing both fingerprints.
+    relay_approvals_list: () => options?.relayApprovals?.list() ?? [],
+    relay_approval_answer: (args) => {
       const requestId = args?.requestId
       if (typeof requestId !== 'string' || typeof args?.approved !== 'boolean')
         throw new Error('relay_approval_invalid')
@@ -576,6 +576,7 @@ export function createCommandSurface(
         throw new Error('relay_approval_not_waiting')
       return null
     },
+    // App metadata for the client's version surface.
     adea_app_version: () => APP_VERSION,
   }
 
