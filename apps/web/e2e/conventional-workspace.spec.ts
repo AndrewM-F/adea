@@ -14,6 +14,7 @@ import axe from 'axe-core'
 // The visual helpers install transition suppression for every capture; see
 // helpers/visual.ts for the race this closes.
 import { expect, test, type Locator, type Page } from './helpers/visual'
+import { workspaceSwitcher, workspaceSwitcherName } from './helpers/workspace-switcher'
 
 import {
   accentRolesForSelection,
@@ -54,11 +55,29 @@ const workspaceNav = (scope: Page | Locator) =>
   scope.getByRole('navigation', { name: 'Conversations' })
 // The workspace is chosen in the top bar; the sidebar below only holds the
 // selected workspace's own projects and conversations.
-const workspaceSwitcher = (page: Page, current?: string) =>
-  page.getByRole('button', {
-    name: current ? `Switch workspace, current: ${current}` : /^Switch workspace, current:/,
-    exact: current ? true : undefined,
+test('workspace selection locators preserve the visible choice when a mark contributes to its name', async ({
+  page,
+}) => {
+  await page.setContent(`
+    <button data-slot="workspace-switcher" aria-labelledby="action mark name">
+      <span id="action">Switch workspace, current:</span>
+      <span id="mark" aria-hidden="true"><svg role="img" aria-label="Work"></svg></span>
+      <span id="name">Work</span>
+    </button>
+  `)
+  const selected = workspaceSwitcher(page, 'Work')
+  await expect(selected).toHaveAccessibleName('Switch workspace, current: Work Work')
+  await expect(selected).toHaveAccessibleName(workspaceSwitcherName('Work'))
+  await expect(workspaceSwitcher(page, 'Other')).toHaveCount(0)
+  await page.locator('#name').evaluate((element) => {
+    element.textContent = 'Work (A+B)'
   })
+  await expect(workspaceSwitcher(page, 'Work')).toHaveCount(0)
+  await expect(workspaceSwitcher(page, 'Work (A+B)')).toHaveAccessibleName(
+    workspaceSwitcherName('Work (A+B)')
+  )
+})
+
 const switchWorkspace = async (page: Page, name: string) => {
   await workspaceSwitcher(page).click()
   await page.getByRole('menuitemradio', { name: new RegExp(`^${name}( |$)`) }).click()
@@ -4018,10 +4037,7 @@ test('top bar keeps the workspace selector and trailing controls inside a 390px 
     name: /^(Expand|Collapse) threads$/,
   })
 
-  await expect(workspaceSelector).toHaveAttribute(
-    'aria-label',
-    `Switch workspace, current: ${currentWorkspace.name}`
-  )
+  await expect(workspaceSelector).toHaveAccessibleName(workspaceSwitcherName(currentWorkspace.name))
   await expect(notifications).toBeDisabled()
   for (const [name, control, interactive] of [
     ['workspace selector', workspaceSelector, true],
@@ -4064,6 +4080,8 @@ test('top bar keeps the workspace selector and trailing controls inside a 390px 
 })
 
 async function expectWorkspaceSwitcherChrome(selector: Locator) {
+  const current = await selector.locator(':scope > span.truncate').innerText()
+  await expect(selector).toHaveAccessibleName(workspaceSwitcherName(current))
   await expect
     .poll(
       () =>
@@ -4090,8 +4108,7 @@ async function expectWorkspaceSwitcherChrome(selector: Locator) {
             markBox.top >= button.top &&
             markBox.bottom <= button.bottom &&
             caretBox.top >= button.top &&
-            caretBox.bottom <= button.bottom &&
-            element.getAttribute('aria-label') === `Switch workspace, current: ${label.textContent}`
+            caretBox.bottom <= button.bottom
           )
         }),
       {
@@ -4194,10 +4211,7 @@ test('desktop workspace selector fits its navigation track before focus', async 
           )
           .toBe(true)
         await expectWorkspaceSwitcherChrome(selector)
-        await expect(selector).toHaveAttribute(
-          'aria-label',
-          `Switch workspace, current: ${currentWorkspace.name}`
-        )
+        await expect(selector).toHaveAccessibleName(workspaceSwitcherName(currentWorkspace.name))
         // The shared bar's divider sits on the sidebar's edge while it is open, so the
         // title follows the divider rather than holding one position.
         expect(

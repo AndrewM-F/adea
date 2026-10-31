@@ -1,3 +1,4 @@
+import { workspaceSwitcher } from './helpers/workspace-switcher'
 // Deep-linkable selection ownership: view, scene, and workspace switches.
 //
 // The router's search params own deep-linkable selection (issue #616): a scene
@@ -93,8 +94,7 @@ async function openWorkspaceNavigation(page: Page, url: string) {
 
 // The top bar's switcher names the active workspace; choosing another from its
 // menu switches to it.
-const activeWorkspaceHeading = (page: Page, name: string) =>
-  page.getByRole('button', { name: `Switch workspace, current: ${name}`, exact: true })
+
 const switchWorkspaceTo = async (page: Page, name: string) => {
   await page.getByRole('button', { name: /^Switch workspace, current:/ }).click()
   await page.getByRole('menuitemradio', { name: new RegExp(`^${name}(?: |$)`) }).click()
@@ -103,7 +103,7 @@ const switchWorkspaceTo = async (page: Page, name: string) => {
 test('a scene deep link opens the workspace with that scene', async ({ page }) => {
   await mockTwoWorkspaceBootstrap(page)
   await openWorkspaceNavigation(page, '/?scene=home')
-  await expect(activeWorkspaceHeading(page, 'Home')).toBeVisible()
+  await expect(workspaceSwitcher(page, 'Home')).toBeVisible()
   // The deep link's scene survives reconciliation: the URL keeps the fact.
   await expect(page).toHaveURL(/scene=home/)
   await expect(page).not.toHaveURL(/scene=work/)
@@ -120,21 +120,21 @@ test('a scene-less URL reconciles to the active workspace scene', async ({ page 
 test('switching workspaces updates the scene with one navigation', async ({ page }) => {
   await mockTwoWorkspaceBootstrap(page)
   await openWorkspaceNavigation(page, '/')
-  await expect(activeWorkspaceHeading(page, 'Work')).toBeVisible()
+  await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
 
   await switchWorkspaceTo(page, 'Home')
-  await expect(activeWorkspaceHeading(page, 'Home')).toBeVisible()
+  await expect(workspaceSwitcher(page, 'Home')).toBeVisible()
   await expect(page).toHaveURL(/scene=home/)
 
   await switchWorkspaceTo(page, 'Work')
-  await expect(activeWorkspaceHeading(page, 'Work')).toBeVisible()
+  await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
   await expect(page).toHaveURL(/scene=work/)
 })
 
 test('a workspace deep link switches and the scene follows the destination', async ({ page }) => {
   await mockTwoWorkspaceBootstrap(page)
   await openWorkspaceNavigation(page, `/?workspace=${homeWorkspace.id}`)
-  await expect(activeWorkspaceHeading(page, 'Home')).toBeVisible()
+  await expect(workspaceSwitcher(page, 'Home')).toBeVisible()
   // The consumed `?workspace=` param is stripped and the scene reconciles to
   // the destination workspace.
   await expect(page).not.toHaveURL(/workspace=/)
@@ -222,7 +222,7 @@ test('a scoped channel link keeps its workspace guard until the target channels 
 
   await openWorkspaceNavigation(page, `/?workspace=${homeWorkspace.id}&channel=${homeChannelId}`)
   // The switch settles while the target channels are held: the guard is still in the URL.
-  await expect(activeWorkspaceHeading(page, 'Home')).toBeVisible()
+  await expect(workspaceSwitcher(page, 'Home')).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`workspace=${homeWorkspace.id}`))
   await expect(page).toHaveURL(new RegExp(`channel=${homeChannelId}`))
 
@@ -277,7 +277,7 @@ test('a scoped task link keeps its workspace guard until the target tasks land',
   ])
 
   await openWorkspaceNavigation(page, `/?workspace=${homeWorkspace.id}&task=${homeTaskId}`)
-  await expect(activeWorkspaceHeading(page, 'Home')).toBeVisible()
+  await expect(workspaceSwitcher(page, 'Home')).toBeVisible()
   await expect(page).toHaveURL(new RegExp(`workspace=${homeWorkspace.id}`))
   await expect(page).toHaveURL(new RegExp(`task=${homeTaskId}`))
 

@@ -300,7 +300,7 @@ for (const hostPlatform of ['web', 'desktop'] as const) {
               }
             )
             .toBe(true)
-          await expect(selector).toHaveAttribute('aria-label', /^Switch workspace, current: .+/)
+          await expect(selector).toHaveAccessibleName(/^Switch workspace, current: .+/)
           // SCM owns the actual search in the view-actions Portal, after the
           // divider. When that group overflows, the shared focus bridge reveals it.
           const divider = await bounds(

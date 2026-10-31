@@ -50,15 +50,15 @@
     "@adea-ai/spatial": "workspace:*",
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.149.0",
+    "@adea-ai/ui": "0.149.5",
     "@adea-ai/workspace-nav": "workspace:*",
     "@adea-ai/workspace-ui": "workspace:*",
     "@tanstack/solid-query": "^5.104.1",
     "@tanstack/solid-router": "1.170.38",
     "@tanstack/solid-start": "1.168.57",
-    "lucide-solid": "^1.51.0",
+    "lucide-solid": "^1.65.0",
     "server-only": "^0.0.1",
-    "solid-js": "^1.9.15"
+    "solid-js": "^1.9.18"
   },
   "devDependencies": {
     "@babel/parser": "^8.0.7",
