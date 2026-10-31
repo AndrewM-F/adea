@@ -256,7 +256,7 @@
     "@adea-ai/spatial": "workspace:*",
     "@adea-ai/state": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.149.5",
+    "@adea-ai/ui": "0.149.7",
     "@adea-ai/workspace-nav": "workspace:*",
     "lucide-solid": "^1.65.0",
     "solid-js": "^1.9.18"

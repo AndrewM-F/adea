@@ -106,7 +106,8 @@ test('keeps the boot badge seed while delaying the visual dialog until first ope
 })
 
 for (const selection of ['pointer', 'keyboard'] as const) {
-  for (const dismissal of ['Close', 'Escape'] as const) {
+  // The footer action is "Close"; the corner icon is named for the dialog.
+  for (const dismissal of ['Close', 'Close version and updates', 'Escape'] as const) {
     test(`Updates ${selection} selection restores its trigger after ${dismissal} and reopening`, async ({
       page,
     }) => {
@@ -135,9 +136,8 @@ for (const selection of ['pointer', 'keyboard'] as const) {
         const dialog = page.getByRole('dialog', { name: 'Version & updates', exact: true })
         await expect(dialog).toBeVisible()
         await expect(page.locator('#updates-opener')).toHaveText('User settings')
-        if (dismissal === 'Close')
-          await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-        else await page.keyboard.press('Escape')
+        if (dismissal === 'Escape') await page.keyboard.press('Escape')
+        else await dialog.getByRole('button', { name: dismissal, exact: true }).click()
         await expect(dialog).toHaveCount(0)
         await expect(trigger).toBeFocused()
       }
