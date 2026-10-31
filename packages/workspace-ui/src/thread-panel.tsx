@@ -104,11 +104,7 @@ export function ThreadPanel(props: {
   })
   // Keyed by message id: a refetched page updates rows in place instead of
   // remounting the reply list on every new object identity.
-  const replyRows = keyedRows(
-    replyList,
-    (message) => message.id,
-    sameShownMessage
-  )
+  const replyRows = keyedRows(replyList, (message) => message.id, sameShownMessage)
 
   const submit = async (submission: ComposerSubmission) => {
     const created = await createMessage.mutateAsync({
