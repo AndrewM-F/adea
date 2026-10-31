@@ -88,9 +88,9 @@ describe('qualified cache publication for validation', () => {
   })
 
   test('uses the pinned setup namespace and archive path list, not the proof-only namespace', () => {
-    // The pinned 1.53.6 setup action retains the validated cache blob and broad restore prefix.
+    // The pinned 1.53.7 setup action retains the validated cache blob and broad restore prefix.
     expect(readFileSync(join(root, '.github/code-foundry.yml'), 'utf8')).toMatch(
-      /^runtime_ref: b89528ffd6d25346d0f3b5842761e849913f0b10$/m
+      /^runtime_ref: 1a857acff43e593b45176a1d008e366a3d5bd862$/m
     )
     const prefix = `vite-plus-v1-\${{ runner.os }}-\${{ runner.arch }}-nodev${manifest.engines.node}-bun${manifest.packageManager.replace('bun@', '')}-vp${manifest.devDependencies['vite-plus']}-`
     expect(publication).toContain(`key: ${prefix}qualified-`)
