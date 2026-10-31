@@ -71,9 +71,12 @@ async function primaryMachineCall(input: {
 }
 
 /**
- * Once this browser's relay is approved, runs the workspace on its main machine: lead turns and
+ * Once this browser's relay is approved, opens the workspace's sealed history with the content key
+ * its main machine wrapped to this session, and runs the workspace on that machine: lead turns and
  * their children are driven there and recorded on Adea, Octy's prompts and answers cross Adea
- * sealed, and model connections are read and changed there, where the provider keys live. Returns whether the machine now serves them.
+ * sealed, and model connections are read and changed there, where the provider keys live. History
+ * opens from the key alone, so it does not wait for, or depend on, the machine being reachable.
+ * Returns whether this browser now opens sealed history.
  */
 export async function connectMachine(input: {
   client: AgentHqApiClient
@@ -82,57 +85,50 @@ export async function connectMachine(input: {
   canManage: () => Promise<boolean>
   session?: MachineRelaySession
 }): Promise<boolean> {
-  const disconnect = () => {
+  const onAdea = () => {
     input.client.useMachineModelConnections(input.workspaceId, null)
     input.client.useMachineLeadTurns(input.workspaceId, null)
     input.client.useMachineLeadEvents(input.workspaceId, null)
-    input.client.useMachineContent(input.workspaceId, null)
-    return false
   }
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
   // A browser that never trusted a main machine stays quiet: no key, no request.
   const approval = (await session.pinned()) ? await session.approval() : null
-  if (approval?.state !== 'approved') return disconnect()
+  if (approval?.state !== 'approved') {
+    onAdea()
+    input.client.useMachineContent(input.workspaceId, null)
+    return false
+  }
+  const workspaceId = approval.keyring.workspaceId
+  const { createRelayContent } = await import('@adea-ai/api-client/relay-content')
+  const content = createRelayContent({ session, workspaceId })
+  input.client.useMachineContent(input.workspaceId, content)
   const { keyId } = await session.identity()
   // A member approved to read history only opens sealed messages; it never commands a machine.
   if (approval.keyring.entries.find((entry) => entry.senderKeyId === keyId)?.scope === 'content') {
-    const { createRelayContent } = await import('@adea-ai/api-client/relay-content')
-    input.client.useMachineModelConnections(input.workspaceId, null)
-    input.client.useMachineLeadTurns(input.workspaceId, null)
-    input.client.useMachineContent(
-      input.workspaceId,
-      createRelayContent({ session, workspaceId: approval.keyring.workspaceId })
-    )
+    onAdea()
     return true
   }
-  const [
-    call,
-    { createRelayModelConnections },
-    { createRelayLeadClient },
-    { createRelayLeadTurn },
-    { createRelayContent },
-    canManage,
-  ] = await Promise.all([
-    primaryMachineCall({ ...input, session, keyring: approval.keyring }),
-    import('@adea-ai/api-client/relay-model-connections'),
-    import('@adea-ai/api-client/relay-lead'),
-    import('@adea-ai/api-client/relay-lead-turn'),
-    import('@adea-ai/api-client/relay-content'),
-    input.canManage(),
-  ])
-  if (!call) return disconnect()
-  const workspaceId = approval.keyring.workspaceId
+  const [call, { createRelayModelConnections }, { createRelayLeadClient }, { createRelayLeadTurn }] =
+    await Promise.all([
+      primaryMachineCall({ ...input, session, keyring: approval.keyring }).catch(() => null),
+      import('@adea-ai/api-client/relay-model-connections'),
+      import('@adea-ai/api-client/relay-lead'),
+      import('@adea-ai/api-client/relay-lead-turn'),
+    ])
+  if (!call) {
+    onAdea()
+    return true
+  }
   input.client.useMachineModelConnections(
     input.workspaceId,
     createRelayModelConnections({
       call,
       workspaceId,
       adeaWorkspaceId: input.workspaceId,
-      canManage,
+      canManage: await input.canManage(),
     })
   )
   // Octy prompts are sealed for the machine, and sealed messages and turn events open here.
-  const content = createRelayContent({ session, workspaceId })
   const lead = createRelayLeadClient({ call, workspaceId, content })
   input.client.useMachineLeadTurns(
     input.workspaceId,
@@ -144,6 +140,5 @@ export async function connectMachine(input: {
   )
   // The same client reads a turn's events and answers its questions, sealed here.
   input.client.useMachineLeadEvents(input.workspaceId, lead)
-  input.client.useMachineContent(input.workspaceId, content)
   return true
 }

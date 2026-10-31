@@ -60,14 +60,14 @@ test('an approved browser runs lead turns and model connections on its main mach
   })
   expect(connected).toBe(true)
   expect(host.routed).toEqual([
+    'content:workspace',
     'models:workspace',
     'leads:workspace',
     'events:workspace:function:function',
-    'content:workspace',
   ])
 })
 
-test('without approval or a paired main machine, the workspace stays on Adea', async () => {
+test('without approval, the workspace stays on Adea and opens nothing', async () => {
   const pending = client([paired])
   expect(
     await connectMachine({
@@ -78,6 +78,9 @@ test('without approval or a paired main machine, the workspace stays on Adea', a
     })
   ).toBe(false)
   expect(pending.routed).toEqual(['models:adea', 'leads:adea', 'events:adea', 'content:adea'])
+})
+
+test('an approved browser opens history even when its main machine is unreachable', async () => {
   const unpaired = client([{ ...paired, pairingState: 'revoked' }])
   expect(
     await connectMachine({
@@ -86,8 +89,20 @@ test('without approval or a paired main machine, the workspace stays on Adea', a
       canManage: async () => true,
       session: session('approved'),
     })
-  ).toBe(false)
-  expect(unpaired.routed).toEqual(['models:adea', 'leads:adea', 'events:adea', 'content:adea'])
+  ).toBe(true)
+  expect(unpaired.routed).toEqual(['content:workspace', 'models:adea', 'leads:adea', 'events:adea'])
+  const failing = client([])
+  ;(failing.client as unknown as { listRuntimeNodes: () => Promise<unknown> }).listRuntimeNodes =
+    async () => ({})
+  expect(
+    await connectMachine({
+      client: failing.client,
+      workspaceId: 'workspace',
+      canManage: async () => true,
+      session: session('approved'),
+    })
+  ).toBe(true)
+  expect(failing.routed).toEqual(['content:workspace', 'models:adea', 'leads:adea', 'events:adea'])
 })
 
 test("a member's content-only key opens history but never commands a machine", async () => {
@@ -99,5 +114,5 @@ test("a member's content-only key opens history but never commands a machine", a
     session: session('approved', 'content'),
   })
   expect(connected).toBe(true)
-  expect(host.routed).toEqual(['models:adea', 'leads:adea', 'content:workspace'])
+  expect(host.routed).toEqual(['content:workspace', 'models:adea', 'leads:adea', 'events:adea'])
 })
