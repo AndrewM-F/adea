@@ -2,7 +2,6 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createSignal, For, Show } from 'solid-js'
 
-import { relayApprovalCopy } from './machine-relay'
 import type { RelayApprovalRequest } from './platform'
 import type { RelayAccessState } from './relay-access'
 
@@ -120,19 +119,25 @@ export function ApprovalRequests(props: {
   )
 }
 
+const ACCESS_COPY: Record<Exclude<RelayAccessState, 'approved'>, string> = {
+  pending: "History opens here once the owner's main machine approves this browser.",
+  confirm_primary:
+    'The main machine approved this browser. Compare its code in Settings to open history.',
+  revoked: 'This browser was removed on the main machine. Ask again in Settings to open history.',
+}
+
 /**
  * This browser's side while the owner's main machine has not shared the workspace's history key
  * with it. The key is per workspace, so this sits above every thread rather than in one
  * conversation. Asking and comparing codes happen in Settings, where the session lives.
  */
-export function ApprovalPending(props: { state: RelayAccessState; onReview?: () => void }) {
+export function ApprovalPending(props: {
+  state: Exclude<RelayAccessState, 'approved'>
+  onReview?: () => void
+}) {
   return (
     <section aria-label="History access" class="workspace-threads__requests">
-      <EmptyDescription role="status">
-        {props.state === 'pending'
-          ? "History opens here once the owner's main machine approves this browser."
-          : relayApprovalCopy(props.state)}
-      </EmptyDescription>
+      <EmptyDescription role="status">{ACCESS_COPY[props.state]}</EmptyDescription>
       <Show when={props.onReview}>
         {(review) => (
           <Button size="sm" variant="outline" onClick={() => review()()}>

@@ -2,7 +2,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { RelaySessionApprovalState } from '@adea-ai/api-client/relay-session'
 import { createEffect, createSignal, onCleanup, type Accessor } from 'solid-js'
 
-import { machineRelaySession, type MachineRelaySession } from './machine-relay'
+import type { MachineRelaySession } from './machine-relay'
 
 export type RelayAccessState = RelaySessionApprovalState['state']
 
@@ -13,8 +13,9 @@ export type RelayAccessState = RelaySessionApprovalState['state']
 export function relaySessionAccess(
   client: Pick<AgentHqApiClient, 'relayJson'>,
   workspaceId: string,
-  session: () => Promise<Pick<MachineRelaySession, 'approval'>> = () =>
-    machineRelaySession(client as AgentHqApiClient, workspaceId)
+  // The relay modules load on first use, so the startup bundle stays clear of them.
+  session: () => Promise<Pick<MachineRelaySession, 'approval'>> = async () =>
+    (await import('./machine-relay')).machineRelaySession(client as AgentHqApiClient, workspaceId)
 ): () => Promise<RelayAccessState | null> {
   let opened: Promise<Pick<MachineRelaySession, 'approval'>> | undefined
   return async () => {

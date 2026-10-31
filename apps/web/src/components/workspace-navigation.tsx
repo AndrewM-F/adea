@@ -1820,7 +1820,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                   }
                   access={{
                     state: relayAccess(),
-                    onReview: () => openSettings('connections'),
+                    onReview: () => openSettings('workspace-connections'),
                   }}
                   onOpenSession={
                     resolveWorkspaceApp(railPreferences(), 'dev')?.id === 'dev'
