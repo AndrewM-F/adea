@@ -38,10 +38,19 @@ async function get(request: Request, { params }: Context) {
   const afterSequence = url.searchParams.has('afterSequence')
     ? Number(url.searchParams.get('afterSequence'))
     : undefined
+  const beforeSequence = url.searchParams.has('beforeSequence')
+    ? Number(url.searchParams.get('beforeSequence'))
+    : undefined
+  const tailParameter = url.searchParams.get('tail')
+  const tail = tailParameter === 'true' ? true : undefined
   const limit = url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined
   const threadRootMessageId = url.searchParams.get('threadRootMessageId') ?? undefined
   if (
     (afterSequence !== undefined && (!Number.isSafeInteger(afterSequence) || afterSequence < 0)) ||
+    (beforeSequence !== undefined &&
+      (!Number.isSafeInteger(beforeSequence) || beforeSequence < 1)) ||
+    (tailParameter !== null && tailParameter !== 'true') ||
+    [afterSequence, beforeSequence, tail].filter((value) => value !== undefined).length > 1 ||
     (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) ||
     (threadRootMessageId !== undefined && !isConversationUuid(threadRootMessageId))
   )
@@ -62,7 +71,7 @@ async function get(request: Request, { params }: Context) {
         workspaceId,
         channelId,
         resolution.principal,
-        { afterSequence, limit, threadRootMessageId }
+        { afterSequence, beforeSequence, limit, tail, threadRootMessageId }
       )
       return workspaceJsonResponse(payload, resolution, request, {
         headers: { 'cache-control': 'private, no-store' },
@@ -73,7 +82,7 @@ async function get(request: Request, { params }: Context) {
       workspaceId,
       channelId,
       resolution.principal,
-      { afterSequence, limit, threadRootMessageId }
+      { afterSequence, beforeSequence, limit, tail, threadRootMessageId }
     )
     return workspaceJsonResponse(payload, resolution, request, {
       headers: { 'cache-control': 'private, no-store' },

@@ -105,4 +105,23 @@ describe('conversation API client', () => {
     await client.listMessages('w', 'c', { limit: Number.NaN })
     expect(new URL(request!.url).searchParams.get('limit')).toBe('50')
   })
+
+  test('reads the tail and the page before a sequence, keeping the older-page cursor', async () => {
+    const urls: string[] = []
+    const client = new AgentHqApiClient({
+      baseUrl: '/api',
+      fetchImpl: async (input, init) => {
+        urls.push(new Request(`https://test${input}`, init).url)
+        return Response.json({ messages: [], nextBeforeSequence: 7 })
+      },
+    })
+    const tail = await client.listMessages('w', 'c', { tail: true, limit: 20 })
+    const older = await client.listMessages('w', 'c', { beforeSequence: 7, limit: 20 })
+    expect(urls).toEqual([
+      'https://test/api/v1/workspaces/w/channels/c/messages?tail=true&limit=20',
+      'https://test/api/v1/workspaces/w/channels/c/messages?beforeSequence=7&limit=20',
+    ])
+    expect(tail.nextBeforeSequence).toBe(7)
+    expect(older.nextBeforeSequence).toBe(7)
+  })
 })

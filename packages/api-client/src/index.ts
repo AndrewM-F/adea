@@ -271,7 +271,10 @@ export type ApiGroupAddressRequest = Readonly<{
 }>
 export type ApiMessagePage = Readonly<{
   messages: readonly MessageSummary[]
+  /** More messages follow; read them with `afterSequence`. */
   nextAfterSequence?: number
+  /** Older messages exist (backward pages only); read them with `beforeSequence`. */
+  nextBeforeSequence?: number
 }>
 export type ApiHandoffTargetRequest = Readonly<{
   /** The exact direct session this admission coordinates. */
@@ -1972,13 +1975,20 @@ export class AgentHqApiClient {
     channelId: string,
     options: Readonly<{
       afterSequence?: number
+      /** The page immediately before this sequence (exclusive), returned ascending. */
+      beforeSequence?: number
       limit?: number
+      /** The newest page, returned ascending. */
+      tail?: boolean
       threadRootMessageId?: string
     }> = {}
   ): Promise<ApiMessagePage> {
     const query = new URLSearchParams()
     if (options.afterSequence !== undefined)
       query.set('afterSequence', String(options.afterSequence))
+    if (options.beforeSequence !== undefined)
+      query.set('beforeSequence', String(options.beforeSequence))
+    if (options.tail) query.set('tail', 'true')
     query.set('limit', String(boundedInt(options.limit, 1, 100, 50)))
     if (options.threadRootMessageId) query.set('threadRootMessageId', options.threadRootMessageId)
     const suffix = query.size ? `?${query}` : ''

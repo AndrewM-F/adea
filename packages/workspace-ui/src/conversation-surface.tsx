@@ -10,11 +10,13 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import {
   settledConversationPage,
   useCreateMessageMutation,
+  useFetchMessagePage,
   useMessageListQuery,
   usePrefetchThreadMessages,
 } from '@adea-ai/data'
 import { Info, MailOpen, Search } from 'lucide-solid'
 import {
+  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -23,12 +25,13 @@ import {
   onCleanup,
   onMount,
   Show,
+  untrack,
 } from 'solid-js'
 
 import type { ConversationReadingPosition } from '@adea-ai/ui/components/conversation'
+import { MessageScroller } from '@adea-ai/ui/components/composites/message-scroller'
 import {
   ConversationPane,
-  ConversationSurface as SharedConversationSurface,
   MessageDayDivider,
   ThreadPanel as SharedThreadPanel,
 } from '@adea-ai/ui/components/conversation'
@@ -45,6 +48,7 @@ import {
   type ComposerSubmissionOutcome,
 } from './message-composer'
 import { MessageRow } from './message-row'
+import { withOlderPage, withTailPage } from './transcript-history'
 import { createRowSizeMemory, type RowSizes } from './row-size-memory'
 import { ThreadPanel } from './thread-panel'
 import { WorkspaceEmpty, WorkspaceError, WorkspaceSkeleton } from './workspace-states'
@@ -70,7 +74,6 @@ import type { GroupAddressing } from './group-addressing'
 import type { PrivateContentResolver, TranscriptionProvider } from './platform'
 import { AgentStatusBadge } from './agent-status'
 import { ConversationAvatar } from './conversation-avatar'
-import { Button } from '@adea-ai/ui/components/ui/button'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
 /**
@@ -89,6 +92,7 @@ const transcriptCache = new Map<
     workspaceId: string
     audienceEpoch: number
     messages: readonly MessageSummary[]
+    olderBefore?: number
     readingPosition: ConversationReadingPosition
     rowSizes: RowSizes
   }
@@ -100,6 +104,7 @@ function rememberTranscript(
   audienceEpoch: number,
   channelId: string,
   messages: readonly MessageSummary[],
+  olderBefore: number | undefined,
   readingPosition: ConversationReadingPosition,
   rowSizes: RowSizes
 ) {
@@ -107,7 +112,14 @@ function rememberTranscript(
     return
   const key = `${workspaceId}:${channelId}`
   transcriptCache.delete(key)
-  transcriptCache.set(key, { workspaceId, audienceEpoch, messages, readingPosition, rowSizes })
+  transcriptCache.set(key, {
+    workspaceId,
+    audienceEpoch,
+    messages,
+    olderBefore,
+    readingPosition,
+    rowSizes,
+  })
   while (transcriptCache.size > TRANSCRIPT_CACHE_LIMIT) {
     transcriptCache.delete(transcriptCache.keys().next().value!)
   }
@@ -229,8 +241,13 @@ export function ConversationSurface(props: {
   const [addressing, setAddressing] = createSignal<GroupAddressing>()
   const isActiveGroup = () =>
     props.channel?.kind === 'group' && props.channel.lifecycleState === 'active'
-  const [cursor, setCursor] = createSignal<number | undefined>()
   const [messages, setMessages] = createSignal<readonly MessageSummary[]>([])
+  // The cursor of the page before the oldest loaded message, while older history exists.
+  const [olderBefore, setOlderBefore] = createSignal<number | undefined>()
+  const [loadingOlder, setLoadingOlder] = createSignal(false)
+  // Bumped whenever the shown history is replaced, so an older page in flight
+  // for the previous history is dropped.
+  let historyGeneration = 0
   // Whether the loaded page belongs to this conversation. Solid Query keeps the
   // previous result while the next key is in flight, so a page that only holds
   // another channel's messages must not render as this conversation's history
@@ -243,18 +260,18 @@ export function ConversationSurface(props: {
     () => props.channel?.id
   )
   let lastMarkedRead = ''
+  // The newest page first; live messages refetch it and append. Older history
+  // loads page by page before the oldest loaded sequence.
   const messageQuery = useMessageListQuery(
     props.client,
     () => props.workspaceId,
     () => props.channel?.id,
-    {
-      // An ACCESSOR, not a value: the query resolves it inside its reactive
-      // scope so the cursor reaches the query key. Passing the value read here
-      // captured it once at setup, so "Load newer messages" mutated a signal
-      // nothing observed and no refetch ever happened.
-      afterSequence: () => cursor(),
-      limit: 100,
-    }
+    { limit: 100, tail: true }
+  )
+  const fetchMessagePage = useFetchMessagePage(
+    props.client,
+    () => props.workspaceId,
+    () => props.channel?.id
   )
   const createMessage = useCreateMessageMutation(
     () => props.client,
@@ -296,13 +313,13 @@ export function ConversationSurface(props: {
           loadedAudienceEpoch,
           loadedChannelId,
           messages(),
+          untrack(olderBefore),
           liveReadingPosition,
           rowSizes.snapshot()
         )
       loadedChannelId = channel?.id
       loadedWorkspaceId = props.workspaceId
       loadedAudienceEpoch = epoch
-      setCursor(undefined)
       // Restore the last-known transcript for the incoming channel. The merge
       // below reconciles it with the fresh page when the refetch lands, so the
       // stale copy is a render bridge, not a second source of truth.
@@ -310,6 +327,9 @@ export function ConversationSurface(props: {
       // Before the rows are rebuilt, so each reads its remembered size.
       rowSizes.adopt(cached?.rowSizes)
       setMessages(cached?.messages ?? [])
+      setOlderBefore(cached?.olderBefore)
+      setLoadingOlder(false)
+      historyGeneration++
       liveReadingPosition = cached?.readingPosition ?? { top: 0, following: true }
       setOptimisticMessage(null)
       setPageBelongsToChannel(false)
@@ -323,12 +343,45 @@ export function ConversationSurface(props: {
     const belongs = page.length > 0 || all.length === 0
     setPageBelongsToChannel(belongs)
     if (!belongs) return
-    setMessages((current) => {
-      const merged = new Map(current.map((message) => [message.id, message]))
-      for (const message of page) merged.set(message.id, message)
-      return [...merged.values()].toSorted((left, right) => left.sequence - right.sequence)
+    const next = withTailPage(
+      { messages: untrack(messages), olderBefore: untrack(olderBefore) },
+      { messages: page, nextBeforeSequence: data.nextBeforeSequence }
+    )
+    batch(() => {
+      setMessages(next.messages)
+      setOlderBefore(next.olderBefore)
     })
   })
+
+  // The page before the oldest loaded message. A page that lands after the
+  // conversation or its audience changed belongs to history no longer shown.
+  const loadOlder = async () => {
+    const before = olderBefore()
+    const channelId = props.channel?.id
+    const epoch = audienceEpoch()
+    if (before === undefined || !channelId || loadingOlder()) return
+    const generation = historyGeneration
+    const current = () => generation === historyGeneration
+    setLoadingOlder(true)
+    try {
+      const page = await fetchMessagePage({ beforeSequence: before, limit: 100 })
+      // A tail that restarted the window meanwhile moved the cursor on.
+      if (!current() || olderBefore() !== before || page.conversationAudienceEpoch !== epoch) return
+      const next = withOlderPage(
+        { messages: messages(), olderBefore: before },
+        {
+          messages: page.messages.filter((message) => message.channelId === channelId),
+          nextBeforeSequence: page.nextBeforeSequence,
+        }
+      )
+      batch(() => {
+        setMessages(next.messages)
+        setOlderBefore(next.olderBefore)
+      })
+    } finally {
+      if (current()) setLoadingOlder(false)
+    }
+  }
 
   createEffect(() => {
     const target = props.searchTargetMessageId
@@ -747,11 +800,14 @@ export function ConversationSurface(props: {
           }
           thread={props.threadRootMessageId ? threadPanel : undefined}
         >
-          <SharedConversationSurface
+          <MessageScroller
             data-conventional-transcript=""
             gutter
             ref={setTranscript}
             resetKey={channel().id}
+            hasOlder={olderBefore() !== undefined}
+            loadingOlder={loadingOlder()}
+            onLoadOlder={loadOlder}
             initialReadingPosition={
               cachedTranscript(props.workspaceId, audienceEpoch(), channel().id)?.readingPosition
             }
@@ -846,21 +902,6 @@ export function ConversationSurface(props: {
                       />
                     )}
                   </Show>
-                  <Show
-                    when={settledConversationPage(messageQuery, audienceEpoch())?.nextAfterSequence}
-                  >
-                    {(nextSequence) => (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        class="mx-auto my-3"
-                        disabled={messageQuery.isFetching}
-                        onClick={() => setCursor(nextSequence())}
-                      >
-                        {messageQuery.isFetching ? 'Loading…' : 'Load newer messages'}
-                      </Button>
-                    )}
-                  </Show>
                 </>
               }
             >
@@ -873,7 +914,7 @@ export function ConversationSurface(props: {
                 detail="Messages here are canonical Adea history and remain stable across runtime sessions."
               />
             </Show>
-          </SharedConversationSurface>
+          </MessageScroller>
         </ConversationPane>
       )}
     </Show>

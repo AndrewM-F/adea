@@ -15,12 +15,14 @@ import { portableJsonUtf8ByteLength } from '@adea-ai/types/portable-export'
 import {
   and,
   asc,
+  desc,
   eq,
   exists,
   getTableColumns,
   gt,
   inArray,
   isNull,
+  lt,
   max,
   or,
   sql,
@@ -78,8 +80,12 @@ type MessageRow = typeof messages.$inferSelect
 type MessagePageOptions = Readonly<{
   afterSequence?: number
   authorizationRecordLimit?: number
+  /** Read the page immediately before this sequence (exclusive), newest-first, returned ascending. */
+  beforeSequence?: number
   limit?: number
   now?: string
+  /** Read the newest page (the conversation's tail), returned ascending. */
+  tail?: boolean
   threadRootMessageId?: string
 }>
 
@@ -2182,6 +2188,19 @@ async function listMessagesForUserInSnapshot(
   principal: UserPrincipalRef,
   options: MessagePageOptions & Readonly<{ bodyTextByteBudget?: number }>
 ) {
+  if (
+    options.beforeSequence !== undefined &&
+    (!Number.isSafeInteger(options.beforeSequence) || options.beforeSequence < 1)
+  )
+    throw new RangeError('message page beforeSequence must be a positive safe integer')
+  if (
+    [
+      options.afterSequence !== undefined,
+      options.beforeSequence !== undefined,
+      options.tail,
+    ].filter(Boolean).length > 1
+  )
+    throw new RangeError('message page reads one direction: afterSequence, beforeSequence or tail')
   await requireMembership(database, workspaceId, principal)
   const channel = await requireChannelAccess(
     database,
@@ -2194,21 +2213,28 @@ async function listMessagesForUserInSnapshot(
     options.authorizationRecordLimit
   )
   const limit = Math.min(Math.max(options.limit ?? 50, 1), 100)
+  // Backward pages read newest-first from the tail or from `beforeSequence`,
+  // then return ascending like forward pages.
+  const backward = options.tail === true || options.beforeSequence !== undefined
   const condition = and(
     eq(messages.workspaceId, workspaceId),
     eq(messages.channelId, channelId),
     ...(options.afterSequence !== undefined ? [gt(messages.sequence, options.afterSequence)] : []),
+    ...(options.beforeSequence !== undefined
+      ? [lt(messages.sequence, options.beforeSequence)]
+      : []),
     ...(options.threadRootMessageId
       ? [eq(messages.threadRootMessageId, options.threadRootMessageId)]
       : [])
   )
+  const order = backward ? desc(messages.sequence) : asc(messages.sequence)
   const rows: MessageRow[] =
     options.bodyTextByteBudget === undefined
       ? await database
           .select()
           .from(messages)
           .where(condition)
-          .orderBy(asc(messages.sequence))
+          .orderBy(order)
           .limit(limit + 1)
       : await database
           .select({
@@ -2217,10 +2243,10 @@ async function listMessagesForUserInSnapshot(
           })
           .from(messages)
           .where(condition)
-          .orderBy(asc(messages.sequence))
+          .orderBy(order)
           .limit(limit + 1)
   const hasMore = rows.length > limit
-  const page = rows.slice(0, limit)
+  const page = backward ? rows.slice(0, limit).toReversed() : rows.slice(0, limit)
   const projection = await projectMessageRowsForUser(
     database,
     workspaceId,
@@ -2276,7 +2302,11 @@ async function listMessagesForUserInSnapshot(
           bodyTextWithheldRows: projection.bodyTextWithheldRows!,
           bodyTextWithinByteBudget: projection.bodyTextWithinByteBudget!,
         }),
-    ...(hasMore && page.length ? { nextAfterSequence: page.at(-1)!.sequence } : {}),
+    ...(hasMore && page.length
+      ? backward
+        ? { nextBeforeSequence: page[0]!.sequence }
+        : { nextAfterSequence: page.at(-1)!.sequence }
+      : {}),
   })
 }
 

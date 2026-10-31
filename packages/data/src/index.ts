@@ -222,6 +222,8 @@ export const channelQueryKeys = {
     ['workspaces', workspaceId, 'channels', 'detail', channelId] as const,
   list: (workspaceId: string) => ['workspaces', workspaceId, 'channels', 'list'] as const,
 }
+/** One message page: forward after a sequence, or backward from the tail or before a sequence. */
+export type MessagePageOptions = NonNullable<Parameters<AgentHqApiClient['listMessages']>[2]>
 export const messageQueryKeys = {
   all: (workspaceId: string, channelId: string) =>
     ['workspaces', workspaceId, 'channels', channelId, 'messages'] as const,
@@ -229,11 +231,8 @@ export const messageQueryKeys = {
     ['workspaces', workspaceId, 'messages', 'detail', messageId] as const,
   list: (workspaceId: string, channelId: string) =>
     ['workspaces', workspaceId, 'channels', channelId, 'messages', 'list'] as const,
-  page: (
-    workspaceId: string,
-    channelId: string,
-    options: Readonly<{ afterSequence?: number; limit?: number; threadRootMessageId?: string }>
-  ) => ['workspaces', workspaceId, 'channels', channelId, 'messages', 'list', options] as const,
+  page: (workspaceId: string, channelId: string, options: MessagePageOptions) =>
+    ['workspaces', workspaceId, 'channels', channelId, 'messages', 'list', options] as const,
 }
 export const channelQueryOptions = {
   detail: (client: AgentHqApiClient, workspaceId?: string, channelId?: string) => ({
@@ -268,7 +267,7 @@ export const messageQueryOptions = {
     client: AgentHqApiClient,
     workspaceId?: string,
     channelId?: string,
-    options: Readonly<{ afterSequence?: number; limit?: number; threadRootMessageId?: string }> = {}
+    options: MessagePageOptions = {}
   ) => ({
     queryKey:
       Object.keys(options).length === 0
@@ -1423,8 +1422,9 @@ export function useMessageListQuery(
   workspaceId?: MaybeAccessor<string | undefined>,
   channelId?: MaybeAccessor<string | undefined>,
   options: Readonly<{
-    afterSequence?: MaybeAccessor<number | undefined>
     limit?: number
+    /** Read the newest page; older pages come from `useFetchMessagePage`. */
+    tail?: boolean
     threadRootMessageId?: string
   }> = {},
   queryConfig: Readonly<{
@@ -1432,33 +1432,36 @@ export function useMessageListQuery(
     placeholderData?: () => Awaited<ReturnType<AgentHqApiClient['listMessages']>> | undefined
   }> = {}
 ) {
-  // `afterSequence` is resolved HERE, inside the reactive query scope, so a
-  // paging cursor participates in the query key. It used to be read once while
-  // building a plain options object at component setup, so the key never
-  // changed and "Load newer messages" could not refetch anything.
-  return useQuery(() => {
-    const afterSequence = resolveAccessor(options.afterSequence)
-    const page: Readonly<{
-      afterSequence?: number
-      limit?: number
-      threadRootMessageId?: string
-    }> = {
-      ...(afterSequence !== undefined ? { afterSequence } : {}),
-      ...(options.limit !== undefined ? { limit: options.limit } : {}),
-      ...(options.threadRootMessageId !== undefined
-        ? { threadRootMessageId: options.threadRootMessageId }
-        : {}),
-    }
-    return {
-      ...messageQueryOptions.list(
+  return useQuery(() => ({
+    ...messageQueryOptions.list(
+      client,
+      resolveAccessor(workspaceId),
+      resolveAccessor(channelId),
+      options
+    ),
+    ...(queryConfig.placeholderData ? { placeholderData: queryConfig.placeholderData } : {}),
+  }))
+}
+/**
+ * Fetches one page through the message-page cache, for history a surface loads
+ * on demand (an older page before the oldest loaded sequence). Cached pages are
+ * what on-device search reads, so loaded history stays searchable.
+ */
+export function useFetchMessagePage(
+  client: AgentHqApiClient,
+  workspaceId?: MaybeAccessor<string | undefined>,
+  channelId?: MaybeAccessor<string | undefined>
+) {
+  const queryClient = useQueryClient()
+  return (options: MessagePageOptions) =>
+    queryClient.fetchQuery(
+      messageQueryOptions.list(
         client,
         resolveAccessor(workspaceId),
         resolveAccessor(channelId),
-        page
-      ),
-      ...(queryConfig.placeholderData ? { placeholderData: queryConfig.placeholderData } : {}),
-    }
-  })
+        options
+      )
+    )
 }
 /**
  * Warms the message-page cache for a channel on intent (hover/focus), so the
@@ -1473,7 +1476,9 @@ export function usePrefetchChannelMessages(
   return (channelId: string) => {
     const id = resolveAccessor(workspaceId)
     if (!id) return
-    void queryClient.prefetchQuery(messageQueryOptions.list(client, id, channelId, { limit: 100 }))
+    void queryClient.prefetchQuery(
+      messageQueryOptions.list(client, id, channelId, { limit: 100, tail: true })
+    )
   }
 }
 /**

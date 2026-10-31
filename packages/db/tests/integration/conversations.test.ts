@@ -587,4 +587,51 @@ describe.skipIf(!connectionUrl)('canonical conversations', () => {
     expect(deleted).not.toHaveProperty('bodyText')
     await cleanup(workspace.id, [owner.principal.userId, outsider.principal.userId])
   })
+
+  test('reads the newest page first and pages older history before a sequence, ascending', async () => {
+    const { owner, workspace } = await fixture('Message tail')
+    const channel = await createGroupChannel(connection.db, workspace.id, owner.principal, {
+      idempotencyKey: 'tail-group',
+      title: 'Tail',
+    })
+    const posted = []
+    for (let index = 0; index < 5; index++)
+      posted.push(
+        await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
+          bodyText: `Message ${index}`,
+          idempotencyKey: `tail-message-${index}`,
+          sender: owner.principal,
+        })
+      )
+    const read = (options: Parameters<typeof listMessagesForUser>[4]) =>
+      listMessagesForUser(connection.db, workspace.id, channel.id, owner.principal, options)
+    const ids = (page: Awaited<ReturnType<typeof read>>) => page.messages.map(({ id }) => id)
+
+    const tail = await read({ tail: true, limit: 2 })
+    expect(ids(tail)).toEqual([posted[3]!.id, posted[4]!.id])
+    expect(tail.nextBeforeSequence).toBe(posted[3]!.sequence)
+    expect(tail).not.toHaveProperty('nextAfterSequence')
+
+    const middle = await read({ beforeSequence: tail.nextBeforeSequence, limit: 2 })
+    expect(ids(middle)).toEqual([posted[1]!.id, posted[2]!.id])
+    expect(middle.nextBeforeSequence).toBe(posted[1]!.sequence)
+
+    const oldest = await read({ beforeSequence: middle.nextBeforeSequence, limit: 2 })
+    expect(ids(oldest)).toEqual([posted[0]!.id])
+    expect(oldest).not.toHaveProperty('nextBeforeSequence')
+
+    // A tail that holds the whole conversation says nothing older exists.
+    const whole = await read({ tail: true, limit: 100 })
+    expect(ids(whole)).toEqual(posted.map(({ id }) => id))
+    expect(whole).not.toHaveProperty('nextBeforeSequence')
+    // The body projection is the same one a forward page returns.
+    expect(whole.messages).toEqual((await read({ limit: 100 })).messages)
+
+    for (const beforeSequence of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1])
+      await expect(read({ beforeSequence })).rejects.toThrow(RangeError)
+    await expect(read({ tail: true, afterSequence: 1 })).rejects.toThrow(RangeError)
+    await expect(read({ tail: true, beforeSequence: 3 })).rejects.toThrow(RangeError)
+    await expect(read({ afterSequence: 1, beforeSequence: 3 })).rejects.toThrow(RangeError)
+    await cleanup(workspace.id, [owner.principal.userId])
+  })
 })

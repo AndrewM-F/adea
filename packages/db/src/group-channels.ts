@@ -756,14 +756,21 @@ export async function decideGroupChannelPublicationNow(
  * Join-point-filtered message history for one group channel. Enforcement
  * lives in the shared read (`listMessagesForUser`); this wrapper pins the
  * group and passes the decision instant through. Hidden earlier entries can
- * shorten a page, so clients keep paging with `nextAfterSequence`.
+ * shorten a page, so clients keep paging with `nextAfterSequence` (or
+ * `nextBeforeSequence` when reading back from the tail).
  */
 export async function listGroupChannelMessagesForUser(
   database: AgentHqDatabase,
   workspaceId: string,
   channelId: string,
   principal: UserPrincipalRef,
-  options: Readonly<{ afterSequence?: number; limit?: number; threadRootMessageId?: string }>,
+  options: Readonly<{
+    afterSequence?: number
+    beforeSequence?: number
+    limit?: number
+    tail?: boolean
+    threadRootMessageId?: string
+  }>,
   fence: GroupFenceOptions = {}
 ) {
   const instant = fence.clock ? fence.clock() : fence.now
