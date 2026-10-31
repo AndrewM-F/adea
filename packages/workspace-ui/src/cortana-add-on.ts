@@ -292,6 +292,55 @@ export async function verifyCortanaAddOn(
   return { status: 'verified', manifest, digest }
 }
 
+/** Where the add-on stands on this machine, as the desktop host reports it. */
+export type CortanaAddOnAvailability =
+  | 'not_installed'
+  | 'installed'
+  | 'active'
+  | 'disabled'
+  | 'corrupt'
+
+export type CortanaAddOnLibraryState = Readonly<{
+  availability: CortanaAddOnAvailability
+  /** False until this build trusts a Cortana release key; every release is refused until then. */
+  releaseKeyPublished: boolean
+}>
+
+/** A release the owner reviews before installing: its signed manifest's version and permissions. */
+export type CortanaAddOnRelease = Readonly<{
+  tag: string
+  version: string
+  requestedPermissions: readonly string[]
+}>
+
+/** One workspace mapped to a Cortana project, with the scope digest its control plane sends. */
+export type CortanaAddOnLane = Readonly<{
+  workspaceId: string
+  projectId: string
+  scopeDigest: string
+  approvedBy: string
+}>
+
+/**
+ * The App Library's link to the desktop host's add-on lifecycle. Install takes the release the
+ * owner reviewed and the permissions they approved; uninstall exports Cortana's memory to the
+ * folder they picked first, when they picked one.
+ */
+export type CortanaAddOnLibraryService = Readonly<{
+  state(): Promise<CortanaAddOnLibraryState>
+  review(): Promise<CortanaAddOnRelease>
+  install(release: CortanaAddOnRelease, approvedPermissions: readonly string[]): Promise<void>
+  /**
+   * This workspace's lanes. Absent until the control plane supplies each workspace's Cortana
+   * project and scope digest; activation stays unavailable until then.
+   */
+  lanes?: () => readonly CortanaAddOnLane[] | undefined
+  activate(lanes: readonly CortanaAddOnLane[]): Promise<void>
+  deactivate(): Promise<void>
+  pickExportFolder(): Promise<string | null>
+  uninstall(exportFolder: string | null): Promise<Readonly<{ exportedTo: string | null }>>
+}>
+
 /** Cortana's provider outcome codes (`cortana.provider.v1`). */
 export type CortanaOutcomeCode =
   | 'ok'

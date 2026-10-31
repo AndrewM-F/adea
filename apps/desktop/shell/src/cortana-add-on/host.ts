@@ -42,8 +42,10 @@ import {
   CORTANA_ADD_ON_DATA_LOCATION,
   CORTANA_ADD_ON_ENTRY_ID,
   CORTANA_ADD_ON_PERMISSIONS,
+  CORTANA_RELEASE_KEYS,
   sha256File,
   verifyCortanaArtifact,
+  verifyCortanaManifest,
   type CortanaAddOnPermission,
   type CortanaArtifactRefusal,
   type CortanaReleaseKey,
@@ -315,6 +317,7 @@ export function createCortanaAddOnHost(
   }>
 ) {
   const paths = cortanaAddOnPaths(input.dataDir)
+  const trustedKeys = input.trustedKeys ?? CORTANA_RELEASE_KEYS
   const now = input.now ?? (() => new Date())
   const token = input.token ?? (() => randomBytes(32).toString('base64url'))
   const doFetch = input.fetchImpl ?? fetch
@@ -368,10 +371,29 @@ export function createCortanaAddOnHost(
     const verified = verifyCortanaArtifact({
       signedManifest,
       artifactPath: paths.executable,
-      trustedKeys: input.trustedKeys,
+      trustedKeys,
     })
     if (!verified.ok || verified.verified.digest !== record.manifest_digest) return null
     return verified.verified
+  }
+
+  /**
+   * What the owner is asked to approve before installing: the release's version and the
+   * permissions its signed manifest requests. A manifest that would not install is refused here.
+   */
+  function review(signedManifest: unknown):
+    | {
+        ok: true
+        value: { version: string; requestedPermissions: readonly CortanaAddOnPermission[] }
+      }
+    | { ok: false; code: CortanaArtifactRefusal } {
+    const verified = verifyCortanaManifest(signedManifest, trustedKeys)
+    if (!verified.ok) return verified
+    const manifest = verified.verified.signed.manifest
+    return {
+      ok: true,
+      value: { version: manifest.version, requestedPermissions: manifest.requested_permissions },
+    }
   }
 
   function install(
@@ -384,7 +406,7 @@ export function createCortanaAddOnHost(
     const verified = verifyCortanaArtifact({
       signedManifest: request.signedManifest,
       artifactPath: request.artifactPath,
-      trustedKeys: input.trustedKeys,
+      trustedKeys,
     })
     if (!verified.ok) return verified
     const manifest = verified.verified.signed.manifest
@@ -762,6 +784,9 @@ export function createCortanaAddOnHost(
   return {
     paths,
     availability,
+    /** False until a Cortana release key is compiled in: every release is then refused. */
+    releaseKeyPublished: () => trustedKeys.length > 0,
+    review,
     install,
     activate,
     resume,

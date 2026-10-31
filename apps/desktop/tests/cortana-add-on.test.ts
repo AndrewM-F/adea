@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -23,6 +24,7 @@ import {
   type CortanaReleaseKey,
   CORTANA_RELEASE_KEYS,
 } from '../shell/src/cortana-add-on/artifact'
+import { cortanaAddOnAssetNames, withCortanaRelease } from '../shell/src/cortana-add-on/download'
 import { createCortanaAddOnHost, type CortanaWorkspaceLane } from '../shell/src/cortana-add-on/host'
 import type { ComponentCommand } from '../shell/src/supervision/process-adapter'
 import { createCommandSurface } from '../shell/src/commands'
@@ -664,6 +666,8 @@ describe('the shell commands Agent HQ uses', () => {
     const access = { approverRef: 'adea-agent-hq-ws-1' } as never
     const cortana = {
       access: (workspaceId: string) => (workspaceId === 'ws-1' ? access : undefined),
+      availability: () => 'active',
+      releaseKeyPublished: () => true,
       proposals: {
         list: async (workspaceId: string) => (calls.push(['list', workspaceId]), []),
         decide: async (workspaceId: string, decision: unknown) => (
@@ -683,7 +687,12 @@ describe('the shell commands Agent HQ uses', () => {
     })
     expect(await invoke('cortana_add_on_state')).toEqual({
       ok: true,
-      value: { active: true, approverRef: 'adea-agent-hq-ws-1' },
+      value: {
+        active: true,
+        approverRef: 'adea-agent-hq-ws-1',
+        availability: 'active',
+        releaseKeyPublished: true,
+      },
     })
     expect(await invoke('cortana_memory_proposals_list')).toEqual({ ok: true, value: [] })
     const decision = {
@@ -708,16 +717,392 @@ describe('the shell commands Agent HQ uses', () => {
     ])
 
     workspace = 'ws-2'
-    expect(await invoke('cortana_add_on_state')).toEqual({ ok: true, value: { active: false } })
+    expect(await invoke('cortana_add_on_state')).toEqual({
+      ok: true,
+      value: { active: false, availability: 'active', releaseKeyPublished: true },
+    })
     expect(await invoke('cortana_memory_proposals_list')).toEqual({
       ok: false,
       error: 'cortana_add_on_inactive',
     })
     const bare = createCommandSurface(dataDir)
-    expect(await bare('cortana_add_on_state')).toEqual({ ok: true, value: { active: false } })
+    expect(await bare('cortana_add_on_state')).toEqual({
+      ok: true,
+      value: { active: false, availability: 'unavailable', releaseKeyPublished: false },
+    })
   })
 })
 
 /** Cortana's pinned `AddonManifest::current("1.2.3", "a" * 64).digest()` vector. */
 const CORTANA_MANIFEST_PARITY_DIGEST =
   '6d358d00cb51d046e1918783a7af249071db1be8051b62c0622ee1c0be8f71c5'
+
+/** A fake Cortana feed: paths under https://adea.dev/releases/cortana/ and the bytes they serve. */
+function fakeFeed(objects: Record<string, string | Buffer>) {
+  const requested: string[] = []
+  const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
+    const href = String(url)
+    requested.push(href)
+    expect(init?.redirect).toBe('error')
+    const path = href.replace('https://adea.dev/releases/cortana/', '')
+    const body = objects[path]
+    return body === undefined
+      ? new Response('missing', { status: 404 })
+      : new Response(typeof body === 'string' ? body : new Uint8Array(body), { status: 200 })
+  }) as typeof fetch
+  return { requested, fetchImpl }
+}
+
+type FeedAsset = { name: string; size: number; sha256: string }
+
+function asset(name: string, bytes: string | Buffer): FeedAsset {
+  return {
+    name,
+    size: Buffer.byteLength(bytes),
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  }
+}
+
+/** The feed objects of one published add-on release, with release.json listing both assets. */
+function publishedRelease(
+  release: ReturnType<typeof fakeRelease>,
+  tag = 'v1.2.3',
+  platform = 'macos-arm64'
+) {
+  const artifactName = `cortana-addon-${tag}-${platform}${platform === 'windows-x64' ? '.exe' : ''}`
+  const manifestName = `${artifactName}.addon.json`
+  const artifact = readFileSync(release.artifactPath)
+  const manifest = JSON.stringify(release.signedManifest)
+  const assets = [asset(artifactName, artifact), asset(manifestName, manifest)]
+  const releaseJson = (listed: FeedAsset[] = assets) =>
+    JSON.stringify({ tag, channel: 'daily', publishedAt: '2026-10-31T00:00:00Z', assets: listed })
+  return {
+    artifactName,
+    manifestName,
+    assets,
+    releaseJson,
+    objects: {
+      [`${tag}/release.json`]: releaseJson(),
+      [`${tag}/${artifactName}`]: artifact,
+      [`${tag}/${manifestName}`]: manifest,
+    } as Record<string, string | Buffer>,
+  }
+}
+
+describe('downloading a Cortana add-on release', () => {
+  test('both assets land in a private temp dir, are checked against release.json, then removed', async () => {
+    const release = fakeRelease()
+    const published = publishedRelease(release)
+    const feed = fakeFeed(published.objects)
+    const tempDir = tempRoot()
+    let seen: { path?: string; mode?: number; dirMode?: number } = {}
+    const result = await withCortanaRelease(
+      { release: { tag: 'v1.2.3' }, artifact: true },
+      { fetch: feed.fetchImpl, tempDir, platform: 'macos-arm64' },
+      ({ tag, signedManifest, artifactPath }) => {
+        expect(tag).toBe('v1.2.3')
+        expect(signedManifest).toEqual(release.signedManifest)
+        seen = {
+          path: artifactPath,
+          mode: statSync(artifactPath!).mode & 0o777,
+          dirMode: statSync(join(artifactPath!, '..')).mode & 0o777,
+        }
+        return readFileSync(artifactPath!, 'utf8')
+      }
+    )
+    expect(result).toEqual({ ok: true, value: readFileSync(release.artifactPath, 'utf8') })
+    expect(seen.path?.startsWith(tempDir)).toBe(true)
+    expect(seen.path?.endsWith('/cortana-addon-v1.2.3-macos-arm64')).toBe(true)
+    expect(seen.mode).toBe(0o600)
+    expect(seen.dirMode).toBe(0o700)
+    expect(readdirSync(tempDir)).toEqual([])
+    expect(feed.requested).toEqual([
+      'https://adea.dev/releases/cortana/v1.2.3/release.json',
+      'https://adea.dev/releases/cortana/v1.2.3/cortana-addon-v1.2.3-macos-arm64.addon.json',
+      'https://adea.dev/releases/cortana/v1.2.3/cortana-addon-v1.2.3-macos-arm64',
+    ])
+  })
+
+  test('asset names match the release lane exactly, .exe on Windows', () => {
+    expect(cortanaAddOnAssetNames('v1.2.3', 'linux-x64')).toEqual({
+      artifact: 'cortana-addon-v1.2.3-linux-x64',
+      manifest: 'cortana-addon-v1.2.3-linux-x64.addon.json',
+    })
+    expect(cortanaAddOnAssetNames('v1.3.0-dev.4', 'windows-x64')).toEqual({
+      artifact: 'cortana-addon-v1.3.0-dev.4-windows-x64.exe',
+      manifest: 'cortana-addon-v1.3.0-dev.4-windows-x64.exe.addon.json',
+    })
+  })
+
+  test('bytes that differ from the listed SHA-256 or size are refused and removed', async () => {
+    const release = fakeRelease()
+    const published = publishedRelease(release)
+    const tampered = { ...published.objects, [`v1.2.3/${published.artifactName}`]: 'x'.repeat(30) }
+    const longer = {
+      ...published.objects,
+      [`v1.2.3/${published.artifactName}`]: Buffer.concat([
+        readFileSync(release.artifactPath),
+        Buffer.from('extra'),
+      ]),
+    }
+    const shorterListing = {
+      ...published.objects,
+      'v1.2.3/release.json': published.releaseJson([
+        { ...published.assets[0]!, size: published.assets[0]!.size - 1 },
+        published.assets[1]!,
+      ]),
+    }
+    const manifestDigest = {
+      ...published.objects,
+      'v1.2.3/release.json': published.releaseJson([
+        published.assets[0]!,
+        { ...published.assets[1]!, sha256: 'f'.repeat(64) },
+      ]),
+    }
+    for (const objects of [tampered, longer, shorterListing, manifestDigest]) {
+      const tempDir = tempRoot()
+      let used = false
+      const result = await withCortanaRelease(
+        { release: { tag: 'v1.2.3' }, artifact: true },
+        { fetch: fakeFeed(objects).fetchImpl, tempDir, platform: 'macos-arm64' },
+        () => (used = true)
+      )
+      expect(result).toEqual({ ok: false, code: 'asset_mismatch' })
+      expect(used).toBe(false)
+      expect(readdirSync(tempDir)).toEqual([])
+    }
+  })
+
+  test('an asset release.json does not list, or the feed does not serve, is refused', async () => {
+    const release = fakeRelease()
+    const published = publishedRelease(release)
+    const unlisted = {
+      ...published.objects,
+      'v1.2.3/release.json': published.releaseJson([published.assets[1]!]),
+    }
+    const unserved = { ...published.objects }
+    delete unserved[`v1.2.3/${published.artifactName}`]
+    const otherPlatform = publishedRelease(release, 'v1.2.3', 'linux-x64').objects
+    for (const objects of [unlisted, unserved, otherPlatform]) {
+      const tempDir = tempRoot()
+      expect(
+        await withCortanaRelease(
+          { release: { tag: 'v1.2.3' }, artifact: true },
+          { fetch: fakeFeed(objects).fetchImpl, tempDir, platform: 'macos-arm64' },
+          () => true
+        )
+      ).toEqual({ ok: false, code: 'asset_missing' })
+      expect(readdirSync(tempDir)).toEqual([])
+    }
+    // No release at that tag, or a release.json for another tag.
+    const wrongTag = { 'v1.2.3/release.json': publishedRelease(release, 'v1.2.4').releaseJson() }
+    for (const objects of [{}, wrongTag]) {
+      expect(
+        await withCortanaRelease(
+          { release: { tag: 'v1.2.3' }, artifact: false },
+          { fetch: fakeFeed(objects).fetchImpl, tempDir: tempRoot(), platform: 'macos-arm64' },
+          () => true
+        )
+      ).toEqual({ ok: false, code: 'release_unavailable' })
+    }
+  })
+
+  test('the temp dir is removed when the hand-off throws', async () => {
+    const release = fakeRelease()
+    const tempDir = tempRoot()
+    await expect(
+      withCortanaRelease(
+        { release: { tag: 'v1.2.3' }, artifact: true },
+        {
+          fetch: fakeFeed(publishedRelease(release).objects).fetchImpl,
+          tempDir,
+          platform: 'macos-arm64',
+        },
+        () => {
+          throw new Error('untrusted_key')
+        }
+      )
+    ).rejects.toThrow('untrusted_key')
+    expect(readdirSync(tempDir)).toEqual([])
+  })
+
+  test('"latest" follows the app’s update channel pointer; the manifest alone is enough to review', async () => {
+    const release = fakeRelease()
+    const published = publishedRelease(release, 'v1.4.0')
+    const feed = fakeFeed({
+      ...published.objects,
+      'channels/daily.json': published.releaseJson(),
+    })
+    const result = await withCortanaRelease(
+      { release: { channel: 'pre-release' }, artifact: false },
+      { fetch: feed.fetchImpl, tempDir: tempRoot(), platform: 'macos-arm64' },
+      ({ tag, artifactPath }) => ({ tag, artifactPath })
+    )
+    expect(result).toEqual({ ok: true, value: { tag: 'v1.4.0', artifactPath: undefined } })
+    expect(feed.requested).toEqual([
+      'https://adea.dev/releases/cortana/channels/daily.json',
+      'https://adea.dev/releases/cortana/v1.4.0/cortana-addon-v1.4.0-macos-arm64.addon.json',
+    ])
+  })
+
+  test('an unsupported platform or a malformed tag fetches nothing', async () => {
+    const feed = fakeFeed({})
+    for (const [selector, platform, code] of [
+      [{ tag: 'v1.2.3' }, null, 'platform_unsupported'],
+      [{ tag: '../v1.2.3' }, 'macos-arm64', 'release_unavailable'],
+    ] as const) {
+      expect(
+        await withCortanaRelease(
+          { release: selector, artifact: true },
+          { fetch: feed.fetchImpl, tempDir: tempRoot(), platform },
+          () => true
+        )
+      ).toEqual({ ok: false, code })
+    }
+    expect(feed.requested).toEqual([])
+  })
+})
+
+describe('the App Library commands', () => {
+  function surface(
+    dataDir: string,
+    cortana: ReturnType<typeof createCortanaAddOnHost>,
+    objects: Record<string, string | Buffer>,
+    workspace: () => string | undefined = () => 'ws-1'
+  ) {
+    const tempDir = tempRoot()
+    const invoke = createCommandSurface(dataDir, {
+      cortana,
+      cortanaFeed: { fetch: fakeFeed(objects).fetchImpl, tempDir, platform: 'macos-arm64' },
+      authorizedWorkspaceId: workspace,
+    })
+    return { invoke, tempDir }
+  }
+
+  test('review, install, activate, deactivate and uninstall with a memory export', async () => {
+    const release = fakeRelease()
+    const dataDir = tempRoot()
+    const { host: cortana } = host(dataDir, release.key, {
+      runExport: async () => '{"memories":[]}\n',
+    })
+    const { invoke, tempDir } = surface(dataDir, cortana, publishedRelease(release).objects)
+
+    expect(await invoke('cortana_add_on_state')).toEqual({
+      ok: true,
+      value: { active: false, availability: 'not_installed', releaseKeyPublished: true },
+    })
+    expect(await invoke('cortana_add_on_review', { tag: 'v1.2.3' })).toEqual({
+      ok: true,
+      value: { tag: 'v1.2.3', version: '0.0.0-test', requestedPermissions: ALL_PERMISSIONS },
+    })
+    expect(
+      await invoke('cortana_add_on_install', {
+        tag: 'v1.2.3',
+        approvedPermissions: ALL_PERMISSIONS.slice(1),
+      })
+    ).toEqual({ ok: false, error: 'permissions_not_approved' })
+    expect(cortana.availability()).toBe('not_installed')
+    expect(
+      await invoke('cortana_add_on_install', {
+        tag: 'v1.2.3',
+        approvedPermissions: ALL_PERMISSIONS,
+      })
+    ).toEqual({ ok: true, value: { version: '0.0.0-test' } })
+    expect(cortana.availability()).toBe('installed')
+    expect(readdirSync(tempDir)).toEqual([])
+
+    // A window activates only its own workspace's lane.
+    expect(
+      await invoke('cortana_add_on_activate', { lanes: [{ ...LANE, workspaceId: 'ws-2' }] })
+    ).toEqual({ ok: false, error: 'lane_workspace_unauthorized' })
+    expect(await invoke('cortana_add_on_activate', { lanes: [{ ...LANE, projectId: 7 }] })).toEqual(
+      {
+        ok: false,
+        error: 'lane_invalid',
+      }
+    )
+    expect(await invoke('cortana_add_on_activate', { lanes: [LANE] })).toEqual({
+      ok: true,
+      value: null,
+    })
+    expect((await invoke('cortana_add_on_state')).value).toMatchObject({
+      active: true,
+      availability: 'active',
+    })
+    expect(await invoke('cortana_add_on_deactivate')).toEqual({ ok: true, value: null })
+    expect(cortana.availability()).toBe('disabled')
+
+    expect(
+      await invoke('cortana_add_on_uninstall', {
+        offerMemoryExport: true,
+        exportDestination: 'relative/folder',
+      })
+    ).toEqual({ ok: false, error: 'export_destination_invalid' })
+    const folder = tempRoot()
+    const removed = await invoke('cortana_add_on_uninstall', {
+      offerMemoryExport: true,
+      exportDestination: folder,
+    })
+    const [exported] = readdirSync(folder)
+    expect(exported).toMatch(/^cortana-memory-\d{8}T\d{6}Z\.json$/)
+    expect(removed).toEqual({
+      ok: true,
+      value: { exportedTo: join(folder, exported!), residue: [] },
+    })
+    expect(readFileSync(join(folder, exported!), 'utf8')).toBe('{"memories":[]}\n')
+    expect(cortana.availability()).toBe('not_installed')
+  })
+
+  test('with no published release key, review and install fail closed as untrusted_key', async () => {
+    const release = fakeRelease()
+    const dataDir = tempRoot()
+    const cortana = createCortanaAddOnHost({ dataDir, appVersion: '0.112.0', port: 47331 })
+    const { invoke, tempDir } = surface(dataDir, cortana, publishedRelease(release).objects)
+    expect(await invoke('cortana_add_on_state')).toEqual({
+      ok: true,
+      value: { active: false, availability: 'not_installed', releaseKeyPublished: false },
+    })
+    expect(await invoke('cortana_add_on_review', { tag: 'v1.2.3' })).toEqual({
+      ok: false,
+      error: 'untrusted_key',
+    })
+    expect(
+      await invoke('cortana_add_on_install', {
+        tag: 'v1.2.3',
+        approvedPermissions: ALL_PERMISSIONS,
+      })
+    ).toEqual({ ok: false, error: 'untrusted_key' })
+    expect(readdirSync(tempDir)).toEqual([])
+    expect(existsSync(join(dataDir, 'addons'))).toBe(false)
+  })
+
+  test('a download refusal reaches the window by name; no workspace, no command', async () => {
+    const release = fakeRelease()
+    const dataDir = tempRoot()
+    const { host: cortana } = host(dataDir, release.key)
+    const published = publishedRelease(release)
+    const { invoke } = surface(dataDir, cortana, {
+      ...published.objects,
+      'v1.2.3/release.json': published.releaseJson([published.assets[1]!]),
+    })
+    expect(
+      await invoke('cortana_add_on_install', {
+        tag: 'v1.2.3',
+        approvedPermissions: ALL_PERMISSIONS,
+      })
+    ).toEqual({ ok: false, error: 'asset_missing' })
+
+    const signedOut = surface(dataDir, cortana, published.objects, () => undefined).invoke
+    for (const command of [
+      'cortana_add_on_review',
+      'cortana_add_on_install',
+      'cortana_add_on_activate',
+      'cortana_add_on_deactivate',
+      'cortana_add_on_uninstall',
+    ])
+      expect(await signedOut(command, { tag: 'v1.2.3' })).toEqual({
+        ok: false,
+        error: 'cortana_add_on_unavailable',
+      })
+  })
+})

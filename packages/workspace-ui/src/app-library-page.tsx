@@ -15,6 +15,8 @@ import {
   SquareKanban,
 } from 'lucide-solid'
 import { createEffect, createSignal, For, Show } from 'solid-js'
+import type { CortanaAddOnLibraryService } from './cortana-add-on'
+import { CortanaAddOnCard } from './cortana-add-on-card'
 import type { RailPreferencesV1 } from './rail-preferences'
 import {
   enabledWorkspaceApps,
@@ -170,6 +172,8 @@ export function AppLibraryPage(props: {
   onSearchChange?(value: string): void
   enabledOnly?: boolean
   onEnabledOnlyChange?(value: boolean): void
+  /** Desktop-only: the Cortana add-on's lifecycle. Add-ons are Library entries with no rail view. */
+  cortanaAddOn?: CortanaAddOnLibraryService
 }) {
   let searchInput: HTMLInputElement | undefined
   createEffect(() => {
@@ -196,8 +200,8 @@ export function AppLibraryPage(props: {
   const [dropPosition, setDropPosition] = createSignal<RailDropPosition>()
   const [announcement, setAnnouncement] = createSignal('')
   const enabledIds = () => new Set(enabledWorkspaceApps(props.preferences).map((app) => app.id))
-  const matches = (app: WorkspaceApp) =>
-    `${app.name} ${app.description}`.toLowerCase().includes(search().trim().toLowerCase())
+  const matchesText = (text: string) => text.toLowerCase().includes(search().trim().toLowerCase())
+  const matches = (app: WorkspaceApp) => matchesText(`${app.name} ${app.description}`)
   // The grid follows the complete stored order, including hidden entries.
   // Filtering changes only what is rendered; it never replaces the order with
   // a partial list that could discard apps the user cannot currently see.
@@ -314,6 +318,16 @@ export function AppLibraryPage(props: {
               )}
             </For>
           </div>
+        </Show>
+        <Show when={!enabledOnly() && matchesText('Cortana add-on') && props.cortanaAddOn}>
+          {(service) => (
+            <section class="flex flex-col gap-3" aria-labelledby="workspace-app-library-add-ons">
+              <Heading as="h2" size="section" id="workspace-app-library-add-ons">
+                Add-ons
+              </Heading>
+              <CortanaAddOnCard service={service()} />
+            </section>
+          )}
         </Show>
       </div>
       <footer class="workspace-app-library__footer">

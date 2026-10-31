@@ -1722,6 +1722,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                         }
                         onOpen={(id) => changeApp(id)}
                         onReset={() => persistRailPreferences(defaultRailPreferences)}
+                        cortanaAddOn={props.services.cortanaAddOn}
                       />
                     }
                   >

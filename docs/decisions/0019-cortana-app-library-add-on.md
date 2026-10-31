@@ -88,5 +88,15 @@ holds accounts, configuration, and relay brokering only.
   is empty like `cortanaAddOnTrustedKey`; publishing the release key fills
   both. Until then every artifact is refused and the entry stays
   `catalog-only` or `not-installed`.
+- The App Library's Cortana entry installs through the shell. The shell reads the release's
+  `release.json` (or, for the newest release, the channel pointer for the channel the app
+  updates on, which copies it) from `https://adea.dev/releases/cortana/`, downloads the signed
+  manifest and, on install, the artifact into a private temp directory, refuses any asset that
+  is not listed or whose size or SHA-256 differs, and removes the temp files afterwards. The
+  entry shows the manifest's permissions before install, and uninstall offers the memory
+  export to a folder the owner picks before anything is removed. While the release key is
+  unpublished, the entry says so and install fails closed as `untrusted_key`. Activate stays
+  disabled until each workspace's Cortana project and scope digest come from the control-plane
+  consumer.
 - The certification lanes that moved out of #130 run in the Cortana
   repository (`tests/addon_certification.rs`), not in Adea's gates.

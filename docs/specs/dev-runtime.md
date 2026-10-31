@@ -8069,7 +8069,10 @@ Add-ons are Library entries without a rail destination. The first is Cortana
 opt-in, it activates only through the compiled add-on registry, and every state
 other than an active add-on leaves agents on the no-provider baseline. The desktop host installs
 only a release it verifies, supervises it as the optional `cortana` component, serves its context
-lane on loopback to the co-located Pi host, and offers a memory export before removing it.
+lane on loopback to the co-located Pi host, and offers a memory export before removing it. The
+Library's Cortana entry shows the signed manifest's permissions before install, says when the
+release key is not published yet, keeps Activate disabled until each workspace is mapped to a
+Cortana project, and offers the memory export to a picked folder before uninstalling.
 Chat’s central conversation surface uses the canonical theme background in
 both light and dark modes, rather than imposing a separate grayscale palette.
 Each reorder moves one enabled app by one visible rail slot, skipping disabled
@@ -8101,8 +8104,8 @@ still required. These external-plugin checks are not prerequisites for
 bundled app enablement. Installable community modules require an actual
 verified installation lifecycle before they may appear as usable destinations.
 No downloaded JS, `eval`, remote module URL, arbitrary postinstall, or empty
-placeholder view is permitted. Cortana installation/activation remains
-unshipped scope; Library does not pretend a plugin installation enables it.
+placeholder view is permitted. Cortana installs only through its own verified add-on
+lifecycle above; Library does not pretend a plugin installation enables it.
 
 ## macOS permissions onboarding
 

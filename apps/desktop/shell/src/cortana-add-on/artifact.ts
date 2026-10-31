@@ -185,6 +185,25 @@ export function sha256File(path: string): string | null {
 }
 
 /**
+ * Verifies the signed manifest alone: its shape, the local-only and contract pins, a trusted
+ * release key and the signature. This is what the install consent list is read from.
+ */
+export function verifyCortanaManifest(
+  signedManifest: unknown,
+  trustedKeys: readonly CortanaReleaseKey[] = CORTANA_RELEASE_KEYS
+): { ok: true; verified: VerifiedCortanaArtifact } | { ok: false; code: CortanaArtifactRefusal } {
+  const signed = decodeSignedCortanaManifest(signedManifest)
+  if (!signed) return { ok: false, code: 'manifest_invalid' }
+  const refusal = structuralRefusal(signed.manifest)
+  if (refusal) return { ok: false, code: refusal }
+  const key = trustedKeys.find((candidate) => candidate.keyId === signed.key_id)
+  if (!key) return { ok: false, code: 'untrusted_key' }
+  const digest = cortanaManifestDigest(signed.manifest)
+  if (!signatureValid(signed, key, digest)) return { ok: false, code: 'signature_invalid' }
+  return { ok: true, verified: { signed, digest } }
+}
+
+/**
  * Verifies the signed manifest and the artifact it names. Nothing is installed from a release
  * that fails any step; the refusal names the step.
  */
@@ -195,19 +214,11 @@ export function verifyCortanaArtifact(
     trustedKeys?: readonly CortanaReleaseKey[]
   }>
 ): { ok: true; verified: VerifiedCortanaArtifact } | { ok: false; code: CortanaArtifactRefusal } {
-  const signed = decodeSignedCortanaManifest(input.signedManifest)
-  if (!signed) return { ok: false, code: 'manifest_invalid' }
-  const refusal = structuralRefusal(signed.manifest)
-  if (refusal) return { ok: false, code: refusal }
-  const key = (input.trustedKeys ?? CORTANA_RELEASE_KEYS).find(
-    (candidate) => candidate.keyId === signed.key_id
-  )
-  if (!key) return { ok: false, code: 'untrusted_key' }
-  const digest = cortanaManifestDigest(signed.manifest)
-  if (!signatureValid(signed, key, digest)) return { ok: false, code: 'signature_invalid' }
+  const manifest = verifyCortanaManifest(input.signedManifest, input.trustedKeys)
+  if (!manifest.ok) return manifest
   const artifactDigest = sha256File(input.artifactPath)
   if (artifactDigest === null) return { ok: false, code: 'artifact_unreadable' }
-  if (artifactDigest !== signed.manifest.artifact_digest)
+  if (artifactDigest !== manifest.verified.signed.manifest.artifact_digest)
     return { ok: false, code: 'artifact_mismatch' }
-  return { ok: true, verified: { signed, digest } }
+  return manifest
 }

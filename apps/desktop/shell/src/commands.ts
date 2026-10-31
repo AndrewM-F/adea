@@ -13,7 +13,7 @@
 // to the authenticated Dev Runtime channel under src/dev-runtime/.
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import { version as packagedVersion } from '../../package.json'
 import {
   createDesktopAuthStore,
@@ -23,7 +23,8 @@ import {
 import { isAppIconVariant, type AppIconVariant } from './app-icon'
 import { loadDeviceKey } from './device-key'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
-import type { CortanaAddOnHost } from './cortana-add-on/host'
+import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
+import type { CortanaAddOnHost, CortanaWorkspaceLane } from './cortana-add-on/host'
 import type { RelayApprovalPrompt } from './pi-device/relay-approval-queue'
 import {
   MemoryStoreError,
@@ -158,6 +159,37 @@ function deviceSyncHandlers(
   )
 }
 
+function refuseCortana(result: { ok: false; code: string }): never {
+  throw new Error(result.code)
+}
+
+/** A window activates lanes only for its own workspace. */
+function parseCortanaLanes(value: unknown, workspaceId: string): CortanaWorkspaceLane[] {
+  if (!Array.isArray(value) || value.length === 0) throw new Error('lane_invalid')
+  const fields = ['workspaceId', 'projectId', 'scopeDigest', 'approvedBy'] as const
+  return value.map((lane) => {
+    if (
+      !lane ||
+      typeof lane !== 'object' ||
+      fields.some((field) => typeof lane[field] !== 'string')
+    )
+      throw new Error('lane_invalid')
+    if (lane.workspaceId !== workspaceId) throw new Error('lane_workspace_unauthorized')
+    return Object.fromEntries(fields.map((field) => [field, lane[field]])) as CortanaWorkspaceLane
+  })
+}
+
+/** A new file for Cortana's memory export in the folder the owner picked. */
+function cortanaExportFile(folder: unknown, at: Date): string {
+  if (typeof folder !== 'string' || !isAbsolute(folder))
+    throw new Error('export_destination_invalid')
+  const stamp = at
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d{3}Z$/, 'Z')
+  return join(folder, `cortana-memory-${stamp}.json`)
+}
+
 export function createCommandSurface(
   dataDir: string,
   options?: {
@@ -225,13 +257,24 @@ export function createCommandSurface(
       handlers: Readonly<Record<string, (args?: Record<string, unknown>) => unknown>>
     }>
     /**
-     * The Cortana add-on's memory proposals for Agent HQ (`cortana_add_on_state`,
-     * `cortana_memory_proposals_list`, `cortana_memory_proposal_decide`,
-     * `cortana_memory_proposal_reconcile`), always for the authorized workspace and as its
-     * approver. Absent, or while the add-on is not active, the state is inactive and every
-     * proposal command is refused.
+     * The Cortana App Library add-on: its lifecycle (`cortana_add_on_*`) and Agent HQ's memory
+     * proposals (`cortana_memory_proposal*`), always for the authorized workspace. Absent, the
+     * state is unavailable and every lifecycle and proposal command is refused.
      */
-    cortana?: Pick<CortanaAddOnHost, 'access' | 'proposals'>
+    cortana?: Pick<
+      CortanaAddOnHost,
+      | 'access'
+      | 'proposals'
+      | 'availability'
+      | 'releaseKeyPublished'
+      | 'review'
+      | 'install'
+      | 'activate'
+      | 'deactivate'
+      | 'uninstall'
+    >
+    /** The Cortana release feed seam; production downloads from adea.dev. */
+    cortanaFeed?: CortanaReleaseFeed
   }
 ) {
   const APP_VERSION = options?.appVersion ?? PACKAGE_VERSION
@@ -323,12 +366,76 @@ export function createCommandSurface(
   const memory =
     options?.memory ??
     createMemoryStore({ contentDir, key: () => loadDeviceKey(join(stateDir, 'device.key')) })
-  function cortanaWorkspace() {
+  // The Cortana add-on is one per machine, but a window acts on it only while its workspace is
+  // authorized, like the memory commands.
+  function cortanaOwner(refusal: string) {
     const workspaceId = options?.authorizedWorkspaceId?.()
     const cortana = options?.cortana
-    if (!workspaceId || !cortana?.access(workspaceId)) throw new Error('cortana_add_on_inactive')
+    if (!workspaceId || !cortana) throw new Error(refusal)
     options?.assertWorkspaceActive?.(workspaceId)
     return { cortana, workspaceId }
+  }
+
+  function cortanaWorkspace() {
+    const owner = cortanaOwner('cortana_add_on_inactive')
+    if (!owner.cortana.access(owner.workspaceId)) throw new Error('cortana_add_on_inactive')
+    return owner
+  }
+
+  // Reads only the signed manifest: the version and the permissions the owner is asked for. With
+  // no tag, the newest release on the channel this app updates on.
+  async function reviewCortanaRelease(args?: Record<string, unknown>) {
+    const { cortana } = cortanaOwner('cortana_add_on_unavailable')
+    if (args?.tag !== undefined && typeof args.tag !== 'string')
+      throw new Error('release_unavailable')
+    const release =
+      typeof args?.tag === 'string' ? { tag: args.tag } : { channel: await updates.channel() }
+    const reviewed = await withCortanaRelease(
+      { release, artifact: false },
+      options?.cortanaFeed ?? {},
+      ({ tag, signedManifest }) => {
+        const result = cortana.review(signedManifest)
+        return result.ok ? { tag, ...result.value } : refuseCortana(result)
+      }
+    )
+    return reviewed.ok ? reviewed.value : refuseCortana(reviewed)
+  }
+
+  // Installs exactly the reviewed tag, with the permissions the owner approved.
+  async function installCortanaRelease(args?: Record<string, unknown>) {
+    const { cortana } = cortanaOwner('cortana_add_on_unavailable')
+    const approved = args?.approvedPermissions
+    if (typeof args?.tag !== 'string' || !Array.isArray(approved))
+      throw new Error('permissions_not_approved')
+    const approvedPermissions = approved.filter((item): item is string => typeof item === 'string')
+    const installed = await withCortanaRelease(
+      { release: { tag: args.tag }, artifact: true },
+      options?.cortanaFeed ?? {},
+      ({ signedManifest, artifactPath }) => {
+        const result = cortana.install({
+          signedManifest,
+          artifactPath: artifactPath as string,
+          approvedPermissions,
+        })
+        return result.ok ? { version: result.value.version } : refuseCortana(result)
+      }
+    )
+    return installed.ok ? installed.value : refuseCortana(installed)
+  }
+
+  // With `offerMemoryExport`, Cortana's memories go to a new file in the folder the owner picked
+  // before anything is removed; a failed export removes nothing.
+  async function uninstallCortana(args?: Record<string, unknown>) {
+    const { cortana } = cortanaOwner('cortana_add_on_unavailable')
+    const destination =
+      args?.offerMemoryExport === true
+        ? cortanaExportFile(args.exportDestination, new Date())
+        : null
+    const result = await cortana.uninstall(
+      destination === null ? {} : { offerMemoryExport: async () => destination }
+    )
+    if (!result.ok) refuseCortana(result)
+    return { exportedTo: result.value.exportedTo, residue: result.value.residue }
   }
 
   function memoryWorkspace(args?: Record<string, unknown>): string {
@@ -620,14 +727,35 @@ export function createCommandSurface(
         throw new Error('relay_approval_not_waiting')
       return null
     },
-    // The Cortana add-on, while it runs: Agent HQ reads and decides this workspace's memory
-    // proposals as the workspace's approver principal. The approver ref is public; its token
-    // never leaves the shell.
+    // The Cortana add-on in the App Library: review, install, activate, deactivate, uninstall.
     cortana_add_on_state: () => {
       const workspaceId = options?.authorizedWorkspaceId?.()
-      const lane = workspaceId ? options?.cortana?.access(workspaceId) : undefined
-      return lane ? { active: true, approverRef: lane.approverRef } : { active: false }
+      const cortana = options?.cortana
+      if (!workspaceId || !cortana)
+        return { active: false, availability: 'unavailable', releaseKeyPublished: false }
+      const lane = cortana.access(workspaceId)
+      return {
+        active: lane !== undefined,
+        ...(lane ? { approverRef: lane.approverRef } : {}),
+        availability: cortana.availability(),
+        releaseKeyPublished: cortana.releaseKeyPublished(),
+      }
     },
+    cortana_add_on_review: (args) => reviewCortanaRelease(args),
+    cortana_add_on_install: (args) => installCortanaRelease(args),
+    cortana_add_on_activate: (args) => {
+      const { cortana, workspaceId } = cortanaOwner('cortana_add_on_unavailable')
+      return cortana
+        .activate({ lanes: parseCortanaLanes(args?.lanes, workspaceId) })
+        .then((result) => (result.ok ? null : refuseCortana(result)))
+    },
+    cortana_add_on_deactivate: () =>
+      cortanaOwner('cortana_add_on_unavailable')
+        .cortana.deactivate()
+        .then((result) => (result.ok ? null : refuseCortana(result))),
+    cortana_add_on_uninstall: (args) => uninstallCortana(args),
+    // While the add-on runs, Agent HQ reads and decides this workspace's memory proposals as the
+    // workspace's approver principal. The approver ref is public; its token never leaves the shell.
     cortana_memory_proposals_list: () => {
       const { cortana, workspaceId } = cortanaWorkspace()
       return cortana.proposals.list(workspaceId)
