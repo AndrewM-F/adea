@@ -51,8 +51,8 @@ separate from the desktop app's data directory.
 
 From a checkout, run it with `bun run --cwd apps/desktop cli -- <command>`.
 
-Not built yet (later M27 slices): `adea update`, the release matrix and installed-artifact
-qualification jobs that publish the artifact, and `install.sh` / `install.ps1` support.
+Not built yet (a later M27 slice): `adea update`. Releases publish the artifact and the install
+scripts install it; see "Release and install" below.
 
 ## Sign-in without a desktop
 
@@ -168,12 +168,26 @@ adea-<version>-<macos|linux|windows>-<arch>/
   manifest.json                  sha256 and size of every file
 ```
 
+`ADEA_APP_RELEASE_VERSION` (set by the release workflow) is the version the artifact is named for
+and the bundle reports from `adea --version`, so a dev release reports its `-dev.N` suffix; without
+it the desktop package version is used.
+
 It has the packaged desktop's runtime layout without CEF. The Pi host runs on `process.execPath`,
 which is the bundled Bun, as it does in the desktop app. The target record uses the desktop's
 rules: `ADEA_DESKTOP_RELEASE_BUILD=true` makes a `release` build on the canonical origin, and
 anything else is `local` (loopback) or an explicitly allowed `hosted-dev`. A release build stops
 before bundling if the pi-host pin is empty. The release matrix builds one artifact per platform
 on that platform's own runner.
+
+## Release and install
+
+`bun run build:release` builds the CLI after the desktop bundle into `apps/desktop/dist-cli/release`.
+The framework's command artifact support (`commandArtifacts.cli` in `release-config.json`) packs it
+as `adea-cli-<tag>-<platform>.tar.gz` for macOS arm64, Windows x64 and Linux x64, qualifies the
+exact staged archive (`--version`, `status`, a short `serve` stopped by SIGTERM, from a clean home
+with the file store), and signs `cli-<channel>-<platform>.json` descriptors under the
+`dev.adea.cli` identity with the desktop release key. `ADEA_INSTALL=cli` makes `install.sh` and
+`install.ps1` install it and put `adea` on PATH ([releasing](../releasing.md#terminal-install)).
 
 ## Pinned by
 
@@ -184,7 +198,10 @@ on that platform's own runner.
   (systemd, launchd and Task Scheduler), their install and uninstall, and the store check before
   install.
 - `apps/desktop/tests/cli-artifact.test.ts`: artifact layout and manifest digests, the launcher
-  run directly and through a symlink, the local target record, and the release refusal without a
-  Pi host.
+  run directly and through a symlink, the local target record, the release refusal without a
+  Pi host, and the planned release version (with a dev suffix) in `--version`.
+- `apps/desktop/tests/release-config.test.ts`: the CLI asset names the install scripts download,
+  its qualification policy and its separately signed descriptors.
+- `scripts/install.test.ts`: `ADEA_INSTALL=cli` against a local release fixture.
 - `apps/web/e2e/desktop-auth-complete.spec.ts`: the completion page shows the return link only for
   a validated callback.

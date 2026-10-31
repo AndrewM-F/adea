@@ -3,7 +3,16 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -20,6 +29,10 @@ let releases: Record<string, unknown>[] = []
 let latest = 'v0.111.0'
 let pretty = true
 const requests: string[] = []
+// One CLI archive per tag, each holding adea-cli-<tag>-linux-x64/bin/adea.
+const cliTags = ['v0.111.0', 'v0.112.0', 'v0.113.0']
+const cliArchives = new Map<string, { bytes: Buffer; digest: string }>()
+const cliAsset = (tag: string) => `adea-cli-${tag}-linux-x64.tar.gz`
 
 function release(tag: string, sum = digest) {
   return {
@@ -33,6 +46,15 @@ function release(tag: string, sum = digest) {
         digest: 'sha256:0000',
       },
       { name: `Adea-${tag}-${build}`, uploader: { login: 'github-actions[bot]' }, digest: sum },
+      ...(cliArchives.has(tag)
+        ? [
+            {
+              name: cliAsset(tag),
+              uploader: { login: 'github-actions[bot]' },
+              digest: sum === digest ? cliArchives.get(tag)!.digest : sum,
+            },
+          ]
+        : []),
     ],
   }
 }
@@ -53,6 +75,19 @@ beforeAll(async () => {
     'README.txt',
   ])
   archive = readFileSync(join(root, 'setup.tar.gz'))
+  for (const tag of cliTags) {
+    const tree = join(root, 'cli', tag, `adea-cli-${tag}-linux-x64`)
+    mkdirSync(join(tree, 'bin'), { recursive: true })
+    writeFileSync(join(tree, 'bin', 'adea'), `#!/bin/sh\necho ${tag.slice(1)}\n`)
+    chmodSync(join(tree, 'bin', 'adea'), 0o755)
+    const file = join(root, 'cli', cliAsset(tag))
+    execFileSync('tar', ['-czf', file, '-C', join(root, 'cli', tag), `adea-cli-${tag}-linux-x64`])
+    const bytes = readFileSync(file)
+    cliArchives.set(tag, {
+      bytes,
+      digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+    })
+  }
   digest = `sha256:${createHash('sha256').update(archive).digest('hex')}`
   server = createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://fixture')
@@ -68,6 +103,8 @@ beforeAll(async () => {
       if (found) return send(found)
     }
     if (download && download[2] === `Adea-${download[1]}-${build}`) return response.end(archive)
+    if (download && download[2] === cliAsset(download[1]!) && cliArchives.has(download[1]!))
+      return response.end(cliArchives.get(download[1]!)!.bytes)
     response.statusCode = 404
     response.end('{"message":"Not Found"}')
   })
@@ -83,7 +120,7 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true })
 })
 
-function install(env: Record<string, string>, machine = 'x86_64') {
+function install(env: Record<string, string>, machine = 'x86_64', path = '') {
   rmSync(marker, { force: true })
   requests.length = 0
   // A fake uname picks the platform, so the test is the same on every host.
@@ -97,7 +134,7 @@ function install(env: Record<string, string>, machine = 'x86_64') {
   return new Promise<{ code: number | null; output: string }>((done, reject) => {
     const child = spawn('sh', [script], {
       env: {
-        PATH: `${bin}:${process.env.PATH}`,
+        PATH: `${bin}:${path}${process.env.PATH}`,
         HOME: root,
         TMPDIR: root,
         ADEA_RELEASE_API_URL: `${origin}/api`,
@@ -175,6 +212,84 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
   })
 })
 
+describe.skipIf(process.platform === 'win32')('install.sh ADEA_INSTALL=cli', () => {
+  const cliHome = join(root, 'cli-home')
+  const binDir = join(root, 'cli-bin')
+  const cli = (env: Record<string, string> = {}, path = `${binDir}:`) =>
+    install(
+      { ADEA_INSTALL: 'cli', ADEA_CLI_HOME: cliHome, ADEA_BIN_DIR: binDir, ...env },
+      'x86_64',
+      path
+    )
+  const linked = () =>
+    execFileSync(join(binDir, 'adea'), ['--version'], { encoding: 'utf8' }).trim()
+
+  test('installs the checked CLI archive and links adea onto PATH', async () => {
+    releases = cliTags.toReversed().map((tag) => release(tag))
+    latest = 'v0.111.0'
+    const { code, output } = await cli()
+    expect(code, output).toBe(0)
+    expect(output).toContain('Installed the Adea CLI v0.111.0')
+    expect(output).toContain('adea login')
+    expect(requests).toContain(`/download/v0.111.0/${cliAsset('v0.111.0')}`)
+    expect(requests.some((path) => path.includes(build))).toBe(false)
+    expect(readlinkSync(join(binDir, 'adea'))).toBe(
+      join(cliHome, 'adea-cli-v0.111.0-linux-x64', 'bin', 'adea')
+    )
+    expect(linked()).toBe('0.111.0')
+  })
+
+  test('switches the link to a new release, keeping only the one it replaced', async () => {
+    for (const version of ['v0.112.0', 'v0.113.0']) {
+      const { code, output } = await cli({ ADEA_VERSION: version })
+      expect(code, output).toBe(0)
+      expect(linked()).toBe(version.slice(1))
+    }
+    expect(readdirSync(cliHome).toSorted()).toEqual([
+      'adea-cli-v0.112.0-linux-x64',
+      'adea-cli-v0.113.0-linux-x64',
+    ])
+    const daily = await cli({ ADEA_CHANNEL: 'daily' })
+    expect(daily.code, daily.output).toBe(0)
+    expect(linked()).toBe('0.113.0')
+  })
+
+  test('says how to put the link directory on PATH when it is not there', async () => {
+    const { code, output } = await cli({}, '')
+    expect(code, output).toBe(0)
+    expect(output).toContain(`export PATH="${binDir}:$PATH"`)
+  })
+
+  test('refuses a mismatched digest and a foreign adea, changing nothing', async () => {
+    releases = [release('v0.112.0', `sha256:${'0'.repeat(64)}`)]
+    latest = 'v0.112.0'
+    const before = readlinkSync(join(binDir, 'adea'))
+    const mismatch = await cli()
+    expect(mismatch.code).toBe(1)
+    expect(mismatch.output).toContain(`checksum mismatch for ${cliAsset('v0.112.0')}`)
+    expect(readlinkSync(join(binDir, 'adea'))).toBe(before)
+    releases = cliTags.toReversed().map((tag) => release(tag))
+    const foreignBin = join(root, 'foreign-bin')
+    mkdirSync(foreignBin, { recursive: true })
+    writeFileSync(join(foreignBin, 'adea'), 'not ours\n')
+    const foreign = await cli({ ADEA_BIN_DIR: foreignBin })
+    expect(foreign.code).toBe(1)
+    expect(foreign.output).toContain('is not a link this installer made')
+    expect(readFileSync(join(foreignBin, 'adea'), 'utf8')).toBe('not ours\n')
+  })
+
+  test('refuses an unknown product and a release without a CLI build', async () => {
+    const unknown = await install({ ADEA_INSTALL: 'server' })
+    expect(unknown.code).toBe(1)
+    expect(unknown.output).toContain('ADEA_INSTALL must be desktop or cli')
+    releases = [{ ...release('v0.110.0') }]
+    latest = 'v0.110.0'
+    const missing = await cli()
+    expect(missing.code).toBe(1)
+    expect(missing.output).toContain('has no linux-x64 CLI build with a published checksum')
+  })
+})
+
 describe('install.ps1', () => {
   const source = readFileSync(resolve(import.meta.dir, 'install.ps1'), 'utf8')
 
@@ -186,9 +301,23 @@ describe('install.ps1', () => {
     expect(source).toContain('Get-FileHash -Algorithm SHA256')
   })
 
+  test('installs the same Windows CLI archive the release publishes, onto the user PATH', () => {
+    expect(source).toContain('$root = "adea-cli-$tag-windows-x64"')
+    expect(source).toContain('$asset = "$root.tar.gz"')
+    expect(source).toContain('"$root\\bin\\adea.cmd"')
+    // The unpacked CLI must report the release it came from before anything moves.
+    expect(source).toContain('"$reported".Trim() -ne $tag.Substring(1)')
+    expect(source).toContain('[Environment]::SetEnvironmentVariable("Path"')
+    expect(source).toContain('Move-Item -Force $next $shim')
+    // $home is PowerShell's read-only automatic variable.
+    expect(source).not.toMatch(/\$home\b/i)
+  })
+
   test('reads the same settings as install.sh', () => {
     const shell = readFileSync(script, 'utf8')
     for (const name of [
+      'ADEA_INSTALL',
+      'ADEA_CLI_HOME',
       'ADEA_CHANNEL',
       'ADEA_VERSION',
       'ADEA_RELEASE_API_URL',

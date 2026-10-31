@@ -47,7 +47,11 @@ import {
   writeCliConfig,
 } from './state'
 
-export const CLI_VERSION = desktopPackage.version
+// A release bundle (scripts/cli.mjs) defines the planned release version, which carries the
+// -dev.N suffix of a dev release; a checkout run reports the package version.
+declare const ADEA_CLI_BUILD_VERSION: string | undefined
+export const CLI_VERSION =
+  typeof ADEA_CLI_BUILD_VERSION === 'string' ? ADEA_CLI_BUILD_VERSION : desktopPackage.version
 
 /** Desktop features a headless host does not have. They report unavailable; nothing fails. */
 export const HEADLESS_UNAVAILABLE_FEATURES = [

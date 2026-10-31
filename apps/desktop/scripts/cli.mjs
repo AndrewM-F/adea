@@ -88,7 +88,13 @@ export async function buildCliArtifact({
   arch = process.arch,
   stagePiHost = stagePiHostBundle,
 } = {}) {
-  const version = JSON.parse(readFileSync(join(desktopRoot, 'package.json'), 'utf8')).version
+  // The release workflow plans the version (a dev release adds -dev.N to the package version),
+  // exactly as shell/electrobun.config.ts builds the desktop app with it.
+  const version =
+    env.ADEA_APP_RELEASE_VERSION ||
+    JSON.parse(readFileSync(join(desktopRoot, 'package.json'), 'utf8')).version
+  if (!/^\d+\.\d+\.\d+(?:-dev\.\d+)?$/.test(version) || version.length > 64)
+    throw new Error('The adea CLI version must be a release version')
   const release = env.ADEA_DESKTOP_RELEASE_BUILD === 'true'
   const target = desktopBuildTarget({
     explicit: env.ADEA_CLOUD_ORIGIN || undefined,
@@ -113,6 +119,7 @@ export async function buildCliArtifact({
       join(shellRoot, 'src', 'cli', 'main.ts'),
       '--target=bun',
       '--minify',
+      `--define=ADEA_CLI_BUILD_VERSION=${JSON.stringify(version)}`,
       '--outfile',
       join(lib, 'adea.js'),
     ],

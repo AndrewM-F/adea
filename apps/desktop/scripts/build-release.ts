@@ -1,9 +1,11 @@
 // build:release: build this platform's stable installer and app archive into
-// shell/artifacts for the release workflow (release:stage-build stages them).
+// shell/artifacts, and the adea CLI into dist-cli/release, for the release
+// workflow (release:stage-build stages both; release-config.json names the CLI
+// build directory under commandArtifacts.cli).
 // The workflow sets ADEA_APP_RELEASE_VERSION to the planned release version;
 // shell/electrobun.config.ts builds with it.
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createMacosDmg } from '@adea-ai/app-framework/macos-dmg'
@@ -11,6 +13,7 @@ import {
   canonicalArtifactsBaseUrl,
   canonicalReleasesBaseUrl,
 } from '../../../scripts/hutch-cottontail-preflight.mjs'
+import { buildCliArtifact } from './cli.mjs'
 import { shellRoot, stageShellBuildInputs } from './stage-shell.mjs'
 
 const version = process.env.ADEA_APP_RELEASE_VERSION
@@ -68,3 +71,14 @@ if (process.platform === 'win32') {
       outputPath: join(shellRoot, 'artifacts', `macos-${process.arch}-Adea.dmg`),
     })
 }
+
+// The headless CLI for the same release: a release target record on the
+// canonical origin and the digest-pinned Pi host, on this runner's pinned Bun.
+const cliOut = resolve(shellRoot, '..', 'dist-cli')
+const cliRelease = join(cliOut, 'release')
+rmSync(cliRelease, { recursive: true, force: true })
+const cliRoot = await buildCliArtifact({
+  outDir: cliOut,
+  env: { ...process.env, ADEA_DESKTOP_RELEASE_BUILD: 'true' },
+})
+renameSync(cliRoot, cliRelease)

@@ -109,4 +109,23 @@ describe('adea CLI artifact', () => {
       })
     ).rejects.toThrow(/pinned pi-host bundle/)
   }, 120_000)
+
+  test('reports the planned release version, including a dev release suffix', async () => {
+    const dev = await buildCliArtifact({
+      outDir: join(scratch, 'dev'),
+      env: { PATH: process.env.PATH, ADEA_APP_RELEASE_VERSION: '1.2.3-dev.4' },
+      stagePiHost: stageFakePiHost,
+    })
+    expect(dev).toBe(join(scratch, 'dev', cliArtifactName('1.2.3-dev.4')))
+    const reported = run(join(dev, 'bin', 'adea'), ['--version'])
+    expect(reported.status).toBe(0)
+    expect(reported.stdout.trim()).toBe('1.2.3-dev.4')
+    await expect(
+      buildCliArtifact({
+        outDir: join(scratch, 'bad'),
+        env: { PATH: process.env.PATH, ADEA_APP_RELEASE_VERSION: '1.2.3; rm -rf /' },
+        stagePiHost: stageFakePiHost,
+      })
+    ).rejects.toThrow(/release version/)
+  }, 120_000)
 })

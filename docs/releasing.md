@@ -53,8 +53,18 @@ reinstall to reach `v0.112.0` or later.
 | Windows x64 | `Adea-<tag>-windows-x64-Setup.zip`  | `Adea-<tag>-windows-x64.tar.zst`     |
 | Linux x64   | `Adea-<tag>-linux-x64-Setup.tar.gz` | `Adea-<tag>-linux-x64.tar.zst`       |
 
+Each runner also builds the headless `adea` CLI
+([CLI spec](specs/adea-cli.md)): `adea-cli-<tag>-macos-arm64.tar.gz`,
+`adea-cli-<tag>-windows-x64.tar.gz` and `adea-cli-<tag>-linux-x64.tar.gz`, each
+holding one `adea-cli-<tag>-<platform>/` directory (`bin/adea` or `bin/adea.cmd`,
+`lib/bun`, `lib/adea.js`, the pinned `lib/pi-host/pi-host.js`, the release target
+record and `manifest.json`). There is no Linux arm64 CLI: the matrix builds only
+the desktop platforms.
+
 Each release also carries the signed `stable-`, `daily-` and `dev-<platform>.json`
-descriptors its channel needs.
+descriptors its channel needs, and the matching `cli-stable-`, `cli-daily-` and
+`cli-dev-<platform>.json` descriptors for the CLI archives. The CLI descriptors
+carry the `dev.adea.cli` identity, so the desktop updater never accepts one.
 
 ## Build and qualification
 
@@ -66,15 +76,26 @@ GitHub-hosted runners:
   helper, verifies the pinned toolchain (official Electrobun with its paired
   Hutch; the Linux build runs the Hutch/Cottontail preflight, the Windows build
   rebuilds the pinned extractor), then builds the stable Electrobun bundle and,
-  on macOS, the framework's disk image.
+  on macOS, the framework's disk image. It then builds the `adea` CLI for the same
+  version (`scripts/cli.mjs`, a release target that refuses an empty pi-host pin)
+  into `dist-cli/release`.
 - `release:stage-build` (the framework's `release-step-cli.js`) stages the installer and
-  archive under their asset names.
+  archive under their asset names, and packs `dist-cli/release` into the CLI
+  archive (`commandArtifacts.cli` in `release-config.json`).
 - `release:inspect` checks the staged files, that the installer embeds the staged
   archive, and Adea's contents gate (`scripts/verify-release-payload.mjs`: the
   client and its release build target, the sidecar, the update helper, the
   bundled managed agent archive, the CEF framework and icon on macOS, and no
   Agent Sim payload).
-- `release:qualify` runs the framework's installer qualification with the CEF
+- `release:qualify` first qualifies the staged CLI archive: the framework extracts
+  it into a clean location with its own home and data directories, requires
+  `adea --version` to print the release version and `adea status` to exit 0 (with
+  `ADEA_SECRET_STORE=file`, since hosted runners have no keychain), then starts
+  `adea serve`, requires it to stay up for five seconds and to exit 0 on SIGTERM
+  (on Windows its process tree is stopped instead). It stages
+  `command-test-cli-<platform>.json`; signing, publication and promotion require
+  all three.
+- `release:qualify` then runs the framework's installer qualification with the CEF
   renderer: it installs into an isolated profile, launches the installed app
   offline and requires the visible recovery surface (`offlinePolicy`), allowing
   only the reads listed in `offlineExpectedReads`.
@@ -102,5 +123,23 @@ and the Linux and Windows Setup installers run as published. An Intel Mac, ARM
 Linux or ARM Windows machine gets a clear refusal, since the matrix has no such
 build. The installer asset names are fixed by `apps/desktop/release-config.json`
 and pinned by `apps/desktop/tests/release-config.test.ts`.
-`scripts/install.test.ts` drives `install.sh` against a local release fixture;
-neither script has run against a real installer in CI.
+
+`ADEA_INSTALL=cli` installs the `adea` CLI instead, from the same release
+(`curl -fsSL https://adea.dev/install.sh | ADEA_INSTALL=cli sh`, or
+`$env:ADEA_INSTALL="cli"; irm https://adea.dev/install.ps1 | iex`). The script
+downloads `adea-cli-<tag>-<platform>.tar.gz`, checks its GitHub digest, requires
+the unpacked `adea --version` to print the release version, and moves the tree
+into place under a temporary name before renaming it:
+
+- macOS and Linux: `${ADEA_CLI_HOME:-${XDG_DATA_HOME:-~/.local/share}/adea-cli-releases}/<root>`,
+  linked as `${ADEA_BIN_DIR:-~/.local/bin}/adea` (the link is switched in one
+  rename; an existing `adea` that is not a link is refused). It prints the PATH
+  line to add when that directory is not on PATH.
+- Windows: `${ADEA_CLI_HOME:-%LOCALAPPDATA%\Programs\adea-cli}\<root>`, with a
+  `bin\adea.cmd` shim replaced in one move and `bin` added to the user PATH.
+
+The release just replaced is kept, since a running `adea serve` or service may
+still use it; older ones are removed.
+
+`scripts/install.test.ts` drives `install.sh`, desktop and CLI, against a local
+release fixture; neither script has run against a real installer in CI.

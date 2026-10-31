@@ -5,7 +5,7 @@
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { parseReleaseConfig } from '@adea-ai/app-framework/release-config'
+import { discoveryPolicies, parseReleaseConfig } from '@adea-ai/app-framework/release-config'
 import releaseConfig from '../release-config.json'
 import shellConfig from '../shell/electrobun.config'
 import { MANAGED_PI_PINNED_ARCHIVE_URL } from '../shell/src/dev-runtime/harness/managed-pi-driver'
@@ -72,4 +72,49 @@ test('offline launch may read only the update check and the pinned managed agent
     'https://api.github.com/repos/adea-ai/adea/releases/latest',
     MANAGED_PI_PINNED_ARCHIVE_URL,
   ])
+})
+
+test('publishes the adea CLI under the names install.sh and install.ps1 download', () => {
+  const cli = releaseConfig.commandArtifacts.cli
+  expect(cli.executable).toBe('adea')
+  expect(cli.platforms).toEqual({
+    'macos-arm64': 'adea-cli-{tag}-macos-arm64.tar.gz',
+    'windows-x64': 'adea-cli-{tag}-windows-x64.tar.gz',
+    'linux-x64': 'adea-cli-{tag}-linux-x64.tar.gz',
+  })
+  const sh = readFileSync(resolve(root, 'scripts/install.sh'), 'utf8')
+  const ps1 = readFileSync(resolve(root, 'scripts/install.ps1'), 'utf8')
+  expect(sh).toContain('root="adea-cli-${tag}-${platform}"')
+  expect(ps1).toContain('$root = "adea-cli-$tag-windows-x64"')
+  // build:release leaves the CLI where the framework packs it from.
+  const build = readFileSync(resolve(import.meta.dir, '../scripts/build-release.ts'), 'utf8')
+  expect(cli.build).toBe('dist-cli/release')
+  expect(build).toContain("join(cliOut, 'release')")
+})
+
+test('qualifies the CLI headless: file secret store, status, and serve stopped by SIGTERM', () => {
+  // A hosted runner has no unlocked keychain or Secret Service.
+  expect(releaseConfig.commandArtifacts.cli.qualification).toEqual({
+    env: { ADEA_SECRET_STORE: 'file' },
+    probes: [['status']],
+    service: ['serve'],
+  })
+})
+
+test('signs separate CLI descriptors per channel and platform under the CLI identity', () => {
+  expect(releaseConfig.commandArtifacts.cli.appId).toBe('dev.adea.cli')
+  for (const tag of ['v1.2.3', 'v1.2.3-dev.4']) {
+    const cli = discoveryPolicies(releaseConfig, tag).filter(
+      (policy) => policy.appId === 'dev.adea.cli'
+    )
+    expect(cli.map((policy) => policy.name).toSorted()).toEqual(
+      (tag.includes('-dev.') ? ['dev'] : ['daily', 'stable'])
+        .flatMap((channel) =>
+          ['linux-x64', 'macos-arm64', 'windows-x64'].map((p) => `cli-${channel}-${p}.json`)
+        )
+        .toSorted()
+    )
+    for (const policy of cli)
+      expect(policy.payload).toBe(`adea-cli-${tag}-${policy.platform}.tar.gz`)
+  }
 })

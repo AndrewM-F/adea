@@ -1,11 +1,13 @@
 #!/bin/sh
-# Installs the Adea desktop app from a GitHub Release on macOS or Linux. Needs
-# only sh, tar, sha256sum or shasum, and curl or wget. Ported from T3 Code's
-# installer (MIT, https://github.com/pingdotgg/t3code).
+# Installs the Adea desktop app, or the headless `adea` CLI, from a GitHub
+# Release on macOS or Linux. Needs only sh, tar, sha256sum or shasum, and curl
+# or wget. Ported from T3 Code's installer (MIT, https://github.com/pingdotgg/t3code).
 #
 #   curl -fsSL https://adea.dev/install.sh | sh
+#   curl -fsSL https://adea.dev/install.sh | ADEA_INSTALL=cli sh
 #
 # Environment:
+#   ADEA_INSTALL            what to install: desktop or cli (default: desktop)
 #   ADEA_CHANNEL            release to follow: stable or daily (default: stable)
 #   ADEA_VERSION            exact release, such as v0.112.0 (overrides ADEA_CHANNEL)
 #   ADEA_INSTALL_DIR        macOS only: where Adea.app goes
@@ -13,10 +15,15 @@
 #   ADEA_NO_LAUNCH          macOS only: set to 1 to skip opening Adea after installing
 #   ADEA_RELEASE_API_URL    GitHub API for the repository (default: api.github.com)
 #   ADEA_RELEASE_BASE_URL   mirror for releases/download (default: GitHub)
+#   ADEA_CLI_HOME           cli only: where CLI releases are unpacked
+#                           (default: ${XDG_DATA_HOME:-~/.local/share}/adea-cli-releases)
+#   ADEA_BIN_DIR            cli only: the PATH directory that gets the adea link
+#                           (default: ~/.local/bin)
 #
-# Each release publishes one build per platform: macOS Apple silicon (the
-# DMG's Adea.app) and Linux x64 (the Setup tar.gz installer). The download is
-# checked against the SHA-256 digest GitHub records for the release asset.
+# Each release publishes one desktop build per platform: macOS Apple silicon
+# (the DMG's Adea.app) and Linux x64 (the Setup tar.gz installer), plus the
+# qualified `adea` CLI archive (adea-cli-<tag>-<platform>.tar.gz). The download
+# is checked against the SHA-256 digest GitHub records for the release asset.
 set -eu
 
 repo="adea-ai/adea"
@@ -40,8 +47,14 @@ step() {
   if "$interactive"; then printf '\r\033[2K  %s%s%s' "$muted" "$1" "$reset" >&2
   else printf '  %s\n' "$1" >&2; fi
 }
+product="${ADEA_INSTALL:-desktop}"
+case "$product" in
+  desktop) title="desktop installer"; label="Adea" ;;
+  cli) title="CLI installer"; label="the Adea CLI" ;;
+  *) fail "ADEA_INSTALL must be desktop or cli" ;;
+esac
 if "$interactive"; then
-  printf '\n  %sAdea%s  %sdesktop installer%s\n\n' "$bold" "$reset" "$muted" "$reset" >&2
+  printf '\n  %sAdea%s  %s%s%s\n\n' "$bold" "$reset" "$muted" "$title" "$reset" >&2
 fi
 step "Finding your release..."
 
@@ -124,13 +137,13 @@ machine="$(uname -m)"
 case "$os" in
   Darwin)
     case "$machine" in
-      arm64 | aarch64) build="macos-arm64.dmg" ;;
+      arm64 | aarch64) platform="macos-arm64"; build="macos-arm64.dmg" ;;
       *) fail "Adea for macOS needs an Apple silicon Mac; there is no Intel build" ;;
     esac
     ;;
   Linux)
     case "$machine" in
-      x86_64 | amd64) build="linux-x64-Setup.tar.gz" ;;
+      x86_64 | amd64) platform="linux-x64"; build="linux-x64-Setup.tar.gz" ;;
       *) fail "Adea for Linux is built for x64 only; there is no ${machine} build" ;;
     esac
     ;;
@@ -185,7 +198,14 @@ else
 fi
 tag="$(json_lines "$release" | sed -n 's/^ *"tag_name": *"\([^"]*\)" *$/\1/p' | head -n 1)"
 [ -n "$tag" ] || fail "the release lookup returned no tag"
-asset="Adea-${tag}-${build}"
+if [ "$product" = cli ]; then
+  # The CLI archive holds one directory named after it: <root>/bin/adea runs it.
+  build="${platform} CLI"
+  root="adea-cli-${tag}-${platform}"
+  asset="${root}.tar.gz"
+else
+  asset="Adea-${tag}-${build}"
+fi
 # The asset's own object holds its name and digest; the uploader object has neither.
 expected="$(json_lines "$release" | awk -v name="\"${asset}\"" '
   /^ *"name":/ { found = (index($0, name) > 0); next }
@@ -194,7 +214,7 @@ expected="$(json_lines "$release" | awk -v name="\"${asset}\"" '
 [ -n "$expected" ] || fail "release ${tag} has no ${build} build with a published checksum"
 
 if "$interactive"; then printf '\r\033[2K' >&2; fi
-printf '  %sInstalling%s Adea %s%s%s\n\n' "$muted" "$reset" "$bold" "$tag" "$reset" >&2
+printf '  %sInstalling%s %s %s%s%s\n\n' "$muted" "$reset" "$label" "$bold" "$tag" "$reset" >&2
 step "Downloading..."
 download "${base_url}/${tag}/${asset}" "${staging}/${asset}" || fail "could not download ${asset}"
 
@@ -203,6 +223,43 @@ actual="$(checksum "${staging}/${asset}")"
 [ "$actual" = "$expected" ] || fail "checksum mismatch for ${asset}"
 
 case "$build" in
+  *CLI)
+    step "Unpacking the CLI..."
+    tar -xzf "${staging}/${asset}" -C "$staging"
+    [ -x "${staging}/${root}/bin/adea" ] || fail "${asset} has no adea launcher"
+    reported="$("${staging}/${root}/bin/adea" --version 2>/dev/null)" || reported=
+    [ "$reported" = "${tag#v}" ] || fail "the ${asset} CLI does not run on this machine"
+    releases="${ADEA_CLI_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/adea-cli-releases}"
+    bin_dir="${ADEA_BIN_DIR:-$HOME/.local/bin}"
+    mkdir -p "$releases" "$bin_dir"
+    if [ -e "${bin_dir}/adea" ] && [ ! -L "${bin_dir}/adea" ]; then
+      fail "${bin_dir}/adea exists and is not a link this installer made"
+    fi
+    # Move the verified tree in under a temporary name, then rename it into
+    # place, so a release directory is either absent or complete.
+    rm -rf "${releases}/.${root}.new"
+    mv "${staging}/${root}" "${releases}/.${root}.new"
+    rm -rf "${releases:?}/${root}"
+    mv "${releases}/.${root}.new" "${releases}/${root}"
+    previous=
+    if [ -L "${bin_dir}/adea" ]; then previous="$(readlink "${bin_dir}/adea")"; fi
+    # Switch the PATH link in one rename; a running adea serve keeps its own files.
+    ln -s "${releases}/${root}/bin/adea" "${bin_dir}/.adea.new"
+    mv -f "${bin_dir}/.adea.new" "${bin_dir}/adea"
+    # Keep the release just replaced (a service may still run it) and drop older ones.
+    for old in "${releases}"/adea-cli-*; do
+      [ -d "$old" ] || continue
+      case "$old" in "${releases}/${root}") continue ;; esac
+      case "$previous" in "${old}/bin/adea") continue ;; esac
+      rm -rf "$old"
+    done
+    if "$interactive"; then printf '\r\033[2K' >&2; fi
+    printf '  %sInstalled the Adea CLI %s%s at %s\n\n' "$green" "$tag" "$reset" "${bin_dir}/adea" >&2
+    case ":${PATH}:" in
+      *":${bin_dir}:"*) printf '  Next: %sadea login%s, then %sadea serve%s.\n\n' "$bold" "$reset" "$bold" "$reset" ;;
+      *) printf '  %s is not on your PATH yet. Add it, for example:\n\n    export PATH="%s:$PATH"\n\n  then run %sadea login%s.\n\n' "$bin_dir" "$bin_dir" "$bold" "$reset" ;;
+    esac
+    ;;
   *.dmg)
     step "Copying Adea.app..."
     target="${ADEA_INSTALL_DIR:-/Applications}"
