@@ -375,6 +375,18 @@ test('sessions ask the primary device for approval; each member sees only their 
     expiresAt: '2026-10-30T12:10:00.000Z',
   })
   expect((await ask('user:bob')).status).toBe(201)
+  // Another of a member's machines asks the same way, naming itself; a malformed name is refused.
+  const machine = await call('POST', 'principal=user:bob', {
+    label: 'Studio desktop',
+    ...keys,
+    deviceId: 'rnr_01JABCDEF0123456789ABCDEFJ',
+  })
+  expect(machine.status).toBe(201)
+  expect(await machine.json()).toMatchObject({ deviceId: 'rnr_01JABCDEF0123456789ABCDEFJ' })
+  expect(
+    (await call('POST', 'principal=user:bob', { label: 'x', ...keys, deviceId: 'no spaces' }))
+      .status
+  ).toBe(400)
   // A member lists only their own requests.
   expect((await (await call('GET', 'principal=user:alice')).json()).approvals).toEqual([approval])
   // Malformed asks are refused: no principal, extra or missing fields, a key that is not raw.
@@ -396,7 +408,7 @@ test('sessions ask the primary device for approval; each member sees only their 
   expect((await close('user:alice')).status).toBe(204)
   expect((await close('user:alice')).status).toBe(404)
   // The relay holds a bounded number of unexpired requests, and expired ones fall away.
-  for (let index = 1; index < 16; index += 1) expect((await ask('user:alice')).status).toBe(201)
+  for (let index = 2; index < 16; index += 1) expect((await ask('user:alice')).status).toBe(201)
   expect((await ask('user:alice')).status).toBe(429)
   at += 10 * 60_000
   expect((await (await call('GET', 'principal=user:alice')).json()).approvals).toEqual([])

@@ -55,9 +55,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+/** Whether the value has every key listed, any of the optional ones, and nothing else. */
+function exactKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[],
+  optional: readonly string[] = []
+): boolean {
   const actual = Object.keys(value)
-  return actual.length === keys.length && actual.every((key) => keys.includes(key))
+  return (
+    keys.every((key) => actual.includes(key)) &&
+    actual.every((key) => keys.includes(key) || optional.includes(key))
+  )
 }
 
 /** Parses any frame Adea sends a machine, or returns null for anything outside the surface. */
@@ -116,8 +124,8 @@ export const PI_RELAY_SESSION_APPROVAL_TTL_MS = 10 * 60_000
 export const PI_RELAY_SESSION_APPROVAL_LIMIT = 16
 
 /**
- * A signed-in session asking the workspace's primary device to add its relay signing key to the
- * sender keyring. Adea stamps the principal and the times; the session supplies a label, its signing
+ * A signed-in session, or another of the member's machines, asking the workspace's primary device to
+ * add its relay signing key to the sender keyring. Adea stamps the principal and the times; the session supplies a label, its signing
  * key, and the X25519 key the primary device wraps the workspace content key to, signed with the
  * signing key so the relay cannot swap it. The relay holds it until the primary device answers or
  * it expires, and nothing in it is secret.
@@ -129,6 +137,8 @@ export type PiRelaySessionApproval = Readonly<{
   signingPublicKey: string
   encryptionPublicKey: string
   encryptionKeySignature: string
+  /** Set when another of the member's machines asks, as its runtime node reference. */
+  deviceId?: string
   requestedAt: string
   expiresAt: string
 }>
@@ -144,7 +154,11 @@ type PiRelaySessionApprovalRequest = Readonly<{
   signingPublicKey: string
   encryptionPublicKey: string
   encryptionKeySignature: string
+  deviceId?: string
 }>
+
+/** A machine's runtime node reference, as the keyring names it. */
+const DEVICE_ID = /^[A-Za-z0-9_.:-]{1,128}$/
 
 /**
  * What a session signs with its signing key to vouch for its encryption key. The primary device
@@ -168,12 +182,11 @@ export function parsePiRelaySessionApprovalRequest(
   const value = parseFrame(text)
   if (
     !value ||
-    !exactKeys(value, [
-      'label',
-      'signingPublicKey',
-      'encryptionPublicKey',
-      'encryptionKeySignature',
-    ]) ||
+    !exactKeys(
+      value,
+      ['label', 'signingPublicKey', 'encryptionPublicKey', 'encryptionKeySignature'],
+      ['deviceId']
+    ) ||
     typeof value.label !== 'string' ||
     value.label.trim().length < 1 ||
     value.label.length > 64 ||
@@ -183,7 +196,9 @@ export function parsePiRelaySessionApprovalRequest(
     typeof value.encryptionPublicKey !== 'string' ||
     !RAW_PUBLIC_KEY.test(value.encryptionPublicKey) ||
     typeof value.encryptionKeySignature !== 'string' ||
-    !RAW_SIGNATURE.test(value.encryptionKeySignature)
+    !RAW_SIGNATURE.test(value.encryptionKeySignature) ||
+    (value.deviceId !== undefined &&
+      (typeof value.deviceId !== 'string' || !DEVICE_ID.test(value.deviceId)))
   )
     return null
   return {
@@ -191,6 +206,7 @@ export function parsePiRelaySessionApprovalRequest(
     signingPublicKey: value.signingPublicKey,
     encryptionPublicKey: value.encryptionPublicKey,
     encryptionKeySignature: value.encryptionKeySignature,
+    ...(typeof value.deviceId === 'string' ? { deviceId: value.deviceId } : {}),
   }
 }
 
@@ -198,16 +214,20 @@ export function parsePiRelaySessionApprovalRequest(
 export function parsePiRelaySessionApproval(value: unknown): PiRelaySessionApproval | null {
   if (
     !isRecord(value) ||
-    !exactKeys(value, [
-      'requestId',
-      'principalId',
-      'label',
-      'signingPublicKey',
-      'encryptionPublicKey',
-      'encryptionKeySignature',
-      'requestedAt',
-      'expiresAt',
-    ]) ||
+    !exactKeys(
+      value,
+      [
+        'requestId',
+        'principalId',
+        'label',
+        'signingPublicKey',
+        'encryptionPublicKey',
+        'encryptionKeySignature',
+        'requestedAt',
+        'expiresAt',
+      ],
+      ['deviceId']
+    ) ||
     typeof value.requestId !== 'string' ||
     !REQUEST_ID.test(value.requestId) ||
     typeof value.principalId !== 'string' ||
@@ -224,6 +244,7 @@ export function parsePiRelaySessionApproval(value: unknown): PiRelaySessionAppro
       signingPublicKey: value.signingPublicKey,
       encryptionPublicKey: value.encryptionPublicKey,
       encryptionKeySignature: value.encryptionKeySignature,
+      ...(value.deviceId === undefined ? {} : { deviceId: value.deviceId }),
     })
   )
   if (!request || request.label !== value.label) return null

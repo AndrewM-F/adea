@@ -1,12 +1,13 @@
 // The primary device's side of the sender keyring: it signs which keys may send this workspace's
 // machines a command, and publishes the newest revision through Adea, which only stores and
-// forwards it. The first revision lists this device alone; approving a browser or phone session
-// adds its key in a later revision. The keyring holds public keys only, so its file is not secret.
+// forwards it. The first revision lists this device alone; approving a browser or phone session, or
+// another of the member's machines, adds its key in a later revision. The keyring holds public keys only, so its file is not secret.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 import {
   decodeBase64Url,
+  encodeBase64Url,
   relayEncryptionKeyId,
   relayEncryptionKeyPairFromPrivateKey,
   relaySigningKeyId,
@@ -75,9 +76,70 @@ function publishContentKeys(
   })
 }
 
-/** What the primary device's person compares before approving a session. */
+/** The request another of the member's machines left for the primary device to answer. */
+export type RelayDeviceApprovalRequest = Readonly<{
+  requestId: string
+  /** This machine shows it, for its person to match against the primary device's prompt. */
+  fingerprint: string
+  expiresAt: string
+}>
+
+/**
+ * On a machine that is not the workspace's primary device, asks the primary device to add this
+ * machine's pairing key to the keyring, so it may sign to the workspace and receive content key
+ * wraps. The encryption key travels signed by the signing key the primary device's person compares,
+ * so Adea cannot swap it. The primary device answers in its approval queue.
+ */
+export async function requestRelayDeviceApproval(
+  input: KeyringInput & Readonly<{ label: string }>
+): Promise<RelayDeviceApprovalRequest | 'primary' | 'refused'> {
+  const { pairing, identity } = input
+  if (pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId) return 'primary'
+  const signing = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+  const encryption = await relayEncryptionKeyPairFromPrivateKey(
+    identity.relaySecrets.encryptionPrivateKey
+  )
+  const signature = new Uint8Array(
+    await crypto.subtle.sign(
+      'Ed25519',
+      signing.privateKey,
+      piRelayEncryptionKeySigningInput(signing.publicKey, encryption.publicKey)
+    )
+  )
+  let response: Response
+  try {
+    response = await (input.fetchImpl ?? fetch)(
+      `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/session-approvals`,
+      {
+        method: 'POST',
+        headers: desktopHeaders(input),
+        body: JSON.stringify({
+          label: input.label,
+          signingPublicKey: signing.publicKey,
+          encryptionPublicKey: encryption.publicKey,
+          encryptionKeySignature: encodeBase64Url(signature),
+          deviceId: pairing.runtimeNodeRefId,
+        }),
+      }
+    )
+  } catch {
+    return 'refused'
+  }
+  if (response.status !== 201) return 'refused'
+  const approval = parsePiRelaySessionApproval(await response.json().catch(() => null))
+  if (!approval || approval.signingPublicKey !== signing.publicKey) return 'refused'
+  return {
+    requestId: approval.requestId,
+    fingerprint: await piRelayKeyFingerprint(signing.publicKey),
+    expiresAt: approval.expiresAt,
+  }
+}
+
+/** What the primary device's person compares before approving a session or another machine. */
 export type RelaySessionApprovalPrompt = Readonly<{
   requestId: string
+  /** `device` when another of the member's machines asks, `session` for a browser or phone. */
+  kind: 'device' | 'session'
   /** The member who asked, as Adea names them; the fingerprints are what prove the key. */
   memberName: string
   /** Whether the member is this device's own person. */
@@ -85,7 +147,7 @@ export type RelaySessionApprovalPrompt = Readonly<{
   /** `commands` also runs work on the machines; `content` only reads history. */
   access: 'commands' | 'content'
   label: string
-  /** Must match the fingerprint the session shows. */
+  /** Must match the fingerprint the session or machine shows. */
   sessionFingerprint: string
   /** The session shows this one, for its person to match against this device. */
   deviceFingerprint: string
@@ -156,8 +218,17 @@ export async function answerRelaySessionApprovals(
   let approved = 0
   let declined = 0
   for (const approval of approvals) {
-    const senderKeyId = await relaySigningKeyId('session', approval.signingPublicKey)
-    const known = keyring.entries.some((entry) => entry.senderKeyId === senderKeyId)
+    const kind = approval.deviceId === undefined ? 'session' : 'device'
+    const senderKeyId = await relaySigningKeyId(kind, approval.signingPublicKey)
+    // A revoked key is never listed again, and a machine still listed, this one above all, is
+    // never listed twice under a new key.
+    const known = keyring.entries.some(
+      (entry) =>
+        entry.senderKeyId === senderKeyId ||
+        (approval.deviceId !== undefined &&
+          entry.deviceId === approval.deviceId &&
+          entry.revokedAt === undefined)
+    )
     const isSelf = approval.principalId === input.pairing.relay.principalId
     const member = members.get(approval.principalId)
     const access = isSelf || COMMAND_ROLES.has(member?.role ?? '') ? 'commands' : 'content'
@@ -167,6 +238,7 @@ export async function answerRelaySessionApprovals(
       (await vouchesForEncryptionKey(approval)) &&
       (await input.confirm({
         requestId: approval.requestId,
+        kind,
         memberName: member?.displayName ?? (isSelf ? 'You' : 'A workspace member'),
         isSelf,
         access,
@@ -187,8 +259,9 @@ export async function answerRelaySessionApprovals(
             ...keyring.entries,
             {
               senderKeyId,
-              kind: 'session',
+              kind,
               principalId: approval.principalId,
+              ...(approval.deviceId === undefined ? {} : { deviceId: approval.deviceId }),
               signingPublicKey: approval.signingPublicKey,
               encryptionKeyId: await relayEncryptionKeyId(approval.encryptionPublicKey),
               encryptionPublicKey: approval.encryptionPublicKey,
@@ -230,7 +303,7 @@ export async function revokeDepartedMembers(
   if (typeof current === 'string') return current
   const members = await workspaceMembers(input)
   if (!members) return 'refused'
-  return revokeSessionKeys(input, current, (entry) => {
+  return revokeSenderKeys(input, current, (entry) => {
     if (entry.principalId === input.pairing.relay.principalId) return false
     const member = members.get(entry.principalId)
     return member === undefined || (entry.scope !== 'content' && !COMMAND_ROLES.has(member.role))
@@ -238,7 +311,7 @@ export async function revokeDepartedMembers(
 }
 
 /**
- * On the primary device, revokes one approved session key at once. The entry stays in the signed
+ * On the primary device, revokes one approved session or machine key at once. The entry stays in the signed
  * revision marked revoked, which is what rotates the content key, so the removed session never
  * receives a version written after it.
  */
@@ -247,10 +320,10 @@ export async function revokeRelaySessionKey(
 ): Promise<Readonly<{ revoked: number }> | 'not_primary' | 'refused'> {
   const current = await primaryKeyring(input)
   if (typeof current === 'string') return current
-  return revokeSessionKeys(input, current, (entry) => entry.senderKeyId === input.senderKeyId)
+  return revokeSenderKeys(input, current, (entry) => entry.senderKeyId === input.senderKeyId)
 }
 
-async function revokeSessionKeys(
+async function revokeSenderKeys(
   input: KeyringInput,
   current: Exclude<Awaited<ReturnType<typeof primaryKeyring>>, string>,
   revokes: (entry: AuthorizedSenderKeyring['entries'][number]) => boolean
@@ -258,7 +331,9 @@ async function revokeSessionKeys(
   const revokedAt = (input.now?.() ?? new Date()).toISOString()
   let revoked = 0
   const entries = current.keyring.entries.map((entry) => {
-    if (entry.kind !== 'session' || entry.revokedAt !== undefined || !revokes(entry)) return entry
+    // The primary device's own key is the keyring's anchor and is never revoked here.
+    if (entry.senderKeyId === current.primary.keyId || entry.revokedAt !== undefined) return entry
+    if (!revokes(entry)) return entry
     revoked += 1
     return { ...entry, revokedAt }
   })

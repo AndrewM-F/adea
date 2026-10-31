@@ -81,7 +81,8 @@ export function createOperatorApproval(
       decisions: file.decisions,
     })
     input.log(
-      `"${prompt.label}" asks to run work on your machines. Approve only if that session shows ` +
+      `"${prompt.label}" asks to run work on your machines. Approve only if that ` +
+        `${prompt.kind === 'device' ? 'machine' : 'session'} shows ` +
         `${code} and shows this machine's code ${prompt.deviceFingerprint}: ` +
         `adea sessions approve ${code}   (or: adea sessions deny ${code})`
     )

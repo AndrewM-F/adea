@@ -9,6 +9,7 @@ import {
   generateRelaySigningKeyPair,
   relayEncryptionKeyPairFromPrivateKey,
   relaySigningKeyId,
+  relaySigningKeyPairFromSeed,
   verifyAuthorizedSenderKeyring,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
@@ -19,6 +20,7 @@ import {
   answerRelaySessionApprovals,
   publishPrimaryRelayKeyring,
   revokeDepartedMembers,
+  requestRelayDeviceApproval,
   revokeRelaySessionKey,
   type RelaySessionApprovalPrompt,
 } from '../shell/src/pi-device/relay-keyring'
@@ -245,6 +247,7 @@ describe('primary device session approvals', () => {
       expect(prompts).toEqual([
         {
           requestId: 'a'.repeat(32),
+          kind: 'session',
           memberName: 'Andrew',
           isSelf: true,
           access: 'commands',
@@ -381,6 +384,169 @@ describe('primary device session approvals', () => {
           confirm: async () => true,
         })
       ).toBe('not_primary')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+describe("approving another of the member's machines", () => {
+  test('the primary lists a second desktop it confirmed under its own device key, and can revoke it', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'relay-device-approvals-'))
+    try {
+      const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
+      const second = derivePiDeviceIdentity(Buffer.alloc(32, 9))
+      const secondPairing: PiDevicePairing = { ...pairing, runtimeNodeRefId: OTHER_NODE }
+      const base = {
+        cloudOrigin: 'https://octy.ink',
+        shellOrigin: 'http://127.0.0.1:4789',
+        session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+        workspaceId: WORKSPACE,
+        statePath,
+        now: () => new Date('2026-10-30T22:00:00.000Z'),
+      }
+      const stored = (body: Record<string, unknown>, id: string) => ({
+        requestId: id.repeat(32),
+        principalId: 'user:user-1',
+        ...body,
+        requestedAt: '2026-10-30T21:59:00.000Z',
+        expiresAt: '2026-10-30T22:09:00.000Z',
+      })
+
+      // The second desktop asks with its pairing keys and names itself.
+      let asked: Record<string, unknown> | undefined
+      const askFetch = (async (url: string, init: RequestInit) => {
+        expect(url).toBe(`https://octy.ink/api/v1/workspaces/${WORKSPACE}/relay/session-approvals`)
+        asked = JSON.parse(init.body as string)
+        return Response.json(stored(asked!, 'a'), { status: 201 })
+      }) as unknown as typeof fetch
+      const request = await requestRelayDeviceApproval({
+        ...base,
+        pairing: secondPairing,
+        identity: second,
+        label: 'Studio desktop',
+        fetchImpl: askFetch,
+      })
+      expect(request).toEqual({
+        requestId: 'a'.repeat(32),
+        fingerprint: await piRelayKeyFingerprint(second.signingPublicKey),
+        expiresAt: '2026-10-30T22:09:00.000Z',
+      })
+      const secondEncryption = await relayEncryptionKeyPairFromPrivateKey(
+        second.relaySecrets.encryptionPrivateKey
+      )
+      expect(asked).toMatchObject({
+        label: 'Studio desktop',
+        signingPublicKey: second.signingPublicKey,
+        encryptionPublicKey: secondEncryption.publicKey,
+        deviceId: OTHER_NODE,
+      })
+      // The primary device never asks itself.
+      expect(
+        await requestRelayDeviceApproval({
+          ...base,
+          pairing,
+          identity,
+          label: 'Primary',
+          fetchImpl: askFetch,
+        })
+      ).toBe('primary')
+
+      // Adea also offers a key claiming to be the primary machine itself: it is never listed.
+      const impostor = derivePiDeviceIdentity(Buffer.alloc(32, 11))
+      const impostorEncryption = await relayEncryptionKeyPairFromPrivateKey(
+        impostor.relaySecrets.encryptionPrivateKey
+      )
+      const impostorSigning = await relaySigningKeyPairFromSeed(
+        'device',
+        impostor.relaySecrets.signingSeed
+      )
+      const impostorRequest = {
+        label: 'Primary',
+        signingPublicKey: impostor.signingPublicKey,
+        encryptionPublicKey: impostorEncryption.publicKey,
+        encryptionKeySignature: encodeBase64Url(
+          new Uint8Array(
+            await crypto.subtle.sign(
+              'Ed25519',
+              impostorSigning.privateKey,
+              piRelayEncryptionKeySigningInput(
+                impostor.signingPublicKey,
+                impostorEncryption.publicKey
+              )
+            )
+          )
+        ),
+        deviceId: NODE_REF,
+      }
+
+      const sent: Array<{ url: string; method: string; body?: string }> = []
+      const fetchImpl = (async (url: string, init: RequestInit) => {
+        sent.push({ url, method: String(init.method), body: init.body as string | undefined })
+        if (init.method === 'GET' && url.endsWith('/members'))
+          return Response.json({
+            members: [{ displayName: 'Andrew', role: 'owner', userId: 'user-1' }],
+          })
+        if (init.method === 'GET')
+          return Response.json({
+            approvals: [stored(impostorRequest, 'b'), stored(asked!, 'a')],
+          })
+        return Response.json({}, { status: 200 })
+      }) as unknown as typeof fetch
+      const prompts: RelaySessionApprovalPrompt[] = []
+      expect(
+        await answerRelaySessionApprovals({
+          ...base,
+          pairing,
+          identity,
+          fetchImpl,
+          confirm: async (prompt) => {
+            prompts.push(prompt)
+            return true
+          },
+        })
+      ).toEqual({ approved: 1, declined: 0 })
+      expect(prompts).toEqual([
+        expect.objectContaining({
+          requestId: 'a'.repeat(32),
+          kind: 'device',
+          label: 'Studio desktop',
+          sessionFingerprint: await piRelayKeyFingerprint(second.signingPublicKey),
+        }),
+      ])
+      const keyring = JSON.parse(readFileSync(statePath, 'utf8'))
+      const secondKeyId = await relaySigningKeyId('device', second.signingPublicKey)
+      expect(keyring.revision).toBe(2)
+      expect(keyring.entries[1]).toMatchObject({
+        senderKeyId: secondKeyId,
+        kind: 'device',
+        deviceId: OTHER_NODE,
+        principalId: 'user:user-1',
+        signingPublicKey: second.signingPublicKey,
+        encryptionPublicKey: secondEncryption.publicKey,
+      })
+      // The second desktop verifies the keyring against the pinned primary.
+      await verifyAuthorizedSenderKeyring({
+        keyring,
+        pinned: {
+          primaryDeviceId: NODE_REF,
+          keyId: await relaySigningKeyId('device', identity.signingPublicKey),
+          publicKey: identity.signingPublicKey,
+        },
+        workspaceId: CP_WORKSPACE,
+      })
+
+      // Removing the machine revokes it and rotates the content key; the primary is never revoked.
+      const revoke = (senderKeyId: string) =>
+        revokeRelaySessionKey({ ...base, pairing, identity, fetchImpl, senderKeyId })
+      expect(await revoke(keyring.entries[0].senderKeyId)).toEqual({ revoked: 0 })
+      expect(await revoke(secondKeyId)).toEqual({ revoked: 1 })
+      const revoked = JSON.parse(readFileSync(statePath, 'utf8'))
+      expect(revoked.entries.map((entry: { revokedAt?: string }) => entry.revokedAt)).toEqual([
+        undefined,
+        '2026-10-30T22:00:00.000Z',
+      ])
+      expect(JSON.parse(readFileSync(contentKeyStatePath(statePath), 'utf8')).ckv).toBe(2)
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
