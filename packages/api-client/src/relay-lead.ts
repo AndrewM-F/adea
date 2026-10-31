@@ -164,6 +164,81 @@ export type LeadQuestionAnswerResult = Readonly<{
   issuedAt: string
 }>
 
+/**
+ * The machine's refusals of an approve or deny, and this session's own before it is sent. Every
+ * refusal leaves the effect unapproved.
+ */
+export const leadApprovalAnswerErrorCodes = [
+  /** This session is not the workspace owner's approved command session on the machine. */
+  'RELAY_APPROVAL_FORBIDDEN',
+  /** The machine could not read its keyring, so it could not verify the decision. */
+  'RELAY_APPROVAL_UNVERIFIABLE',
+  /** The machine verified the session, but not the decision when it recorded or resumed it. */
+  'PI_APPROVAL_NOT_AUTHORITATIVE',
+  /** The turn is no longer waiting on this approval. */
+  'PI_APPROVAL_NOT_PENDING',
+  /** The effect the turn waits on is not the one this decision names. */
+  'PI_APPROVAL_EFFECT_MISMATCH',
+  /** Another decision was already recorded for this approval. */
+  'PI_APPROVAL_DECISION_REPLAYED',
+  /** The lead turn's deadline passed; a late decision decides nothing. */
+  'PI_LEAD_DEADLINE_EXPIRED',
+  /** The same approval was already answered under this key with another decision. */
+  'PI_LEAD_COMMAND_CONFLICT',
+  /** The machine has no verified decision path. */
+  'PI_LEAD_NOT_CONFIGURED',
+  /** The request itself is malformed; nothing was sent. */
+  'LEAD_APPROVAL_ANSWER_REQUEST_INVALID',
+  /** The machine's answer was not what the contract allows. */
+  'LEAD_APPROVAL_ANSWER_RESPONSE_INVALID',
+] as const
+export type LeadApprovalAnswerErrorCode = (typeof leadApprovalAnswerErrorCodes)[number]
+
+/** An approve or deny the machine refused, or this session refused to send. */
+export class LeadApprovalAnswerError extends RelayLeadError {
+  constructor(
+    override readonly code: LeadApprovalAnswerErrorCode,
+    status: number,
+    answer?: RelayLeadAnswer,
+    readonly reason?: string
+  ) {
+    super(code, status, answer)
+    this.name = 'LeadApprovalAnswerError'
+  }
+}
+
+export type LeadApprovalAnswerRequest = Readonly<{
+  dispatchId: string
+  /** The approval's request id, as its `approval.requested` event names it. */
+  approvalId: string
+  /** The effect digest the `approval.requested` event names; the machine checks it is the one. */
+  effectDigest: string
+  decision: 'approve' | 'deny'
+}>
+
+/** The machine's account of a decision: the turn's receipt, and the decision it recorded. */
+export type LeadApprovalAnswerResult = Readonly<{
+  schemaVersion: 'pi-lead-dispatch/v1'
+  dispatchId: string
+  intentId: string
+  executionId: string
+  attemptId: string
+  runtimeSessionId: string
+  requestedTarget?: Record<string, unknown>
+  observedTarget?: Record<string, unknown>
+  approvalSchemaVersion: 'pi-lead-approval-answer/v1'
+  approvalId: string
+  decisionId: string
+  /** The `approval.requested` event the decision resolved. */
+  requestEventId: string
+  decision: 'approve' | 'deny'
+  /** `already_decided`: a retry of a decision the machine had recorded. */
+  outcome: 'decided' | 'already_decided'
+  state: string
+  status: Record<string, unknown>
+  issuedAt: string
+}>
+
 /** Every relay command runs on the machine as this in-process principal. */
 const RELAY_PRINCIPAL_ID = 'svc_pi-relay'
 const CONTRACT_VERSION = Object.freeze({ major: 3, minor: 0 })
@@ -182,6 +257,10 @@ const SEAL_BASE64URL = /^[A-Za-z0-9_-]+$/
 const QUESTION_REQUEST_ID = /^pi-question:[0-9a-f]{32}$/
 const QUESTION_ANSWER_SCHEMA_VERSION = 'pi-lead-question-answer/v1'
 const QUESTION_OUTCOMES = new Set(['answered', 'already_answered', 'expired'])
+const APPROVAL_ANSWER_SCHEMA_VERSION = 'pi-lead-approval-answer/v1'
+const APPROVAL_ID = /^int_[0-9A-HJKMNP-TV-Z]{26}$/
+const EFFECT_DIGEST = /^sha256:[0-9a-f]{64}$/
+const DISPATCH_ID = /^dispatch_[0-9a-f]{32}$/
 const EXECUTION_STATES = new Set([
   'starting',
   'running',
@@ -639,6 +718,63 @@ export function decodeLeadQuestionAnswerResult(
   return Object.freeze({ ...(data as Omit<LeadQuestionAnswerResult, 'issuedAt'>), issuedAt })
 }
 
+const APPROVAL_ANSWER_KEYS = [
+  ...RECEIPT_KEYS,
+  'approvalSchemaVersion',
+  'approvalId',
+  'decisionId',
+  'requestEventId',
+  'decision',
+  'outcome',
+  'state',
+  'status',
+]
+
+const invalidApprovalResult = (reason: string): never => {
+  throw new LeadApprovalAnswerError('LEAD_APPROVAL_ANSWER_RESPONSE_INVALID', 0, undefined, reason)
+}
+
+/** Decodes the machine's account of a decision; it must be the decision this session sent. */
+export function decodeLeadApprovalAnswerResult(
+  data: unknown,
+  request: Pick<LeadApprovalAnswerRequest, 'dispatchId' | 'approvalId' | 'decision'> & {
+    decisionId: string
+  },
+  issuedAt: string
+): LeadApprovalAnswerResult {
+  if (!isRecord(data)) return invalidApprovalResult('data')
+  const optional = ['requestedTarget', 'observedTarget'].filter((key) => key in data)
+  if (!exactlyKeys(data, [...APPROVAL_ANSWER_KEYS, ...optional])) invalidApprovalResult('keys')
+  if (data.schemaVersion !== 'pi-lead-dispatch/v1') invalidApprovalResult('schemaVersion')
+  if (data.approvalSchemaVersion !== APPROVAL_ANSWER_SCHEMA_VERSION)
+    invalidApprovalResult('approvalSchemaVersion')
+  if (data.dispatchId !== request.dispatchId) invalidApprovalResult('dispatchId')
+  if (data.approvalId !== request.approvalId) invalidApprovalResult('approvalId')
+  if (data.decisionId !== request.decisionId) invalidApprovalResult('decisionId')
+  if (data.decision !== request.decision) invalidApprovalResult('decision')
+  for (const key of ['intentId', 'executionId', 'attemptId', 'runtimeSessionId', 'requestEventId'])
+    if (typeof data[key] !== 'string' || !data[key]) invalidApprovalResult(key)
+  for (const key of optional) if (!isRecord(data[key])) invalidApprovalResult(key)
+  if (data.outcome !== 'decided' && data.outcome !== 'already_decided')
+    invalidApprovalResult('outcome')
+  if (typeof data.state !== 'string' || !EXECUTION_STATES.has(data.state))
+    invalidApprovalResult('state')
+  if (
+    !isRecord(data.status) ||
+    typeof data.status.state !== 'string' ||
+    !EXECUTION_STATES.has(data.status.state)
+  )
+    invalidApprovalResult('status')
+  return Object.freeze({ ...(data as Omit<LeadApprovalAnswerResult, 'issuedAt'>), issuedAt })
+}
+
+/** A fresh decision id: one per decision this session makes. */
+function newDecisionId(): string {
+  return `pi-decision:${Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, '0')
+  ).join('')}`
+}
+
 /** How many unanswered attempts keep their seal for a retry. */
 const QUESTION_ANSWER_RETRIES_KEPT = 32
 
@@ -661,6 +797,11 @@ export function createRelayLeadClient(
    * Each question's unsettled attempt, so a retry is the very command its first attempt sent: the
    * same instant, command id and sealed bytes.
    */
+  /** Each approval's unsettled decision, so a retry repeats the same command and decision id. */
+  const approvalAttempts = new Map<
+    string,
+    Readonly<{ issuedAt: string; payload: Record<string, unknown> }>
+  >()
   const answerAttempts = new Map<
     string,
     Readonly<{
@@ -879,6 +1020,60 @@ export function createRelayLeadClient(
       })
       answerAttempts.delete(idempotencyKey)
       return decodeLeadQuestionAnswerResult(data, request, issuedAt)
+    },
+    /**
+     * Approves or denies the governed effect a turn waits on. The machine accepts it only from the
+     * workspace owner's session it approved, adds who decided itself, binds the decision to the
+     * approval and its effect digest, and refuses anything it cannot verify. Until the machine
+     * settles an attempt, a retry of the same decision repeats it exactly.
+     */
+    async answerApproval(request: LeadApprovalAnswerRequest): Promise<LeadApprovalAnswerResult> {
+      if (
+        !DISPATCH_ID.test(String(request.dispatchId)) ||
+        !APPROVAL_ID.test(String(request.approvalId)) ||
+        !EFFECT_DIGEST.test(String(request.effectDigest)) ||
+        (request.decision !== 'approve' && request.decision !== 'deny')
+      )
+        throw new LeadApprovalAnswerError('LEAD_APPROVAL_ANSWER_REQUEST_INVALID', 0)
+      const { dispatchId, approvalId, effectDigest, decision } = request
+      const idempotencyKey = `lead-approval-answer:${dispatchId}:${approvalId}`
+      const kept = approvalAttempts.get(idempotencyKey)
+      const same = kept?.payload.decision === decision && kept.payload.effectDigest === effectDigest
+      const issuedAt = same ? kept.issuedAt : new Date(now()).toISOString()
+      const payload = same
+        ? kept.payload
+        : { dispatchId, approvalId, effectDigest, decision, decisionId: newDecisionId() }
+      approvalAttempts.delete(idempotencyKey)
+      approvalAttempts.set(idempotencyKey, { issuedAt, payload })
+      while (approvalAttempts.size > QUESTION_ANSWER_RETRIES_KEPT)
+        approvalAttempts.delete(approvalAttempts.keys().next().value!)
+      const { data } = await command(
+        `${LEAD}/approvals/answer`,
+        'pi-durable.lead.approval-answer',
+        payload,
+        idempotencyKey,
+        issuedAt,
+        await stableCommandId(idempotencyKey, issuedAt)
+      ).catch((error: unknown) => {
+        if (
+          error instanceof RelayLeadError &&
+          (leadApprovalAnswerErrorCodes as readonly string[]).includes(error.code)
+        ) {
+          approvalAttempts.delete(idempotencyKey)
+          throw new LeadApprovalAnswerError(
+            error.code as LeadApprovalAnswerErrorCode,
+            error.status,
+            error.answer
+          )
+        }
+        throw error
+      })
+      approvalAttempts.delete(idempotencyKey)
+      return decodeLeadApprovalAnswerResult(
+        data,
+        { dispatchId, approvalId, decision, decisionId: String(payload.decisionId) },
+        issuedAt
+      )
     },
     cancel: (dispatchId: string, issuedAt?: string) =>
       command(

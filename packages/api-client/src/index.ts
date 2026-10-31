@@ -1,5 +1,7 @@
 import type { createRelayContent } from './relay-content'
 import type {
+  LeadApprovalAnswerRequest,
+  LeadApprovalAnswerResult,
   LeadQuestionAnswerRequest,
   LeadQuestionAnswerResult,
   LeadTurnEventsPage,
@@ -762,6 +764,7 @@ type RelayLeadTurn = ReturnType<typeof createRelayLeadTurn>
 type MachineLeadEvents = Readonly<{
   leadTurnEvents(request: LeadTurnEventsRequest): Promise<LeadTurnEventsPage>
   answerQuestion(request: LeadQuestionAnswerRequest): Promise<LeadQuestionAnswerResult>
+  answerApproval(request: LeadApprovalAnswerRequest): Promise<LeadApprovalAnswerResult>
 }>
 type RelayContent = ReturnType<typeof createRelayContent>
 type SealedSend = Readonly<{
@@ -1231,6 +1234,21 @@ export class AgentHqApiClient {
     const lead = this.machineLeadEvents.get(workspaceId)
     if (!lead) return Promise.reject(new MachineNotConnectedError())
     return lead.answerQuestion(request)
+  }
+
+  /**
+   * Approves or denies the governed effect a lead turn waits on, on the workspace's machine. Only
+   * the workspace owner's approved session decides; the machine verifies that itself and refuses
+   * otherwise, so a refusal leaves the effect unapproved. Rejects with `MachineNotConnectedError`
+   * while this session has no approved machine for the workspace.
+   */
+  answerLeadApproval(
+    workspaceId: string,
+    request: LeadApprovalAnswerRequest
+  ): Promise<LeadApprovalAnswerResult> {
+    const lead = this.machineLeadEvents.get(workspaceId)
+    if (!lead) return Promise.reject(new MachineNotConnectedError())
+    return lead.answerApproval(request)
   }
 
   /**

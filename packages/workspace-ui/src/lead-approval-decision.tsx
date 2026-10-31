@@ -1,0 +1,164 @@
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime'
+import { createSignal, For, Show } from 'solid-js'
+
+/**
+ * One governed effect a lead turn waits on that its machine marked answerable: the approval's
+ * request id, the prompt, and the effect digest a decision must carry.
+ */
+export type PendingLeadApproval = Readonly<{
+  approvalId: string
+  prompt: string
+  effectDigest: string
+}>
+
+const EFFECT_DIGEST = /^sha256:[0-9a-f]{64}$/
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+/**
+ * The turn's approvals still waiting for a decision, oldest first: each `approval.requested` the
+ * machine marked answerable (`pi-durable.lead.approval-answer`, with its effect digest) and no
+ * `approval.resolved` or `approval.expired` has settled yet. Unanswerable approvals are left out.
+ */
+export function pendingLeadApprovals(events: readonly RuntimeEvent[]): PendingLeadApproval[] {
+  const settled = new Set<string>()
+  for (const event of events)
+    if (
+      (event.kind === 'approval.resolved' || event.kind === 'approval.expired') &&
+      isRecord(event.payload) &&
+      typeof event.payload.requestId === 'string'
+    )
+      settled.add(event.payload.requestId)
+  const pending: PendingLeadApproval[] = []
+  for (const event of events) {
+    if (event.kind !== 'approval.requested' || !isRecord(event.payload)) continue
+    const { requestId, prompt, effectDigest, eligibility } = event.payload
+    if (
+      typeof requestId !== 'string' ||
+      settled.has(requestId) ||
+      typeof prompt !== 'string' ||
+      typeof effectDigest !== 'string' ||
+      !EFFECT_DIGEST.test(effectDigest) ||
+      !isRecord(eligibility) ||
+      eligibility.eligible !== true ||
+      eligibility.command !== 'pi-durable.lead.approval-answer'
+    )
+      continue
+    if (pending.some((approval) => approval.approvalId === requestId)) continue
+    pending.push({ approvalId: requestId, prompt, effectDigest })
+  }
+  return pending
+}
+
+/** What a refused decision means to the owner. Every refusal leaves the effect unapproved. */
+export function leadApprovalErrorMessage(error: unknown): string {
+  const code =
+    isRecord(error) && typeof error.code === 'string'
+      ? error.code
+      : error instanceof Error && 'code' in error
+        ? String((error as { code: unknown }).code)
+        : undefined
+  switch (code) {
+    case 'MACHINE_NOT_CONNECTED':
+      return 'Connect to the machine running this turn to decide.'
+    case 'RELAY_APPROVAL_FORBIDDEN':
+      return "The machine didn't accept this browser's decision. Only the workspace owner, from a browser or phone the main machine approved, can decide."
+    case 'RELAY_APPROVAL_UNVERIFIABLE':
+    case 'PI_APPROVAL_NOT_AUTHORITATIVE':
+      return "The machine couldn't verify this decision, so nothing was approved. Try again."
+    case 'PI_APPROVAL_NOT_PENDING':
+    case 'PI_APPROVAL_DECISION_REPLAYED':
+    case 'PI_LEAD_COMMAND_CONFLICT':
+      return 'This request was already decided.'
+    case 'PI_APPROVAL_EFFECT_MISMATCH':
+      return 'The turn is waiting on a different action now. Nothing was approved.'
+    case 'PI_LEAD_DEADLINE_EXPIRED':
+      return 'This turn ran out of time, so nothing was approved.'
+    case 'PI_LEAD_NOT_CONFIGURED':
+      return "This machine can't take decisions from here."
+    default:
+      return 'That did not work. Nothing was approved. Try again.'
+  }
+}
+
+export type LeadApprovalDecisionProps = Readonly<{
+  approvals: readonly PendingLeadApproval[]
+  /**
+   * Whether this person may decide: the workspace owner. Everyone else sees the request read-only.
+   * The machine checks again on its own, so this only decides what is shown.
+   */
+  canDecide: boolean
+  onDecide?: (approval: PendingLeadApproval, decision: 'approve' | 'deny') => Promise<unknown>
+}>
+
+/**
+ * The governed effects a lead turn waits on. The workspace owner approves or denies each one from
+ * here; the machine verifies the decision end to end before the turn continues. Other members see
+ * that the turn is waiting, without controls. A refused decision keeps the request and says why.
+ */
+export function LeadApprovalDecision(props: LeadApprovalDecisionProps) {
+  const [busy, setBusy] = createSignal<string>()
+  const [failure, setFailure] = createSignal<Readonly<{ approvalId: string; message: string }>>()
+  const decide = async (approval: PendingLeadApproval, decision: 'approve' | 'deny') => {
+    if (busy() || !props.onDecide) return
+    setBusy(approval.approvalId)
+    setFailure(undefined)
+    try {
+      await props.onDecide(approval, decision)
+    } catch (error) {
+      setFailure({ approvalId: approval.approvalId, message: leadApprovalErrorMessage(error) })
+    } finally {
+      setBusy(undefined)
+    }
+  }
+  return (
+    <Show when={props.approvals.length > 0}>
+      <section aria-label="Waiting for approval" class="workspace-threads__requests">
+        <h3 class="text-sm font-medium">Waiting for approval</h3>
+        <ul>
+          <For each={props.approvals}>
+            {(approval) => (
+              <li class="workspace-threads__request">
+                <p class="text-sm">{approval.prompt}</p>
+                <Show
+                  when={props.canDecide && props.onDecide}
+                  fallback={
+                    <p class="text-muted-foreground text-xs">
+                      Waiting for the workspace owner to approve or deny.
+                    </p>
+                  }
+                >
+                  <Show when={failure()?.approvalId === approval.approvalId}>
+                    <EmptyDescription role="alert">{failure()?.message}</EmptyDescription>
+                  </Show>
+                  <div class="flex gap-2">
+                    <Button
+                      size="sm"
+                      disabled={busy() !== undefined}
+                      aria-label={`Approve: ${approval.prompt}`}
+                      onClick={() => void decide(approval, 'approve')}
+                    >
+                      Approve
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy() !== undefined}
+                      aria-label={`Deny: ${approval.prompt}`}
+                      onClick={() => void decide(approval, 'deny')}
+                    >
+                      Deny
+                    </Button>
+                  </div>
+                </Show>
+              </li>
+            )}
+          </For>
+        </ul>
+      </section>
+    </Show>
+  )
+}

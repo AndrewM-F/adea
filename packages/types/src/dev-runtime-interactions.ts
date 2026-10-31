@@ -22,8 +22,12 @@ export type RuntimeInteractionKind = (typeof runtimeInteractionKinds)[number]
 export type RuntimeResponseEligibility =
   | Readonly<{ eligible: false; reason: 'response_unavailable' }>
   | Readonly<{ eligible: true; command: RuntimeResponseCommand }>
-/** Response commands a host can name; a Pi lead turn's questions are answered over the relay. */
-const runtimeResponseCommands = ['pi-durable.lead.question-answer'] as const
+/** Response commands a host can name. A Pi lead turn's questions are answered over the relay,
+ * and the workspace owner decides its governed effects there, verified by the machine. */
+const runtimeResponseCommands = [
+  'pi-durable.lead.question-answer',
+  'pi-durable.lead.approval-answer',
+] as const
 type RuntimeResponseCommand = (typeof runtimeResponseCommands)[number]
 export type RuntimeQuestionOption = Readonly<{ id: string; label: string; description?: string }>
 export type RuntimeQuestion = Readonly<{ id: string; prompt: string; required: boolean }> &
@@ -47,7 +51,12 @@ type Request = Readonly<{
   eligibility: RuntimeResponseEligibility
 }>
 export type RuntimeQuestionRequest = Request & Readonly<{ questions: readonly RuntimeQuestion[] }>
-export type RuntimeApprovalRequest = Request & Readonly<{ prompt: string }>
+export type RuntimeApprovalRequest = Request &
+  Readonly<{
+    prompt: string
+    /** Present exactly when the approval is answerable: the effect a decision must name. */
+    effectDigest?: string
+  }>
 type Outcome = Readonly<{
   schemaVersion: 1
   requestId: string
@@ -217,18 +226,31 @@ export function decodeRuntimeInteractionPayload(
   id(item.requestId, 'interaction.requestId')
   if (kind.endsWith('.requested')) {
     const question = kind === 'question.requested'
+    const eligibility = record(item.eligibility, 'interaction.eligibility')
+    // An answerable approval names the effect its decision must carry.
+    const answerableApproval = !question && eligibility.eligible === true
     exactKeys(
       item,
-      ['schemaVersion', 'requestId', 'eligibility', question ? 'questions' : 'prompt'],
+      [
+        'schemaVersion',
+        'requestId',
+        'eligibility',
+        question ? 'questions' : 'prompt',
+        ...(answerableApproval ? ['effectDigest'] : []),
+      ],
       [],
       'interaction'
     )
-    const eligibility = record(item.eligibility, 'interaction.eligibility')
     if (eligibility.eligible === true) {
       exactKeys(eligibility, ['eligible', 'command'], [], 'interaction.eligibility')
-      // Only a question has a response command today; an approval stays unanswerable here.
-      if (!question) fail('interaction.eligibility.eligible', 'expected false')
-      literal(eligibility.command, runtimeResponseCommands, 'interaction.eligibility.command')
+      // Each request kind has its own response command.
+      literal(
+        eligibility.command,
+        [question ? 'pi-durable.lead.question-answer' : 'pi-durable.lead.approval-answer'],
+        'interaction.eligibility.command'
+      )
+      if (answerableApproval && !/^sha256:[a-f0-9]{64}$/.test(String(item.effectDigest)))
+        fail('interaction.effectDigest', 'expected sha256 digest')
     } else {
       exactKeys(eligibility, ['eligible', 'reason'], [], 'interaction.eligibility')
       literal(eligibility.eligible, [false], 'interaction.eligibility.eligible')

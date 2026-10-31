@@ -80,6 +80,34 @@ describe('versioned runtime interaction payloads', () => {
     ).toThrow()
   })
 
+  test('an answerable approval names the approval command and the effect it decides', () => {
+    const effectDigest = `sha256:${'e'.repeat(64)}`
+    const approval = {
+      schemaVersion: 1,
+      requestId: 'approval-1',
+      prompt: 'Approve the pending governed effect so the lead can continue.',
+      eligibility: { eligible: true, command: 'pi-durable.lead.approval-answer' },
+      effectDigest,
+    }
+    expect(decodeRuntimeInteractionPayload('approval.requested', approval)).toEqual(approval)
+    const { effectDigest: _digest, ...withoutDigest } = approval
+    for (const forged of [
+      withoutDigest,
+      { ...approval, effectDigest: 'sha256:short' },
+      { ...approval, eligibility: { eligible: true, command: 'pi-durable.lead.question-answer' } },
+      // An unanswerable approval carries no digest.
+      { ...approval, eligibility },
+    ])
+      expect(() => decodeRuntimeInteractionPayload('approval.requested', forged)).toThrow()
+    // A question cannot name the approval command.
+    expect(() =>
+      decodeRuntimeInteractionPayload('question.requested', {
+        ...requested,
+        eligibility: approval.eligibility,
+      })
+    ).toThrow()
+  })
+
   test('retains legacy payloads as opaque, with no structured eligibility claim', () => {
     for (const payload of ['Which target?', { text: 'Which target?' }, null])
       expect(decodeRuntimeInteractionPayload('question.requested', payload)).toBeUndefined()

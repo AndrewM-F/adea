@@ -83,6 +83,13 @@
       "import": "./dist/approval-requests.js",
       "default": "./dist/approval-requests.js"
     },
+    "./lead-approval-decision": {
+      "types": "./dist/lead-approval-decision.d.ts",
+      "solid": "./src/lead-approval-decision.tsx",
+      "development": "./src/lead-approval-decision.tsx",
+      "import": "./dist/lead-approval-decision.js",
+      "default": "./dist/lead-approval-decision.js"
+    },
     "./workspace-breadcrumbs": {
       "types": "./dist/workspace-breadcrumbs.d.ts",
       "solid": "./src/workspace-breadcrumbs.tsx",
