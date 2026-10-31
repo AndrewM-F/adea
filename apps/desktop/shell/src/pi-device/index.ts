@@ -30,6 +30,7 @@ import { startPiDeviceRelay } from './relay-client'
 import {
   answerRelaySessionApprovals,
   publishPrimaryRelayKeyring,
+  revokeDepartedMembers,
   type RelaySessionApprovalPrompt,
 } from './relay-keyring'
 import { pinRelayPrimary } from './relay-pin'
@@ -74,6 +75,8 @@ export type PiDeviceStatus =
 
 /** How often the primary device looks for sessions waiting on its approval. */
 export const RELAY_APPROVAL_POLL_MS = 5_000
+/** How often the primary device checks for members who left, to revoke their keys. */
+export const RELAY_MEMBERSHIP_POLL_MS = 60_000
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -105,6 +108,7 @@ export function createPiDeviceManager(
       relay?: typeof startPiDeviceRelay
       keyring?: typeof publishPrimaryRelayKeyring
       approvals?: typeof answerRelaySessionApprovals
+      departures?: typeof revokeDepartedMembers
     }>
   }>
 ): {
@@ -118,6 +122,7 @@ export function createPiDeviceManager(
   const startRelay = options.start?.relay ?? startPiDeviceRelay
   const publishKeyring = options.start?.keyring ?? publishPrimaryRelayKeyring
   const answerApprovals = options.start?.approvals ?? answerRelaySessionApprovals
+  const revokeDepartures = options.start?.departures ?? revokeDepartedMembers
   let running:
     | {
         key: string
@@ -232,13 +237,15 @@ export function createPiDeviceManager(
     // The primary device keeps the workspace's sender keyring published; a failure is retried on
     // the next reconcile and never stops this machine's own host.
     void publishKeyring(keyringInput).catch(() => 'refused')
-    // It also answers sessions asking to send commands, one prompt at a time.
+    // It also answers members' sessions asking for the workspace's keys, one prompt at a time.
     const confirm = options.confirmRelaySession
     let answering = false
+    // Both sign keyring revisions, so they never run at the same time.
+    let revoking = false
     const approvals =
       confirm && pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId
         ? setInterval(() => {
-            if (answering) return
+            if (answering || revoking) return
             answering = true
             void answerApprovals({ ...keyringInput, confirm })
               .catch(() => 'refused')
@@ -246,6 +253,19 @@ export function createPiDeviceManager(
                 answering = false
               })
           }, RELAY_APPROVAL_POLL_MS)
+        : undefined
+    // It also revokes the keys of members who left, which rotates the content key.
+    const departures =
+      pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId
+        ? setInterval(() => {
+            if (revoking || answering) return
+            revoking = true
+            void revokeDepartures(keyringInput)
+              .catch(() => 'refused')
+              .finally(() => {
+                revoking = false
+              })
+          }, RELAY_MEMBERSHIP_POLL_MS)
         : undefined
     running = {
       key,
@@ -261,6 +281,7 @@ export function createPiDeviceManager(
       state: hostState,
       stop() {
         if (approvals) clearInterval(approvals)
+        if (departures) clearInterval(departures)
         relay.stop()
         host.stop()
       },

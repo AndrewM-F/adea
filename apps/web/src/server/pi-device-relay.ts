@@ -162,6 +162,11 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     return (await this.#approvals()).filter((approval) => approval.principalId === principalId)
   }
 
+  /** Every member's unexpired approval requests, oldest first, for the primary device. */
+  async allSessionApprovals(): Promise<PiRelaySessionApproval[]> {
+    return this.#approvals()
+  }
+
   /** Removes one of a principal's approval requests once it is answered. */
   async closeSessionApproval(principalId: string, requestId: string): Promise<boolean> {
     const waiting = await this.#approvals()
@@ -335,6 +340,8 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
     return Response.json({ wraps: await hub.contentKeyWraps(recipient) })
   }
   if (url.pathname === '/session-approvals') {
+    if (request.method === 'GET' && url.searchParams.get('all') === '1')
+      return Response.json({ approvals: await hub.allSessionApprovals() })
     const principalId = url.searchParams.get('principal') ?? ''
     if (!USER_PRINCIPAL.test(principalId)) return new Response(null, { status: 400 })
     if (request.method === 'GET')

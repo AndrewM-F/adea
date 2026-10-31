@@ -52,6 +52,7 @@ export {
   type CapabilityTone,
 } from './capability-status'
 export { mergeTranscription } from './transcription'
+export { useRelayApprovals } from './relay-approvals'
 export { canonicalNotificationHref, notificationPreview } from './notifications'
 export { createBrowserSettingsProvider, normalizeWorkspacePreferences } from './preferences'
 export type {
@@ -62,6 +63,8 @@ export type {
   NativeSessionInventoryDiagnosticResult,
   NativeSessionInventoryDiagnosticService,
   PrivateContentResolver,
+  RelayApprovalRequest,
+  RelayApprovalService,
   TranscriptionProvider,
   TranscriptionSession,
   TranscriptionState,

@@ -65,7 +65,7 @@
     "typecheck": "bun check -p tsconfig.json"
   },
   "dependencies": {
-    "@adea-ai/runtime-gateway-protocol": "1.14.0",
+    "@adea-ai/runtime-gateway-protocol": "1.16.0",
     "@adea-ai/types": "workspace:*"
   }
 }

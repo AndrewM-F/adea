@@ -134,7 +134,7 @@ describe('desktop packaging and single-UI client boundary', () => {
       '@adea-ai/auth': 'workspace:*',
       '@adea-ai/dev-view': 'workspace:*',
       // The device relay's signed keyrings and sealed envelopes.
-      '@adea-ai/runtime-gateway-protocol': '1.14.0',
+      '@adea-ai/runtime-gateway-protocol': '1.16.0',
     })
     expect(manifest.devDependencies).toBeUndefined()
     // The client build is the web app's own build pipeline, preceded by the

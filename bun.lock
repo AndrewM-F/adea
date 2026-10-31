@@ -34,7 +34,7 @@
         "@adea-ai/app-framework": "https://github.com/adea-ai/app-framework/releases/download/v0.23.1/adea-ai-app-framework-0.23.1.tgz",
         "@adea-ai/auth": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
-        "@adea-ai/runtime-gateway-protocol": "1.14.0",
+        "@adea-ai/runtime-gateway-protocol": "1.16.0",
       },
     },
     "apps/mobile": {
@@ -64,7 +64,7 @@
         "@adea-ai/data": "workspace:*",
         "@adea-ai/db": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
-        "@adea-ai/runtime-gateway-protocol": "1.14.0",
+        "@adea-ai/runtime-gateway-protocol": "1.16.0",
         "@adea-ai/sdk": "1.27.0",
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
@@ -98,7 +98,7 @@
       "name": "@adea-ai/api-client",
       "version": "0.112.0",
       "dependencies": {
-        "@adea-ai/runtime-gateway-protocol": "1.14.0",
+        "@adea-ai/runtime-gateway-protocol": "1.16.0",
         "@adea-ai/types": "workspace:*",
       },
     },
@@ -325,7 +325,7 @@
 
     "@adea-ai/remote-content": ["@adea-ai/remote-content@workspace:packages/remote-content"],
 
-    "@adea-ai/runtime-gateway-protocol": ["@adea-ai/runtime-gateway-protocol@1.14.0", "", { "dependencies": { "@adea-ai/contracts": "^2.1.0", "@adea-ai/runtime-sdk": "^1.22.0", "@hpke/core": "1.9.0", "@hpke/dhkem-x25519": "1.8.0", "zod": "4.6.6" } }, "sha512-TivIcJwDJ1mYwmLaNi8qbdQ3YCd5JvinhaZPPx6MY2G9nLPoGixlZ2dr1b7m+ezLIsRWboHCNrTRgBAndRvoGg=="],
+    "@adea-ai/runtime-gateway-protocol": ["@adea-ai/runtime-gateway-protocol@1.16.0", "", { "dependencies": { "@adea-ai/contracts": "^2.2.0", "@adea-ai/runtime-sdk": "^1.22.0", "@hpke/core": "1.9.0", "@hpke/dhkem-x25519": "1.8.0", "zod": "4.6.6" } }, "sha512-t/jZpF3fkg879lDVw4xz3MXNOGBsKPr8AESQ5xEkAyhqi/FWCjnmgmgPi66J4R8bEbdBMUtdK+xXSSb1wt84xA=="],
 
     "@adea-ai/runtime-sdk": ["@adea-ai/runtime-sdk@1.22.0", "", { "dependencies": { "@adea-ai/contracts": "^1.26.1", "zod": "4.6.6" } }, "sha512-sqZQiJvLGu9SXCvldK5MGSLpMb8JW6KG+pxA2cJhf1msnBgvN1Z0tXS8OBzry8+oh8K7kAC/48O3NrfqDmCBAg=="],
 
@@ -1883,7 +1883,7 @@
 
     "zod": ["zod@4.6.6", "", {}, "sha512-4UmzQUF5fxvfcYHlbjBmejU+w+hbDnWFx4aS8kBx7nPBHcO2SqPbpAG8snbdg+Xse4pRefR98hgjFgIMCI/UhA=="],
 
-    "@adea-ai/runtime-gateway-protocol/@adea-ai/contracts": ["@adea-ai/contracts@2.1.0", "", { "dependencies": { "zod": "4.6.6" } }, "sha512-732wWDk7G+5a8yz7UkdKwuu/Jc3ZFhjLWwe3alEkA6J/VDwtFsB/galioGZHWjSJSW3HcW++zsBg9wCMcnVK9g=="],
+    "@adea-ai/runtime-gateway-protocol/@adea-ai/contracts": ["@adea-ai/contracts@2.2.0", "", { "dependencies": { "zod": "4.6.6" } }, "sha512-7RoE+vQTocc2RcmBV+MhzYFrmTMljZSLnbaJpqONIXMNOQ6KYbBs43kuZOT660YvCuKxN8r8rjCc1ZXVMuxeLw=="],
 
     "@babel/helper-module-imports/@babel/types": ["@babel/types@7.29.8", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.7", "@babel/helper-validator-identifier": "^7.29.7" } }, "sha512-Vj1jF3cPfxg7OAfoI7QnVKLoILlm2JF9pnVHrX8qx7AHMiYWT+NDAA7jChlNgRS4WTLc/fD1lXLmPixluj+3Gg=="],
 

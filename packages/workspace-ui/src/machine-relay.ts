@@ -93,6 +93,18 @@ export async function connectMachine(input: {
   // A browser that never trusted a main machine stays quiet: no key, no request.
   const approval = (await session.pinned()) ? await session.approval() : null
   if (approval?.state !== 'approved') return disconnect()
+  const { keyId } = await session.identity()
+  // A member approved to read history only opens sealed messages; it never commands a machine.
+  if (approval.keyring.entries.find((entry) => entry.senderKeyId === keyId)?.scope === 'content') {
+    const { createRelayContent } = await import('@adea-ai/api-client/relay-content')
+    input.client.useMachineModelConnections(input.workspaceId, null)
+    input.client.useMachineLeadTurns(input.workspaceId, null)
+    input.client.useMachineContent(
+      input.workspaceId,
+      createRelayContent({ session, workspaceId: approval.keyring.workspaceId })
+    )
+    return true
+  }
   const [
     call,
     { createRelayModelConnections },

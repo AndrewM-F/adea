@@ -35,6 +35,32 @@ export type PrivateContentResolver = Readonly<{
   >
 }>
 
+/** A member's session asking the main machine for the workspace's keys. */
+export type RelayApprovalRequest = Readonly<{
+  requestId: string
+  /** The member who asked, as Adea names them; the fingerprints are what prove the key. */
+  memberName: string
+  /** Whether the member is this machine's own person. */
+  isSelf: boolean
+  /** `commands` also runs work on the machines; `content` only reads history. */
+  access: 'commands' | 'content'
+  /** The session's own name for itself, such as a browser and platform. */
+  label: string
+  /** Must match the code the session shows. */
+  sessionFingerprint: string
+  /** The session shows this machine's code, for its person to match. */
+  deviceFingerprint: string
+  requestedAt: string
+}>
+
+/** The main machine's approvals of members' sessions; only the desktop has one. */
+export type RelayApprovalService = Readonly<{
+  /** The requests waiting for this machine's person, oldest first. */
+  list(): Promise<readonly RelayApprovalRequest[]>
+  /** Approves or denies one request. */
+  answer(requestId: string, approve: boolean): Promise<void>
+}>
+
 export type TranscriptionState =
   | 'cancelled'
   | 'error'
@@ -374,6 +400,8 @@ export type WorkspacePlatformServices = Readonly<{
   /** Desktop-only workspace memory; omitted on the web. */
   memory?: WorkspaceMemoryService
   privateContent?: PrivateContentResolver
+  /** Desktop-only: the main machine's approvals of members' sessions. */
+  relayApprovals?: RelayApprovalService
   plugins?: WorkspacePluginsProvider
   settings?: WorkspaceSettingsProvider
   transcription?: TranscriptionProvider

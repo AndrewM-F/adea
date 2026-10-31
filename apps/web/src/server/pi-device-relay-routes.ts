@@ -34,6 +34,7 @@ import {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
 const REQUEST_ID = /^[0-9a-f]{32}$/
+const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
 
 type RelayRouteDependencies = Readonly<{ namespace?: RelayNamespace | undefined }>
 
@@ -115,18 +116,23 @@ type RelayAccess = Readonly<{
   principalId: string
 }>
 
-/** Checks that a signed-in member may run work in the workspace, and finds its relay. */
+/**
+ * Checks that the signed-in member holds the permission, and finds its relay. Running work needs
+ * `runtime.invoke`; reading the keyring, asking for approval and fetching one's own content key
+ * wraps need only `workspace.read`, so every member can be approved to read sealed history.
+ */
 async function relayAccess(
   request: Request,
   workspaceId: string,
-  dependencies: RelayRouteDependencies
+  dependencies: RelayRouteDependencies,
+  permission: 'runtime.invoke' | 'workspace.read' = 'runtime.invoke'
 ): Promise<Response | RelayAccess> {
   const rejected = guardDesktopWorkspaceRequest(request)
   if (rejected) return rejected
   if (!UUID.test(workspaceId)) return workspaceUnavailableResponse(request)
   const resolution = await resolveWorkspacePrincipal(request)
   if (!resolution) return workspaceUnavailableResponse(request, 401)
-  if (!(await authorizeWorkspace(resolution.principal, 'runtime.invoke', workspaceId)).allowed)
+  if (!(await authorizeWorkspace(resolution.principal, permission, workspaceId)).allowed)
     return workspaceUnavailableResponse(request)
   const namespace = dependencies.namespace ?? workerBindings()?.PI_DEVICE_RELAY
   if (!namespace) return workspaceUnavailableResponse(request, 503)
@@ -138,6 +144,12 @@ async function relayAccess(
     workspaceId: scope.workspaceId,
     principalId: `user:${resolution.principal.userId}`,
   }
+}
+
+/** Whether the signed-in member manages the workspace, as its primary device's person does. */
+async function managesWorkspace(access: RelayAccess, workspaceId: string): Promise<boolean> {
+  return (await authorizeWorkspace(access.resolution.principal, 'workspace.update', workspaceId))
+    .allowed
 }
 
 /**
@@ -172,7 +184,7 @@ export async function handlePiDeviceRelayKeyringRead(
   params: Readonly<{ workspaceId: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const access = await relayAccess(request, params.workspaceId, dependencies)
+  const access = await relayAccess(request, params.workspaceId, dependencies, 'workspace.read')
   if (access instanceof Response) return access
   const stored = await relayObject(access.namespace, access.workspaceId, '/keyring')
   if (stored.status === 404)
@@ -196,7 +208,12 @@ export async function handlePiDeviceRelayContentKeys(
   params: Readonly<{ workspaceId: string; recipientKeyId?: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const access = await relayAccess(request, params.workspaceId, dependencies)
+  const access = await relayAccess(
+    request,
+    params.workspaceId,
+    dependencies,
+    request.method === 'GET' ? 'workspace.read' : 'runtime.invoke'
+  )
   if (access instanceof Response) return access
   if (request.method === 'GET') {
     if (!isPiRelaySenderKeyId(params.recipientKeyId))
@@ -226,21 +243,29 @@ export async function handlePiDeviceRelayContentKeys(
 }
 
 /**
- * A session asks the primary device to approve its relay signing key (POST), and the primary
- * device lists what its own member asked (GET). Adea names the principal from the sign-in, so a
- * member sees and asks only for their own keys. Nothing here approves: the primary device signs a
- * key into the keyring only after its person compares the key's fingerprint on both screens.
+ * A session asks the primary device to approve its relay signing key (POST), and lists what its
+ * member asked (GET). Adea names the principal from the sign-in, so a member asks only for their
+ * own keys. A workspace manager's primary device lists every member's requests with
+ * `?members=all`. Nothing here approves: the primary device signs a key into the keyring only
+ * after its person compares the key's fingerprint on both screens.
  */
 export async function handlePiDeviceRelaySessionApprovals(
   request: Request,
   params: Readonly<{ workspaceId: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const access = await relayAccess(request, params.workspaceId, dependencies)
+  const access = await relayAccess(request, params.workspaceId, dependencies, 'workspace.read')
   if (access instanceof Response) return access
   const path = `/session-approvals?principal=${encodeURIComponent(access.principalId)}`
   if (request.method === 'GET') {
-    const listed = await relayObject(access.namespace, access.workspaceId, path)
+    const all = new URL(request.url).searchParams.get('members') === 'all'
+    if (all && !(await managesWorkspace(access, params.workspaceId)))
+      return workspaceUnavailableResponse(request)
+    const listed = await relayObject(
+      access.namespace,
+      access.workspaceId,
+      all ? '/session-approvals?all=1' : path
+    )
     if (listed.status !== 200) return workspaceUnavailableResponse(request, 503)
     return workspaceJsonResponse(await listed.json(), access.resolution, request)
   }
@@ -260,19 +285,27 @@ export async function handlePiDeviceRelaySessionApprovals(
   return workspaceJsonResponse(await created.json(), access.resolution, request, { status: 201 })
 }
 
-/** Removes one of the member's approval requests once the primary device answered it. */
+/**
+ * Removes an approval request once the primary device answered it: the member's own, or, for a
+ * workspace manager, any member's named with `?principal=`.
+ */
 export async function handlePiDeviceRelaySessionApproval(
   request: Request,
   params: Readonly<{ workspaceId: string; requestId: string }>,
   dependencies: RelayRouteDependencies = {}
 ): Promise<Response> {
-  const access = await relayAccess(request, params.workspaceId, dependencies)
+  const access = await relayAccess(request, params.workspaceId, dependencies, 'workspace.read')
   if (access instanceof Response) return access
   if (!REQUEST_ID.test(params.requestId)) return workspaceInvalidRequestResponse(request)
+  const named = new URL(request.url).searchParams.get('principal')
+  if (named !== null && !USER_PRINCIPAL.test(named)) return workspaceInvalidRequestResponse(request)
+  const principalId = named ?? access.principalId
+  if (principalId !== access.principalId && !(await managesWorkspace(access, params.workspaceId)))
+    return workspaceUnavailableResponse(request)
   const closed = await relayObject(
     access.namespace,
     access.workspaceId,
-    `/session-approvals?principal=${encodeURIComponent(access.principalId)}&request=${params.requestId}`,
+    `/session-approvals?principal=${encodeURIComponent(principalId)}&request=${params.requestId}`,
     { method: 'DELETE' }
   )
   if (closed.status === 404) return workspaceUnavailableResponse(request, 404)

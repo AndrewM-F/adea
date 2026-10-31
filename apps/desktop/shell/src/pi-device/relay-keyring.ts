@@ -77,6 +77,13 @@ function publishContentKeys(
 
 /** What the primary device's person compares before approving a session. */
 export type RelaySessionApprovalPrompt = Readonly<{
+  requestId: string
+  /** The member who asked, as Adea names them; the fingerprints are what prove the key. */
+  memberName: string
+  /** Whether the member is this device's own person. */
+  isSelf: boolean
+  /** `commands` also runs work on the machines; `content` only reads history. */
+  access: 'commands' | 'content'
   label: string
   /** Must match the fingerprint the session shows. */
   sessionFingerprint: string
@@ -85,11 +92,37 @@ export type RelaySessionApprovalPrompt = Readonly<{
   requestedAt: string
 }>
 
+/** A workspace member as the primary device reads them from Adea. */
+type WorkspaceMember = Readonly<{ displayName: string | null; role: string; userId: string }>
+
+/** Roles whose sessions may run work on the machines; every other member only reads history. */
+const COMMAND_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'])
+
+async function workspaceMembers(input: KeyringInput): Promise<Map<string, WorkspaceMember> | null> {
+  try {
+    const response = await (input.fetchImpl ?? fetch)(
+      `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/members`,
+      { method: 'GET', headers: desktopHeaders(input) }
+    )
+    if (!response.ok) return null
+    const body = (await response.json()) as { members?: unknown }
+    if (!Array.isArray(body.members)) return null
+    const members = new Map<string, WorkspaceMember>()
+    for (const member of body.members as WorkspaceMember[])
+      if (typeof member?.userId === 'string' && typeof member.role === 'string')
+        members.set(`user:${member.userId}`, member)
+    return members
+  } catch {
+    return null
+  }
+}
+
 /**
- * On the primary device, answers each session that asked to send this workspace's machines
- * commands. Only the member this device is paired to can be approved, and only after its person
- * confirmed that both fingerprints match. An approval adds the session's key in a new signed
- * revision; any other answer only removes the request.
+ * On the primary device, answers each workspace member's session that asked for the workspace's
+ * keys. A session is approved only after this device's person confirmed that both fingerprints
+ * match. Sessions of members who may run work get command access; every other member's session
+ * only reads history. An approval adds the session's key in a new signed revision; any other
+ * answer only removes the request.
  */
 export async function answerRelaySessionApprovals(
   input: KeyringInput &
@@ -98,9 +131,11 @@ export async function answerRelaySessionApprovals(
   const current = await primaryKeyring(input)
   if (typeof current === 'string') return current
   const base = `${input.cloudOrigin}/api/v1/workspaces/${input.workspaceId}/relay/session-approvals`
+  const members = await workspaceMembers(input)
+  if (!members) return 'refused'
   let listed: unknown
   try {
-    const response = await (input.fetchImpl ?? fetch)(base, {
+    const response = await (input.fetchImpl ?? fetch)(`${base}?members=all`, {
       method: 'GET',
       headers: desktopHeaders(input),
     })
@@ -123,11 +158,18 @@ export async function answerRelaySessionApprovals(
   for (const approval of approvals) {
     const senderKeyId = await relaySigningKeyId('session', approval.signingPublicKey)
     const known = keyring.entries.some((entry) => entry.senderKeyId === senderKeyId)
+    const isSelf = approval.principalId === input.pairing.relay.principalId
+    const member = members.get(approval.principalId)
+    const access = isSelf || COMMAND_ROLES.has(member?.role ?? '') ? 'commands' : 'content'
     const accept =
       !known &&
-      approval.principalId === input.pairing.relay.principalId &&
+      (isSelf || member !== undefined) &&
       (await vouchesForEncryptionKey(approval)) &&
       (await input.confirm({
+        requestId: approval.requestId,
+        memberName: member?.displayName ?? (isSelf ? 'You' : 'A workspace member'),
+        isSelf,
+        access,
         label: approval.label,
         sessionFingerprint: await piRelayKeyFingerprint(approval.signingPublicKey),
         deviceFingerprint,
@@ -146,11 +188,12 @@ export async function answerRelaySessionApprovals(
             {
               senderKeyId,
               kind: 'session',
-              principalId: input.pairing.relay.principalId,
+              principalId: approval.principalId,
               signingPublicKey: approval.signingPublicKey,
               encryptionKeyId: await relayEncryptionKeyId(approval.encryptionPublicKey),
               encryptionPublicKey: approval.encryptionPublicKey,
               approvedAt: issuedAt,
+              ...(access === 'content' ? { scope: 'content' as const } : {}),
             },
           ],
         },
@@ -162,10 +205,10 @@ export async function answerRelaySessionApprovals(
       approved += 1
     } else if (!known) declined += 1
     try {
-      await (input.fetchImpl ?? fetch)(`${base}/${approval.requestId}`, {
-        method: 'DELETE',
-        headers: desktopHeaders(input),
-      })
+      await (input.fetchImpl ?? fetch)(
+        `${base}/${approval.requestId}?principal=${encodeURIComponent(approval.principalId)}`,
+        { method: 'DELETE', headers: desktopHeaders(input) }
+      )
     } catch {
       // The request expires on its own; an approved key is already in the keyring.
     }
@@ -173,6 +216,62 @@ export async function answerRelaySessionApprovals(
   if (approved > 0 && (await publishContentKeys(input, { ...current, keyring })) === 'refused')
     return 'refused'
   return { approved, declined }
+}
+
+/**
+ * On the primary device, revokes the session keys of anyone who left the workspace, and the
+ * command access of a member whose role no longer runs work. The revision is signed and published,
+ * and the content key then rotates, so a revoked key never receives a version written after it.
+ */
+export async function revokeDepartedMembers(
+  input: KeyringInput
+): Promise<Readonly<{ revoked: number }> | 'not_primary' | 'refused'> {
+  const current = await primaryKeyring(input)
+  if (typeof current === 'string') return current
+  const members = await workspaceMembers(input)
+  if (!members) return 'refused'
+  return revokeSessionKeys(input, current, (entry) => {
+    if (entry.principalId === input.pairing.relay.principalId) return false
+    const member = members.get(entry.principalId)
+    return member === undefined || (entry.scope !== 'content' && !COMMAND_ROLES.has(member.role))
+  })
+}
+
+/**
+ * On the primary device, revokes one approved session key at once. The entry stays in the signed
+ * revision marked revoked, which is what rotates the content key, so the removed session never
+ * receives a version written after it.
+ */
+export async function revokeRelaySessionKey(
+  input: KeyringInput & Readonly<{ senderKeyId: string }>
+): Promise<Readonly<{ revoked: number }> | 'not_primary' | 'refused'> {
+  const current = await primaryKeyring(input)
+  if (typeof current === 'string') return current
+  return revokeSessionKeys(input, current, (entry) => entry.senderKeyId === input.senderKeyId)
+}
+
+async function revokeSessionKeys(
+  input: KeyringInput,
+  current: Exclude<Awaited<ReturnType<typeof primaryKeyring>>, string>,
+  revokes: (entry: AuthorizedSenderKeyring['entries'][number]) => boolean
+): Promise<Readonly<{ revoked: number }> | 'refused'> {
+  const revokedAt = (input.now?.() ?? new Date()).toISOString()
+  let revoked = 0
+  const entries = current.keyring.entries.map((entry) => {
+    if (entry.kind !== 'session' || entry.revokedAt !== undefined || !revokes(entry)) return entry
+    revoked += 1
+    return { ...entry, revokedAt }
+  })
+  if (revoked === 0) return { revoked }
+  const { signature: _signature, ...body } = current.keyring
+  const keyring = await signAuthorizedSenderKeyring(
+    { ...body, revision: current.keyring.revision + 1, issuedAt: revokedAt, entries },
+    current.primary
+  )
+  writeKeyring(input.statePath, keyring)
+  if ((await publish(input, keyring)) === 'refused') return 'refused'
+  if ((await publishContentKeys(input, { ...current, keyring })) === 'refused') return 'refused'
+  return { revoked }
 }
 
 /** Whether the session's signing key, the one its person compares, signed its encryption key. */

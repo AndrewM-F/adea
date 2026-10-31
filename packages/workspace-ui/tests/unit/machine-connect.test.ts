@@ -27,12 +27,20 @@ function client(nodes: readonly Record<string, unknown>[]) {
   }
 }
 
-const session = (state: 'pending' | 'approved') =>
+const session = (state: 'pending' | 'approved', scope?: 'content') =>
   ({
     pinned: async () => state === 'approved',
+    identity: async () => ({ keyId: 'key-1' }),
     approval: async () =>
       state === 'approved'
-        ? { state, keyring: { primaryDeviceId, workspaceId: `wsp_${'0'.repeat(26)}` } }
+        ? {
+            state,
+            keyring: {
+              primaryDeviceId,
+              workspaceId: `wsp_${'0'.repeat(26)}`,
+              entries: [{ senderKeyId: 'key-1', ...(scope ? { scope } : {}) }],
+            },
+          }
         : { state },
   }) as unknown as MachineRelaySession
 
@@ -80,4 +88,16 @@ test('without approval or a paired main machine, the workspace stays on Adea', a
     })
   ).toBe(false)
   expect(unpaired.routed).toEqual(['models:adea', 'leads:adea', 'events:adea', 'content:adea'])
+})
+
+test("a member's content-only key opens history but never commands a machine", async () => {
+  const host = client([paired])
+  const connected = await connectMachine({
+    client: host.client,
+    workspaceId: 'workspace',
+    canManage: async () => true,
+    session: session('approved', 'content'),
+  })
+  expect(connected).toBe(true)
+  expect(host.routed).toEqual(['models:adea', 'leads:adea', 'content:workspace'])
 })

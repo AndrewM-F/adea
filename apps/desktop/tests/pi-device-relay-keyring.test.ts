@@ -14,9 +14,12 @@ import {
 
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
+import { contentKeyStatePath } from '../shell/src/pi-device/relay-content-keys'
 import {
   answerRelaySessionApprovals,
   publishPrimaryRelayKeyring,
+  revokeDepartedMembers,
+  revokeRelaySessionKey,
   type RelaySessionApprovalPrompt,
 } from '../shell/src/pi-device/relay-keyring'
 import {
@@ -153,13 +156,14 @@ describe('primary device sender keyring', () => {
 })
 
 describe('primary device session approvals', () => {
-  test('only its own member, confirmed by its person, is added in a new signed revision', async () => {
+  test('members confirmed by its person are added in a new signed revision, scoped by role', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'relay-approvals-'))
     try {
       const statePath = join(directory, `${CP_WORKSPACE}.keyring.json`)
       const browser = await generateRelaySigningKeyPair('session')
       const phone = await generateRelaySigningKeyPair('session')
       const stranger = await generateRelaySigningKeyPair('session')
+      const colleague = await generateRelaySigningKeyPair('session')
       const vouched = async (signing: typeof browser) => {
         const encryption = await generateRelayEncryptionKeyPair()
         const signature = new Uint8Array(
@@ -178,6 +182,7 @@ describe('primary device session approvals', () => {
       const browserKeys = await vouched(browser)
       const phoneKeys = await vouched(phone)
       const strangerKeys = await vouched(stranger)
+      const colleagueKeys = await vouched(colleague)
       // Adea swaps in its own encryption key: the browser's signature no longer covers it.
       const swapped = {
         ...(await vouched(browser)),
@@ -194,14 +199,22 @@ describe('primary device session approvals', () => {
       const sent: Array<{ url: string; method: string; body?: string }> = []
       const fetchImpl = (async (url: string, init: RequestInit) => {
         sent.push({ url, method: String(init.method), body: init.body as string | undefined })
+        if (init.method === 'GET' && url.endsWith('/members'))
+          return Response.json({
+            members: [
+              { displayName: 'Andrew', role: 'owner', userId: 'user-1' },
+              { displayName: 'Dana', role: 'member', userId: 'member-2' },
+            ],
+          })
         if (init.method === 'GET')
           return Response.json({
             approvals: [
               approval('d', 'user:user-1', swapped),
               approval('a', 'user:user-1', browserKeys),
               approval('b', 'user:user-1', phoneKeys),
-              // Adea cannot slip in another member's key.
+              // Adea cannot slip in the key of someone who is not a member.
               approval('c', 'user:someone-else', strangerKeys),
+              approval('e', 'user:member-2', colleagueKeys),
               { malformed: true },
             ],
           })
@@ -219,16 +232,22 @@ describe('primary device session approvals', () => {
           statePath,
           now: () => new Date('2026-10-30T22:00:00.000Z'),
           fetchImpl,
-          // The person approves the browser and declines the phone.
+          // The person approves the browser and the colleague, and declines the phone.
           confirm: async (prompt) => {
             prompts.push(prompt)
-            return prompt.sessionFingerprint === (await piRelayKeyFingerprint(browser.publicKey))
+            return prompt.sessionFingerprint !== (await piRelayKeyFingerprint(phone.publicKey))
           },
         })
-      expect(await answer()).toEqual({ approved: 1, declined: 3 })
-      // The person saw both fingerprints, and was never asked about another member.
+      expect(await answer()).toEqual({ approved: 2, declined: 3 })
+      // The approvals were listed for every member.
+      expect(sent.some((call) => call.url.endsWith('/session-approvals?members=all'))).toBe(true)
+      // The person saw both fingerprints, and was never asked about someone who is not a member.
       expect(prompts).toEqual([
         {
+          requestId: 'a'.repeat(32),
+          memberName: 'Andrew',
+          isSelf: true,
+          access: 'commands',
           label: 'Laptop browser',
           sessionFingerprint: await piRelayKeyFingerprint(browser.publicKey),
           deviceFingerprint: await piRelayKeyFingerprint(identity.signingPublicKey),
@@ -237,27 +256,47 @@ describe('primary device session approvals', () => {
         expect.objectContaining({
           sessionFingerprint: await piRelayKeyFingerprint(phone.publicKey),
         }),
+        expect.objectContaining({
+          memberName: 'Dana',
+          isSelf: false,
+          access: 'content',
+          sessionFingerprint: await piRelayKeyFingerprint(colleague.publicKey),
+        }),
       ])
       const keyId = await relaySigningKeyId('device', identity.signingPublicKey)
-      const published = sent.find((call) => call.method === 'PUT')!
+      const published = sent.findLast(
+        (call) => call.method === 'PUT' && call.url.endsWith('/relay/keyring')
+      )!
       const keyring = await verifyAuthorizedSenderKeyring({
         keyring: JSON.parse(published.body!),
         pinned: { primaryDeviceId: NODE_REF, keyId, publicKey: identity.signingPublicKey },
         workspaceId: CP_WORKSPACE,
       })
-      expect(keyring.revision).toBe(2)
-      expect(keyring.entries.map((entry) => [entry.kind, entry.principalId])).toEqual([
-        ['device', 'user:user-1'],
-        ['session', 'user:user-1'],
+      expect(keyring.revision).toBe(3)
+      // The colleague, a plain member, reads history but never commands a machine.
+      expect(
+        keyring.entries.map((entry) => [entry.kind, entry.principalId, entry.scope ?? 'commands'])
+      ).toEqual([
+        ['device', 'user:user-1', 'commands'],
+        ['session', 'user:user-1', 'commands'],
+        ['session', 'user:member-2', 'content'],
       ])
       expect(keyring.entries[1]!.signingPublicKey).toBe(browser.publicKey)
       // The content key is wrapped only to the encryption key the browser itself vouched for.
       expect(keyring.entries[1]!.encryptionPublicKey).toBe(browserKeys.encryptionPublicKey)
-      expect(JSON.parse(readFileSync(statePath, 'utf8')).revision).toBe(2)
-      // Every answered request is removed.
+      expect(JSON.parse(readFileSync(statePath, 'utf8')).revision).toBe(3)
+      // Every answered request is removed, under the member who asked.
       expect(
-        sent.filter((call) => call.method === 'DELETE').map((call) => call.url.slice(-32))
-      ).toEqual(['d'.repeat(32), 'a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)])
+        sent
+          .filter((call) => call.method === 'DELETE')
+          .map((call) => new URL(call.url).pathname.slice(-32) + new URL(call.url).search)
+      ).toEqual([
+        `${'d'.repeat(32)}?principal=user%3Auser-1`,
+        `${'a'.repeat(32)}?principal=user%3Auser-1`,
+        `${'b'.repeat(32)}?principal=user%3Auser-1`,
+        `${'c'.repeat(32)}?principal=user%3Asomeone-else`,
+        `${'e'.repeat(32)}?principal=user%3Amember-2`,
+      ])
 
       // Asked again for a key already approved: no prompt, no new revision.
       prompts.length = 0
@@ -267,6 +306,66 @@ describe('primary device session approvals', () => {
         await piRelayKeyFingerprint(phone.publicKey),
       ])
       expect(sent.some((call) => call.method === 'PUT')).toBe(false)
+
+      // The colleague leaves the workspace: their key is revoked and the content key rotates.
+      sent.length = 0
+      const departedFetch = (async (url: string, init: RequestInit) => {
+        sent.push({ url, method: String(init.method), body: init.body as string | undefined })
+        if (url.endsWith('/members'))
+          return Response.json({
+            members: [{ displayName: 'Andrew', role: 'owner', userId: 'user-1' }],
+          })
+        return Response.json({}, { status: 200 })
+      }) as unknown as typeof fetch
+      const departures = () =>
+        revokeDepartedMembers({
+          cloudOrigin: 'https://octy.ink',
+          shellOrigin: 'http://127.0.0.1:4789',
+          session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+          workspaceId: WORKSPACE,
+          pairing,
+          identity,
+          statePath,
+          now: () => new Date('2026-10-30T22:05:00.000Z'),
+          fetchImpl: departedFetch,
+        })
+      expect(await departures()).toEqual({ revoked: 1 })
+      const revoked = JSON.parse(readFileSync(statePath, 'utf8'))
+      expect(revoked.revision).toBe(4)
+      expect(
+        revoked.entries.map((entry: { principalId: string; revokedAt?: string }) => [
+          entry.principalId,
+          entry.revokedAt ?? null,
+        ])
+      ).toEqual([
+        ['user:user-1', null],
+        ['user:user-1', null],
+        ['user:member-2', '2026-10-30T22:05:00.000Z'],
+      ])
+      expect(JSON.parse(readFileSync(contentKeyStatePath(statePath), 'utf8')).ckv).toBe(2)
+      // Nothing more to revoke the next time.
+      expect(await departures()).toEqual({ revoked: 0 })
+
+      // The owner removes their browser session at once: it is revoked and the content key rotates.
+      const revokeBrowser = () =>
+        revokeRelaySessionKey({
+          cloudOrigin: 'https://octy.ink',
+          shellOrigin: 'http://127.0.0.1:4789',
+          session: { sessionId: 'session-1', credential: 'desktop-credential' } as never,
+          workspaceId: WORKSPACE,
+          pairing,
+          identity,
+          statePath,
+          senderKeyId: keyring.entries[1]!.senderKeyId,
+          now: () => new Date('2026-10-30T22:06:00.000Z'),
+          fetchImpl: departedFetch,
+        })
+      expect(await revokeBrowser()).toEqual({ revoked: 1 })
+      const removed = JSON.parse(readFileSync(statePath, 'utf8'))
+      expect(removed.revision).toBe(5)
+      expect(removed.entries[1].revokedAt).toBe('2026-10-30T22:06:00.000Z')
+      expect(JSON.parse(readFileSync(contentKeyStatePath(statePath), 'utf8')).ckv).toBe(3)
+      expect(await revokeBrowser()).toEqual({ revoked: 0 })
 
       // Another machine answers nothing.
       expect(
