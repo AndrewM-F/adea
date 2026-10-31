@@ -317,6 +317,11 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           return 1
         }
         const packagedBundle = join(io.entryDir, 'pi-host', 'pi-host.js')
+        // A packaged install ships its Bun next to the entry (lib/bun); the Pi host runs on it.
+        const packagedRuntime = join(
+          io.entryDir,
+          (io.platform ?? process.platform) === 'win32' ? 'bun.exe' : 'bun'
+        )
         const handle = (io.serve ?? startServe)({
           dataDir,
           cloudOrigin,
@@ -328,6 +333,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
           ),
           softwareVersion: CLI_VERSION,
           port,
+          ...(existsSync(packagedRuntime) ? { runtime: packagedRuntime } : {}),
           displayName:
             typeof flags.get('name') === 'string' ? (flags.get('name') as string) : undefined,
           log: (line) => io.err(`adea: ${line}`),

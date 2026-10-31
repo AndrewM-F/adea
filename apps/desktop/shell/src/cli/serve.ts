@@ -104,6 +104,11 @@ export type ServeOptions = Readonly<{
   softwareVersion: string
   port?: number
   displayName?: string
+  /**
+   * The executable that runs the pi-host bundle. A packaged CLI names the Bun shipped beside it;
+   * omitted, the Pi device uses this process's own runtime.
+   */
+  runtime?: string
   log?: (line: string) => void
   fetchImpl?: typeof fetch
   /** Seams for tests: the desktop's own starters are used otherwise. */
@@ -152,6 +157,7 @@ export function startServe(options: ServeOptions): ServeHandle {
     platform: `${process.platform}-${process.arch}`,
     softwareVersion: options.softwareVersion,
     port,
+    ...(options.runtime ? { runtime: options.runtime } : {}),
     onStatus: report,
     confirmRelaySession: createOperatorApproval({ dataDir: options.dataDir, log }),
     fetchImpl: options.fetchImpl,

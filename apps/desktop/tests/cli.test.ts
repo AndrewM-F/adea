@@ -11,11 +11,18 @@ import {
   readdirSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
+import {
+  PI_DEVICE_SEED_ACCOUNT,
+  PI_DEVICE_SEED_SERVICE,
+  derivePiDeviceIdentity,
+} from '../shell/src/pi-device/identity'
 import { CLI_VERSION, parseArguments, runCli, type CliIo } from '../shell/src/cli/main'
 import {
   CliSecretStoreError,
@@ -369,6 +376,81 @@ describe('adea serve', () => {
     }
   })
 
+  test('hands the pi-host runtime it is given to the Pi host, and none by default', async () => {
+    const seed = Buffer.alloc(32, 7)
+    const identity = derivePiDeviceIdentity(seed)
+    const nodeRef = 'rnr_01JABCDEF0123456789ABCDEFH'
+    const cloudWorkspace = 'wsp_01JABCDEF0123456789ABCDEFG'
+    const pairing = (async (url: string) =>
+      url.endsWith('/runtime-nodes')
+        ? Response.json({ challenge: { challengeId: 'chal-1', nonce: 'nonce-1' } })
+        : Response.json({
+            node: {
+              id: 'node-1',
+              controlPlaneRuntimeNodeRefId: nodeRef,
+              pairingState: 'paired',
+              keys: [
+                {
+                  keyId: '6f1c2f9e-5d4b-4c3a-9b8a-7f6e5d4c3b2a',
+                  role: 'signing',
+                  publicKey: identity.signingPublicKey,
+                  retiredAt: null,
+                },
+              ],
+            },
+            piHost: {
+              controlPlaneWorkspaceId: cloudWorkspace,
+              assertionIssuer: `https://runtime-nodes.adea.invalid/${nodeRef}`,
+              relay: {
+                principalId: 'user:user-1',
+                primaryDeviceId: nodeRef,
+                primarySigningPublicKey: identity.signingPublicKey,
+              },
+            },
+          })) as unknown as typeof fetch
+    const serveWith = async (runtime: string | undefined) => {
+      const dataDir = scratch()
+      const bundle = join(dataDir, 'pi-host.js')
+      writeFileSync(bundle, 'console.log("pi-host")')
+      const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+      const store = createInMemoryVaultKeyStore()
+      store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+      saveCliSession(store, SESSION)
+      writeCliConfig(dataDir, { workspaceId: WORKSPACE })
+      const hosts: Array<{ runtime?: string }> = []
+      const handle = startServe({
+        dataDir,
+        cloudOrigin: 'https://adea.example',
+        store,
+        bundle: { path: bundle, sha256 },
+        softwareVersion: CLI_VERSION,
+        ...(runtime ? { runtime } : {}),
+        log: () => {},
+        fetchImpl: pairing,
+        start: {
+          host: (input) => {
+            hosts.push(input)
+            return { stop: () => {}, ready: () => true, recheck: () => undefined }
+          },
+          relay: () => ({ stop: () => {} }),
+          keyring: async () => 'published',
+        },
+      })
+      try {
+        expect(await handle.reconcile()).toBe('running')
+      } finally {
+        handle.stop()
+      }
+      return hosts
+    }
+    const named = await serveWith('/opt/adea/lib/bun')
+    expect(named).toHaveLength(1)
+    expect(named[0]!.runtime).toBe('/opt/adea/lib/bun')
+    const plain = await serveWith(undefined)
+    expect(plain).toHaveLength(1)
+    expect(plain[0]!.runtime).toBeUndefined()
+  })
+
   test('says what the operator can do for each status', () => {
     expect(serveStatusLine('pairing_revoked')).toContain('revoked')
     expect(serveStatusLine('pairing_unreachable')).toContain('retrying')
@@ -513,7 +595,31 @@ describe('adea commands', () => {
       softwareVersion: CLI_VERSION,
       bundle: undefined,
     })
+    // A repo run has no Bun beside its entry, so the Pi device keeps its own runtime.
+    expect(seen?.runtime).toBeUndefined()
     expect(await runCli(['serve', '--port', '80'], terminal)).toBe(2)
+  })
+
+  test('serve runs the Pi host on the Bun a packaged install ships beside its entry', async () => {
+    const entryDir = scratch()
+    const runtime = join(entryDir, 'bun')
+    writeFileSync(runtime, '')
+    let seen: Parameters<typeof startServe>[0] | undefined
+    const terminal = io(scratch(), {
+      entryDir,
+      platform: 'linux',
+      serve: (options) => {
+        seen = options
+        return {
+          reconcile: async () => 'idle',
+          refreshSession: async () => 'signed_out',
+          stop: () => {},
+        }
+      },
+      waitForStop: async () => {},
+    })
+    expect(await runCli(['serve'], terminal)).toBe(0)
+    expect(seen?.runtime).toBe(runtime)
   })
 })
 
