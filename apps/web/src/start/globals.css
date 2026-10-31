@@ -67,6 +67,33 @@ html {
   position: absolute;
 }
 
+/* Workspace map (Virtual view): status motion comes from the scene's presentation hint. Work
+   pulses gently; waiting is a static badge drawn by the binding; reduced motion stops the pulse. */
+@keyframes workspace-map-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+[data-virtual-scene-map] [data-animation='work'] > [data-body] {
+  animation: workspace-map-pulse 1.6s ease-in-out infinite;
+}
+[data-virtual-scene-map] [data-scene-entity][role='button']:focus {
+  outline: none;
+}
+[data-virtual-scene-map] [data-scene-entity][role='button']:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-virtual-scene-map] [data-animation='work'] > [data-body] {
+    animation: none;
+  }
+}
+
 .workspace-scene-viewport [data-agent-hq-on-screen-controls] {
   bottom: calc(var(--workspace-bottom-controls) - 0.45rem);
 }

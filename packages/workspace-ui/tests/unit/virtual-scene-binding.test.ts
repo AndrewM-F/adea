@@ -5,7 +5,7 @@ GlobalRegistrator.register()
 
 const { buildSceneGraph, createSceneEntityRegistry, layoutSceneGraph } =
   await import('@adea-ai/app-core/scene-graph')
-const { createSceneMapBinding, placeSceneHandles, safeAvatarHref, initials } =
+const { createSceneMapBinding, markSelectedArea, placeSceneHandles, safeAvatarHref, initials } =
   await import('../../src/virtual-scene-binding')
 type Snapshot = Parameters<typeof buildSceneGraph>[0]
 type Entity = ReturnType<typeof buildSceneGraph>['entities'][number]
@@ -155,6 +155,44 @@ describe('workspace map binding (#24, #25)', () => {
     expect(after!.querySelector('[data-label]')?.textContent).toBe('Editor')
     expect(after!.dataset.status).toBe('awaiting_input')
     expect(node('turn:ws-1-int')!.dataset.status).toBe('awaiting_input')
+  })
+
+  test('work carries the pulse hint; waiting shows a static badge (#25)', () => {
+    const { show } = mount()
+    show(snapshot())
+    const turn = node('turn:ws-1-int')!
+    expect(turn.dataset.animation).toBe('work')
+    expect(turn.querySelector('[data-body]')).not.toBeNull()
+    expect(turn.querySelector('[data-badge]')?.getAttribute('display')).toBe('none')
+    const next = snapshot()
+    show({
+      ...next,
+      turns: next.turns.map((t) => ({
+        ...t,
+        turn: { ...t.turn, state: 'awaiting_input' as const },
+      })),
+    })
+    expect(turn.dataset.animation).toBe('wait')
+    expect(turn.querySelector('[data-badge]')?.hasAttribute('display')).toBe(false)
+    expect(node('agent:ws-1-writer')!.querySelector('[data-badge]')?.hasAttribute('display')).toBe(
+      false
+    )
+  })
+
+  test('the selected area is current, outlined and raised; the rest are not', () => {
+    const { show } = mount()
+    show(snapshot())
+    const area = node('conversation:ws-1-direct')!
+    markSelectedArea(areas, 'conversation:ws-1-direct')
+    expect(area.getAttribute('aria-current')).toBe('true')
+    expect(area.querySelector('[data-area]')?.getAttribute('class')).toBe(
+      'fill-accent stroke-ring drop-shadow-md'
+    )
+    markSelectedArea(areas, null)
+    expect(area.hasAttribute('aria-current')).toBe(false)
+    expect(area.querySelector('[data-area]')?.getAttribute('class')).toBe(
+      'fill-card stroke-current'
+    )
   })
 
   test('activating an area, an agent or a marker reports the entity, by click or by key', () => {

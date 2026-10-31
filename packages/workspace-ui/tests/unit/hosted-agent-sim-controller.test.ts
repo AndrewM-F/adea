@@ -187,6 +187,28 @@ describe('hosted Agent Sim controller', () => {
     expect(w.controller.snapshot().frame).toBeNull()
   })
 
+  test('scene acknowledgements reach the scene channel only from a running frame, never the launch', async () => {
+    const received: unknown[] = []
+    const w = setup({ onSceneMessage: (message) => received.push(message) })
+    await launched(w)
+    const ack = { type: 'frame.scene.ack', payload: { revision: 1 } } as const
+    // Launching, not running yet: ignored.
+    w.controller.handleMessage(w.fromFrame(ack))
+    expect(received).toEqual([])
+    w.controller.handleMessage(w.fromFrame({ type: 'frame.state', payload: { state: 'running' } }))
+    w.controller.handleMessage(w.fromFrame(ack))
+    w.controller.handleMessage(
+      w.fromFrame({ type: 'frame.scene.nack', payload: { revision: 2, code: 'revision_gap' } })
+    )
+    // Another attempt's bridge id is noise.
+    w.controller.handleMessage(w.fromFrame(ack, 'bridge-id-number-9999'))
+    expect(received).toEqual([
+      ack,
+      { type: 'frame.scene.nack', payload: { revision: 2, code: 'revision_gap' } },
+    ])
+    expect(w.phase()).toBe('running')
+  })
+
   test('messages from another origin, window or bridge id are dropped without failing the attempt', async () => {
     const w = setup()
     w.controller.start()

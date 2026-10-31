@@ -6,6 +6,7 @@ import {
   createOriginAllowlist,
   parseFrameMessage,
   describeSimAvailability,
+  type SimSceneEntity,
   type SimSurface,
 } from '@adea-ai/spatial/sim-bridge'
 import { Alert, AlertTitle, AlertDescription } from '@adea-ai/ui/components/ui/alert'
@@ -20,6 +21,10 @@ export function HostedSimEntry(props: {
   surface?: SimSurface
   character?: string
   onClose?: () => void
+  /** The workspace map's scene, fed to the running engine (docs/specs/sim-bridge-scene.md). */
+  workspaceScene?: () =>
+    | Readonly<{ workspaceId: string; entities: readonly SimSceneEntity[] }>
+    | undefined
 }) {
   const [frameGeneration, setFrameGeneration] = createSignal(1)
   const [frameReloadFailed, setFrameReloadFailed] = createSignal(false)
@@ -167,6 +172,7 @@ export function HostedSimEntry(props: {
                       typeof window !== 'undefined' && '__adeaDesktop' in window ? 'desktop' : 'web'
                     }
                     character={props.character}
+                    scene={props.workspaceScene}
                     requestGrant={(request, signal) => client().requestSimLaunch(request, signal)}
                     onNavigate={({ target }) => navigateSimDesigner(window, target)}
                     onCharacterSave={(character, request) =>

@@ -1,8 +1,18 @@
-import { createEffect, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
 
 import { Alert, AlertDescription, AlertTitle } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import type { SimLaunchRequest, SimPlatform, SimSurface } from '@adea-ai/spatial/sim-bridge'
+import {
+  createOriginAllowlist,
+  createSimSceneFeed,
+  postSceneToFrame,
+  type SimLaunchRequest,
+  type SimPlatform,
+  type SimSceneEntity,
+  type SimSceneFeed,
+  type SimScenePerf,
+  type SimSurface,
+} from '@adea-ai/spatial/sim-bridge'
 import {
   createHostedSimController,
   type HostedSimController,
@@ -49,12 +59,21 @@ export function HostedAgentSim(props: {
   onNavigate?(request: HostedSimNavigateRequest): void
   /** The frame asks to save a character. Resolve `true` only after the app has committed it. */
   onCharacterSave?(character: string, request: HostedSimSaveRequest): Promise<boolean> | boolean
+  /**
+   * The workspace scene to feed the running engine over the scene channel
+   * (docs/specs/sim-bridge-scene.md). Sent only to a frame that reported running, for this
+   * workspace; absent sends nothing.
+   */
+  scene?: () => Readonly<{ workspaceId: string; entities: readonly SimSceneEntity[] }> | undefined
+  /** The engine's scene measurement (#27), as validated off the bridge. */
+  onScenePerf?(perf: SimScenePerf): void
   class?: string
 }) {
   const [snapshot, setSnapshot] = createSignal<HostedSimSnapshot | null>(null)
   let frameElement: HTMLIFrameElement | undefined
   let controller: HostedSimController | undefined
   let frameUrl: ((frame: HostedSimFrame) => string) | undefined
+  let sceneFeed: SimSceneFeed | undefined
 
   // One launch per configuration. Everything the launch is about (origin, workspace, surface,
   // platform) is read here, and a change disposes the running launch and starts a new one, so the
@@ -87,6 +106,9 @@ export function HostedAgentSim(props: {
         onChange: (next) => {
           if (controller === instance) setSnapshot(next)
         },
+        onSceneMessage: (message) => {
+          if (controller === instance) sceneFeed?.receive(message)
+        },
       })
       controller = instance
       frameUrl = props.frameUrl
@@ -97,6 +119,42 @@ export function HostedAgentSim(props: {
       controller = undefined
       frameUrl = undefined
       setSnapshot(null)
+    })
+  })
+
+  // One scene feed per running frame: a new attempt, a navigation or a workspace change starts
+  // again from a full snapshot, so the engine never applies a diff against another frame's state.
+  const runningFrame = createMemo(
+    () => {
+      const current = snapshot()
+      return current?.state.phase === 'running' ? current.frame : null
+    },
+    null,
+    { equals: (a, b) => a?.bridgeId === b?.bridgeId && a?.origin === b?.origin }
+  )
+  createEffect(() => {
+    const frame = runningFrame()
+    const workspaceId = props.workspaceId
+    if (!frame || !props.scene) return
+    const allowLoopbackHttp = untrack(() => props.allowLoopbackHttp === true)
+    const origins = createOriginAllowlist([frame.origin], { allowLoopbackHttp })
+    const feed = createSimSceneFeed({
+      workspaceId,
+      send: (message) => {
+        const target = frameElement?.contentWindow
+        if (!target) throw new Error('Agent Sim frame is gone')
+        postSceneToFrame(target, frame.origin, origins, frame.bridgeId, message)
+      },
+      onPerf: (perf) => props.onScenePerf?.(perf),
+    })
+    sceneFeed = feed
+    createEffect(() => {
+      const scene = props.scene?.()
+      if (scene && scene.workspaceId === workspaceId) feed.update(scene.entities)
+    })
+    onCleanup(() => {
+      feed.dispose()
+      if (sceneFeed === feed) sceneFeed = undefined
     })
   })
 

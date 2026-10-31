@@ -161,10 +161,28 @@ test('renders Agent view data as a map and opens what it shows in Agent view', a
   expect(node('child_job:dlg-1')).not.toBeNull()
   expect(document.querySelector(`[data-route="${'turn:int-live'}"]`)).not.toBeNull()
 
-  node('conversation:c-launch')!.dispatchEvent(new MouseEvent('click'))
   node('agent:a-octy')!.dispatchEvent(new MouseEvent('click'))
   node('agent:a-writer')!.dispatchEvent(new MouseEvent('click'))
-  expect(opened).toEqual(['c-launch', 'c-octy', 'agents'])
+  expect(opened).toEqual(['c-octy', 'agents'])
+})
+
+test('choosing an area selects it like the sidebar, marks it current and offers its actions', async () => {
+  const { opened } = mount()
+  await settle()
+  node('conversation:c-octy')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+  await settle()
+  expect(workspaceStore.getState().selectedChannelId).toBe('c-octy')
+  expect(node('conversation:c-octy')?.getAttribute('aria-current')).toBe('true')
+  expect(node('conversation:c-octy')?.getAttribute('tabindex')).toBe('0')
+  expect(
+    node('conversation:c-octy')?.querySelector('[data-area]')?.getAttribute('class')
+  ).toContain('stroke-ring')
+  expect(node('conversation:c-launch')?.hasAttribute('aria-current')).toBe(false)
+  const actions = document.querySelector('[role="group"][aria-label="Octy actions"]')!
+  ;[...actions.querySelectorAll('button')]
+    .find((b) => b.textContent === 'Open in Agent view')!
+    .click()
+  expect(opened).toEqual(['c-octy'])
 })
 
 test("shows the lead's coordination and sends a waiting decision to the lead's thread (#489)", async () => {

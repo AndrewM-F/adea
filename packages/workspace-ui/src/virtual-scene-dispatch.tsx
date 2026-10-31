@@ -1,0 +1,150 @@
+import { MachineNotConnectedError, type AgentHqApiClient } from '@adea-ai/api-client'
+import { useCreateMessageMutation } from '@adea-ai/data'
+import { LEAD_PROFILE_NOT_ON_DEVICE, LEAD_TURN_MACHINE_MISMATCH } from '@adea-ai/types'
+import type { AgentSummary, ChannelSummary } from '@adea-ai/types'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { Textarea } from '@adea-ai/ui/components/ui/textarea'
+import { createSignal, Show } from 'solid-js'
+
+import { isWorkspaceLeadConversation } from './lead-conversation-model'
+import { leadTurnMachineMismatchCopy } from './lead-turn-presentation'
+import { leadTurnRefusalState } from './lead-turn-state'
+import { machineChoiceCopy, machineSelection } from './machine-selection'
+import { createClientRequestId } from './request-id'
+import { LEAD_PROFILE_NOT_ON_DEVICE_DETAIL } from './workspace-lead-setup'
+
+/**
+ * Whether the map may send Octy a turn now, and what the person reads about the machine. The map
+ * routes nothing itself: a turn goes to the machine Agent view's shell connected (the person's
+ * choice, or the primary device), and a turn for an offline machine waits there, queued.
+ */
+export function dispatchReadiness(
+  workspaceId: string
+): Readonly<{ canSend: boolean; note: string | null }> {
+  const choice = machineSelection(workspaceId)?.choice
+  if (choice === undefined || choice === null)
+    return {
+      canSend: false,
+      note: 'Open Agent view once so this browser connects to the machine that runs Octy.',
+    }
+  if (!choice.machine) return { canSend: false, note: machineChoiceCopy(choice) }
+  return { canSend: true, note: machineChoiceCopy(choice) }
+}
+
+/** A refused send in plain words; the draft is kept for every one of them. */
+export function dispatchErrorMessage(error: unknown): string {
+  const refusal = leadTurnRefusalState(error)
+  if (refusal === LEAD_TURN_MACHINE_MISMATCH)
+    return leadTurnMachineMismatchCopy('the machine it started on')
+  if (refusal === LEAD_PROFILE_NOT_ON_DEVICE)
+    return `${LEAD_PROFILE_NOT_ON_DEVICE_DETAIL} Your message is kept here.`
+  if (error instanceof MachineNotConnectedError)
+    return 'Connect your main machine to message Octy. Your message is kept here.'
+  return 'Your message could not be sent. It is kept here; try again.'
+}
+
+/**
+ * "Message Octy" from a map area (#489): a lead turn sent through the call Agent view's composer
+ * makes, `createMessage` with `leadTurn: true` in the lead's own conversation. The area only
+ * prefills what the message is about; nothing about the area is bound or hidden in the request.
+ */
+export function VirtualSceneDispatch(props: {
+  client: AgentHqApiClient
+  workspaceId: string
+  lead: AgentSummary | undefined
+  leadChannel: ChannelSummary | undefined
+  /** The area the person is pointing at; absent for the lead's own conversation. */
+  about: string | undefined
+  onSent: (leadChannelId: string) => void
+}) {
+  const createMessage = useCreateMessageMutation(
+    () => props.client,
+    () => props.workspaceId,
+    () => props.leadChannel?.id ?? ''
+  )
+  const [open, setOpen] = createSignal(false)
+  const [draft, setDraft] = createSignal('')
+  const [error, setError] = createSignal<string | null>(null)
+  const [sent, setSent] = createSignal(false)
+  const leadName = () => props.lead?.name ?? 'Octy'
+  const usable = () => isWorkspaceLeadConversation(props.leadChannel, props.lead)
+  const readiness = () => dispatchReadiness(props.workspaceId)
+  const begin = () => {
+    setDraft(props.about ? `About “${props.about}”: ` : '')
+    setError(null)
+    setSent(false)
+    setOpen(true)
+  }
+  const send = async (event: SubmitEvent) => {
+    event.preventDefault()
+    const bodyText = draft().trim()
+    const channel = props.leadChannel
+    if (!bodyText || !channel || !readiness().canSend || createMessage.isPending) return
+    setError(null)
+    try {
+      await createMessage.mutateAsync({
+        bodyText,
+        idempotencyKey: createClientRequestId(),
+        mentions: [],
+        leadTurn: true,
+      })
+      setDraft('')
+      setOpen(false)
+      setSent(true)
+      props.onSent(channel.id)
+    } catch (failure) {
+      setError(dispatchErrorMessage(failure))
+    }
+  }
+
+  return (
+    <Show when={usable()}>
+      <div class="grid gap-2" data-virtual-scene-dispatch>
+        <Show
+          when={open()}
+          fallback={
+            <Button size="sm" variant="outline" onClick={begin}>
+              Message {leadName()}
+            </Button>
+          }
+        >
+          <form class="grid gap-2" onSubmit={(event) => void send(event)}>
+            <Textarea
+              aria-label={`Message ${leadName()}`}
+              rows={2}
+              value={draft()}
+              onInput={(event) => setDraft(event.currentTarget.value)}
+            />
+            <div class="flex items-center gap-2">
+              <Button
+                type="submit"
+                size="sm"
+                disabled={!draft().trim() || !readiness().canSend || createMessage.isPending}
+              >
+                Send to {leadName()}
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+            </div>
+          </form>
+        </Show>
+        <Show when={open() && readiness().note}>
+          {(note) => <p class="text-xs text-muted-foreground">{note()}</p>}
+        </Show>
+        <Show when={error()}>
+          {(message) => (
+            <p class="text-xs text-destructive" role="alert">
+              {message()}
+            </p>
+          )}
+        </Show>
+        <Show when={sent()}>
+          <p class="text-xs text-muted-foreground" role="status">
+            Sent to {leadName()}. Follow it in the Lead thread.
+          </p>
+        </Show>
+      </div>
+    </Show>
+  )
+}

@@ -77,6 +77,11 @@ own: callers pass `MessageEvent`-shaped values in and post through `postToFrame`
   frame says so, and
   `describeSimAvailability` gives truthful copy that states Chat and Dev are not affected.
 
+- **Scene channel** (`scene.ts`): feeds the running engine the workspace scene Virtual view draws,
+  as a full snapshot and then diffs against the last revision the engine acknowledged, one revision in
+  flight, with `frame.scene.ack` / `nack` / `perf` back. `createSimSceneFeed` is the host side and
+  `parseHostSceneMessage` the engine's validator. Spec: `docs/specs/sim-bridge-scene.md`.
+
 Not part of this package: the hosted entry, the backend endpoints, the private backing
 origin that authorizes assets before serving cached responses, and any credentials or
 deployment. Those are separate work.

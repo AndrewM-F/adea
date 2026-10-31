@@ -46,13 +46,13 @@ workspace: 60 agents, 200 conversations, 6 recent turns each and 3 child jobs pe
 (2,061 scene entities). `packages/app-core/test/scene-performance.test.ts` enforces the budgets;
 they sit roughly 10x above these measurements so they catch a complexity regression, not noise.
 
-| Path                                                          | Measured                                   | Budget            |
-| ------------------------------------------------------------- | ------------------------------------------ | ----------------- |
-| Clean load: snapshot → graph → layout                         | 7.4–22ms (5 runs)                          | < 250ms           |
-| First registry apply (2,061 handles, no renderer)             | 10ms                                       | —                 |
-| One status change: rebuild, diff, layout, apply               | 17ms, ≤ 4 updates                          | < 120ms, 0 create |
-| Live handles after 10 workspace switches, then clear          | equal to graph, 0                          | bounded, 0        |
-| Virtual route JS (`check-client.mjs`, adds the workspace map) | 41,249 → 71,675 raw / 15,420 → 26,906 gzip | 118,784 / 39,900  |
+| Path                                                                    | Measured                                    | Budget            |
+| ----------------------------------------------------------------------- | ------------------------------------------- | ----------------- |
+| Clean load: snapshot → graph → layout                                   | 7.4–22ms (5 runs)                           | < 250ms           |
+| First registry apply (2,061 handles, no renderer)                       | 10ms                                        | —                 |
+| One status change: rebuild, diff, layout, apply                         | 17ms, ≤ 4 updates                           | < 120ms, 0 create |
+| Live handles after 10 workspace switches, then clear                    | equal to graph, 0                           | bounded, 0        |
+| Virtual route JS (`check-client.mjs`; map, Message Octy, scene channel) | 41,249 → 100,393 raw / 15,420 → 36,850 gzip | 118,784 / 39,900  |
 
 The map draws at most 6 turn markers per conversation and counts the rest, so a busy conversation
 never grows the DOM. Frame time, memory and asset load time of the hosted Agent Sim engine are not

@@ -115,6 +115,47 @@ function paint(group: SVGGElement, entity: SceneEntity) {
   if (text) text.textContent = entity.label
   const glyph = group.querySelector<SVGTextElement>('[data-initials]')
   if (glyph) glyph.textContent = initials(entity.label)
+  // Waiting on the person is a static badge, never motion; working pulses through CSS on
+  // `data-animation="work"`, which honours prefers-reduced-motion.
+  const badge = group.querySelector('[data-badge]')
+  if (presentation.status === 'awaiting_input') badge?.removeAttribute('display')
+  else badge?.setAttribute('display', 'none')
+}
+
+function waitingBadge(x: number, y: number) {
+  const badge = element('g', {
+    'data-badge': '',
+    transform: `translate(${x} ${y})`,
+    display: 'none',
+    'aria-hidden': 'true',
+  })
+  badge.append(
+    element('circle', { r: '5', class: 'fill-warning stroke-background', 'stroke-width': '1.5' })
+  )
+  return badge
+}
+
+const AREA_CLASS = 'fill-card stroke-current'
+const SELECTED_AREA_CLASS = 'fill-accent stroke-ring drop-shadow-md'
+
+/**
+ * Marks the conversation the workspace has selected (the same selection the Agent view sidebar
+ * shows): an outline in the focus ring colour on a raised accent surface, and `aria-current`.
+ */
+export function markSelectedArea(areas: SVGGElement, entityId: string | null) {
+  for (const group of areas.querySelectorAll<SVGGElement>('[data-kind="conversation"]')) {
+    const selected = group.dataset.sceneEntity === entityId
+    const rect = group.querySelector('[data-area]')
+    if (selected) {
+      group.setAttribute('aria-current', 'true')
+      group.dataset.selected = 'true'
+    } else {
+      group.removeAttribute('aria-current')
+      delete group.dataset.selected
+    }
+    rect?.setAttribute('class', selected ? SELECTED_AREA_CLASS : AREA_CLASS)
+    rect?.setAttribute('stroke-width', selected ? '2.5' : '1.5')
+  }
 }
 
 function interactive(handle: SceneMapHandle, actions: SceneMapActions) {
@@ -145,6 +186,7 @@ function drawAgent(handle: SceneMapHandle, entity: SceneEntity) {
       'stroke-width': lead ? '3' : '2',
       'data-body': '',
     }),
+    waitingBadge(lead ? 13 : 11, lead ? -13 : -11),
     element('text', {
       'text-anchor': 'middle',
       'dominant-baseline': 'central',
@@ -217,9 +259,7 @@ export function createSceneMapBinding(
             element('rect', {
               rx: '10',
               class:
-                entity.detail.kind === 'workspace'
-                  ? 'fill-muted/50 stroke-current'
-                  : 'fill-card stroke-current',
+                entity.detail.kind === 'workspace' ? 'fill-muted/50 stroke-current' : AREA_CLASS,
               'stroke-width': '1.5',
               'data-area': '',
             }),
@@ -244,8 +284,9 @@ export function createSceneMapBinding(
           break
         case 'turn':
           group.append(
-            element('circle', { r: '7', class: 'fill-current' }),
-            element('circle', { r: '10', class: 'fill-none stroke-current', 'data-ring': '' })
+            element('circle', { r: '7', class: 'fill-current', 'data-body': '' }),
+            element('circle', { r: '10', class: 'fill-none stroke-current', 'data-ring': '' }),
+            waitingBadge(8, -8)
           )
           interactive(handle, actions)
           break

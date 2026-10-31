@@ -3,6 +3,7 @@ import type { OriginAllowlist } from './origin'
 import { SIM_SURFACES, type SimSurface } from './launch'
 import { parseSimCharacterValue } from './character'
 import { SIM_UNAVAILABLE_REASONS, type SimUnavailableReason } from './availability'
+import { parseFrameScenePayload, type SimFrameSceneMessage } from './scene'
 
 /**
  * Versioned message schema between the Adea host window and the hosted Agent Sim frame.
@@ -59,7 +60,8 @@ export type SimFrameRequestMessage =
       payload: Readonly<{ requestId: string; character: string }>
     }>
 
-export type SimFrameMessage = SimFrameStatusMessage | SimFrameRequestMessage
+/** The scene channel's acknowledgements, refusals and measurements (see `scene.ts`). */
+export type SimFrameMessage = SimFrameStatusMessage | SimFrameRequestMessage | SimFrameSceneMessage
 
 export type SimHostMessage =
   | Readonly<{
@@ -208,6 +210,12 @@ export function parseFrameMessage(
       return requestId && character
         ? { ok: true, message: { type, payload: { requestId, character } } }
         : fail('invalid_payload')
+    }
+    case 'frame.scene.ack':
+    case 'frame.scene.nack':
+    case 'frame.scene.perf': {
+      const message = parseFrameScenePayload(type, payload)
+      return message ? { ok: true, message } : fail('invalid_payload')
     }
     default:
       return fail('unknown_type')

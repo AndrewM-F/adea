@@ -7,7 +7,7 @@ import { hqHomeManifest, hqWorkManifest, type SceneStartPosition } from '@adea-a
 // re-exports the dialogs and the conventional shell, which would otherwise be
 // preloaded with the virtual scene.
 import { VirtualRoomControls } from '@adea-ai/workspace-ui/virtual-room-controls'
-import { VirtualSceneMap } from '@adea-ai/workspace-ui/virtual-scene-map'
+import { VirtualSceneMap, type VirtualWireScene } from '@adea-ai/workspace-ui/virtual-scene-map'
 import { HostedSimEntry } from './hosted-sim-entry'
 import type { WorkspaceNavHost } from '@adea-ai/workspace-ui/conventional-workspace-shell'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
@@ -63,6 +63,9 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
     document.title = `Adea | ${scene().label}`
   })
 
+  // The map's scene, fed to the hosted Agent Sim engine over the bridge's scene channel.
+  const [wireScene, setWireScene] = createSignal<VirtualWireScene | undefined>(undefined)
+
   // The map opens what it shows in Agent view, on the same conversation id the sidebar selects.
   const openConversation = (channelId: string) => {
     const store = workspaceStore.getState()
@@ -85,11 +88,17 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
         workspaceHost={props.workspaceHost}
       />
       <div class="workspace-scene-viewport">
-        <HostedSimEntry client={apiClient()} character={props.initialCharacter} scene={sceneId()} />
+        <HostedSimEntry
+          client={apiClient()}
+          character={props.initialCharacter}
+          scene={sceneId()}
+          workspaceScene={wireScene}
+        />
         <VirtualSceneMap
           client={apiClient()}
           onOpenConversation={openConversation}
           onOpenAgents={openAgents}
+          onScene={setWireScene}
         />
       </div>
     </main>

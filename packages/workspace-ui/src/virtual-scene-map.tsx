@@ -14,7 +14,8 @@ import {
   useChannelListQuery,
   useWorkspaceBootstrapQuery,
 } from '@adea-ai/data'
-import { useWorkspaceState } from '@adea-ai/state'
+import type { SimSceneEntity } from '@adea-ai/spatial/sim-bridge'
+import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ChevronDown, ChevronUp } from 'lucide-solid'
@@ -35,11 +36,19 @@ import { useLeadTurnEvents } from './lead-turn-events'
 import { machineSelection } from './machine-selection'
 import {
   createSceneMapBinding,
+  markSelectedArea,
   placeSceneHandles,
   type SceneMapHandle,
 } from './virtual-scene-binding'
+import { VirtualSceneDispatch } from './virtual-scene-dispatch'
+import { sceneWireEntities } from './virtual-scene-wire'
 import { focusedConversations, virtualSceneInput } from './virtual-scene-model'
 import { projectWorkspaceNavigation } from './workspace-model'
+
+export type VirtualWireScene = Readonly<{
+  workspaceId: string
+  entities: readonly SimSceneEntity[]
+}>
 
 /** How often the focused conversations' lead turns are read again while the map is open. */
 export const VIRTUAL_SCENE_REFRESH_MS = 15_000
@@ -50,13 +59,16 @@ const MAP_TURNS = 6
  * Virtual view's workspace map (M26.02–M26.05): Agent view's workspace drawn as a spatial scene.
  * The commons holds the workspace lead (Octy); each sidebar conversation is an area with its agent
  * standing in it and its lead turns as markers; routes show where the lead is working and what
- * waits for the person. It reads Agent view's own queries and selectors and keeps no product state:
- * activating anything opens it in Agent view, where every decision is made.
+ * waits for the person. It reads Agent view's own queries and selectors and keeps no product state.
+ * Choosing an area selects that conversation, the same selection the sidebar shows; from there the
+ * person opens it in Agent view or messages Octy about it. Agents and markers open Agent view.
  */
 export function VirtualSceneMap(props: {
   client: AgentHqApiClient
   onOpenConversation: (channelId: string) => void
   onOpenAgents: () => void
+  /** The map's scene as the Agent Sim scene channel sends it; undefined while there is none. */
+  onScene?: (scene: VirtualWireScene | undefined) => void
 }) {
   const bootstrap = useWorkspaceBootstrapQuery(props.client)
   const selectedWorkspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
@@ -192,6 +204,18 @@ export function VirtualSceneMap(props: {
       : undefined
   })
 
+  createEffect(() => {
+    const current = graph()
+    const placed = layout()
+    const id = workspaceId()
+    props.onScene?.(
+      current && placed && id
+        ? { workspaceId: id, entities: sceneWireEntities(current, placed) }
+        : undefined
+    )
+  })
+  onCleanup(() => props.onScene?.(undefined))
+
   const conversationOf = (entity: SceneEntity): string | undefined => {
     let current: SceneEntity | undefined = entity
     while (current) {
@@ -210,8 +234,22 @@ export function VirtualSceneMap(props: {
       return
     }
     const conversation = conversationOf(entity)
-    if (conversation) props.onOpenConversation(conversation)
+    if (!conversation) return
+    if (entity.detail.kind === 'conversation') {
+      const store = workspaceStore.getState()
+      store.setSelectedProjectId(null)
+      store.setSelectedChannelId(conversation)
+      return
+    }
+    props.onOpenConversation(conversation)
   }
+  const selectedArea = () => {
+    const id = selectedChannelId()
+    const entity = id ? graph()?.byId.get(sceneEntityId('conversation', id)) : undefined
+    return entity?.detail.kind === 'conversation' ? entity : undefined
+  }
+  const leadChannel = () =>
+    navigation().directAgentChannels.find((channel) => channel.agentId === lead()?.id)
 
   let areas!: SVGGElement
   let points!: SVGGElement
@@ -229,14 +267,8 @@ export function VirtualSceneMap(props: {
     })
     createEffect(() => {
       const selected = selectedChannelId()
-      for (const node of areas.querySelectorAll('[data-selected]'))
-        node.removeAttribute('data-selected')
-      if (!selected || !graph()) return
-      areas
-        .querySelector(
-          `[data-scene-entity="${CSS.escape(sceneEntityId('conversation', selected))}"]`
-        )
-        ?.setAttribute('data-selected', 'true')
+      void graph()
+      markSelectedArea(areas, selected ? sceneEntityId('conversation', selected) : null)
     })
     onCleanup(() => registry.clear())
   })
@@ -345,6 +377,38 @@ export function VirtualSceneMap(props: {
             data-scene-points
           />
         </svg>
+        <Show when={selectedArea()}>
+          {(area) => (
+            <div
+              class="mt-2 grid gap-2 rounded-md border bg-card p-2"
+              aria-label={`${area().label} actions`}
+              role="group"
+            >
+              <div class="flex items-center gap-2">
+                <p class="min-w-0 flex-1 truncate text-sm font-medium">{area().label}</p>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => props.onOpenConversation(area().backendId)}
+                >
+                  Open in Agent view
+                </Button>
+              </div>
+              <Show when={workspaceId()}>
+                {(id) => (
+                  <VirtualSceneDispatch
+                    client={props.client}
+                    workspaceId={id()}
+                    lead={lead()}
+                    leadChannel={leadChannel()}
+                    about={area().backendId === leadChannel()?.id ? undefined : area().label}
+                    onSent={() => setTick((value) => value + 1)}
+                  />
+                )}
+              </Show>
+            </div>
+          )}
+        </Show>
       </div>
     </section>
   )

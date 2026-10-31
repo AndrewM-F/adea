@@ -13,6 +13,7 @@ import {
   type OriginAllowlist,
   type SimAvailabilityNotice,
   type SimFrameRequestMessage,
+  type SimFrameSceneMessage,
   type SimFrameStatusMessage,
   type SimLaunchEffect,
   type SimLaunchEvent,
@@ -108,6 +109,11 @@ export type HostedSimControllerOptions = Readonly<{
    */
   onCharacterSave?(character: string, request: HostedSimSaveRequest): Promise<boolean> | boolean
   onChange(snapshot: HostedSimSnapshot): void
+  /**
+   * A validated scene acknowledgement, refusal or measurement from the running frame of this
+   * attempt. Absent means the scene channel is not in use and these are ignored.
+   */
+  onSceneMessage?(message: SimFrameSceneMessage): void
   /** How long the backend may take to answer. Clamped to 1s..60s. */
   requestTimeoutMs?: number
   /** How long the frame may take to become ready and then to report running. Clamped to 1s..60s. */
@@ -487,6 +493,15 @@ export function createHostedSimController(
           parsed.message.type === 'frame.character.save'
         ) {
           handleRequest(parsed.message)
+          return
+        }
+        if (
+          parsed.message.type === 'frame.scene.ack' ||
+          parsed.message.type === 'frame.scene.nack' ||
+          parsed.message.type === 'frame.scene.perf'
+        ) {
+          // Scene traffic belongs to a frame that reported running; it never moves the launch.
+          if (phase === 'running') options.onSceneMessage?.(parsed.message)
           return
         }
         message = parsed.message
