@@ -13,6 +13,7 @@ import { PanelRightClose } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
 import { ApprovalPending, ApprovalRequests, type ApprovalRequest } from './approval-requests'
+import { LeadApprovalDecision, pendingLeadApprovals } from './lead-approval-decision'
 import { LeadChildJobs } from './lead-child-jobs'
 import { MachinePicker } from './machine-picker'
 import { chooseMachine, machineSelection } from './machine-selection'
@@ -28,6 +29,7 @@ export type AgentThreadsPort = Pick<
   | 'cancelLeadTurnChild'
   | 'leadTurnEvents'
   | 'answerLeadQuestion'
+  | 'answerLeadApproval'
 >
 
 const QUESTION_ANSWER_ERRORS: Partial<Record<LeadQuestionAnswerErrorCode, string>> = {
@@ -77,6 +79,8 @@ export function AgentThreads(props: {
     onApprove: (requestId: string) => Promise<unknown>
     onDeny: (requestId: string) => Promise<unknown>
   }>
+  /** Whether the viewer owns the workspace, so decides a lead's governed effects; others read them. */
+  isOwner?: boolean
   /** This browser's access to the workspace's history, while the main machine has not approved it. */
   access?: Readonly<{ state: RelayAccessState | undefined; onReview?: () => void }>
   onClose: () => void
@@ -249,6 +253,21 @@ export function AgentThreads(props: {
                     {(sessionId) => openInDev(sessionId())}
                   </Show>
                   <Show when={current().dispatchId}>
+                    <LeadApprovalDecision
+                      approvals={pendingLeadApprovals(progress.events())}
+                      canDecide={props.isOwner === true}
+                      onDecide={(approval, decision) => {
+                        const dispatchId = current().dispatchId
+                        if (!props.workspaceId || !dispatchId)
+                          return Promise.reject(new Error('The lead turn is not dispatched.'))
+                        return props.client.answerLeadApproval(props.workspaceId, {
+                          dispatchId,
+                          approvalId: approval.approvalId,
+                          effectDigest: approval.effectDigest,
+                          decision,
+                        })
+                      }}
+                    />
                     <LeadTurnTranscript
                       events={progress.events()}
                       state={progress.state()}

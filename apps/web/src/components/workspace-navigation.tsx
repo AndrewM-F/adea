@@ -25,6 +25,7 @@ import {
   useReorderWorkspacesMutation,
   useUpdateWorkspaceMutation,
   useWorkspaceListQuery,
+  useWorkspaceMembersQuery,
 } from '@adea-ai/data'
 import { useWorkspaceEventStream } from '@adea-ai/data/provider'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
@@ -723,6 +724,19 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       : undefined
   })
   const relayAccess = useRelayAccess(relayAccessRead)
+  // The workspace owner decides a lead's governed effects from Threads; the machine checks again.
+  const threadsMembers = useWorkspaceMembersQuery(props.client, () =>
+    threadsOpen() ? props.activeWorkspace?.id : undefined
+  )
+  const viewerOwnsWorkspace = () => {
+    const userId = props.accountPrincipalId?.()
+    return (
+      !!userId &&
+      threadsMembers.data?.members?.some(
+        (member) => member.userId === userId && member.role === 'owner'
+      ) === true
+    )
+  }
   const waitingApprovals = () =>
     view() !== 'dev' && !threadsOpen() ? approvalRequests().length : 0
   const rightSidebarLabel = () =>
@@ -1818,6 +1832,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                         }
                       : undefined
                   }
+                  isOwner={viewerOwnsWorkspace()}
                   access={{
                     state: relayAccess(),
                     onReview: () => openSettings('workspace-connections'),

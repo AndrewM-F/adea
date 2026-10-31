@@ -364,3 +364,84 @@ test('a workspace with no machine list shows no picker', async () => {
   await settle()
   expect(document.querySelector('[aria-label="Machine"]')).toBeNull()
 })
+
+const digest = `sha256:${'a'.repeat(64)}`
+const approvalClient = (answered: unknown[]) =>
+  ({
+    getChannelLeadTurns: async () => ({
+      leadTurns: [
+        {
+          ...turn('i1', 'awaiting_input', 's1'),
+          dispatchId: `dispatch_${'b'.repeat(32)}`,
+          messageId: 'm1',
+        },
+      ],
+    }),
+    getLeadTurnChildren: async () => ({ children: [], nextCursor: null }),
+    leadTurnEvents: () => ({
+      events: async () => ({
+        events: [
+          {
+            kind: 'approval.requested',
+            seq: 1,
+            payload: {
+              requestId: 'ap1',
+              prompt: 'Push the release tag',
+              effectDigest: digest,
+              eligibility: { eligible: true, command: 'pi-durable.lead.approval-answer' },
+            },
+          },
+        ],
+        nextSeq: 1,
+        complete: true,
+      }),
+    }),
+    answerLeadApproval: async (...args: unknown[]) => {
+      answered.push(args)
+      return { decision: 'approve' }
+    },
+  }) as never
+
+test.each([
+  ['the owner approves the lead turn’s pending effect from Threads', true],
+  ['a member sees the pending effect without controls', false],
+])('%s', async (_name, isOwner) => {
+  const answered: unknown[] = []
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={approvalClient(answered)}
+        workspaceId="w"
+        channelId="c"
+        isOwner={isOwner}
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  await settle()
+  const waiting = document.querySelector('[aria-label="Waiting for approval"]')!
+  expect(waiting.textContent).toContain('Push the release tag')
+  const approve = waiting.querySelector<HTMLButtonElement>('button[aria-label^="Approve"]')
+  if (!isOwner) {
+    expect(approve).toBeNull()
+    expect(waiting.textContent).toContain('Waiting for the workspace owner to approve or deny.')
+    return
+  }
+  approve!.click()
+  await settle()
+  expect(answered).toEqual([
+    [
+      'w',
+      {
+        dispatchId: `dispatch_${'b'.repeat(32)}`,
+        approvalId: 'ap1',
+        effectDigest: digest,
+        decision: 'approve',
+      },
+    ],
+  ])
+})
