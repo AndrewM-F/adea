@@ -51,6 +51,11 @@
       "development": "./src/relay-lead-turn.ts",
       "import": "./dist/relay-lead-turn.js"
     },
+    "./relay-machines": {
+      "types": "./dist/relay-machines.d.ts",
+      "development": "./src/relay-machines.ts",
+      "import": "./dist/relay-machines.js"
+    },
     ".": {
       "types": "./dist/index.d.ts",
       "development": "./src/index.ts",

@@ -28,6 +28,8 @@ export type LeadTurnProductDependencies = Readonly<{
     authority: LeadRuntimeAuthority,
     prepared: LeadPreparedSelection
   ) => Promise<LeadPreparedSelection>
+  /** The machine whose signed answers this request carries; a turn it prepares is bound to it. */
+  runtimeNodeRefId?: string
 }>
 const principal = (scope: Readonly<{ userId: string }>) => ({
   kind: 'user' as const,
@@ -51,7 +53,14 @@ export function createLeadTurnProduct(
       read: (scope, purpose) =>
         readLeadTurnRuntime(database, scope.workspaceId, scope.intentId, principal(scope), purpose),
       prepare: (scope, pin) =>
-        prepareLeadTurnRuntime(database, scope.workspaceId, scope.intentId, principal(scope), pin),
+        prepareLeadTurnRuntime(
+          database,
+          scope.workspaceId,
+          scope.intentId,
+          principal(scope),
+          pin,
+          dependencies.runtimeNodeRefId ?? null
+        ),
       pending: (scope, pin) =>
         markLeadTurnDispatchPending(
           database,

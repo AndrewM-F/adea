@@ -53,6 +53,16 @@ export {
 } from './capability-status'
 export { mergeTranscription } from './transcription'
 export { useRelayApprovals } from './relay-approvals'
+export { MachinePicker, MachineStatusNotice, machineOptionLabel } from './machine-picker'
+export {
+  chooseMachine,
+  chosenMachine,
+  lastSeenCopy,
+  machineChoiceCopy,
+  machineSelection,
+  turnMachineName,
+  type MachineSelection,
+} from './machine-selection'
 export { canonicalNotificationHref, notificationPreview } from './notifications'
 export { createBrowserSettingsProvider, normalizeWorkspacePreferences } from './preferences'
 export type {

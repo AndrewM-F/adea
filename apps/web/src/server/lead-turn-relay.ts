@@ -28,9 +28,10 @@ export type RelayLeadAnswer = Readonly<{ status: number; body: unknown }>
 
 /**
  * Checks the answers a session relays from its machine, and returns each by the Control Plane
- * operation it answers, and the child it is about when it names one. The keyring must verify against the primary device Adea paired first; each
- * answer must be signed by a paired machine of the workspace in that keyring, recent, and match the
- * plaintext the session presents. A session therefore cannot forge a state, a binding or an answer;
+ * operation it answers, and the child it is about when it names one, with the one machine that
+ * signed them all. The keyring must verify against the primary device Adea paired first; each
+ * answer must be signed by the same paired machine of the workspace in that keyring, recent, and
+ * match the plaintext the session presents. A session therefore cannot forge a state, a binding or an answer;
  * Adea never holds a key that opens a sealed payload. Undefined when anything fails.
  */
 export async function attestedLeadAnswers(input: {
@@ -42,7 +43,9 @@ export async function attestedLeadAnswers(input: {
   /** The Control Plane workspace. */
   workspaceId: string
   now: Date
-}): Promise<ReadonlyMap<string, RelayLeadAnswer> | undefined> {
+}): Promise<
+  Readonly<{ deviceId: string; answers: ReadonlyMap<string, RelayLeadAnswer> }> | undefined
+> {
   if (
     !input.primary ||
     !Array.isArray(input.answers) ||
@@ -65,6 +68,7 @@ export async function attestedLeadAnswers(input: {
     return undefined
   }
   const answers = new Map<string, RelayLeadAnswer>()
+  let deviceId: string | undefined
   for (const candidate of input.answers) {
     if (
       !isRecord(candidate) ||
@@ -77,9 +81,12 @@ export async function attestedLeadAnswers(input: {
       typeof candidate.plaintext !== 'string' ||
       !isRecord(candidate.result) ||
       typeof candidate.result.targetDeviceId !== 'string' ||
-      !input.deviceIds.has(candidate.result.targetDeviceId)
+      !input.deviceIds.has(candidate.result.targetDeviceId) ||
+      // One step is one machine's word: answers from two machines never mix.
+      (deviceId !== undefined && candidate.result.targetDeviceId !== deviceId)
     )
       return undefined
+    deviceId = candidate.result.targetDeviceId
     let plaintext: Uint8Array
     try {
       plaintext = decodeBase64Url(candidate.plaintext)
@@ -116,7 +123,7 @@ export async function attestedLeadAnswers(input: {
       body: answer.body ?? null,
     })
   }
-  return answers
+  return deviceId === undefined ? undefined : { deviceId, answers }
 }
 
 /**

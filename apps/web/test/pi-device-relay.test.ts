@@ -1,8 +1,14 @@
 import { expect, test } from 'bun:test'
 import { ServiceCredentialClaimsSchema } from '@adea-ai/contracts'
 import {
+  generateRelayEncryptionKeyPair,
+  generateRelaySigningKeyPair,
+  sealAuthenticatedRelayCommand,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
+import {
   parsePiDeviceRelayFrame,
   PI_DEVICE_RELAY_AUDIENCE,
+  parsePiDeviceRelayPresence,
   piRelayKeyFingerprint,
   type PiDeviceRelayEnvelopeFrame,
 } from '@adea-ai/types/pi-device-relay'
@@ -48,8 +54,31 @@ function state() {
   }
 }
 
+/** A Durable Object's storage over a map, copying values the way the real one does. */
+function memoryStorage(stored: Map<string, unknown>) {
+  return {
+    get: async (key: string) => structuredClone(stored.get(key)),
+    put: async (key: string, value: unknown) => {
+      stored.set(key, structuredClone(value))
+    },
+    delete: async (key: string) => stored.delete(key),
+    list: async ({ prefix }: { prefix: string }) =>
+      new Map(
+        [...stored.entries()]
+          .filter(([key]) => key.startsWith(prefix))
+          .toSorted(([left], [right]) => left.localeCompare(right))
+          .map(([key, value]) => [key, structuredClone(value)])
+      ),
+  }
+}
+
 const accept = () => ({ client: {}, server: new FakeSocket() })
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+
+const to = (device: string) => ({
+  'x-pi-relay-device': device,
+  'x-pi-relay-principal': 'user:alice',
+})
 
 const frame = (id = 'a'.repeat(32)): PiDeviceRelayEnvelopeFrame => ({
   type: 'envelope',
@@ -61,11 +90,11 @@ test('the hub delivers to the connected machine and resolves only its own answer
   let at = 1_000
   const hub = new PiDeviceRelayHub(state(), 50, () => at)
   // No machine: nothing is delivered.
-  expect(await hub.forward(frame())).toBeUndefined()
+  expect(await hub.forward(frame(), runtimeNodeRefId)).toBeUndefined()
 
   const socket = new FakeSocket()
   hub.connect(socket, runtimeNodeRefId, at + 60_000)
-  const pending = hub.forward(frame())
+  const pending = hub.forward(frame(), runtimeNodeRefId)
   expect(socket.sent.map((text) => parsePiDeviceRelayFrame(text))).toEqual([frame()])
   // A malformed answer, an answer to another id and an answer from another socket are ignored.
   hub.message(socket, 'not json')
@@ -84,28 +113,37 @@ test('the hub delivers to the connected machine and resolves only its own answer
   expect(await pending).toEqual({ status: 201, body: '{}' })
 
   // Unanswered requests fail after the timeout, and fail at once when the socket closes.
-  expect(await hub.forward(frame('c'.repeat(32)))).toBeNull()
-  const waiting = hub.forward(frame('d'.repeat(32)))
+  expect(await hub.forward(frame('c'.repeat(32)), runtimeNodeRefId)).toBeNull()
+  const waiting = hub.forward(frame('d'.repeat(32)), runtimeNodeRefId)
   hub.closed(socket)
   expect(await waiting).toBeNull()
 
   // Past its connect assertion's expiry the socket no longer serves the workspace.
   at += 60_000
-  expect(await hub.forward(frame('e'.repeat(32)))).toBeUndefined()
+  expect(await hub.forward(frame('e'.repeat(32)), runtimeNodeRefId)).toBeUndefined()
   expect(socket.closed).toEqual({ code: RELAY_REPLACED_CLOSE_CODE, reason: 'expired' })
 })
 
-test('a newer machine connection replaces the previous one and fails its pending requests', async () => {
+test('each machine holds its own socket; a newer one from the same machine replaces only its own', async () => {
   const hub = new PiDeviceRelayHub(state(), 1_000, () => 0)
+  const laptop = `rnr_${'3'.repeat(26)}`
   const first = new FakeSocket()
   hub.connect(first, runtimeNodeRefId, 60_000)
-  const pending = hub.forward(frame())
+  const pending = hub.forward(frame(), runtimeNodeRefId)
+  // A second machine connecting leaves the first one connected.
+  const other = new FakeSocket()
+  hub.connect(other, laptop, 60_000)
+  expect(first.closed).toBeUndefined()
+  expect(hub.connectedDevices().toSorted()).toEqual([runtimeNodeRefId, laptop])
+  // The same machine reconnecting replaces its own socket and fails its pending requests.
   const second = new FakeSocket()
-  hub.connect(second, `rnr_${'3'.repeat(26)}`, 60_000)
+  hub.connect(second, runtimeNodeRefId, 60_000)
   expect(await pending).toBeNull()
   expect(first.closed).toEqual({ code: RELAY_REPLACED_CLOSE_CODE, reason: 'replaced' })
-  const next = hub.forward(frame('f'.repeat(32)))
+  expect(other.closed).toBeUndefined()
+  const next = hub.forward(frame('f'.repeat(32)), runtimeNodeRefId)
   expect(second.sent).toHaveLength(1)
+  expect(other.sent).toHaveLength(0)
   hub.message(
     second,
     JSON.stringify({ type: 'response', id: 'f'.repeat(32), status: 200, body: '{}' })
@@ -249,17 +287,13 @@ test('an end-to-end envelope reaches only the machine it names, and is answered 
     )
   const envelope = { type: 'envelope', id: 'e'.repeat(32), envelope: '{"opaque":"sealed"}' }
   // No machine connected: nothing was delivered.
-  expect(
-    (await post('/envelope', envelope, { 'x-pi-relay-device': runtimeNodeRefId })).status
-  ).toBe(409)
+  expect((await post('/envelope', envelope, to(runtimeNodeRefId))).status).toBe(409)
   const socket = new FakeSocket()
   hub.connect(socket, runtimeNodeRefId, 60_000)
   // Another machine's envelope is never handed to this one.
-  expect(
-    (await post('/envelope', envelope, { 'x-pi-relay-device': `rnr_${'9'.repeat(26)}` })).status
-  ).toBe(409)
+  expect((await post('/envelope', envelope, to(`rnr_${'9'.repeat(26)}`))).status).toBe(409)
   expect(socket.sent).toHaveLength(0)
-  const answered = post('/envelope', envelope, { 'x-pi-relay-device': runtimeNodeRefId })
+  const answered = post('/envelope', envelope, to(runtimeNodeRefId))
   await Bun.sleep(0)
   expect(JSON.parse(socket.sent[0]!)).toEqual(envelope)
   hub.message(
@@ -278,12 +312,7 @@ test('the relay keeps the newest keyring and hands it to a machine when it conne
   const stored = new Map<string, unknown>()
   const relayState = {
     ...state(),
-    storage: {
-      get: async (key: string) => stored.get(key),
-      put: async (key: string, value: unknown) => {
-        stored.set(key, value)
-      },
-    },
+    storage: memoryStorage(stored),
   }
   const hub = new PiDeviceRelayHub(relayState, 1_000, () => 0)
   const publish = (revision: number) =>
@@ -335,12 +364,7 @@ test('sessions ask the primary device for approval; each member sees only their 
   const stored = new Map<string, unknown>()
   const relayState = {
     ...state(),
-    storage: {
-      get: async (key: string) => structuredClone(stored.get(key)),
-      put: async (key: string, value: unknown) => {
-        stored.set(key, structuredClone(value))
-      },
-    },
+    storage: memoryStorage(stored),
   }
   let at = Date.parse('2026-10-30T12:00:00.000Z')
   const hub = new PiDeviceRelayHub(relayState, 1_000, () => at)
@@ -420,12 +444,7 @@ test('a session reads the stored keyring, and the fingerprint is stable and long
   const hub = new PiDeviceRelayHub(
     {
       ...state(),
-      storage: {
-        get: async (key: string) => stored.get(key),
-        put: async (key: string, value: unknown) => {
-          stored.set(key, value)
-        },
-      },
+      storage: memoryStorage(stored),
     },
     1_000,
     () => 0
@@ -450,12 +469,7 @@ test('the relay keeps the newest content-key wraps per recipient and hands each 
   const stored = new Map<string, unknown>()
   const relayState = {
     ...state(),
-    storage: {
-      get: async (key: string) => structuredClone(stored.get(key)),
-      put: async (key: string, value: unknown) => {
-        stored.set(key, structuredClone(value))
-      },
-    },
+    storage: memoryStorage(stored),
   }
   const hub = new PiDeviceRelayHub(relayState, 1_000, () => 0)
   const workspace = 'wsp_content'
@@ -506,4 +520,211 @@ test('the relay keeps the newest content-key wraps per recipient and hands each 
   expect((await publish({ wraps: [] })).status).toBe(400)
   expect((await read(session)) as unknown[]).toHaveLength(8)
   expect(await read('not-a-key')).toBe(400)
+})
+
+test('a command for an offline machine waits for that machine only and is delivered once, in order', async () => {
+  const stored = new Map<string, unknown>()
+  const relayState = { ...state(), storage: memoryStorage(stored) }
+  let at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub(relayState, 1_000, () => at)
+  const laptop = `rnr_${'3'.repeat(26)}`
+  const sealed = (commandId: string, lifetimeMs = 10 * 60_000) =>
+    JSON.stringify({
+      targetDeviceId: runtimeNodeRefId,
+      commandId,
+      issuedAt: new Date(at).toISOString(),
+      expiresAt: new Date(at + lifetimeMs).toISOString(),
+      ciphertext: 'opaque',
+    })
+  const post = (id: string, envelope: string, queue = true, device = runtimeNodeRefId) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request('https://pi-device-relay.invalid/envelope', {
+        method: 'POST',
+        headers: {
+          'x-pi-relay-device': device,
+          'x-pi-relay-principal': 'user:alice',
+          ...(queue ? { 'x-pi-relay-queue': '1' } : {}),
+        },
+        body: JSON.stringify({ type: 'envelope', id: id.repeat(32), envelope }),
+      }),
+      accept
+    )
+  const queued = (principal: string, command: string, method = 'GET') =>
+    handleRelayObjectRequest(
+      hub,
+      new Request(
+        `https://pi-device-relay.invalid/queued?principal=${principal}&command=${command}`,
+        { method }
+      ),
+      accept
+    )
+  // The laptop is online; the desktop is not. Nothing for the desktop goes to the laptop.
+  const other = new FakeSocket()
+  hub.connect(other, laptop, at + 3_600_000)
+  // Without asking, an offline machine's command is refused, not kept.
+  expect((await post('a', sealed('cmd_refused00'), false)).status).toBe(409)
+  // Asked, it is kept: twice, then a third that expires before the machine returns.
+  const first = await post('a', sealed('cmd_first000'))
+  expect(first.status).toBe(202)
+  expect(await first.json()).toMatchObject({ queued: true })
+  expect((await post('b', sealed('cmd_second00'))).status).toBe(202)
+  expect((await post('c', sealed('cmd_expiring', 60_000))).status).toBe(202)
+  expect(other.sent).toHaveLength(0)
+  // A lifetime past 15 minutes, a repeated command and a missing command id are not kept.
+  expect(await (await post('d', sealed('cmd_toolong0', 16 * 60_000))).json()).toEqual({
+    code: 'RELAY_ENVELOPE_LIFETIME_INVALID',
+  })
+  expect((await post('e', sealed('cmd_first000'))).status).toBe(409)
+  expect((await post('f', '{"opaque":true}')).status).toBe(409)
+  // Only the sender sees its queued command.
+  expect(await (await queued('user:alice', 'cmd_second00')).json()).toMatchObject({
+    state: 'queued',
+    deviceId: runtimeNodeRefId,
+  })
+  expect((await queued('user:mallory', 'cmd_second00')).status).toBe(404)
+
+  // Five minutes on, the desktop reconnects: the expired command is dropped, the rest go in order.
+  at += 5 * 60_000
+  const socket = new FakeSocket()
+  hub.connect(socket, runtimeNodeRefId, at + 3_600_000)
+  const delivering = hub.deliverQueued(runtimeNodeRefId)
+  await Bun.sleep(0)
+  const answer = async (index: number, body: string) => {
+    while (socket.sent.length <= index) await Bun.sleep(0)
+    const sent = JSON.parse(socket.sent[index]!)
+    hub.message(socket, JSON.stringify({ type: 'response', id: sent.id, status: 200, body }))
+    return JSON.parse(sent.envelope).commandId
+  }
+  expect(await answer(0, '{"sealed":"one"}')).toBe('cmd_first000')
+  expect(await answer(1, '{"sealed":"two"}')).toBe('cmd_second00')
+  expect(await delivering).toBe(2)
+  expect(socket.sent).toHaveLength(2)
+  expect(other.sent).toHaveLength(0)
+  // A second reconnect delivers nothing again.
+  expect(await hub.deliverQueued(runtimeNodeRefId)).toBe(0)
+  // The sealed answer waits for its sender, and only for its sender.
+  expect(await (await queued('user:alice', 'cmd_first000')).json()).toEqual({
+    state: 'answered',
+    deviceId: runtimeNodeRefId,
+    status: 200,
+    body: '{"sealed":"one"}',
+  })
+  expect((await queued('user:mallory', 'cmd_first000')).status).toBe(404)
+  expect((await queued('user:alice', 'cmd_expiring')).status).toBe(404)
+  // After 24 hours the answer is gone.
+  at += 24 * 60 * 60_000
+  expect((await queued('user:alice', 'cmd_first000')).status).toBe(404)
+})
+
+test('a queued command can be withdrawn, and a machine queue is bounded', async () => {
+  const stored = new Map<string, unknown>()
+  const at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  const frameFor = (index: number, size = 16) => ({
+    type: 'envelope' as const,
+    id: `${index}`.padStart(32, '0'),
+    envelope: JSON.stringify({
+      commandId: `cmd_${String(index).padStart(8, '0')}`,
+      issuedAt: new Date(at).toISOString(),
+      expiresAt: new Date(at + 60_000).toISOString(),
+      ciphertext: 'x'.repeat(size),
+    }),
+  })
+  const keep = (index: number, size?: number) =>
+    hub.enqueue({
+      deviceId: runtimeNodeRefId,
+      principalId: 'user:alice',
+      frame: frameFor(index, size),
+    })
+  for (let index = 0; index < 32; index += 1) expect(await keep(index)).toMatchObject({})
+  expect(await keep(32)).toBe('RELAY_QUEUE_FULL')
+  // Withdrawn by its sender only; then it never reaches the machine.
+  expect(await hub.withdraw('user:mallory', 'cmd_00000000')).toBe(false)
+  expect(await hub.withdraw('user:alice', 'cmd_00000000')).toBe(true)
+  expect(await hub.queuedResult('user:alice', 'cmd_00000000')).toBeUndefined()
+  // The queue also holds at most 1 MiB.
+  const big = new PiDeviceRelayHub(
+    { ...state(), storage: memoryStorage(new Map()) },
+    1_000,
+    () => at
+  )
+  const enqueueBig = (index: number) =>
+    big.enqueue({
+      deviceId: runtimeNodeRefId,
+      principalId: 'user:alice',
+      frame: frameFor(index, 600_000),
+    })
+  expect(typeof (await enqueueBig(1))).toBe('object')
+  expect(await enqueueBig(2)).toBe('RELAY_QUEUE_FULL')
+})
+
+test('presence lists each machine the relay has seen, online or with its last-seen time', async () => {
+  const stored = new Map<string, unknown>()
+  let at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  const laptop = `rnr_${'3'.repeat(26)}`
+  expect(await hub.presence()).toEqual([])
+  const desk = new FakeSocket()
+  hub.connect(desk, runtimeNodeRefId, at + 3_600_000)
+  hub.connect(new FakeSocket(), laptop, at + 3_600_000)
+  await Bun.sleep(0)
+  at += 60_000
+  desk.close()
+  hub.closed(desk)
+  await Bun.sleep(0)
+  const response = await handleRelayObjectRequest(
+    hub,
+    new Request('https://pi-device-relay.invalid/presence'),
+    accept
+  )
+  const listed = await response.json()
+  expect(parsePiDeviceRelayPresence(listed)).toEqual([
+    { deviceId: runtimeNodeRefId, online: false, lastSeenAt: '2026-10-31T12:01:00.000Z' },
+    { deviceId: laptop, online: true, lastSeenAt: '2026-10-31T12:00:00.000Z' },
+  ])
+  // Malformed presence is refused by the parser clients use.
+  expect(parsePiDeviceRelayPresence({ machines: [{ deviceId: 'x', online: true }] })).toBeNull()
+})
+
+test('a queued command and its answer never hold the plaintext: a canary prompt stays sealed', async () => {
+  const stored = new Map<string, unknown>()
+  const at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  const canary = 'CANARY-7f3e-octy-prompt-never-on-the-server'
+  const machine = await generateRelayEncryptionKeyPair()
+  const session = await generateRelaySigningKeyPair('session')
+  const envelope = await sealAuthenticatedRelayCommand({
+    workspaceId,
+    targetDeviceId: runtimeNodeRefId,
+    commandId: `cmd_${'c'.repeat(32)}`,
+    payloadType: 'device_request',
+    payloadSchemaVersion: 1,
+    issuedAt: new Date(at).toISOString(),
+    expiresAt: new Date(at + 10 * 60_000).toISOString(),
+    plaintext: new TextEncoder().encode(
+      JSON.stringify({ method: 'POST', path: '/v1/x', body: canary })
+    ),
+    recipient: { keyId: machine.keyId, publicKey: machine.publicKey },
+    sender: { keyId: session.keyId, principalId: 'user:alice', privateKey: session.privateKey },
+    returnKey: await generateRelayEncryptionKeyPair(),
+  })
+  const response = await handleRelayObjectRequest(
+    hub,
+    new Request('https://pi-device-relay.invalid/envelope', {
+      method: 'POST',
+      headers: { ...to(runtimeNodeRefId), 'x-pi-relay-queue': '1' },
+      body: JSON.stringify({
+        type: 'envelope',
+        id: 'q'.repeat(32),
+        envelope: JSON.stringify(envelope),
+      }),
+    }),
+    accept
+  )
+  expect(response.status).toBe(202)
+  const everything = JSON.stringify([...stored.entries()])
+  expect(everything).toContain(`cmd_${'c'.repeat(32)}`)
+  expect(everything).not.toContain(canary)
+  expect(everything).not.toContain(Buffer.from(canary).toString('base64url'))
 })

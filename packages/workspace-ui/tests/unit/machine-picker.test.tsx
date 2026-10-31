@@ -1,0 +1,96 @@
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { RelayMachine } from '@adea-ai/api-client/relay-machines'
+
+GlobalRegistrator.register()
+
+const { render } = await import('solid-js/web')
+const { MachinePicker, machineOptionLabel } = await import('../../src/machine-picker')
+const { chooseMachine, chosenMachine, lastSeenCopy, machineChoiceCopy, turnMachineName } =
+  await import('../../src/machine-selection')
+
+let dispose: (() => void) | undefined
+afterEach(() => {
+  dispose?.()
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const now = new Date('2026-10-31T12:00:00.000Z')
+const desk: RelayMachine = {
+  runtimeNodeId: 'n1',
+  deviceId: `rnr_${'1'.repeat(26)}`,
+  name: 'Desk',
+  primary: true,
+  state: 'online',
+  lastSeenAt: '2026-10-31T11:00:00.000Z',
+}
+const laptop: RelayMachine = {
+  runtimeNodeId: 'n2',
+  deviceId: `rnr_${'2'.repeat(26)}`,
+  name: 'Laptop',
+  primary: false,
+  state: 'offline',
+  lastSeenAt: '2026-10-31T11:55:00.000Z',
+}
+const old: RelayMachine = {
+  ...laptop,
+  deviceId: `rnr_${'3'.repeat(26)}`,
+  name: 'Old PC',
+  state: 'revoked',
+}
+
+test('each machine reads with its main flag and online, offline or removed state', () => {
+  expect(machineOptionLabel(desk, now)).toBe('Desk (main) · online')
+  expect(machineOptionLabel(laptop, now)).toBe('Laptop · offline, last seen 5 min ago')
+  expect(machineOptionLabel(old, now)).toBe('Old PC · removed')
+  expect(lastSeenCopy(null, now)).toBe('not seen yet')
+  expect(lastSeenCopy('2026-10-30T13:00:00.000Z', now)).toBe('last seen 23 h ago')
+  expect(lastSeenCopy('2026-10-28T12:00:00.000Z', now)).toBe('last seen 3 days ago')
+})
+
+test('an offline chosen machine says so and offers another; nothing moves on its own', () => {
+  expect(machineChoiceCopy({ machine: laptop, reason: 'chosen' })).toBe(
+    'Octy on Laptop is offline. Start Adea there, or pick another machine. Nothing moves to another machine on its own.'
+  )
+  expect(machineChoiceCopy({ machine: desk, reason: 'primary' })).toBeNull()
+  expect(
+    machineChoiceCopy({ machine: null, reason: 'chosen_unavailable', chosenDeviceId: old.deviceId })
+  ).toContain('can no longer run Octy')
+})
+
+test('the picker preselects the choice and shows its offline state', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <MachinePicker
+        machines={[desk, laptop, old]}
+        choice={{ machine: laptop, reason: 'chosen' }}
+        onChoose={() => undefined}
+        now={now}
+      />
+    ),
+    root
+  )
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(root.textContent).toContain('Laptop · offline, last seen 5 min ago')
+  expect(root.textContent).toContain('Octy on Laptop is offline')
+})
+
+test('a choice is kept per workspace, and the primary is the default', () => {
+  expect(chosenMachine('ws-a')).toBeNull()
+  chooseMachine('ws-a', laptop.deviceId)
+  expect(chosenMachine('ws-a')).toBe(laptop.deviceId)
+  expect(chosenMachine('ws-b')).toBeNull()
+  chooseMachine('ws-a', null)
+  expect(chosenMachine('ws-a')).toBeNull()
+})
+
+test('a turn names the machine that ran it', () => {
+  expect(turnMachineName(laptop.deviceId, [desk, laptop])).toBe('Laptop')
+  expect(turnMachineName(`rnr_${'9'.repeat(26)}`, [desk])).toBe('A removed machine')
+  expect(turnMachineName(undefined, [desk])).toBeNull()
+})

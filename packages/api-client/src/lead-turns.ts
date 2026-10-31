@@ -63,6 +63,11 @@ export type ApiLeadTurnStatus = Readonly<{
   childAllowance?: ApiLeadChildAllowance
   /** Reference to the canonical runtime session, not a second session record. */
   runtimeSessionId?: string
+  /**
+   * The machine that runs this turn, as its relay device id. Bound by the machine's signed prepare
+   * answer and never changed: retrying elsewhere is a new turn the person starts.
+   */
+  runtimeNodeRefId?: string
   /** Exact admission target retained on the intent; absent for legacy admissions. */
   handoffTarget?: ApiHandoffTarget
   /** Control-plane-reported execution observation (session + task) attached

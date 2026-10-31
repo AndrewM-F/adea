@@ -237,6 +237,33 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
       })
     ).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
   })
+  test('prepare binds the turn to the machine that prepared it; another machine cannot rebind it', async () => {
+    const f = await fixture()
+    const desk = `rnr_${'1'.repeat(26)}`
+    const laptop = `rnr_${'2'.repeat(26)}`
+    const prepare = (machine: string | null) =>
+      prepareLeadTurnRuntime(
+        connection.db,
+        f.workspace.id,
+        f.pin.intentId,
+        f.owner.principal,
+        f.pin,
+        machine
+      )
+    await prepare(laptop)
+    // The record survives reloads: every read names the machine that runs the turn.
+    expect(
+      await readLeadTurnRuntime(connection.db, f.workspace.id, f.pin.intentId, f.owner.principal)
+    ).toMatchObject({ state: 'prepared', runtimeNodeRefId: laptop })
+    // Repeating the same machine's prepare is the same command; another machine's is refused.
+    await prepare(laptop)
+    await expect(prepare(desk)).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
+    await expect(prepare(null)).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
+    await expect(prepare('rnr_short')).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
+    expect(
+      await readLeadTurnRuntime(connection.db, f.workspace.id, f.pin.intentId, f.owner.principal)
+    ).toMatchObject({ runtimeNodeRefId: laptop })
+  })
   test('unavailable publication grant withholds content and retry publishes exactly one canonical message/event', async () => {
     const f = await fixture()
     await prepareLeadTurnRuntime(

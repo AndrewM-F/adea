@@ -330,3 +330,56 @@ export function parsePiRelayContentKeyWraps(
 export function isPiRelaySenderKeyId(value: unknown): value is string {
   return typeof value === 'string' && SENDER_KEY_ID.test(value)
 }
+
+/**
+ * Offline machines. When a session asks for it, the relay keeps a sealed command for a machine
+ * that is not connected and delivers it, in order, when that machine reconnects. It holds at most
+ * this many envelopes and bytes per machine, and drops each at its own `expiresAt`, which may be at
+ * most 15 minutes away. Nothing is ever moved to another machine.
+ */
+export const PI_DEVICE_RELAY_QUEUE_LIMIT = 32
+export const PI_DEVICE_RELAY_QUEUE_BYTES = 1_048_576
+export const PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS = 15 * 60_000
+
+/** How long the machine's sealed answer to a queued command waits for its session to collect it. */
+export const PI_DEVICE_RELAY_RESULT_TTL_MS = 24 * 60 * 60_000
+
+/** Whether one of the workspace's machines holds its relay socket now, and when it last did. */
+export type PiDeviceRelayPresence = Readonly<{
+  deviceId: string
+  online: boolean
+  /** When the machine last connected or disconnected; null when the relay has never seen it. */
+  lastSeenAt: string | null
+}>
+
+const RELAY_DEVICE_ID = /^rnr_[0-9A-HJKMNP-TV-Z]{26}$/
+
+/** Parses the relay's presence list, or returns null for anything outside the surface. */
+export function parsePiDeviceRelayPresence(value: unknown): PiDeviceRelayPresence[] | null {
+  if (!isRecord(value) || !Array.isArray(value.machines) || value.machines.length > 256) return null
+  const machines: PiDeviceRelayPresence[] = []
+  for (const machine of value.machines) {
+    if (
+      !isRecord(machine) ||
+      !exactKeys(machine, ['deviceId', 'online', 'lastSeenAt']) ||
+      typeof machine.deviceId !== 'string' ||
+      !RELAY_DEVICE_ID.test(machine.deviceId) ||
+      typeof machine.online !== 'boolean' ||
+      (machine.lastSeenAt !== null &&
+        (typeof machine.lastSeenAt !== 'string' ||
+          !Number.isFinite(Date.parse(machine.lastSeenAt))))
+    )
+      return null
+    machines.push({
+      deviceId: machine.deviceId,
+      online: machine.online,
+      lastSeenAt: machine.lastSeenAt,
+    })
+  }
+  return machines
+}
+
+/** What the relay says about a queued command: still waiting for its machine, or answered. */
+export type PiDeviceRelayQueuedResult =
+  | Readonly<{ state: 'queued'; deviceId: string; expiresAt: string }>
+  | Readonly<{ state: 'answered'; deviceId: string; status: number; body: string }>

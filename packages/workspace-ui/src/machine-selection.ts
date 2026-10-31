@@ -1,0 +1,87 @@
+import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay-machines'
+import { createSignal } from 'solid-js'
+
+/**
+ * Which of the person's machines runs Octy for a workspace in this browser. The primary device is
+ * the default; a choice is kept per workspace only once the person makes one, in this browser's
+ * storage. It is a convenience: losing it falls back to the primary device, which is the default
+ * the person sees preselected, never a silent move of work already started.
+ */
+
+const STORAGE_PREFIX = 'adea.machine-choice.'
+
+export type MachineSelection = Readonly<{
+  machines: readonly RelayMachine[]
+  choice: RelayMachineChoice | null
+}>
+
+const [chosen, setChosen] = createSignal<Readonly<Record<string, string | null>>>({})
+const [selections, setSelections] = createSignal<Readonly<Record<string, MachineSelection>>>({})
+
+function stored(workspaceId: string): string | null {
+  try {
+    return globalThis.localStorage?.getItem(`${STORAGE_PREFIX}${workspaceId}`) ?? null
+  } catch {
+    return null
+  }
+}
+
+/** The machine the person chose for the workspace, or null for its primary device. */
+export function chosenMachine(workspaceId: string): string | null {
+  const current = chosen()
+  return workspaceId in current ? (current[workspaceId] ?? null) : stored(workspaceId)
+}
+
+/** Records the person's choice; null goes back to the primary device. */
+export function chooseMachine(workspaceId: string, deviceId: string | null): void {
+  try {
+    if (deviceId === null) globalThis.localStorage?.removeItem(`${STORAGE_PREFIX}${workspaceId}`)
+    else globalThis.localStorage?.setItem(`${STORAGE_PREFIX}${workspaceId}`, deviceId)
+  } catch {
+    // Storage is unavailable; the choice still holds for this page.
+  }
+  setChosen((current) => ({ ...current, [workspaceId]: deviceId }))
+}
+
+/** The machines and the current choice the workspace shell last resolved. */
+export function machineSelection(workspaceId: string): MachineSelection | undefined {
+  return selections()[workspaceId]
+}
+
+export function publishMachineSelection(workspaceId: string, selection: MachineSelection): void {
+  setSelections((current) => ({ ...current, [workspaceId]: selection }))
+}
+
+/** "Desk · last seen 5 min ago": how long ago a machine was seen, in plain words. */
+export function lastSeenCopy(lastSeenAt: string | null, now: Date = new Date()): string {
+  if (!lastSeenAt) return 'not seen yet'
+  const minutes = Math.max(0, Math.round((now.getTime() - Date.parse(lastSeenAt)) / 60_000))
+  if (minutes < 1) return 'last seen just now'
+  if (minutes < 60) return `last seen ${minutes} min ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 48) return `last seen ${hours} h ago`
+  return `last seen ${Math.round(hours / 24)} days ago`
+}
+
+/** What the person reads about the machine that would run their next turn. */
+export function machineChoiceCopy(choice: RelayMachineChoice | null): string | null {
+  if (!choice) return null
+  if (choice.reason === 'no_machine')
+    return 'No machine can run Octy yet. Set up Adea on a computer or your server to start.'
+  if (choice.reason === 'chosen_unavailable')
+    return 'The machine you chose can no longer run Octy. Pick another machine.'
+  if (choice.machine.state === 'offline')
+    return `Octy on ${choice.machine.name} is offline. Start Adea there, or pick another machine. Nothing moves to another machine on its own.`
+  return null
+}
+
+/** The machine that ran a turn, by name, for the turn's details. */
+export function turnMachineName(
+  runtimeNodeRefId: string | undefined,
+  machines: readonly RelayMachine[]
+): string | null {
+  if (!runtimeNodeRefId) return null
+  return (
+    machines.find((machine) => machine.deviceId === runtimeNodeRefId)?.name ?? 'A removed machine'
+  )
+}

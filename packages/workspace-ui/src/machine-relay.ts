@@ -1,4 +1,5 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
+import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay-machines'
 import type {
   createRelaySession,
   RelaySessionApprovalState,
@@ -40,21 +41,34 @@ export function relayApprovalCopy(state: RelaySessionApprovalState['state'] | 'u
   }
 }
 
-/** The sealed device call to the workspace's main machine, which runs its turns and holds its keys. */
-async function primaryMachineCall(input: {
+/**
+ * The workspace's machines as this browser sees them: each paired machine, its approval in the
+ * keyring the browser trusts, and whether the relay sees it online. Presence that cannot be read
+ * leaves every machine offline, never online.
+ */
+async function loadMachines(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  keyring: AuthorizedSenderKeyring
+}): Promise<RelayMachine[]> {
+  const { relayMachines, readRelayPresence } = await import('@adea-ai/api-client/relay-machines')
+  const [{ nodes }, presence] = await Promise.all([
+    input.client.listRuntimeNodes(input.workspaceId),
+    readRelayPresence((path, init) => input.client.relayJson(path, init), input.workspaceId).catch(
+      () => []
+    ),
+  ])
+  return relayMachines({ nodes, keyring: input.keyring, presence })
+}
+
+/** The sealed device call to the chosen machine, which runs the turn and holds its own keys. */
+async function machineCall(input: {
   client: AgentHqApiClient
   workspaceId: string
   session: MachineRelaySession
-  keyring: AuthorizedSenderKeyring
+  machine: RelayMachine
 }) {
   const { createRelayDeviceCall } = await import('@adea-ai/api-client/relay-device-fetch')
-  const { nodes } = await input.client.listRuntimeNodes(input.workspaceId)
-  const machine = nodes.find(
-    (node) =>
-      node.pairingState === 'paired' &&
-      node.controlPlaneRuntimeNodeRefId === input.keyring.primaryDeviceId
-  )
-  if (!machine) return null
   return createRelayDeviceCall({
     session: input.session,
     // Each call uses the newest keyring this browser trusts, so a revocation applies at once.
@@ -65,26 +79,65 @@ async function primaryMachineCall(input: {
     },
     post: (path, envelope) => input.client.relayEnvelope(path, envelope),
     workspaceId: input.workspaceId,
-    runtimeNodeId: machine.id,
-    deviceId: machine.controlPlaneRuntimeNodeRefId!,
+    runtimeNodeId: input.machine.runtimeNodeId,
+    deviceId: input.machine.deviceId,
   })
+}
+
+/** What this browser has after connecting: whether sealed history opens, and its machines. */
+export type MachineConnection = Readonly<{
+  /** The content key opens this workspace's sealed history here. */
+  historyOpens: boolean
+  /** Every machine this browser could choose; empty when it may not command one. */
+  machines: readonly RelayMachine[]
+  /** The machine that runs this browser's turns, or why none does; null before approval. */
+  choice: RelayMachineChoice | null
+}>
+
+/**
+ * Reads the workspace's machines and the choice again, for the picker's presence. It changes no
+ * routing: when the chosen machine itself changed (removed, or newly able to run turns), the caller
+ * connects again. Null when this browser is not approved to command a machine.
+ */
+export async function readMachineSelection(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  chosenDeviceId: string | null
+  session?: MachineRelaySession
+}): Promise<Omit<MachineConnection, 'historyOpens'> | null> {
+  const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
+  const approval = (await session.pinned()) ? await session.approval() : null
+  if (approval?.state !== 'approved') return null
+  const [machines, { chooseRelayMachine }] = await Promise.all([
+    loadMachines({
+      client: input.client,
+      workspaceId: input.workspaceId,
+      keyring: approval.keyring,
+    }),
+    import('@adea-ai/api-client/relay-machines'),
+  ])
+  return { machines, choice: chooseRelayMachine(machines, input.chosenDeviceId) }
 }
 
 /**
  * Once this browser's relay is approved, opens the workspace's sealed history with the content key
- * its main machine wrapped to this session, and runs the workspace on that machine: lead turns and
- * their children are driven there and recorded on Adea, Octy's prompts and answers cross Adea
- * sealed, and model connections are read and changed there, where the provider keys live. History
- * opens from the key alone, so it does not wait for, or depend on, the machine being reachable.
- * Returns whether this browser now opens sealed history.
+ * the primary device wrapped to this session, and runs the workspace on one of the person's
+ * machines: the primary device, or the machine the person chose. Lead turns and their children are
+ * driven there and recorded on Adea, Octy's prompts and answers cross Adea sealed, and model
+ * connections are read and changed there, where that machine's provider keys live. History opens
+ * from the key alone, so it does not wait for, or depend on, any machine being reachable. A chosen
+ * machine that is offline stays chosen, and one that can no longer run turns is reported: no other
+ * machine stands in.
  */
 export async function connectMachine(input: {
   client: AgentHqApiClient
   workspaceId: string
   /** Whether this member may change the workspace's connections and defaults. */
   canManage: () => Promise<boolean>
+  /** The machine the person chose for this workspace, or null for the primary device. */
+  chosenDeviceId?: string | null
   session?: MachineRelaySession
-}): Promise<boolean> {
+}): Promise<MachineConnection> {
   const onAdea = () => {
     input.client.useMachineModelConnections(input.workspaceId, null)
     input.client.useMachineLeadTurns(input.workspaceId, null)
@@ -96,7 +149,7 @@ export async function connectMachine(input: {
   if (approval?.state !== 'approved') {
     onAdea()
     input.client.useMachineContent(input.workspaceId, null)
-    return false
+    return { historyOpens: false, machines: [], choice: null }
   }
   const workspaceId = approval.keyring.workspaceId
   const { createRelayContent } = await import('@adea-ai/api-client/relay-content')
@@ -106,7 +159,20 @@ export async function connectMachine(input: {
   // A member approved to read history only opens sealed messages; it never commands a machine.
   if (approval.keyring.entries.find((entry) => entry.senderKeyId === keyId)?.scope === 'content') {
     onAdea()
-    return true
+    return { historyOpens: true, machines: [], choice: null }
+  }
+  const [machines, { chooseRelayMachine }] = await Promise.all([
+    loadMachines({
+      client: input.client,
+      workspaceId: input.workspaceId,
+      keyring: approval.keyring,
+    }).catch(() => []),
+    import('@adea-ai/api-client/relay-machines'),
+  ])
+  const choice = chooseRelayMachine(machines, input.chosenDeviceId ?? null)
+  if (!choice.machine) {
+    onAdea()
+    return { historyOpens: true, machines, choice }
   }
   const [
     call,
@@ -114,14 +180,14 @@ export async function connectMachine(input: {
     { createRelayLeadClient },
     { createRelayLeadTurn },
   ] = await Promise.all([
-    primaryMachineCall({ ...input, session, keyring: approval.keyring }).catch(() => null),
+    machineCall({ ...input, session, machine: choice.machine }).catch(() => null),
     import('@adea-ai/api-client/relay-model-connections'),
     import('@adea-ai/api-client/relay-lead'),
     import('@adea-ai/api-client/relay-lead-turn'),
   ])
   if (!call) {
     onAdea()
-    return true
+    return { historyOpens: true, machines, choice }
   }
   input.client.useMachineModelConnections(
     input.workspaceId,
@@ -144,5 +210,5 @@ export async function connectMachine(input: {
   )
   // The same client reads a turn's events and answers its questions, sealed here.
   input.client.useMachineLeadEvents(input.workspaceId, lead)
-  return true
+  return { historyOpens: true, machines, choice }
 }

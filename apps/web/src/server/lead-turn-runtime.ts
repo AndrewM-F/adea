@@ -340,6 +340,7 @@ export function createLeadTurnRuntime(
         : {}),
       ...(stored?.childAllowance ? { childAllowance: stored.childAllowance } : {}),
       ...(stored?.runtimeSessionId ? { runtimeSessionId: stored.runtimeSessionId } : {}),
+      ...(stored?.runtimeNodeRefId ? { runtimeNodeRefId: stored.runtimeNodeRefId } : {}),
       ...(stored?.observedAt ? { observedAt: stored.observedAt } : {}),
       ...(stored?.cancelRequestedAt ? { cancelRequestedAt: stored.cancelRequestedAt } : {}),
       ...(stored?.publishedMessageId ? { publishedMessageId: stored.publishedMessageId } : {}),

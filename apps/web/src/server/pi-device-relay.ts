@@ -9,17 +9,26 @@ import {
   parsePiRelayContentKeyWraps,
   parsePiRelaySessionApproval,
   parsePiRelaySessionApprovalRequest,
+  PI_DEVICE_RELAY_QUEUE_BYTES,
+  PI_DEVICE_RELAY_QUEUE_LIMIT,
+  PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS,
+  PI_DEVICE_RELAY_RESULT_TTL_MS,
+  type PiDeviceRelayEnvelopeFrame,
   type PiDeviceRelayFrame,
+  type PiDeviceRelayPresence,
+  type PiDeviceRelayQueuedResult,
   type PiRelayContentKeyWrap,
   type PiRelaySessionApproval,
 } from '@adea-ai/types/pi-device-relay'
 
 /**
  * The Pi device relay's routing core (see `@adea-ai/types/pi-device-relay`). One relay object per
- * Control Plane workspace holds the socket of the machine that serves that workspace's Pi turns.
- * It forwards one sealed envelope or keyring frame at a time per id and resolves it with the
- * machine's response frame.
- * Nothing here stores or logs a frame: frames live only in memory until answered.
+ * Control Plane workspace holds the socket of each of that workspace's machines that is online now.
+ * It forwards one sealed envelope or keyring frame at a time per id to the machine it names and
+ * resolves it with that machine's response frame. An envelope for a machine that is offline is
+ * refused, or, when its session asks, kept sealed for that machine alone until it reconnects or
+ * the envelope expires. The relay never moves a command to another machine, never opens a frame
+ * and never logs one.
  */
 
 /** The parts of a hibernatable WebSocket the relay uses. */
@@ -35,23 +44,54 @@ export interface RelayState<Socket extends RelaySocket = RelaySocket> {
   getWebSockets(): Socket[]
   acceptWebSocket(socket: Socket, tags?: string[]): void
   /**
-   * Holds only public material: the newest sender keyring the primary device published (public
-   * keys and their approvals, signed by that device), which a machine that connects later receives
-   * then, and the sessions' approval requests waiting for that device.
+   * Holds public material (the newest sender keyring the primary device published, the sessions'
+   * approval requests, each machine's last-seen time) and opaque sealed frames: commands queued for
+   * an offline machine, and that machine's sealed answers until their session collects them.
    */
   storage?: {
     get(key: string): Promise<unknown>
     put(key: string, value: unknown): Promise<void>
+    delete(key: string): Promise<boolean>
+    list(options: { prefix: string }): Promise<Map<string, unknown>>
   }
 }
 
 const KEYRING_KEY = 'sender-keyring'
 const APPROVALS_KEY = 'session-approvals'
 const CONTENT_KEYS_KEY = 'content-key-wraps'
+const PRESENCE_KEY = 'machine-presence'
+const QUEUE_PREFIX = 'queue:'
+const RESULT_PREFIX = 'result:'
 const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
+const DEVICE_ID = /^rnr_[0-9A-HJKMNP-TV-Z]{26}$/
+const COMMAND_ID = /^cmd_[A-Za-z0-9_-]{8,64}$/
 
 /** Close code sent to a machine whose socket was replaced or whose authority expired. */
 export const RELAY_REPLACED_CLOSE_CODE = 4000
+
+/** A sealed command kept for an offline machine. Only routing fields are read from it. */
+type QueuedCommand = Readonly<{
+  frameId: string
+  envelope: string
+  principalId: string
+  commandId: string
+  expiresAt: number
+}>
+
+/** A machine's sealed answer to a queued command, kept for the session that sent it. */
+type QueuedResult = Readonly<{
+  principalId: string
+  deviceId: string
+  status: number
+  body: string
+  expiresAt: number
+}>
+
+/** Why the relay did not keep a command for an offline machine. */
+export type RelayQueueRefusal =
+  | 'RELAY_ENVELOPE_LIFETIME_INVALID'
+  | 'RELAY_QUEUE_FULL'
+  | 'RELAY_ENVELOPE_INVALID'
 
 export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   readonly #pending = new Map<
@@ -66,14 +106,17 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   ) {}
 
   /**
-   * Accepts a machine's socket until its connect assertion expires. One machine serves a workspace,
-   * and a newer connection replaces it. The machine reconnects with a fresh assertion before then,
-   * so revoking the node or rotating its key ends its relay within one assertion lifetime.
+   * Accepts a machine's socket until its connect assertion expires. Each of the workspace's
+   * machines holds its own socket, and a newer connection from the same machine replaces only that
+   * machine's. The machine reconnects with a fresh assertion before then, so revoking the node or
+   * rotating its key ends its relay within one assertion lifetime.
    */
   connect(socket: Socket, runtimeNodeRefId: string, expiresAt: number): void {
-    for (const previous of this.state.getWebSockets()) this.#close(previous, 'replaced')
+    for (const previous of this.state.getWebSockets())
+      if (deviceOf(previous) === runtimeNodeRefId) this.#close(previous, 'replaced')
     socket.serializeAttachment({ runtimeNodeRefId, expiresAt })
     this.state.acceptWebSocket(socket, [runtimeNodeRefId])
+    void this.#seen(runtimeNodeRefId)
   }
 
   /** Hands a newly connected machine the newest keyring, without waiting for its answer. */
@@ -88,9 +131,10 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   }
 
   /**
-   * Keeps the newest keyring and hands it to the connected machine. Returns the machine's answer,
-   * or undefined when no machine is connected (it receives the keyring when it connects). The
-   * machine verifies the primary device's signature; the relay never decides what a keyring says.
+   * Keeps the newest keyring and hands it to every connected machine. Returns the primary device's
+   * answer, or another machine's when the primary is offline, or undefined when no machine is
+   * connected (each receives the keyring when it connects). Each machine verifies the primary
+   * device's signature; the relay never decides what a keyring says.
    */
   async publishKeyring(
     keyring: string,
@@ -99,7 +143,14 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     const stored = await this.state.storage?.get(KEYRING_KEY)
     if (typeof stored !== 'string' || keyringRevision(stored) <= revision)
       await this.state.storage?.put(KEYRING_KEY, keyring)
-    return this.forward({ type: 'keyring', id: frameId(), keyring })
+    const devices = this.connectedDevices()
+    if (devices.length === 0) return undefined
+    // Every connected machine gets it; the primary device's answer is the publisher's, when it is on.
+    const answers = await Promise.all(
+      devices.map((deviceId) => this.forward({ type: 'keyring', id: frameId(), keyring }, deviceId))
+    )
+    const primary = devices.indexOf(keyringPrimary(keyring) ?? '')
+    return answers[primary >= 0 ? primary : 0]
   }
 
   /** The newest keyring the primary device published, or undefined before the first one. */
@@ -189,38 +240,73 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       )
   }
 
-  /** The machine connected now, as its Control Plane runtime node reference. */
-  connectedDevice(): string | undefined {
-    const socket = this.current()
-    const attachment = socket?.deserializeAttachment() as { runtimeNodeRefId?: unknown } | null
-    return typeof attachment?.runtimeNodeRefId === 'string'
-      ? attachment.runtimeNodeRefId
-      : undefined
+  /** The machines connected now, as their Control Plane runtime node references. */
+  connectedDevices(): string[] {
+    return this.#live().map(({ deviceId }) => deviceId)
   }
 
-  /** The socket that serves this workspace now, closing any whose authority has expired. */
-  current(): Socket | undefined {
-    let live: Socket | undefined
+  /** The socket that serves one machine now, closing any whose authority has expired. */
+  current(deviceId: string): Socket | undefined {
+    return this.#live().find((live) => live.deviceId === deviceId)?.socket
+  }
+
+  #live(): { socket: Socket; deviceId: string }[] {
+    const live: { socket: Socket; deviceId: string }[] = []
     for (const socket of this.state.getWebSockets()) {
       const attachment = socket.deserializeAttachment() as { expiresAt?: unknown } | null
       const expiresAt = attachment?.expiresAt
-      if (typeof expiresAt !== 'number' || !(this.now() < expiresAt)) this.#close(socket, 'expired')
-      else live = socket
+      const deviceId = deviceOf(socket)
+      if (typeof expiresAt !== 'number' || !(this.now() < expiresAt) || !deviceId)
+        this.#close(socket, 'expired')
+      else live.push({ socket, deviceId })
     }
     return live
   }
 
   /**
-   * Sends one request to the connected machine. Returns undefined when no machine is connected, so
-   * the request was never delivered, and null when it was sent but no valid answer came back.
+   * Each machine the relay has seen: online while it holds a live socket, with the time it last
+   * connected or disconnected. The relay records only that time; it is routing metadata.
+   */
+  async presence(): Promise<PiDeviceRelayPresence[]> {
+    const seen = await this.#presence()
+    const online = new Set(this.connectedDevices())
+    for (const deviceId of online) seen[deviceId] ??= new Date(this.now()).toISOString()
+    return Object.entries(seen)
+      .toSorted(([left], [right]) => left.localeCompare(right))
+      .map(([deviceId, lastSeenAt]) => ({ deviceId, online: online.has(deviceId), lastSeenAt }))
+  }
+
+  async #presence(): Promise<Record<string, string>> {
+    const stored = await this.state.storage?.get(PRESENCE_KEY)
+    return stored !== null && typeof stored === 'object' && !Array.isArray(stored)
+      ? { ...(stored as Record<string, string>) }
+      : {}
+  }
+
+  async #seen(deviceId: string): Promise<void> {
+    if (!this.state.storage) return
+    const seen = await this.#presence()
+    seen[deviceId] = new Date(this.now()).toISOString()
+    await this.state.storage.put(PRESENCE_KEY, seen)
+  }
+
+  /**
+   * Sends one request to the machine it names. Returns undefined when that machine is not
+   * connected, so the request was never delivered, and null when it was sent but no valid answer
+   * came back.
    */
   async forward(
-    request: PiDeviceRelayFrame
+    request: PiDeviceRelayFrame,
+    deviceId: string
   ): Promise<{ status: number; body: string } | null | undefined> {
-    const socket = this.current()
+    const socket = this.current(deviceId)
     if (!socket) return undefined
-    if (this.#pending.has(request.id)) return null
-    return new Promise((resolve) => {
+    return this.#send(socket, request)
+  }
+
+  #send(socket: Socket, request: PiDeviceRelayFrame) {
+    if (this.#pending.has(request.id)) return Promise.resolve(null)
+    return new Promise<{ status: number; body: string } | null>((resolve) => {
       const timer = setTimeout(() => settle(null), this.timeoutMs)
       const settle = (frame: { status: number; body: string } | null) => {
         clearTimeout(timer)
@@ -236,6 +322,165 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     })
   }
 
+  /**
+   * Keeps one sealed command for a machine that is offline, for that machine only. The command
+   * must name its own expiry, at most 15 minutes after it was issued, and the machine's queue holds at most 32
+   * commands and 1 MiB. Returns why it was not kept, or the expiry it is kept until.
+   */
+  async enqueue(input: {
+    deviceId: string
+    principalId: string
+    frame: PiDeviceRelayEnvelopeFrame
+  }): Promise<{ expiresAt: number } | RelayQueueRefusal> {
+    const storage = this.state.storage
+    const fields = routingFields(input.frame.envelope)
+    const commandId = fields?.commandId
+    const expiresAt = typeof fields?.expiresAt === 'string' ? Date.parse(fields.expiresAt) : NaN
+    const issuedAt = typeof fields?.issuedAt === 'string' ? Date.parse(fields.issuedAt) : NaN
+    if (!storage || typeof commandId !== 'string' || !COMMAND_ID.test(commandId))
+      return 'RELAY_ENVELOPE_INVALID'
+    const at = this.now()
+    // The lifetime is the sender's, measured on its own clock as the machine measures it.
+    if (!(expiresAt > at && expiresAt - issuedAt <= PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS))
+      return 'RELAY_ENVELOPE_LIFETIME_INVALID'
+    const queued = await this.#queue(input.deviceId)
+    const bytes = queued.reduce((sum, [, entry]) => sum + entry.envelope.length, 0)
+    if (
+      queued.length >= PI_DEVICE_RELAY_QUEUE_LIMIT ||
+      bytes + input.frame.envelope.length > PI_DEVICE_RELAY_QUEUE_BYTES ||
+      queued.some(([, entry]) => entry.commandId === commandId) ||
+      (await this.#result(commandId)) !== undefined
+    )
+      return 'RELAY_QUEUE_FULL'
+    const entry: QueuedCommand = {
+      frameId: input.frame.id,
+      envelope: input.frame.envelope,
+      principalId: input.principalId,
+      commandId,
+      expiresAt,
+    }
+    // Keys sort in arrival order, so the machine receives its commands in the order they came.
+    await storage.put(
+      `${QUEUE_PREFIX}${input.deviceId}:${String(at).padStart(15, '0')}:${input.frame.id}`,
+      entry
+    )
+    return { expiresAt }
+  }
+
+  /** One machine's unexpired queued commands, oldest first, dropping each one that expired. */
+  async #queue(deviceId: string): Promise<[string, QueuedCommand][]> {
+    const storage = this.state.storage
+    if (!storage) return []
+    const kept: [string, QueuedCommand][] = []
+    for (const [key, value] of await storage.list({ prefix: `${QUEUE_PREFIX}${deviceId}:` })) {
+      const entry = value as QueuedCommand
+      if (!(this.now() < entry.expiresAt)) await storage.delete(key)
+      else kept.push([key, entry])
+    }
+    return kept.toSorted(([left], [right]) => left.localeCompare(right))
+  }
+
+  /**
+   * Hands a machine that just connected the commands queued for it, one at a time in order. Each
+   * leaves the queue before it is sent, so it is delivered at most once; the machine's replay store
+   * refuses a copy anyway. Its sealed answer waits for the sending session for 24 hours.
+   */
+  async deliverQueued(deviceId: string): Promise<number> {
+    const storage = this.state.storage
+    if (!storage) return 0
+    let delivered = 0
+    for (const [key, entry] of await this.#queue(deviceId)) {
+      if (!(this.now() < entry.expiresAt)) {
+        await storage.delete(key)
+        continue
+      }
+      const socket = this.current(deviceId)
+      if (!socket) break
+      await storage.delete(key)
+      const answer = await this.#send(socket, {
+        type: 'envelope',
+        id: entry.frameId,
+        envelope: entry.envelope,
+      })
+      delivered += 1
+      const result: QueuedResult = {
+        principalId: entry.principalId,
+        deviceId,
+        status: answer?.status ?? 502,
+        body: answer?.body ?? '',
+        expiresAt: this.now() + PI_DEVICE_RELAY_RESULT_TTL_MS,
+      }
+      await storage.put(`${RESULT_PREFIX}${entry.commandId}`, result)
+    }
+    return delivered
+  }
+
+  /**
+   * What became of one of a principal's queued commands: still queued for its machine, answered
+   * with the machine's sealed result, or undefined when the relay holds nothing of that
+   * principal's under that id (never sent here, expired, or another principal's).
+   */
+  async queuedResult(
+    principalId: string,
+    commandId: string
+  ): Promise<PiDeviceRelayQueuedResult | undefined> {
+    const result = await this.#result(commandId)
+    if (result) {
+      if (result.principalId !== principalId) return undefined
+      return {
+        state: 'answered',
+        deviceId: result.deviceId,
+        status: result.status,
+        body: result.body,
+      }
+    }
+    const waiting = await this.#waiting(commandId)
+    if (!waiting || waiting.entry.principalId !== principalId) return undefined
+    return {
+      state: 'queued',
+      deviceId: waiting.deviceId,
+      expiresAt: new Date(waiting.entry.expiresAt).toISOString(),
+    }
+  }
+
+  /**
+   * Withdraws one of a principal's commands that is still queued, so a person who chose another
+   * machine instead never has it run later on the first one. False when it is not waiting.
+   */
+  async withdraw(principalId: string, commandId: string): Promise<boolean> {
+    const waiting = await this.#waiting(commandId)
+    if (!waiting || waiting.entry.principalId !== principalId || !this.state.storage) return false
+    await this.state.storage.delete(waiting.key)
+    return true
+  }
+
+  async #waiting(commandId: string) {
+    const storage = this.state.storage
+    if (!storage) return undefined
+    for (const [key, value] of await storage.list({ prefix: QUEUE_PREFIX })) {
+      const entry = value as QueuedCommand
+      if (entry.commandId !== commandId) continue
+      if (!(this.now() < entry.expiresAt)) {
+        await storage.delete(key)
+        return undefined
+      }
+      return { key, entry, deviceId: key.slice(QUEUE_PREFIX.length).split(':')[0]! }
+    }
+    return undefined
+  }
+
+  async #result(commandId: string): Promise<QueuedResult | undefined> {
+    const storage = this.state.storage
+    const key = `${RESULT_PREFIX}${commandId}`
+    const result = (await storage?.get(key)) as QueuedResult | undefined
+    if (!result) return undefined
+    if (!(this.now() < result.expiresAt)) {
+      await storage?.delete(key)
+      return undefined
+    }
+    return result
+  }
+
   /** A frame from a machine. Only a well-formed answer to a request sent on that socket counts. */
   message(socket: Socket, message: unknown): void {
     const frame = parsePiDeviceRelayResponse(message)
@@ -247,6 +492,8 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   /** A machine's socket closed or failed: its unanswered requests fail now. */
   closed(socket: Socket): void {
     this.#drop(socket)
+    const deviceId = deviceOf(socket)
+    if (deviceId) void this.#seen(deviceId)
   }
 
   #close(socket: Socket, reason: string): void {
@@ -261,6 +508,27 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   #drop(socket: Socket): void {
     for (const pending of this.#pending.values())
       if (pending.socket === socket) pending.settle(null)
+  }
+}
+
+/** The machine a socket belongs to, from the attachment the relay gave it on connect. */
+function deviceOf(socket: RelaySocket): string | undefined {
+  const attachment = socket.deserializeAttachment() as { runtimeNodeRefId?: unknown } | null
+  return typeof attachment?.runtimeNodeRefId === 'string' &&
+    DEVICE_ID.test(attachment.runtimeNodeRefId)
+    ? attachment.runtimeNodeRefId
+    : undefined
+}
+
+/** The routing fields of a sealed envelope or keyring. Nothing else in it is read. */
+function routingFields(text: string): Readonly<Record<string, unknown>> | null {
+  try {
+    const value: unknown = JSON.parse(text)
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null
+  } catch {
+    return null
   }
 }
 
@@ -279,10 +547,12 @@ export function relayStub(namespace: RelayNamespace, workspaceId: string) {
 
 /**
  * The relay object's HTTP surface. `/connect` accepts a machine's socket (the worker has already
- * verified the machine); `/envelope` sends one sealed envelope and answers with the response frame,
- * or 409 when no machine is connected and nothing was sent. `/keyring` and `/session-approvals`
- * keep the public sender keyring and the sessions' approval requests; the worker names the
- * principal, having already checked who is asking.
+ * verified the machine); `/envelope` sends one sealed envelope to the machine it names and answers
+ * with the response frame, or, when that machine is offline, 409 with nothing sent, or 202 when the
+ * session asked and the envelope is kept for that machine. `/queued` reads or withdraws one queued
+ * command, `/presence` lists each machine's online state. `/keyring` and `/session-approvals` keep
+ * the public sender keyring and the sessions' approval requests; the worker names the principal,
+ * having already checked who is asking.
  */
 export async function handleRelayObjectRequest<Socket extends RelaySocket>(
   hub: PiDeviceRelayHub<Socket>,
@@ -302,15 +572,47 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
     const { client, server } = accept()
     hub.connect(server, runtimeNodeRefId, expiresAt)
     await hub.sendStoredKeyring(server)
+    // Commands kept while the machine was offline follow the keyring, in order.
+    hub.deliverQueued(runtimeNodeRefId).catch(() => undefined)
     return new Response(null, { status: 101, webSocket: client } as ResponseInit)
   }
   if (url.pathname === '/envelope' && request.method === 'POST') {
     const frame = parsePiDeviceRelayFrame(await request.text())
-    const device = request.headers.get('x-pi-relay-device')
-    if (!frame || frame.type !== 'envelope' || !device) return new Response(null, { status: 400 })
-    // An envelope for another machine is never handed to this one.
-    if (hub.connectedDevice() !== device) return new Response(null, { status: 409 })
-    return answered(frame.id, await hub.forward(frame))
+    const device = request.headers.get('x-pi-relay-device') ?? ''
+    const principalId = request.headers.get('x-pi-relay-principal') ?? ''
+    if (
+      !frame ||
+      frame.type !== 'envelope' ||
+      !DEVICE_ID.test(device) ||
+      !USER_PRINCIPAL.test(principalId)
+    )
+      return new Response(null, { status: 400 })
+    // An envelope goes to the machine it names, or nowhere: never to another machine.
+    const answer = await hub.forward(frame, device)
+    if (answer !== undefined || request.headers.get('x-pi-relay-queue') !== '1')
+      return answered(frame.id, answer)
+    const kept = await hub.enqueue({ deviceId: device, principalId, frame })
+    if (typeof kept === 'string') return Response.json({ code: kept }, { status: 409 })
+    return Response.json(
+      { queued: true, expiresAt: new Date(kept.expiresAt).toISOString() },
+      { status: 202 }
+    )
+  }
+  if (url.pathname === '/presence' && request.method === 'GET')
+    return Response.json({ machines: await hub.presence() })
+  if (url.pathname === '/queued') {
+    const principalId = url.searchParams.get('principal') ?? ''
+    const commandId = url.searchParams.get('command') ?? ''
+    if (!USER_PRINCIPAL.test(principalId) || !COMMAND_ID.test(commandId))
+      return new Response(null, { status: 400 })
+    if (request.method === 'GET') {
+      const result = await hub.queuedResult(principalId, commandId)
+      return result ? Response.json(result) : new Response(null, { status: 404 })
+    }
+    if (request.method === 'DELETE')
+      return new Response(null, {
+        status: (await hub.withdraw(principalId, commandId)) ? 204 : 404,
+      })
   }
   if (url.pathname === '/keyring' && request.method === 'POST') {
     const frame = parsePiDeviceRelayFrame(await request.text())
@@ -377,6 +679,12 @@ function frameId(): string {
   return crypto.randomUUID().replaceAll('-', '')
 }
 
+/** The primary device a keyring names, read for routing its answer only. */
+function keyringPrimary(text: string): string | undefined {
+  const primary = routingFields(text)?.primaryDeviceId
+  return typeof primary === 'string' ? primary : undefined
+}
+
 /** A keyring's revision, read for ordering only; 0 when the text is not a keyring. */
 export function keyringRevision(text: string): number {
   try {
@@ -393,62 +701,75 @@ export function keyringRevision(text: string): number {
   }
 }
 
-/** Sends one frame to the workspace's relay object and returns the machine's answer. */
-async function relayFrame(
+/** What became of one sealed envelope the worker handed to the relay. */
+export type RelayEnvelopeOutcome =
+  | Readonly<{ kind: 'answered'; status: number; body: string }>
+  | Readonly<{ kind: 'offline' }>
+  | Readonly<{ kind: 'queued'; expiresAt: string }>
+  | Readonly<{ kind: 'not_queued'; code: string }>
+
+/**
+ * Hands one sealed envelope to the machine it names and returns that machine's answer: the sealed
+ * result, or the Pi host's rejection code. When that machine is offline the envelope is not
+ * delivered, and, only when the session asked, kept for that machine until it reconnects.
+ */
+export async function relayEnvelope(
   namespace: RelayNamespace,
   workspaceId: string,
-  path: '/envelope' | '/keyring',
-  frame: PiDeviceRelayFrame,
-  headers: Record<string, string> = {}
+  input: Readonly<{
+    targetDeviceId: string
+    principalId: string
+    envelope: string
+    queue: boolean
+  }>
+): Promise<RelayEnvelopeOutcome> {
+  const frame: PiDeviceRelayFrame = { type: 'envelope', id: frameId(), envelope: input.envelope }
+  const response = await relayObject(namespace, workspaceId, '/envelope', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-pi-relay-device': input.targetDeviceId,
+      'x-pi-relay-principal': input.principalId,
+      ...(input.queue ? { 'x-pi-relay-queue': '1' } : {}),
+    },
+    body: JSON.stringify(frame),
+  })
+  if (response.status === 202) {
+    const kept = (await response.json()) as { expiresAt: string }
+    return { kind: 'queued', expiresAt: kept.expiresAt }
+  }
+  if (response.status === 409) {
+    const refused = (await response.json().catch(() => null)) as { code?: unknown } | null
+    return typeof refused?.code === 'string'
+      ? { kind: 'not_queued', code: refused.code }
+      : { kind: 'offline' }
+  }
+  if (response.status !== 200) throw new Error('PI_DEVICE_RELAY_UNAVAILABLE')
+  const answer = parsePiDeviceRelayResponse(await response.text())
+  if (!answer || answer.id !== frame.id) throw new Error('PI_DEVICE_RELAY_UNAVAILABLE')
+  return { kind: 'answered', status: answer.status, body: answer.body }
+}
+
+/**
+ * Keeps the primary device's newest signed keyring for the workspace and hands it to each connected
+ * machine. Undefined means no machine is connected now; each receives the keyring when it connects.
+ */
+export async function publishRelayKeyring(
+  namespace: RelayNamespace,
+  workspaceId: string,
+  keyring: string
 ): Promise<{ status: number; body: string } | undefined> {
-  const response = await relayStub(namespace, workspaceId).fetch(
-    new Request(`${RELAY_ORIGIN}${path}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify(frame),
-    })
-  )
+  const frame: PiDeviceRelayFrame = { type: 'keyring', id: frameId(), keyring }
+  const response = await relayObject(namespace, workspaceId, '/keyring', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(frame),
+  })
   if (response.status === 409) return undefined
   if (response.status !== 200) throw new Error('PI_DEVICE_RELAY_UNAVAILABLE')
   const answer = parsePiDeviceRelayResponse(await response.text())
   if (!answer || answer.id !== frame.id) throw new Error('PI_DEVICE_RELAY_UNAVAILABLE')
   return { status: answer.status, body: answer.body }
-}
-
-/**
- * Hands one sealed envelope to the machine it names and returns that machine's answer: the sealed
- * result, or the Pi host's rejection code. Undefined means that machine is not connected, so the
- * envelope was not delivered.
- */
-export function relayEnvelope(
-  namespace: RelayNamespace,
-  workspaceId: string,
-  targetDeviceId: string,
-  envelope: string
-) {
-  return relayFrame(
-    namespace,
-    workspaceId,
-    '/envelope',
-    { type: 'envelope', id: frameId(), envelope },
-    { 'x-pi-relay-device': targetDeviceId }
-  )
-}
-
-/**
- * Keeps the primary device's newest signed keyring for the workspace and hands it to the connected
- * machine. Undefined means no machine is connected now; it receives the keyring when it connects.
- */
-export function publishRelayKeyring(
-  namespace: RelayNamespace,
-  workspaceId: string,
-  keyring: string
-) {
-  return relayFrame(namespace, workspaceId, '/keyring', {
-    type: 'keyring',
-    id: frameId(),
-    keyring,
-  })
 }
 
 /** Calls the workspace's relay object directly; the worker has already authorized the caller. */

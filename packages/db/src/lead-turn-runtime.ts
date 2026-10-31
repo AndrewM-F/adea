@@ -102,6 +102,7 @@ function summary(row: Row, messageId: string) {
     ...(row.childAllowanceState ? { childAllowance: childAllowanceOf(row) } : {}),
     ...(row.dispatchId ? { dispatchId: row.dispatchId } : {}),
     ...(row.runtimeSessionId ? { runtimeSessionId: row.runtimeSessionId } : {}),
+    ...(row.runtimeNodeRefId ? { runtimeNodeRefId: row.runtimeNodeRefId } : {}),
     ...(row.observedAt ? { observedAt: row.observedAt.toISOString() } : {}),
     ...(row.cancelRequestedAt ? { cancelRequestedAt: row.cancelRequestedAt.toISOString() } : {}),
     ...(row.publishedMessageId ? { publishedMessageId: row.publishedMessageId } : {}),
@@ -247,7 +248,9 @@ export function prepareLeadTurnRuntime(
   workspaceId: string,
   intentId: string,
   principal: UserPrincipalRef,
-  selection: LeadTurnAcceptedSelection
+  selection: LeadTurnAcceptedSelection,
+  /** The machine whose signed answer prepared the turn; the turn stays bound to it. */
+  runtimeNodeRefId: string | null = null
 ) {
   return withAuthorizedLeadTurn(
     database,
@@ -264,7 +267,8 @@ export function prepareLeadTurnRuntime(
         selection.selectionRevision < 1 ||
         !/^prep_[a-f0-9]{32}$/.test(selection.preparationRef) ||
         !Number.isFinite(Date.parse(selection.expiresAt)) ||
-        Date.parse(selection.expiresAt) <= Date.now()
+        Date.parse(selection.expiresAt) <= Date.now() ||
+        (runtimeNodeRefId !== null && !/^rnr_[0-9A-HJKMNP-TV-Z]{26}$/.test(runtimeNodeRefId))
       )
         throw new Error('RUNTIME_RESPONSE_INVALID')
       await tx
@@ -277,6 +281,7 @@ export function prepareLeadTurnRuntime(
           selectionRevision: selection.selectionRevision,
           preparationRef: selection.preparationRef,
           preparationExpiresAt: new Date(selection.expiresAt),
+          runtimeNodeRefId,
           ...childAllowanceColumns(selection.childAllowance),
         })
         .onConflictDoNothing()
@@ -292,7 +297,8 @@ export function prepareLeadTurnRuntime(
         row.selectionRef !== selection.selectionRef ||
         row.selectionRevision !== selection.selectionRevision ||
         row.preparationRef !== selection.preparationRef ||
-        row.preparationExpiresAt.getTime() !== Date.parse(selection.expiresAt)
+        row.preparationExpiresAt.getTime() !== Date.parse(selection.expiresAt) ||
+        row.runtimeNodeRefId !== runtimeNodeRefId
       )
         throw new Error('RUNTIME_RESPONSE_INVALID')
     }

@@ -40,67 +40,154 @@ export type RelayDeviceAnswer = Readonly<{
   attestation: Readonly<{ result: unknown; plaintext: string }>
 }>
 
+type DeviceRequest = Readonly<{ method: string; path: string; body?: unknown }>
+
+/** The relay code in an Adea refusal body, or the generic one. */
+function relayCode(answered: unknown): string {
+  return answered !== null &&
+    typeof answered === 'object' &&
+    typeof (answered as { code?: unknown }).code === 'string'
+    ? (answered as { code: string }).code
+    : 'RELAY_UNAVAILABLE'
+}
+
+/** Seals one device request to the machine; the returned `open` accepts only its own answer. */
+async function sealRequest(
+  options: RelayDeviceOptions,
+  request: DeviceRequest,
+  lifetimeMs?: number
+) {
+  const method = request.method.toUpperCase()
+  if (!DEVICE_PATH.test(request.path) || !METHODS.has(method))
+    throw new RelayDeviceError('RELAY_REQUEST_INVALID', 0)
+  const commandId = `cmd_${crypto.randomUUID().replaceAll('-', '')}`
+  const sealed = await options.session.sealCommand({
+    keyring: await options.keyring(),
+    targetDeviceId: options.deviceId,
+    commandId,
+    payloadType: 'device_request',
+    payloadSchemaVersion: 1,
+    plaintext: new TextEncoder().encode(
+      JSON.stringify({
+        method,
+        path: request.path,
+        ...(request.body === undefined ? {} : { body: request.body }),
+      })
+    ),
+    ...(lifetimeMs === undefined ? {} : { lifetimeMs }),
+  })
+  return { commandId, envelope: sealed.envelope, open: sealed.open }
+}
+
+/** Opens the machine's sealed answer to exactly this command. */
+async function openAnswer(
+  open: (result: unknown) => Promise<Uint8Array>,
+  answered: unknown,
+  status: number
+): Promise<RelayDeviceAnswer> {
+  try {
+    const plaintext = await open(answered)
+    const value = JSON.parse(new TextDecoder().decode(plaintext)) as {
+      status?: unknown
+      body?: unknown
+    } | null
+    if (
+      !value ||
+      typeof value.status !== 'number' ||
+      !Number.isInteger(value.status) ||
+      value.status < 100 ||
+      value.status > 599
+    )
+      throw new Error('invalid')
+    return {
+      status: value.status,
+      body: value.body ?? null,
+      attestation: { result: answered, plaintext: encodeBase64Url(plaintext) },
+    }
+  } catch {
+    throw new RelayDeviceError('RELAY_RESULT_INVALID', status)
+  }
+}
+
+function envelopeRoute(options: RelayDeviceOptions) {
+  return `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/runtime-nodes/${encodeURIComponent(options.runtimeNodeId)}/relay`
+}
+
 /**
  * Carries one call to one of the workspace's machines as a sealed, signed `device_request`. Adea
  * forwards the opaque envelope and never sees the path, the body or the answer. Only the machine's
- * sealed answer to this exact command is accepted.
+ * sealed answer to this exact command is accepted. A machine that is offline refuses the call with
+ * `RELAY_DEVICE_OFFLINE`; it is never carried to another machine.
  */
 export function createRelayDeviceCall(options: RelayDeviceOptions) {
-  const route = `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/runtime-nodes/${encodeURIComponent(options.runtimeNodeId)}/relay`
-  return async (request: {
-    method: string
-    path: string
-    body?: unknown
-  }): Promise<RelayDeviceAnswer> => {
-    const method = request.method.toUpperCase()
-    if (!DEVICE_PATH.test(request.path) || !METHODS.has(method))
-      throw new RelayDeviceError('RELAY_REQUEST_INVALID', 0)
-    const sealed = await options.session.sealCommand({
-      keyring: await options.keyring(),
-      targetDeviceId: options.deviceId,
-      commandId: `cmd_${crypto.randomUUID().replaceAll('-', '')}`,
-      payloadType: 'device_request',
-      payloadSchemaVersion: 1,
-      plaintext: new TextEncoder().encode(
-        JSON.stringify({
-          method,
-          path: request.path,
-          ...(request.body === undefined ? {} : { body: request.body }),
-        })
-      ),
-    })
+  const route = envelopeRoute(options)
+  return async (request: DeviceRequest): Promise<RelayDeviceAnswer> => {
+    const sealed = await sealRequest(options, request)
     const answer = await options.post(route, sealed.envelope)
     const answered: unknown = await answer.json().catch(() => null)
-    if (answer.status !== 200) {
-      const code =
-        answered !== null &&
-        typeof answered === 'object' &&
-        typeof (answered as { code?: unknown }).code === 'string'
-          ? (answered as { code: string }).code
-          : 'RELAY_UNAVAILABLE'
-      throw new RelayDeviceError(code, answer.status)
-    }
-    try {
-      const plaintext = await sealed.open(answered)
-      const value = JSON.parse(new TextDecoder().decode(plaintext)) as {
-        status?: unknown
-        body?: unknown
-      } | null
-      if (
-        !value ||
-        typeof value.status !== 'number' ||
-        !Number.isInteger(value.status) ||
-        value.status < 100 ||
-        value.status > 599
-      )
-        throw new Error('invalid')
-      return {
-        status: value.status,
-        body: value.body ?? null,
-        attestation: { result: answered, plaintext: encodeBase64Url(plaintext) },
-      }
-    } catch {
-      throw new RelayDeviceError('RELAY_RESULT_INVALID', answer.status)
+    if (answer.status !== 200) throw new RelayDeviceError(relayCode(answered), answer.status)
+    return openAnswer(sealed.open, answered, answer.status)
+  }
+}
+
+/** The longest a queued command waits for its machine; the relay refuses anything longer. */
+export const RELAY_QUEUED_COMMAND_LIFETIME_MS = 15 * 60_000
+
+/** A command that ran at once, or that waits for its offline machine. */
+export type RelayQueuedCall =
+  | Readonly<{ state: 'answered'; answer: RelayDeviceAnswer }>
+  | Readonly<{
+      state: 'queued'
+      commandId: string
+      /** When the relay drops the command if the machine has not come back. */
+      expiresAt: string
+      /**
+       * The machine's answer once it came back and ran the command; null while it still waits.
+       * Throws `RELAY_COMMAND_EXPIRED` once the relay no longer holds the command or its answer.
+       */
+      collect(): Promise<RelayDeviceAnswer | null>
+      /** Takes the command back while it still waits; false when it already ran or expired. */
+      withdraw(): Promise<boolean>
+    }>
+
+/**
+ * Like `createRelayDeviceCall`, but a machine that is offline keeps the sealed command for up to
+ * 15 minutes and runs it when it reconnects, on that machine only. Its sealed answer waits for this
+ * session for 24 hours. `respond` reads and withdraws the queued command over Adea's relay routes.
+ */
+export function createRelayQueuedDeviceCall(
+  options: RelayDeviceOptions &
+    Readonly<{ respond: (path: string, init: RequestInit) => Promise<Response> }>
+) {
+  const route = `${envelopeRoute(options)}?queue=1`
+  return async (request: DeviceRequest): Promise<RelayQueuedCall> => {
+    const sealed = await sealRequest(options, request, RELAY_QUEUED_COMMAND_LIFETIME_MS)
+    const answer = await options.post(route, sealed.envelope)
+    const answered: unknown = await answer.json().catch(() => null)
+    if (answer.status === 200)
+      return { state: 'answered', answer: await openAnswer(sealed.open, answered, 200) }
+    const kept = answered as { queued?: unknown; expiresAt?: unknown } | null
+    if (answer.status !== 202 || kept?.queued !== true || typeof kept.expiresAt !== 'string')
+      throw new RelayDeviceError(relayCode(answered), answer.status)
+    const queued = `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/relay/queued/${sealed.commandId}`
+    return {
+      state: 'queued',
+      commandId: sealed.commandId,
+      expiresAt: kept.expiresAt,
+      async collect() {
+        const read = await options.respond(queued, { method: 'GET' })
+        if (read.status === 404) throw new RelayDeviceError('RELAY_COMMAND_EXPIRED', 404)
+        if (read.status !== 200) throw new RelayDeviceError('RELAY_UNAVAILABLE', read.status)
+        const value = (await read.json()) as { state?: unknown; status?: unknown; result?: unknown }
+        if (value.state === 'queued') return null
+        if (value.state !== 'answered' || value.status !== 200)
+          throw new RelayDeviceError(relayCode(value.result), Number(value.status) || 502)
+        return openAnswer(sealed.open, value.result, 200)
+      },
+      async withdraw() {
+        const withdrawn = await options.respond(queued, { method: 'DELETE' })
+        return withdrawn.status === 200
+      },
     }
   }
 }

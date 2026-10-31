@@ -14,6 +14,7 @@ import { LeadRuntimeRefusal } from '../src/server/lead-runtime-refusal'
 
 const workspaceId = `wsp_${'0'.repeat(26)}`
 const deviceId = `rnr_${'2'.repeat(26)}`
+const laptopId = `rnr_${'3'.repeat(26)}`
 const principalId = 'user:alice'
 const issuedAt = '2026-10-30T12:00:00.000Z'
 const now = new Date('2026-10-30T12:00:30.000Z')
@@ -22,6 +23,8 @@ const now = new Date('2026-10-30T12:00:30.000Z')
 async function world() {
   const machine = await generateRelaySigningKeyPair('device')
   const encryption = await generateRelayEncryptionKeyPair()
+  const laptop = await generateRelaySigningKeyPair('device')
+  const laptopEncryption = await generateRelayEncryptionKeyPair()
   const session = await generateRelaySigningKeyPair('session')
   const keyring = await signAuthorizedSenderKeyring(
     {
@@ -43,6 +46,16 @@ async function world() {
           approvedAt: issuedAt,
         },
         {
+          senderKeyId: laptop.keyId,
+          kind: 'device',
+          principalId,
+          deviceId: laptopId,
+          signingPublicKey: laptop.publicKey,
+          encryptionKeyId: laptopEncryption.keyId,
+          encryptionPublicKey: laptopEncryption.publicKey,
+          approvedAt: issuedAt,
+        },
+        {
           senderKeyId: session.keyId,
           kind: 'session',
           principalId,
@@ -55,25 +68,28 @@ async function world() {
   )
   /** The session's sealed call, answered by the machine with `reply`. */
   async function answer(operation: string, reply: unknown, signer = machine) {
+    const onLaptop = signer === laptop
+    const target = onLaptop ? laptopId : deviceId
+    const sealedTo = onLaptop ? laptopEncryption : encryption
     const command = await sealAuthenticatedRelayCommand({
       workspaceId,
-      targetDeviceId: deviceId,
+      targetDeviceId: target,
       commandId: `cmd_${crypto.randomUUID().replaceAll('-', '')}`,
       payloadType: 'device_request',
       payloadSchemaVersion: 1,
       issuedAt,
       expiresAt: '2026-10-30T12:05:00.000Z',
       plaintext: new TextEncoder().encode('{}'),
-      recipient: { keyId: encryption.keyId, publicKey: encryption.publicKey },
+      recipient: { keyId: sealedTo.keyId, publicKey: sealedTo.publicKey },
       sender: { keyId: session.keyId, principalId, privateKey: session.privateKey },
       returnKey: await generateRelayEncryptionKeyPair(),
     })
     const opened = await openAuthenticatedRelayCommand({
       envelope: command,
-      deviceId,
+      deviceId: target,
       workspaceId,
       keyring,
-      recipient: encryption,
+      recipient: sealedTo,
       replay: new InMemoryRelayReplayStore(),
       now,
     })
@@ -90,14 +106,14 @@ async function world() {
     return { operation, result, plaintext: encodeBase64Url(plaintext) }
   }
   const primary = { primaryDeviceId: deviceId, primarySigningPublicKey: machine.publicKey }
-  return { keyring, answer, primary, session }
+  return { keyring, answer, primary, session, laptop }
 }
 
 const check = (input: Partial<Parameters<typeof attestedLeadAnswers>[0]> & { answers: unknown }) =>
   attestedLeadAnswers({
     keyring: undefined,
     primary: null,
-    deviceIds: new Set([deviceId]),
+    deviceIds: new Set([deviceId, laptopId]),
     workspaceId,
     now,
     ...input,
@@ -110,7 +126,8 @@ test('Adea records only answers the workspace machine signed, recently, with the
     body: { data: { ok: 1 } },
   })
   const answers = await check({ answers: [status], keyring: w.keyring, primary: w.primary })
-  expect(answers?.get('pi-durable.lead.status')).toEqual({
+  expect(answers?.deviceId).toBe(deviceId)
+  expect(answers?.answers.get('pi-durable.lead.status')).toEqual({
     status: 200,
     body: { data: { ok: 1 } },
   })
@@ -199,8 +216,8 @@ test('answers about several children are kept per child and given to the call ab
     keyring: w.keyring,
     primary: w.primary,
   })
-  expect(answers?.size).toBe(2)
-  const call = relayedLeadCall(answers!)
+  expect(answers?.answers.size).toBe(2)
+  const call = relayedLeadCall(answers!.answers)
   const read = (delegationId: string) =>
     call(
       'getPiDurableChildPublication',
@@ -215,5 +232,18 @@ test('answers about several children are kept per child and given to the call ab
   const mislabeled = { ...(await about(first)), delegationId: 'dlg_x' }
   expect(
     await check({ answers: [mislabeled], keyring: w.keyring, primary: w.primary })
+  ).toBeUndefined()
+})
+
+test('one step carries one machine: answers from a second machine never mix in', async () => {
+  const w = await world()
+  const status = await w.answer('pi-durable.lead.status', { status: 200, body: {} })
+  const elsewhere = await w.answer('pi-durable.lead.progress', { status: 200, body: {} }, w.laptop)
+  // Each machine's own answers attest, naming the machine that signed them.
+  expect(
+    (await check({ answers: [elsewhere], keyring: w.keyring, primary: w.primary }))?.deviceId
+  ).toBe(laptopId)
+  expect(
+    await check({ answers: [status, elsewhere], keyring: w.keyring, primary: w.primary })
   ).toBeUndefined()
 })

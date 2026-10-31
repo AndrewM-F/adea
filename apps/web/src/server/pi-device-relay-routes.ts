@@ -3,11 +3,16 @@ import 'server-only'
 import {
   controlPlaneScopeIds,
   listRuntimeNodesForUser,
+  readLeadTurnRuntime,
   readRuntimeNode,
   RuntimeNodeError,
   withCurrentLeadTurnProduct,
 } from '@adea-ai/db'
-import { isPiRelaySenderKeyId, PI_DEVICE_RELAY_MAX_ENVELOPE } from '@adea-ai/types/pi-device-relay'
+import {
+  isPiRelaySenderKeyId,
+  PI_DEVICE_RELAY_MAX_ENVELOPE,
+  type PiDeviceRelayQueuedResult,
+} from '@adea-ai/types/pi-device-relay'
 
 import { applicationDatabase } from './database'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
@@ -99,12 +104,101 @@ export async function handlePiDeviceRelayEnvelope(
     fields.targetDeviceId !== targetDeviceId
   )
     return workspaceInvalidRequestResponse(request)
-  const answer = await relayEnvelope(namespace, scope.workspaceId, targetDeviceId, envelope)
-  if (!answer)
-    return workspaceJsonResponse({ code: 'RELAY_DEVICE_OFFLINE' }, resolution, request, {
-      status: 409,
+  // The session chooses whether a command waits for an offline machine; nothing is ever moved.
+  const queue = new URL(request.url).searchParams.get('queue') === '1'
+  const outcome = await relayEnvelope(namespace, scope.workspaceId, {
+    targetDeviceId,
+    principalId: `user:${resolution.principal.userId}`,
+    envelope,
+    queue,
+  })
+  if (outcome.kind === 'answered') return relayAnswer(outcome, resolution, request)
+  if (outcome.kind === 'queued')
+    return workspaceJsonResponse(
+      { code: 'RELAY_DEVICE_OFFLINE', queued: true, expiresAt: outcome.expiresAt },
+      resolution,
+      request,
+      { status: 202 }
+    )
+  return workspaceJsonResponse(
+    {
+      code: 'RELAY_DEVICE_OFFLINE',
+      queued: false,
+      ...(outcome.kind === 'not_queued' ? { reason: outcome.code } : {}),
+    },
+    resolution,
+    request,
+    { status: 409 }
+  )
+}
+
+/**
+ * Which of the workspace's machines hold their relay socket now, and when each was last seen.
+ * Web and mobile show it so a person sees that a machine is offline before choosing it.
+ */
+export async function handlePiDeviceRelayPresence(
+  request: Request,
+  params: Readonly<{ workspaceId: string }>,
+  dependencies: RelayRouteDependencies = {}
+): Promise<Response> {
+  const access = await relayAccess(request, params.workspaceId, dependencies, 'workspace.read')
+  if (access instanceof Response) return access
+  const listed = await relayObject(access.namespace, access.workspaceId, '/presence')
+  if (listed.status !== 200) return workspaceUnavailableResponse(request, 503)
+  return workspaceJsonResponse(await listed.json(), access.resolution, request, {
+    headers: { 'cache-control': 'private, no-store' },
+  })
+}
+
+const COMMAND_ID = /^cmd_[A-Za-z0-9_-]{8,64}$/
+
+/**
+ * One of the member's queued commands (GET): still waiting for its machine, or that machine's
+ * sealed answer, which only the sending session can open. DELETE withdraws a command still
+ * waiting, so choosing another machine never leaves it to run later on the first.
+ */
+export async function handlePiDeviceRelayQueued(
+  request: Request,
+  params: Readonly<{ workspaceId: string; commandId: string }>,
+  dependencies: RelayRouteDependencies = {}
+): Promise<Response> {
+  const access = await relayAccess(request, params.workspaceId, dependencies)
+  if (access instanceof Response) return access
+  if (!COMMAND_ID.test(params.commandId)) return workspaceInvalidRequestResponse(request)
+  const path = `/queued?principal=${encodeURIComponent(access.principalId)}&command=${params.commandId}`
+  if (request.method === 'DELETE') {
+    const withdrawn = await relayObject(access.namespace, access.workspaceId, path, {
+      method: 'DELETE',
     })
-  return relayAnswer(answer, resolution, request)
+    if (withdrawn.status === 404) return workspaceUnavailableResponse(request, 404)
+    if (withdrawn.status !== 204) return workspaceUnavailableResponse(request, 503)
+    return workspaceJsonResponse({ withdrawn: true }, access.resolution, request)
+  }
+  const read = await relayObject(access.namespace, access.workspaceId, path)
+  if (read.status === 404) return workspaceUnavailableResponse(request, 404)
+  if (read.status !== 200) return workspaceUnavailableResponse(request, 503)
+  const queued = (await read.json()) as PiDeviceRelayQueuedResult
+  return workspaceJsonResponse(
+    queued.state === 'answered'
+      ? {
+          state: 'answered',
+          deviceId: queued.deviceId,
+          status: queued.status,
+          result: parsed(queued.body),
+        }
+      : queued,
+    access.resolution,
+    request,
+    { headers: { 'cache-control': 'private, no-store' } }
+  )
+}
+
+function parsed(body: string): unknown {
+  try {
+    return body === '' ? null : JSON.parse(body)
+  } catch {
+    return null
+  }
 }
 
 type RelayAccess = Readonly<{
@@ -400,7 +494,7 @@ export async function handleLeadTurnRelay(
   const database = applicationDatabase()
   const nodes = await listRuntimeNodesForUser(database, params.workspaceId)
   const now = dependencies.now?.() ?? Date.now()
-  const answers = await attestedLeadAnswers({
+  const attested = await attestedLeadAnswers({
     answers: body.answers,
     keyring,
     primary: relayPrimaryDevice(nodes),
@@ -412,16 +506,34 @@ export async function handleLeadTurnRelay(
     workspaceId: access.workspaceId,
     now: new Date(now),
   })
-  if (!answers) return workspaceInvalidRequestResponse(request)
-  const service = createLeadTurnProduct(
-    database,
-    leadTurnDependencies(access.workspaceId, relayedLeadCall(answers), undefined, () => now)
-  )
+  if (!attested) return workspaceInvalidRequestResponse(request)
   const scope = {
     workspaceId: params.workspaceId,
     intentId: params.intentId,
     userId: access.resolution.principal.userId,
   }
+  // A turn runs on the machine that prepared it for its whole life. An answer from any other
+  // machine is refused, never recorded as this turn's: retrying elsewhere is a new turn.
+  const bound = await readLeadTurnRuntime(database, params.workspaceId, params.intentId, {
+    kind: 'user',
+    userId: scope.userId,
+  }).catch(() => undefined)
+  if (bound?.runtimeNodeRefId && bound.runtimeNodeRefId !== attested.deviceId)
+    return workspaceJsonResponse(
+      { code: 'LEAD_TURN_MACHINE_MISMATCH' },
+      access.resolution,
+      request,
+      { status: 409 }
+    )
+  const service = createLeadTurnProduct(database, {
+    ...leadTurnDependencies(
+      access.workspaceId,
+      relayedLeadCall(attested.answers),
+      undefined,
+      () => now
+    ),
+    runtimeNodeRefId: attested.deviceId,
+  })
   const page = operation === 'children' ? childrenPage(body.page) : null
   try {
     // The page and child are the ones the session asked its machine about; the runtime checks the
@@ -460,11 +572,5 @@ function relayAnswer(
   resolution: Parameters<typeof workspaceJsonResponse>[1],
   request: Request
 ) {
-  let body: unknown = null
-  try {
-    body = answer.body === '' ? null : JSON.parse(answer.body)
-  } catch {
-    body = null
-  }
-  return workspaceJsonResponse(body, resolution, request, { status: answer.status })
+  return workspaceJsonResponse(parsed(answer.body), resolution, request, { status: answer.status })
 }

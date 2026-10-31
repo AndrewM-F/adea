@@ -2426,7 +2426,7 @@ export class AgentHqApiClient {
   /**
    * The signed-in transport the device relay modules use: `relayJson` for Adea's relay routes, and
    * `relayEnvelope` to post one opaque sealed envelope and read the machine's raw answer, whose
-   * status carries a relay code. Neither ever sees a sealed payload's contents.
+   * status carries a relay code, and `relayResponse` to read or withdraw a queued command. Neither ever sees a sealed payload's contents.
    */
   relayJson<T>(path: string, init: RequestInit): Promise<T> {
     return this.request<T>(path, init)
@@ -2438,6 +2438,11 @@ export class AgentHqApiClient {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(envelope),
     })
+  }
+
+  /** One raw relay route answer, for a queued command the session collects or withdraws. */
+  relayResponse(path: string, init: RequestInit): Promise<Response> {
+    return this.send(path, init)
   }
 
   protected async request<T>(path: string, init: RequestInit = {}): Promise<T> {

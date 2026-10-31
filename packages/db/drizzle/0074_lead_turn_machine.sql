@@ -1,0 +1,2 @@
+ALTER TABLE "app"."lead_turn_runtime" ADD COLUMN "runtime_node_ref_id" text;--> statement-breakpoint
+ALTER TABLE "app"."lead_turn_runtime" ADD CONSTRAINT "lead_turn_runtime_machine_valid" CHECK ("app"."lead_turn_runtime"."runtime_node_ref_id" is null or "app"."lead_turn_runtime"."runtime_node_ref_id" ~ '^rnr_[0-9A-HJKMNP-TV-Z]{26}$');

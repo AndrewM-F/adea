@@ -23,6 +23,8 @@ export const leadTurnRuntime = appSchema.table(
       withTimezone: true,
     }).notNull(),
     runtimeSessionId: text('runtime_session_id'),
+    /** The machine that runs this turn, as its relay device id; bound at prepare, never changed. */
+    runtimeNodeRefId: text('runtime_node_ref_id'),
     state: text('state').default('prepared').notNull(),
     observedAt: timestamp('observed_at', { mode: 'date', withTimezone: true }),
     cancelRequestedAt: timestamp('cancel_requested_at', { mode: 'date', withTimezone: true }),
@@ -61,6 +63,10 @@ export const leadTurnRuntime = appSchema.table(
     check(
       'lead_turn_runtime_binding_valid',
       sql`(${table.dispatchId} is null and ${table.runtimeSessionId} is null) or (${table.dispatchId} is not null and ${table.runtimeSessionId} is not null and ${table.dispatchId} ~ '^dispatch_[a-f0-9]{32}$' and ${table.runtimeSessionId} ~ '^ses_[0-9A-HJKMNP-TV-Z]{26}$')`
+    ),
+    check(
+      'lead_turn_runtime_machine_valid',
+      sql`${table.runtimeNodeRefId} is null or ${table.runtimeNodeRefId} ~ '^rnr_[0-9A-HJKMNP-TV-Z]{26}$'`
     ),
     check(
       'lead_turn_runtime_state_valid',
