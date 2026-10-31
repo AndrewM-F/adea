@@ -43,7 +43,7 @@ export type DeviceSyncStatusReply = Readonly<{
 }>
 
 /** How long a storage reading is reused: it is a signed network call, and the panel polls. */
-export const DEVICE_SYNC_USAGE_TTL_MS = 60_000
+const DEVICE_SYNC_USAGE_TTL_MS = 60_000
 
 const FILE = 'device-sync.json'
 
@@ -81,7 +81,7 @@ export function displaySyncFolder(root: string, home = homedir()): string {
 }
 
 /** Opens a folder in Finder (or the system file manager); never a file, never a URL. */
-export function revealFolderInFileManager(path: string): Promise<void> {
+function revealFolderInFileManager(path: string): Promise<void> {
   const command =
     process.platform === 'darwin'
       ? ['open', path]

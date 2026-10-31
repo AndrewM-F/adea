@@ -15,7 +15,7 @@ import { createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { DeviceSyncService, DeviceSyncStatus } from './platform'
 
 /** How often an open panel re-reads the shell's sync status. */
-export const DEVICE_SYNC_REFRESH_MS = 10_000
+const DEVICE_SYNC_REFRESH_MS = 10_000
 
 type BadgeVariant = 'success' | 'warning' | 'destructive' | 'info' | 'secondary'
 
@@ -49,7 +49,7 @@ export function lastSyncedPhrase(iso: string | undefined, now = Date.now()): str
 }
 
 /** The badge beside the switch: one word or two for where sync stands. */
-export function deviceSyncBadge(
+function deviceSyncBadge(
   status: DeviceSyncStatus
 ): Readonly<{ label: string; variant: BadgeVariant }> {
   switch (status.state) {

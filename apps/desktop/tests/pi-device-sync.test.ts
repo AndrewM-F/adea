@@ -39,10 +39,7 @@ import {
   type SyncHlc,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
-import {
-  createDeviceSync,
-  DeviceSyncRequestError,
-} from '@adea-ai/api-client/device-sync'
+import { createDeviceSync, DeviceSyncRequestError } from '@adea-ai/api-client/device-sync'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 import { primaryContentKey } from '../shell/src/pi-device/relay-content-keys'
