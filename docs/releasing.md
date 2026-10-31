@@ -102,9 +102,7 @@ GitHub-hosted runners:
 
 Only then are the descriptors signed with `DESKTOP_UPDATE_SIGNING_KEY` and the
 tested bytes published. There is no pull-request installer lane; a change
-reaches installer qualification through the dev release its merge cuts. Adea's
-own Windows shortcut qualification (`windows-shortcut-qualification.yml`) builds
-the same staged payload and runs `scripts/test-desktop-release-install.mjs`.
+reaches installer qualification through the dev release its merge cuts.
 
 macOS remains unsigned/ad-hoc without notarization; Windows remains without
 Authenticode. Ed25519 descriptor signing is mandatory for every channel. Mobile

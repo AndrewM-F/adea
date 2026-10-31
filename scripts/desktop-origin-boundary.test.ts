@@ -100,19 +100,6 @@ describe('desktop cloud-origin pin', () => {
     const assets = await readFile(join(workflows, 'desktop-release-assets.yml'), 'utf8')
     expect(assets).toContain('app-directory: apps/desktop')
 
-    const windowsQualification = await readFile(
-      join(workflows, 'windows-shortcut-qualification.yml'),
-      'utf8'
-    )
-    expect(windowsQualification).toContain('bun run build:release')
-    expect(windowsQualification).toContain('branches: [fix/windows-shortcut-creation-20261027]')
-    expect(windowsQualification).toContain(
-      "github.repository == 'adea-ai/adea' && github.ref == 'refs/heads/fix/windows-shortcut-creation-20261027'"
-    )
-    expect(windowsQualification).toContain("PUBLISH_RELEASE: 'false'")
-    expect(windowsQualification).toContain('cache-mode: none')
-    expect(windowsQualification).not.toMatch(/\$\{\{\s*secrets\./)
-
     // ...and the staged app archive is checked for it before its installer is
     // qualified (release:inspect).
     const payloadGate = await readFile(
