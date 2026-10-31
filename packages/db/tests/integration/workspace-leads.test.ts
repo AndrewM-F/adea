@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { and, eq, inArray } from 'drizzle-orm'
+import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import { createTemporaryUserSession } from '../../src/identity'
 import {
@@ -111,7 +112,7 @@ describe.skipIf(!connectionUrl)('structural workspace lead', () => {
       isWorkspaceLead: true,
       workspaceId: workspace.id,
       lifecycleState: 'active',
-      profile: { state: 'missing', revision: 0 },
+      profile: { state: 'available', revision: 0 },
     })
     expect(lead.projectId).toBeUndefined()
     const renamed = await updateAgentPresentation(
@@ -332,16 +333,17 @@ describe.skipIf(!connectionUrl)('structural workspace lead', () => {
     ).toHaveLength(0)
 
     const lead = await ensureWorkspaceLead(connection.db, home!.id, owner.principal)
-    // The structural lead is identity only. It is pinned to the unconfigured
-    // profile, so it reads as setup-blocked until an approved profile and an
-    // eligible funding source are chosen. No model is called to create it.
+    // The structural lead is identity only. It is pinned to the built-in Octy
+    // profile the device Pi host publishes, at the first pin revision. No
+    // catalog lookup or model call occurs to create it.
     expect(lead).toMatchObject({
       isWorkspaceLead: true,
       lifecycleState: 'active',
       profile: {
-        id: 'workspace-lead-unconfigured',
-        state: 'missing',
-        version: 'unconfigured',
+        id: DEVICE_LEAD_PROFILE_PIN.profileId,
+        state: 'available',
+        version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+        revision: 0,
       },
       workspaceId: home!.id,
     })

@@ -1,16 +1,16 @@
 {
   "schema": "adea.evidence.execution.v1",
   "repository": "adea",
-  "sourceSha": "ec8b8dcc4d9830689758bece66bd6592ab9f0f06",
-  "executedAtHead": "ec8b8dcc4d9830689758bece66bd6592ab9f0f06",
+  "sourceSha": "92b4f890ae423055bd64305e9aadbec4969b37cc",
+  "executedAtHead": "92b4f890ae423055bd64305e9aadbec4969b37cc",
   "file": "packages/api-client/tests/unit/relay-lead-turn.test.ts",
   "command": "bun test packages/api-client/tests/unit/relay-lead-turn.test.ts --reporter=junit --reporter-outfile=junit.xml",
   "exitCode": 0,
   "status": "passed",
   "summary": {
-    "pass": 3,
+    "pass": 6,
     "fail": 0
   },
-  "ids": ["REQ-132", "A15", "A17"],
-  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"3\" assertions=\"10\" failures=\"0\" skipped=\"0\" time=\"0.017746811\">\n  <testsuite name=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" file=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" tests=\"3\" assertions=\"10\" failures=\"0\" skipped=\"0\" time=\"0.008079419\">\n    <testcase name=\"each step relays the machine signed answers to Adea in order\" classname=\"\" time=\"0.001736\" file=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" line=\"29\" assertions=\"4\" />\n    <testcase name=\"child jobs are read and cancelled on the machine, then recorded with what was asked\" classname=\"\" time=\"0.000641\" file=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" line=\"88\" assertions=\"3\" />\n    <testcase name=\"finished children are delivered with the page and one publication per published child\" classname=\"\" time=\"0.001581\" file=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" line=\"126\" assertions=\"3\" />\n  </testsuite>\n</testsuites>\n"
+  "ids": ["REQ-132", "REQ-133", "A11", "A15", "A17", "A34", "A39"],
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"6\" assertions=\"29\" failures=\"0\" skipped=\"0\" time=\"0.040147802\">\n  <testsuite name=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" file=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" tests=\"6\" assertions=\"29\" failures=\"0\" skipped=\"0\" time=\"0.025432751\" hostname=\"vm\">\n    <testcase name=\"each step relays the machine signed answers to Adea in order\" classname=\"\" time=\"0.002245\" file=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" line=\"32\" assertions=\"4\" />\n    <testcase name=\"child jobs are read and cancelled on the machine, then recorded with what was asked\" classname=\"\" time=\"0.000596\" file=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" line=\"91\" assertions=\"3\" />\n    <testcase name=\"finished children are delivered with the page and one publication per published child\" classname=\"\" time=\"0.000593\" file=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" line=\"129\" assertions=\"3\" />\n    <testcase name=\"a lead pinned to a profile the machine cannot run is refused before any machine call\" classname=\"\" time=\"0.000382\" file=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" line=\"192\" assertions=\"12\" />\n    <testcase name=\"the Pi host&apos;s profile refusals are recorded, then read as the lead-profile state\" classname=\"\" time=\"0.000509\" file=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" line=\"223\" assertions=\"6\" />\n    <testcase name=\"any other machine refusal keeps its own code\" classname=\"\" time=\"0.00014\" file=\"packages/api-client/tests/unit/relay-lead-turn.test.ts\" line=\"249\" assertions=\"1\" />\n  </testsuite>\n</testsuites>\n"
 }

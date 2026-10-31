@@ -150,6 +150,25 @@ export function projectModelReadiness(value: unknown): ProjectedModelReadiness {
   return { ready: assessment.ready, reasonCode: code, remedy: modelReadinessRemedy(code) }
 }
 
+/**
+ * The role choices to save when one role's default changes. The saved choices of the other
+ * roles are kept. The lead delegates to children only when a child default exists, so the lead's
+ * first model also becomes the child default; a saved child choice is never replaced.
+ */
+export function modelDefaultsChoices(
+  saved: ApiWorkspaceModelDefaults | null | undefined,
+  role: ApiModelRole,
+  choice: ApiModelChoice
+): Partial<Record<ApiModelRole, ApiModelChoice>> {
+  return {
+    ...(saved?.lead ? { lead: saved.lead } : {}),
+    ...(saved?.child ? { child: saved.child } : {}),
+    ...(saved?.direct ? { direct: saved.direct } : {}),
+    [role]: choice,
+    ...(role === 'lead' && !saved?.child ? { child: choice } : {}),
+  }
+}
+
 /** An explicit override replaces only this role; an invalid override cannot fall back. */
 export function roleModelChoice(
   defaults: ApiWorkspaceModelDefaults | null | undefined,

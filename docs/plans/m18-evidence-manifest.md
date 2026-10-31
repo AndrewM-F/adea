@@ -15,12 +15,14 @@ internally valid; it does not mean the criteria are certified.
 
 ## Current state
 
-The committed manifest pins `adea` to `ec8b8dcc…`, canonical `main` after #1818 removed the hosted
-lead paths. The map that explains it is
+The committed manifest pins `adea` to `173b007b…`, the head of the Pi stack (device Octy lead
+pin, residency tests and the lead-profile state) queued on `main` `f9aacd77`. It was first pinned at
+`ec8b8dcc…`, canonical `main` after #1818 removed the hosted lead paths. The map that explains it is
 [docs/evidence/1225-local-first-evidence-map-2026-10-31.md](../evidence/1225-local-first-evidence-map-2026-10-31.md).
 Every execution receipt was regenerated at that head with `bun test <file> --reporter=junit
 --reporter-outfile=junit.xml`, plus the flags a file needs, and each envelope records the exact
-command. `packages/data` files and the `relay-session-panel` test run from their package directory
+command. `packages/data` files, `packages/workspace-ui/tests/unit/lead-turn-events.test.ts` and the
+`relay-session-panel` test run from their package directory
 with the package's own test flags. Workspace packages were built first so tests resolve their
 exports.
 

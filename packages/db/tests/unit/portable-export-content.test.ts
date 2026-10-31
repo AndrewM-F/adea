@@ -197,6 +197,52 @@ describe('portable export mapping', () => {
     expect(content.messages.map((message) => message.messageId)).not.toContain(ids.messageHiddenRef)
   })
 
+  test('a sealed body travels as its ciphertext and binding, unchanged, with its links kept', () => {
+    const sealedId = '00000000-0000-4000-8000-00000000e006'
+    const sealed = {
+      ciphertext: 'U0VBTEVELVVOSVQtQ0lQSEVSVEVYVA',
+      ckv: 1,
+      field: 'prompt',
+      messageId: sealedId,
+      nonce: 'AAAAAAAAAAAAAAAA',
+      workspaceId: ids.workspace,
+    } as const
+    const base = inputs()
+    const withSealed = inputs({
+      messages: [
+        ...base.messages.map((message) =>
+          message.id === ids.messageReply
+            ? { ...message, replyToMessageId: sealedId, threadRootMessageId: sealedId }
+            : message
+        ),
+        {
+          ...base.messages[0]!,
+          bodySealed: sealed,
+          bodyText: undefined,
+          id: sealedId,
+          sequence: 0,
+        },
+      ],
+    })
+    const content = mapPortableContent(withSealed)
+    const exported = content.messages.find((message) => message.messageId === sealedId)
+    expect(exported?.body).toEqual({ kind: 'sealed', sealed })
+    const reply = content.messages.find((message) => message.messageId === ids.messageReply)
+    expect(reply?.replyToMessageId).toBe(sealedId)
+    expect(reply?.threadRootMessageId).toBe(sealedId)
+    expect(
+      content.messages.every((message) => message.body.kind !== 'text' || message.body.text !== '')
+    ).toBe(true)
+    expect(
+      validatePortableWorkspaceExport(
+        buildPortableWorkspaceExport(content, {
+          exportedAt: at,
+          exportedBy: { role: 'owner', userId: ids.user },
+        })
+      ).ok
+    ).toBe(true)
+  })
+
   test('a same-channel thread or reply link is kept, and a message in a channel that is not exported is withheld', () => {
     const content = mapPortableContent(inputs())
     const reply = content.messages.find((message) => message.messageId === ids.messageReply)

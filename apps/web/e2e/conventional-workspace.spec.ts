@@ -7,6 +7,7 @@
 // A UI change that moves pixels updates both sets with `--update-snapshots`.
 // The spec mocks every workspace API response, so no database is needed.
 import { createHash } from 'node:crypto'
+import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 
 import axe from 'axe-core'
 
@@ -239,7 +240,11 @@ const workspaceLead = {
   lifecycleState: 'active' as const,
   name: 'Workspace lead',
   presentationMetadata: {},
-  profile: { id: 'workspace-lead-unconfigured', state: 'missing', version: 'unconfigured' },
+  profile: {
+    id: DEVICE_LEAD_PROFILE_PIN.profileId,
+    state: 'available',
+    version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+  },
   projectId: null,
   revision: 0,
   roleSummary: 'Coordinates work in this workspace',
@@ -576,8 +581,8 @@ async function mockWorkspace(page: Page, empty = false) {
     }
     if (url.pathname.endsWith('/projects'))
       return route.fulfill({ contentType: 'application/json', json: empty ? [] : projects })
-    // The lead exists with no approved profile yet, so the Agents status shows the
-    // unconfigured state. The lead is kept out of the roster list below.
+    // The lead exists on the built-in device profile with no model yet, so the Agents
+    // status shows the funding-blocked state. The lead is kept out of the roster list below.
     if (url.pathname.endsWith('/agents/lead'))
       return route.fulfill({
         contentType: 'application/json',

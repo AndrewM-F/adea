@@ -6,6 +6,7 @@
 // Model connections live on the workspace's main machine and are reached only over an approved
 // device relay; this browser has none, so it never asks Adea for them and the lead stays blocked.
 import { expect, test, type Page } from '@playwright/test'
+import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 
 const timestamp = '2026-08-30T12:00:00.000Z'
 const workspace = {
@@ -46,7 +47,7 @@ type Hold = 'leadPost'
 type MountOptions = {
   /** A non-member: the lead routes refuse the workspace. */
   nonMember?: boolean
-  /** The Work lead already exists with an approved profile. */
+  /** The Work lead already exists on the device profile. */
   availableLead?: boolean
 }
 type LeadState = {
@@ -66,7 +67,8 @@ type LeadState = {
   hold(kind: Hold): () => void
 }
 
-function leadFor(workspaceId: string, available: boolean): Lead {
+/** A provisioned lead carries the built-in device profile, the one a machine can run. */
+function leadFor(workspaceId: string): Lead {
   return {
     createdAt: timestamp,
     id: `agent-lead-${workspaceId}`,
@@ -74,9 +76,11 @@ function leadFor(workspaceId: string, available: boolean): Lead {
     lifecycleState: 'active',
     name: 'Workspace lead',
     presentationMetadata: {},
-    profile: available
-      ? { id: 'lead-profile', state: 'available', version: '2' }
-      : { id: 'workspace-lead-unconfigured', state: 'missing', version: 'unconfigured' },
+    profile: {
+      id: DEVICE_LEAD_PROFILE_PIN.profileId,
+      state: 'available',
+      version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+    },
     projectId: null,
     revision: 0,
     roleSummary: 'Coordinates work in this workspace',
@@ -88,11 +92,11 @@ function leadFor(workspaceId: string, available: boolean): Lead {
 async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadState> {
   const holds: Partial<Record<Hold, Promise<void>>> = {}
   const state: LeadState = {
-    lead: options.availableLead ? leadFor(workspace.id, true) : null,
+    lead: options.availableLead ? leadFor(workspace.id) : null,
     postsFail: 0,
     posts: 0,
     gets: 0,
-    home: { lead: leadFor(homeWorkspace.id, true), posts: 0, gets: 0 },
+    home: { lead: leadFor(homeWorkspace.id), posts: 0, gets: 0 },
     modelConnectionRequests: [],
     profileSaves: 0,
     profileSaveAgentId: null,
@@ -167,7 +171,7 @@ async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadS
           return route.fulfill({ contentType: 'application/json', json: { lead: state.home.lead } })
         }
         state.home.posts += 1
-        state.home.lead ??= leadFor(homeWorkspace.id, false)
+        state.home.lead ??= leadFor(homeWorkspace.id)
         return route.fulfill({ contentType: 'application/json', json: { lead: state.home.lead } })
       }
       if (method === 'GET') {
@@ -196,7 +200,7 @@ async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadS
           json: { code: 'workspace_unavailable', message: 'Workspace unavailable' },
         })
       }
-      state.lead ??= leadFor(workspace.id, false)
+      state.lead ??= leadFor(workspace.id)
       return route.fulfill({ contentType: 'application/json', json: { lead: state.lead } })
     }
     if (method !== 'GET') return route.fulfill({ contentType: 'application/json', json: {} })
@@ -242,7 +246,7 @@ test('the Agents entry provisions the structural lead once and keeps the roster 
   await openAgents(page)
   await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured',
+    'funding_blocked',
     { timeout: 30_000 }
   )
   // The available roster agent is not the lead: setup never reads as ready.
@@ -257,14 +261,14 @@ test('re-entering Agents after a reload does not provision the lead again', asyn
   await openAgents(page)
   await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured',
+    'funding_blocked',
     { timeout: 30_000 }
   )
   await page.reload()
   await openAgents(page)
   await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured',
+    'funding_blocked',
     { timeout: 30_000 }
   )
   expect(state.posts).toBe(1)
@@ -286,7 +290,7 @@ test('a failed lead provisioning shows a retryable error while the roster stays 
   await leadStatus(page).getByRole('button', { name: 'Try again' }).click()
   await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured'
+    'funding_blocked'
   )
   expect(state.posts).toBe(2)
 })
@@ -345,7 +349,7 @@ test('refreshing agent models in workspace settings reloads the Agents lead stat
   await openAgents(page)
   await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured',
+    'funding_blocked',
     { timeout: 30_000 }
   )
 
@@ -362,7 +366,7 @@ test('refreshing agent models in workspace settings reloads the Agents lead stat
   await expect.poll(() => state.gets).toBeGreaterThan(before)
   await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured'
+    'funding_blocked'
   )
   expect(state.posts).toBe(1)
 })
@@ -389,7 +393,7 @@ test('an auto-provisioned lead reaches Customize, and its profile save updates t
   await openAgents(page)
   await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured',
+    'funding_blocked',
     { timeout: 30_000 }
   )
   expect(state.posts).toBe(1)
@@ -412,12 +416,12 @@ test('an auto-provisioned lead reaches Customize, and its profile save updates t
   await form.getByLabel('Profile version ID').fill('pfv_lead_v1')
   await form.getByRole('button', { name: 'Save changes' }).click()
 
-  // The roster refetch and the status both settle on the saved profile.
+  // The roster refetch and the status both settle on the saved profile, which no machine runs.
   await expect.poll(() => state.profileSaves).toBe(1)
   expect(state.profileSaveAgentId).toBe(state.lead?.id)
   await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'funding_blocked',
+    'profile_not_on_device',
     { timeout: 30_000 }
   )
   await expect(page.getByText('prf_lead_approved').first()).toBeVisible()

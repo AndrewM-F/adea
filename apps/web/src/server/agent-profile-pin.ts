@@ -1,5 +1,6 @@
 /** Resolve an explicit immutable pin; the Control Plane owns policy and Skill resolution. */
 import type { ProfileResolutionResponse, WorkspaceAgentProfileGetResponse } from '@adea-ai/sdk'
+import { isDeviceLeadProfilePin } from '@adea-ai/types'
 import {
   ControlPlaneProxyError,
   postControlPlane,
@@ -8,6 +9,20 @@ import {
   type AdminCorrelation,
   type ControlPlaneHopDependencies,
 } from './control-plane-client'
+
+/**
+ * Admit a pin for an Agent write. The built-in device lead pin is published by the
+ * user's own Pi host, not the hosted catalog, so it is admitted without a round trip.
+ * Every other pin is resolved against the hosted catalog exactly as before.
+ */
+export async function admitAgentProfilePin(
+  input: Readonly<{ profileId: string; profileVersion: string }>,
+  correlation: AdminCorrelation,
+  dependencies: ControlPlaneHopDependencies
+): Promise<void> {
+  if (isDeviceLeadProfilePin(input)) return
+  await resolveAgentProfilePin(input, correlation, dependencies)
+}
 
 export async function resolveAgentProfilePin(
   input: Readonly<{ profileId: string; profileVersion: string }>,

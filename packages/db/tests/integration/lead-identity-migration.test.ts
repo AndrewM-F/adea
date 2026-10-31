@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 import { directFixtureUrl, withFixtureSession } from '../fixtures/fixture-session'
 
 // Disposable migration evidence: a realistic pre-0042 shape with two workspaces,
@@ -532,17 +533,16 @@ describe.skipIf(!connectionUrl)('lead identity additive migrations', () => {
       await insert('agents', {
         workspace_id: workspaceOne,
         name: 'Workspace lead',
-        profile_id: 'workspace-lead-unconfigured',
-        profile_version: 'unconfigured',
-        profile_state: 'missing',
+        profile_id: DEVICE_LEAD_PROFILE_PIN.profileId,
+        profile_version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
         is_workspace_lead: true,
       })
       await expectViolation(
         insert('agents', {
           workspace_id: workspaceOne,
           name: 'Second lead',
-          profile_id: 'workspace-lead-unconfigured',
-          profile_version: 'unconfigured',
+          profile_id: DEVICE_LEAD_PROFILE_PIN.profileId,
+          profile_version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
           is_workspace_lead: true,
         }),
         '23505',
@@ -551,17 +551,16 @@ describe.skipIf(!connectionUrl)('lead identity additive migrations', () => {
       await insert('agents', {
         workspace_id: workspaceTwo,
         name: 'Workspace lead',
-        profile_id: 'workspace-lead-unconfigured',
-        profile_version: 'unconfigured',
-        profile_state: 'missing',
+        profile_id: DEVICE_LEAD_PROFILE_PIN.profileId,
+        profile_version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
         is_workspace_lead: true,
       })
       await expectViolation(
         insert('agents', {
           workspace_id: crypto.randomUUID(),
           name: 'Projected lead',
-          profile_id: 'workspace-lead-unconfigured',
-          profile_version: 'unconfigured',
+          profile_id: DEVICE_LEAD_PROFILE_PIN.profileId,
+          profile_version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
           project_id: projectOne,
           is_workspace_lead: true,
         }),

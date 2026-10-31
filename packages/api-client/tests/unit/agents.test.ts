@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 import { createApiClient } from '../../src'
 
 const agent = {
@@ -23,7 +24,11 @@ describe('Agent API client', () => {
           lead: {
             ...agent,
             isWorkspaceLead: true,
-            profile: { id: 'unconfigured', version: 'unconfigured', state: 'missing' },
+            profile: {
+              id: DEVICE_LEAD_PROFILE_PIN.profileId,
+              version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+              state: 'available',
+            },
           },
         })
       },

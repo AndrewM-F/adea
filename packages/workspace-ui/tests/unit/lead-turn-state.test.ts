@@ -643,3 +643,41 @@ test('child allowance text distinguishes stated, not stated and not disclosed', 
     })
   ).toBe('Child allowance: up to $0.00 and 1 token for child executions.')
 })
+
+test("a lead profile the machine can't run reads as that state on prepare and start, and nothing more is asked", async () => {
+  const refusal = Object.assign(new Error('lead_profile_not_on_device'), {
+    code: 'lead_profile_not_on_device',
+  })
+  const notice =
+    "This machine can't run this agent's profile. Choose the built-in Octy profile in Customize. Your saved message and draft are preserved."
+  const blocked = fixture({
+    ...admitted(),
+    state: 'blocked',
+    preparationRef: undefined,
+    preparationExpiresAt: undefined,
+  })
+  blocked.overrides.prepare = async () => {
+    throw refusal
+  }
+  await blocked.controller.prepare()
+  expect(blocked.calls).toEqual(['prepare'])
+  expect(blocked.controller.view.notice).toBe(notice)
+
+  const ready = fixture()
+  ready.overrides.start = async () => {
+    throw refusal
+  }
+  await ready.controller.start(funded())
+  expect(ready.calls).toEqual(['funding', 'start'])
+  expect(ready.controller.view.notice).toBe(notice)
+
+  // Any other failure keeps the generic notice.
+  const other = fixture()
+  other.overrides.start = async () => {
+    throw new Error('RUNTIME_UNAVAILABLE')
+  }
+  await other.controller.start(funded())
+  expect(other.controller.view.notice).toBe(
+    'Lead status is unavailable. Your saved message and draft are preserved.'
+  )
+})

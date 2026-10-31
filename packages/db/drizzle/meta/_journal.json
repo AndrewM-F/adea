@@ -505,6 +505,13 @@
       "when": 1793450000000,
       "tag": "0071_content_migration",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1793454318915,
+      "tag": "0072_device_lead_profile_pin",
+      "breakpoints": true
     }
   ]
 }

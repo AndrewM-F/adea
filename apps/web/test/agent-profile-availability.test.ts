@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { AgentSummary } from '@adea-ai/types'
+import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary } from '@adea-ai/types'
 import {
   AGENT_PROFILE_READ_LIMITS,
   withAgentProfileAvailability,
@@ -21,32 +21,6 @@ const agent: AgentSummary = {
   createdAt: new Date(now).toISOString(),
   updatedAt: new Date(now).toISOString(),
 }
-
-test('structural lead remains setup-blocked without catalog or model calls', async () => {
-  const structural: AgentSummary = {
-    ...agent,
-    isWorkspaceLead: true,
-    profile: {
-      id: 'workspace-lead-unconfigured',
-      version: 'unconfigured',
-      state: 'missing',
-      revision: 0,
-    },
-  }
-  const results = await withAgentProfileAvailability([structural], correlation, {
-    now: () => now,
-    resolveControlPlaneScope: async () => {
-      throw new Error('Unexpected scope call')
-    },
-    fetch: Object.assign(
-      async () => {
-        throw new Error('Unexpected provider call')
-      },
-      { preconnect: () => undefined }
-    ) as typeof fetch,
-  })
-  expect(results[0]?.profile.state).toBe('missing')
-})
 
 async function fixture(
   options: { lifecycle?: string; status?: number; missing?: boolean; resolveOnly?: boolean } = {}
@@ -176,6 +150,50 @@ describe('authoritative exact-pin Agent availability', () => {
       })
       expect(JSON.stringify(result)).not.toContain('private-provider-canary')
     }
+  })
+  test('the built-in device lead pin is available at any revision without a catalog call', async () => {
+    const deps = await fixture({ status: 503 })
+    const lead: AgentSummary = {
+      ...agent,
+      isWorkspaceLead: true,
+      profile: {
+        id: DEVICE_LEAD_PROFILE_PIN.profileId,
+        version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+        state: 'missing',
+        revision: 4,
+      },
+    }
+    const results = await withAgentProfileAvailability([lead, agent], correlation, deps)
+    expect(results[0]!.profile).toEqual({
+      ...lead.profile,
+      state: 'available',
+      checkedAt: new Date(now).toISOString(),
+    })
+    // Any other pin keeps the hosted resolution and still fails closed.
+    expect(results[1]!.profile.state).toBe('unavailable')
+    expect(deps.requests.map((request) => JSON.stringify(request))).toEqual([
+      expect.stringContaining(profileVersion),
+    ])
+    expect(JSON.stringify(deps.requests)).not.toContain(DEVICE_LEAD_PROFILE_PIN.profileVersion)
+  })
+  test('a near-miss of the device lead pin keeps the hosted resolution', async () => {
+    const deps = await fixture({ status: 404 })
+    const [result] = await withAgentProfileAvailability(
+      [
+        {
+          ...agent,
+          profile: {
+            ...agent.profile,
+            id: DEVICE_LEAD_PROFILE_PIN.profileId,
+            version: `pfv_${'1'.repeat(26)}`,
+          },
+        },
+      ],
+      correlation,
+      deps
+    )
+    expect(result!.profile.state).toBe('missing')
+    expect(deps.requests).toHaveLength(1)
   })
   test('a legacy/malformed reference is blocked without calling the catalog', async () => {
     const deps = await fixture()

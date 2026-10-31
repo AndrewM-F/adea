@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { resolveAgentProfilePin } from '../src/server/agent-profile-pin'
+import { admitAgentProfilePin, resolveAgentProfilePin } from '../src/server/agent-profile-pin'
 import { handleAgentProfileChange } from '../src/server/agent-profile-route'
 import type { ApiAgentProfileInput } from '@adea-ai/api-client'
-import type { AgentSummary } from '@adea-ai/types'
+import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary } from '@adea-ai/types'
 
 const suffix = '01JABCDEF0123456789ABCDEFG'
 const profileId = `prf_${suffix}`
@@ -149,6 +149,39 @@ describe('immutable public AgentProfile adoption', () => {
   })
 })
 
+describe('built-in device lead profile admission', () => {
+  test('admits the exact device pin without any Control Plane call', async () => {
+    const deps = await fixture({ status: 503 })
+    let scopeCalls = 0
+    await admitAgentProfilePin(DEVICE_LEAD_PROFILE_PIN, correlation, {
+      ...deps,
+      resolveControlPlaneScope: async () => {
+        scopeCalls += 1
+        return { workspaceId }
+      },
+    })
+    expect(deps.requests).toHaveLength(0)
+    expect(scopeCalls).toBe(0)
+  })
+  test('every other pin keeps the hosted resolution and fails closed', async () => {
+    const hosted = await fixture()
+    await admitAgentProfilePin({ profileId, profileVersion }, correlation, hosted)
+    expect(hosted.requests.map((item) => item.operation)).toEqual([
+      'catalog.profile.get',
+      'profile.resolve',
+    ])
+    for (const pin of [
+      { profileId, profileVersion },
+      { profileId: DEVICE_LEAD_PROFILE_PIN.profileId, profileVersion },
+      { profileId, profileVersion: DEVICE_LEAD_PROFILE_PIN.profileVersion },
+    ]) {
+      const deps = await fixture({ status: 503 })
+      await expect(admitAgentProfilePin(pin, correlation, deps)).rejects.toThrow()
+      expect(deps.requests.length).toBeGreaterThan(0)
+    }
+  })
+})
+
 const agent: AgentSummary = {
   id: 'agent-uuid',
   workspaceId: 'workspace-uuid',
@@ -227,6 +260,38 @@ describe('authorized profile mutation route', () => {
     expect(response.headers.get('cache-control')).toBe('private, no-store')
     expect(deps.writes).toEqual([selection])
     expect(JSON.stringify(await response.json())).not.toContain('private-profile-body')
+  })
+  test('re-pins to the built-in device lead profile without a catalog round trip', async () => {
+    const deps = await routeFixture({ status: 503 })
+    const repin = { ...DEVICE_LEAD_PROFILE_PIN, expectedRevision: 7 }
+    const response = await handleAgentProfileChange(
+      request(repin),
+      agent.workspaceId,
+      agent.id,
+      deps.dependencies
+    )
+    expect(response.status).toBe(200)
+    expect(deps.requests).toHaveLength(0)
+    expect(deps.writes).toEqual([repin])
+  })
+  test('the device lead pin still needs workspace.update and the current revision', async () => {
+    for (const [options, input, status] of [
+      [{ role: 'member' as const }, { ...DEVICE_LEAD_PROFILE_PIN, expectedRevision: 7 }, 403],
+      [{}, { ...DEVICE_LEAD_PROFILE_PIN, expectedRevision: 6 }, 409],
+    ] as const) {
+      const deps = await routeFixture(options)
+      expect(
+        (
+          await handleAgentProfileChange(
+            request(input),
+            agent.workspaceId,
+            agent.id,
+            deps.dependencies
+          )
+        ).status
+      ).toBe(status)
+      expect(deps.writes).toHaveLength(0)
+    }
   })
   test('refuses unauthorized or unknown Agents before catalog access', async () => {
     for (const [options, status] of [
