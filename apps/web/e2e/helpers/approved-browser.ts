@@ -105,6 +105,26 @@ export async function approveBrowser(
   await page.evaluate(
     async ({ workspaceId, record }) => {
       const privateKey = (window as unknown as { relaySigningKey: CryptoKey }).relaySigningKey
+      // The encryption private key is stored only sealed, as the app's session store keeps it.
+      const wrappingKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
+        'encrypt',
+        'decrypt',
+      ])
+      const iv = crypto.getRandomValues(new Uint8Array(12))
+      const { keyId: encryptionKeyId, publicKey } = record.encryption
+      const sealed = new Uint8Array(
+        await crypto.subtle.encrypt(
+          {
+            name: 'AES-GCM',
+            iv,
+            additionalData: new TextEncoder().encode(
+              `adea-relay-session-key:v1\u0000${workspaceId}\u0000${encryptionKeyId}`
+            ),
+          },
+          wrappingKey,
+          new TextEncoder().encode(record.encryption.privateKey)
+        )
+      )
       const database = await new Promise<IDBDatabase>((resolve, reject) => {
         const opening = indexedDB.open('adea-relay-session', 1)
         opening.addEventListener('upgradeneeded', () =>
@@ -117,7 +137,15 @@ export async function approveBrowser(
         const request = database
           .transaction('sessions', 'readwrite')
           .objectStore('sessions')
-          .put({ ...record, key: { ...record.key, privateKey } }, workspaceId)
+          .put(
+            {
+              ...record,
+              key: { ...record.key, privateKey },
+              encryption: { keyId: encryptionKeyId, publicKey, iv, sealed },
+              wrappingKey,
+            },
+            workspaceId
+          )
         request.addEventListener('success', () => resolve())
         request.addEventListener('error', () => reject(request.error))
       })

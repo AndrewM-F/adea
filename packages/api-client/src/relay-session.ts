@@ -323,7 +323,91 @@ export function createRelaySession(options: {
   return session
 }
 
-/** Keeps each workspace's session record in IndexedDB; the signing key stays non-extractable. */
+/**
+ * A session record as IndexedDB holds it. The encryption private key, which opens the content keys
+ * wrapped to this session, is kept only sealed under a non-extractable AES-GCM key stored with it,
+ * so script that reads this origin's storage never gets the key itself.
+ */
+export type StoredRelaySessionRecord = Readonly<{
+  key: RelaySessionKey
+  encryption: Readonly<{
+    keyId: string
+    publicKey: string
+    iv: Uint8Array<ArrayBuffer>
+    sealed: Uint8Array<ArrayBuffer>
+  }>
+  wrappingKey: CryptoKey
+  primary?: RelayPinnedPrimary
+}>
+
+const storedKeyBinding = (workspaceId: string, keyId: string) =>
+  new TextEncoder().encode(`adea-relay-session-key:v1\u0000${workspaceId}\u0000${keyId}`)
+
+/** Seals a session record's encryption private key for storage. */
+export async function sealStoredRelaySession(
+  workspaceId: string,
+  record: RelaySessionRecord
+): Promise<StoredRelaySessionRecord> {
+  const wrappingKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, [
+    'encrypt',
+    'decrypt',
+  ])
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const { keyId, publicKey, privateKey } = record.encryption
+  const sealed = new Uint8Array(
+    await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: storedKeyBinding(workspaceId, keyId) },
+      wrappingKey,
+      new TextEncoder().encode(privateKey)
+    )
+  )
+  return { ...record, encryption: { keyId, publicKey, iv, sealed }, wrappingKey }
+}
+
+/**
+ * Opens a stored session record. A record that holds no sealed key, such as one written before
+ * keys were sealed, or one that does not open, is no record: the session starts over and asks its
+ * main machine for approval again.
+ */
+export async function openStoredRelaySession(
+  workspaceId: string,
+  stored: unknown
+): Promise<RelaySessionRecord | undefined> {
+  const candidate = stored as Partial<StoredRelaySessionRecord> | undefined
+  const encryption = candidate?.encryption
+  if (
+    !candidate?.key ||
+    !(candidate.wrappingKey instanceof CryptoKey) ||
+    !(encryption?.iv instanceof Uint8Array) ||
+    !(encryption.sealed instanceof Uint8Array)
+  )
+    return undefined
+  try {
+    const privateKey = new TextDecoder().decode(
+      await crypto.subtle.decrypt(
+        {
+          name: 'AES-GCM',
+          iv: encryption.iv,
+          additionalData: storedKeyBinding(workspaceId, encryption.keyId),
+        },
+        candidate.wrappingKey,
+        encryption.sealed
+      )
+    )
+    const { wrappingKey: _wrappingKey, ...record } = candidate as StoredRelaySessionRecord
+    return {
+      ...record,
+      encryption: { keyId: encryption.keyId, publicKey: encryption.publicKey, privateKey },
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Keeps each workspace's session record in IndexedDB. The signing key is non-extractable, and the
+ * encryption private key is stored only sealed.
+ */
 export function indexedDbRelaySessionStore(
   workspaceId: string,
   factory: IDBFactory = globalThis.indexedDB
@@ -348,9 +432,14 @@ export function indexedDbRelaySessionStore(
     }
   }
   return {
-    load: () => run<RelaySessionRecord | undefined>('readonly', (store) => store.get(workspaceId)),
+    load: async () =>
+      openStoredRelaySession(
+        workspaceId,
+        await run<unknown>('readonly', (store) => store.get(workspaceId))
+      ),
     save: async (record) => {
-      await run('readwrite', (store) => store.put(record, workspaceId))
+      const stored = await sealStoredRelaySession(workspaceId, record)
+      await run('readwrite', (store) => store.put(stored, workspaceId))
     },
   }
 }
