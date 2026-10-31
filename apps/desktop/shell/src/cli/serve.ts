@@ -7,13 +7,21 @@
 // end-to-end encrypted relay, and only once a primary device approved their session key. When this
 // machine is the primary device, the approval is the operator's: the request waits in
 // `relay-approvals.json` until `adea sessions approve <code>` (or `deny`) answers it, after the
-// operator compared both codes.
+// operator compared both codes. `adea sessions revoke <code>` takes an approved key back the same
+// way: serve revokes it in the next signed keyring revision, which also rotates the content key.
+import { readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
+
+import { piRelayKeyFingerprint } from '../../../../../packages/types/src/pi-device-relay'
 
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { createPiDeviceManager, PI_HOST_DEFAULT_PORT, type PiDeviceStatus } from '../pi-device'
 import type { PiHostBundle } from '../pi-device/host'
-import type { RelaySessionApprovalPrompt } from '../pi-device/relay-keyring'
+import {
+  answerRelaySessionApprovals,
+  revokeRelaySessionKey,
+  type RelaySessionApprovalPrompt,
+} from '../pi-device/relay-keyring'
 import {
   CLI_SHELL_ORIGIN,
   createCliSessionBroker,
@@ -23,8 +31,11 @@ import {
 import {
   readCliConfig,
   readRelayApprovals,
+  readRelayRevocations,
+  writeApprovedRelaySessions,
   writeRelayApprovals,
   writeServeStatus,
+  type ApprovedRelaySession,
   type CliServeStatus,
 } from './state'
 
@@ -97,6 +108,82 @@ export function createOperatorApproval(
   }
 }
 
+type KeyringEntry = ApprovedRelaySession & Readonly<{ senderKeyId: string }>
+
+/**
+ * The sessions and machines this primary device's stored keyring lists, without its own key. It
+ * is read for the listing and to find a code's key; revoking re-verifies the keyring's signature.
+ */
+async function keyringSessions(statePath: string): Promise<KeyringEntry[]> {
+  try {
+    const keyring = JSON.parse(readFileSync(statePath, 'utf8')) as {
+      primarySigningKeyId?: unknown
+      entries?: unknown
+    }
+    if (!Array.isArray(keyring.entries)) return []
+    const sessions: KeyringEntry[] = []
+    for (const entry of keyring.entries as Array<Record<string, unknown>>) {
+      if (
+        typeof entry?.senderKeyId !== 'string' ||
+        entry.senderKeyId === keyring.primarySigningKeyId ||
+        typeof entry.signingPublicKey !== 'string' ||
+        typeof entry.approvedAt !== 'string'
+      )
+        continue
+      sessions.push({
+        senderKeyId: entry.senderKeyId,
+        fingerprint: await piRelayKeyFingerprint(entry.signingPublicKey),
+        kind: entry.kind === 'device' ? 'device' : 'session',
+        access: entry.scope === 'content' ? 'content' : 'commands',
+        approvedAt: entry.approvedAt,
+        ...(typeof entry.revokedAt === 'string' ? { revokedAt: entry.revokedAt } : {}),
+      })
+    }
+    return sessions
+  } catch {
+    return []
+  }
+}
+
+/**
+ * The primary device's approval round with the operator's revocations in front of it: each code
+ * `adea sessions revoke` asked for that is still approved is revoked in a signed keyring revision
+ * (one at a time with approvals, so revisions never race), and the approved keys are then listed for
+ * `adea sessions`. A revocation the cloud refused stays requested and is retried on the next round.
+ */
+export function keepRelaySessions(
+  input: Readonly<{
+    dataDir: string
+    log: (line: string) => void
+    answer?: typeof answerRelaySessionApprovals
+    revoke?: typeof revokeRelaySessionKey
+  }>
+): typeof answerRelaySessionApprovals {
+  const answer = input.answer ?? answerRelaySessionApprovals
+  const revoke = input.revoke ?? revokeRelaySessionKey
+  const list = async (statePath: string) =>
+    writeApprovedRelaySessions(
+      input.dataDir,
+      (await keyringSessions(statePath)).map(({ senderKeyId: _key, ...session }) => session)
+    )
+  return async (run) => {
+    const requested = new Set(readRelayRevocations(input.dataDir))
+    for (const entry of requested.size > 0 ? await keyringSessions(run.statePath) : []) {
+      if (entry.revokedAt !== undefined || !requested.has(entry.fingerprint)) continue
+      const result = await revoke({ ...run, senderKeyId: entry.senderKeyId })
+      if (typeof result === 'string') {
+        input.log(`could not revoke ${entry.fingerprint} (${result}); retrying`)
+        await list(run.statePath)
+        return result
+      }
+      input.log(`revoked ${entry.fingerprint}: it can no longer reach this workspace's machines`)
+    }
+    const answered = await answer(run)
+    await list(run.statePath)
+    return answered
+  }
+}
+
 export type ServeOptions = Readonly<{
   dataDir: string
   cloudOrigin: string
@@ -162,7 +249,14 @@ export function startServe(options: ServeOptions): ServeHandle {
     onStatus: report,
     confirmRelaySession: createOperatorApproval({ dataDir: options.dataDir, log }),
     fetchImpl: options.fetchImpl,
-    start: options.start,
+    start: {
+      ...options.start,
+      approvals: keepRelaySessions({
+        dataDir: options.dataDir,
+        log,
+        ...(options.start?.approvals ? { answer: options.start.approvals } : {}),
+      }),
+    },
   })
 
   const refreshSession = async () => {

@@ -38,8 +38,9 @@ digest. The CLI never edits or forks it.
 | `adea workspace use <id>`                  | Chooses the workspace this machine serves, only if the listing includes it.   |
 | `adea serve [--port <n>] [--name <label>]` | Runs this machine's Pi agent until SIGINT or SIGTERM.                         |
 | `adea status [--json]`                     | Sign-in, workspace, serve state, waiting sessions, headless-unavailable list. |
-| `adea sessions`                            | Lists relay sessions waiting for this machine's approval.                     |
+| `adea sessions`                            | Lists relay sessions waiting for approval, and the approved ones.             |
 | `adea sessions approve\|deny <code>`       | Answers one waiting session by its exact code.                                |
+| `adea sessions revoke <code>`              | Revokes one approved session or machine key at once (see below).              |
 | `adea service install [--port] [--name]`   | Keeps `adea serve` running as this user (see below).                          |
 | `adea service uninstall`                   | Stops the service and removes its unit.                                       |
 | `adea update [--check] [--channel <c>]`    | Installs the newest signed release on its channel (see below).                |
@@ -112,6 +113,15 @@ unit uses the same store.
   When this machine is the primary device, the request is written to `cli/relay-approvals.json`
   and announced on stderr with both codes. `adea sessions approve <code>` approves it only while it
   is waiting; no answer within two minutes declines it, and the browser can ask again.
+- On the primary device, `adea sessions` also lists the approved keys, by the code the operator
+  compared, which a running serve copies from the signed keyring into `cli/relay-sessions.json`.
+  `adea sessions revoke <code>` records the code in `cli/relay-revocations.json` (written only by
+  the CLI) and waits. Serve's next approval round, within five seconds, revokes it with
+  `revokeRelaySessionKey`: the entry stays in a new signed revision marked `revokedAt`, the revision
+  is published and the content key rotates, so the key reaches no machine and reads no newer
+  content. Revocations and approvals run one at a time, so revisions never race. A refused
+  publication stays requested and is retried. Without a running serve nothing can sign the
+  revision; the command says so and exits 1.
 
 ## Background service
 

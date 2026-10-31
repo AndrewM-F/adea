@@ -17,6 +17,16 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import {
+  encodeBase64Url,
+  generateRelayEncryptionKeyPair,
+  generateRelaySigningKeyPair,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
+
+import {
+  piRelayEncryptionKeySigningInput,
+  piRelayKeyFingerprint,
+} from '../../../packages/types/src/pi-device-relay'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import {
   PI_DEVICE_SEED_ACCOUNT,
@@ -32,7 +42,12 @@ import {
   parseSecretStoreKind,
   type SecretToolRun,
 } from '../shell/src/cli/secret-store'
-import { createOperatorApproval, serveStatusLine, startServe } from '../shell/src/cli/serve'
+import {
+  createOperatorApproval,
+  keepRelaySessions,
+  serveStatusLine,
+  startServe,
+} from '../shell/src/cli/serve'
 import {
   installService,
   selfCommand,
@@ -50,12 +65,18 @@ import {
 import {
   cliDataDir,
   decideRelaySession,
+  readApprovedRelaySessions,
   readCliConfig,
   readRelayApprovals,
+  readRelayRevocations,
   readServeStatus,
+  requestRelayRevocation,
+  writeApprovedRelaySessions,
   writeCliConfig,
   writeRelayApprovals,
+  writeServeStatus,
 } from '../shell/src/cli/state'
+import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 
 const directories: string[] = []
 function scratch(): string {
@@ -323,6 +344,157 @@ describe('operator approval of relay sessions', () => {
       },
     })
     expect(await denied(prompt)).toBe(false)
+  })
+})
+
+describe('revoking an approved session', () => {
+  test('serve revokes the code adea sessions revoke asked for in a signed revision, at once', async () => {
+    const dataDir = scratch()
+    const statePath = join(dataDir, 'components', 'pi-relay', 'wsp.keyring.json')
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 5))
+    const nodeRef = 'rnr_01JABCDEF0123456789ABCDEFK'
+    const pairing: PiDevicePairing = {
+      runtimeNodeId: 'node-1',
+      runtimeNodeRefId: nodeRef,
+      assertionIssuer: `https://runtime-nodes.adea.invalid/${nodeRef}`,
+      keyId: '33333333-3333-4333-8333-333333333333',
+      controlPlaneWorkspaceId: 'wsp_01JABCDEF0123456789ABCDEFG',
+      relay: {
+        principalId: 'user:user-1',
+        primaryDeviceId: nodeRef,
+        primarySigningPublicKey: identity.signingPublicKey,
+      },
+    }
+    const browser = await generateRelaySigningKeyPair('session')
+    const encryption = await generateRelayEncryptionKeyPair()
+    const signature = new Uint8Array(
+      await crypto.subtle.sign(
+        'Ed25519',
+        browser.privateKey,
+        piRelayEncryptionKeySigningInput(browser.publicKey, encryption.publicKey)
+      )
+    )
+    let waiting = [
+      {
+        requestId: 'a'.repeat(32),
+        principalId: 'user:user-1',
+        label: 'Laptop browser',
+        signingPublicKey: browser.publicKey,
+        encryptionPublicKey: encryption.publicKey,
+        encryptionKeySignature: encodeBase64Url(signature),
+        requestedAt: '2026-10-31T09:59:00.000Z',
+        expiresAt: '2026-10-31T10:09:00.000Z',
+      },
+    ]
+    const published: string[] = []
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      if (init.method === 'GET' && url.endsWith('/members'))
+        return Response.json({
+          members: [{ displayName: 'Andrew', role: 'owner', userId: 'user-1' }],
+        })
+      if (init.method === 'GET') return Response.json({ approvals: waiting })
+      if (init.method === 'DELETE') waiting = []
+      if (init.method === 'PUT' && url.endsWith('/relay/keyring')) published.push(String(init.body))
+      return Response.json({})
+    }) as unknown as typeof fetch
+    const logged: string[] = []
+    const round = keepRelaySessions({ dataDir, log: (line) => logged.push(line) })
+    const run = () =>
+      round({
+        cloudOrigin: 'https://adea.example',
+        shellOrigin: CLI_SHELL_ORIGIN,
+        session: SESSION,
+        workspaceId: WORKSPACE,
+        pairing,
+        identity,
+        statePath,
+        now: () => new Date('2026-10-31T10:00:00.000Z'),
+        fetchImpl,
+        confirm: async () => true,
+      })
+
+    // The operator approved the browser: serve lists it for adea sessions, by the code compared.
+    expect(await run()).toEqual({ approved: 1, declined: 0 })
+    const code = await piRelayKeyFingerprint(browser.publicKey)
+    expect(readApprovedRelaySessions(dataDir)).toEqual([
+      {
+        fingerprint: code,
+        kind: 'session',
+        access: 'commands',
+        approvedAt: '2026-10-31T10:00:00.000Z',
+      },
+    ])
+    // The primary's own key is never listed, and an unknown code asks for nothing.
+    expect(
+      requestRelayRevocation(dataDir, await piRelayKeyFingerprint(identity.signingPublicKey))
+    ).toBe(false)
+    expect(readRelayRevocations(dataDir)).toEqual([])
+
+    expect(requestRelayRevocation(dataDir, code)).toBe(true)
+    const before = published.length
+    expect(await run()).toEqual({ approved: 0, declined: 0 })
+    // The revoking revision was signed, kept and published; the entry stays, marked revoked.
+    const keyring = JSON.parse(readFileSync(statePath, 'utf8'))
+    expect(keyring.entries[1].revokedAt).toBe('2026-10-31T10:00:00.000Z')
+    expect(published.length).toBe(before + 1)
+    expect(JSON.parse(published.at(-1)!).entries[1].revokedAt).toBe('2026-10-31T10:00:00.000Z')
+    expect(readApprovedRelaySessions(dataDir)[0]!.revokedAt).toBe('2026-10-31T10:00:00.000Z')
+    expect(logged.at(-1)).toContain(`revoked ${code}`)
+    // A revoked key cannot be revoked again, nor asked for again.
+    expect(requestRelayRevocation(dataDir, code)).toBe(false)
+    expect(await run()).toEqual({ approved: 0, declined: 0 })
+    expect(published.length).toBe(before + 1)
+  })
+
+  test('a refused revocation stays requested and is retried', async () => {
+    const dataDir = scratch()
+    writeApprovedRelaySessions(dataDir, [
+      { fingerprint: 'ABCD-EFGH', kind: 'session', access: 'commands', approvedAt: 't' },
+    ])
+    expect(requestRelayRevocation(dataDir, 'ABCD-EFGH')).toBe(true)
+    const statePath = join(dataDir, 'keyring.json')
+    const browser = await generateRelaySigningKeyPair('session')
+    writeFileSync(
+      statePath,
+      JSON.stringify({
+        primarySigningKeyId: 'primary',
+        entries: [
+          { senderKeyId: 'browser-key', signingPublicKey: browser.publicKey, approvedAt: 't' },
+        ],
+      })
+    )
+    writeApprovedRelaySessions(dataDir, [
+      {
+        fingerprint: await piRelayKeyFingerprint(browser.publicKey),
+        kind: 'session',
+        access: 'commands',
+        approvedAt: 't',
+      },
+    ])
+    const code = await piRelayKeyFingerprint(browser.publicKey)
+    expect(requestRelayRevocation(dataDir, code)).toBe(true)
+    const asked: string[] = []
+    let answered = 0
+    const round = keepRelaySessions({
+      dataDir,
+      log: () => {},
+      revoke: async (input) => {
+        asked.push(input.senderKeyId)
+        return 'refused'
+      },
+      answer: async () => {
+        answered += 1
+        return { approved: 0, declined: 0 }
+      },
+    })
+    const input = { statePath, confirm: async () => false } as unknown as Parameters<
+      typeof round
+    >[0]
+    expect(await round(input)).toBe('refused')
+    expect(await round(input)).toBe('refused')
+    expect(asked).toEqual(['browser-key', 'browser-key'])
+    expect(answered).toBe(0)
+    expect(readRelayRevocations(dataDir)).toEqual([code])
   })
 })
 
@@ -656,6 +828,41 @@ describe('adea commands', () => {
     expect(terminal.stdout.at(-1)).toContain('"Phone"')
     expect(await runCli(['sessions', 'approve', 'ABCD-EFGH'], terminal)).toBe(0)
     expect(readRelayApprovals(dataDir).decisions).toEqual({ 'ABCD-EFGH': 'approve' })
+  })
+
+  test('sessions revoke asks the running serve and waits for the signed revocation', async () => {
+    const dataDir = scratch()
+    const sessions = [
+      { fingerprint: 'ABCD-EFGH', kind: 'session', access: 'commands', approvedAt: 't' },
+    ] as const
+    writeApprovedRelaySessions(dataDir, sessions)
+    const stopped = io(dataDir)
+    expect(await runCli(['sessions'], stopped)).toBe(0)
+    expect(stopped.stdout.at(-1)).toBe('ABCD-EFGH  session, runs work, approved t')
+    expect(await runCli(['sessions', 'revoke', 'WXYZ-WXYZ'], stopped)).toBe(1)
+    expect(stopped.stderr.at(-1)).toContain('no approved session has that code')
+    // Without a running serve nothing can sign the revision: it says so and fails.
+    expect(await runCli(['sessions', 'revoke', 'ABCD-EFGH'], stopped)).toBe(1)
+    expect(stopped.stdout.at(-1)).toContain('adea serve is not running')
+    expect(readRelayRevocations(dataDir)).toEqual(['ABCD-EFGH'])
+
+    writeServeStatus(dataDir, {
+      pid: process.pid,
+      status: 'running',
+      workspaceId: WORKSPACE,
+      hostPort: 3210,
+      startedAt: 't',
+      updatedAt: 't',
+    })
+    const running = io(dataDir, {
+      sleep: async () => {
+        writeApprovedRelaySessions(dataDir, [{ ...sessions[0], revokedAt: 'now' }])
+      },
+    })
+    expect(await runCli(['sessions', 'revoke', 'ABCD-EFGH'], running)).toBe(0)
+    expect(running.stdout.at(-1)).toContain('Revoked ABCD-EFGH')
+    expect(await runCli(['sessions'], running)).toBe(0)
+    expect(running.stdout.at(-1)).toBe('No session is waiting for approval.')
   })
 
   test('serve hands the composed options to the Pi device and stops on signal', async () => {

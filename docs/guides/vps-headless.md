@@ -98,6 +98,7 @@ terminal. Each request waits for two minutes.
 adea sessions                 # what is waiting, with both codes
 adea sessions approve <code>  # only if the browser shows the same codes
 adea sessions deny <code>
+adea sessions revoke <code>   # take back an approved session at once (adea serve must be running)
 ```
 
 ## 7. Update
@@ -128,5 +129,4 @@ command also works.
   your own sign-in (steps 3 to 5), not with an approval from the primary device (#188).
 - Refusing an outdated host with steps to update it (#188). Until then, keep the CLI current with
   `adea update`.
-- Revoking an already approved relay session from the VPS (`adea sessions revoke`, #1721).
 - A container image. The install script is the supported path.

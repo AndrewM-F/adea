@@ -49,9 +49,11 @@ import {
   cliDataDir,
   decideRelaySession,
   processAlive,
+  readApprovedRelaySessions,
   readCliConfig,
   readRelayApprovals,
   readServeStatus,
+  requestRelayRevocation,
   writeCliConfig,
 } from './state'
 
@@ -70,6 +72,10 @@ export const HEADLESS_UNAVAILABLE_FEATURES = [
   'native updater',
 ] as const
 
+/** How long `adea sessions revoke` waits for serve to sign the revoking keyring revision. */
+const REVOKE_WAIT_MS = 30_000
+const REVOKE_POLL_MS = 500
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 export const USAGE = `adea ${CLI_VERSION}: run Adea on a headless or remote machine
@@ -82,8 +88,9 @@ Usage:
   adea serve [--port <n>] [--name <label>]
                               run this machine's Pi agent until stopped
   adea status [--json]        show sign-in, workspace and serve state
-  adea sessions               list browser or phone sessions waiting for approval
+  adea sessions               list sessions waiting for approval, and those approved
   adea sessions approve <code> | deny <code>
+  adea sessions revoke <code> take back an approved session or machine at once
   adea service install [--port <n>] [--name <label>]
                               keep adea serve running in the background
   adea service uninstall      stop and remove the background service
@@ -119,6 +126,7 @@ export type CliIo = Readonly<{
   updateRun?: CliUpdateRun
   updateKeys?: Readonly<Record<string, string>>
   waitForStop?: (handle: ServeHandle) => Promise<void>
+  sleep?: (ms: number) => Promise<void>
 }>
 
 type Parsed = { positionals: string[]; flags: Map<string, string | true> }
@@ -404,10 +412,47 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             io.out(
               `${entry.sessionFingerprint}  "${entry.label}"  (this machine shows ${entry.deviceFingerprint}, asked ${entry.requestedAt})`
             )
+          const approved = readApprovedRelaySessions(dataDir).filter((entry) => !entry.revokedAt)
+          if (approved.length > 0) io.out('Approved (adea sessions revoke <code>):')
+          for (const entry of approved)
+            io.out(
+              `${entry.fingerprint}  ${entry.kind === 'device' ? 'machine' : 'session'}, ${entry.access === 'commands' ? 'runs work' : 'reads history'}, approved ${entry.approvedAt}`
+            )
           return 0
         }
+        if (action === 'revoke') {
+          if (!code) throw new UsageError('adea sessions revoke <code>')
+          if (!requestRelayRevocation(dataDir, code)) {
+            io.err('no approved session has that code (adea sessions lists them)')
+            return 1
+          }
+          const serve = readServeStatus(dataDir)
+          if (!serve || serve.status === 'stopped' || !processAlive(serve.pid)) {
+            io.out(
+              'Revocation recorded. adea serve is not running: start it to revoke the key; until then the key keeps the access it had.'
+            )
+            return 1
+          }
+          // serve revokes it on its next approval round, a few seconds away.
+          const sleep =
+            io.sleep ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+          for (let waited = 0; waited <= REVOKE_WAIT_MS; waited += REVOKE_POLL_MS) {
+            const entry = readApprovedRelaySessions(dataDir).find(
+              (listed) => listed.fingerprint === code
+            )
+            if (entry?.revokedAt) {
+              io.out(`Revoked ${code}. It can no longer reach this workspace's machines.`)
+              return 0
+            }
+            await sleep(REVOKE_POLL_MS)
+          }
+          io.err(
+            `adea serve has not revoked ${code} yet; it keeps retrying (see its log). adea sessions shows when it is done.`
+          )
+          return 1
+        }
         if ((action !== 'approve' && action !== 'deny') || !code)
-          throw new UsageError('adea sessions approve|deny <code>')
+          throw new UsageError('adea sessions approve|deny|revoke <code>')
         if (!decideRelaySession(dataDir, code, action)) {
           io.err('no waiting session has that code')
           return 1

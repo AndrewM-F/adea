@@ -188,3 +188,81 @@ export function decideRelaySession(
   writeRelayApprovals(dataDir, file)
   return true
 }
+
+/** One key the primary device's keyring lets send to this workspace, as `adea sessions` lists it. */
+export type ApprovedRelaySession = Readonly<{
+  /** The code the operator compared when approving it; `adea sessions revoke` takes it. */
+  fingerprint: string
+  kind: 'device' | 'session'
+  access: 'commands' | 'content'
+  approvedAt: string
+  revokedAt?: string
+}>
+
+function relaySessionsPath(dataDir: string): string {
+  return join(dataDir, 'cli', 'relay-sessions.json')
+}
+
+function relayRevocationsPath(dataDir: string): string {
+  return join(dataDir, 'cli', 'relay-revocations.json')
+}
+
+/**
+ * The approved sessions and machines a running `adea serve` last read from this primary device's
+ * signed keyring. Only serve writes it; it is a listing, never what grants or revokes anything.
+ */
+export function readApprovedRelaySessions(dataDir: string): ApprovedRelaySession[] {
+  const value = readJson(relaySessionsPath(dataDir)) as { sessions?: unknown } | undefined
+  if (!Array.isArray(value?.sessions)) return []
+  return value.sessions.flatMap((entry: Partial<ApprovedRelaySession> | null) =>
+    typeof entry?.fingerprint === 'string' &&
+    (entry.kind === 'device' || entry.kind === 'session') &&
+    (entry.access === 'commands' || entry.access === 'content') &&
+    typeof entry.approvedAt === 'string'
+      ? [
+          {
+            fingerprint: entry.fingerprint,
+            kind: entry.kind,
+            access: entry.access,
+            approvedAt: entry.approvedAt,
+            ...(typeof entry.revokedAt === 'string' ? { revokedAt: entry.revokedAt } : {}),
+          },
+        ]
+      : []
+  )
+}
+
+export function writeApprovedRelaySessions(
+  dataDir: string,
+  sessions: readonly ApprovedRelaySession[]
+): void {
+  writeJson(relaySessionsPath(dataDir), { sessions })
+}
+
+/**
+ * The codes the operator asked to revoke. Only `adea sessions revoke` writes it; serve revokes each
+ * one that is still approved in the keyring, so a request is never lost to a concurrent write.
+ */
+export function readRelayRevocations(dataDir: string): string[] {
+  const value = readJson(relayRevocationsPath(dataDir)) as { revoke?: unknown } | undefined
+  return Array.isArray(value?.revoke)
+    ? value.revoke.filter((code): code is string => typeof code === 'string')
+    : []
+}
+
+/**
+ * Asks serve to revoke one approved session or machine, by the code `adea sessions` lists. A code
+ * that is not approved right now asks nothing. Requests already revoked are dropped as it writes.
+ */
+export function requestRelayRevocation(dataDir: string, fingerprint: string): boolean {
+  const sessions = readApprovedRelaySessions(dataDir)
+  if (!sessions.some((entry) => entry.fingerprint === fingerprint && !entry.revokedAt)) return false
+  const open = new Set(
+    sessions.filter((entry) => !entry.revokedAt).map((entry) => entry.fingerprint)
+  )
+  const revoke = [...new Set([...readRelayRevocations(dataDir), fingerprint])].filter((code) =>
+    open.has(code)
+  )
+  writeJson(relayRevocationsPath(dataDir), { revoke })
+  return true
+}
