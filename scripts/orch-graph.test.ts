@@ -15,7 +15,6 @@ import { dirname, join, relative, resolve } from 'node:path'
 
 import { PUBLIC_ENV_NAMES } from '../apps/web/start/client-policy.mjs'
 import {
-  agentSimPackDigest,
   buildTasks,
   checkoutIdentity,
   discoverWorkspaces,
@@ -27,14 +26,11 @@ import {
 } from './orch-graph.mjs'
 
 const root = resolve(import.meta.dir, '..')
-test('uncached validation is explicit and keeps the same complete task graph', () => {
+test('uncached validation is explicit', () => {
   expect(taskCacheSetting({})).toBeUndefined()
   expect(taskCacheSetting({ ADEA_TASK_CACHE: 'default' })).toBeUndefined()
   expect(taskCacheSetting({ ADEA_TASK_CACHE: 'off' })).toBe(false)
   expect(() => taskCacheSetting({ ADEA_TASK_CACHE: 'skip' })).toThrow()
-  expect(buildTasks(root, 'same-toolchain', { ADEA_TASK_CACHE: 'off' })).toEqual(
-    buildTasks(root, 'same-toolchain', {})
-  )
 })
 const toolchain = 'test-toolchain'
 const tasks = buildTasks(root, toolchain) as Record<
@@ -152,16 +148,14 @@ describe('orch task graph mirrors the package manifests', () => {
           ? 'node scripts/orch-clean-env\\.mjs FORCE_COLOR'
           : 'env -u FORCE_COLOR'
       expect(definition.command, name).toMatch(
-        new RegExp(
-          `^ORCH_TOOLCHAIN=${toolchain}( ORCH_CHECKOUT=[0-9a-f]{16})?( ORCH_AGENT_SIM_PACK=[0-9a-z]+)? ${clean} `
-        )
+        new RegExp(`^ORCH_TOOLCHAIN=${toolchain}( ORCH_CHECKOUT=[0-9a-f]{16})? ${clean} `)
       )
     }
   })
 
   test('Windows cached tasks use the native environment launcher and fingerprint its source', () => {
-    const windows = buildTasks(root, toolchain, {}, 'win32') as typeof tasks
-    const posix = buildTasks(root, toolchain, {}, 'linux') as typeof tasks
+    const windows = buildTasks(root, toolchain, 'win32') as typeof tasks
+    const posix = buildTasks(root, toolchain, 'linux') as typeof tasks
     for (const [name, definition] of Object.entries(windows)) {
       if (!definition.cache) continue
       expect(definition.command, name).toContain('node scripts/orch-clean-env.mjs FORCE_COLOR')
@@ -256,8 +250,7 @@ describe('orch task graph mirrors the package manifests', () => {
       '!node_modules/.vite-temp',
     ])
     // The files stay inputs: only the exact directory paths are excluded.
-    for (const path of ['scripts/sync-assets.mjs', 'scripts/pack-agent-sim.mjs', 'bun.lock'])
-      expect(inputs).toContain(path)
+    for (const path of ['scripts/sync-assets.mjs', 'bun.lock']) expect(inputs).toContain(path)
     expect(inputsOf('orch:ui:build').some((input) => input.startsWith('!apps/web'))).toBe(false)
   })
 
@@ -336,20 +329,6 @@ describe('a package test task lists what its tests read outside the package', ()
   })
 })
 
-const withPack = (build: (pack: string, outside: string) => void) => {
-  const base = mkdtempSync(join(tmpdir(), 'orch-pack-link-'))
-  const pack = join(base, 'pack')
-  const outside = join(base, 'outside')
-  mkdirSync(pack)
-  mkdirSync(outside)
-  try {
-    build(pack, outside)
-  } finally {
-    rmSync(base, { recursive: true, force: true })
-  }
-}
-const digestOf = (pack: string) => agentSimPackDigest(root, { ADEA_AGENT_SIM_DIST: pack })
-
 describe('the web build declares everything it reads that no glob can see', () => {
   const web = 'orch:web:build'
   const declaredEnv = () => {
@@ -358,9 +337,8 @@ describe('the web build declares everything it reads that no glob can see', () =
     return cache.env ?? []
   }
 
-  test('every build-time public value and the Agent Sim pack path are declared env', () => {
+  test('every build-time public value is declared env', () => {
     for (const name of PUBLIC_ENV_NAMES) expect(declaredEnv(), name).toContain(name)
-    expect(declaredEnv()).toContain('ADEA_AGENT_SIM_DIST')
   })
 
   test('every module the asset staging scripts import is an input of the web build', () => {
@@ -375,43 +353,11 @@ describe('the web build declares everything it reads that no glob can see', () =
       }
     }
     visit('scripts/sync-assets.mjs')
-    expect(seen.has('scripts/pack-agent-sim.mjs')).toBe(true)
     for (const file of seen) expect(inputs.has(file), file).toBe(true)
   })
 
-  test('the pack digest is written into the web build command and follows the pack contents', () => {
-    const pack = mkdtempSync(join(tmpdir(), 'orch-pack-'))
-    try {
-      writeFileSync(join(pack, 'engine.json'), '{"version":"1.0.0"}')
-      mkdirSync(join(pack, 'nested'))
-      writeFileSync(join(pack, 'engine.js'), 'a')
-      writeFileSync(join(pack, 'nested', 'asset.bin'), 'b')
-      const env = { ADEA_AGENT_SIM_DIST: pack }
-      const first = agentSimPackDigest(root, env)
-      expect(first).toMatch(/^[0-9a-f]{16}$/)
-      expect(agentSimPackDigest(root, env)).toBe(first)
-      expect(buildTasks(root, toolchain, env)[web]!.command).toContain(
-        `ORCH_AGENT_SIM_PACK=${first} `
-      )
-
-      writeFileSync(join(pack, 'nested', 'asset.bin'), 'c')
-      expect(agentSimPackDigest(root, env)).not.toBe(first)
-      writeFileSync(join(pack, 'nested', 'asset.bin'), 'b')
-      expect(agentSimPackDigest(root, env)).toBe(first)
-      writeFileSync(join(pack, 'extra.txt'), '')
-      expect(agentSimPackDigest(root, env)).not.toBe(first)
-    } finally {
-      rmSync(pack, { recursive: true, force: true })
-    }
-  })
-
-  test('an unset pack is cached under its own digest', () => {
-    expect(agentSimPackDigest(root, {})).toBe('none')
-    expect(buildTasks(root, toolchain, {})[web]!.command).toContain('ORCH_AGENT_SIM_PACK=none ')
-  })
-
   test('only the path-sensitive web build carries its checkout identity in its cached command', () => {
-    const graph = buildTasks(root, toolchain, { ADEA_AGENT_SIM_DIST: '' }) as typeof tasks
+    const graph = buildTasks(root, toolchain) as typeof tasks
     expect(PACKAGE_RULES['apps/web']!.pathSensitive).toBe(true)
     expect(graph[web]!.command).toContain(`ORCH_CHECKOUT=${checkoutIdentity(root)} `)
     for (const [name, definition] of Object.entries(graph)) {
@@ -430,86 +376,12 @@ describe('the web build declares everything it reads that no glob can see', () =
       expect(checkoutIdentity(alias)).toBe(checkoutIdentity(root))
       expect(checkoutIdentity(other)).not.toBe(checkoutIdentity(root))
       expect(checkoutIdentity(root)).toMatch(/^[0-9a-f]{16}$/)
-      expect(buildTasks(alias, toolchain, {})[web]!.command).toBe(
-        buildTasks(root, toolchain, {})[web]!.command
+      expect(buildTasks(alias, toolchain)[web]!.command).toBe(
+        buildTasks(root, toolchain)[web]!.command
       )
     } finally {
       rmSync(base, { recursive: true, force: true })
     }
-  })
-
-  describe('links in the pack follow the staging script, which follows links and copies the rest as links', () => {
-    test('a linked engine file changes the digest when its target changes or the link is retargeted', () => {
-      withPack((pack) => {
-        writeFileSync(join(pack, 'engine.json'), '{"version":"1.0.0"}')
-        writeFileSync(join(pack, 'real-a.js'), 'a')
-        writeFileSync(join(pack, 'real-b.js'), 'a')
-        symlinkSync('real-a.js', join(pack, 'engine.js'))
-        const first = digestOf(pack)
-        expect(first).toMatch(/^[0-9a-f]{16}$/)
-
-        writeFileSync(join(pack, 'real-a.js'), 'changed')
-        const edited = digestOf(pack)
-        expect(edited).not.toBe(first)
-
-        writeFileSync(join(pack, 'real-a.js'), 'a')
-        expect(digestOf(pack)).toBe(first)
-        rmSync(join(pack, 'engine.js'))
-        symlinkSync('real-b.js', join(pack, 'engine.js'))
-        expect(digestOf(pack)).not.toBe(first)
-      })
-    })
-
-    test('a linked engine.json and a linked directory are digested through their targets', () => {
-      withPack((pack) => {
-        mkdirSync(join(pack, 'data'))
-        writeFileSync(join(pack, 'data', 'engine.json'), '{"version":"1.0.0"}')
-        writeFileSync(join(pack, 'engine.js'), 'a')
-        symlinkSync('data/engine.json', join(pack, 'engine.json'))
-        symlinkSync('data', join(pack, 'data-link'))
-        const first = digestOf(pack)
-        writeFileSync(join(pack, 'data', 'engine.json'), '{"version":"2.0.0"}')
-        expect(digestOf(pack)).not.toBe(first)
-      })
-    })
-
-    test('a link cycle inside the pack terminates', () => {
-      withPack((pack) => {
-        mkdirSync(join(pack, 'sub'))
-        writeFileSync(join(pack, 'engine.json'), '{}')
-        symlinkSync('..', join(pack, 'sub', 'up'))
-        expect(digestOf(pack)).toMatch(/^[0-9a-f]{16}$/)
-      })
-    })
-
-    test('a link that leaves the pack, or points nowhere, leaves the digest unknown and the build uncached', () => {
-      withPack((pack, outside) => {
-        writeFileSync(join(outside, 'engine.js'), 'x')
-        writeFileSync(join(pack, 'engine.json'), '{}')
-        symlinkSync(join(outside, 'engine.js'), join(pack, 'engine.js'))
-        expect(digestOf(pack)).toBeNull()
-        const definition = buildTasks(root, toolchain, { ADEA_AGENT_SIM_DIST: pack })[web]!
-        expect(definition.cache).toBe(false)
-        expect(definition.dependsOn).toContain('orch:toolchain')
-        expect(definition.command).toBe('bun run --cwd apps/web build')
-
-        rmSync(join(pack, 'engine.js'))
-        symlinkSync('missing.js', join(pack, 'engine.js'))
-        expect(digestOf(pack)).toBeNull()
-      })
-      expect(
-        agentSimPackDigest(root, { ADEA_AGENT_SIM_DIST: '/nonexistent/agent-sim-pack' })
-      ).toBeNull()
-    })
-
-    test('a pack path that is itself a link is digested through its target', () => {
-      withPack((pack, outside) => {
-        writeFileSync(join(pack, 'engine.json'), '{}')
-        const linked = join(outside, 'linked-pack')
-        symlinkSync(pack, linked)
-        expect(digestOf(linked)).toBe(digestOf(pack))
-      })
-    })
   })
 })
 

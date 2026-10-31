@@ -153,13 +153,6 @@
       "import": "./dist/virtual-unavailable.js",
       "default": "./dist/virtual-unavailable.js"
     },
-    "./virtual-view": {
-      "types": "./dist/virtual-view.d.ts",
-      "solid": "./src/virtual-view.tsx",
-      "development": "./src/virtual-view.tsx",
-      "import": "./dist/virtual-view.js",
-      "default": "./dist/virtual-view.js"
-    },
     "./virtual-room-controls": {
       "types": "./dist/virtual-room-controls.d.ts",
       "solid": "./src/virtual-room-controls.tsx",

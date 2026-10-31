@@ -146,8 +146,6 @@ function presentDesktopShellWindow(): void {
   }
 }
 
-// Optional Agent Sim engine pack directory (scripts/pack-agent-sim.mjs layout).
-
 // The installer's retained payload tar is only for Electrobun's own delta
 // updater, which Adea does not use (installer-archive.ts; updates go through
 // the framework's desktop updater). Retire the one the

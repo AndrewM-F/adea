@@ -127,10 +127,8 @@ Agent Sim is an optional online-first hosted surface. Desktop builds contain
 no Sim engine, designer entries, models, textures, or decoders. Chat and Dev
 remain in the bundled client and work independently of Sim availability.
 
-`ADEA_AGENT_SIM_DIST` is no longer supported by the client build: setting it
-fails with a migration error. The loopback server refuses the former
-`/assets/agent-sim/` mount even when a stale local pack exists. The release
-lane no longer downloads the private engine archive.
+The loopback server refuses `/assets/agent-sim/` paths, and the release lane
+never downloads the private engine archive.
 
 The client build runs `node scripts/check-desktop-sim-payload.mjs --client
 apps/web/dist-desktop/client`. The release workflow's contents gate

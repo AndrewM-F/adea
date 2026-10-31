@@ -4,25 +4,6 @@
 
 @custom-variant dark (&:is(.dark *));
 
-:root {
-  /* The Agent Sim scene layer. It sits BELOW every chrome layer on the
-   * published scale so the engine's own on-screen controls (which carry
-   * pack-internal z-indexes we do not own) can never paint over Adea
-   * surfaces. Resolved paint order, lowest first:
-   *   --z-agent-sim (5)  the agent-sim scene + its on-screen controls
-   *   --z-docked    (10) utility splitters, floating utility panes
-   *   --z-sticky    (20) global rail, sticky chrome
-   *   --z-drawer   (110) shared sheet/drawer overlays
-   *   --z-dialog   (120) dialogs, inset sheets
-   *   --z-menu     (140) dropdown/popover menus
-   *   --z-tooltip  (160) tooltips
-   *   --z-toast    (180) the published toast rung, above menus and tooltips,
-   *                      so an open dialog or menu never buries a toast
-   * `.virtual-view-engine` consumes this token to become one stacking
-   * context, confining the pack's internal z-indexes to the scene layer. */
-  --z-agent-sim: 5;
-}
-
 /* Layered overlay surfaces. The catalogue exposes an elevation ladder
    (--background < --card/--muted/--surface-sunken < --popover < --surface-hover
    < --surface-active), and each overlay family owns a rung:

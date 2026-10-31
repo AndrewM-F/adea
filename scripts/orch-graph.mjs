@@ -12,15 +12,8 @@
 // (`tsc`, `vite`) reads on its own. What `bun` loads (the script it starts, its imports, a test file, `bunfig.toml`
 // and its preload) is not seen, so every task lists those as explicit `input` globs.
 import { createHash } from 'node:crypto'
-import {
-  readdirSync,
-  readFileSync,
-  readlinkSync,
-  realpathSync,
-  existsSync,
-  statSync,
-} from 'node:fs'
-import { join, resolve, sep } from 'node:path'
+import { readdirSync, readFileSync, realpathSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
 
 import { PUBLIC_ENV_NAMES } from '../apps/web/start/client-policy.mjs'
 
@@ -91,11 +84,9 @@ export const PACKAGE_RULES = {
     // `dist/` is the build output; `public/assets` is staged by `scripts/sync-assets.mjs` on every build;
     // `cloudflare-env.d.ts` is written by `wrangler types`; `dist-desktop` is the desktop build's output.
     generated: ['dist', 'dist-desktop', 'public/assets', 'cloudflare-env.d.ts', '.assets.*'],
-    // `bun ../../scripts/sync-assets.mjs` copies these into `public/assets`, which `vite build` then reads; it
-    // imports `scripts/pack-agent-sim.mjs`, which stages the Agent Sim engine pack into the same tree.
+    // `bun ../../scripts/sync-assets.mjs` copies these into `public/assets`, which `vite build` then reads.
     build: [
       'scripts/sync-assets.mjs',
-      'scripts/pack-agent-sim.mjs',
       'packages/spatial/data/**',
       // The build creates `.wrangler`, `dist`, `cloudflare-env.d.ts` and `public/assets` itself, so the directory
       // listings of `apps/web` and `apps/web/public` differ between the run that built them and a fresh checkout
@@ -105,12 +96,9 @@ export const PACKAGE_RULES = {
       '!apps/web/public',
     ],
     // Build-time values the web build reads. `vite.config.ts` substitutes the four `ADEA_PUBLIC_*` names
-    // (`PUBLIC_ENV_NAMES`) into the browser code, and `pack-agent-sim.mjs` stages the pack at `ADEA_AGENT_SIM_DIST`.
+    // (`PUBLIC_ENV_NAMES`) into the browser code.
     // A cached task is given only the variables it declares, so an undeclared name would never reach the build.
-    buildEnv: [...PUBLIC_ENV_NAMES, 'ADEA_AGENT_SIM_DIST'],
-    // The pack is a directory outside the workspace, so its contents are not an input glob. Its digest is written
-    // into the command instead (see `agentSimPackDigest`).
-    agentSimPack: true,
+    buildEnv: [...PUBLIC_ENV_NAMES],
     // `dist` embeds the absolute paths of the checkout that built it, so its cache entry is keyed by that checkout's
     // canonical path too (`ORCH_CHECKOUT`, see `checkoutIdentity`). It then misses in every other checkout instead of
     // replaying a path that is not its own. The other packages' outputs are portable and are shared across checkouts.
@@ -215,57 +203,6 @@ const run = (workspace, script) => `bun run --cwd ${workspace.dir} ${script}`
 const group = (dependsOn) => ({ command: 'node -e 0', cache: false, dependsOn })
 
 /**
- * Content digest of the Agent Sim engine pack `ADEA_AGENT_SIM_DIST` names: `none` when it is unset, `null` when the
- * pack cannot be digested completely.
- *
- * `scripts/pack-agent-sim.mjs` copies the pack into `apps/web/public/assets/agent-sim`, and `bun` runs it, so the
- * runner sees neither the read nor a glob that could name a directory outside the workspace. The digest is part of the
- * cached command: a different pack is a different key, the same pack is a hit. A relative path is resolved against
- * `apps/web`, as `packFromEnv` resolves it against the working directory of `bun run --cwd apps/web build`.
- *
- * The staging script follows symbolic links (`stat` and `readFile` of `engine.json` and `engine.js`) and copies the
- * rest with `cp`, which keeps links as links. So a link is digested by its own text and by the file it points to, and
- * a link is accepted only when it points to a file or directory inside the pack (the pack root, its links and their
- * targets are compared by real path), where the walk digests the target's contents at its own place. A link that
- * leaves the pack, a dangling link, an unreadable entry and anything that is not a file, directory or link make the
- * digest `null`; the web build then runs uncached, because a partial digest could replay stale output.
- */
-export function agentSimPackDigest(root, env = process.env) {
-  const configured = env.ADEA_AGENT_SIM_DIST
-  if (!configured) return 'none'
-  const hash = createHash('sha256')
-  try {
-    const pack = realpathSync(resolve(root, 'apps/web', configured))
-    const inside = (path) => path === pack || path.startsWith(`${pack}${sep}`)
-    const walk = (directory) => {
-      for (const entry of readdirSync(directory, { withFileTypes: true }).toSorted((a, b) =>
-        a.name < b.name ? -1 : 1
-      )) {
-        const path = join(directory, entry.name)
-        const name = path.slice(pack.length)
-        if (entry.isSymbolicLink()) {
-          if (!inside(realpathSync(path))) return false
-          hash.update(`link\0${name}\0${readlinkSync(path)}\0`)
-        } else if (entry.isDirectory()) {
-          hash.update(`dir\0${name}\0`)
-          if (!walk(path)) return false
-        } else if (entry.isFile()) {
-          hash.update(`file\0${name}\0${statSync(path).size}\0`)
-          hash.update(readFileSync(path))
-        } else {
-          return false
-        }
-      }
-      return true
-    }
-    if (!walk(pack)) return null
-  } catch {
-    return null
-  }
-  return hash.digest('hex').slice(0, 16)
-}
-
-/**
  * The canonical path of the checkout, hashed: the identity a path-sensitive task carries in its command, so that its
  * cache entry is valid for this checkout only. Changing the checkout's location changes the identity.
  */
@@ -279,7 +216,7 @@ const hasViteBuild = (workspace) => /\bvite build\b/.test(workspace.scripts.buil
  * `toolchainId` names Node, Bun and the platform (the framework's `toolchain-identity`): it is written into every cached command so
  * a different toolchain is a different key. `orch:toolchain` checks it on every invocation.
  */
-export function buildTasks(root, toolchainId, env = process.env, platform = process.platform) {
+export function buildTasks(root, toolchainId, platform = process.platform) {
   const workspaces = discoverWorkspaces(root)
   const byName = new Map(workspaces.map((workspace) => [workspace.name, workspace]))
   const cached = (command, dependsOn, cache) => {
@@ -328,32 +265,15 @@ export function buildTasks(root, toolchainId, env = process.env, platform = proc
 
     if (has(workspace, 'build')) {
       const name = taskName(workspace, 'build')
-      const packDigest = rule.agentSimPack ? agentSimPackDigest(root, env) : undefined
-      tasks[name] =
-        packDigest === null
-          ? {
-              command: run(workspace, 'build'),
-              dependsOn: ['orch:toolchain', ...buildDeps],
-              cache: false,
-            }
-          : cached(run(workspace, 'build'), buildDeps, {
-              unsetEnv: rule.buildUnsetEnv,
-              prefix: [
-                rule.pathSensitive ? `ORCH_CHECKOUT=${checkoutIdentity(root)}` : '',
-                packDigest === undefined ? '' : `ORCH_AGENT_SIM_PACK=${packDigest}`,
-              ]
-                .filter(Boolean)
-                .join(' '),
-              input: [
-                ...own(workspace, { includeDist: false }),
-                ...builtInputs,
-                ...(rule.build ?? []),
-              ],
-              rest: {
-                output: [`${workspace.dir}/dist/**`],
-                env: [...viteEnv, ...(rule.buildEnv ?? [])],
-              },
-            })
+      tasks[name] = cached(run(workspace, 'build'), buildDeps, {
+        unsetEnv: rule.buildUnsetEnv,
+        prefix: rule.pathSensitive ? `ORCH_CHECKOUT=${checkoutIdentity(root)}` : '',
+        input: [...own(workspace, { includeDist: false }), ...builtInputs, ...(rule.build ?? [])],
+        rest: {
+          output: [`${workspace.dir}/dist/**`],
+          env: [...viteEnv, ...(rule.buildEnv ?? [])],
+        },
+      })
       all.build.push(name)
     }
     if (has(workspace, 'typecheck')) {

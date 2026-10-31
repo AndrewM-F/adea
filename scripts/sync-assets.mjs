@@ -59,8 +59,3 @@ await rename(stagingAssets, publicAssets)
 await rm(backupAssets, { recursive: true, force: true })
 
 console.log(`Synced HQ scene manifests to ${publicAssets}`)
-
-// Retain the former staging entry as a migration guard: an old environment
-// must fail rather than silently reintroduce the private engine into a client.
-const { packFromEnv } = await import('./pack-agent-sim.mjs')
-await packFromEnv()

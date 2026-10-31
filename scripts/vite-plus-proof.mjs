@@ -41,8 +41,8 @@ export function parseVpOutput(output) {
  * that stops caching a build. Deriving the expectation keeps the qualification
  * honest — a literal would keep asserting a number the graph no longer has.
  */
-export function graphExpectation(root, toolchainId, env = process.env) {
-  const tasks = buildTasks(root, toolchainId, env)
+export function graphExpectation(root, toolchainId) {
+  const tasks = buildTasks(root, toolchainId)
   const group = tasks[TASK]
   if (!group) throw new Error(`the build graph has no ${TASK} task`)
   const names = (group.dependsOn ?? []).filter((name) => tasks[name]?.cache !== false)
@@ -107,8 +107,8 @@ const withDist = (root) =>
  * These are the outputs the qualification owns. Nothing else is read, compared or
  * removed: a file outside them belongs to the workspace, not to the cache.
  */
-export function ownedOutputs(root, toolchainId, env = process.env) {
-  const tasks = buildTasks(root, toolchainId, env)
+export function ownedOutputs(root, toolchainId) {
+  const tasks = buildTasks(root, toolchainId)
   const group = tasks[TASK]
   const names = (group?.dependsOn ?? []).filter((name) => tasks[name]?.cache !== false)
   const directories = new Set()
@@ -132,10 +132,10 @@ function ownedFiles(root, directory) {
 }
 
 /** The manifest of exactly the declared owned outputs. */
-export function ownedOutputManifest(root, toolchainId, env = process.env) {
+export function ownedOutputManifest(root, toolchainId) {
   const hash = createHash('sha256')
   const files = []
-  for (const directory of ownedOutputs(root, toolchainId, env))
+  for (const directory of ownedOutputs(root, toolchainId))
     for (const file of ownedFiles(root, directory)) {
       const bytes = readFileSync(join(root, file))
       hash.update(`${file}\0`)
@@ -146,7 +146,7 @@ export function ownedOutputManifest(root, toolchainId, env = process.env) {
   return {
     sha: hash.digest('hex'),
     count: files.length,
-    outputs: ownedOutputs(root, toolchainId, env),
+    outputs: ownedOutputs(root, toolchainId),
     files,
   }
 }
@@ -158,9 +158,9 @@ export function ownedOutputManifest(root, toolchainId, env = process.env) {
  * the workspace's own files are never touched. The count of the removed files is
  * returned, so a caller can tell a cleared tree from one that had no outputs.
  */
-export function clearOwnedOutputs(root, toolchainId, env = process.env) {
+export function clearOwnedOutputs(root, toolchainId) {
   let removed = 0
-  for (const directory of ownedOutputs(root, toolchainId, env)) {
+  for (const directory of ownedOutputs(root, toolchainId)) {
     for (const file of ownedFiles(root, directory)) {
       rmSync(join(root, file), { force: true })
       removed += 1

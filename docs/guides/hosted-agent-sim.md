@@ -136,9 +136,7 @@ an expired-session refusal followed by a fresh launch, and a fresh Sim launch af
 
 ## Desktop payload proof
 
-`pack-agent-sim.mjs` is now a migration refusal: legacy `ADEA_AGENT_SIM_DIST`
-configuration fails instead of staging a pack. Asset sync emits only the tracked
-scene manifests. The desktop loopback server refuses the former engine mount.
+Asset sync emits only the tracked scene manifests. The desktop loopback server refuses the former engine mount.
 The client build checks its output with `check-desktop-sim-payload.mjs --client`;
 the release workflow checks the inner installed archive with `--archive` before
 publication. Existing published installers are not changed by this source patch.

@@ -1,15 +1,6 @@
 import { isSerializedSimCharacter } from './sim-bridge/character'
 
 export * from './asset-manifests'
-export {
-  agentSimEngineManifestUrl,
-  isLocalDevHost,
-  isOfficialAgentSimWebOrigin,
-  parseAgentSimEngineManifest,
-  OFFICIAL_AGENT_SIM_WEB_HOSTS,
-  type AgentSimEngineManifest,
-  type AgentSimEngineSurface,
-} from './engine'
 export { hqHomeManifest, hqWorkManifest } from './manifests'
 export {
   appRouteHref,

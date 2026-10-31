@@ -12,8 +12,6 @@ package.
   `SceneStartPosition`, assigned-props manifests, static-field asset URLs.
 - `manifests.ts`: `hqHomeManifest` / `hqWorkManifest` mount constants (mirrors
   the engine's room layout; the engine is source of truth).
-- `engine.ts`: agent-sim engine manifest discovery and validation
-  (`parseAgentSimEngineManifest`, official web hosts).
 - `scene-spawn.ts`: cross-app spawn encode/parse and portal URL helpers.
 - `telemetry.ts`: `ScenePerformanceReport` schema, validation, envelope, and
   navigation instrumentation.
@@ -23,9 +21,7 @@ package.
   engine's `scenes/sim/assets/`; staged into the web public dir by
   `scripts/sync-assets.mjs`.
 
-The engine manifest validator requires a nonempty version and a same-origin
-JavaScript entry URL. Its version is diagnostic; it does not enforce API or
-version-range compatibility or verify entry bytes. Tracked scene data is a
+Tracked scene data is a
 public mirror, not proof that every file matches a particular private source
 revision or distributed pack. Manifest and payload acceptance need separate
 checks against the intended pack.

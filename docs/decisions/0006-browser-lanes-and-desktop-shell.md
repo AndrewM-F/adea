@@ -126,10 +126,9 @@ workspace entry/onboarding modules. Variant rationale and rejected alternatives:
 That single client is Solid as of M6 ([0007](./0007-solid-tanstack-start.md));
 the pipeline, origins, and the no-second-client rule are unchanged. The shell
 also fronts the client's cloud traffic: `/api/*` is proxied same-origin to the
-canonical cloud origin (`apps/desktop/shell/src/cloud-proxy.ts`), and an
-optional Agent Sim engine pack (`ADEA_AGENT_SIM_DIST`,
-`apps/desktop/shell/src/agent-sim-assets.ts`) is served at
-`/assets/agent-sim/*` so the entitlement gate resolves outside packaged builds.
+canonical cloud origin (`apps/desktop/shell/src/cloud-proxy.ts`). Agent Sim is
+not served by the shell: it is a separately hosted frame
+([hosted Agent Sim guide](../guides/hosted-agent-sim.md)).
 
 ## Prior art (verified against installed apps, 2026-09-12)
 

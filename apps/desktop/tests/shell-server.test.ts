@@ -1,12 +1,11 @@
 // The shell's loopback server helpers: the same-origin cloud proxy and the
 // retired Agent Sim engine mount. These run in Bun's test runner inside the
 // desktop lane they serve.
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { agentSimResponse } from '../shell/src/agent-sim-assets'
 import { cloudProxyRequest, proxyCloudRequest, resolveCloudOrigin } from '../shell/src/cloud-proxy'
 
 describe('cloud proxy', () => {
@@ -98,35 +97,5 @@ describe('cloud proxy', () => {
     } finally {
       globalThis.fetch = original
     }
-  })
-})
-
-describe('agent sim mount', () => {
-  const packRoot = mkdtempSync(join(tmpdir(), 'adea-agent-sim-'))
-
-  beforeAll(() => {
-    mkdirSync(join(packRoot, 'models'), { recursive: true })
-    writeFileSync(join(packRoot, 'engine.json'), JSON.stringify({ version: '0.11.0' }))
-    writeFileSync(join(packRoot, 'engine.js'), 'export const mount = () => ({})\n')
-    writeFileSync(join(packRoot, 'models', 'scene.glb'), new Uint8Array([1, 2, 3]))
-  })
-
-  afterAll(() => {
-    rmSync(packRoot, { force: true, recursive: true })
-  })
-
-  test('refuses a present legacy pack without serving any private bytes', async () => {
-    for (const path of ['engine.json', 'engine.js', 'models/scene.glb', '../engine.js']) {
-      const response = await agentSimResponse(`/assets/agent-sim/${path}`, packRoot)
-      expect(response.status).toBe(404)
-      expect(await response.text()).toBe('')
-      expect(response.headers.get('cache-control')).toBe('no-store')
-    }
-  })
-
-  test('refuses an absent pack with the same response', async () => {
-    expect((await agentSimResponse('/assets/agent-sim/engine.json', '/never-read')).status).toBe(
-      404
-    )
   })
 })

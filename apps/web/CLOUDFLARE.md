@@ -184,9 +184,8 @@ origin behind a session gate; see
 [`docs/guides/hosted-agent-sim.md`](../../docs/guides/hosted-agent-sim.md) for the
 launch, session and private-asset boundaries.
 
-- **No engine in the build:** `scripts/pack-agent-sim.mjs` is a migration
-  refusal. Setting `ADEA_AGENT_SIM_DIST` fails the build instead of staging a
-  pack, and `/assets/agent-sim/` is not a mount of this app.
+- **No engine in the build:** asset sync stages scene manifests only, and
+  `/assets/agent-sim/` is not a mount of this app.
 - **Hosted surface:** the HQ, room designer and character designer entries
   launch through `POST /api/sim/launch`. The production route issues nothing
   until an entitlement authority and `ADEA_SIM_ORIGIN` are installed, and a
