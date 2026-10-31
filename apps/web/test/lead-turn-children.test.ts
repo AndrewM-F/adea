@@ -351,3 +351,10 @@ test('page decoder refuses repeat cursors, out-of-order pages, and excess reques
   expect(() => projectLeadTurnChildrenPage(page([child(1), child(0)]), {})).toThrow()
   expect(() => projectLeadTurnChildrenPage(page([child(0), child(1)]), { limit: 1 })).toThrow()
 })
+
+test("a child's own session passes through once the control plane reports one, and only then", () => {
+  const withSession = { ...child(0), runtimeSessionId: `ses_${'2'.repeat(26)}` }
+  const projected = projectLeadTurnChildrenPage(page([withSession, child(1)]), {}).page
+  expect(projected.children[0]!.runtimeSessionId).toBe(`ses_${'2'.repeat(26)}`)
+  expect('runtimeSessionId' in projected.children[1]!).toBe(false)
+})

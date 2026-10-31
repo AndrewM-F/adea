@@ -19,6 +19,8 @@ export function LeadChildJobs(props: {
   intentId: string
   /** Re-read while the lead is live; a finished lead is read once. */
   live: boolean
+  /** Opens a child's own session in Dev, the same way the lead's thread does. */
+  onOpenSession?: (runtimeSessionId: string) => void
 }) {
   const [read, setRead] = createSignal<LeadChildJobsRead | null>(null)
   const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set())
@@ -108,6 +110,18 @@ export function LeadChildJobs(props: {
                   <li class="flex flex-wrap items-center gap-2">
                     <span>{row.role}</span>
                     <Badge variant="outline">{leadChildStateLabel(row.state)}</Badge>
+                    <Show when={props.onOpenSession && row.runtimeSessionId}>
+                      {(runtimeSessionId) => (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Open job in Dev: ${row.role}`}
+                          onClick={() => props.onOpenSession?.(runtimeSessionId())}
+                        >
+                          Open in Dev
+                        </Button>
+                      )}
+                    </Show>
                     <Button
                       size="sm"
                       variant="outline"

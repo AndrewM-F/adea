@@ -39,6 +39,18 @@ describe('lead child job controls', () => {
     expect(rows[3]!.cancel).toMatchObject({ reason: expect.stringContaining('in flight') })
   })
 
+  test("a job's own session rides on its row only once the machine reports one", () => {
+    const rows = leadChildJobRows(
+      [
+        child({ runtimeSessionId: 'session-child' }),
+        child({ delegationId: `dlg_${'1'.repeat(26)}` }),
+      ],
+      new Set()
+    )
+    expect(rows[0]!.runtimeSessionId).toBe('session-child')
+    expect('runtimeSessionId' in rows[1]!).toBe(false)
+  })
+
   test('an unavailable read carries no empty set', () => {
     expect(
       leadChildJobsRead({

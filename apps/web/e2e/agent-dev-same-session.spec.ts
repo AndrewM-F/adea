@@ -38,7 +38,7 @@ test('a lead thread opened from Agent view is the same RuntimeSession in Dev cha
   page,
 }) => {
   const errors = await mount(page)
-  const { lead, earlier } = await ids(page)
+  const { lead, earlier, child } = await ids(page)
 
   const threads = page.getByRole('complementary', { name: 'Threads' })
   const leadThread = threads.getByRole('region', { name: 'Lead thread' })
@@ -76,6 +76,15 @@ test('a lead thread opened from Agent view is the same RuntimeSession in Dev cha
   await expect(page.getByRole('heading', { name: 'Earlier turn session' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Lead turn session' })).toHaveCount(0)
 
+  // A child job of the lead opens its own session, not the lead's.
+  await page.getByRole('button', { name: 'Back to Agent view' }).click()
+  const childJobs = threads.getByRole('list', { name: 'Child jobs of this lead turn' })
+  await expect(childJobs).toContainText('reviewer')
+  await childJobs.getByRole('button', { name: 'Open job in Dev: reviewer' }).click()
+  await expect(dev).toHaveAttribute('data-runtime-session-id', child)
+  await expect(page.getByRole('heading', { name: 'Child job session' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Lead turn session' })).toHaveCount(0)
+
   // And back to the lead: the same session again, with its draft.
   await page.getByRole('button', { name: 'Back to Agent view' }).click()
   await threads
@@ -86,10 +95,13 @@ test('a lead thread opened from Agent view is the same RuntimeSession in Dev cha
   await expect(page.getByRole('heading', { name: 'Lead turn session' })).toBeVisible()
 
   // Reading status and opening sessions started nothing: Agent view only read the conversation's
-  // turns, Dev only listed and attached, and no hosted authority was asked for anything.
+  // turns, the lead's events and its child jobs, Dev only listed and attached, and no hosted
+  // authority was asked for anything.
   snapshot = await report(page)
   expect(snapshot.refused).toEqual([])
-  expect(new Set(snapshot.agentCalls)).toEqual(new Set(['getChannelLeadTurns']))
+  expect(new Set(snapshot.agentCalls)).toEqual(
+    new Set(['getChannelLeadTurns', 'leadTurnEvents', 'getLeadTurnChildren'])
+  )
   expect(snapshot.devCalls.length).toBeGreaterThan(0)
   expect(snapshot.devCalls).toContain('dev.session.list')
   expect(

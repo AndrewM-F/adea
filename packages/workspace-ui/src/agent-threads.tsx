@@ -299,6 +299,7 @@ export function AgentThreads(props: {
                     workspaceId={props.workspaceId!}
                     intentId={current().intentId}
                     live={live()}
+                    onOpenSession={props.onOpenSession}
                   />
                 </Show>
                 <Show when={turns().length > 1}>

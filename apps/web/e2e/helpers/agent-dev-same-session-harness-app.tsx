@@ -2,7 +2,7 @@ import '../../src/start/globals.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { createSignal, Match, Switch } from 'solid-js'
 import { render } from 'solid-js/web'
-import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
+import type { AgentHqApiClient, ApiLeadTurnChild, ApiLeadTurnStatus } from '@adea-ai/api-client'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { DevCommand, RuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
 import { AgentThreads, type AgentThreadsPort } from '@adea-ai/workspace-ui/agent-threads'
@@ -26,30 +26,56 @@ const scope: Scope = {
 const projectId = '00000000-0000-4000-8000-000000000004'
 const leadSessionId = '00000000-0000-4000-8000-000000000005'
 const earlierSessionId = '00000000-0000-4000-8000-000000000006'
+const childSessionId = '00000000-0000-4000-8000-000000000009'
 const channelId = 'channel-octy'
 
-const sessions: RuntimeSession[] = [leadSessionId, earlierSessionId].map((id, index) => ({
-  id,
-  scope,
-  projectId,
-  repoId: '00000000-0000-4000-8000-000000000007',
-  worktreeId: '00000000-0000-4000-8000-000000000008',
-  displayName: index === 0 ? 'Lead turn session' : 'Earlier turn session',
-  lifecycle: 'active',
-  archived: false,
-  projection: 'structured',
-  generation: 3,
-  version: 2,
-}))
+const SESSION_NAMES = ['Lead turn session', 'Earlier turn session', 'Child job session']
+const sessions: RuntimeSession[] = [leadSessionId, earlierSessionId, childSessionId].map(
+  (id, index) => ({
+    id,
+    scope,
+    projectId,
+    repoId: '00000000-0000-4000-8000-000000000007',
+    worktreeId: '00000000-0000-4000-8000-000000000008',
+    displayName: SESSION_NAMES[index],
+    lifecycle: 'active',
+    archived: false,
+    projection: 'structured',
+    generation: 3,
+    version: 2,
+  })
+)
 
-const turn = (intentId: string, runtimeSessionId: string): ApiLeadTurnStatus => ({
+const turn = (
+  intentId: string,
+  runtimeSessionId: string,
+  dispatchId?: string
+): ApiLeadTurnStatus => ({
   schemaVersion: 'adea-lead-turn/v1',
   intentId,
   messageId: `message-${intentId}`,
   state: 'completed',
   availability: 'available',
   runtimeSessionId,
+  ...(dispatchId ? { dispatchId } : {}),
 })
+const leadDispatchId = `dispatch_${'a'.repeat(32)}`
+
+/** The lead's one child job, which runs in its own RuntimeSession on the machine. */
+const child: ApiLeadTurnChild = {
+  delegationId: 'delegation-reviewer',
+  childExecutionId: 'exe_child',
+  childAttemptId: 'att_child',
+  runtimeSessionId: childSessionId,
+  role: 'reviewer',
+  state: 'completed',
+  awaitingInput: false,
+  stopRequested: false,
+  acceptedAt: '2026-10-31T00:00:00Z',
+  updatedAt: '2026-10-31T00:01:00Z',
+  revision: 2,
+  outcome: { state: 'completed', publication: { status: 'published' } },
+}
 
 const devCalls: string[] = []
 const agentCalls: string[] = []
@@ -135,23 +161,48 @@ const runtime: DevRuntimeService = {
   }),
 }
 
-/** Agent view's Threads port: it may only read the conversation's turns. */
+/**
+ * Agent view's Threads port: it may only read — the conversation's turns, the lead's events, and
+ * the lead's child jobs.
+ */
 const agentPort = new Proxy({} as AgentThreadsPort, {
   get(_target, name) {
     if (name === 'then') return undefined
-    return async (workspaceId: string, channel: string) => {
+    if (name === 'leadTurnEvents')
+      return (workspaceId: string, request: { dispatchId: string }) => {
+        agentCalls.push('leadTurnEvents')
+        if (workspaceId !== scope.workspaceId || request.dispatchId !== leadDispatchId)
+          refused.push('leadTurnEvents')
+        return { events: async () => ({ events: [], nextSeq: 0, complete: true }) }
+      }
+    return async (workspaceId: string, second: string) => {
       agentCalls.push(String(name))
       if (
-        name !== 'getChannelLeadTurns' ||
-        workspaceId !== scope.workspaceId ||
-        channel !== channelId
-      ) {
-        refused.push(String(name))
-        throw new Error(`Unexpected Agent view call: ${String(name)}`)
-      }
-      return {
-        leadTurns: [turn('intent-lead', leadSessionId), turn('intent-earlier', earlierSessionId)],
-      }
+        name === 'getChannelLeadTurns' &&
+        workspaceId === scope.workspaceId &&
+        second === channelId
+      )
+        return {
+          leadTurns: [
+            turn('intent-lead', leadSessionId, leadDispatchId),
+            turn('intent-earlier', earlierSessionId),
+          ],
+        }
+      if (
+        name === 'getLeadTurnChildren' &&
+        workspaceId === scope.workspaceId &&
+        second === 'intent-lead'
+      )
+        return {
+          childObservations: {
+            availability: 'available',
+            children: [child],
+            totalChildren: 1,
+            complete: true,
+          },
+        }
+      refused.push(String(name))
+      throw new Error(`Unexpected Agent view call: ${String(name)}`)
     }
   },
 })
@@ -250,7 +301,7 @@ render(
 )
 
 window.agentDevSameSession = {
-  ids: { lead: leadSessionId, earlier: earlierSessionId },
+  ids: { lead: leadSessionId, earlier: earlierSessionId, child: childSessionId },
   saveDraft: (runtimeSessionId: string, draft: string) =>
     host.setDraft(
       scope,
@@ -279,7 +330,7 @@ window.agentDevSameSession = {
 declare global {
   interface Window {
     agentDevSameSession: {
-      ids: { lead: string; earlier: string }
+      ids: { lead: string; earlier: string; child: string }
       saveDraft(runtimeSessionId: string, draft: string): unknown
       report(): {
         devCalls: string[]

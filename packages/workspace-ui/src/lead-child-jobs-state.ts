@@ -23,6 +23,8 @@ export type LeadChildJobRow = Readonly<{
   delegationId: string
   role: string
   state: ApiLeadTurnChild['state']
+  /** The child's own session, for Dev to open; absent until the child has one. */
+  runtimeSessionId?: string
   /** Present only while the job can be cancelled from here. */
   cancel: Readonly<{ available: true }> | Readonly<{ available: false; reason: string }>
 }>
@@ -54,6 +56,7 @@ export function leadChildJobRows(
       delegationId: child.delegationId,
       role: child.role,
       state: child.state,
+      ...(child.runtimeSessionId ? { runtimeSessionId: child.runtimeSessionId } : {}),
       cancel: reason === undefined ? { available: true } : { available: false, reason },
     }
   })

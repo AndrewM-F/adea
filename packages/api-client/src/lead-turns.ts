@@ -114,6 +114,8 @@ export type ApiLeadTurnChild = Readonly<{
   delegationId: string
   childExecutionId: string
   childAttemptId?: string
+  /** The child attempt's own RuntimeSession on its machine, which Dev opens; absent until it starts. */
+  runtimeSessionId?: string
   role: string
   state:
     | 'requested'

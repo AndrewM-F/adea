@@ -26,6 +26,7 @@ export function projectLeadTurnChild(child: SdkLeadChild): ApiLeadTurnChild {
     delegationId: child.delegationId,
     childExecutionId: child.childExecutionId,
     ...(child.childAttemptId ? { childAttemptId: child.childAttemptId } : {}),
+    ...(child.runtimeSessionId ? { runtimeSessionId: child.runtimeSessionId } : {}),
     role: child.role,
     state: child.state,
     awaitingInput: child.awaitingInput,
