@@ -451,6 +451,96 @@ describe('adea serve', () => {
     expect(plain[0]!.runtime).toBeUndefined()
   })
 
+  test('enrolls this machine with public keys and a proof only: no secret reaches Adea', async () => {
+    // #188: enrollment proves possession of the device key and sends no secret to Adea. Every
+    // request serve makes is captured, with a provider key and the device seed in the store.
+    const seed = Buffer.alloc(32, 9)
+    const identity = derivePiDeviceIdentity(seed)
+    const providerKey = 'sk-canary-provider-key-0123456789abcdef'
+    const nodeRef = 'rnr_01JABCDEF0123456789ABCDEFJ'
+    const sent: Array<{ url: string; headers: string; body: string }> = []
+    const cloud = (async (url: string, init?: RequestInit) => {
+      sent.push({
+        url,
+        headers: JSON.stringify(Object.fromEntries(new Headers(init?.headers).entries())),
+        body: typeof init?.body === 'string' ? init.body : String(init?.body ?? ''),
+      })
+      return url.endsWith('/runtime-nodes')
+        ? Response.json({ challenge: { challengeId: 'chal-canary', nonce: 'nonce-canary' } })
+        : Response.json({
+            node: {
+              id: 'node-canary',
+              controlPlaneRuntimeNodeRefId: nodeRef,
+              pairingState: 'paired',
+              keys: [
+                {
+                  keyId: '7a1c2f9e-5d4b-4c3a-9b8a-7f6e5d4c3b2a',
+                  role: 'signing',
+                  publicKey: identity.signingPublicKey,
+                  retiredAt: null,
+                },
+              ],
+            },
+            piHost: {
+              controlPlaneWorkspaceId: 'wsp_01JABCDEF0123456789ABCDEFK',
+              assertionIssuer: `https://runtime-nodes.adea.invalid/${nodeRef}`,
+              relay: {
+                principalId: 'user:user-1',
+                primaryDeviceId: nodeRef,
+                primarySigningPublicKey: identity.signingPublicKey,
+              },
+            },
+          })
+    }) as unknown as typeof fetch
+    const dataDir = scratch()
+    const bundle = join(dataDir, 'pi-host.js')
+    writeFileSync(bundle, 'console.log("pi-host")')
+    const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    store.set('com.adea.provider', 'openai', Buffer.from(providerKey))
+    saveCliSession(store, SESSION)
+    writeCliConfig(dataDir, { workspaceId: WORKSPACE })
+    const handle = startServe({
+      dataDir,
+      cloudOrigin: 'https://adea.example',
+      store,
+      bundle: { path: bundle, sha256 },
+      softwareVersion: CLI_VERSION,
+      log: () => {},
+      fetchImpl: cloud,
+      start: {
+        host: () => ({ stop: () => {}, ready: () => true, recheck: () => undefined }),
+        relay: () => ({ stop: () => {} }),
+        keyring: async () => 'published',
+      },
+    })
+    try {
+      expect(await handle.reconcile()).toBe('running')
+    } finally {
+      handle.stop()
+    }
+    const pair = sent.find((request) => request.url.endsWith('/runtime-nodes/pair'))
+    expect(pair).toBeDefined()
+    // Possession: the pairing carries the challenge, a signature and the public signing key.
+    const body = JSON.parse(pair!.body) as Record<string, unknown>
+    expect(body.challengeId).toBe('chal-canary')
+    expect(typeof body.signature).toBe('string')
+    expect(JSON.stringify(body.keys)).toContain(identity.signingPublicKey)
+    // The capture sees credentials: the only one sent is the session Adea itself issued.
+    expect(JSON.stringify(sent).includes(SESSION.credential)).toBe(true)
+    // No secret: neither the seed (in any encoding) nor the provider key appears anywhere.
+    const everything = JSON.stringify(sent)
+    for (const secret of [
+      seed.toString('hex'),
+      seed.toString('base64'),
+      seed.toString('base64url'),
+      providerKey,
+      Buffer.from(providerKey).toString('base64'),
+    ])
+      expect(everything).not.toContain(secret)
+  })
+
   test('says what the operator can do for each status', () => {
     expect(serveStatusLine('pairing_revoked')).toContain('revoked')
     expect(serveStatusLine('pairing_unreachable')).toContain('retrying')
