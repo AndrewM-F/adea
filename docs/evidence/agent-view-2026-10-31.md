@@ -10,15 +10,16 @@ below ran locally on the exact commits named. Offline CI evidence lives under
 
 ## What shipped
 
-| Area                                                                                                                                                       | Where                          | Landed on main  |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ | --------------- |
-| Chat view renamed Agent view (`?view=agent`), conversations-only left sidebar, Octy first                                                                  | #1815                          | yes             |
-| Threads right sidebar: newest lead turn, its child jobs with cancel, earlier turns newest first, open state per device                                     | #1815, #1854 line (`e2f743b6`) | yes, `5e611d0e` |
-| Lead turn live progress, question answering (eligible only, 16,384-character limit, answered and expired states)                                           | #1854 line                     | yes, `5e611d0e` |
-| Newest-first transcript with older-history paging through `MessageScroller`                                                                                | wip-paging2 (`14ced187`)       | yes, `5e611d0e` |
-| Relay approval cards in Threads for another of the person's machines, their own browser or phone, and a member, plus a count on a closed Threads toggle    | `a6df1d73`                     | yes, `f82e6ff0` |
-| Browser history-access notice: while the main machine has not approved this browser, Threads says so above every thread and links to Workspace connections | `claude/agent-view-qual`       | queued          |
-| Dev view session Terminal/Chat toggle                                                                                                                      | #1815                          | yes             |
+| Area                                                                                                                                                       | Where                                   | Landed on main  |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | --------------- |
+| Chat view renamed Agent view (`?view=agent`), conversations-only left sidebar, Octy first                                                                  | #1815                                   | yes             |
+| Threads right sidebar: newest lead turn, its child jobs with cancel, earlier turns newest first, open state per device                                     | #1815, #1854 line (`e2f743b6`)          | yes, `5e611d0e` |
+| Lead turn live progress, question answering (eligible only, 16,384-character limit, answered and expired states)                                           | #1854 line                              | yes, `5e611d0e` |
+| Newest-first transcript with older-history paging through `MessageScroller`                                                                                | wip-paging2 (`14ced187`)                | yes, `5e611d0e` |
+| Relay approval cards in Threads for another of the person's machines, their own browser or phone, and a member, plus a count on a closed Threads toggle    | `a6df1d73`                              | yes, `f82e6ff0` |
+| Browser history-access notice: while the main machine has not approved this browser, Threads says so above every thread and links to Workspace connections | `claude/agent-view-qual`                | queued          |
+| Dev view session Terminal/Chat toggle                                                                                                                      | #1815                                   | yes             |
+| Machine picker at the top of Threads, and the chosen machine's offline or unavailable line above the Octy composer (#186, #187)                            | `claude/machine-picker2`, on `093d9c09` | queued          |
 
 The desktop side of relay approvals (`services.relayApprovals`, the shell queue and commands) is
 the Pi thread's bundle `bb5c5b1b`, which supersedes draft #1871. Until it lands, the cards never
@@ -42,10 +43,7 @@ appear on the desktop, because nothing supplies the service there.
 
 - `bun run typecheck` and `bun run lint` (oxlint and knip) pass.
 - `packages/workspace-ui`: 606 tests pass. `packages/dev-view`: 1,314 tests pass (on `a6df1d73`).
-- The new Threads browser tests pass 5 of 6 with `--repeat-each=2`. The one failure, and the
-  same failures in four existing Agent view tests, come from an intermittent empty message body
-  that first appears at `68e258a4` (the sealed-bodies squash). It does not happen at `83ced956`
-  or `f82e6ff0`. It is reported to the encryption thread, which owns that path.
+- An intermittent empty message body in the Agent view browser tests came from `68e258a4` and was fixed by `b10ab0b4`. With it, the Threads and "open direct conversation in Agent view" tests pass 8 of 8.
 
 ## Still open
 
