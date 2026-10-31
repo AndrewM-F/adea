@@ -84,7 +84,7 @@ const DevProjectSettingsDialog = lazy(() =>
 const loadActions = () => import('./dev-nav-actions')
 
 /** Leaf status follows harness runs; the poll stops while the window is hidden. */
-export const DEV_NAV_POLL_MS = 30_000
+const DEV_NAV_POLL_MS = 30_000
 const DIFF_INVALIDATION_DEBOUNCE_MS = 500
 
 /**

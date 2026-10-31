@@ -6,7 +6,7 @@
 // `src/shared/map-with-concurrency.ts`, pinned revision 403b62a8d8fa6e896a93acc4c15405be0f0b7dc7,
 // MIT License. Copyright (c) 2026 Stably AI, Inc.
 
-export function concurrencyWorkerCount(limit: number, itemCount: number): number {
+function concurrencyWorkerCount(limit: number, itemCount: number): number {
   return Math.max(1, Math.min(limit, itemCount))
 }
 

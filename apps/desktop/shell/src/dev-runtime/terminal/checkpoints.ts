@@ -37,7 +37,7 @@ import {
   listSealedSegments,
 } from './retention'
 
-export const SEGMENT_FORMAT_VERSION = 1
+const SEGMENT_FORMAT_VERSION = 1
 const SEGMENT_MAGIC = 'ADT1'
 
 export type CheckpointError = Readonly<{
@@ -118,7 +118,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
  * Enforcing the shape here is the containment proof for every path this
  * module derives: a hostile ID can never escape the runtime root.
  */
-export function assertTerminalId(terminalId: string): string {
+function assertTerminalId(terminalId: string): string {
   if (!UUID_PATTERN.test(terminalId)) {
     throw new TypeError(`terminal id is not an opaque UUID: shape rejected`)
   }

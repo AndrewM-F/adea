@@ -95,7 +95,7 @@ function consequence(
  * Facts that lose work or leave the machine in a sensitive state. The
  * classification is presentation only: the blockers below remain the gate.
  */
-export function cleanupConsequences(facts: CleanupFacts): CleanupConsequence[] {
+function cleanupConsequences(facts: CleanupFacts): CleanupConsequence[] {
   const list: CleanupConsequence[] = []
   if (facts.dirty) {
     list.push(consequence('uncommitted_changes', 'uncommitted changes', true))
@@ -154,9 +154,7 @@ export function cleanupConsequences(facts: CleanupFacts): CleanupConsequence[] {
 }
 
 /** The removal-side consequences of the steps actually selected. */
-export function cleanupStepConsequences(
-  selectedSteps: readonly CleanupStepKind[]
-): CleanupConsequence[] {
+function cleanupStepConsequences(selectedSteps: readonly CleanupStepKind[]): CleanupConsequence[] {
   const selected = new Set(selectedSteps)
   const list: CleanupConsequence[] = []
   if (selected.has('quarantine_worktree') || selected.has('delete_quarantine')) {

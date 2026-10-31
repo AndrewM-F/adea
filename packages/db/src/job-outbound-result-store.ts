@@ -79,7 +79,7 @@ const UNLIVABLE_ARTIFACT_CODES: ReadonlySet<string> = new Set([
   'grant_workspace_inactive',
 ])
 
-export function createJobOutboundAuthorizer(
+function createJobOutboundAuthorizer(
   database: AgentHqDatabase
 ): JobOutboundAuthorize<AgentHqTransaction> {
   return async (scope, run) => {
@@ -112,7 +112,7 @@ export function createJobOutboundAuthorizer(
  * has one publication per destination: an exact replay returns the stored message, while
  * a replay whose artifact binding differs is held rather than reported as a new attachment.
  */
-export async function writeJobOutboundPublication(
+async function writeJobOutboundPublication(
   transaction: AgentHqTransaction,
   decision: Extract<JobOutboundPublicationDecision, { action: 'publish' }>
 ): Promise<JobOutboundPublicationWriteReceipt> {

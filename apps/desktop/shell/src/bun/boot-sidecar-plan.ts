@@ -18,7 +18,7 @@ import { buildComponentEnv } from '../supervision/process-adapter'
 
 /** The endpoint executable identity of a dev-run source-tree sidecar (the
  *  sidecar entry derives it from `ADEA_SIDECAR_IDENTITY`). */
-export const DEV_SIDECAR_IDENTITY = 'adea-terminal-sidecar@dev'
+const DEV_SIDECAR_IDENTITY = 'adea-terminal-sidecar@dev'
 
 /** The dev fallback's entry: the same source the packaged sidecar is bundled
  *  from (mirrors the supervision smoke's dev-fallback mode). */

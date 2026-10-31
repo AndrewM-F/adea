@@ -7,7 +7,7 @@ export type PendingWorkspaceCleanup = Readonly<{
   workspaceId: string
   state: string
 }>
-export class WorkspaceCleanupRefusal extends Error {
+class WorkspaceCleanupRefusal extends Error {
   constructor(code?: string) {
     super(
       code === 'workspace_cleanup_completion_unverified'
@@ -30,7 +30,7 @@ export class WorkspaceCleanupRefusal extends Error {
   }
 }
 
-export class WorkspaceCleanupPending extends Error {
+class WorkspaceCleanupPending extends Error {
   constructor() {
     super(
       'Workspace cleanup is pending. The workspace has been kept. Retry deletion after resolving local cleanup.'

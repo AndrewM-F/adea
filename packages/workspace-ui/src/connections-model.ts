@@ -14,7 +14,7 @@ import type { WorkspaceConnectionsSnapshot } from './platform'
 
 /** The select value meaning "no workspace binding — use the device default". */
 export const DEVICE_DEFAULT_VALUE = ''
-export const DEVICE_DEFAULT_LABEL = 'Use device default'
+const DEVICE_DEFAULT_LABEL = 'Use device default'
 
 /** Git hosts every workspace offers even before a credential exists. */
 const DEFAULT_GIT_HOSTS = ['github.com'] as const

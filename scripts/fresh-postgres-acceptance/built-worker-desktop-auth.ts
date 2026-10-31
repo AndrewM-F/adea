@@ -41,13 +41,12 @@ import {
   jsonMemberValues,
   rawCredentialValues,
   sanitizeReceipt,
-  topLevelStringValue,
   withoutTopLevelValue,
   withoutProviderSessionToken,
 } from './built-worker-failures'
 
 /** The route the built Worker serves for a desktop authorization request. */
-export const DESKTOP_AUTHORIZE_PATH = '/api/auth/desktop/authorize'
+const DESKTOP_AUTHORIZE_PATH = '/api/auth/desktop/authorize'
 
 /** The route the built Worker serves for a desktop authorization exchange. */
 export const DESKTOP_EXCHANGE_PATH = '/api/auth/desktop/exchange'
@@ -56,7 +55,7 @@ export const DESKTOP_EXCHANGE_PATH = '/api/auth/desktop/exchange'
 export const DESKTOP_CALLBACK_URI = 'adea://auth/callback'
 
 /** The path the authorize route sends a completed request to. */
-export const DESKTOP_COMPLETION_PATH = '/auth/desktop/complete'
+const DESKTOP_COMPLETION_PATH = '/auth/desktop/complete'
 
 /**
  * The transport envelopes the local runtime answers with.
@@ -66,7 +65,7 @@ export const DESKTOP_COMPLETION_PATH = '/auth/desktop/complete'
  * its own, and treating that as an infrastructure failure would let an
  * application failure be retried into a pass.
  */
-export const TRANSPORT_ENVELOPE_BODIES: readonly string[] = [
+const TRANSPORT_ENVELOPE_BODIES: readonly string[] = [
   'Error: Network connection lost.',
   'Error: The socket was closed unexpectedly.',
   'Error: The server closed the connection without sending a response.',
@@ -527,7 +526,7 @@ export function failureOutcome(response: BuiltWorkerResponse): DesktopAttemptOut
  * expect. The detail is a fixed sentence: it names the status and the kind of
  * failure, never a body and never a value.
  */
-export function serverFailure(response: BuiltWorkerResponse, what: string): StepResult {
+function serverFailure(response: BuiltWorkerResponse, what: string): StepResult {
   const outcome = failureOutcome(response)
   return {
     passed: false,
@@ -599,21 +598,6 @@ export function readDesktopSession(body: string): ValidatedDesktopSession | null
 }
 
 /**
- * True when the response carries a credential at all.
- *
- * This is the raw question a denial has to answer: a refused answer that
- * carries a credential issued one, whether or not the rest of the session came
- * with it. It is deliberately separate from the client's contract, which is a
- * question about a *successful* issuance: the credential that a denial must
- * refuse is any credential, and the credential that a success must carry is a
- * complete session the client can read.
- */
-export function responseCarriesRawCredential(body: string): boolean {
-  const credential = topLevelStringValue(body, 'credential')
-  return credential !== null && credential.length > 0
-}
-
-/**
  * A header that carries a credential when it is not empty.
  *
  * A session cookie counts: a refusal that sets one issued a session, whether
@@ -630,7 +614,7 @@ const CREDENTIAL_HEADER = /authorization|credential|desktop-session|set-cookie/i
  * one of those is a credential the Worker issued, so every one of them refuses
  * the denial.
  */
-export function responseCarriesCredentialMaterial(
+function responseCarriesCredentialMaterial(
   response: BuiltWorkerResponse,
   secrets: readonly string[] = []
 ): boolean {

@@ -49,7 +49,7 @@ const VIEWPORT_MAX = 4096
 const DEVICE_SCALE_MAX = 4
 
 /** The lane permissions a policy may name; anything else is refused at mint. */
-export const lanePermissions = [
+const lanePermissions = [
   'downloads',
   'uploads',
   'clipboard',
@@ -101,10 +101,6 @@ export function deriveLaneProfileId(
     ['session', runtimeSessionId],
     ['kind', kind],
   ]).slice(0, 64)}`
-}
-
-export function isLanePermission(value: string): value is LanePermission {
-  return (lanePermissions as readonly string[]).includes(value)
 }
 
 export type CreateLaneInput = Readonly<{

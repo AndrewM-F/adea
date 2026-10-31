@@ -63,7 +63,7 @@ export type CookieFixtureLane = Readonly<{
  * read: a locked browser and an unsupported format are rows with their reason,
  * never an absence that reads as "no browsers installed".
  */
-export const fixtureCookieSourceRows: readonly FixtureCookieSource[] = [
+const fixtureCookieSourceRows: readonly FixtureCookieSource[] = [
   {
     id: 'chrome:Default',
     kind: 'chrome',

@@ -33,7 +33,7 @@ import { ChangeCounts } from './bits'
 import { Picker, labelLoader, peopleLoader } from './picker'
 
 /** A readable default title from a branch name: `agent/juno/fix-login` → "Fix login". */
-export function titleFromBranch(branch: string): string {
+function titleFromBranch(branch: string): string {
   const leaf = branch.split('/').at(-1) ?? branch
   const words = leaf.replace(/[-_]+/g, ' ').trim()
   return words.length > 0 ? words.charAt(0).toUpperCase() + words.slice(1) : branch

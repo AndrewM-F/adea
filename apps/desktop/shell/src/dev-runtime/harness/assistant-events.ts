@@ -6,7 +6,7 @@ import {
 } from '../../../../../../packages/types/src/dev-runtime-wire'
 
 /** The `runtime-events-v1` grant limit: one canonical-CBOR event per frame. */
-export const RUNTIME_EVENT_FRAME_BYTES_MAX = 65_536
+const RUNTIME_EVENT_FRAME_BYTES_MAX = 65_536
 
 /**
  * Refuse an assistant event whose canonical-CBOR encoding cannot be streamed.

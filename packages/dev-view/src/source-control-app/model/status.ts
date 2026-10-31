@@ -96,7 +96,7 @@ export function checksFacet(checks: GitHubCheckRollup): Facet {
 
 /** Approvals against the base branch's requirement when the provider
  *  reports one ("1 of 2 approvals"), else the plain count ("1 approval"). */
-export function approvalProgress(pr: PullRequestView): string {
+function approvalProgress(pr: PullRequestView): string {
   const approvals = approvalCount(pr)
   const required = pr.requiredApprovals
   if (required !== undefined && required > 0)

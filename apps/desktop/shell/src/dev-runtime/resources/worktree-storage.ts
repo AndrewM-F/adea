@@ -13,12 +13,12 @@ import { join } from 'node:path'
 
 import type { WorktreeStorageRecord } from '../../../../../../packages/types/src/dev-runtime'
 
-export const STORAGE_WALK_BUDGET_MS = 2 * 60_000
-export const STORAGE_REMEASURE_AFTER_MS = 15 * 60_000
-export const STORAGE_WALK_CONCURRENCY = 4
+const STORAGE_WALK_BUDGET_MS = 2 * 60_000
+const STORAGE_REMEASURE_AFTER_MS = 15 * 60_000
+const STORAGE_WALK_CONCURRENCY = 4
 
 /** Directory names whose contents count as dependency or build output. */
-export const BUILD_ROOT_NAMES: ReadonlySet<string> = new Set([
+const BUILD_ROOT_NAMES: ReadonlySet<string> = new Set([
   'node_modules',
   'target',
   '.venv',
@@ -52,7 +52,7 @@ export type StorageFs = Readonly<{
   readdir(path: string): Promise<readonly string[]>
 }>
 
-export const nodeStorageFs: StorageFs = {
+const nodeStorageFs: StorageFs = {
   async lstat(path) {
     const info = await lstat(path)
     return {

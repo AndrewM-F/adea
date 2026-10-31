@@ -62,9 +62,9 @@ export const LEGACY_INVOKE_PROOF_CONTEXT = 'adea-invoke-v1'
 export const INTERNAL_DISPATCH_MARKER: unique symbol = Symbol('adea.dev-runtime.internal-dispatch')
 export type InternalDispatchMarker = typeof INTERNAL_DISPATCH_MARKER
 
-export const COMMAND_EXPIRY_MS = 60_000
-export const CLOCK_SKEW_MS = 30_000
-export const CHANNEL_LIFETIME_MS = 12 * 60 * 60_000
+const COMMAND_EXPIRY_MS = 60_000
+const CLOCK_SKEW_MS = 30_000
+const CHANNEL_LIFETIME_MS = 12 * 60 * 60_000
 export const MAX_CONTROL_BYTES = 256 * 1024
 const NONCE_RETENTION_MS = 30_000
 const MAX_NONCES_PER_KEY = 4096

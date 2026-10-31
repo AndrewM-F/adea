@@ -159,7 +159,7 @@ const MAX_TEXT_INPUT = 4096
  * profile's own store), and two formulas for one path is how an import ends up
  * confidently writing a store the browser never reads.
  */
-export function browserLaneProfileRoot(dataDir?: string): string {
+function browserLaneProfileRoot(dataDir?: string): string {
   const root = dataDir ?? process.env.ADEA_DATA_DIR ?? DEFAULT_DATA_DIR
   return join(root, 'dev-runtime', 'browser', 'profiles')
 }

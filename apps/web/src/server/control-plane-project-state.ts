@@ -35,7 +35,7 @@ import {
 
 export const PROJECT_STATE_INITIALIZE_PATH = '/v1/project-states/initialize'
 /** Short: this runs after the response and must not hold the isolate. */
-export const PROJECT_STATE_INITIALIZE_TIMEOUT_MS = 5000
+const PROJECT_STATE_INITIALIZE_TIMEOUT_MS = 5000
 
 const contractVersion = { major: 2, minor: 0 } as const
 /** sha256 of the canonical empty payload `{}` the contract requires. */

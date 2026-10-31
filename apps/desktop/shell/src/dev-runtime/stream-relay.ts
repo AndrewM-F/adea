@@ -40,7 +40,7 @@ export const FILE_STREAM_RELAY_EVENT = 'desktop_file_stream'
 
 // Relay payload bound: file grants mint 64 KiB frames; base64 inflates 4/3.
 // Oversize payloads are refused before the inbound validator sees them.
-export const RELAY_FRAME_BYTES_MAX = DEV_STREAM_RELAY_ENVELOPE_BYTES_MAX
+const RELAY_FRAME_BYTES_MAX = DEV_STREAM_RELAY_ENVELOPE_BYTES_MAX
 
 // Grace beyond the 60 s attach expiry: an in-flight transfer legitimately
 // outlives its grant's attach window; abandonment (client gone, frames
@@ -80,7 +80,7 @@ function fromBase64(text: unknown, bound: number): Uint8Array {
 
 /** Encodes one stream frame for the relay legs (server→client direction may
  *  carry every file-stream kind; the decoder accepts only client input). */
-export function toRelayFrame(frame: DevStreamFrame): RelayFrame {
+function toRelayFrame(frame: DevStreamFrame): RelayFrame {
   switch (frame.type) {
     case 'opened':
       return {

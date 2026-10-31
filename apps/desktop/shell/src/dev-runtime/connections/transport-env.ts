@@ -27,13 +27,6 @@ export type GitHostingResolution =
     }>
   | Readonly<{ connection: 'device_default'; host: string }>
 
-/** The child-only variables the inline git credential helper reads. */
-export const GIT_CONNECTION_ENV_KEYS = [
-  'ADEA_GIT_CONNECTION_HOST',
-  'ADEA_GIT_CONNECTION_USERNAME',
-  'ADEA_GIT_CONNECTION_TOKEN',
-] as const
-
 // Answers `get` only for the bound host (git writes `host=<host>` on the
 // helper's stdin); every other host and action gets no answer at all.
 const GIT_CREDENTIAL_HELPER =
@@ -120,7 +113,7 @@ export function parseRemoteTransport(url: string): RemoteTransport | undefined {
 /** The host/transport of a remote given by name (read from config, never
  *  `remote get-url`, so insteadOf rewrites cannot mask the true host) or by
  *  URL. */
-export async function remoteTransportOf(
+async function remoteTransportOf(
   canonicalRoot: string,
   remote: string
 ): Promise<RemoteTransport | undefined> {

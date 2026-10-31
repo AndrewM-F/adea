@@ -26,7 +26,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 
-export const BOOT_ADOPTION_JOURNAL_FILE = 'boot-adoption.jsonl'
+const BOOT_ADOPTION_JOURNAL_FILE = 'boot-adoption.jsonl'
 
 /** The retention bound. A boot appends a handful of entries; the engine's
  *  crash-loop policy (5 failures / 10 minutes) bounds the pathological rate.

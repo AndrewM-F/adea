@@ -82,7 +82,7 @@ export type CookieSourceDeps = Readonly<{
 
 /** The spec's cookie-import bounds (docs/specs/dev-runtime.md). */
 export const COOKIE_IMPORT_MAX_COOKIES = 10_000
-export const COOKIE_IMPORT_MAX_SERIALIZED_BYTES = 16 * 1024 * 1024
+const COOKIE_IMPORT_MAX_SERIALIZED_BYTES = 16 * 1024 * 1024
 
 /** Chromium-family vendors: profile root under Application Support, Keychain service. */
 const CHROMIUM_VENDORS: ReadonlyArray<

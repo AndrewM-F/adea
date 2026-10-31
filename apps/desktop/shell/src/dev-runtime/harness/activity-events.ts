@@ -32,7 +32,7 @@ function retainedPayload(event: RuntimeEvent) {
   return decodeRuntimeActivityPayload(event.payload, event.kind)
 }
 
-export function sameActivityReplay(
+function sameActivityReplay(
   left: RuntimeEvent,
   right: RuntimeEvent,
   compareObservedAt: boolean

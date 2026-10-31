@@ -34,7 +34,7 @@ const timelineEvents = [
 ] as const
 
 /** Names this module owns; `namedType` routes them here. */
-export const githubCollaborationDtoNames: ReadonlySet<string> = new Set([
+const githubCollaborationDtoNames: ReadonlySet<string> = new Set([
   'GitHubActor',
   'GitHubCheckRollup',
   'GitHubPullRequestSummary',

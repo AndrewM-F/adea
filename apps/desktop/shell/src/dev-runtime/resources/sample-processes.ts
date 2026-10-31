@@ -14,8 +14,8 @@
 // leaves the sample set empty; the caller records absence truthfully.
 import type { ResourceSample } from './metrics'
 
-export const SAMPLE_COMMAND_TIMEOUT_MS = 5_000
-export const SAMPLE_MAX_OUTPUT_BYTES = 1024 * 1024
+const SAMPLE_COMMAND_TIMEOUT_MS = 5_000
+const SAMPLE_MAX_OUTPUT_BYTES = 1024 * 1024
 /** Bounded PID list per invocation (spec: bounded sampling, never a scan). */
 export const SAMPLE_MAX_PIDS = 64
 

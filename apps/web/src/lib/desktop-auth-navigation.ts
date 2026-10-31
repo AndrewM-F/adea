@@ -6,7 +6,7 @@ const DESKTOP_CALLBACK_TARGET = 'adea://auth/callback'
  * the cloud origin in at build time, so a build shipped before the product moved
  * keeps sending its API calls, and opening the system browser, to the old host.
  */
-export const LEGACY_DESKTOP_CLOUD_ORIGINS: readonly string[] = ['https://adea.dev']
+const LEGACY_DESKTOP_CLOUD_ORIGINS: readonly string[] = ['https://adea.dev']
 
 /**
  * Where a desktop authorization request that arrived on a legacy origin must

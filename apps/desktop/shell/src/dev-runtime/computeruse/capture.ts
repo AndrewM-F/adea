@@ -387,7 +387,7 @@ function mapAdmissionRefusal(error: unknown): StreamCloseCode {
 }
 
 /** The typed close for an attach whose capture row does not prove available. */
-export function captureRefusalClose(row: ComputerUseCapabilityRow | undefined): {
+function captureRefusalClose(row: ComputerUseCapabilityRow | undefined): {
   code: StreamCloseCode
   reason: string
 } {

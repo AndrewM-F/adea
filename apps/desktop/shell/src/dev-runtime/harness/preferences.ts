@@ -22,7 +22,7 @@ import { createDurableJsonStore } from '../host-store'
 
 const PREFS_STORE_FILE = join('dev-runtime', 'harness', 'preferences.json')
 /** Maximum stored preference records per scope (bounded like every store). */
-export const MAX_PREFERENCES = 128
+const MAX_PREFERENCES = 128
 
 /** Sort positions are padded record-array positions (register convention). */
 const sortKeyFor = (index: number): string => String(index).padStart(10, '0')

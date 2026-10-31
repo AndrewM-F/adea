@@ -29,7 +29,7 @@ export const projectMemberRole = appSchema.enum('project_member_role', ['viewer'
  * boolean-level fact; repository roots, remotes and branches stay on the
  * device (ADR 0011).
  */
-export const PROJECT_SOURCE_KINDS = ['none', 'repository'] as const
+const PROJECT_SOURCE_KINDS = ['none', 'repository'] as const
 
 export const projects = appSchema.table(
   'projects',

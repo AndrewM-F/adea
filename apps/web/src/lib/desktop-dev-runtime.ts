@@ -847,7 +847,7 @@ async function executeOperation(
  * (`layout: 'bare_managed'`) is `remote_only`, any other bound repository is
  * `local_repo`, and a binding without repositories is `none`.
  */
-export function projectSource(raw: Record<string, unknown>): DevProjectSource {
+function projectSource(raw: Record<string, unknown>): DevProjectSource {
   const repos = Array.isArray(raw.repos) ? (raw.repos as unknown[]) : []
   if (
     repos.some(

@@ -124,7 +124,7 @@ export type GlabRunner = (
  *  host-scoped configuration, so no token passes through argv or env. The
  *  executable goes through the shared CLI resolver: launchd's PATH hides
  *  Homebrew installs from a Dock-launched app. */
-export const defaultRunGlab: GlabRunner = async (args, options) => {
+const defaultRunGlab: GlabRunner = async (args, options) => {
   let proc: Bun.Subprocess<'ignore' | Uint8Array, 'pipe', 'pipe'>
   try {
     proc = Bun.spawn([resolveCliExecutable('glab') ?? 'glab', ...args], {
@@ -407,7 +407,7 @@ function baseShaOf(refs: unknown): { baseSha?: string } {
   return typeof start === 'string' && /^[0-9a-f]{40}$/.test(start) ? { baseSha: start } : {}
 }
 
-export function settingsFromProject(payload: unknown): ProjectSettings {
+function settingsFromProject(payload: unknown): ProjectSettings {
   const item = obj(payload, 'project')
   const method = optStr(item.merge_method, 'project.merge_method', 32) ?? 'merge'
   const squash = optStr(item.squash_option, 'project.squash_option', 32) ?? 'default_off'
@@ -425,7 +425,7 @@ export function displayTitle(title: string): string {
   return title.replace(DRAFT_PREFIX, '')
 }
 
-export function mapMergeRequest(
+function mapMergeRequest(
   value: unknown,
   path: string,
   context: Readonly<{
@@ -560,7 +560,7 @@ const SYSTEM_EVENTS: readonly [RegExp, Extract<GitHubTimelineItem, { kind: 'even
 /** Map GitLab discussions to timeline items: diff-anchored discussions are
  *  threads, other notes are comments, and recognised system notes become
  *  lifecycle events or approval reviews. Other system notes are skipped. */
-export function mapDiscussions(value: readonly unknown[]): GitHubTimelineItem[] {
+function mapDiscussions(value: readonly unknown[]): GitHubTimelineItem[] {
   const items: GitHubTimelineItem[] = []
   for (const [index, entry] of value.entries()) {
     const at = `discussions[${index}]`
@@ -641,7 +641,7 @@ export function mapDiscussions(value: readonly unknown[]): GitHubTimelineItem[] 
   return items
 }
 
-export function mapJob(value: unknown, path: string): GitHubCheck {
+function mapJob(value: unknown, path: string): GitHubCheck {
   const item = obj(value, path)
   const status = str(item.status, `${path}.status`, 64).toUpperCase()
   const stage = item.stage
@@ -680,7 +680,7 @@ export function mapJob(value: unknown, path: string): GitHubCheck {
 }
 
 /** Count added and removed lines of a bare `@@` hunk patch. */
-export function patchCounts(patch: string): { additions: number; deletions: number } {
+function patchCounts(patch: string): { additions: number; deletions: number } {
   let additions = 0
   let deletions = 0
   for (const line of patch.split('\n')) {
@@ -690,7 +690,7 @@ export function patchCounts(patch: string): { additions: number; deletions: numb
   return { additions, deletions }
 }
 
-export function mapDiff(value: unknown, path: string): GitHubChangedFile {
+function mapDiff(value: unknown, path: string): GitHubChangedFile {
   const item = obj(value, path)
   const newPath = str(item.new_path, `${path}.new_path`, 1024)
   const oldPath = str(item.old_path, `${path}.old_path`, 1024)

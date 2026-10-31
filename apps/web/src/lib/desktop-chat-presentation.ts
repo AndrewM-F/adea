@@ -53,7 +53,7 @@ const desktopChatPresentation = createChatPresentationReporter((focusedSessionId
   ).then(() => undefined)
 })
 
-export function setDesktopChatPresentation(
+function setDesktopChatPresentation(
   source: ChatPresentationSource,
   runtimeSessionId: string | undefined
 ): Promise<void> {

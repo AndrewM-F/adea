@@ -30,12 +30,12 @@ export type GitRunResult = Readonly<{
 }>
 
 export const GIT_CHILD_TIMEOUT_MS = 60_000
-export const GIT_CHILD_MAX_OUTPUT_BYTES = 10 * 1024 * 1024
+const GIT_CHILD_MAX_OUTPUT_BYTES = 10 * 1024 * 1024
 /** After a timeout/cancel SIGTERM, how long the runner waits before SIGKILL. */
-export const GIT_CHILD_TERM_GRACE_MS = 1_000
+const GIT_CHILD_TERM_GRACE_MS = 1_000
 /** After the SIGKILL, how long the runner waits for the child to be reaped
  *  before it gives up and reports the exit as unconfirmed. */
-export const GIT_CHILD_KILL_GRACE_MS = 5_000
+const GIT_CHILD_KILL_GRACE_MS = 5_000
 
 /** A git child the runner killed (timeout, cancellation, or output budget).
  *  `exited` is true only when the runner observed the child's exit after

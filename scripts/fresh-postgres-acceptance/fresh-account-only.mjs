@@ -19,13 +19,13 @@ import { join, relative, sep } from 'node:path'
  * source. The second one is the scanner's test data, and the synthetic policy
  * lane never opens a database.
  */
-export const FRESH_ACCOUNT_SCAN_EXCLUSIONS = Object.freeze([
+const FRESH_ACCOUNT_SCAN_EXCLUSIONS = Object.freeze([
   'scripts/fresh-postgres-acceptance/fresh-account-only.mjs',
   'scripts/fresh-postgres-acceptance/policy.test.mjs',
 ])
 
 /** The scoped directory the rule covers. */
-export const FRESH_ACCOUNT_SCOPE = 'scripts/fresh-postgres-acceptance'
+const FRESH_ACCOUNT_SCOPE = 'scripts/fresh-postgres-acceptance'
 
 /**
  * The source files of this lane that live outside the scoped directory.
@@ -40,7 +40,7 @@ export const FRESH_ACCOUNT_SCOPE = 'scripts/fresh-postgres-acceptance'
  * the acceptance sources only: these other files legitimately hold refusal
  * cases and template-built loopback URLs.
  */
-export const FRESH_ACCOUNT_SCOPED_FILES = Object.freeze([
+const FRESH_ACCOUNT_SCOPED_FILES = Object.freeze([
   'packages/auth/src/schema-init.ts',
   'packages/auth/tests/integration/schema-backup-restore.test.ts',
   'packages/auth/tests/integration/schema-init-runner.ts',
@@ -364,7 +364,7 @@ function detectCopyFrom(text) {
  * that can backtrack, so a long input cannot make a rule cost more than the
  * length of the text.
  */
-export const FRESH_ACCOUNT_FORBIDDEN = Object.freeze([
+const FRESH_ACCOUNT_FORBIDDEN = Object.freeze([
   Object.freeze({
     kind: 'legacy-environment',
     detail: 'a legacy environment variable',
@@ -412,7 +412,7 @@ export const FRESH_ACCOUNT_FORBIDDEN = Object.freeze([
  * legacy provider package. A comment that names the rule is not a violation,
  * because the scan strips comments.
  */
-export const RAILWAY_SOURCE_FORBIDDEN = Object.freeze([
+const RAILWAY_SOURCE_FORBIDDEN = Object.freeze([
   Object.freeze({
     kind: 'legacy-environment',
     detail: 'a legacy provider environment variable',
@@ -517,7 +517,7 @@ export function assertRailwaySourceInScope(root) {
  * runs over the scanned segments, so a comment marker inside a string cannot
  * remove the code around it.
  */
-export const FRESH_ACCOUNT_FORBIDDEN_NORMALIZED = Object.freeze([
+const FRESH_ACCOUNT_FORBIDDEN_NORMALIZED = Object.freeze([
   Object.freeze({
     kind: 'dual-write',
     needle: 'dualwrite',

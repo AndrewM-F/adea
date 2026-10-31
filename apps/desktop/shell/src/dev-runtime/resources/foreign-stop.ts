@@ -27,9 +27,9 @@ import {
   type MachineInventory,
 } from './machine-inventory'
 
-export const FOREIGN_PLAN_TTL_MS = 60_000
-export const FOREIGN_GRACEFUL_WINDOW_MS = 10_000
-export const FOREIGN_KILL_WINDOW_MS = 2_000
+const FOREIGN_PLAN_TTL_MS = 60_000
+const FOREIGN_GRACEFUL_WINDOW_MS = 10_000
+const FOREIGN_KILL_WINDOW_MS = 2_000
 const POLL_INTERVAL_MS = 200
 
 export type LiveIdentity = Readonly<{
@@ -69,7 +69,7 @@ export function createLiveIdentityObserver(run: CappedCommandRunner): ObserveLiv
 
 export type ForeignSignal = (pid: number, signal: 'SIGTERM' | 'SIGKILL') => void
 
-export function defaultForeignSignal(pid: number, signal: 'SIGTERM' | 'SIGKILL'): void {
+function defaultForeignSignal(pid: number, signal: 'SIGTERM' | 'SIGKILL'): void {
   try {
     process.kill(pid, signal)
   } catch (error) {

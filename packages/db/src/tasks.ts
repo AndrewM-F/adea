@@ -466,7 +466,7 @@ export async function createTask(
 }
 
 /** Default page for a task list read, matching the other list surfaces. */
-export const TASK_LIST_MAX = 200
+const TASK_LIST_MAX = 200
 
 export async function listTasksForUser(
   database: AgentHqDatabase,

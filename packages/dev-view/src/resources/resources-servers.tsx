@@ -50,7 +50,7 @@ function protectionText(row: ServerRow): string | undefined {
   }
 }
 
-export function ServerRowView(props: { row: ServerRow; actions: ServerActions }) {
+function ServerRowView(props: { row: ServerRow; actions: ServerActions }) {
   const row = () => props.row
   const warning = () => row().leak.kind !== 'normal'
   const ports = () => portLabels(row())

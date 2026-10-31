@@ -94,7 +94,7 @@ export function createSimHostConfiguration(input: unknown): SimHostConfiguration
  * Entry names the host used before configuration existed. Once a surface is renamed, its old file may still sit in
  * private storage, so these names are refused for every session unless the configuration binds one to a surface.
  */
-export const RETIRED_ENTRY_NAMES: readonly string[] = [
+const RETIRED_ENTRY_NAMES: readonly string[] = [
   'engine.js',
   'room-designer.js',
   'character-designer.js',

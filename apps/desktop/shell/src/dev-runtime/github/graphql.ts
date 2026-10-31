@@ -36,7 +36,7 @@ import {
 export const TYPENAME = '__typename'
 export const BODY_MAX = 65_536
 export const PATCH_MAX = 262_144
-export const DIFF_HUNK_MAX = 16_384
+const DIFF_HUNK_MAX = 16_384
 
 const ACTOR_FIELDS = `__typename login ... on User { name }`
 
@@ -221,7 +221,7 @@ function bounded(value: unknown, path: string, max: number): string {
   return cleanText(value, max).text
 }
 
-export function mapActor(value: unknown, path: string): GitHubActor | undefined {
+function mapActor(value: unknown, path: string): GitHubActor | undefined {
   if (value === null || value === undefined) return undefined
   const item = obj(value, path)
   const typename = optStr(item[TYPENAME], `${path}.__typename`, 64)
@@ -278,7 +278,7 @@ const RUN_BUCKETS: Record<string, keyof Omit<GitHubCheckRollup, 'state' | 'total
   SKIPPED: 'skipped',
 }
 
-export function mapRollup(value: unknown, path: string): GitHubCheckRollup {
+function mapRollup(value: unknown, path: string): GitHubCheckRollup {
   const counts = { passing: 0, failing: 0, running: 0, skipped: 0 }
   if (value === null || value === undefined) return { state: 'none', ...counts, total: 0 }
   const item = obj(value, path)
@@ -658,7 +658,7 @@ export function mapTimelineNode(value: unknown, path: string): GitHubTimelineIte
 }
 
 /** REST issue comment / review payloads, as returned by their create calls. */
-export function restActor(value: unknown, path: string): GitHubActor | undefined {
+function restActor(value: unknown, path: string): GitHubActor | undefined {
   if (value === null || value === undefined) return undefined
   const item = obj(value, path)
   const login = str(item.login, `${path}.login`, 100)

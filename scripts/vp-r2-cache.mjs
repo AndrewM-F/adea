@@ -79,7 +79,7 @@ export const ENVELOPE_VERSION = 2
 export const ENVELOPE_KIND = 'adea.vp-r2-cache/entry'
 
 /** The environment variable that turns the transport on. It is off unless it is exactly `1`. */
-export const ENABLE_ENV = 'ADEA_VP_R2_CACHE_ENABLED'
+const ENABLE_ENV = 'ADEA_VP_R2_CACHE_ENABLED'
 
 /**
  * The parts of the pinned client's remote cache protocol this transport implements. The paths and the field names are
@@ -793,7 +793,7 @@ export function createTransport({
 }
 
 /** The boundary of a `multipart/form-data` content type. */
-export function multipartBoundary(contentType) {
+function multipartBoundary(contentType) {
   const match = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType ?? '')
   if (!match) return null
   return (match[1] ?? match[2]).trim()

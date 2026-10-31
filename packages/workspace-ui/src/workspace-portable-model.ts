@@ -98,7 +98,7 @@ export function formatPortableBytes(bytes: number): string {
 }
 
 /** "Oct 12, 2026" for the file line; undefined when the file carries no usable date. */
-export function formatPortableDate(value: string | undefined): string | undefined {
+function formatPortableDate(value: string | undefined): string | undefined {
   if (!value) return undefined
   const time = Date.parse(value)
   if (Number.isNaN(time)) return undefined

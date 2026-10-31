@@ -116,7 +116,7 @@ export function carriesNoSecret(value: unknown, secrets: readonly string[]): boo
  * closed: the flow reports the failure instead of pretending the message was
  * delivered.
  */
-export function createFailingAuthDelivery(): AuthDelivery {
+function createFailingAuthDelivery(): AuthDelivery {
   return Object.freeze<AuthDelivery>({
     async sendPasswordReset() {
       throw new Error('synthetic delivery failure: password reset')

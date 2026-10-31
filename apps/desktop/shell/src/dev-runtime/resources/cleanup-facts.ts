@@ -39,7 +39,7 @@ import type { LeaseView } from '../worktrees/leases'
 import type { WorktreeRecord } from '../worktrees/service'
 import type { CleanupFacts } from './policy'
 
-export const GIT_FACT_TIMEOUT_MS = 5_000
+const GIT_FACT_TIMEOUT_MS = 5_000
 
 /** Narrow read-only view of the worktree service this adapter consumes. */
 export type CleanupWorktreeSource = Readonly<{
@@ -210,7 +210,7 @@ function asMergedRecord(
  * and is never rewritten from here (the owning merge service owns recovery) —
  * `pr_merged` simply stays unprovable.
  */
-export function readMergeJournal(path: string): readonly MergeJournalRecord[] {
+function readMergeJournal(path: string): readonly MergeJournalRecord[] {
   if (!existsSync(path)) return []
   let parsed: unknown
   try {
@@ -242,7 +242,7 @@ export function readMergeJournal(path: string): readonly MergeJournalRecord[] {
  * (`'false'` — a provable negative), anything else leaves the fact absent.
  * Provenance lands in `pr_merged_source` as `merge-record:<token>`.
  */
-export function prMergedFact(input: {
+function prMergedFact(input: {
   run: GitFactRunner
   records: readonly MergeJournalRecord[]
   worktreeId: string

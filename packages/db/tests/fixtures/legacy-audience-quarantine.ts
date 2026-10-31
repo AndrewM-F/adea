@@ -14,10 +14,10 @@ import type { AgentHqDatabase } from '../../src/connection'
 // still resolves in the same workspace; otherwise it is QUARANTINED with one stable reason. Nothing is
 // guessed: a quarantined principal gets no broader audience than the record already gave it.
 
-export const LEGACY_AUDIENCE_DDL_PATH = `${import.meta.dir}/legacy-audience-quarantine.sql`
-export const CANONICAL_BACKFILL_PATH = `${import.meta.dir}/canonical-chain/0050_group_legacy_backfill.sql`
+const LEGACY_AUDIENCE_DDL_PATH = `${import.meta.dir}/legacy-audience-quarantine.sql`
+const CANONICAL_BACKFILL_PATH = `${import.meta.dir}/canonical-chain/0050_group_legacy_backfill.sql`
 
-export const LEGACY_AUDIENCE_REASONS = [
+const LEGACY_AUDIENCE_REASONS = [
   'agent_not_active',
   'agent_workspace_mismatch',
   'channel_workspace_mismatch',

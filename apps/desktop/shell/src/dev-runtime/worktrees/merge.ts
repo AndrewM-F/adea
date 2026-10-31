@@ -66,7 +66,7 @@ type MergeRecord = Readonly<{
   updatedAt: string
 }>
 
-export const DEFAULT_MERGE_STRATEGY: MergeStrategy = 'squash'
+const DEFAULT_MERGE_STRATEGY: MergeStrategy = 'squash'
 
 async function currentBranch(repoPath: string): Promise<string | null> {
   const result = await runGit(['symbolic-ref', '--quiet', 'HEAD'], { cwd: repoPath })

@@ -45,10 +45,6 @@ export function searchSetUnavailable(state: SearchState): SearchState {
   return { ...state, results: undefined, requested: undefined, activeIndex: 0, unavailable: true }
 }
 
-export function searchToggle(state: SearchState): SearchState {
-  return { ...state, open: !state.open }
-}
-
 export function searchClose(state: SearchState): SearchState {
   return {
     ...state,

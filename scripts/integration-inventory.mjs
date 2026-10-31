@@ -12,10 +12,10 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 
-export const ROUTE_FLOW_SHARD = 1
+const ROUTE_FLOW_SHARD = 1
 
 // Cost for a file without a measured entry, so a new file is still placed deterministically.
-export const DEFAULT_CYCLE_WEIGHT = 1000
+const DEFAULT_CYCLE_WEIGHT = 1000
 
 // Measured request cycles per file: client Query and Sync messages through a counting proxy
 // against local PostgreSQL, one file per process (2026-10-10). Keys are repository-relative.

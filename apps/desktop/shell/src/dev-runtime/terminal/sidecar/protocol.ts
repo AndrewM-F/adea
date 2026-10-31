@@ -99,8 +99,8 @@ export type ByteFrameMeta = Readonly<{
   subscriberId?: string
 }>
 
-export const FRAME_CHANNEL_CONTROL = 0x01
-export const FRAME_CHANNEL_BYTES = 0x02
+const FRAME_CHANNEL_CONTROL = 0x01
+const FRAME_CHANNEL_BYTES = 0x02
 
 export function encodeControl(message: SidecarRequest | SidecarResponse): Uint8Array {
   const payload = new TextEncoder().encode(JSON.stringify(message))

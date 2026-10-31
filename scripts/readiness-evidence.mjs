@@ -329,7 +329,7 @@ export function summarizeAxe(artifact, { exitCode } = {}) {
   }
 }
 
-export function resolveRevision(revision, cwd = ROOT) {
+function resolveRevision(revision, cwd = ROOT) {
   const result = spawnSync('git', ['rev-parse', '--verify', '--quiet', `${revision}^{commit}`], {
     cwd,
     encoding: 'utf8',
@@ -340,7 +340,7 @@ export function resolveRevision(revision, cwd = ROOT) {
 }
 
 /** Evidence names one exact revision: a full commit SHA that exists in the local object store. */
-export function exactRevision(value, cwd = ROOT, label = 'revision') {
+function exactRevision(value, cwd = ROOT, label = 'revision') {
   if (typeof value !== 'string' || !REVISION.test(value))
     throw new Error(`${label} must be a full 40-character commit SHA, got ${JSON.stringify(value)}`)
   return resolveRevision(value, cwd)

@@ -79,7 +79,7 @@ function parseGrant(value: Record<string, unknown>): ArtifactReferenceGrantPrese
   return { grantId, revision }
 }
 
-export function parseArtifactReferenceBody(value: unknown): ArtifactReferenceRequestInput | null {
+function parseArtifactReferenceBody(value: unknown): ArtifactReferenceRequestInput | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const body = value as Record<string, unknown>
   // Exactly the identity contract: target + grantId + revision; no extra
@@ -97,7 +97,7 @@ export function parseArtifactReferenceBody(value: unknown): ArtifactReferenceReq
   return { grant, target }
 }
 
-export function parseArtifactReferenceQuery(
+function parseArtifactReferenceQuery(
   url: string,
   audienceWorkspaceId: string
 ): ArtifactReferenceRequestInput | null {

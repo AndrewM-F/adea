@@ -132,7 +132,7 @@ type RefusalCode =
   | 'correlation_mismatch'
   | 'payload_mismatch'
   | 'invalid_projection'
-export class ControlPlaneEventProjectionError extends Error {
+class ControlPlaneEventProjectionError extends Error {
   constructor(readonly code: RefusalCode) {
     super(code)
     this.name = 'ControlPlaneEventProjectionError'

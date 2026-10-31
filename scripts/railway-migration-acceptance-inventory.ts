@@ -7,7 +7,7 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
 
-export const REPOSITORY_ROOT = join(import.meta.dirname, '..')
+const REPOSITORY_ROOT = join(import.meta.dirname, '..')
 
 /**
  * The source roots the approved scope covers.
@@ -22,7 +22,7 @@ export const SOURCE_SCAN_ROOTS = ['apps', 'packages'] as const
 export const SOURCE_SCAN_EXTENSIONS = ['.ts', '.tsx'] as const
 
 /** The directory names the scan never descends into. */
-export const SOURCE_SCAN_SKIPPED_DIRECTORIES: readonly string[] = ['node_modules', 'dist']
+const SOURCE_SCAN_SKIPPED_DIRECTORIES: readonly string[] = ['node_modules', 'dist']
 
 /** A directory entry, as the scan sees it. */
 export type SourceScanEntry = { name: string; isDirectory: boolean }

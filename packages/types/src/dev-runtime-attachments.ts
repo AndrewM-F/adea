@@ -62,10 +62,7 @@ function name(value: unknown, path: string): void {
     fail(path, 'expected a safe display filename')
 }
 
-export function decodeChatAttachmentBase64(
-  value: unknown,
-  path = 'attachment.contentBase64'
-): string {
+function decodeChatAttachmentBase64(value: unknown, path = 'attachment.contentBase64'): string {
   const text = stringValue(value, path, 4, chatAttachmentLimits.maxBase64Chars)
   if (
     text.length % 4 !== 0 ||

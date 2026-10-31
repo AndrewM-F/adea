@@ -47,7 +47,7 @@ export function memoryEnvironment(sourceRoot, inherited = process.env) {
   }
 }
 
-export function assertLocalDockerEndpoint(value) {
+function assertLocalDockerEndpoint(value) {
   if (
     typeof value !== 'string' ||
     value !== value.trim() ||

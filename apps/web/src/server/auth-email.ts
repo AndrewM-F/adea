@@ -1,6 +1,6 @@
 import type { AuthMessageTransport } from '@adea-ai/auth/server'
 
-export const AUTH_EMAIL_SENDER = 'team@adea.dev'
+const AUTH_EMAIL_SENDER = 'team@adea.dev'
 
 export type AuthEmailFailureCategory =
   | 'service_unavailable'

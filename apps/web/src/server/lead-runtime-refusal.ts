@@ -23,7 +23,7 @@ export function leadReadinessReason(value: unknown): LeadReadinessReason | undef
 }
 
 /** CP's agreed lead refusal code; the reason is the SDK's bounded `reasonCode`. */
-export const LEAD_MODEL_NOT_READY_CODE = 'PI_LEAD_MODEL_NOT_READY'
+const LEAD_MODEL_NOT_READY_CODE = 'PI_LEAD_MODEL_NOT_READY'
 
 /**
  * The bounded reason of a Control Plane client error, or undefined when it is not a readiness

@@ -36,7 +36,7 @@ import { buildDevCommand } from '../browser/command'
 import type { DevRuntimeService } from '../platform'
 import { providerOf, type ScmProvider } from './model/types'
 
-export class ScmError extends Error {
+class ScmError extends Error {
   readonly code: DevErrorCode | 'blocked' | 'unavailable'
   readonly blockers: readonly string[]
   constructor(code: ScmError['code'], message: string, blockers: readonly string[] = []) {

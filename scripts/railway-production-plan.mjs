@@ -35,7 +35,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 /** The declaration this repository ships, relative to the repository root. */
-export const PRODUCTION_SOURCE_PATH = '.railway/production-source.js'
+const PRODUCTION_SOURCE_PATH = '.railway/production-source.js'
 
 /** The fixed codes a refusal carries. */
 export const REFUSAL_CODES = Object.freeze({
@@ -78,7 +78,7 @@ export const IDENTITY_FIELDS = Object.freeze(['project', 'service'])
  * more than one environment, so a history staged in another environment is not
  * the history of this target and must never satisfy it.
  */
-export const HISTORY_BINDING_FIELDS = Object.freeze(['project', 'service', 'environment'])
+const HISTORY_BINDING_FIELDS = Object.freeze(['project', 'service', 'environment'])
 
 /** The live reads the plan needs, the command each one describes and the shape it reads. */
 export const LIVE_READS = Object.freeze({
@@ -95,15 +95,10 @@ export const LIVE_READS = Object.freeze({
 })
 
 /** The timeout a command runner is asked to apply to one read. */
-export const READ_TIMEOUT_MS = 30_000
+const READ_TIMEOUT_MS = 30_000
 
 /** The metadata fields a production deployment publishes when the declaration names none. */
-export const REQUIRED_METADATA_FIELDS = Object.freeze([
-  'release',
-  'imageDigest',
-  'region',
-  'promotedAt',
-])
+const REQUIRED_METADATA_FIELDS = Object.freeze(['release', 'imageDigest', 'region', 'promotedAt'])
 
 /** The deployment statuses that describe a production deployment in service. */
 export const HEALTHY_DEPLOYMENT_STATUSES = Object.freeze(['success', 'running', 'active'])

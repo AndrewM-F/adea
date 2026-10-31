@@ -73,7 +73,7 @@ export type SimWorkerCompositionOptions = Readonly<{
 // Bound both memory and the time for which a private read holds the authorization fence.
 // Exports with larger individual files need an explicitly reviewed delivery design.
 export const SIM_ASSET_MAX_BYTES = 16 * 1024 * 1024
-export const SIM_ASSET_READ_TIMEOUT_MS = 15_000
+const SIM_ASSET_READ_TIMEOUT_MS = 15_000
 
 export async function readSimAssetWithDeadline(
   read: () => Promise<import('./sim-host').SimPrivateAsset | null>,

@@ -37,7 +37,7 @@ export function dockerCommand(args, timeoutMs) {
 }
 
 // The default child. Its stderr is inherited, so its failures appear in the run output.
-export function spawnHelperChild(childPath) {
+function spawnHelperChild(childPath) {
   return Bun.spawn([process.execPath, childPath], { stderr: 'inherit', stdout: 'pipe' })
 }
 

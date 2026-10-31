@@ -25,11 +25,9 @@ export const ELECTROBUN_SOURCE_COMMIT = 'd06abc9edf0b4e55116129cabbfe17bf89e1179
 // The Zig release Electrobun 2.0.5 builds with (its src/shared/build-dependencies.ts),
 // with the archive's SHA-256 and size from ziglang.org's download index.
 export const ZIG_VERSION = '0.17.0'
-export const ZIG_WINDOWS_X64_URL =
-  'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip'
-export const ZIG_WINDOWS_X64_SHA256 =
-  'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428'
-export const ZIG_WINDOWS_X64_SIZE = 100_268_137
+const ZIG_WINDOWS_X64_URL = 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip'
+const ZIG_WINDOWS_X64_SHA256 = 'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428'
+const ZIG_WINDOWS_X64_SIZE = 100_268_137
 
 const ELECTROBUN_SOURCE_URL = 'https://github.com/blackboardsh/electrobun.git'
 
@@ -103,7 +101,7 @@ function copyDirectoryWithHardlinks(source, destination) {
   }
 }
 
-export function copyTreeWithHardlinks(sourceRoot, destinationRoot) {
+function copyTreeWithHardlinks(sourceRoot, destinationRoot) {
   if (existsSync(destinationRoot)) {
     throw new Error('Patched Electrobun core destination already exists')
   }

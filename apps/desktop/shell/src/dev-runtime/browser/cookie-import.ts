@@ -140,7 +140,7 @@ function isUnder(domain: string, family: string): boolean {
   return domain === family || domain.endsWith(`.${family}`)
 }
 
-export function isNonTransplantableCookieDomain(domain: string): boolean {
+function isNonTransplantableCookieDomain(domain: string): boolean {
   const normalized = normalizeCookieDomain(domain)
   if (!normalized) return false
   return NON_TRANSPLANTABLE_FAMILIES.some((family) => isUnder(normalized, family))

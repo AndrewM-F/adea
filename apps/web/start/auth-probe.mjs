@@ -89,7 +89,7 @@ export function postJson(url, { body, origin, ca, signal, deadlineMs = 10_000 })
 }
 
 // Session cookies carrying a non-empty token. Only whether one was issued leaves here.
-export function issuedSessionCookie(headers) {
+function issuedSessionCookie(headers) {
   return [headers['set-cookie'] ?? []].flat().some((cookie) => /session_token=[^;]+/.test(cookie))
 }
 

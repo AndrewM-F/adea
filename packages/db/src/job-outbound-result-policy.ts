@@ -40,7 +40,7 @@ import {
 } from './artifact-reference-decisions'
 
 /** Summaries are refused above this size; they are never silently truncated. */
-export const JOB_OUTBOUND_SUMMARY_MAX_BYTES = 8_192
+const JOB_OUTBOUND_SUMMARY_MAX_BYTES = 8_192
 
 /** Identifiers are bounded visible ASCII; checked code point by code point. */
 const JOB_ID_MAX_LENGTH = 128
@@ -366,7 +366,7 @@ export function sanitizeJobOutboundResult(value: unknown): JobOutboundSanitizati
  * Builds the released object from authorized facts only. The artifact field is
  * included only when `artifactAuthorized` is true.
  */
-export function projectJobOutboundRelease(
+function projectJobOutboundRelease(
   result: SanitizedJobOutboundResult,
   artifactAuthorized: boolean
 ): SanitizedJobOutboundResult {

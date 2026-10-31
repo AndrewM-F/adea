@@ -90,7 +90,7 @@ type PlanEntry = Readonly<{
 }>
 
 /** The node filesystem narrowed to the janitor's read/move surface. */
-export const nodeJanitorFs: JanitorFs = {
+const nodeJanitorFs: JanitorFs = {
   lstat(path) {
     const presented = lstatSync(path, { throwIfNoEntry: false })
     if (!presented) return undefined

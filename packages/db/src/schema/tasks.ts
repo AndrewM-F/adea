@@ -21,7 +21,7 @@ export const taskLifecycleState = appSchema.enum('task_lifecycle_state', [
   'archived',
 ])
 export const taskPriority = appSchema.enum('task_priority', ['low', 'normal', 'high', 'urgent'])
-export const taskKind = appSchema.enum('task_kind', ['bug', 'feature', 'chore'])
+const taskKind = appSchema.enum('task_kind', ['bug', 'feature', 'chore'])
 
 export const tasks = appSchema.table(
   'tasks',

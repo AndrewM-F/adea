@@ -25,7 +25,7 @@ import {
   type ScmProvider,
 } from './model/types'
 
-export const SYNC_INTERVAL_MS = 60_000
+const SYNC_INTERVAL_MS = 60_000
 const CONCURRENCY = 3
 
 export type AccountState =

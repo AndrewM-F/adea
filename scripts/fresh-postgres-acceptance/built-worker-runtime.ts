@@ -26,13 +26,13 @@ import { BuiltWorkerFailure } from './built-worker-failures'
 import type { BuiltWorkerRequest, BuiltWorkerResponse } from './built-worker-desktop-auth'
 
 /** The directory the web build writes its Worker into. */
-export const BUILT_WORKER_DIRECTORY = 'apps/web/dist/server'
+const BUILT_WORKER_DIRECTORY = 'apps/web/dist/server'
 
 /** The configuration the web build writes next to the Worker. */
-export const BUILT_WORKER_CONFIG = 'apps/web/dist/server/wrangler.json'
+const BUILT_WORKER_CONFIG = 'apps/web/dist/server/wrangler.json'
 
 /** The stamp that records which checkout a built Worker belongs to. */
-export const BUILD_PROVENANCE_FILE = 'apps/web/dist/server/built-worker-provenance.json'
+const BUILD_PROVENANCE_FILE = 'apps/web/dist/server/built-worker-provenance.json'
 
 /** The compatibility the built Worker runs with. */
 const COMPATIBILITY = {
@@ -44,19 +44,13 @@ const COMPATIBILITY = {
 const READINESS_TIMEOUT_MS = 120_000
 
 /** How long one request may take before it is destroyed. */
-export const REQUEST_TIMEOUT_MS = 30_000
-
-/** How long the Worker may take to exit after it was asked to. */
-export const SHUTDOWN_GRACE_MS = 10_000
-
-/** How long the Worker may take to exit after it was killed. */
-export const SHUTDOWN_KILL_MS = 5_000
+const REQUEST_TIMEOUT_MS = 30_000
 
 /** The largest response the qualification reads. */
 export const MAX_RESPONSE_BYTES = 1_048_576
 
 /** How long the group settlement is given before it is escalated. */
-export const GROUP_SETTLE_MS = 10_000
+const GROUP_SETTLE_MS = 10_000
 
 /**
  * The built Worker this qualification runs against.
@@ -105,7 +99,7 @@ export type BuildProvenance = {
  * including them would make the identity of an unchanged build change when the
  * stamp is written.
  */
-export const RUN_ONLY_ARTIFACT_FILES: readonly string[] = [
+const RUN_ONLY_ARTIFACT_FILES: readonly string[] = [
   'built-worker-provenance.json',
   'built-worker-desktop-auth-ca.crt',
 ]
@@ -403,7 +397,7 @@ export type WorkerStartDependencies = {
 }
 
 /** The dependencies the real runner uses. */
-export const REAL_WORKER_DEPENDENCIES: WorkerStartDependencies = {
+const REAL_WORKER_DEPENDENCIES: WorkerStartDependencies = {
   spawn: (args, options) =>
     spawn('bun', [...args], {
       cwd: options.cwd,
@@ -650,7 +644,7 @@ export type RequestFactory = (
 ) => RequestHandle
 
 /** The real request factory. */
-export const HTTPS_REQUEST_FACTORY: RequestFactory = (url, options, onResponse) =>
+const HTTPS_REQUEST_FACTORY: RequestFactory = (url, options, onResponse) =>
   httpsRequest(url, options, (response) => {
     onResponse(response as unknown as ResponseHandle)
   }) as unknown as RequestHandle

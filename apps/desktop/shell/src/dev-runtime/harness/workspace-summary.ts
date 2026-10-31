@@ -27,13 +27,13 @@ import type {
 import { MAX_WORKSPACE_RUN_SUMMARY_ITEMS } from '../../../../../../packages/types/src/dev-runtime'
 
 /** Observed live, no user action needed. */
-export const SUMMARY_RUNNING_STATES: ReadonlySet<HarnessRunState> = new Set([
+const SUMMARY_RUNNING_STATES: ReadonlySet<HarnessRunState> = new Set([
   'resolving',
   'starting',
   'working',
 ])
 /** Observed waiting on the user. */
-export const SUMMARY_NEEDS_INPUT_STATES: ReadonlySet<HarnessRunState> = new Set([
+const SUMMARY_NEEDS_INPUT_STATES: ReadonlySet<HarnessRunState> = new Set([
   'awaiting_input',
   'awaiting_approval',
 ])
@@ -41,7 +41,7 @@ export const SUMMARY_NEEDS_INPUT_STATES: ReadonlySet<HarnessRunState> = new Set(
 export type SummaryRun = Pick<HarnessRun, 'scope' | 'runtimeSessionId' | 'state'>
 
 /** Same account and runtime node; the workspace may differ. */
-export function sameAccountAndNode(left: Scope, right: Scope): boolean {
+function sameAccountAndNode(left: Scope, right: Scope): boolean {
   return left.accountId === right.accountId && left.runtimeNodeId === right.runtimeNodeId
 }
 

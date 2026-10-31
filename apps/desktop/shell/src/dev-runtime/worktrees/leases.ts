@@ -12,10 +12,9 @@ import { nowIso, newRecordId, sameScope, type DevScope } from '../authority'
 import { createDurableJsonStore } from '../host-store'
 import { WorktreeError } from './errors'
 
-export const LEASE_HEARTBEAT_MS = 15_000
-export const LEASE_SUSPECT_AFTER_MS = 45_000
-export const LEASE_MIN_TTL_S = 15
-export const LEASE_MAX_TTL_S = 86_400
+const LEASE_SUSPECT_AFTER_MS = 45_000
+const LEASE_MIN_TTL_S = 15
+const LEASE_MAX_TTL_S = 86_400
 
 export type LeaseOwnerKind = 'terminal' | 'harness' | 'browser' | 'device' | 'server' | 'editor'
 

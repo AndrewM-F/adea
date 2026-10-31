@@ -12,10 +12,10 @@
 // `scripts/docs-boundary.test.ts` runs it in the validation lane.
 
 import { readFile, readdir } from 'node:fs/promises'
-import { dirname, join, relative, resolve, sep } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 
 /** Docs the check reads: the router plus every markdown file it indexes. */
-export const DOC_ROOTS = ['docs', 'README.md', 'apps/desktop/README.md', '.github/CONTRIBUTING.md']
+const DOC_ROOTS = ['docs', 'README.md', 'apps/desktop/README.md', '.github/CONTRIBUTING.md']
 export const SPEC_DIRECTORY = 'docs/specs'
 export const ROUTER = 'AGENTS.md'
 
@@ -74,9 +74,4 @@ export async function specCoverage(root) {
     orphaned: specs.filter((spec) => !unique.includes(spec)),
     missing: unique.filter((spec) => !specs.includes(spec)),
   }
-}
-
-/** Every markdown document that the specs or the router point at, for context. */
-export function documentPath(file) {
-  return relative(process.cwd(), file)
 }

@@ -37,7 +37,7 @@ import {
   type MemoryAgentTrace,
 } from './provenance'
 
-export const MEMORY_CONTENT_TYPE = 'memory_entry'
+const MEMORY_CONTENT_TYPE = 'memory_entry'
 const SCHEMA_VERSION = 1
 const KEY_VERSION = 1
 const AAD_SEPARATOR = '\u001f'
@@ -135,7 +135,7 @@ function revisionOf(value: unknown): number {
 }
 
 /** Entry text: trimmed, non-empty, at most the entry bound, no NUL. */
-export function normalizeMemoryText(value: unknown): string {
+function normalizeMemoryText(value: unknown): string {
   if (typeof value !== 'string') throw new MemoryStoreError('memory_invalid_input')
   const text = value.replace(/\r\n?/g, '\n').trim()
   if (text.length < 1 || text.length > workspaceMemoryLimits.entryMaxChars || text.includes('\0')) {

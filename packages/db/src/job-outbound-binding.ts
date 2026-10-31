@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto'
 export const JOB_OUTBOUND_SENDER_PREFIX = 'job-outbound:v1:'
 
 /** An encoded sender value longer than this is refused before any decoding. */
-export const JOB_OUTBOUND_SENDER_MAX_LENGTH = 4096
+const JOB_OUTBOUND_SENDER_MAX_LENGTH = 4096
 
 const MAX_ID_LENGTH = 256
 const SHA256_HEX = /^[0-9a-f]{64}$/

@@ -29,16 +29,16 @@ import { completed, type CappedCommandRunner } from './capped-command'
 import { parseCpuSeconds } from './sample-processes'
 
 /** Largest remaining Adea-user processes listed besides listeners and automation apps. */
-export const MAX_LARGEST_FOREIGN_ROWS = 64
+const MAX_LARGEST_FOREIGN_ROWS = 64
 /** Hard cap on emitted foreign rows per observation. */
-export const MAX_FOREIGN_ROWS = 256
+const MAX_FOREIGN_ROWS = 256
 /** Parent-chain hops walked for harness attribution. */
-export const MAX_ATTRIBUTION_HOPS = 16
+const MAX_ATTRIBUTION_HOPS = 16
 /** Foreign history window and the number of points a row carries. */
-export const FOREIGN_HISTORY_WINDOW_MS = 10 * 60_000
-export const FOREIGN_HISTORY_POINTS = 30
+const FOREIGN_HISTORY_WINDOW_MS = 10 * 60_000
+const FOREIGN_HISTORY_POINTS = 30
 /** The listener scan never runs faster than this. */
-export const MIN_LISTENER_SCAN_INTERVAL_MS = 2_000
+const MIN_LISTENER_SCAN_INTERVAL_MS = 2_000
 const COMMAND_PREVIEW_MAX = 160
 const LABEL_MAX = 128
 
@@ -71,7 +71,7 @@ const SYSTEM_NAMES = new Set(['kernel_task', 'launchd', 'WindowServer', 'loginwi
 const SHELL_NAMES = new Set(['sh', 'bash', 'zsh', 'fish', 'nu', 'pwsh', 'dash', 'ksh', 'tcsh'])
 
 /** The registered worktree whose root contains `cwd` (longest root wins). */
-export function worktreeForCwd(
+function worktreeForCwd(
   cwd: string | undefined,
   roots: readonly Readonly<{ id: string; root: string }>[]
 ): string | undefined {
@@ -141,7 +141,7 @@ export function normalizeStartIdentity(text: string): string {
 }
 
 /** Parses `ps -axww -o pid=,args=` into a PID → full command line map. */
-export function parseArgsListing(stdout: string): Map<number, string> {
+function parseArgsListing(stdout: string): Map<number, string> {
   const args = new Map<number, string>()
   for (const line of stdout.split('\n')) {
     const match = /^\s*(\d+)\s+(.*)$/.exec(line)
@@ -152,7 +152,7 @@ export function parseArgsListing(stdout: string): Map<number, string> {
 }
 
 /** Parses `lsof -a -d cwd -nP -F pn -p <pids>` into a PID → cwd map. */
-export function parseCwdListing(stdout: string): Map<number, string> {
+function parseCwdListing(stdout: string): Map<number, string> {
   const cwd = new Map<number, string>()
   let pid: number | undefined
   for (const line of stdout.split('\n')) {
@@ -207,7 +207,7 @@ export function redactCommand(command: string, home: string | undefined): string
   return bounded(out.join(' '), COMMAND_PREVIEW_MAX)
 }
 
-export function displayLabel(executableIdentity: string): string {
+function displayLabel(executableIdentity: string): string {
   const name = basename(executableIdentity) || executableIdentity
   return bounded(name, LABEL_MAX)
 }
@@ -251,7 +251,7 @@ export function automationLabel(
 
 /** Matches an executable basename or app name against a protected entry.
  * An entry ending in `*` is a prefix (`com.docker.*`). */
-export function matchesProtectedEntry(name: string, entry: string): boolean {
+function matchesProtectedEntry(name: string, entry: string): boolean {
   if (entry.endsWith('*')) return name.startsWith(entry.slice(0, -1))
   return name === entry
 }
@@ -331,7 +331,7 @@ export type MachineStats = Readonly<{
   disk?: Readonly<{ freeBytes: number; totalBytes: number }>
 }>
 
-export function defaultMachineStats(home: string): MachineStats {
+function defaultMachineStats(home: string): MachineStats {
   let idle = 0
   let total = 0
   for (const cpu of cpus()) {

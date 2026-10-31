@@ -52,7 +52,7 @@ type Entry =
   | GitHubTimelineItem
   | Readonly<{ kind: 'push'; id: string; commits: readonly Commit[]; createdAt: string }>
 
-export function groupTimeline(items: readonly GitHubTimelineItem[]): readonly Entry[] {
+function groupTimeline(items: readonly GitHubTimelineItem[]): readonly Entry[] {
   const out: Entry[] = []
   for (const item of items) {
     // A review with no summary is only the carrier of its inline threads.

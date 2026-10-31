@@ -429,7 +429,7 @@ export function readSealedDesktopSession(dataDir: string): DesktopSessionCredent
  * no path to write or choose it, which is what keeps "the renderer never
  * self-asserts a scope" true with no account in the picture.
  */
-export function loadOrCreateLocalIdentity(dataDir: string, now?: () => number): Scope {
+function loadOrCreateLocalIdentity(dataDir: string, now?: () => number): Scope {
   const store = createDurableJsonStore<LocalIdentityRecord>({
     file: join(dataDir, 'dev-runtime', 'identity', 'local.json'),
     schemaVersion: 1,

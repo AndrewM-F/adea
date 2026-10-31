@@ -20,7 +20,7 @@ export const SEARCH_MAX_OFFSET = 5_000
 export const SEARCH_CANDIDATE_LIMIT = 5_051
 
 /** The `limit` a search accepts, clamped to the range the route validates. */
-export function searchPageLimit(limit: number | undefined): number {
+function searchPageLimit(limit: number | undefined): number {
   return Math.min(Math.max(limit ?? 30, 1), 50)
 }
 

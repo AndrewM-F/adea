@@ -12,7 +12,7 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
-export const KIND_LABELS: Record<ConversationSearchKind, string> = {
+const KIND_LABELS: Record<ConversationSearchKind, string> = {
   prompt: 'Prompt',
   result: 'Reply',
   tool: 'Tool',
@@ -22,7 +22,7 @@ export const KIND_LABELS: Record<ConversationSearchKind, string> = {
   run: 'Run',
 }
 
-export function Highlighted(props: { text: string; query: string }): JSX.Element {
+function Highlighted(props: { text: string; query: string }): JSX.Element {
   const parts = createMemo(() => {
     const needle = props.query.trim()
     if (needle.length === 0) return [{ text: props.text, match: false }]

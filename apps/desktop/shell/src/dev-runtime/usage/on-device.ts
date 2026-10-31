@@ -26,14 +26,14 @@ import { RUN_TERMINAL_STATES } from '../harness/status'
 /** Declared freshness for on-device facts: the manual-refresh floor. The
  *  facts change as runs complete and segments seal, so the cache expires and
  *  refreshes rather than reporting a frozen snapshot. */
-export const ON_DEVICE_FRESHNESS_SECONDS = 60
+const ON_DEVICE_FRESHNESS_SECONDS = 60
 
 /** Bounded per-poll emission: the newest completed-run rows the adapter emits
  *  before the two aggregate rows. The store retains 200 runs, so one poll
  *  never exceeds the service's 120-records-per-provider cache window for the
  *  aggregates (aggregates are emitted last and survive the cache's tail
  *  slice). */
-export const MAX_PER_RUN_ROWS = 100
+const MAX_PER_RUN_ROWS = 100
 
 /** Narrow read-only view of the harness registrar's durable run history
  *  (`HarnessRuntimeRegistration.history`). */
@@ -42,10 +42,7 @@ export type HarnessRunHistorySource = Readonly<{ list(): readonly HarnessRun[] }
 /** One wall-clock second string, or undefined when the durable record cannot
  *  prove the duration (missing or unparseable bound, or a negative span —
  *  never a guess, never a fabricated 0). */
-export function runWallClockSeconds(run: {
-  startedAt?: string
-  finishedAt?: string
-}): string | undefined {
+function runWallClockSeconds(run: { startedAt?: string; finishedAt?: string }): string | undefined {
   if (run.startedAt === undefined || run.finishedAt === undefined) return undefined
   const from = Date.parse(run.startedAt)
   const to = Date.parse(run.finishedAt)
@@ -56,7 +53,7 @@ export function runWallClockSeconds(run: {
 /** The safe display label for a run: the model it ran, else the agent
  *  profile's display name, else the profile id. Never a credential or an
  *  account secret (spec: usage account labels are safe display labels). */
-export function runDisplayLabel(run: HarnessRun): string {
+function runDisplayLabel(run: HarnessRun): string {
   if (run.modelId !== undefined && run.modelId.length > 0) return run.modelId
   if (run.agentProfile.displayName.length > 0) return run.agentProfile.displayName
   return run.agentProfile.id

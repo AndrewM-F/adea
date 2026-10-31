@@ -77,13 +77,3 @@ export class WorktreeError extends Error {
     if (remediation) this.remediation = remediation
   }
 }
-
-export function expectWorktreeError(run: () => unknown): WorktreeError {
-  try {
-    run()
-  } catch (error) {
-    if (error instanceof WorktreeError) return error
-    throw error
-  }
-  throw new Error('expected WorktreeError')
-}

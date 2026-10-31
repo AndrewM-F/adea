@@ -12,14 +12,10 @@
 // produce them.
 
 /** The owners a scope item may have. */
-export const CP_SCOPE_OWNERS = Object.freeze(['adea', 'control-plane'])
+const CP_SCOPE_OWNERS = Object.freeze(['adea', 'control-plane'])
 
 /** The receipts that may qualify an item. */
-export const CP_SCOPE_QUALIFIERS = Object.freeze([
-  'adea-receipt',
-  'control-plane-receipt',
-  'live-receipt',
-])
+const CP_SCOPE_QUALIFIERS = Object.freeze(['adea-receipt', 'control-plane-receipt', 'live-receipt'])
 
 /**
  * The confirmed scope.

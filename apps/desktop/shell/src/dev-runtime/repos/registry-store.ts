@@ -48,7 +48,7 @@ export type RepoRegistryRecord = Readonly<{
   updatedAt: string
 }>
 
-export const REPO_REGISTRY_STORE_FILE = join('dev-runtime', 'repos', 'registry.json')
+const REPO_REGISTRY_STORE_FILE = join('dev-runtime', 'repos', 'registry.json')
 const REPO_REGISTRY_SCHEMA_VERSION = 1
 
 const corruptRecord = () =>

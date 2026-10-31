@@ -10,7 +10,6 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
-  statSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
@@ -161,13 +160,5 @@ export function createRecordStore(dir: string, options?: { maxRecords?: number }
     corruptCount(): number {
       return corrupt.length
     },
-  }
-}
-
-/** Owner-only mode assertions used by tests and the packaged diagnostics. */
-export function recordFileModes(dir: string): { dirMode: number; fileMode: number } {
-  return {
-    dirMode: statSync(dir).mode & 0o777,
-    fileMode: statSync(join(dir, RECORDS_FILE)).mode & 0o777,
   }
 }

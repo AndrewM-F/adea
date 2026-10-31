@@ -60,7 +60,7 @@ import {
 } from '../worktrees/trash'
 
 /** At most this many clones run at once per runtime node. */
-export const MANAGED_CLONE_MAX_CONCURRENT = 2
+const MANAGED_CLONE_MAX_CONCURRENT = 2
 const GIT_LOCAL_TIMEOUT_MS = 10_000
 const GIT_LOCAL_MAX_OUTPUT_BYTES = 1024 * 1024
 

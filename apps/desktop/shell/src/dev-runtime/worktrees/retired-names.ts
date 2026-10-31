@@ -19,7 +19,7 @@ export type RetiredNameRegistry = {
 
 export const EMPTY_RETIRED_NAME_REGISTRY: RetiredNameRegistry = { exhaustedTiers: 0, names: [] }
 
-export const WORKTREE_POOL_NAMES: ReadonlySet<string> = new Set(
+const WORKTREE_POOL_NAMES: ReadonlySet<string> = new Set(
   WORKTREE_NAME_POOL.map((name) => name.toLowerCase())
 )
 
@@ -28,7 +28,7 @@ export const WORKTREE_POOL_NAMES: ReadonlySet<string> = new Set(
 const MAX_EXHAUSTED_TIERS = 999_999
 
 /** Tier 1 is the bare pool name; tier N is `name-N`. */
-export function worktreeNameAtTier(poolName: string, tier: number): string {
+function worktreeNameAtTier(poolName: string, tier: number): string {
   return tier === 1 ? poolName : `${poolName}-${tier}`
 }
 
@@ -133,10 +133,6 @@ export function mergeRetiredNameRegistries(
     exhaustedTiers: Math.max(base.exhaustedTiers, incoming.exhaustedTiers),
     names: [...base.names, ...incoming.names],
   })
-}
-
-export function isEmptyRetiredNameRegistry(registry: RetiredNameRegistry): boolean {
-  return registry.exhaustedTiers === 0 && registry.names.length === 0
 }
 
 /** Selection core shared by every create path. Both dedupe on the on-disk

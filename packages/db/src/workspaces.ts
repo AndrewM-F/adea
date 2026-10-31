@@ -244,7 +244,7 @@ const legacyPersonalKeys = ['default-home', 'default']
  * and the `personal:` prefix stays reserved: the create route refuses it, so
  * a caller can never claim the root's identity for itself.
  */
-export const personalRootIdempotencyKey = 'personal:home'
+const personalRootIdempotencyKey = 'personal:home'
 
 function isPersonalWorkspace(
   row: Pick<typeof workspaces.$inferSelect, 'isPersonal' | 'idempotencyKey'>

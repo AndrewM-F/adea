@@ -25,7 +25,7 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
 /** Inclusive clamp ranges, mirrored in the spec. */
-export const RESOURCE_PREFERENCE_LIMITS = Object.freeze({
+const RESOURCE_PREFERENCE_LIMITS = Object.freeze({
   residentBytesAbove: { min: 256 * MiB, max: 64 * GiB },
   growthBytes: { min: 16 * MiB, max: 64 * GiB },
   growthWindowSeconds: { min: MINUTE, max: HOUR },

@@ -198,7 +198,7 @@ export async function readStoredEnvelope(
  * refused for. A target that shares the domain reads it; a target that does not is refused, and the refusal says
  * whether the entry belonged to another trust domain or to another client and toolchain.
  */
-export async function readAsTarget(
+async function readAsTarget(
   store,
   entryKey,
   target,

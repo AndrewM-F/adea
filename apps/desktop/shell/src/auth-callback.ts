@@ -31,7 +31,7 @@ import {
 export type { DesktopAuthorizationAttempt }
 
 /** The one callback target the packaged shell accepts. */
-export const DESKTOP_AUTH_CALLBACK_URL = 'adea://auth/callback'
+const DESKTOP_AUTH_CALLBACK_URL = 'adea://auth/callback'
 /** The shell event that tells the renderer a callback is waiting in the handoff. */
 export const DESKTOP_AUTH_CALLBACK_READY_EVENT = 'desktop-auth-callback-ready'
 
@@ -186,11 +186,6 @@ export function parseDesktopAuthCallback(rawUrl: string): ParsedDesktopAuthCallb
     callback: url.toString(),
     kind: 'callback',
   }
-}
-
-/** The handoff file `desktop_auth_take_callback` reads and clears. */
-export function desktopAuthCallbackPath(dataDir: string): string {
-  return join(dataDir, DESKTOP_STATE_DIRECTORY, DESKTOP_AUTH_CALLBACK_FILE)
 }
 
 /**

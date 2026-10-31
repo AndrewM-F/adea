@@ -25,7 +25,7 @@ import {
   type FileIdentityValue,
 } from './identity'
 
-export const BOOTSTRAP_STEP_TIMEOUT_MS = 15 * 60_000
+const BOOTSTRAP_STEP_TIMEOUT_MS = 15 * 60_000
 export const BOOTSTRAP_OUTPUT_CAP_BYTES = 10 * 1024 * 1024
 
 export type BootstrapStep = Readonly<{

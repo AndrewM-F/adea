@@ -24,7 +24,7 @@ export const SYNTHETIC_DOWNLOAD_TOTAL_BYTES = 48 * 1024 * 1024
 
 /** The curve reaches its cap in about this long, then creeps — long enough
  * to look like a real download, short enough to never outlast one. */
-export const SYNTHETIC_DOWNLOAD_DURATION_MS = 24_000
+const SYNTHETIC_DOWNLOAD_DURATION_MS = 24_000
 
 /** The synthetic curve never reports completion on its own; the final jump
  * belongs to the updater's answer. */

@@ -24,9 +24,7 @@ import { SCREENCAST_BUDGET_DEFAULTS } from '../browser/screencast'
 import { AX_TREE_MISSING_PIECE } from './capability'
 
 /** Input text shares the stream protocol's 4 KiB text cap (spec). */
-export const INPUT_TEXT_MAX_CHARS = 4096
-/** Deadline for one bounded input delivery. */
-export const INPUT_TIMEOUT_MS = 5_000
+const INPUT_TEXT_MAX_CHARS = 4096
 
 export type ComputerUseEventCode =
   | 'permission_denied'
@@ -216,7 +214,7 @@ export type ComputerUseEngine = Readonly<{
 }>
 
 /** The fixed argv template for one full-display PNG capture (#624). */
-export function screenCaptureArgv(targetFile: string): readonly string[] {
+function screenCaptureArgv(targetFile: string): readonly string[] {
   return ['/usr/sbin/screencapture', '-x', '-t', 'png', targetFile]
 }
 

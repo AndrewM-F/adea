@@ -43,7 +43,7 @@ export type ShellKind = 'zsh' | 'bash' | 'fish' | 'unknown'
 
 export type ShellFeature = 'markers' | 'cwd' | 'history'
 
-export const SHELL_FEATURES: readonly ShellFeature[] = ['markers', 'cwd', 'history']
+const SHELL_FEATURES: readonly ShellFeature[] = ['markers', 'cwd', 'history']
 
 /** Env keys a terminal child may inherit from the host process (buzz fence). */
 const INHERIT_ENV_ALLOWLIST = [
@@ -65,7 +65,7 @@ const INHERIT_ENV_ALLOWLIST = [
  * workspace-bound provider API key read from the vault at launch. Anything
  * else is refused before spawn; nothing inherited ever fills these keys.
  */
-export const LAUNCH_CREDENTIAL_ENV_KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'] as const
+const LAUNCH_CREDENTIAL_ENV_KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'] as const
 const LAUNCH_CREDENTIAL_VALUE_MAX = 8192
 
 /** True when `env` is a valid launch-credential addition (allowlisted keys,
@@ -620,7 +620,7 @@ export function newHookKey(): Uint8Array {
 // deletion authority: deletion resolves and re-proves containment and file
 // identity immediately before the unlink (Dev Runtime spec).
 
-export function worktreeHistoryDir(runtimeRoot: string, worktreeId: string): string {
+function worktreeHistoryDir(runtimeRoot: string, worktreeId: string): string {
   // The worktree ID is an opaque UUID; the hash keeps directory names
   // non-guessable, non-enumerable relative identifiers.
   if (

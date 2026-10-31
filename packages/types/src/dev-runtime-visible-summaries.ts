@@ -12,7 +12,7 @@ import {
 export const VISIBLE_SUMMARY_BYTES_MAX = 16 * 1024
 export const VISIBLE_SUMMARY_TEXT_MAX = 4096
 export const VISIBLE_SUMMARY_DURATION_MAX_MS = 86_400_000
-export const visibleSummaryKinds = ['turn.reasoning_summary', 'turn.method_step_summary'] as const
+const visibleSummaryKinds = ['turn.reasoning_summary', 'turn.method_step_summary'] as const
 export type RuntimeVisibleSummaryKind = (typeof visibleSummaryKinds)[number]
 export type RuntimeReasoningSummaryStatus =
   | 'streaming'

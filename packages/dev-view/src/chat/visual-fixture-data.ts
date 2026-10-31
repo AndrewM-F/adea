@@ -40,7 +40,7 @@ export function fixtureEvent(
 const event = fixtureEvent
 
 /** A command's output long enough to need its own bounded, scrollable block. */
-export const FIXTURE_TEST_OUTPUT = [
+const FIXTURE_TEST_OUTPUT = [
   '$ bun test packages/db',
   'bun test v1.4.2',
   '',
@@ -460,12 +460,6 @@ export const historyNewest: readonly RuntimeEvent[] = [
   event('4', 'turn.assistant_message', { text: 'The second answer.' }),
 ]
 
-/**
- * One reply streamed in three deltas whose start lies behind the window on screen:
- * the newest retained event is the end of the message, the middle is one page back
- * and the prompt and first delta are two pages back.
- */
-export const SPLIT_REPLY = 'The build failed in two places.'
 const splitDelta = (seq: string, text: string, deltaIndex: number) =>
   event(seq, 'turn.assistant_delta', { text, messageId: 'split-reply', deltaIndex })
 export const historySplitPrompt = event('1', 'turn.user_input', {
@@ -478,7 +472,7 @@ export const historySplitEnd = splitDelta('4', 'two places.', 2)
  * A tall answer after the split reply with a code block in the middle: enough content
  * above and below to read mid-way, and a control the reader can have focused.
  */
-export const SPLIT_TAIL_MARKER = 'Closing paragraph of the long answer.'
+const SPLIT_TAIL_MARKER = 'Closing paragraph of the long answer.'
 const splitParagraph = (index: number) =>
   `Paragraph ${index} of the long answer explains one more detail about the build, with enough words to wrap onto a second line at a narrow width.`
 export const historySplitTail = event('5', 'turn.assistant_message', {
@@ -575,9 +569,7 @@ export const largeEvents: readonly RuntimeEvent[] = [
 ]
 
 /** A fenced block whose source has whitespace a copy must not alter. */
-export const FIXTURE_EXACT_SOURCE = ['if (a) {', '\treturn  b;   ', '}', '', '  trailing  '].join(
-  '\n'
-)
+const FIXTURE_EXACT_SOURCE = ['if (a) {', '\treturn  b;   ', '}', '', '  trailing  '].join('\n')
 
 export const copyEvents: readonly RuntimeEvent[] = [
   event('1', 'turn.user_input', { text: 'Show the snippet.' }),
@@ -659,7 +651,7 @@ const GROUNDED_REPLY = [
 
 const endOf = (needle: string) => GROUNDED_REPLY.indexOf(needle) + needle.length
 
-export const GROUNDED_SOURCES = [
+const GROUNDED_SOURCES = [
   {
     id: 'book-ownership',
     title: 'What is Ownership? - The Rust Programming Language',
@@ -840,7 +832,7 @@ export const groundedHostileEvents: readonly RuntimeEvent[] = [
  * Both start with the prompt (the first event to be evicted) and a collapsed
  * reasoning line, a disclosure the reader can open and a text to select.
  */
-export const RETENTION_FILLER_ID = 'chat-visual-filler'
+const RETENTION_FILLER_ID = 'chat-visual-filler'
 export const retentionTurnEvents: readonly RuntimeEvent[] = [
   fixtureEvent('1', 'turn.user_input', { text: 'Clean up the audit tables.' }),
   fixtureEvent('2', 'tool.started', { name: 'workspace.search' }, RETENTION_FILLER_ID),
@@ -867,7 +859,7 @@ export const retentionStreamEvents: readonly RuntimeEvent[] = [
  * material to the redaction heuristics, which would split the reply into several
  * blocks and hide what this fixture is for (one block, drawn far past the window).
  */
-export const retentionWord = (seq: string): string =>
+const retentionWord = (seq: string): string =>
   `w${[...seq].map((digit) => String.fromCodePoint(97 + Number(digit))).join('')}`
 
 /** A single reply streamed as one delta per event, far past the window. */

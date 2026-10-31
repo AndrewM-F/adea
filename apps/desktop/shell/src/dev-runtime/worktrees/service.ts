@@ -130,9 +130,9 @@ export type RepoRecord = RepoRegistryRecord & Readonly<{ defaultBranch?: string 
 export type WorktreeKind = 'primary' | 'managed' | 'external'
 
 /** Local display titles are workspace-private and bounded. */
-export const WORKTREE_TITLE_MAX_LENGTH = 120
+const WORKTREE_TITLE_MAX_LENGTH = 120
 /** `dev.worktree.diffSummary` answers at most this many worktrees per call. */
-export const DIFF_SUMMARY_MAX_WORKTREES = 50
+const DIFF_SUMMARY_MAX_WORKTREES = 50
 const DIFF_SUMMARY_TIMEOUT_MS = 10_000
 const DIFF_SUMMARY_MAX_OUTPUT_BYTES = 1024 * 1024
 const GIT_HEAD_READ_TIMEOUT_MS = 10_000

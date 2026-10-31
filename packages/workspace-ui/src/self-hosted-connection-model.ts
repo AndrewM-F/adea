@@ -95,7 +95,7 @@ function connectionsOf(input: HostInput): readonly ApiRuntimeConnection[] {
  * Either authoritative registration read can downgrade a host; neither can upgrade it. A
  * discovery page for a different registered identity is ignored rather than merged.
  */
-export function effectiveNodeProof(input: HostInput, now: number): NodeProof {
+function effectiveNodeProof(input: HostInput, now: number): NodeProof {
   const own: NodeProof = input.node
   if (input.discovery.state !== 'read' || !reportIdentityMatches(input))
     return conservativeNodeProof(own, own, now)
@@ -339,7 +339,7 @@ function compatibilityDiagnostic(input: HostInput): Diagnostic {
 }
 
 /** Capabilities a connection supports, by what its own report says. */
-export function supportedCapabilities(connection: ApiRuntimeConnection): readonly string[] {
+function supportedCapabilities(connection: ApiRuntimeConnection): readonly string[] {
   const details = connection.capabilityDetails
   if (details.length === 0) return connection.capabilities
   return details.filter((item) => item.support === 'supported').map((item) => item.name)
@@ -354,7 +354,7 @@ export function missingCapabilities(
 }
 
 /** Capability limitations stated as the report states them, one line per capability. */
-export function unavailableCapabilityFacts(connection: ApiRuntimeConnection): readonly string[] {
+function unavailableCapabilityFacts(connection: ApiRuntimeConnection): readonly string[] {
   return connection.capabilityDetails
     .filter((item) => item.support !== 'supported')
     .map((item) => {
@@ -559,7 +559,7 @@ const REMEDIATION_COPY: Readonly<Record<ExecutionLocationRemediationAction, stri
   enable_cloud_feature: 'Enable the cloud location in workspace settings.',
 }
 
-export function remediationCopy(action: ExecutionLocationRemediationAction): string {
+function remediationCopy(action: ExecutionLocationRemediationAction): string {
   return REMEDIATION_COPY[action]
 }
 

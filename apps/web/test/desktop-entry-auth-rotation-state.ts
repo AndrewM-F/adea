@@ -6,7 +6,7 @@ import type { DesktopShell } from '../src/lib/desktop-bridge'
 
 const observedAt = '2026-10-15T00:00:00.000Z'
 const fixtureOptions = new URLSearchParams(window.location.search)
-export const rotationScope: Scope = {
+const rotationScope: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
   workspaceId: '00000000-0000-4000-8000-000000000002',
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',

@@ -24,7 +24,7 @@ import { join, resolve, sep } from 'node:path'
 
 import { PUBLIC_ENV_NAMES } from '../apps/web/start/client-policy.mjs'
 
-export const WORKSPACE_ROOTS = ['apps', 'packages']
+const WORKSPACE_ROOTS = ['apps', 'packages']
 
 /** Use Vite+'s supported uncached mode without skipping any task or dependency. */
 export function taskCacheSetting(env = process.env) {

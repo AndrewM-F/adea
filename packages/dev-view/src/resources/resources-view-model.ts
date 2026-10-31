@@ -191,7 +191,7 @@ export function startedLabel(startIdentity: string, now: number): string {
 }
 
 /** `up 2h`, or `just started` under a minute. */
-export function uptimeLabel(startedAt: number, now: number): string {
+function uptimeLabel(startedAt: number, now: number): string {
   const age = formatAge(now - startedAt)
   if (age === '—') return 'Running'
   return age === 'now' ? 'just started' : `up ${age}`
@@ -660,7 +660,7 @@ function hasLeak(group: ServerGroup): boolean {
 }
 
 /** Adea's own rows: proven launches and processes started in Adea terminals. */
-export function isAdeaRow(row: ServerRow): boolean {
+function isAdeaRow(row: ServerRow): boolean {
   return row.kind === 'owned' || row.record.attribution.kind === 'adea_terminal'
 }
 

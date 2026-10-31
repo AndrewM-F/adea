@@ -17,7 +17,7 @@ import {
   type DevStreamGrant,
 } from '../../../../../../packages/types/src/dev-runtime'
 
-export const STREAM_CONTROL_MAX_BYTES = 64 * 1024
+const STREAM_CONTROL_MAX_BYTES = 64 * 1024
 
 const FRAME_TAGS = {
   opened: 0x01,

@@ -33,7 +33,7 @@ import type { ComputerUseCapabilityService } from './capability'
 import { requireApproval, type OwnerApproval, type OwnerApprovalVerifier } from '../authority'
 
 /** Consent records live at most 60 seconds (spec: attach/input token cap). */
-export const CONSENT_TTL_MS = 60_000
+const CONSENT_TTL_MS = 60_000
 /** How long a fresh permission verification stands before the gate re-probes. */
 export const PERMISSION_FRESHNESS_MS = 10_000
 /** Bounded ledger; the oldest records fall off first. */

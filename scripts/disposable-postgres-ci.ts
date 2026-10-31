@@ -45,7 +45,7 @@ export const PROOF_AUTH_SCHEMA = 'auth_ci'
 export const LOOPBACK_HOST = '127.0.0.1'
 
 /** The application schema the canonical boundary fixture creates. */
-export const PROOF_APP_SCHEMA = 'app'
+const PROOF_APP_SCHEMA = 'app'
 
 /** The transport modes the repository accepts for an encrypted connection. */
 export const TLS_MODES = ['require', 'verify-ca', 'verify-full'] as const
@@ -971,7 +971,7 @@ export function backupRestoreUrl(adminUrl: string, certificatePath: string): str
  * Every proof that runs against the instance uses this URL, so every one of
  * them runs against the same instance over the same verified connection.
  */
-export function certificateVerifiedDatabaseUrl(adminUrl: string, certificatePath: string): string {
+function certificateVerifiedDatabaseUrl(adminUrl: string, certificatePath: string): string {
   const url = new URL(adminUrl)
   url.pathname = `/${PROOF_DATABASE}`
   url.search = ''

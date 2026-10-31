@@ -6,7 +6,7 @@
 // The retired-name registry's tier compaction is sized against this pool, so the
 // pool is data-provenance: changing it changes compaction semantics.
 
-export const WORKTREE_NAME_POOL_PRIMARY = [
+const WORKTREE_NAME_POOL_PRIMARY = [
   'Nautilus',
   'Seahorse',
   'Starfish',
@@ -285,7 +285,7 @@ export const WORKTREE_NAME_POOL_PRIMARY = [
   'Bonnethead',
 ] as const
 
-export const WORKTREE_NAME_POOL_SECONDARY = [
+const WORKTREE_NAME_POOL_SECONDARY = [
   'Sixgill',
   'Sevengill',
   'Angelshark',

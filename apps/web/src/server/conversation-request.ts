@@ -27,7 +27,7 @@ export function parseConversationParticipant(value: unknown): ConversationPartic
 }
 
 /** The most identities one group selection may carry, humans and Agents together. */
-export const GROUP_SELECTION_LIMIT = 100
+const GROUP_SELECTION_LIMIT = 100
 
 /**
  * Strict wire parser for a group selection: user ids and workspace-qualified

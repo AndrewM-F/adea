@@ -68,10 +68,6 @@ export function sameFileIdentityStrict(a: FileIdentityValue, b: FileIdentityValu
   )
 }
 
-export function canonicalizePath(absolutePath: string): string {
-  return realpathSync(absolutePath)
-}
-
 /** The worktree root must exist as a real directory (no symlinked spelling) or
  *  the identity is unprovable. */
 export function directoryIdentity(absolutePath: string): {
@@ -206,7 +202,7 @@ function isMissingEntryError(error: unknown): boolean {
 
 /** Parse the `gitdir: <path>` pointer file a linked worktree carries. A plain
  *  directory `.git` is the primary checkout and proves nothing here. */
-export async function readLinkedGitDir(worktreePath: string): Promise<string | null> {
+async function readLinkedGitDir(worktreePath: string): Promise<string | null> {
   const dotGit = lstatSync(join(worktreePath, '.git'), { throwIfNoEntry: false })
   if (!dotGit || !dotGit.isFile()) return null
   const contents = await readTrimmedFile(join(worktreePath, '.git'))

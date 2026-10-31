@@ -70,7 +70,7 @@ export const NORMALIZED_DEPLOYMENT_STATUSES = Object.freeze({
 })
 
 /** True when a value is one of the normalized deployment statuses. */
-export function isNormalizedDeploymentStatus(value: string): boolean {
+function isNormalizedDeploymentStatus(value: string): boolean {
   return (
     NORMALIZED_DEPLOYMENT_STATUSES.inService.includes(value) ||
     NORMALIZED_DEPLOYMENT_STATUSES.notInService.includes(value)

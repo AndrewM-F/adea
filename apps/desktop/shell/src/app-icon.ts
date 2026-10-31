@@ -8,7 +8,7 @@ import { join } from 'node:path'
 
 export const APP_ICON_VARIANTS = ['white', 'violet', 'black'] as const
 export type AppIconVariant = (typeof APP_ICON_VARIANTS)[number]
-export const DEFAULT_APP_ICON: AppIconVariant = 'white'
+const DEFAULT_APP_ICON: AppIconVariant = 'white'
 
 export function isAppIconVariant(value: unknown): value is AppIconVariant {
   return typeof value === 'string' && (APP_ICON_VARIANTS as readonly string[]).includes(value)

@@ -80,8 +80,7 @@ export function assertLucideDevShimCoverage(
   )
 }
 
-export const lucideDevShimPath = (webRoot: string) =>
-  resolve(webRoot, 'start/lucide-solid-dev-shim.jsx')
+const lucideDevShimPath = (webRoot: string) => resolve(webRoot, 'start/lucide-solid-dev-shim.jsx')
 
 /**
  * The dev server aliases `lucide-solid` to the curated shim, so every icon the

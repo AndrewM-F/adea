@@ -107,7 +107,7 @@ const sameLogin = (left: string, right: string) => left.toLowerCase() === right.
 /** "Your review is requested · dana approved · Waiting on rhea." The
  *  viewer's own pending request leads, because it is the one thing on the
  *  row the viewer can act on. */
-export function reviewsSummary(pr: PullRequestView, viewer: string | undefined): string {
+function reviewsSummary(pr: PullRequestView, viewer: string | undefined): string {
   const parts: string[] = []
   const viewerPending =
     pr.state === 'open' && viewerIsRequested(pr, viewer) && !viewerReviewedHead(pr, viewer)
@@ -128,7 +128,7 @@ export function reviewsSummary(pr: PullRequestView, viewer: string | undefined):
 
 /** "Failing on a1b2c3d · 3 passing, 1 skipped." The chip already carries
  *  the headline counts; this names the commit and the rest. */
-export function checksSummary(pr: PullRequestView): string {
+function checksSummary(pr: PullRequestView): string {
   const checks = pr.checks
   const on = `on ${shortSha(pr.headSha)}`
   if (checks.total === 0 && checks.state === 'none') return `No checks reported ${on}.`

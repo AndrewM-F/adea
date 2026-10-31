@@ -78,7 +78,7 @@ export const githubCapabilities: ProviderCapabilities = Object.freeze({
 
 /** GitLab rebases a merge request branch (no merge-commit update), records
  *  approvals rather than change requests, and takes people as reviewers. */
-export const gitlabCapabilities: ProviderCapabilities = Object.freeze({
+const gitlabCapabilities: ProviderCapabilities = Object.freeze({
   updateBranch: true,
   updateMethods: Object.freeze(['rebase'] as const),
   autoMerge: true,

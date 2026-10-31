@@ -29,7 +29,7 @@ export type ShellChoice =
     }
   | { status: 'unresolved'; reason: 'no_profiles' | 'no_preference'; preferredShell?: string }
 
-export function selectShellProfile(input: {
+function selectShellProfile(input: {
   preferredShell?: string
   profiles: readonly ShellProfile[]
 }): ShellChoice {

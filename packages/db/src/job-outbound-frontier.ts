@@ -22,7 +22,7 @@ import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, like, lt, or, sql }
 
 import type { AgentHqDatabase, AgentHqTransaction } from './connection'
 import { JOB_OUTBOUND_SENDER_PREFIX, isJobOutboundSenderValue } from './job-outbound-binding'
-import { filterVisibleJobOutboundRows, filterVisibleMessageRows } from './job-outbound-read'
+import { filterVisibleMessageRows } from './job-outbound-read'
 import {
   groupHistoryMessageAndThreadVisibleCondition,
   groupSummaryMessageAndThreadVisibleCondition,
@@ -280,66 +280,6 @@ export type UnreadPublicationPage = Readonly<{
 }>
 
 /**
- * Walks the job publications past each channel's read watermark in pages of
- * UNREAD_PUBLICATION_PAGE, in message sequence order, and gates each page in one bulk pass.
- * `visit` receives each page and returns true to stop. Only one page is held at a time.
- * `workspaceIds` bounds the scan; `channelIds`, when given, narrows it further.
- */
-export async function scanUnreadJobPublications(
-  database: Database,
-  principal: UserPrincipalRef,
-  scope: Readonly<{ channelIds?: readonly string[]; workspaceIds: readonly string[] }>,
-  visit: (page: UnreadPublicationPage) => boolean
-): Promise<void> {
-  if (!scope.workspaceIds.length || scope.channelIds?.length === 0) return
-  // Starts from the channels that have unread, so the scan covers the unread range of those
-  // channels and nothing older. The message sequence is unique, so it pages without ties.
-  let after = 0
-  for (;;) {
-    const rows: MessageFact[] = await database
-      .select(messageFact)
-      .from(channels)
-      .leftJoin(
-        channelReadStates,
-        and(
-          eq(channelReadStates.workspaceId, channels.workspaceId),
-          eq(channelReadStates.userId, principal.userId),
-          eq(channelReadStates.channelId, channels.id)
-        )
-      )
-      .innerJoin(
-        messages,
-        and(
-          eq(messages.channelId, channels.id),
-          eq(messages.workspaceId, channels.workspaceId),
-          sql`${messages.sequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`
-        )
-      )
-      .where(
-        and(
-          inArray(channels.workspaceId, [...scope.workspaceIds]),
-          ...(scope.channelIds ? [inArray(channels.id, [...scope.channelIds])] : []),
-          sql`${channels.latestMessageSequence} > coalesce(${channelReadStates.lastReadSequence}, 0)`,
-          isNull(messages.threadRootMessageId),
-          isNull(messages.deletedAt),
-          eq(messages.senderKind, 'system'),
-          like(messages.senderSystemId, `${JOB_OUTBOUND_SENDER_PREFIX}%`),
-          gt(messages.sequence, after)
-        )
-      )
-      .orderBy(asc(messages.sequence))
-      .limit(UNREAD_PUBLICATION_PAGE)
-    if (!rows.length) return
-    const visibleIds = new Set(
-      (await filterVisibleJobOutboundRows(database, rows, principal.userId)).map((row) => row.id)
-    )
-    if (visit({ rows, visibleIds })) return
-    if (rows.length < UNREAD_PUBLICATION_PAGE) return
-    after = rows[rows.length - 1]!.sequence
-  }
-}
-
-/**
  * Unread job publications the reader may no longer see, counted per channel. Only the counts
  * are kept, page by page, so the memory held does not grow with the number of publications.
  */
@@ -509,30 +449,6 @@ export async function readHiddenUnreadMentionCounts(
     after = rows.at(-1)!.sequence
   }
   return counts
-}
-
-/**
- * Of `channelIds`, the channels with at least one unread job publication the reader is still
- * authorized for. The scan stops once every channel has one.
- */
-export async function readChannelsWithVisibleUnreadPublication(
-  database: Database,
-  principal: UserPrincipalRef,
-  scope: Readonly<{ channelIds: readonly string[]; workspaceIds: readonly string[] }>
-): Promise<Set<string>> {
-  const pending = new Set(scope.channelIds)
-  const found = new Set<string>()
-  if (!pending.size) return found
-  await scanUnreadJobPublications(
-    database,
-    principal,
-    { channelIds: [...pending], workspaceIds: scope.workspaceIds },
-    ({ rows, visibleIds }) => {
-      for (const row of rows) if (visibleIds.has(row.id)) found.add(row.channelId)
-      return found.size === pending.size
-    }
-  )
-  return found
 }
 
 /** Channels with an unread top-level reply or publication whose full reference chain is visible. */

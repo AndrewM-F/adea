@@ -18,7 +18,7 @@
 // Errors name the variable and the host, never the credentials in the URL.
 
 /** Variables that carry a Postgres connection string into test lanes. */
-export const DATABASE_TARGET_VARIABLES = [
+const DATABASE_TARGET_VARIABLES = [
   'AUTH_DATABASE_URL',
   'DATABASE_URL',
   'DATABASE_URL_UNPOOLED',

@@ -55,9 +55,9 @@ import { isIntegrationTestFile } from './integration-inventory.mjs'
 // into a temporary directory that it removes again, and the optional report
 // path given with `--out`.
 
-export const CERTIFICATION_SCHEMA = 'adea.evidence.candidate-certification.v1'
-export const CANDIDATE_ARTIFACT_SCHEMA = 'adea.evidence.candidate-artifacts.v1'
-export const CERTIFICATION_ISSUES = Object.freeze([1225, 1223, 1224])
+const CERTIFICATION_SCHEMA = 'adea.evidence.candidate-certification.v1'
+const CANDIDATE_ARTIFACT_SCHEMA = 'adea.evidence.candidate-artifacts.v1'
+const CERTIFICATION_ISSUES = Object.freeze([1225, 1223, 1224])
 export const HOME_REPOSITORY = 'adea'
 
 /**
@@ -83,7 +83,7 @@ export const EVIDENCE_CLASSES = Object.freeze([
 ])
 
 /** Classes a machine can reach in this repository without a release. */
-export const MACHINE_CLASSES = Object.freeze([
+const MACHINE_CLASSES = Object.freeze([
   CLASS.source,
   CLASS.disposableIntegration,
   CLASS.packagedNative,
@@ -112,7 +112,7 @@ export const CLASS_STATUS = Object.freeze({
  *   - `untestable`  no test and no probe can evidence the row at this commit.
  *                   A new test or a decision is required.
  */
-export const DISPOSITION = Object.freeze({
+const DISPOSITION = Object.freeze({
   passed: 'passed',
   failed: 'failed',
   skipped: 'skipped',
@@ -120,14 +120,14 @@ export const DISPOSITION = Object.freeze({
   untestable: 'untestable',
 })
 
-export const DISPOSITIONS = Object.freeze(Object.values(DISPOSITION))
+const DISPOSITIONS = Object.freeze(Object.values(DISPOSITION))
 
 /**
  * The gates that stay open no matter how much source evidence exists. They are
  * external to this repository, so the runner reports them instead of
  * pretending they were met.
  */
-export const GATES = Object.freeze([
+const GATES = Object.freeze([
   {
     id: 'native-candidate',
     label: 'native/platform candidate head',
@@ -340,13 +340,13 @@ export function captureProvisioningFiles(revision, cwd, files) {
 }
 
 /** The evidence class a test file can produce at most. */
-export function classForTestPath(path) {
+function classForTestPath(path) {
   if (INTEGRATION_PATH.test(path)) return CLASS.disposableIntegration
   return CLASS.source
 }
 
 /** The class a candidate artifact may claim. */
-export function classForChannel(channel) {
+function classForChannel(channel) {
   if (channel === 'packaged') return CLASS.packagedNative
   if (channel === 'deployed') return CLASS.deployed
   return null
@@ -1052,7 +1052,7 @@ export function exportCleanCheckout(checkout, sha, target) {
  * The workspace directories of the repository, read from the root manifest.
  * The workspace globs are `apps/*` and `packages/*`.
  */
-export function workspaceDirectories(root) {
+function workspaceDirectories(root) {
   const manifestPath = join(root, 'package.json')
   if (!existsSync(manifestPath)) return []
   let parsed
@@ -1169,7 +1169,7 @@ export function valueWorkspaceImports(source) {
 }
 
 /** The local workspace package that declares a package name, with its directory. */
-export function localPackageByName(checkoutRoot, name) {
+function localPackageByName(checkoutRoot, name) {
   for (const workspace of workspaceDirectories(checkoutRoot)) {
     const manifestPath = join(checkoutRoot, workspace, 'package.json')
     if (!existsSync(manifestPath)) continue
@@ -1185,7 +1185,7 @@ export function localPackageByName(checkoutRoot, name) {
 }
 
 /** The workspace packages a package depends on, by its own manifest. */
-export function workspaceDependencies(checkoutRoot, directory) {
+function workspaceDependencies(checkoutRoot, directory) {
   const manifestPath = join(checkoutRoot, directory, 'package.json')
   if (!existsSync(manifestPath)) return []
   let parsed
@@ -1210,7 +1210,7 @@ export function workspaceDependencies(checkoutRoot, directory) {
  * dependencies are included, because a package cannot be built before the
  * packages it compiles against.
  */
-export function buildOrder(checkoutRoot, directories) {
+function buildOrder(checkoutRoot, directories) {
   const ordered = []
   const visit = (directory, stack) => {
     if (ordered.includes(directory)) return
@@ -1231,7 +1231,7 @@ export function buildOrder(checkoutRoot, directories) {
  * build is part of the evidence: a source-class result is only meaningful when
  * the built artifact came from the same commit as the test.
  */
-export function buildWorkspacePackages(checkoutRoot, directories, timeoutMs = 900_000) {
+function buildWorkspacePackages(checkoutRoot, directories, timeoutMs = 900_000) {
   const results = []
   for (const directory of directories) {
     const manifestPath = join(checkoutRoot, directory, 'package.json')
@@ -1481,7 +1481,7 @@ export function runCleanCheckoutJourney({
  * The package-consumer check uses it for a wildcard export, where the target
  * is a pattern rather than a file.
  */
-export function matchingFiles(root, prefix = '') {
+function matchingFiles(root, prefix = '') {
   const files = []
   if (!existsSync(root)) return files
   for (const name of readdirSync(root).toSorted()) {
@@ -1716,7 +1716,7 @@ export function probeFiles(revision, probe, cwd) {
  * criterion so that a row the readiness record names carries a source
  * qualification bound to the candidate.
  */
-export function executeReadinessProbes({ criteria, probes, revision, cwd }) {
+function executeReadinessProbes({ criteria, probes, revision, cwd }) {
   const results = []
   for (const criterion of criteria ?? []) {
     if (criterion.method?.kind !== 'presence') continue
@@ -1854,18 +1854,6 @@ export function gapTokens(text) {
   return [...new Set(words)]
 }
 
-/** The test files at a revision. */
-export function testFilesAt(revision, cwd) {
-  const listed = runCommand('git', ['ls-tree', '-r', '--name-only', revision], {
-    cwd,
-    maxBuffer: 1024 * 1024 * 64,
-  })
-  return listed
-    .split('\n')
-    .filter(Boolean)
-    .filter((path) => TEST_FILE.test(path))
-}
-
 /**
  * The test files at a revision whose content mentions a term.
  *
@@ -1873,7 +1861,7 @@ export function testFilesAt(revision, cwd) {
  * a term inside a title, a comment or a fixture. A term that matches nothing
  * is a result, not an error.
  */
-export function filesMentioning(revision, term, cwd) {
+function filesMentioning(revision, term, cwd) {
   const grep = spawnSync('git', ['grep', '-l', '-I', '-i', '-F', '-e', term, revision], {
     cwd,
     encoding: 'utf8',

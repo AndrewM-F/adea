@@ -33,7 +33,7 @@ export type CandidateModelConnectionsOptions = Readonly<{
   fetch?: typeof fetch
 }>
 
-export class CandidateModelConnectionsError extends Error {
+class CandidateModelConnectionsError extends Error {
   constructor(readonly reasonCode: string) {
     super('Candidate model metadata operation was not accepted')
     this.name = 'CandidateModelConnectionsError'

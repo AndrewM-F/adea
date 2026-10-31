@@ -35,7 +35,7 @@ const interruptSignals = ['SIGINT', 'SIGTERM']
 
 // The longest the whole capture image start may take, every registry attempt and every wait included.
 // It sits inside the smoke lane's readiness bound, which also covers the readiness probe after the start.
-export const captureStartBudgetMs = 120_000
+const captureStartBudgetMs = 120_000
 
 // Bounds one removal, so a stuck Docker daemon cannot hold the caller, or a heavy-validation slot, forever.
 const defaultRemovalTimeoutMs = 30_000

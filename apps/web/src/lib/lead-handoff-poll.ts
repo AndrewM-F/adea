@@ -3,7 +3,7 @@ import { createEffect, onCleanup } from 'solid-js'
 /** Lead-turn status re-reads run this often while an unsettled turn is
  *  observed and the window is visible — the same 30s cadence family as the
  *  workspace run counts and navigation refreshes. */
-export const LEAD_STATUS_POLL_MS = 30_000
+const LEAD_STATUS_POLL_MS = 30_000
 
 const visible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden'
 const online = () => typeof navigator === 'undefined' || navigator.onLine !== false

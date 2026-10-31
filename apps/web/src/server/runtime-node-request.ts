@@ -33,11 +33,11 @@ export function parseRuntimeNodeKind(value: unknown): RuntimeNodeKindValue | nul
   return value === 'local_device' || value === 'remote_host' ? value : null
 }
 
-export function parseRuntimeNodeKeyRole(value: unknown): RuntimeNodeKeyRoleValue | null {
+function parseRuntimeNodeKeyRole(value: unknown): RuntimeNodeKeyRoleValue | null {
   return value === 'signing' || value === 'command_encryption' ? value : null
 }
 
-export function parseRuntimeNodeKeyAlgorithm(value: unknown): RuntimeNodeKeyAlgorithmValue | null {
+function parseRuntimeNodeKeyAlgorithm(value: unknown): RuntimeNodeKeyAlgorithmValue | null {
   return value === 'ed25519' || value === 'x25519' ? value : null
 }
 
@@ -52,7 +52,7 @@ export type RuntimeNodeKeyInputValue = Readonly<{
  * the role/algorithm pair must match: a signing key is Ed25519, a
  * command-encryption key is X25519.
  */
-export function parseRuntimeNodeKey(value: unknown): RuntimeNodeKeyInputValue | null {
+function parseRuntimeNodeKey(value: unknown): RuntimeNodeKeyInputValue | null {
   if (!value || typeof value !== 'object') return null
   const candidate = value as Record<string, unknown>
   const role = parseRuntimeNodeKeyRole(candidate.role)
@@ -64,7 +64,7 @@ export function parseRuntimeNodeKey(value: unknown): RuntimeNodeKeyInputValue | 
   return { algorithm, publicKey, role }
 }
 
-export function parseRuntimeNodeKeys(value: unknown): RuntimeNodeKeyInputValue[] | null {
+function parseRuntimeNodeKeys(value: unknown): RuntimeNodeKeyInputValue[] | null {
   if (!Array.isArray(value) || value.length !== 2) return null
   const keys = value.map(parseRuntimeNodeKey)
   if (keys.some((key) => key === null)) return null
@@ -73,7 +73,7 @@ export function parseRuntimeNodeKeys(value: unknown): RuntimeNodeKeyInputValue[]
   return parsed
 }
 
-export function parseTrustMetadata(value: unknown): Record<string, unknown> | null {
+function parseTrustMetadata(value: unknown): Record<string, unknown> | null {
   if (value === undefined) return {}
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const serialized = JSON.stringify(value)

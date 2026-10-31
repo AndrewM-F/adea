@@ -39,7 +39,7 @@ function validIdentifier(value: unknown, max = 128): value is string {
 }
 
 /** Prompt-free queue facts shared by the lean browser wire decoder and host. */
-export function validateFollowUpQueueEventPayload(value: unknown): FollowUpQueueEventPayload {
+function validateFollowUpQueueEventPayload(value: unknown): FollowUpQueueEventPayload {
   const item = usageDataRecord(value, 'followUps')
   integerValue(item.generation, 'followUps.generation', 0)
   integerValue(item.version, 'followUps.version', 0)

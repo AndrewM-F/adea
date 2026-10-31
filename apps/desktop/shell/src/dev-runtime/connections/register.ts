@@ -52,14 +52,14 @@ import type { GitHostingResolution } from './transport-env'
 /** Provider API hosts an account profile may name, and the one environment
  *  variable each delivers its key through (the harness sanitized-env
  *  allowlist admits exactly these keys). */
-export const HARNESS_ACCOUNT_PROVIDER_ENV = Object.freeze({
+const HARNESS_ACCOUNT_PROVIDER_ENV = Object.freeze({
   'api.anthropic.com': 'ANTHROPIC_API_KEY',
   'api.openai.com': 'OPENAI_API_KEY',
 } as const)
 export type HarnessAccountProviderHost = keyof typeof HARNESS_ACCOUNT_PROVIDER_ENV
 
 /** The closed family table: which provider hosts each harness accepts. */
-export const HARNESS_ACCOUNT_HOSTS: Readonly<
+const HARNESS_ACCOUNT_HOSTS: Readonly<
   Record<HarnessAccountFamily, readonly HarnessAccountProviderHost[]>
 > = Object.freeze({
   'claude-code': ['api.anthropic.com'],

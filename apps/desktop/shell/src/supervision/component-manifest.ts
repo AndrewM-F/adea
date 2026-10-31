@@ -13,7 +13,7 @@
 // "Test contract": host unit tests with injected clocks).
 import { versionLessThan } from '@adea-ai/app-framework/release-version'
 
-export const COMPONENT_MANIFEST_VERSION = 1
+const COMPONENT_MANIFEST_VERSION = 1
 
 export type ComponentId = string
 

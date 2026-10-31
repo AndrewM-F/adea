@@ -6,10 +6,10 @@
  */
 
 /** Rows mounted beyond the viewport to keep keyboard moves and fast scrolls smooth. */
-export const FILES_WINDOW_OVERSCAN = 8
+const FILES_WINDOW_OVERSCAN = 8
 
 /** Initial rows rendered before ResizeObserver provides shared row geometry. */
-export const FILES_WINDOW_BOOTSTRAP_ROWS = 64
+const FILES_WINDOW_BOOTSTRAP_ROWS = 64
 
 export type RowMeasurement = Readonly<{ id: string; blockSize: number }>
 

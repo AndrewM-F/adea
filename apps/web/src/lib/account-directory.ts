@@ -19,13 +19,13 @@ import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } 
 import { ApiClientError } from '@adea-ai/api-client'
 
 /** Page size requested for every account-wide page. The server clamps 1..100. */
-export const ACCOUNT_DIRECTORY_PAGE_SIZE = 25
+const ACCOUNT_DIRECTORY_PAGE_SIZE = 25
 
 /**
  * While the inbox is open, its pages follow the same slow poll as the account
  * summary, so unread badges move as data refreshes without a faster lane.
  */
-export const ACCOUNT_INBOX_REFETCH_INTERVAL_MS = 60_000
+const ACCOUNT_INBOX_REFETCH_INTERVAL_MS = 60_000
 
 /**
  * Prefixes of the account-wide page keys in `@adea-ai/data`. Invalidation is

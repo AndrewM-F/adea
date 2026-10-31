@@ -2034,7 +2034,7 @@ export function listMessagesForUserForPortableExport(
  * sharing history are materialized. The records are never truncated: an authorization decision
  * made from part of them could allow what the whole forbids.
  */
-export async function assertGroupAuthorizationBound(
+async function assertGroupAuthorizationBound(
   database: Database,
   workspaceId: string,
   channelId: string,

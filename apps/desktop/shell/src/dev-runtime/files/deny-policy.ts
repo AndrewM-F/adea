@@ -19,7 +19,7 @@
 
 /** Bumped when a rule changes meaning. The version travels with the refusal so
  *  a client or an audit record can tell which policy refused a path. */
-export const DENY_POLICY_VERSION = 1
+const DENY_POLICY_VERSION = 1
 
 export type DenyVerdict =
   | Readonly<{ denied: false }>

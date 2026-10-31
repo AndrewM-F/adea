@@ -113,7 +113,7 @@ export function encryptChromiumValue(value: string, key: Buffer, hostKey: string
 }
 
 /** Where a profile keeps its cookie database: Chromium's `Default`, or the root. */
-export function laneCookieStorePath(profileDirectory: string): string | undefined {
+function laneCookieStorePath(profileDirectory: string): string | undefined {
   for (const candidate of [
     join(profileDirectory, 'Default', 'Cookies'),
     join(profileDirectory, 'Cookies'),

@@ -30,18 +30,16 @@ import type {
   DevErrorCode,
 } from '../../../../../../packages/types/src/dev-runtime'
 
-export const ACP_DRIVER_ID = 'acp-process'
-export const ACP_DRIVER_VERSION = '1'
 /** The ACP protocol version this adapter negotiates. */
-export const ACP_PROTOCOL_VERSION = '1'
+const ACP_PROTOCOL_VERSION = '1'
 /**
  * Capabilities an ACP harness MUST advertise for the lane to serve #400 as
  * the structured-events authority. Anything else is optional and only
  * degrades explicitly.
  */
-export const ACP_REQUIRED_CAPABILITIES: readonly string[] = ['session']
+const ACP_REQUIRED_CAPABILITIES: readonly string[] = ['session']
 /** Optional capability names the adapter understands but never requires. */
-export const ACP_OPTIONAL_CAPABILITIES: readonly string[] = ['history', 'models', 'tools']
+const ACP_OPTIONAL_CAPABILITIES: readonly string[] = ['history', 'models', 'tools']
 
 export type AcpHandshake = Readonly<{
   protocolVersion: string
@@ -204,125 +202,6 @@ function projectConnection(record: StoredAcpConnection): AcpConnection {
     ...(record.closeReason !== undefined ? { closeReason: record.closeReason } : {}),
     observedAt: record.observedAt,
     generation: record.generation,
-  }
-}
-
-/**
- * The production driver: spawns the installation's executable with a fixed
- * argv template (never renderer input) and performs a bounded newline-
- * delimited JSON initialize handshake over stdio. The spawn function is
- * injectable so tests script every byte without a real process.
- */
-export function createAcpProcessDriver(
-  input: {
-    spawn?: (argv: readonly string[]) => Promise<{
-      ok: boolean
-      stdout: string
-      message?: string
-    }>
-    handshakeTimeoutMs?: number
-    maxHandshakeBytes?: number
-    protocolVersion?: string
-  } = {}
-): AcpLaneDriver {
-  const timeoutMs = input.handshakeTimeoutMs ?? 5_000
-  const maxBytes = input.maxHandshakeBytes ?? 64 * 1024
-  const protocolVersion = input.protocolVersion ?? ACP_PROTOCOL_VERSION
-  return {
-    driverId: ACP_DRIVER_ID,
-    driverVersion: ACP_DRIVER_VERSION,
-    async spawn({ connectionId, installation }) {
-      // Fixed argv template: <executableIdentity> --acp. The executable
-      // identity comes from the host-resolved installation record only.
-      const argv = [installation.executableIdentity, '--acp']
-      let result: { ok: boolean; stdout: string; message?: string }
-      try {
-        const spawnFn =
-          input.spawn ??
-          (async () => ({
-            ok: false,
-            stdout: '',
-            message: 'no ACP transport is wired on this host',
-          }))
-        result = await Promise.race([
-          spawnFn(argv),
-          new Promise<{ ok: boolean; stdout: string; message: string }>((resolve) => {
-            setTimeout(
-              () => resolve({ ok: false, stdout: '', message: 'ACP handshake timed out' }),
-              timeoutMs
-            )
-          }),
-        ])
-      } catch (error) {
-        return {
-          ok: false,
-          code: 'spawn_failed',
-          message: error instanceof Error ? error.message : 'ACP spawn failed',
-        }
-      }
-      if (!result.ok) {
-        return { ok: false, code: 'spawn_failed', message: result.message ?? 'ACP spawn failed' }
-      }
-      if (result.stdout.length > maxBytes) {
-        return {
-          ok: false,
-          code: 'limit_exceeded',
-          message: 'ACP handshake exceeded the bounded reply size',
-        }
-      }
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(result.stdout)
-      } catch {
-        return { ok: false, code: 'incompatible', message: 'ACP handshake was not valid JSON' }
-      }
-      const reply = parsed as Record<string, unknown> | null
-      if (!reply || typeof reply !== 'object') {
-        return { ok: false, code: 'incompatible', message: 'ACP handshake reply was not an object' }
-      }
-      const processIdentity =
-        typeof reply.processIdentity === 'string' ? reply.processIdentity : connectionId
-      if (typeof reply.protocolVersion !== 'string' || reply.protocolVersion.length === 0) {
-        return {
-          ok: false,
-          code: 'unsupported_version',
-          message: 'ACP handshake did not report a protocol version',
-        }
-      }
-      if (!reply.protocolVersion.startsWith(protocolVersion)) {
-        return {
-          ok: false,
-          code: 'unsupported_version',
-          message: `ACP harness speaks protocol ${reply.protocolVersion}; this adapter requires ${protocolVersion}`,
-        }
-      }
-      const capabilities = Array.isArray(reply.capabilities)
-        ? reply.capabilities.filter(
-            (capability): capability is string =>
-              typeof capability === 'string' && capability.length > 0
-          )
-        : []
-      const sessionOperations = Array.isArray(reply.sessionOperations)
-        ? reply.sessionOperations.filter(
-            (operation): operation is string =>
-              typeof operation === 'string' && operation.length > 0
-          )
-        : []
-      return {
-        ok: true,
-        handshake: {
-          protocolVersion: reply.protocolVersion,
-          capabilities,
-          sessionOperations,
-          history: reply.history === 'available' ? 'available' : 'unavailable',
-          processIdentity,
-        },
-      }
-    },
-    async close() {
-      // The process seam's teardown is best-effort: the connection record is
-      // the authority for lane state, and the harness owns its process.
-    },
   }
 }
 

@@ -10,7 +10,7 @@ import {
 
 export const MEMORY_ENTRY_MAX_CHARS = workspaceMemoryLimits.entryMaxChars
 
-export const memoryErrorCodes = [
+const memoryErrorCodes = [
   'memory_workspace_unauthorized',
   'memory_invalid_input',
   'memory_not_found',

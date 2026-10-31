@@ -69,7 +69,7 @@ export type DiffWorkerFactory = () => DiffWorkerHandle | undefined
 
 /** Wraps a real module `Worker` into the duck-typed handle. Exported so the
  *  pane's default factory stays one line and tests never touch `Worker`. */
-export function wrapBrowserWorker(worker: Worker): DiffWorkerHandle {
+function wrapBrowserWorker(worker: Worker): DiffWorkerHandle {
   // Worker.postMessage takes no targetOrigin (that parameter belongs to
   // Window.postMessage); the bound reference keeps that semantics in one place.
   const postMessage = worker.postMessage.bind(worker)
@@ -90,7 +90,7 @@ export function wrapBrowserWorker(worker: Worker): DiffWorkerHandle {
   }
 }
 
-export function defaultDiffWorkerFactory(): DiffWorkerHandle | undefined {
+function defaultDiffWorkerFactory(): DiffWorkerHandle | undefined {
   try {
     return wrapBrowserWorker(
       new Worker(new URL('./diff-render.worker.ts', import.meta.url), { type: 'module' })
@@ -105,7 +105,7 @@ export function defaultDiffWorkerFactory(): DiffWorkerHandle | undefined {
 /** The deadline a worker has to answer one diff page before the model
  *  degrades to the main thread. Long enough for page-sized diffs, short
  *  enough that a wedged worker can never hang a pane. */
-export const DIFF_RENDER_TIMEOUT_MS = 4_000
+const DIFF_RENDER_TIMEOUT_MS = 4_000
 
 /** The main-thread answer: the same pure compute the worker runs. */
 function renderOnMainThread(hunks: readonly DiffHunk[], budgetLines: number): DiffRenderOutcome {

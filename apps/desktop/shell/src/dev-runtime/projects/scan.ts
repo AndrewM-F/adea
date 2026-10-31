@@ -95,8 +95,6 @@ const ROOT_WORKSPACE_MANIFESTS = [
   'pyproject.toml',
 ] as const
 
-const PACKAGE_MANIFESTS = ['package.json', 'Cargo.toml', 'pyproject.toml'] as const
-
 const INTERESTING_SCRIPTS = ['build', 'check', 'test', 'lint', 'dev'] as const
 
 /* Internal sentinels: they stop the walker and become diagnostics, never
@@ -938,5 +936,3 @@ export function rootScanFingerprint(canonicalRoot: string): string {
   }
   return facts.join('|')
 }
-
-export const SCAN_PACKAGE_MANIFESTS: readonly string[] = PACKAGE_MANIFESTS

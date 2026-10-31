@@ -36,13 +36,13 @@ import {
   type FileIdentityValue,
 } from './identity'
 
-export const WORKTREE_INCLUDE_FILE_NAME = '.worktreeinclude'
+const WORKTREE_INCLUDE_FILE_NAME = '.worktreeinclude'
 
 // Dev Runtime limits registry: include copy — 1,000 regular files, 100 MiB
 // total, 16 MiB per file.
-export const INCLUDE_COPY_MAX_FILES = 1_000
-export const INCLUDE_COPY_MAX_TOTAL_BYTES = 100 * 1024 * 1024
-export const INCLUDE_COPY_MAX_FILE_BYTES = 16 * 1024 * 1024
+const INCLUDE_COPY_MAX_FILES = 1_000
+const INCLUDE_COPY_MAX_TOTAL_BYTES = 100 * 1024 * 1024
+const INCLUDE_COPY_MAX_FILE_BYTES = 16 * 1024 * 1024
 
 export type IncludeCopyCandidate = Readonly<{
   relativePath: string

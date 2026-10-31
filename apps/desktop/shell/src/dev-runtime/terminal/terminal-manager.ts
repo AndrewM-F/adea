@@ -14,8 +14,6 @@
 // - bb's scrollback is terminal-ID scoped memory only; Adea adds generation
 //   ownership, per-subscriber flow control with `resync_required`, durable
 //   checkpoints, and scope-bound authorization surfaces.
-import { randomUUID } from 'node:crypto'
-
 import type { PtyAdapter, PtyProcess } from './pty-adapter'
 import { TERMINAL_LIMITS } from './limits'
 
@@ -37,7 +35,7 @@ export type TerminalError = Readonly<{
 
 export type TerminalOk<T> = { ok: true; value: T } | { ok: false; error: TerminalError }
 
-export function terminalError(code: TerminalError['code'], message: string): TerminalError {
+function terminalError(code: TerminalError['code'], message: string): TerminalError {
   return { code, message }
 }
 
@@ -652,7 +650,3 @@ export function createTerminalManager(options: TerminalManagerOptions) {
 }
 
 export type TerminalManager = ReturnType<typeof createTerminalManager>
-
-export function newSubscriberId(): string {
-  return randomUUID()
-}

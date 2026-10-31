@@ -6,7 +6,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-import { DevAuthorityError, nowIso } from './authority'
+import { nowIso } from './authority'
 
 export type AuthorityAuditOutcome = 'granted' | 'denied' | 'revoked' | 'failed' | 'recovered'
 
@@ -59,10 +59,3 @@ export function createAuthorityAudit(options: { file: string }) {
 }
 
 export type AuthorityAudit = ReturnType<typeof createAuthorityAudit>
-
-export function auditOutcomeForError(error: unknown): AuthorityAuditOutcome {
-  if (error instanceof DevAuthorityError) {
-    return error.code === 'unauthorized' || error.code === 'unauthorized_root' ? 'denied' : 'failed'
-  }
-  return 'failed'
-}

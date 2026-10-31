@@ -66,12 +66,8 @@ export const RUN_TRANSITIONS: Readonly<Record<HarnessRunState, readonly HarnessR
   unknown: ['working', 'completed', 'failed', 'cancelled', 'disconnected'],
 }
 
-export function isTerminalRunState(state: HarnessRunState): boolean {
+function isTerminalRunState(state: HarnessRunState): boolean {
   return RUN_TERMINAL_STATES.includes(state)
-}
-
-export function isActiveRunState(state: HarnessRunState): boolean {
-  return RUN_ACTIVE_STATES.includes(state)
 }
 
 export class RunStatusError extends Error {

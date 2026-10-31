@@ -73,7 +73,7 @@ export class BuiltWorkerFailure extends Error {
 }
 
 /** The placeholder a redacted value leaves behind. */
-export const REDACTED = '[redacted]'
+const REDACTED = '[redacted]'
 
 /** How long a sanitized detail may be. */
 const MAX_DETAIL_LENGTH = 400
@@ -319,16 +319,6 @@ export function decodeJsonBody(body: string): unknown {
   } catch {
     return undefined
   }
-}
-
-/** Every string a decoded body carries, at any depth. */
-export function decodedStringValues(value: unknown): string[] {
-  if (typeof value === 'string') return [value]
-  if (Array.isArray(value)) return value.flatMap((entry) => decodedStringValues(entry))
-  if (value && typeof value === 'object') {
-    return Object.values(value).flatMap((entry) => decodedStringValues(entry))
-  }
-  return []
 }
 
 /**

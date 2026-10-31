@@ -23,4 +23,3 @@ export const utilityItems = utilityPaneDefinitions.map((item) => ({
   ...item,
   icon: utilityIcons[item.pane],
 }))
-export const utilityItemByPane = new Map(utilityItems.map((item) => [item.pane, item]))

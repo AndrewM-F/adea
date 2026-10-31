@@ -24,7 +24,7 @@ export type SelfHostedHostPreference = Readonly<{
   chosen: Readonly<Record<string, string>>
 }>
 
-export const defaultSelfHostedHostPreference: SelfHostedHostPreference = Object.freeze({
+const defaultSelfHostedHostPreference: SelfHostedHostPreference = Object.freeze({
   version: 1,
   chosen: Object.freeze({}),
 })
@@ -55,9 +55,7 @@ export type NormalizedSelfHostedHostPreference = Readonly<{
 }>
 
 /** Parse a stored record. Unknown versions and malformed records fall back to the default. */
-export function normalizeSelfHostedHostPreference(
-  raw: unknown
-): NormalizedSelfHostedHostPreference {
+function normalizeSelfHostedHostPreference(raw: unknown): NormalizedSelfHostedHostPreference {
   const value = normalizeRecord(raw)
   return value ? { value } : { value: defaultSelfHostedHostPreference, retainedRaw: raw }
 }

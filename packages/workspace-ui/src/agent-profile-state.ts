@@ -1,7 +1,7 @@
 import type { AgentSummary } from '@adea-ai/types'
 
 /** The unconfigured workspace lead is not a missing version: nothing was chosen yet. */
-export const UNCONFIGURED_LEAD_PROFILE_ID = 'workspace-lead-unconfigured'
+const UNCONFIGURED_LEAD_PROFILE_ID = 'workspace-lead-unconfigured'
 
 export function agentProfileStateNotice(profile: AgentSummary['profile']): string {
   if (profile.state === 'available') return 'The selected profile version is configured.'

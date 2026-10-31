@@ -5,7 +5,7 @@ import { serveClient } from '@adea-ai/app-framework/client-assets'
  * pack may linger in a developer's client tree. The shared server refuses these
  * paths, in every encoding and case, before it touches the disk.
  */
-export const deniedClientPaths = ['/assets/agent-sim'] as const
+const deniedClientPaths = ['/assets/agent-sim'] as const
 
 /** Serve the bundled single UI with Adea's private-asset policy. */
 export function serveDesktopClient(

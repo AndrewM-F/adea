@@ -5,8 +5,8 @@
 // timeout or the output cap, and a killed or failed run reports that fact so
 // the caller can leave its field absent instead of reporting empty truth.
 
-export const CAPPED_COMMAND_TIMEOUT_MS = 5_000
-export const CAPPED_COMMAND_MAX_OUTPUT_BYTES = 1024 * 1024
+const CAPPED_COMMAND_TIMEOUT_MS = 5_000
+const CAPPED_COMMAND_MAX_OUTPUT_BYTES = 1024 * 1024
 
 export type CappedCommandResult = Readonly<{
   exitCode: number | null

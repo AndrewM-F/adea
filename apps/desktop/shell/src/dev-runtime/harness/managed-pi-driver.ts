@@ -54,8 +54,7 @@ import type {
 } from '../../../../../../packages/types/src/dev-runtime'
 
 export const MANAGED_PI_DRIVER_ID = 'managed-pi'
-export const MANAGED_PI_DRIVER_VERSION = '1'
-export const MANAGED_PI_FAMILY = 'pi'
+const MANAGED_PI_DRIVER_VERSION = '1'
 
 /**
  * The release-pinned managed Pi version. This constant — never a network
@@ -77,7 +76,7 @@ export const MANAGED_PI_PINNED_ARCHIVE_URL = `https://releases.adea.ai/managed-p
 /** The download is hard-capped: a source serving more is refused, never ingested. */
 export const MANAGED_PI_ARCHIVE_MAX_BYTES = 1_073_741_824
 /** One bounded download deadline; an exceeded deadline is a typed `timeout`. */
-export const MANAGED_PI_DOWNLOAD_TIMEOUT_MS = 120_000
+const MANAGED_PI_DOWNLOAD_TIMEOUT_MS = 120_000
 /**
  * The shell runs the Electrobun-bundled Bun runtime (adea#490 discipline):
  * the network fetch path refuses to run on a runtime older than the version

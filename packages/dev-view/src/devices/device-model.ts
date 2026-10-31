@@ -12,9 +12,9 @@ export type DeviceInventoryGroup = Readonly<{
   items: readonly DeviceInventoryItem[]
 }>
 
-export const IOS_CAPABILITY_GUIDANCE =
+const IOS_CAPABILITY_GUIDANCE =
   'Xcode Simulator tools are unavailable. Install full Xcode, open it once, then select it with `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer`.'
-export const ANDROID_CAPABILITY_GUIDANCE =
+const ANDROID_CAPABILITY_GUIDANCE =
   'Android SDK not found. Install Android Studio and set ANDROID_HOME.'
 
 /** The responsive host-owned row is identified by kind, not by its opaque ID. */

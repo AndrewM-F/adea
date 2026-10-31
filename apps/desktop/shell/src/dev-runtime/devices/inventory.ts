@@ -153,16 +153,8 @@ export class DeviceSessionError extends Error {
 
 /** Fixed argv for the iOS inventory probe, run via `xcrun`. */
 export const SIMCTL_LIST_ARGV: readonly string[] = ['simctl', 'list', 'devices', '-j']
-export const XCRUN_VERSION_ARGV: readonly string[] = ['--version']
 /** Fixed argv for the Android inventory probes. */
 export const ADB_DEVICES_ARGV: readonly string[] = ['devices', '-l']
-export const EMULATOR_LIST_AVDS_ARGV: readonly string[] = ['-list-avds']
-export const ADB_VERSION_ARGV: readonly string[] = ['version']
-
-export const IOS_CAPABILITY_HINT =
-  'Xcode Simulator tools are unavailable. Install full Xcode, open it once, then select it with `sudo xcode-select --switch /Applications/Xcode.app/Contents/Developer`.'
-export const ANDROID_CAPABILITY_HINT =
-  'Android SDK not found. Install Android Studio and set ANDROID_HOME.'
 
 export type SimctlDevice = Readonly<{
   name: string
@@ -327,13 +319,6 @@ export const emulatorBootArgv = (avdName: string): readonly string[] => [
   '-no-snapshot',
   '-no-boot-anim',
 ]
-export const adbBootCompletedArgv = (serial: string): readonly string[] => [
-  '-s',
-  serial,
-  'shell',
-  'getprop',
-  'sys.boot_completed',
-]
 export const adbAvdNameArgv = (serial: string): readonly string[] => [
   '-s',
   serial,
@@ -344,7 +329,7 @@ export const adbAvdNameArgv = (serial: string): readonly string[] => [
 
 // ── Gesture argv (Orca android-input-mapping) ──────────────────────────────
 
-export const ANDROID_KEY_CODES: Readonly<Record<string, string>> = Object.freeze({
+const ANDROID_KEY_CODES: Readonly<Record<string, string>> = Object.freeze({
   home: '3',
   back: '4',
   recents: '187',

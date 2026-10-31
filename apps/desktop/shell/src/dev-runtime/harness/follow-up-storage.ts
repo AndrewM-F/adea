@@ -14,7 +14,7 @@ type SealedQueue = {
   tag: string
   ciphertext: string
 }
-export function followUpQueueDataFile(dataDir: string, scope: Scope): string {
+function followUpQueueDataFile(dataDir: string, scope: Scope): string {
   const key = JSON.stringify([scope.accountId, scope.workspaceId, scope.runtimeNodeId])
   const digest = createHash('sha256').update(key).digest('hex')
   return join(dataDir, 'dev-runtime', 'harness', 'follow-ups', `${digest}.json`)

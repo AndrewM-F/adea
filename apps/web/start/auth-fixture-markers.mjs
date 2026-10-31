@@ -4,7 +4,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 
-export const fixtureMarkers = [
+const fixtureMarkers = [
   'ADEA_AUTH_FIXTURE_OUTBOX_URL',
   'fixture transport refusal',
   'fixture outbox',

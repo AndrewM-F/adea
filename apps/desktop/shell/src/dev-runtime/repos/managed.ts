@@ -34,7 +34,7 @@ export const MANAGED_CLONE_MAX_BYTES = 4 * 1024 * 1024 * 1024
 /** The size watchdog's sampling interval while a clone runs. */
 export const MANAGED_CLONE_SIZE_POLL_MS = 500
 /** Directory entries one size sample may visit before it reports over-budget. */
-export const MANAGED_CLONE_MAX_ENTRIES = 1_000_000
+const MANAGED_CLONE_MAX_ENTRIES = 1_000_000
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const MANAGED_REPO_DIR_PATTERN =
@@ -89,7 +89,7 @@ export function provenManagedReposRoot(dataDir: string): string {
   return managedDir(dataDir, MANAGED_REPOS_DIR, false)
 }
 
-export function requireRepoId(repoId: string): void {
+function requireRepoId(repoId: string): void {
   if (!UUID_PATTERN.test(repoId))
     throw new WorktreeError('identity_mismatch', 'managed repository id must be a lowercase UUID')
 }
@@ -188,7 +188,7 @@ export async function proveManagedBareRepo(input: {
 
 /** The structural bare layout: regular HEAD/config files, real objects/refs
  *  directories, and no `.git` entry (a working tree is never bare). */
-export function proveBareLayout(path: string): void {
+function proveBareLayout(path: string): void {
   const entry = (name: string) => lstatSync(join(path, name), { throwIfNoEntry: false })
   const head = entry('HEAD')
   const config = entry('config')

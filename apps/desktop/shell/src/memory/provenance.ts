@@ -25,7 +25,7 @@ import type {
   WorkspaceMemoryOrigin,
 } from '../../../../../packages/types/src/index'
 
-export const memoryProvenanceKinds = ['user', 'agent'] as const
+const memoryProvenanceKinds = ['user', 'agent'] as const
 
 /** How an entry entered the store. Immutable for the entry's lifetime. */
 export type MemoryProvenance = (typeof memoryProvenanceKinds)[number]

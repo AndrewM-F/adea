@@ -125,7 +125,6 @@ export function fixture() {
 }
 
 export const projectIdA = '00000000-0000-4000-8000-00000000aaaa'
-export const projectIdB = '00000000-0000-4000-8000-00000000bbbb'
 
 export function clone(dir: string, from: string): string {
   const proc = Bun.spawnSync(['git', 'clone', from, dir], {

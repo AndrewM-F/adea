@@ -104,7 +104,7 @@ export type WorkspaceNavHost = Readonly<{
   registerBreadcrumbs?: (crumbs: Accessor<readonly WorkspaceBreadcrumb[]>) => () => void
 }>
 
-export function ConversationChannelRow(props: {
+function ConversationChannelRow(props: {
   channel: Accessor<ChannelSummary>
   icon: Accessor<JSX.Element>
   label: Accessor<string>

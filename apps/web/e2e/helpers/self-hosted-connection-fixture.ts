@@ -219,7 +219,7 @@ function respond(body: unknown, status = 200) {
   return Response.json(body, { status })
 }
 
-export function createFakeFetch(state: FakeState): typeof fetch {
+function createFakeFetch(state: FakeState): typeof fetch {
   return async (input, init) => {
     const url = new URL(
       typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,

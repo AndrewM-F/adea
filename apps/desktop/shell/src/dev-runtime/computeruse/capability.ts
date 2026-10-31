@@ -17,7 +17,7 @@ import type {
 import type { MacPermissionsSnapshot } from '../../../../../../packages/types/src/desktop-permissions'
 import type { MacPermissionService } from '../../desktop-permissions'
 
-export const INPUT_MISSING_PIECE_UNPROBEABLE =
+const INPUT_MISSING_PIECE_UNPROBEABLE =
   'the accessibility permission cannot be probed on this host, so input cannot be proven'
 
 export const CAPTURE_MISSING_PIECE =

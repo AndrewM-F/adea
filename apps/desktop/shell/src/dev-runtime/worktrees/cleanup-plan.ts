@@ -53,7 +53,7 @@ export type CleanupBlocker = Readonly<{
   narrowable: boolean
 }>
 
-export const CLEANUP_STEP_KINDS = [
+const CLEANUP_STEP_KINDS = [
   'stop_owned_resource',
   'run_teardown',
   'quarantine_worktree',
@@ -155,7 +155,7 @@ export function canonicalPlanJson(plan: Omit<CleanupPlan, 'digest' | 'createdAt'
 /** Build a plan from facts. The plan carries its blockers so the caller can
  *  display exactly what blocks destructive steps; committing a plan whose
  *  destructive steps meet blockers is refused by the executor. */
-export const DESTRUCTIVE_CLEANUP_STEPS: ReadonlyArray<CleanupStepKind> = [
+const DESTRUCTIVE_CLEANUP_STEPS: ReadonlyArray<CleanupStepKind> = [
   'stop_owned_resource',
   'run_teardown',
   'quarantine_worktree',
