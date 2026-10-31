@@ -18,6 +18,8 @@ import {
   ChannelRejection,
 } from '../shell/src/dev-runtime/channel/authority'
 import { registerHarnessRuntime } from '../shell/src/dev-runtime/harness/register'
+import { EVENT_PAGE_MAX } from '../shell/src/dev-runtime/harness/events'
+import { createDurableJsonStore } from '../shell/src/dev-runtime/host-store'
 import { createRepoMutationOwner } from '../shell/src/dev-runtime/worktrees/mutation-owner'
 import { createFollowUpStorage } from '../shell/src/dev-runtime/harness/follow-up-storage'
 import type { AcpLaneDriver } from '../shell/src/dev-runtime/harness/acp-lane'
@@ -291,13 +293,36 @@ describe('follow-up production registration and M10 gate', () => {
   test('publication witness searches every retained page of only the target generation', async () => {
     const s = boot(false)
     try {
-      for (let i = 0; i < 501; i++)
-        s.host.events.append({
-          ...s.target,
-          generation: 1,
-          kind: 'capability.restored',
+      // More than one retained page (EVENT_PAGE_MAX) of the target generation must precede the
+      // queue event. Appending them one by one costs one atomic store rewrite and two fsyncs
+      // each, which is what pushed this test past its budget on a loaded runner. Append the
+      // first through the real log, then persist the rest as copies of that stored record in
+      // one durable write. Every later read and append still goes through the event log.
+      s.host.events.append({
+        ...s.target,
+        generation: 1,
+        kind: 'capability.restored',
+        sourceEventId: 'page-0',
+      })
+      const store = createDurableJsonStore<Record<string, unknown>>({
+        file: join(s.dataDir, 'dev-runtime', 'harness', 'session-events.json'),
+        schemaVersion: 1,
+        label: 'runtime session events',
+      })
+      const [first] = store.load().records
+      expect(first).toMatchObject({ seq: '1', sourceEventId: 'page-0' })
+      store.save(
+        Array.from({ length: EVENT_PAGE_MAX + 1 }, (_, i) => ({
+          ...first,
+          eventId: i === 0 ? first!.eventId : randomUUID(),
+          seq: String(i + 1),
           sourceEventId: `page-${i}`,
-        })
+        }))
+      )
+      expect(
+        s.host.events.read('session-1', { generation: 1, limit: EVENT_PAGE_MAX })
+      ).toHaveLength(EVENT_PAGE_MAX)
+      expect(s.host.events.latestSequence('session-1', 1)).toBe(String(EVENT_PAGE_MAX + 1))
       const unsubscribe = s.host.events.subscribe('session-1', (event) => {
         if (event.kind === 'queue.updated') throw new Error('subscriber interrupted after append')
       })
