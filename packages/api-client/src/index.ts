@@ -51,13 +51,11 @@ import type {
 
 import {
   runtimeNodeDeviceOnline,
-  runtimeNodeHostReachability,
   type ApiRuntimeNodeConnectionsResponse,
   type ApiRuntimeNodesResponse,
 } from './runtime-connections'
 export type {
   ApiRuntimeDeviceOnline,
-  ApiRuntimeHostReachability,
   ApiRuntimeConnection,
   ApiRuntimeNode,
   ApiRuntimeNodeConnectionsResponse,
@@ -67,7 +65,6 @@ export type {
 export {
   runtimeConnectionDiscoveryUnknownDependencies,
   runtimeNodeDeviceOnline,
-  runtimeNodeHostReachability,
 } from './runtime-connections'
 
 export type ApiAgentCreateInput = Readonly<{
@@ -1089,8 +1086,7 @@ export class AgentHqApiClient {
           id,
           controlPlaneRuntimeNodeRefId,
           kind,
-          deviceOnline: runtimeNodeDeviceOnline(kind),
-          hostReachability: runtimeNodeHostReachability(kind),
+          deviceOnline: runtimeNodeDeviceOnline(),
           displayName,
           health,
           pairingState,

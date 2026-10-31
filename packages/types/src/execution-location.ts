@@ -12,16 +12,11 @@
  * label or native session state.
  */
 
-export const executionLocationKinds = ['local_device', 'remote_host', 'agent_hq_cloud'] as const
+/** Where a recorded attempt ran, as `task_execution_attempts.location_kind` stores it. */
+export type ExecutionLocationKind = 'local_device' | 'remote_host' | 'agent_hq_cloud'
 
-export type ExecutionLocationKind = (typeof executionLocationKinds)[number]
-export type RuntimeNodeLocationKind = Exclude<ExecutionLocationKind, 'agent_hq_cloud'>
-
-/** A user-selected location. A runtime node id is required for both developer locations. */
-export type ExecutionLocationSelection =
-  | Readonly<{ kind: 'local_device'; runtimeNodeId: string }>
-  | Readonly<{ kind: 'remote_host'; runtimeNodeId: string }>
-  | Readonly<{ kind: 'agent_hq_cloud' }>
+/** A user-selected location: one of the member's machines, by runtime node id. */
+export type ExecutionLocationSelection = Readonly<{ kind: 'local_device'; runtimeNodeId: string }>
 
 export const executionRuntimeNodeAvailability = [
   'available',
@@ -47,7 +42,7 @@ export type RuntimeNodeExecutionReadModel = Readonly<{
   capabilities: readonly string[]
   displayName: string
   id: string
-  kind: RuntimeNodeLocationKind
+  kind: 'local_device'
   /** Timestamp at which this node read model was observed. */
   observedAt: string
   /** Last accepted node proof. Required and fresh when availability is `available`. */
@@ -63,12 +58,6 @@ export type ExecutionDataAvailability = Readonly<{
   localOnlyContent: 'available' | 'unavailable'
 }>
 
-/** Explicit feature gate for the future managed cloud location. */
-export type AgentHqCloudExecutionGate = Readonly<{
-  capabilities?: readonly string[]
-  enabled: boolean
-}>
-
 export type ExecutionLocationPolicyInput = Readonly<{
   /**
    * The runtime connections registered for the workspace's hosts, when the
@@ -80,7 +69,6 @@ export type ExecutionLocationPolicyInput = Readonly<{
    * same observation as a broken one.
    */
   connections?: readonly RuntimeConnectionExecutionReadModel[]
-  cloud?: AgentHqCloudExecutionGate
   dataAvailability: ExecutionDataAvailability
   /** The paired local device used when the user provides no location override. */
   localRuntimeNodeId: string
@@ -106,7 +94,6 @@ export const executionLocationBlockers = [
   'location_stale',
   'location_incompatible',
   'capability_mismatch',
-  'cloud_feature_disabled',
   'location_unknown',
   'connection_unavailable',
   'connection_stale',
@@ -127,7 +114,6 @@ export type ExecutionLocationRemediationAction =
   | 'repair_or_select_location'
   | 'upgrade_or_select_compatible_location'
   | 'enable_required_capabilities_or_select_location'
-  | 'enable_cloud_feature'
 
 export type ExecutionLocationRemediation = Readonly<{
   action: ExecutionLocationRemediationAction
@@ -265,10 +251,7 @@ function locationsEqual(
   left: ExecutionLocationSelection,
   right: ExecutionLocationSelection
 ): boolean {
-  if (left.kind !== right.kind) return false
-  if (left.kind === 'agent_hq_cloud') return true
-  if (right.kind === 'agent_hq_cloud') return false
-  return left.runtimeNodeId === right.runtimeNodeId
+  return left.kind === right.kind && left.runtimeNodeId === right.runtimeNodeId
 }
 
 function remediationForBlocker(
@@ -291,8 +274,6 @@ function remediationForBlocker(
         action: 'enable_required_capabilities_or_select_location',
         missingCapabilities: capabilities,
       }
-    case 'cloud_feature_disabled':
-      return { action: 'enable_cloud_feature' }
     case 'location_unknown':
       return { action: 'refresh_location' }
     case 'connection_unavailable':
@@ -385,20 +366,6 @@ export function decideExecutionLocation(
     input.requestedLocation ??
     ({ kind: 'local_device', runtimeNodeId: input.localRuntimeNodeId } as const)
 
-  if (selectedLocation.kind === 'agent_hq_cloud') {
-    if (!input.cloud?.enabled) return blocked(input, selectedLocation, 'cloud_feature_disabled')
-
-    const missing = missingCapabilities(input.requiredCapabilities, input.cloud.capabilities ?? [])
-    if (missing.length) return blocked(input, selectedLocation, 'capability_mismatch', missing)
-    return {
-      action: 'execute',
-      dataAvailability: input.dataAvailability,
-      provenance: provenanceFor(input),
-      reason: 'location_available',
-      selectedLocation,
-    }
-  }
-
   const node = input.nodes.find(
     (candidate) =>
       candidate.id === selectedLocation.runtimeNodeId && candidate.kind === selectedLocation.kind
@@ -450,7 +417,6 @@ function decideConnectionAdmission(
   input: ExecutionLocationPolicyInput,
   selectedLocation: ExecutionLocationSelection
 ): ExecutionLocationDecision | null {
-  if (selectedLocation.kind === 'agent_hq_cloud') return null
   const connections = (input.connections ?? []).filter(
     (connection) => connection.identity.runtimeNodeId === selectedLocation.runtimeNodeId
   )
@@ -650,7 +616,7 @@ function isValidRerouteAuthorization(
 export type RuntimeNodeExecutionIdentity = Readonly<{
   controlPlaneRuntimeNodeRefId: string
   id: string
-  kind: RuntimeNodeLocationKind
+  kind: 'local_device'
 }>
 
 /**
@@ -864,7 +830,6 @@ export function projectRuntimeConnectionExecutionReadModel(
  */
 const blockerSeverity: Readonly<Record<ExecutionLocationBlocker, number>> = {
   capability_mismatch: 68,
-  cloud_feature_disabled: 20,
   connection_stale: 60,
   connection_unavailable: 90,
   entitlement_denied: 85,

@@ -2,7 +2,6 @@
 import {
   runtimeConnectionDiscoveryUnknownDependencies,
   runtimeNodeDeviceOnline,
-  runtimeNodeHostReachability,
   type ApiRuntimeConnection,
   type ApiRuntimeNodeConnectionsResponse,
 } from '@adea-ai/api-client'
@@ -20,10 +19,7 @@ import {
   type ControlPlaneHopDependencies,
 } from './control-plane-client'
 
-type RegisteredRuntimeNode = Omit<
-  ApiRuntimeNodeConnectionsResponse['node'],
-  'deviceOnline' | 'hostReachability'
->
+type RegisteredRuntimeNode = Omit<ApiRuntimeNodeConnectionsResponse['node'], 'deviceOnline'>
 
 export type RuntimeDiscoveryDependencies = ControlPlaneHopDependencies &
   Readonly<{
@@ -60,8 +56,7 @@ export async function listNodeRuntimeConnections(
     health: registered.health,
     pairingState: registered.pairingState,
     lastProofAt: registered.lastProofAt,
-    deviceOnline: runtimeNodeDeviceOnline(registered.kind),
-    hostReachability: runtimeNodeHostReachability(registered.kind),
+    deviceOnline: runtimeNodeDeviceOnline(),
   }
   const controlPlaneReadiness = {
     state: 'unknown',
@@ -130,8 +125,7 @@ export async function listNodeRuntimeConnections(
           location: node.kind,
           status: model.node.status,
           health: model.node.health,
-          deviceOnline: runtimeNodeDeviceOnline(node.kind, model.node.status),
-          hostReachability: runtimeNodeHostReachability(node.kind),
+          deviceOnline: runtimeNodeDeviceOnline(model.node.status),
           observedAt: model.node.observedAt,
         },
         connection: {

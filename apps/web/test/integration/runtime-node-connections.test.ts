@@ -82,7 +82,7 @@ type FakeMode =
   | 'inventory'
   | 'invalid_diagnostic'
   | 'failure'
-  | 'remote_host_offline'
+  | 'server_offline'
   | 'resolve_after_abort'
 
 const routeModules = new Map<string, RouteModule>()
@@ -109,7 +109,7 @@ function opaqueToken(seed: string): string {
 function runtimeConnection(
   id: string,
   runtimeNodeRefId: string,
-  nodeLocation: 'remote_host' | 'local_device' = 'remote_host',
+  nodeLocation: 'local_device' = 'local_device',
   changes: Partial<RuntimeConnectionModel> = {}
 ) {
   const observedAt = new Date(Date.now() - 60_000).toISOString()
@@ -285,7 +285,7 @@ describe('runtime connections: route to Control Plane to typed client and data q
     await addWorkspaceMembership(runtime.db, workspaceId, reader.principal, 'member')
     controlPlaneWorkspaceId = (await controlPlaneScopeIds(runtime.db, { workspaceId }))!.workspaceId
 
-    remoteNode = await registerNode('remote_host', owner.userId, workspaceId, `remote-${suffix}`)
+    remoteNode = await registerNode('local_device', owner.userId, workspaceId, `remote-${suffix}`)
     localNode = await registerNode('local_device', owner.userId, workspaceId, `local-${suffix}`)
     const channel = await createGroupChannel(runtime.db, workspaceId, owner, {
       idempotencyKey: `runtime-discovery-history-${suffix}`,
@@ -344,11 +344,11 @@ describe('runtime connections: route to Control Plane to typed client and data q
 
     const staleAt = new Date(Date.now() - 6 * 60_000).toISOString()
     remotePage = [
-      runtimeConnection(`${suffix}A`, remoteNode.controlPlaneRuntimeNodeRefId, 'remote_host', {
+      runtimeConnection(`${suffix}A`, remoteNode.controlPlaneRuntimeNodeRefId, 'local_device', {
         freshness: { state: 'fresh', observedAt: staleAt },
         observedAt: staleAt,
       }),
-      runtimeConnection(`${suffix}B`, remoteNode.controlPlaneRuntimeNodeRefId, 'remote_host', {
+      runtimeConnection(`${suffix}B`, remoteNode.controlPlaneRuntimeNodeRefId, 'local_device', {
         status: 'unavailable',
         connection: { status: 'unavailable', health: 'unavailable', availability: 'offline' },
         access: {
@@ -362,17 +362,17 @@ describe('runtime connections: route to Control Plane to typed client and data q
           remediation: [{ code: 'LOCAL_PROJECT_GRANT_REQUIRED', label: privateCanary }],
         },
       }),
-      runtimeConnection(`${suffix}C`, remoteNode.controlPlaneRuntimeNodeRefId, 'remote_host', {
+      runtimeConnection(`${suffix}C`, remoteNode.controlPlaneRuntimeNodeRefId, 'local_device', {
         status: 'revoked',
         connection: { status: 'revoked', health: 'unavailable', availability: 'revoked' },
         compatibility: { state: 'revoked', limitations: [] },
       }),
-      runtimeConnection(`${suffix}D`, remoteNode.controlPlaneRuntimeNodeRefId, 'remote_host', {
+      runtimeConnection(`${suffix}D`, remoteNode.controlPlaneRuntimeNodeRefId, 'local_device', {
         status: 'unavailable',
         connection: { status: 'unavailable', health: 'unavailable', availability: 'incompatible' },
         compatibility: { state: 'incompatible', limitations: ['RUNTIME_INCOMPATIBLE'] },
       }),
-      runtimeConnection(`${suffix}E`, remoteNode.controlPlaneRuntimeNodeRefId, 'remote_host', {
+      runtimeConnection(`${suffix}E`, remoteNode.controlPlaneRuntimeNodeRefId, 'local_device', {
         providerCredential: privateCanary,
         executableIdentity: '/private/native/runtime/path',
         node: {
@@ -434,7 +434,7 @@ describe('runtime connections: route to Control Plane to typed client and data q
       const isLocal = parameters.runtimeNodeRefId === localNode.controlPlaneRuntimeNodeRefId
       const items = isLocal
         ? localPage
-        : fakeMode === 'remote_host_offline'
+        : fakeMode === 'server_offline'
           ? remotePage.map((item) => ({
               ...item,
               node: { ...item.node, status: 'offline', health: 'offline' },
@@ -486,7 +486,7 @@ describe('runtime connections: route to Control Plane to typed client and data q
   })
 
   async function registerNode(
-    kind: 'remote_host' | 'local_device',
+    kind: 'local_device',
     ownerUserId: string,
     workspace: string,
     keySuffix: string
@@ -541,10 +541,9 @@ describe('runtime connections: route to Control Plane to typed client and data q
       dependency: 'control_plane.runtime_connection_discovery.readiness',
     })
     expect(firstPage.node).toMatchObject({
-      deviceOnline: { state: 'not_applicable' },
-      hostReachability: {
+      deviceOnline: {
         state: 'unknown',
-        dependency: 'control_plane.runtime_connection_discovery.host_reachability',
+        dependency: 'control_plane.runtime_connection_discovery.device_online',
       },
     })
     expect(firstPage.connections.map((connection) => connection.connection.availability)).toEqual([
@@ -591,24 +590,16 @@ describe('runtime connections: route to Control Plane to typed client and data q
       status: 'offline',
       health: 'online',
       deviceOnline: { state: 'offline' },
-      hostReachability: { state: 'not_applicable' },
     })
 
-    fakeMode = 'remote_host_offline'
+    fakeMode = 'server_offline'
     const remoteOffline = await cache.fetchQuery(
       runtimeNodeQueryOptions.connections(client, workspaceId, remoteNode.id, 'cur_offline_host')
     )
-    expect(remoteOffline.node.hostReachability).toEqual({
-      state: 'unknown',
-      dependency: 'control_plane.runtime_connection_discovery.host_reachability',
-    })
     expect(remoteOffline.connections[0]?.node).toMatchObject({
       status: 'offline',
       health: 'offline',
-      hostReachability: {
-        state: 'unknown',
-        dependency: 'control_plane.runtime_connection_discovery.host_reachability',
-      },
+      deviceOnline: { state: 'offline' },
     })
 
     // Both a local device and the self-hosted execution host report offline,

@@ -25,7 +25,7 @@ declare const __ADEA_DESKTOP_COMPONENTS__: boolean
 const nativeDiagnosticsEnabled =
   typeof __ADEA_DESKTOP_COMPONENTS__ === 'undefined' || __ADEA_DESKTOP_COMPONENTS__
 
-const HELP = 'Devices and self-hosted runtimes registered to this workspace.'
+const HELP = 'Your machines registered to this workspace: desktops and servers running adea.'
 
 export default function RuntimeNodesPane(props: {
   client?: AgentHqApiClient
@@ -112,7 +112,7 @@ function RuntimeNodesContent(props: { client: AgentHqApiClient; workspaceId: str
                 {(node) => (
                   <SettingsRow
                     label={node.displayName}
-                    description={`${node.kind === 'local_device' ? 'Local device' : 'Self-hosted host'} · ${node.platform} · ${node.softwareVersion}`}
+                    description={`${node.platform} · ${node.softwareVersion}`}
                   >
                     <div class="flex flex-wrap items-center gap-2">
                       <Badge variant={node.pairingState === 'revoked' ? 'destructive' : 'outline'}>

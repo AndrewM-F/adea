@@ -5,7 +5,7 @@ const suffix = '01JABCDEF0123456789ABCDEFG'
 const node = {
   id: '17ac9ee8-46fb-4f46-9087-61ec51f8e0c2',
   controlPlaneRuntimeNodeRefId: `rnr_${suffix}`,
-  kind: 'remote_host' as const,
+  kind: 'local_device' as const,
   displayName: 'Home server',
   health: 'healthy' as const,
   pairingState: 'paired' as const,
@@ -22,7 +22,7 @@ const model = () => ({
   status: 'available',
   node: {
     runtimeNodeRefId: node.controlPlaneRuntimeNodeRefId,
-    location: 'remote_host',
+    location: 'local_device',
     status: 'online',
     health: 'online',
     observedAt: node.lastProofAt,
@@ -77,16 +77,15 @@ describe('published runtime discovery boundary', () => {
     expect(result.discovery).toEqual({ state: 'available' })
     expect(result.node).toEqual({
       ...node,
-      deviceOnline: { state: 'not_applicable' },
-      hostReachability: {
+      deviceOnline: {
         state: 'unknown',
-        dependency: 'control_plane.runtime_connection_discovery.host_reachability',
+        dependency: 'control_plane.runtime_connection_discovery.device_online',
       },
     })
     expect(result.connections[0]).toMatchObject({
       id: `rtc_${suffix}`,
-      location: 'remote_host',
-      node: { status: 'online' },
+      location: 'local_device',
+      node: { status: 'online', deviceOnline: { state: 'online' } },
       connection: { health: 'healthy' },
       transport: {
         state: 'unknown',
@@ -115,7 +114,7 @@ describe('published runtime discovery boundary', () => {
           node: { ...model().node, runtimeNodeRefId: 'rnr_01JABCDEF0123456789ABCDEFH' },
         },
       ],
-      [{ ...model(), node: { ...model().node, location: 'local_device' } }],
+      [{ ...model(), node: { ...model().node, location: 'remote_host' } }],
       [model(), model()],
       [{ ...model(), connectionType: 'managed_cloud', location: 'agent_hq_cloud' }],
     ]) {
@@ -168,8 +167,7 @@ describe('published runtime discovery boundary', () => {
       node: {
         status: 'online',
         health: 'online',
-        deviceOnline: { state: 'not_applicable' },
-        hostReachability: { state: 'unknown' },
+        deviceOnline: { state: 'online' },
       },
       connection: { status: 'degraded', health: 'degraded', availability: 'degraded' },
       transport: {
@@ -181,30 +179,23 @@ describe('published runtime discovery boundary', () => {
         dependency: 'control_plane.runtime_connection_discovery.session_operations',
       },
     })
-    expect(result.connections[0]?.node.hostReachability).toEqual({
-      state: 'unknown',
-      dependency: 'control_plane.runtime_connection_discovery.host_reachability',
-    })
   })
-  test('keeps local device presence separate from node health and host reachability', async () => {
-    const localNode = { ...node, kind: 'local_device' as const }
-    const localConnection = {
+  test('keeps device presence separate from node health', async () => {
+    const offlineConnection = {
       ...model(),
-      location: 'local_device',
-      node: { ...model().node, location: 'local_device', status: 'offline' },
+      node: { ...model().node, status: 'offline' },
     }
-    const result = await listNodeRuntimeConnections({}, correlation, {
-      ...(await dependencies([localConnection])),
-      readRegisteredNode: async () => localNode,
-    })
+    const result = await listNodeRuntimeConnections(
+      {},
+      correlation,
+      await dependencies([offlineConnection])
+    )
 
-    expect(result.node.hostReachability).toEqual({ state: 'not_applicable' })
     expect(result.connections[0]?.node).toMatchObject({
       location: 'local_device',
       status: 'offline',
       health: 'online',
       deviceOnline: { state: 'offline' },
-      hostReachability: { state: 'not_applicable' },
     })
   })
   test.each(['stale', 'offline', 'revoked', 'incompatible'] as const)(
@@ -266,10 +257,9 @@ describe('published runtime discovery boundary', () => {
     expect(JSON.stringify(result)).not.toContain('private-process-canary')
     result = await listNodeRuntimeConnections({}, correlation, { ...deps, environment: {} })
     expect(result.node.id).toBe(node.id)
-    expect(result.node.deviceOnline).toEqual({ state: 'not_applicable' })
-    expect(result.node.hostReachability).toEqual({
+    expect(result.node.deviceOnline).toEqual({
       state: 'unknown',
-      dependency: 'control_plane.runtime_connection_discovery.host_reachability',
+      dependency: 'control_plane.runtime_connection_discovery.device_online',
     })
     expect(result.discovery).toEqual({ state: 'unavailable', code: 'CONTROL_PLANE_UNAVAILABLE' })
     expect(result.controlPlaneReadiness).toEqual({

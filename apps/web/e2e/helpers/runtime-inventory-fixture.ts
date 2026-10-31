@@ -23,7 +23,7 @@ export async function runtimeInventoryFixtureResponse(
     id,
     controlPlaneRuntimeNodeRefId: `rnr_${String(index + 1).padStart(26, '0')}`,
     displayName: ['Laptop', 'Home server', 'Retired host'][index]!,
-    kind: index === 0 ? 'local_device' : 'remote_host',
+    kind: 'local_device',
     health: index === 2 ? 'unknown' : 'healthy',
     pairingState: index === 2 ? 'revoked' : 'paired',
     lastProofAt: now,
@@ -63,7 +63,7 @@ export async function runtimeInventoryFixtureResponse(
       signal?.addEventListener('abort', aborted, { once: true })
       if (signal?.aborted) aborted()
     })
-  const remote = node.kind === 'remote_host'
+  const remote = node.id !== runtimeFixtureNodeIds[0]
   const connection: ApiRuntimeConnection = {
     id: url.searchParams.has('cursor') ? 'rconn_external' : 'rconn_managed',
     runtimeDefinitionId: url.searchParams.has('cursor') ? 'External harness' : 'Managed Pi',

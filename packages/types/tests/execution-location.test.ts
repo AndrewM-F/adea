@@ -59,7 +59,7 @@ function input(
   return {
     dataAvailability,
     localRuntimeNodeId: 'local-1',
-    nodes: [node('local-1', 'local_device'), node('host-1', 'remote_host')],
+    nodes: [node('local-1', 'local_device'), node('host-1', 'local_device')],
     requiredCapabilities: ['task.execute'],
     now,
     ...overrides,
@@ -120,7 +120,7 @@ function connectionWithHealth(
 }
 
 describe('execution location policy', () => {
-  test('defaults to the local device and does not consider self-hosted nodes', () => {
+  test('defaults to this machine and does not consider the other machines', () => {
     const decision = decideExecutionLocation(input())
 
     expect(decision).toMatchObject({
@@ -130,9 +130,9 @@ describe('execution location policy', () => {
     })
   })
 
-  test('honors an explicit self-hosted selection', () => {
+  test('honors an explicit selection of another machine', () => {
     const requestedLocation: ExecutionLocationSelection = {
-      kind: 'remote_host',
+      kind: 'local_device',
       runtimeNodeId: 'host-1',
     }
     const decision = decideExecutionLocation(input({ requestedLocation }))
@@ -144,15 +144,15 @@ describe('execution location policy', () => {
     })
   })
 
-  test('selects among several self-hosted nodes by identity and never substitutes another host', () => {
+  test('selects among several machines by identity and never substitutes another one', () => {
     const nodes = [
       node('local-1', 'local_device'),
-      node('host-east', 'remote_host'),
-      node('host-west', 'remote_host', 'offline'),
+      node('host-east', 'local_device'),
+      node('host-west', 'local_device', 'offline'),
     ]
 
     const requestedLocation: ExecutionLocationSelection = {
-      kind: 'remote_host',
+      kind: 'local_device',
       runtimeNodeId: 'host-east',
     }
     expect(decideExecutionLocation(input({ nodes, requestedLocation }))).toMatchObject({
@@ -166,25 +166,14 @@ describe('execution location policy', () => {
       decideExecutionLocation(
         input({
           nodes,
-          requestedLocation: { kind: 'remote_host', runtimeNodeId: 'host-west' },
+          requestedLocation: { kind: 'local_device', runtimeNodeId: 'host-west' },
         })
       )
     ).toMatchObject({
       action: 'queue',
       blocker: 'location_offline',
-      selectedLocation: { kind: 'remote_host', runtimeNodeId: 'host-west' },
+      selectedLocation: { kind: 'local_device', runtimeNodeId: 'host-west' },
     })
-
-    // Identity is the (kind, id) pair, so a local node's id cannot be selected
-    // as a self-hosted host even when no other node carries it.
-    expect(
-      decideExecutionLocation(
-        input({
-          nodes,
-          requestedLocation: { kind: 'remote_host', runtimeNodeId: 'local-1' },
-        })
-      )
-    ).toMatchObject({ action: 'block', blocker: 'location_missing' })
   })
 
   test.each([
@@ -197,8 +186,8 @@ describe('execution location policy', () => {
     (availability, action, blocker, remediation) => {
       const decision = decideExecutionLocation(
         input({
-          nodes: [node('local-1', 'local_device'), node('host-1', 'remote_host', availability)],
-          requestedLocation: { kind: 'remote_host', runtimeNodeId: 'host-1' },
+          nodes: [node('local-1', 'local_device'), node('host-1', 'local_device', availability)],
+          requestedLocation: { kind: 'local_device', runtimeNodeId: 'host-1' },
         })
       )
 
@@ -206,10 +195,10 @@ describe('execution location policy', () => {
     }
   )
 
-  test('does not silently relocate an unavailable local default to self-hosted', () => {
+  test('does not silently relocate an unavailable default machine to another one', () => {
     const decision = decideExecutionLocation(
       input({
-        nodes: [node('local-1', 'local_device', 'offline'), node('host-1', 'remote_host')],
+        nodes: [node('local-1', 'local_device', 'offline'), node('host-1', 'local_device')],
       })
     )
 
@@ -247,7 +236,7 @@ describe('execution location policy', () => {
           localOnlyContent: 'unavailable',
           synchronizedHistory: 'available',
         },
-        nodes: [node('local-1', 'local_device', 'offline'), node('host-1', 'remote_host')],
+        nodes: [node('local-1', 'local_device', 'offline'), node('host-1', 'local_device')],
       })
     )
 
@@ -261,21 +250,21 @@ describe('execution location policy', () => {
     })
   })
 
-  test('queues an offline remote host while synchronized conversation history stays available', () => {
+  test('queues an offline machine while synchronized conversation history stays available', () => {
     const offlineDataAvailability = {
       channelMessageMetadata: 'available',
       localOnlyContent: 'unavailable',
       synchronizedHistory: 'available',
     } as const
     const requestedLocation: ExecutionLocationSelection = {
-      kind: 'remote_host',
+      kind: 'local_device',
       runtimeNodeId: 'host-1',
     }
 
     const decision = decideExecutionLocation(
       input({
         dataAvailability: offlineDataAvailability,
-        nodes: [node('local-1', 'local_device'), node('host-1', 'remote_host', 'offline')],
+        nodes: [node('local-1', 'local_device'), node('host-1', 'local_device', 'offline')],
         requestedLocation,
       })
     )
@@ -288,36 +277,6 @@ describe('execution location policy', () => {
     })
     expect(decision.dataAvailability.synchronizedHistory).toBe('available')
     expect(decision.dataAvailability.localOnlyContent).toBe('unavailable')
-  })
-
-  test('gates the future cloud location explicitly without falling back to it', () => {
-    const decision = decideExecutionLocation(
-      input({
-        cloud: { enabled: false },
-        requestedLocation: { kind: 'agent_hq_cloud' },
-      })
-    )
-
-    expect(decision).toMatchObject({
-      action: 'block',
-      blocker: 'cloud_feature_disabled',
-      remediation: { action: 'enable_cloud_feature' },
-      selectedLocation: { kind: 'agent_hq_cloud' },
-    })
-  })
-
-  test('allows the reserved cloud contract only when its explicit gate is enabled', () => {
-    const decision = decideExecutionLocation(
-      input({
-        cloud: { capabilities: ['task.execute'], enabled: true },
-        requestedLocation: { kind: 'agent_hq_cloud' },
-      })
-    )
-
-    expect(decision).toMatchObject({
-      action: 'execute',
-      selectedLocation: { kind: 'agent_hq_cloud' },
-    })
   })
 
   test('normalizes unknown availability explicitly and blocks it', () => {
@@ -450,7 +409,7 @@ describe('runtime connection read model', () => {
     // never merged into the connection's runtime health.
     expect(model.health.node).toBe('healthy')
     expect(model.health.runtime).toBe('unhealthy')
-    expect(node('host-1', 'remote_host').availability).toBe('available')
+    expect(node('host-1', 'local_device').availability).toBe('available')
   })
 
   test('keeps the connection identity stable when the transport variant changes', () => {
@@ -690,7 +649,7 @@ describe('runtime connection read model', () => {
 
 describe('execution location with a runtime connection inventory', () => {
   const requestedLocation: ExecutionLocationSelection = {
-    kind: 'remote_host',
+    kind: 'local_device',
     runtimeNodeId: 'host-1',
   }
 
@@ -823,7 +782,7 @@ describe('execution location with a runtime connection inventory', () => {
     const decision = decideExecutionLocation(
       input({
         connections: [connection()],
-        nodes: [node('local-1', 'local_device'), node('host-1', 'remote_host', 'offline')],
+        nodes: [node('local-1', 'local_device'), node('host-1', 'local_device', 'offline')],
         requestedLocation,
       })
     )
@@ -914,7 +873,7 @@ describe('execution location retries', () => {
     attempt: 1,
     profile,
     scope,
-    selectedLocation: { kind: 'remote_host', runtimeNodeId: 'host-1' } as const,
+    selectedLocation: { kind: 'local_device', runtimeNodeId: 'host-1' } as const,
   }
   const policy = input()
 
@@ -1011,7 +970,7 @@ describe('execution location retries', () => {
       attempt: 2,
       authorizationProof: 'auth-1',
       scope: { ...scope, actorId: 'other-actor' },
-      targetLocation: { kind: 'remote_host', runtimeNodeId: 'host-1' },
+      targetLocation: { kind: 'local_device', runtimeNodeId: 'host-1' },
     }
 
     expect(
@@ -1060,7 +1019,7 @@ describe('execution location retries', () => {
       targetLocation: requestedLocation,
     }
     const unavailablePolicy = input({
-      nodes: [node('local-1', 'local_device', 'offline'), node('host-1', 'remote_host')],
+      nodes: [node('local-1', 'local_device', 'offline'), node('host-1', 'local_device')],
     })
 
     expect(
@@ -1077,22 +1036,17 @@ describe('execution location retries', () => {
     })
   })
 
-  test('a valid proof cannot bypass missing, capability, or cloud admission', () => {
+  test('a valid proof cannot bypass missing or capability admission', () => {
     const cases = [
       {
         blocker: 'location_missing',
         policy,
-        requestedLocation: { kind: 'remote_host', runtimeNodeId: 'host-missing' } as const,
+        requestedLocation: { kind: 'local_device', runtimeNodeId: 'host-missing' } as const,
       },
       {
         blocker: 'capability_mismatch',
         policy: input({ requiredCapabilities: ['task.execute', 'task.missing'] }),
         requestedLocation: { kind: 'local_device', runtimeNodeId: 'local-1' } as const,
-      },
-      {
-        blocker: 'cloud_feature_disabled',
-        policy: input({ cloud: { enabled: false } }),
-        requestedLocation: { kind: 'agent_hq_cloud' } as const,
       },
     ] as const
 
