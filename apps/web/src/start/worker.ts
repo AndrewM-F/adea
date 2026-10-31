@@ -24,6 +24,7 @@ import {
 } from './http-policy.mjs'
 
 export { PiDeviceRelay } from './pi-device-relay-object'
+export { SimAuthorityEntrypoint as SimAuthority } from './sim-authority-entrypoint'
 
 /**
  * Worker entry for the TanStack Start host.

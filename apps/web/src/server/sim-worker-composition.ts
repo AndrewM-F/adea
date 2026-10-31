@@ -5,6 +5,7 @@ import type { SimHostServiceOptions } from './sim-host-service'
 import type { SimHostWorkerComposition } from './sim-host-worker'
 import { createSimPrivateAssetReader, SIM_PRIVATE_ASSET_LOCATION } from './sim-private-assets'
 import { createSimR2AssetStore, type SimR2Bucket } from './sim-r2-store'
+import { isSimAuthorityBinding, type SimAuthorityBinding } from './sim-worker-authority'
 
 /**
  * The composition for the separately hosted Agent Sim Worker: it turns the Worker environment into
@@ -13,7 +14,8 @@ import { createSimR2AssetStore, type SimR2Bucket } from './sim-r2-store'
  *
  * What it wires, and from where:
  * - the durable stores (code redemption, session lookup, allowlist lookup) come from `openStores`,
- *   called once per request with the database connection string the environment carries;
+ *   called once per request with the app's `SimAuthority` Service Binding. The codes, sessions and
+ *   grants live in the app database; this Worker has no database connection of its own;
  * - the private reader is the existing `createSimPrivateAssetReader` over the R2 adapter, so the
  *   key rules, the withheld third-party prefixes and the bytes-only answer are the merged ones;
  * - entitlement is the deny-by-default allowlist policy over the allowlist lookup;
@@ -28,8 +30,8 @@ import { createSimR2AssetStore, type SimR2Bucket } from './sim-r2-store'
 
 /** The Worker bindings and variables this composition reads. The names are its own, not the app's. */
 export type SimWorkerEnvironment = Readonly<{
-  /** A Hyperdrive binding (or any object with a connection string) for the Sim host database role. */
-  SIM_DATABASE?: Readonly<{ connectionString?: unknown }> | null
+  /** The Service Binding to the app Worker's `SimAuthority` entrypoint. */
+  SIM_AUTHORITY?: unknown
   /** The R2 bucket binding that holds the private export. */
   SIM_EXPORT?: SimR2Bucket | null
   /** Physical, non-root prefix containing this one export. */
@@ -55,7 +57,7 @@ export type SimWorkerStores = Readonly<{
     scope: { workspaceId: string; surface: import('../lib/sim-host-contract').SimSurface },
     read: () => Promise<import('./sim-host').SimPrivateAsset | null>
   ) => Promise<import('./sim-host').SimPrivateAsset | null>
-  /** Releases the connection. Called once the request has been answered. */
+  /** Releases what the stores hold. Called once the request has been answered. */
   close: () => Promise<void> | void
 }>
 
@@ -64,8 +66,8 @@ export type SimWorkerCompositionOptions = Readonly<{
   contract: SimHostContract
   /** The public bootstrap bundle served at the frame route. Built by the deployment. */
   frameScript: string
-  /** Opens the durable stores for one request. */
-  openStores: (connectionString: string) => SimWorkerStores
+  /** Opens the durable stores for one request over the authority binding. */
+  openStores: (authority: SimAuthorityBinding) => SimWorkerStores
   /** The clock; defaults to the system clock. */
   now?: () => number
 }>
@@ -166,7 +168,7 @@ export function createSimWorkerComposition(
 
   return (environment) => {
     if (!environment || typeof environment !== 'object') return null
-    const connectionString = environment.SIM_DATABASE?.connectionString
+    const authority = environment.SIM_AUTHORITY
     const bucket = environment.SIM_EXPORT
     const origins = parentOrigins(environment.SIM_PARENT_ORIGINS)
     const nativeShellOrigin = environment.SIM_NATIVE_SHELL_ORIGIN
@@ -175,7 +177,7 @@ export function createSimWorkerComposition(
       environment.SIM_EXPORT_LOCATION === undefined
         ? DEFAULT_LOCATION
         : environment.SIM_EXPORT_LOCATION
-    if (!nonEmptyString(connectionString)) return null
+    if (!isSimAuthorityBinding(authority)) return null
     if (!bucket || typeof bucket.get !== 'function') return null
     const prefix = environment.SIM_EXPORT_PREFIX
     if (typeof prefix !== 'string' || !/^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-]+)*$/.test(prefix))
@@ -191,7 +193,7 @@ export function createSimWorkerComposition(
     if (allowNativeShell && !origins.includes(SIM_NATIVE_SHELL_ORIGIN)) return null
     if (typeof location !== 'string' || !SIM_PRIVATE_ASSET_LOCATION.test(location)) return null
 
-    // Validated before any store is opened, so a refused configuration never holds a connection.
+    // Validated before any store is opened, so a refused configuration never reaches the authority.
     // It throws on a malformed origin, which the Worker answers as not configured.
     const configuration = createSimHostConfiguration({
       origin: environment.SIM_ORIGIN,
@@ -205,7 +207,7 @@ export function createSimWorkerComposition(
       read: createSimR2AssetStore({ location, bucket, prefix }),
     })
 
-    const stores = options.openStores(connectionString)
+    const stores = options.openStores(authority)
     if (typeof stores.withSessionAsset !== 'function') {
       void Promise.resolve(stores.close()).catch(() => undefined)
       return null

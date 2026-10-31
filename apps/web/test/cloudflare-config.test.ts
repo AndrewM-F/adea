@@ -2,15 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
-import config, {
-  previewEnv,
-  productionEnv,
-  simRehearsalAppEnv,
-  SIM_REHEARSAL_APP_ORIGIN,
-  SIM_REHEARSAL_APP_SELECTION,
-  SIM_REHEARSAL_APP_WORKER,
-  SIM_REHEARSAL_FRAME_ORIGIN,
-} from '../cloudflare.config'
+import config, { previewEnv, productionEnv } from '../cloudflare.config'
 
 type Resolved = {
   accountId: string
@@ -323,7 +315,6 @@ describe('cloudflare.config.ts preview isolation', () => {
   test('a preview with an explicit preview selection gets exactly those bindings', () => {
     const env = previewEnv(selection) as unknown as Resolved['worker']['env']
     expect(Object.keys(env).toSorted()).toEqual([
-      'ADEA_SIM_ORIGIN',
       'ASSETS',
       'AUTH_BASE_URL',
       'AUTH_DATABASE_URL',
@@ -337,10 +328,6 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(env.AUTH_HYPERDRIVE).toEqual({
       type: 'hyperdrive',
       id: selection.ADEA_PREVIEW_AUTH_HYPERDRIVE_ID,
-    })
-    expect(env.ADEA_SIM_ORIGIN).toEqual({
-      type: 'text',
-      value: 'https://agent-sim-rehearsal.adea-ai.workers.dev',
     })
     expect(env.DATABASE_URL).toEqual({
       type: 'secrets-store-secret',
@@ -461,127 +448,5 @@ describe('cloudflare.config.ts preview isolation', () => {
     )
     expect(buildEnvNames.toSorted()).toEqual(Object.keys(selection).toSorted())
     expect(JSON.stringify(preview.secrets)).not.toContain('ADEA_PREVIEW_')
-  })
-})
-
-describe('isolated hosted Sim rehearsal app Worker', () => {
-  const simSelection = {
-    ADEA_SIM_REHEARSAL_APP_HYPERDRIVE_ID: '33333333333333333333333333333333',
-    ADEA_SIM_REHEARSAL_AUTH_HYPERDRIVE_ID: '44444444444444444444444444444444',
-  }
-
-  test('uses a dedicated script, two isolated database bindings, and one required script secret', () => {
-    expect(Object.values(SIM_REHEARSAL_APP_SELECTION)).toEqual([
-      'ADEA_SIM_REHEARSAL_APP_HYPERDRIVE_ID',
-      'ADEA_SIM_REHEARSAL_AUTH_HYPERDRIVE_ID',
-    ])
-    const environment = simRehearsalAppEnv(simSelection)
-    expect(Object.keys(environment).toSorted()).toEqual([
-      'ADEA_SIM_ORIGIN',
-      'ADEA_SIM_REHEARSAL_APP',
-      'ASSETS',
-      'AUTH_BASE_URL',
-      'AUTH_HYPERDRIVE',
-      'AUTH_SECRET',
-      'AUTH_TRUSTED_ORIGINS',
-      'DESKTOP_AUTH_TRUSTED_ORIGINS',
-      'HYPERDRIVE',
-    ])
-    expect(environment.HYPERDRIVE).toEqual({
-      type: 'hyperdrive',
-      id: simSelection.ADEA_SIM_REHEARSAL_APP_HYPERDRIVE_ID,
-    })
-    expect(environment.AUTH_HYPERDRIVE).toEqual({
-      type: 'hyperdrive',
-      id: simSelection.ADEA_SIM_REHEARSAL_AUTH_HYPERDRIVE_ID,
-    })
-    expect(environment.AUTH_SECRET).toMatchObject({ type: 'secret' })
-    expect(environment.AUTH_BASE_URL).toEqual({
-      type: 'text',
-      value: SIM_REHEARSAL_APP_ORIGIN,
-    })
-    expect(environment.AUTH_TRUSTED_ORIGINS).toEqual({
-      type: 'text',
-      value: `${SIM_REHEARSAL_APP_ORIGIN},http://127.0.0.1:4789`,
-    })
-    expect(environment.ADEA_SIM_ORIGIN).toEqual({
-      type: 'text',
-      value: SIM_REHEARSAL_FRAME_ORIGIN,
-    })
-    expect(environment.DESKTOP_AUTH_TRUSTED_ORIGINS).toEqual({
-      type: 'text',
-      value: 'http://127.0.0.1:4789',
-    })
-    expect(environment.ADEA_SIM_REHEARSAL_APP).toEqual({
-      type: 'text',
-      value: 'true',
-    })
-    const bindings = JSON.stringify(environment)
-    expect(bindings).not.toContain('DATABASE_URL')
-    expect(bindings).not.toContain('SECRETS_STORE')
-    expect(bindings).not.toContain('AUTH_SECRET_VALUE')
-  })
-
-  test('rejects partial, malformed, production, or reused rehearsal Hyperdrives', () => {
-    expect(() => simRehearsalAppEnv({})).toThrow('needs both')
-    expect(() =>
-      simRehearsalAppEnv({ ...simSelection, ADEA_SIM_REHEARSAL_APP_HYPERDRIVE_ID: 'bad' })
-    ).toThrow('Hyperdrive ID')
-    expect(() =>
-      simRehearsalAppEnv({
-        ...simSelection,
-        ADEA_SIM_REHEARSAL_APP_HYPERDRIVE_ID: productionHyperdriveId.toUpperCase(),
-      })
-    ).toThrow('Hyperdrive ID')
-    expect(() =>
-      simRehearsalAppEnv({
-        ...simSelection,
-        ADEA_SIM_REHEARSAL_APP_HYPERDRIVE_ID: productionHyperdriveId,
-      })
-    ).toThrow('production Hyperdrive')
-    expect(() =>
-      simRehearsalAppEnv({
-        ...simSelection,
-        ADEA_SIM_REHEARSAL_AUTH_HYPERDRIVE_ID: productionEnvironment.AUTH_HYPERDRIVE!.id as string,
-      })
-    ).toThrow('production Hyperdrive')
-    expect(() =>
-      simRehearsalAppEnv({
-        ...simSelection,
-        ADEA_SIM_REHEARSAL_AUTH_HYPERDRIVE_ID: simSelection.ADEA_SIM_REHEARSAL_APP_HYPERDRIVE_ID,
-      })
-    ).toThrow('must be distinct')
-    expect(() =>
-      simRehearsalAppEnv({
-        ADEA_SIM_REHEARSAL_APP_HYPERDRIVE_ID: 'abcdefabcdefabcdefabcdefabcdefab',
-        ADEA_SIM_REHEARSAL_AUTH_HYPERDRIVE_ID: 'ABCDEFABCDEFABCDEFABCDEFABCDEFAB',
-      })
-    ).toThrow('Hyperdrive ID')
-  })
-
-  test('a rehearsal build never points at the product script or custom domain', () => {
-    const original = Object.fromEntries(
-      Object.keys(simSelection).map((key) => [key, process.env[key]])
-    )
-    Object.assign(process.env, simSelection)
-    try {
-      const rehearsal = evaluate({ isPreview: false, mode: 'sim-rehearsal-app' })
-      expect(rehearsal.worker.name).toBe(SIM_REHEARSAL_APP_WORKER)
-      expect(rehearsal.worker.workersDev).toBe(true)
-      expect(rehearsal.worker.domains).toBeUndefined()
-      expect(rehearsal.worker.previewUrls).toBe(false)
-      expect(rehearsal.worker.env.ADEA_SIM_ORIGIN).toEqual({
-        type: 'text',
-        value: SIM_REHEARSAL_FRAME_ORIGIN,
-      })
-      const production = evaluate({ isPreview: false, mode: undefined })
-      expect(production.worker.name).toBe('octy-web')
-      expect(production.worker.domains).toEqual(['octy.ink'])
-    } finally {
-      for (const [key, value] of Object.entries(original)) {
-        if (value === undefined) delete process.env[key]
-        else process.env[key] = value
-      }
-    }
   })
 })

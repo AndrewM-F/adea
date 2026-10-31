@@ -1,10 +1,10 @@
 import frameScript from 'sim:frame-bootstrap'
 import { createSimHostWorker } from './sim-host-worker'
 import { createSimWorkerComposition } from './sim-worker-composition'
-import { openSimPostgresStores } from './sim-worker-postgres'
+import { openSimAuthorityStores } from './sim-worker-authority'
 
-// A dedicated entry only; no app route or deployment points here. The build embeds the public
-// bootstrap as text. Bindings and origins are supplied by a separately authorized deployment.
+// The hosted Agent Sim Worker's entry. The build embeds the public bootstrap as text; the
+// deployment supplies the R2 export, the origins and the `SIM_AUTHORITY` Service Binding.
 export default createSimHostWorker(
   createSimWorkerComposition({
     contract: {
@@ -16,6 +16,6 @@ export default createSimHostWorker(
       },
     },
     frameScript,
-    openStores: openSimPostgresStores,
+    openStores: openSimAuthorityStores,
   })
 )

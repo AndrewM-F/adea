@@ -33,34 +33,6 @@ describe('desktop workspace HTTP boundary', () => {
     ).toContain('http://127.0.0.1:1420')
   })
 
-  test('Sim rehearsal mode trusts only the packaged shell and rejects other loopback origins', () => {
-    expect(
-      desktopTrustedOrigins({
-        ADEA_SIM_REHEARSAL_APP: 'true',
-        DESKTOP_AUTH_TRUSTED_ORIGINS: SHELL_ORIGIN,
-      })
-    ).toEqual([SHELL_ORIGIN])
-
-    for (const origins of [
-      undefined,
-      `${SHELL_ORIGIN},http://127.0.0.1:1420`,
-      'http://localhost:4789',
-      'http://127.0.0.1:3000',
-    ]) {
-      expect(() =>
-        desktopTrustedOrigins({
-          ADEA_SIM_REHEARSAL_APP: 'true',
-          DESKTOP_AUTH_TRUSTED_ORIGINS: origins,
-        })
-      ).toThrow('Sim rehearsal desktop auth must trust only the packaged shell origin')
-    }
-
-    // The dedicated flag does not alter ordinary local development.
-    expect(desktopTrustedOrigins({ DESKTOP_AUTH_TRUSTED_ORIGINS: SHELL_ORIGIN })).toContain(
-      'http://127.0.0.1:1420'
-    )
-  })
-
   test('refuses a non-HTTP scheme in configured origins', () => {
     expect(() =>
       desktopTrustedOrigins({

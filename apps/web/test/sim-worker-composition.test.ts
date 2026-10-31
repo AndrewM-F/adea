@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import type { SimHostContract } from '../src/lib/sim-host-contract'
 import { createSimHostWorker } from '../src/server/sim-host-worker'
 import type { SimR2Object } from '../src/server/sim-r2-store'
+import type { SimAuthorityBinding } from '../src/server/sim-worker-authority'
 import {
   bufferSimAsset,
   readSimAssetWithDeadline,
@@ -18,8 +19,14 @@ import {
 const ORIGIN = 'https://sim.example'
 const PARENT = 'https://app.example'
 const BRIDGE = 'bridge_nonce_123456789'
-const CONNECTION = 'postgresql://sim_host:secret@db.invalid/sim'
 const NOW = 1_000_000
+// The binding's shape only: the stores under test are the in-memory ones `openStores` returns.
+const AUTHORITY: SimAuthorityBinding = {
+  redeemAndSave: async () => ({ ok: false, reason: 'unknown' }),
+  sessionContext: async () => null,
+  allowlisted: async () => false,
+  sessionLive: async () => false,
+}
 const CONTRACT: SimHostContract = {
   assetPrefix: '/assets/agent-sim/',
   entryFiles: {
@@ -36,7 +43,7 @@ type World = {
   >
   sessions: Map<string, { workspaceId: string; surface: 'hq'; expiresAt: number }>
   granted: Set<string>
-  opened: string[]
+  opened: unknown[]
   closed: number[]
   asked: string[]
   allowlistFails: boolean
@@ -55,8 +62,8 @@ function world(): World {
 }
 
 function openStores(state: World) {
-  return (connectionString: string): SimWorkerStores => {
-    state.opened.push(connectionString)
+  return (authority: SimAuthorityBinding): SimWorkerStores => {
+    state.opened.push(authority)
     return {
       store: {
         issue() {
@@ -100,7 +107,7 @@ function environment(state: World, override: Partial<SimWorkerEnvironment> = {})
     },
   }
   return {
-    SIM_DATABASE: { connectionString: CONNECTION },
+    SIM_AUTHORITY: AUTHORITY,
     SIM_EXPORT: bucket,
     SIM_EXPORT_PREFIX: 'rehearsal/run-1',
     SIM_ORIGIN: ORIGIN,
@@ -207,7 +214,7 @@ test('a granted workspace cannot read a flattened model from the export', async 
   expect(state.asked).toEqual([])
 })
 
-test('the stores are opened per request with the database string, and closed after each answer', async () => {
+test('the stores are opened per request over the authority binding, and closed after each answer', async () => {
   const state = world()
   state.granted.add('workspace-one:hq')
   const env = environment(state)
@@ -215,7 +222,7 @@ test('the stores are opened per request with the database string, and closed aft
   const { cookie } = await launch(instance, env, state)
   await instance.fetch(asset(cookie!), env)
   await instance.fetch(new Request(`${ORIGIN}/frame`), env)
-  expect(state.opened).toEqual([CONNECTION, CONNECTION, CONNECTION])
+  expect(state.opened).toEqual([AUTHORITY, AUTHORITY, AUTHORITY])
   expect(state.closed).toEqual([1, 2, 3])
 })
 
@@ -238,11 +245,14 @@ test('the frame script route serves exactly the supplied public bootstrap and no
 })
 
 const BROKEN: Record<string, (state: World) => Partial<SimWorkerEnvironment>> = {
-  'no database binding': () => ({ SIM_DATABASE: undefined }),
-  'a null database binding': () => ({ SIM_DATABASE: null }),
-  'an empty connection string': () => ({ SIM_DATABASE: { connectionString: '' } }),
-  'a blank connection string': () => ({ SIM_DATABASE: { connectionString: '   ' } }),
-  'a non-string connection string': () => ({ SIM_DATABASE: { connectionString: 7 } }),
+  'no authority binding': () => ({ SIM_AUTHORITY: undefined }),
+  'a null authority binding': () => ({ SIM_AUTHORITY: null }),
+  'a database binding in place of the authority': () => ({
+    SIM_AUTHORITY: { connectionString: 'postgresql://sim_host:secret@db.invalid/sim' },
+  }),
+  'an authority missing a method': () => ({
+    SIM_AUTHORITY: { ...AUTHORITY, sessionLive: undefined },
+  }),
   'no bucket binding': () => ({ SIM_EXPORT: undefined }),
   'a bucket without get': () => ({ SIM_EXPORT: {} as never }),
   'no export prefix': () => ({ SIM_EXPORT_PREFIX: undefined }),

@@ -9,16 +9,9 @@ import { bindings, defineConfig, exports } from 'cf/config'
 // value that only exists as a dashboard secret silently disappears on the
 // next `cf deploy`. That is how the 2026-10-01 migration lost the Control
 // Plane proxy configuration and took the Plugins marketplace down with it.
-// Production and rehearsal credentials are script-scoped secrets. Public origins and
+// Production credentials are script-scoped secrets. Public origins and
 // identifiers use text bindings; preview credentials use an isolated Secrets Store.
 const productionAuthHyperdriveId = '9a8c286d8b374a8c83cf05534195a53a'
-export const SIM_REHEARSAL_APP_WORKER = 'agent-sim-rehearsal-app'
-export const SIM_REHEARSAL_APP_ORIGIN = 'https://agent-sim-rehearsal-app.adea-ai.workers.dev'
-export const SIM_REHEARSAL_FRAME_ORIGIN = 'https://agent-sim-rehearsal.adea-ai.workers.dev'
-export const SIM_REHEARSAL_APP_SELECTION = {
-  appHyperdriveId: 'ADEA_SIM_REHEARSAL_APP_HYPERDRIVE_ID',
-  authHyperdriveId: 'ADEA_SIM_REHEARSAL_AUTH_HYPERDRIVE_ID',
-} as const
 const productionHyperdriveId = '5faad934a0a14a29bbb4780ca2f53fa6'
 const ACCOUNT_ID = 'aa2dc82d7e02aff12b77800a8201df3f'
 const controlPlaneStore = 'b3a1b4e8427a4d23ac7925cc18a7a2ac'
@@ -133,54 +126,11 @@ export function previewEnv(source: EnvSource = process.env) {
     ...assets,
     HYPERDRIVE: bindings.hyperdrive({ id: hyperdriveId }),
     AUTH_HYPERDRIVE: bindings.hyperdrive({ id: authHyperdriveId }),
-    ADEA_SIM_ORIGIN: bindings.text('https://agent-sim-rehearsal.adea-ai.workers.dev'),
     DATABASE_URL: secret(databaseUrl),
     AUTH_BASE_URL: secret(authBaseUrl),
     AUTH_SECRET: secret(cookieSecret),
     AUTH_DATABASE_URL: secret(PREVIEW_AUTH_DATABASE_SECRET),
     AUTH_TRUSTED_ORIGINS: secret(trustedOrigins),
-  }
-}
-
-/**
- * Isolated Adea API Worker used only by the hosted Sim rehearsal desktop client.
- * It intentionally has no Secrets Store or direct database URL binding: the two dedicated
- * scratch Hyperdrives are the only database paths, while AUTH_SECRET is a script-scoped secret.
- */
-export function simRehearsalAppEnv(source: EnvSource = process.env) {
-  const appHyperdriveId = source[SIM_REHEARSAL_APP_SELECTION.appHyperdriveId]?.trim()
-  const authHyperdriveId = source[SIM_REHEARSAL_APP_SELECTION.authHyperdriveId]?.trim()
-  if (!appHyperdriveId || !authHyperdriveId) {
-    throw new Error(
-      `Sim rehearsal app needs both ${Object.values(SIM_REHEARSAL_APP_SELECTION).join(', ')}`
-    )
-  }
-  for (const [name, id] of Object.entries({ appHyperdriveId, authHyperdriveId })) {
-    if (!/^[a-f0-9]{32}$/u.test(id)) {
-      throw new Error(`Sim rehearsal app ${name} must be a Hyperdrive ID`)
-    }
-  }
-  if (
-    appHyperdriveId === productionHyperdriveId ||
-    appHyperdriveId === productionAuthHyperdriveId ||
-    authHyperdriveId === productionHyperdriveId ||
-    authHyperdriveId === productionAuthHyperdriveId
-  ) {
-    throw new Error('Sim rehearsal app must not use a production Hyperdrive')
-  }
-  if (appHyperdriveId === authHyperdriveId) {
-    throw new Error('Sim rehearsal app and auth Hyperdrives must be distinct')
-  }
-  return {
-    ASSETS: bindings.assets(),
-    HYPERDRIVE: bindings.hyperdrive({ id: appHyperdriveId }),
-    AUTH_HYPERDRIVE: bindings.hyperdrive({ id: authHyperdriveId }),
-    AUTH_BASE_URL: bindings.text(SIM_REHEARSAL_APP_ORIGIN),
-    AUTH_SECRET: bindings.secret(),
-    AUTH_TRUSTED_ORIGINS: bindings.text(`${SIM_REHEARSAL_APP_ORIGIN},http://127.0.0.1:4789`),
-    DESKTOP_AUTH_TRUSTED_ORIGINS: bindings.text('http://127.0.0.1:4789'),
-    ADEA_SIM_REHEARSAL_APP: bindings.text('true'),
-    ADEA_SIM_ORIGIN: bindings.text(SIM_REHEARSAL_FRAME_ORIGIN),
   }
 }
 
@@ -228,11 +178,11 @@ export const productionExports = {
 }
 
 export default defineConfig(({ isPreview, mode }) => {
-  const isSimRehearsalApp = mode === 'sim-rehearsal-app'
+  const preview = isPreview || mode === 'preview'
   return {
     accountId: ACCOUNT_ID,
     worker: {
-      name: isSimRehearsalApp ? SIM_REHEARSAL_APP_WORKER : 'octy-web',
+      name: 'octy-web',
       compatibilityDate: '2026-08-01',
       compatibilityFlags: [
         'nodejs_compat',
@@ -240,17 +190,13 @@ export default defineConfig(({ isPreview, mode }) => {
         'enable_request_signal',
       ],
       entrypoint: 'dist/server/index.js',
-      exports: isSimRehearsalApp || isPreview || mode === 'preview' ? undefined : productionExports,
-      // The dedicated rehearsal script is intentionally reachable on workers.dev so the
-      // loopback desktop shell can proxy its authenticated API requests. The product Worker
-      // remains on octy.ink with no workers.dev hostname.
-      workersDev: isSimRehearsalApp,
-      // The live product Custom Domain is declared only for production. Neither rehearsal nor
-      // Preview may claim the production hostname.
-      domains: isPreview || mode === 'preview' || isSimRehearsalApp ? undefined : ['octy.ink'],
-      // Keep production's existing Preview URL setting. The rehearsal uses only its fixed
-      // workers.dev name, with no per-deployment preview URL.
-      previewUrls: isSimRehearsalApp ? false : isPreview || mode === 'preview' ? undefined : true,
+      exports: preview ? undefined : productionExports,
+      workersDev: false,
+      // The live product Custom Domain is declared only for production. A Preview may not claim
+      // the production hostname.
+      domains: preview ? undefined : ['octy.ink'],
+      // Keep production's existing Preview URL setting.
+      previewUrls: preview ? undefined : true,
       observability: {
         enabled: true,
         headSamplingRate: 1,
@@ -259,11 +205,7 @@ export default defineConfig(({ isPreview, mode }) => {
         notFoundHandling: 'none',
         runWorkerFirst: ['/api/*'],
       },
-      env: isSimRehearsalApp
-        ? simRehearsalAppEnv()
-        : isPreview || mode === 'preview'
-          ? previewEnv()
-          : productionEnv(),
+      env: preview ? previewEnv() : productionEnv(),
     },
   }
 })

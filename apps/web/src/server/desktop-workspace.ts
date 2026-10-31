@@ -10,12 +10,6 @@ export function desktopTrustedOrigins(environment: NodeJS.ProcessEnv = process.e
   const configured = environment.DESKTOP_AUTH_TRUSTED_ORIGINS?.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean)
-  if (environment.ADEA_SIM_REHEARSAL_APP === 'true') {
-    if (configured?.length !== 1 || configured[0] !== DESKTOP_SHELL_ORIGIN) {
-      throw new Error('Sim rehearsal desktop auth must trust only the packaged shell origin')
-    }
-    return Object.freeze([DESKTOP_SHELL_ORIGIN])
-  }
   const origins = configured?.length
     ? [...configured, DEVELOPMENT_DESKTOP_ORIGIN]
     : [...PRODUCTION_DESKTOP_ORIGINS, DEVELOPMENT_DESKTOP_ORIGIN]

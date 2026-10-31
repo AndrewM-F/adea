@@ -14,9 +14,13 @@ import {
   workspaceMemberships,
   workspaces,
 } from '../../src/schema'
-import { grantSimAllowlist, revokeSimAllowlist } from '../../src/sim-allowlist'
+import {
+  createSimAllowlistLookup,
+  grantSimAllowlist,
+  revokeSimAllowlist,
+} from '../../src/sim-allowlist'
 import { createSimIssuerStores, createSimMembershipIssuerStores } from '../../src/sim-launch-ports'
-import { createSimRedemptionStore } from '../../src/sim-launch-ports'
+import { createSimRedemptionStore, createSimSessionLookup } from '../../src/sim-launch-ports'
 import { revokeSimSession, withSimSessionAsset } from '../../src/sim-launch-sessions'
 import {
   archiveWorkspace,
@@ -28,11 +32,12 @@ import {
   createSimWorkerComposition,
   type SimWorkerEnvironment,
 } from '../../../../apps/web/src/server/sim-worker-composition'
-import { openSimPostgresStores } from '../../../../apps/web/src/server/sim-worker-postgres'
+import { createSimAuthority } from '../../../../apps/web/src/server/sim-authority'
+import { openSimAuthorityStores } from '../../../../apps/web/src/server/sim-worker-authority'
 
-// The Worker composition over the real durable stores. The database is the disposable test
-// database; the bucket is a fake that records every key it is asked for. No Cloudflare binding,
-// credential or network is involved.
+// The Worker composition over the real durable stores. The app's `SimAuthority` runs in process
+// over the disposable test database in place of the Service Binding; the bucket is a fake that
+// records every key it is asked for. No Cloudflare binding, credential or network is involved.
 const connectionUrl = process.env.DATABASE_URL
 
 const SIM_ORIGIN = 'https://sim.example'
@@ -40,10 +45,23 @@ const PARENT_ORIGIN = 'https://app.example'
 const BRIDGE = 'bridge_nonce_123456789'
 
 /** The composed Worker, its environment, and the keys its fake bucket was asked for. */
-function composed(onGet?: () => Promise<void>, createBody?: () => ReadableStream) {
+function authorityOver(database: AgentHqDatabase) {
+  return createSimAuthority(database, {
+    createSimAllowlistLookup,
+    createSimRedemptionStore,
+    createSimSessionLookup,
+    withSimSessionAsset,
+  })
+}
+
+function composed(
+  database: AgentHqDatabase,
+  onGet?: () => Promise<void>,
+  createBody?: () => ReadableStream
+) {
   const asked: string[] = []
   const environment: SimWorkerEnvironment = {
-    SIM_DATABASE: { connectionString: connectionUrl! },
+    SIM_AUTHORITY: authorityOver(database),
     SIM_EXPORT_PREFIX: 'qualification',
     SIM_EXPORT: {
       async get(key) {
@@ -68,7 +86,7 @@ function composed(onGet?: () => Promise<void>, createBody?: () => ReadableStream
         },
       },
       frameScript: '// public bootstrap only',
-      openStores: openSimPostgresStores,
+      openStores: openSimAuthorityStores,
     })
   )
   return { worker, environment, asked }
@@ -77,7 +95,7 @@ function composed(onGet?: () => Promise<void>, createBody?: () => ReadableStream
 const asset = (cookie: string) =>
   new Request(`${SIM_ORIGIN}/assets/agent-sim/engine.js`, { headers: { cookie } })
 
-describe.skipIf(!connectionUrl)('the hosted Sim Worker composition on PostgreSQL', () => {
+describe.skipIf(!connectionUrl)('the hosted Sim Worker composition over the app authority', () => {
   let connection: DatabaseConnection
   const owners: UserPrincipalRef[] = []
 
@@ -155,7 +173,7 @@ describe.skipIf(!connectionUrl)('the hosted Sim Worker composition on PostgreSQL
   test('a granted workspace redeems a code and reads the engine through the composed Worker', async () => {
     const { workspace, owner } = await fixture()
     await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
-    const { worker, environment, asked } = composed()
+    const { worker, environment, asked } = composed(connection.db)
     const cookie = await launch(worker, environment, workspace.id, owner.userId)
     expect(cookie).toBeTruthy()
     const response = await worker.fetch(asset(cookie!), environment)
@@ -167,7 +185,7 @@ describe.skipIf(!connectionUrl)('the hosted Sim Worker composition on PostgreSQL
   test('withdrawing the grant or archiving the workspace stops an open session, with no further bucket read', async () => {
     const withdrawn = await fixture()
     const archived = await fixture()
-    const { worker, environment, asked } = composed()
+    const { worker, environment, asked } = composed(connection.db)
     const sessions: { cookie: string }[] = []
     for (const { workspace, owner } of [withdrawn, archived]) {
       await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
@@ -188,7 +206,7 @@ describe.skipIf(!connectionUrl)('the hosted Sim Worker composition on PostgreSQL
 
   test('an old unbound code cannot create a session or read an asset', async () => {
     const { workspace } = await fixture()
-    const { worker, environment, asked } = composed()
+    const { worker, environment, asked } = composed(connection.db)
     const cookie = await launch(worker, environment, workspace.id)
     expect(cookie).toBeUndefined()
     expect(asked).toEqual([])
@@ -197,7 +215,7 @@ describe.skipIf(!connectionUrl)('the hosted Sim Worker composition on PostgreSQL
   test('role change invalidates an active session even when the new role can read', async () => {
     const { workspace, owner } = await fixture()
     await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
-    const { worker, environment, asked } = composed()
+    const { worker, environment, asked } = composed(connection.db)
     const cookie = await launch(worker, environment, workspace.id, owner.userId)
     expect((await worker.fetch(asset(cookie!), environment)).status).toBe(200)
     await connection.db
@@ -211,7 +229,7 @@ describe.skipIf(!connectionUrl)('the hosted Sim Worker composition on PostgreSQL
   test('changing the membership identity invalidates its active session', async () => {
     const { workspace, owner } = await fixture()
     await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
-    const { worker, environment, asked } = composed()
+    const { worker, environment, asked } = composed(connection.db)
     const cookie = await launch(worker, environment, workspace.id, owner.userId)
     expect((await worker.fetch(asset(cookie!), environment)).status).toBe(200)
     await connection.db
@@ -225,7 +243,7 @@ describe.skipIf(!connectionUrl)('the hosted Sim Worker composition on PostgreSQL
   test('disabling and re-enabling a user cannot revive a session', async () => {
     const { workspace, owner } = await fixture()
     await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
-    const { worker, environment, asked } = composed()
+    const { worker, environment, asked } = composed(connection.db)
     const cookie = await launch(worker, environment, workspace.id, owner.userId)
     expect((await worker.fetch(asset(cookie!), environment)).status).toBe(200)
     await connection.db
@@ -241,7 +259,7 @@ describe.skipIf(!connectionUrl)('the hosted Sim Worker composition on PostgreSQL
   test('direct grant removal invalidates the session before a later private read', async () => {
     const { workspace, owner } = await fixture()
     await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
-    const { worker, environment, asked } = composed()
+    const { worker, environment, asked } = composed(connection.db)
     const cookie = await launch(worker, environment, workspace.id, owner.userId)
     expect((await worker.fetch(asset(cookie!), environment)).status).toBe(200)
     await connection.db
@@ -251,9 +269,8 @@ describe.skipIf(!connectionUrl)('the hosted Sim Worker composition on PostgreSQL
     expect(asked).toHaveLength(1)
   })
 
-  test('membership removal waits for an admitted asset read and denies the next read', async () => {
-    const { workspace, owner } = await fixture()
-    await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
+  /** A composed Worker whose bucket read waits on a barrier, with the read already admitted. */
+  async function admittedRead(workspaceId: string, userId: string, stream = false) {
     let entered!: () => void
     let release!: () => void
     const started = new Promise<void>((resolve) => {
@@ -262,162 +279,144 @@ describe.skipIf(!connectionUrl)('the hosted Sim Worker composition on PostgreSQL
     const barrier = new Promise<void>((resolve) => {
       release = resolve
     })
-    const { worker, environment, asked } = composed(async () => {
-      entered()
-      await barrier
-    })
-    const cookie = await launch(worker, environment, workspace.id, owner.userId)
-    const reading = worker.fetch(asset(cookie!), environment)
-    await started
-    const deleting = connection.db
-      .delete(workspaceMemberships)
-      .where(eq(workspaceMemberships.userId, owner.userId))
-    const removal = Promise.resolve(deleting)
-    try {
-      let waiting = false
-      for (let i = 0; i < 500; i++) {
-        const rows = await connection.db.execute<{ waiting: number }>(
-          sql`select count(*)::int as waiting from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()`
+    const { worker, environment, asked } = stream
+      ? composed(
+          connection.db,
+          undefined,
+          () =>
+            new ReadableStream({
+              async pull(controller) {
+                entered()
+                await barrier
+                controller.enqueue(new TextEncoder().encode('engine'))
+                controller.close()
+              },
+            })
         )
-        if (rows[0]?.waiting) {
-          waiting = true
-          break
-        }
-        await Bun.sleep(10)
-      }
-      expect(waiting).toBe(true)
-    } finally {
-      release()
-    }
-    expect((await reading).status).toBe(200)
-    await removal
-    expect((await worker.fetch(asset(cookie!), environment)).status).toBeGreaterThanOrEqual(400)
-    expect(asked).toHaveLength(1)
-  })
-
-  test('direct session revocation waits for an admitted asset read and denies the next read', async () => {
-    const { workspace, owner } = await fixture()
-    await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
-    let entered!: () => void
-    let release!: () => void
-    const started = new Promise<void>((resolve) => {
-      entered = resolve
-    })
-    const barrier = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const { worker, environment, asked } = composed(async () => {
-      entered()
-      await barrier
-    })
-    const cookie = await launch(worker, environment, workspace.id, owner.userId)
-    const reading = worker.fetch(asset(cookie!), environment)
-    await started
-    const revoking = revokeSimSession(connection.db, cookie!.split('=')[1]!, Date.now())
-    try {
-      let waiting = false
-      for (let i = 0; i < 500; i++) {
-        const rows = await connection.db.execute<{ waiting: number }>(
-          sql`select count(*)::int as waiting from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()`
-        )
-        if (rows[0]?.waiting) {
-          waiting = true
-          break
-        }
-        await Bun.sleep(10)
-      }
-      expect(waiting).toBe(true)
-    } finally {
-      release()
-    }
-    expect((await reading).status).toBe(200)
-    expect(await revoking).toBe(true)
-    expect((await worker.fetch(asset(cookie!), environment)).status).toBeGreaterThanOrEqual(400)
-    expect(asked).toHaveLength(1)
-  })
-
-  test('membership removal cannot commit while an admitted R2 body is still being read', async () => {
-    const { workspace, owner } = await fixture()
-    await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
-    let entered!: () => void
-    let release!: () => void
-    const started = new Promise<void>((resolve) => {
-      entered = resolve
-    })
-    const barrier = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const { worker, environment } = composed(
-      undefined,
-      () =>
-        new ReadableStream({
-          async pull(controller) {
-            entered()
-            await barrier
-            controller.enqueue(new TextEncoder().encode('engine'))
-            controller.close()
-          },
+      : composed(connection.db, async () => {
+          entered()
+          await barrier
         })
-    )
-    const cookie = await launch(worker, environment, workspace.id, owner.userId)
+    const cookie = await launch(worker, environment, workspaceId, userId)
     const reading = worker.fetch(asset(cookie!), environment)
     await started
-    const removal = Promise.resolve(
-      connection.db
-        .delete(workspaceMemberships)
-        .where(eq(workspaceMemberships.userId, owner.userId))
-    )
-    try {
-      let waiting = false
-      for (let i = 0; i < 200; i++) {
-        const rows = await connection.db.execute<{ waiting: number }>(
-          sql`select count(*)::int as waiting from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and pid <> pg_backend_pid()`
-        )
-        if (rows[0]?.waiting) {
-          waiting = true
-          break
-        }
-        await Bun.sleep(10)
-      }
-      expect(waiting).toBe(true)
-    } finally {
-      release()
-    }
-    expect(await (await reading).text()).toBe('engine')
-    await removal
-    expect((await worker.fetch(asset(cookie!), environment)).status).toBeGreaterThanOrEqual(400)
-  })
+    return { worker, environment, asked, cookie: cookie!, reading, release }
+  }
 
-  test('a stalled bucket lookup times out and releases membership revocation', async () => {
+  test('membership removal during an admitted asset read refuses that read and the next one', async () => {
     const { workspace, owner } = await fixture()
     await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
-    let entered!: () => void
-    let release!: () => void
-    const started = new Promise<void>((resolve) => {
-      entered = resolve
-    })
-    const barrier = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const { worker, environment } = composed(async () => {
-      entered()
-      await barrier
-    })
-    const cookie = await launch(worker, environment, workspace.id, owner.userId)
-    const reading = worker.fetch(asset(cookie!), environment)
-    await started
-    const removal = Promise.resolve(
-      connection.db
-        .delete(workspaceMemberships)
-        .where(eq(workspaceMemberships.userId, owner.userId))
+    const { worker, environment, asked, cookie, reading, release } = await admittedRead(
+      workspace.id,
+      owner.userId
     )
     try {
-      expect((await reading).status).toBeGreaterThanOrEqual(400)
-      await removal
+      // Nothing holds a lock across the read, so the removal commits while the read is in flight.
+      await connection.db
+        .delete(workspaceMemberships)
+        .where(eq(workspaceMemberships.userId, owner.userId))
     } finally {
       release()
     }
+    expect((await reading).status).toBeGreaterThanOrEqual(400)
+    expect((await worker.fetch(asset(cookie), environment)).status).toBeGreaterThanOrEqual(400)
+    expect(asked).toHaveLength(1)
+  })
+
+  test('direct session revocation during an admitted asset read refuses that read and the next one', async () => {
+    const { workspace, owner } = await fixture()
+    await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
+    const { worker, environment, asked, cookie, reading, release } = await admittedRead(
+      workspace.id,
+      owner.userId
+    )
+    try {
+      expect(await revokeSimSession(connection.db, cookie.split('=')[1]!, Date.now())).toBe(true)
+    } finally {
+      release()
+    }
+    expect((await reading).status).toBeGreaterThanOrEqual(400)
+    expect((await worker.fetch(asset(cookie), environment)).status).toBeGreaterThanOrEqual(400)
+    expect(asked).toHaveLength(1)
+  })
+
+  test('membership removal while an R2 body is still streaming refuses the buffered bytes', async () => {
+    const { workspace, owner } = await fixture()
+    await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
+    const { worker, environment, cookie, reading, release } = await admittedRead(
+      workspace.id,
+      owner.userId,
+      true
+    )
+    try {
+      await connection.db
+        .delete(workspaceMemberships)
+        .where(eq(workspaceMemberships.userId, owner.userId))
+    } finally {
+      release()
+    }
+    const response = await reading
+    expect(response.status).toBeGreaterThanOrEqual(400)
+    expect(await response.text()).not.toBe('engine')
+    expect((await worker.fetch(asset(cookie), environment)).status).toBeGreaterThanOrEqual(400)
+  })
+
+  test('archiving during an admitted asset read refuses that read and the next one', async () => {
+    const { workspace, owner } = await fixture()
+    await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
+    const { worker, environment, cookie, reading, release } = await admittedRead(
+      workspace.id,
+      owner.userId
+    )
+    try {
+      await archiveWorkspace(connection.db, workspace.id, owner)
+    } finally {
+      release()
+    }
+    expect((await reading).status).toBeGreaterThanOrEqual(400)
+    expect((await worker.fetch(asset(cookie), environment)).status).toBeGreaterThanOrEqual(400)
+  })
+
+  test('deleting the workspace cuts off a live session on its next asset read', async () => {
+    // beginWorkspaceDeletion refuses until cleanup can be verified, so the row is removed the way
+    // the eventual deletion will: the session goes with its workspace.
+    const { workspace, owner } = await fixture()
+    await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
+    const { worker, environment, asked } = composed(connection.db)
+    const cookie = await launch(worker, environment, workspace.id, owner.userId)
+    expect((await worker.fetch(asset(cookie!), environment)).status).toBe(200)
+    await connection.db.delete(simSessions).where(eq(simSessions.workspaceId, workspace.id))
+    await connection.db.delete(simLaunchCodes).where(eq(simLaunchCodes.workspaceId, workspace.id))
+    await connection.db
+      .delete(simWorkspaceAllowlist)
+      .where(eq(simWorkspaceAllowlist.workspaceId, workspace.id))
+    await connection.db
+      .delete(workspaceMemberships)
+      .where(eq(workspaceMemberships.workspaceId, workspace.id))
+    await connection.db
+      .delete(authorizationAuditRecords)
+      .where(eq(authorizationAuditRecords.workspaceId, workspace.id))
+    await connection.db.delete(workspaces).where(eq(workspaces.id, workspace.id))
     expect((await worker.fetch(asset(cookie!), environment)).status).toBeGreaterThanOrEqual(400)
+    expect(asked).toHaveLength(1)
+  })
+
+  test('a stalled bucket lookup times out closed and never blocks membership removal', async () => {
+    const { workspace, owner } = await fixture()
+    await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
+    const { worker, environment, cookie, reading, release } = await admittedRead(
+      workspace.id,
+      owner.userId
+    )
+    try {
+      await connection.db
+        .delete(workspaceMemberships)
+        .where(eq(workspaceMemberships.userId, owner.userId))
+      expect((await reading).status).toBeGreaterThanOrEqual(400)
+    } finally {
+      release()
+    }
+    expect((await worker.fetch(asset(cookie), environment)).status).toBeGreaterThanOrEqual(400)
   }, 25_000)
 
   test('expired membership-bound sessions never start a private read', async () => {
@@ -595,16 +594,22 @@ describe.skipIf(!connectionUrl)('the hosted Sim Worker composition on PostgreSQL
   test('an unreachable database answers closed, never an asset', async () => {
     const { workspace, owner } = await fixture()
     await grantSimAllowlist(connection.db, { workspaceId: workspace.id, surface: 'hq' })
-    const { worker, environment, asked } = composed()
+    const { worker, environment, asked } = composed(connection.db)
     const cookie = await launch(worker, environment, workspace.id, owner.userId)
-    const down: SimWorkerEnvironment = {
-      ...environment,
-      SIM_DATABASE: {
-        connectionString: 'postgresql://sim_host:x@127.0.0.1:1/none?connect_timeout=2',
-      },
+    const unreachable = createDatabase(
+      'postgresql://sim_host:x@127.0.0.1:1/none?connect_timeout=2',
+      { maxConnections: 1 }
+    )
+    try {
+      const down: SimWorkerEnvironment = {
+        ...environment,
+        SIM_AUTHORITY: authorityOver(unreachable.db),
+      }
+      const response = await worker.fetch(asset(cookie!), down)
+      expect(response.status).toBeGreaterThanOrEqual(500)
+      expect(asked).toEqual([])
+    } finally {
+      await unreachable.close().catch(() => undefined)
     }
-    const response = await worker.fetch(asset(cookie!), down)
-    expect(response.status).toBeGreaterThanOrEqual(500)
-    expect(asked).toEqual([])
   })
 })

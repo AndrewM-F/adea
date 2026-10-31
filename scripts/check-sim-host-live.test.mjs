@@ -3,8 +3,8 @@ import test from 'node:test'
 
 import { SIM_NATIVE_SHELL_ORIGIN, verifySimHostLive } from './check-sim-host-live.mjs'
 
-const origin = 'https://agent-sim-rehearsal.adea-ai.workers.dev'
-const parent = 'https://sim-rehearsal.example.test'
+const origin = 'https://agent-sim.adea-ai.workers.dev'
+const parent = 'https://octy.ink'
 
 function response(status, headers = {}, body = '') {
   return new Response(body, { status, headers })

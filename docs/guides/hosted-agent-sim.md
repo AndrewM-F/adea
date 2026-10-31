@@ -68,25 +68,29 @@ composition remains inert until deployed with its required bindings.
 
 The Worker composition requires `SIM_EXPORT_PREFIX`, a nonempty slash-separated path of ASCII
 letters, digits, underscores or hyphens. It prepends that prefix to every validated export key;
-missing or malformed prefixes refuse configuration before opening a database connection. The
-bucket must still be private and the selected prefix must contain only a rights-approved export.
+missing or malformed prefixes refuse configuration before the authority is reached. The bucket
+must still be private and the selected prefix must contain only a rights-approved export.
 The R2 adapter supplies known MIME types when metadata is absent; unknown types remain octet-stream.
 
 `bun scripts/build-sim-host.ts apps/web/dist-sim-host` builds the dedicated Worker module and
-embeds the public frame bootstrap. `apps/web/sim-host.wrangler.jsonc` is a binding-free local
-template; it does not provision or deploy a service. A reviewed deployment must supply the isolated
-database and bucket bindings, origins and prefix, and enable Node compatibility. This local build
-does not prove compatibility with the deployed Cloudflare runtime or a live database.
+embeds the public frame bootstrap. `scripts/write-sim-host-wrangler-config.mjs` generates its
+deployment config, and `.github/workflows/sim-frame-host.yml` validates it on every change and
+deploys it only on a manual dispatch from `main`. The frame Worker has no database, Hyperdrive,
+Durable Object or secret. It holds the private R2 export (`SIM_EXPORT`) and one Service Binding,
+`SIM_AUTHORITY`, to the `SimAuthority` entrypoint the app Worker exports
+(`apps/web/src/start/sim-authority-entrypoint.ts`). That entrypoint has no `fetch` handler, so no
+public route on either Worker reaches it, and it offers only redemption, session lookup, the
+allowlist lookup and a liveness check. Nothing on the binding issues a code or changes a grant.
 
 The database-backed issuer binds a code to the authenticated membership row while holding its
 authorization fence. Membership removal or role change invalidates that row's codes and sessions;
 re-adding a member creates a different membership identity and cannot revive them. Legacy rows with
-no membership binding are refused by the dedicated Worker. Its final session check and private
-read hold the Sim authority fence: a revocation that commits first denies the read, while a read
-already admitted completes before the revocation commits. The private lookup and body read have a
-15-second deadline and a 16 MiB per-file limit; the chosen export must fit that limit. These
-source guarantees require the
-matching migration and database operations to succeed; they do not grant deployment authority.
+no membership binding are refused by the dedicated Worker. Each private read asks the authority
+whether the session is live, under the Sim authority fence, both before and after the bytes are
+read: archiving, deleting the workspace, removing the member or withdrawing the grant cuts off a
+live session on its next asset read, and a revocation that commits while a read is in flight
+refuses the bytes already read. The private lookup and body read have a 15-second deadline and a
+16 MiB per-file limit; the chosen export must fit that limit.
 
 The [approved service composition](../plans/hosted-sim-approved-service-composition.md) records the
 route wiring and remaining deployment prerequisites. Migrations 0059 and 0064

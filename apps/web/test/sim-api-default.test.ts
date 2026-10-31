@@ -8,7 +8,6 @@ import { desktopTrustedOrigins } from '../src/server/desktop-workspace'
 // These tests pin the unconfigured default and exercise the same route boundary with disposable authority.
 const app = 'https://app.example.test'
 const savedOrigin = process.env.ADEA_SIM_ORIGIN
-const savedRehearsalMode = process.env.ADEA_SIM_REHEARSAL_APP
 const savedDesktopOrigins = process.env.DESKTOP_AUTH_TRUSTED_ORIGINS
 const body = {
   schemaVersion: 1,
@@ -57,8 +56,6 @@ function disposableRoutes(entitled: boolean) {
 afterEach(() => {
   if (savedOrigin === undefined) delete process.env.ADEA_SIM_ORIGIN
   else process.env.ADEA_SIM_ORIGIN = savedOrigin
-  if (savedRehearsalMode === undefined) delete process.env.ADEA_SIM_REHEARSAL_APP
-  else process.env.ADEA_SIM_REHEARSAL_APP = savedRehearsalMode
   if (savedDesktopOrigins === undefined) delete process.env.DESKTOP_AUTH_TRUSTED_ORIGINS
   else process.env.DESKTOP_AUTH_TRUSTED_ORIGINS = savedDesktopOrigins
 })
@@ -137,15 +134,14 @@ test('an untrusted caller is rejected before the route invokes its issuer', asyn
   expect(issueCalls()).toBe(0)
 })
 
-test('the rehearsal launch boundary rejects the dev origin and authenticates the exact shell origin', async () => {
+test('the launch boundary rejects an untrusted loopback origin and authenticates the shell origin', async () => {
   const shellOrigin = 'http://127.0.0.1:4789'
-  const devOrigin = 'http://127.0.0.1:1420'
-  process.env.ADEA_SIM_REHEARSAL_APP = 'true'
+  const otherOrigin = 'http://127.0.0.1:3000'
   process.env.DESKTOP_AUTH_TRUSTED_ORIGINS = shellOrigin
   process.env.ADEA_SIM_ORIGIN = 'https://sim.example.test'
 
-  const trustedOrigins = desktopTrustedOrigins()
-  expect(trustedOrigins).toEqual([shellOrigin])
+  expect(desktopTrustedOrigins()).toContain(shellOrigin)
+  expect(desktopTrustedOrigins()).not.toContain(otherOrigin)
   const issued: string[] = []
   let issuerCalls = 0
   const issue = createSimLaunchService({
@@ -169,8 +165,8 @@ test('the rehearsal launch boundary rejects the dev origin and authenticates the
     },
   })
 
-  const dev = await routes.launch(launch(body, devOrigin))
-  expect(dev.status).toBe(403)
+  const other = await routes.launch(launch(body, otherOrigin))
+  expect(other.status).toBe(403)
   expect(issuerCalls).toBe(0)
   const shell = await routes.launch(launch(body, shellOrigin))
   expect(await shell.json()).toEqual({ status: 'denied', reason: 'unauthenticated' })
