@@ -4,7 +4,10 @@
 // key, the vault key and the relay keys, go over stdin once and never into the environment or onto
 // disk.
 //
-// The host restarts with capped backoff when it exits, and stops with the shell.
+// The host restarts with capped backoff when it exits, and stops with the shell. It counts as
+// available only while its GET /ready answers 200: a host whose store is damaged stays up but fails
+// closed there, and nothing is routed into it. Readiness is polled with short backoff after each
+// launch, re-checked periodically, and re-checked at once when a call to the host fails.
 import { createHash } from 'node:crypto'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -18,6 +21,12 @@ import type { PiDevicePairing } from './pairing'
 export const PI_HOST_SPEND_CAP_USD = '25'
 export const PI_HOST_SPEND_ALERT_USD = '10'
 const BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const
+/** A launched host not ready within this long is reported not ready; it keeps being polled. */
+export const PI_HOST_READY_TIMEOUT_MS = 30_000
+/** How often a ready host is asked again. */
+export const PI_HOST_READY_RECHECK_MS = 10_000
+const READY_PROBE_MS = [100, 250, 500, 1_000, 2_000, 5_000] as const
+const READY_PROBE_TIMEOUT_MS = 2_000
 
 export type PiHostBundle = Readonly<{ path: string; sha256: string }>
 
@@ -97,6 +106,20 @@ function defaultSpawn(argv: string[], env: Record<string, string>, stdin: string
   return { exited: child.exited, kill: () => child.kill('SIGTERM') }
 }
 
+/**
+ * `running` is a launched process not yet ready; `ready` and `not_ready` are what its GET /ready
+ * answers; `not_ready` once a ready host stops answering 200, or a new one is not ready in time.
+ */
+export type PiHostState = 'running' | 'ready' | 'not_ready' | 'exited' | 'unverified'
+
+export type PiHostHandle = Readonly<{
+  stop(): void
+  /** True only while the current process's last GET /ready answered 200. */
+  ready(): boolean
+  /** A call to the host failed: not ready until GET /ready answers 200 again. */
+  recheck(): void
+}>
+
 export function startPiHost(
   input: Readonly<{
     bundle: PiHostBundle
@@ -104,14 +127,19 @@ export function startPiHost(
     port: number
     pairing: PiDevicePairing
     identity: PiDeviceIdentity
+    /** The executable that runs the bundle; the shell's own Bun by default. */
     runtime?: string
     spawn?: PiHostSpawn
+    fetchImpl?: typeof fetch
+    now?: () => number
     setTimer?: (callback: () => void, ms: number) => unknown
     clearTimer?: (timer: unknown) => void
-    onState?: (state: 'running' | 'exited' | 'unverified') => void
+    onState?: (state: PiHostState) => void
   }>
-): { stop(): void } {
+): PiHostHandle {
   const spawn = input.spawn ?? defaultSpawn
+  const doFetch = input.fetchImpl ?? fetch
+  const now = input.now ?? Date.now
   const setTimer = input.setTimer ?? ((callback, ms) => setTimeout(callback, ms))
   const clearTimer =
     input.clearTimer ?? ((timer) => clearTimeout(timer as ReturnType<typeof setTimeout>))
@@ -123,13 +151,68 @@ export function startPiHost(
   let timer: unknown
   let attempt = 0
   let stopped = false
+  // Readiness of the current process; a probe answering for an older one is dropped.
+  let ready = false
+  let reported: PiHostState | undefined
+  let generation = 0
+  let launchedAt = 0
+  let probeTimer: unknown
+  let probeAttempt = 0
+  let probing: number | undefined
+  const readyUrl = `http://127.0.0.1:${input.port}/ready`
+
+  const report = (state: PiHostState) => {
+    if (state === reported) return
+    reported = state
+    input.onState?.(state)
+  }
+  const clearProbe = () => {
+    if (probeTimer !== undefined) clearTimer(probeTimer)
+    probeTimer = undefined
+  }
+  const scheduleProbe = (ms: number) => {
+    clearProbe()
+    probeTimer = setTimer(() => {
+      probeTimer = undefined
+      void probe()
+    }, ms)
+  }
+  const probe = async () => {
+    const current = generation
+    if (stopped || !child || probing === current) return
+    probing = current
+    let answered = false
+    try {
+      const response = await doFetch(readyUrl, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(READY_PROBE_TIMEOUT_MS),
+      })
+      answered = response.status === 200
+      await response.arrayBuffer().catch(() => undefined)
+    } catch {
+      answered = false
+    }
+    if (probing === current) probing = undefined
+    if (stopped || current !== generation) return
+    if (answered) {
+      ready = true
+      probeAttempt = 0
+      report('ready')
+      scheduleProbe(PI_HOST_READY_RECHECK_MS)
+      return
+    }
+    ready = false
+    if (reported === 'ready' || now() - launchedAt >= PI_HOST_READY_TIMEOUT_MS) report('not_ready')
+    scheduleProbe(READY_PROBE_MS[Math.min(probeAttempt, READY_PROBE_MS.length - 1)]!)
+    probeAttempt += 1
+  }
 
   const launch = () => {
     timer = undefined
     if (stopped) return
     // Re-verified before every launch: a bundle changed on disk never runs.
     if (!verifyPiHostBundle(input.bundle)) {
-      input.onState?.('unverified')
+      report('unverified')
       return
     }
     mkdirSync(input.dataDir, { recursive: true, mode: 0o700 })
@@ -140,11 +223,19 @@ export function startPiHost(
       piHostSecrets(input.identity, input.pairing)
     )
     child = current
-    input.onState?.('running')
+    generation += 1
+    ready = false
+    launchedAt = now()
+    probeAttempt = 0
+    report('running')
+    scheduleProbe(READY_PROBE_MS[0])
     void current.exited.then(() => {
       if (child !== current) return
       child = undefined
-      input.onState?.('exited')
+      generation += 1
+      ready = false
+      clearProbe()
+      report('exited')
       if (stopped) return
       // A host that ran for a minute starts the backoff over.
       if (Date.now() - started > 60_000) attempt = 0
@@ -158,9 +249,17 @@ export function startPiHost(
   return {
     stop() {
       stopped = true
+      ready = false
+      clearProbe()
       if (timer !== undefined) clearTimer(timer)
       child?.kill()
       child = undefined
+    },
+    ready: () => ready && !stopped,
+    recheck() {
+      if (stopped || !child) return
+      ready = false
+      void probe()
     },
   }
 }

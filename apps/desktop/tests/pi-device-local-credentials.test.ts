@@ -25,12 +25,14 @@ const pairing: PiDevicePairing = {
   keyId: '7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
   controlPlaneWorkspaceId: CP_WORKSPACE,
 }
-const local: PiDeviceLocalHost = {
+const localHost = (ready = true, rechecks: string[] = []): PiDeviceLocalHost => ({
   workspaceId: WORKSPACE,
   hostOrigin: 'http://127.0.0.1:3210',
   pairing,
   identity,
-}
+  ready: () => ready,
+  recheck: () => rechecks.push('recheck'),
+})
 
 const record = (credentialId: string, extra: Record<string, unknown> = {}) => ({
   workspaceId: CP_WORKSPACE,
@@ -43,7 +45,17 @@ const record = (credentialId: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 
-function harness(options: { manager?: boolean; running?: boolean; cloudStatus?: number } = {}) {
+function harness(
+  options: {
+    manager?: boolean
+    running?: boolean
+    cloudStatus?: number
+    ready?: boolean
+    hostDown?: boolean
+  } = {}
+) {
+  const rechecks: string[] = []
+  const local = localHost(options.ready ?? true, rechecks)
   const cloudCalls: Request[] = []
   const hostCalls: Array<{ path: string; headers: Headers; body: Record<string, any> }> = []
   const cloud = async (request: Request) => {
@@ -53,6 +65,7 @@ function harness(options: { manager?: boolean; running?: boolean; cloudStatus?: 
   }
   const fetchImpl = (async (url: URL | string, init?: RequestInit) => {
     const path = new URL(url).pathname
+    if (options.hostDown) throw new Error('connection refused')
     const body = JSON.parse(String(init?.body))
     hostCalls.push({ path, headers: new Headers(init?.headers), body })
     const answer = (data: unknown) =>
@@ -67,7 +80,7 @@ function harness(options: { manager?: boolean; running?: boolean; cloudStatus?: 
     cloud,
     fetchImpl,
   }
-  return { context, cloudCalls, hostCalls }
+  return { context, cloudCalls, hostCalls, rechecks }
 }
 
 const request = (path: string, init: RequestInit & { auth?: boolean } = {}) =>
@@ -362,5 +375,53 @@ describe('provider keys stay on the machine', () => {
     )
     expect(refused?.status).toBe(401)
     expect(anonymous.hostCalls).toEqual([])
+  })
+
+  test('a host that is not ready is never called; every key call answers pi_device_unavailable', async () => {
+    const notReady = harness({ ready: false })
+    const answers = [
+      await handlePiDeviceCredentialRequest(
+        request(`/api/workspaces/${WORKSPACE}/provider-keys`, { method: 'POST', body: create() }),
+        notReady.context
+      ),
+      await handlePiDeviceCredentialRequest(
+        request(`/api/workspaces/${WORKSPACE}/provider-keys/${HELD}/rotate`, {
+          method: 'POST',
+          body: JSON.stringify({
+            expectedRevision: 1,
+            idempotencyKey: 'rotate-key-0123456789',
+            secret: SECRET,
+          }),
+        }),
+        notReady.context
+      ),
+      await handlePiDeviceCredentialRequest(
+        request(`/api/workspaces/${WORKSPACE}/provider-keys/${HELD}/revoke`, {
+          method: 'POST',
+          body: JSON.stringify({ idempotencyKey: 'revoke-key-0123456789' }),
+        }),
+        notReady.context
+      ),
+      await handlePiDeviceCredentialRequest(
+        request(`/api/workspaces/${WORKSPACE}/provider-keys`, { method: 'GET' }),
+        notReady.context
+      ),
+    ]
+    for (const answer of answers) {
+      expect(answer?.status).toBe(503)
+      expect((await answer!.json()).code).toBe('pi_device_unavailable')
+    }
+    expect(notReady.hostCalls).toEqual([])
+    expect(notReady.cloudCalls).toEqual([])
+
+    // A host that stops answering is re-checked before the next call.
+    const down = harness({ hostDown: true })
+    const failed = await handlePiDeviceCredentialRequest(
+      request(`/api/workspaces/${WORKSPACE}/provider-keys`, { method: 'POST', body: create() }),
+      down.context
+    )
+    expect(failed?.status).toBe(503)
+    expect((await failed!.json()).code).toBe('pi_device_unavailable')
+    expect(down.rechecks).toEqual(['recheck'])
   })
 })

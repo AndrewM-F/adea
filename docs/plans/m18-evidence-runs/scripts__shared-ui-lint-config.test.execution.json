@@ -1,0 +1,16 @@
+{
+  "schema": "adea.evidence.execution.v1",
+  "repository": "adea",
+  "sourceSha": "ec8b8dcc4d9830689758bece66bd6592ab9f0f06",
+  "executedAtHead": "ec8b8dcc4d9830689758bece66bd6592ab9f0f06",
+  "file": "scripts/shared-ui-lint-config.test.ts",
+  "command": "bun test scripts/shared-ui-lint-config.test.ts --reporter=junit --reporter-outfile=junit.xml",
+  "exitCode": 0,
+  "status": "passed",
+  "summary": {
+    "pass": 7,
+    "fail": 0
+  },
+  "ids": ["REQ-033"],
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"7\" assertions=\"61\" failures=\"0\" skipped=\"0\" time=\"1.27497844\">\n  <testsuite name=\"scripts/shared-ui-lint-config.test.ts\" file=\"scripts/shared-ui-lint-config.test.ts\" tests=\"7\" assertions=\"61\" failures=\"0\" skipped=\"0\" time=\"1.263515306\">\n    <testsuite name=\"shared UI lint configuration\" file=\"scripts/shared-ui-lint-config.test.ts\" line=\"47\" tests=\"7\" assertions=\"61\" failures=\"0\" skipped=\"0\" time=\"1.217\">\n      <testcase name=\"consumer enforcement has no path exemptions\" classname=\"shared UI lint configuration\" time=\"0.000636\" file=\"scripts/shared-ui-lint-config.test.ts\" line=\"48\" assertions=\"12\" />\n      <testcase name=\"consumer source does not suppress shared UI rules inline\" classname=\"shared UI lint configuration\" time=\"0.840546\" file=\"scripts/shared-ui-lint-config.test.ts\" line=\"67\" assertions=\"1\" />\n      <testcase name=\"blanket and shared-rule suppression comments cannot bypass the consumer guard\" classname=\"shared UI lint configuration\" time=\"0.002066\" file=\"scripts/shared-ui-lint-config.test.ts\" line=\"84\" assertions=\"13\" />\n      <testcase name=\"suppression detection follows parsed comments rather than JSX or literal text\" classname=\"shared UI lint configuration\" time=\"0.003198\" file=\"scripts/shared-ui-lint-config.test.ts\" line=\"116\" assertions=\"9\" />\n      <testcase name=\"separate directives are evaluated independently\" classname=\"shared UI lint configuration\" time=\"0.000174\" file=\"scripts/shared-ui-lint-config.test.ts\" line=\"148\" assertions=\"1\" />\n      <testcase name=\"parses TypeScript generics without JSX and fails closed on malformed candidates\" classname=\"shared UI lint configuration\" time=\"0.000927\" file=\"scripts/shared-ui-lint-config.test.ts\" line=\"156\" assertions=\"2\" />\n      <testcase name=\"Oxlint rejects control, class, inline-style, and icon-tooltip drift\" classname=\"shared UI lint configuration\" time=\"0.372649\" file=\"scripts/shared-ui-lint-config.test.ts\" line=\"166\" assertions=\"23\" />\n    </testsuite>\n  </testsuite>\n</testsuites>\n"
+}

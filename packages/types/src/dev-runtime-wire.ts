@@ -53,3 +53,8 @@ export type {
 } from './dev-runtime-call'
 export type { FollowUpQueueEventPayload } from './dev-runtime-follow-up-event'
 export { encodeCbor, decodeCbor } from './dev-runtime-cbor'
+export {
+  decodeRuntimeInteractionPayload,
+  validateRuntimeQuestionAnswers,
+} from './dev-runtime-interactions'
+export type { RuntimeQuestionAnswer } from './dev-runtime-interactions'

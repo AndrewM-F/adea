@@ -1,0 +1,16 @@
+{
+  "schema": "adea.evidence.execution.v1",
+  "repository": "adea",
+  "sourceSha": "ec8b8dcc4d9830689758bece66bd6592ab9f0f06",
+  "executedAtHead": "ec8b8dcc4d9830689758bece66bd6592ab9f0f06",
+  "file": "packages/api-client/tests/unit/relay-session.test.ts",
+  "command": "bun test packages/api-client/tests/unit/relay-session.test.ts --reporter=junit --reporter-outfile=junit.xml",
+  "exitCode": 0,
+  "status": "passed",
+  "summary": {
+    "pass": 3,
+    "fail": 0
+  },
+  "ids": ["A23", "A36", "A38"],
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"3\" assertions=\"28\" failures=\"0\" skipped=\"0\" time=\"0.156627238\">\n  <testsuite name=\"packages/api-client/tests/unit/relay-session.test.ts\" file=\"packages/api-client/tests/unit/relay-session.test.ts\" tests=\"3\" assertions=\"28\" failures=\"0\" skipped=\"0\" time=\"0.142522794\">\n    <testcase name=\"a session is approved once its person compares both fingerprints, then seals end to end\" classname=\"\" time=\"0.0479\" file=\"packages/api-client/tests/unit/relay-session.test.ts\" line=\"100\" assertions=\"12\" />\n    <testcase name=\"after pinning, a session refuses another primary device, an older keyring and a revoked key\" classname=\"\" time=\"0.008761\" file=\"packages/api-client/tests/unit/relay-session.test.ts\" line=\"195\" assertions=\"6\" />\n    <testcase name=\"the SDK fetch reaches the machine sealed, and only its own answer comes back\" classname=\"\" time=\"0.02683\" file=\"packages/api-client/tests/unit/relay-session.test.ts\" line=\"240\" assertions=\"10\" />\n  </testsuite>\n</testsuites>\n"
+}

@@ -10,10 +10,13 @@ import { join } from 'node:path'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { signPiDeviceAssertion } from '../shell/src/pi-device/assertion'
 import {
+  PI_HOST_READY_RECHECK_MS,
+  PI_HOST_READY_TIMEOUT_MS,
   piHostEnvironment,
   piHostSecrets,
   startPiHost,
   verifyPiHostBundle,
+  type PiHostState,
 } from '../shell/src/pi-device/host'
 import {
   PI_HOST_BUNDLE_PIN,
@@ -344,7 +347,10 @@ class FakeSocket implements RelaySocket {
   }
 }
 
-function relayHarness(hostFetch: typeof fetch) {
+function relayHarness(
+  hostFetch: typeof fetch,
+  host: { ready: boolean; rechecks: number } = { ready: true, rechecks: 0 }
+) {
   let clock = Date.parse('2026-10-30T12:00:00.000Z')
   const sockets: FakeSocket[] = []
   const timers: Array<{ callback: () => void; ms: number; cleared: boolean }> = []
@@ -353,6 +359,10 @@ function relayHarness(hostFetch: typeof fetch) {
     pairing,
     identity,
     hostOrigin: 'http://127.0.0.1:3210',
+    hostReady: () => host.ready,
+    recheckHost: () => {
+      host.rechecks += 1
+    },
     now: () => clock,
     fetchImpl: hostFetch,
     open: (url, headers) => {
@@ -435,6 +445,31 @@ describe('Pi device relay client', () => {
     await settle()
     expect(seen).toHaveLength(1)
     expect(socket.sent).toHaveLength(1)
+    relay.stop()
+  })
+
+  test('refuses every frame with 503 while the host is not ready, and re-checks after a failure', async () => {
+    const seen: string[] = []
+    let status = 200
+    const hostFetch = (async (input: URL) => {
+      seen.push(String(input))
+      return new Response('{"sealed":"result"}', { status })
+    }) as unknown as typeof fetch
+    const host = { ready: false, rechecks: 0 }
+    const { sockets, relay } = relayHarness(hostFetch, host)
+    const socket = sockets[0]!
+    socket.emit('open')
+    socket.emit('message', { data: frame() })
+    socket.emit('message', { data: frame({ type: 'keyring', keyring: '{}', envelope: undefined }) })
+    await settle()
+    expect(seen).toEqual([])
+    expect(socket.sent.map((text) => JSON.parse(text).status)).toEqual([503, 503])
+    host.ready = true
+    status = 500
+    socket.emit('message', { data: frame() })
+    await settle()
+    expect(seen).toHaveLength(1)
+    expect(host.rechecks).toBe(1)
     relay.stop()
   })
 
@@ -609,6 +644,7 @@ describe('Pi device host', () => {
         launches.push({ argv, stdin, exit })
         return { exited, kill: () => exit(143) }
       },
+      fetchImpl: (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch,
       setTimer: (callback, ms) => timers.push({ callback, ms }),
       clearTimer: () => undefined,
       onState: (state) => states.push(state),
@@ -617,15 +653,17 @@ describe('Pi device host', () => {
     expect(launches[0]!.stdin).toBe(piHostSecrets(identity, pairing))
     launches[0]!.exit(1)
     await settle()
-    expect(timers.map((timer) => timer.ms)).toEqual([1_000])
-    timers[0]!.callback()
+    // The first readiness probe, then the restart.
+    expect(timers.map((timer) => timer.ms)).toEqual([100, 1_000])
+    timers[1]!.callback()
     expect(launches).toHaveLength(2)
 
     // A bundle changed on disk is never launched.
     writeFileSync(bundle, 'console.log("tampered")')
     launches[1]!.exit(1)
     await settle()
-    timers[1]!.callback()
+    expect(timers.map((timer) => timer.ms)).toEqual([100, 1_000, 100, 2_000])
+    timers[3]!.callback()
     expect(launches).toHaveLength(2)
     expect(states).toEqual(['running', 'exited', 'running', 'exited', 'unverified'])
     host.stop()
@@ -635,8 +673,118 @@ describe('Pi device host', () => {
   })
 })
 
+describe('Pi device host readiness', () => {
+  function readinessHarness() {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-host-ready-'))
+    const bundle = join(directory, 'pi-host.js')
+    writeFileSync(bundle, 'console.log("pi-host")')
+    const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+    let clock = 0
+    const probe = { status: 503 as number | 'down', urls: [] as string[] }
+    const timers: Array<{ callback: () => void; ms: number; cleared: boolean }> = []
+    const states: PiHostState[] = []
+    const argv: string[][] = []
+    const host = startPiHost({
+      bundle: { path: bundle, sha256 },
+      dataDir: join(directory, 'data'),
+      port: 3210,
+      pairing,
+      identity,
+      spawn: (command) => {
+        argv.push(command)
+        return { exited: new Promise<number>(() => undefined), kill: () => undefined }
+      },
+      fetchImpl: (async (url: string) => {
+        probe.urls.push(String(url))
+        if (probe.status === 'down') throw new Error('connection refused')
+        return new Response('{}', { status: probe.status })
+      }) as unknown as typeof fetch,
+      now: () => clock,
+      setTimer: (callback, ms) => {
+        const timer = { callback, ms, cleared: false }
+        timers.push(timer)
+        return timer
+      },
+      clearTimer: (timer) => {
+        ;(timer as { cleared: boolean }).cleared = true
+      },
+      onState: (state) => states.push(state),
+    })
+    // Fires the one pending probe and lets it answer.
+    const fire = async () => {
+      const pending = timers.filter((timer) => !timer.cleared)
+      expect(pending).toHaveLength(1)
+      pending[0]!.cleared = true
+      clock += pending[0]!.ms
+      pending[0]!.callback()
+      await settle()
+      return pending[0]!.ms
+    }
+    const done = () => {
+      host.stop()
+      rmSync(directory, { recursive: true, force: true })
+    }
+    return { host, probe, states, argv, timers, fire, done }
+  }
+
+  test('is available only once GET /ready answers 200, and again only after it does', async () => {
+    const { host, probe, states, argv, fire, done } = readinessHarness()
+    // Without an override the bundle runs on this process's own runtime.
+    expect(argv[0]![0]).toBe(process.execPath)
+    expect(host.ready()).toBe(false)
+    expect(await fire()).toBe(100)
+    expect(probe.urls).toEqual(['http://127.0.0.1:3210/ready'])
+    expect(host.ready()).toBe(false)
+    expect(states).toEqual(['running'])
+    probe.status = 200
+    await fire()
+    expect(host.ready()).toBe(true)
+    expect(states).toEqual(['running', 'ready'])
+    // A ready host is asked again periodically; a refusal takes it out at once.
+    probe.status = 503
+    expect(await fire()).toBe(PI_HOST_READY_RECHECK_MS)
+    expect(host.ready()).toBe(false)
+    expect(states).toEqual(['running', 'ready', 'not_ready'])
+    probe.status = 200
+    await fire()
+    expect(host.ready()).toBe(true)
+    // A failed call re-checks at once, and the host is not ready until the answer comes back.
+    probe.status = 'down'
+    host.recheck()
+    expect(host.ready()).toBe(false)
+    await settle()
+    expect(states.at(-1)).toBe('not_ready')
+    probe.status = 200
+    host.recheck()
+    await settle()
+    expect(host.ready()).toBe(true)
+    host.stop()
+    expect(host.ready()).toBe(false)
+    done()
+  })
+
+  test('a host that stays 503 is reported not ready once its start times out, and stays unavailable', async () => {
+    const { host, states, fire, done } = readinessHarness()
+    const delays: number[] = []
+    let elapsed = 0
+    while (elapsed < PI_HOST_READY_TIMEOUT_MS + 10_000) {
+      const ms = await fire()
+      delays.push(ms)
+      elapsed += ms
+      expect(host.ready()).toBe(false)
+    }
+    // Short backoff, capped; not ready is said once.
+    expect(delays.slice(0, 7)).toEqual([100, 100, 250, 500, 1_000, 2_000, 5_000])
+    expect(states).toEqual(['running', 'not_ready'])
+    done()
+  })
+})
+
 describe('Pi device manager', () => {
-  function manager(overrides: Partial<Parameters<typeof createPiDeviceManager>[0]> = {}) {
+  function manager(
+    overrides: Partial<Parameters<typeof createPiDeviceManager>[0]> = {},
+    hostReady = { ready: true }
+  ) {
     const directory = mkdtempSync(join(tmpdir(), 'pi-device-'))
     const bundle = join(directory, 'pi-host.js')
     writeFileSync(bundle, 'console.log("pi-host")')
@@ -647,6 +795,9 @@ describe('Pi device manager', () => {
     }
     const started: string[] = []
     const stopped: string[] = []
+    const statuses: string[] = []
+    const hostInputs: Array<Parameters<typeof startPiHost>[0]> = []
+    const relayInputs: Array<Parameters<typeof startPiDeviceRelay>[0]> = []
     const instance = createPiDeviceManager({
       dataDir: directory,
       cloudOrigin: 'https://octy.ink',
@@ -662,10 +813,16 @@ describe('Pi device manager', () => {
       start: {
         host: (input) => {
           started.push(`host:${input.dataDir.endsWith(CP_WORKSPACE)}`)
-          return { stop: () => stopped.push('host') }
+          hostInputs.push(input)
+          return {
+            stop: () => stopped.push('host'),
+            ready: () => hostReady.ready,
+            recheck: () => undefined,
+          }
         },
         relay: (input) => {
           started.push(`relay:${input.hostOrigin}`)
+          relayInputs.push(input)
           return { stop: () => stopped.push('relay') }
         },
         keyring: async (input) => {
@@ -673,9 +830,10 @@ describe('Pi device manager', () => {
           return 'published'
         },
       },
+      onStatus: (status) => statuses.push(status),
       ...overrides,
     })
-    return { instance, state, started, stopped, directory }
+    return { instance, state, started, stopped, statuses, hostInputs, relayInputs, directory }
   }
   let presentedRelay: typeof relayPrimary = relayPrimary
   const pairingFetch = (url: string) =>
@@ -717,6 +875,44 @@ describe('Pi device manager', () => {
     state.session = undefined
     expect(await instance.reconcile()).toBe('idle')
     expect(stopped).toEqual(['relay', 'host'])
+  })
+
+  test('reports the host starting until it is ready, and not ready when /ready refuses', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    const host = { ready: false }
+    const { instance, statuses, hostInputs, relayInputs } = manager(
+      { credentialStore: store },
+      host
+    )
+    expect(await instance.reconcile()).toBe('host_starting')
+    // The host is known but gated: callers refuse rather than fall back to the cloud.
+    expect(instance.localHost()?.ready()).toBe(false)
+    expect(relayInputs[0]!.hostReady()).toBe(false)
+    host.ready = true
+    hostInputs[0]!.onState!('ready')
+    expect(statuses).toEqual(['host_starting', 'running'])
+    expect(instance.localHost()?.ready()).toBe(true)
+    expect(relayInputs[0]!.hostReady()).toBe(true)
+    host.ready = false
+    hostInputs[0]!.onState!('not_ready')
+    hostInputs[0]!.onState!('not_ready')
+    expect(statuses).toEqual(['host_starting', 'running', 'host_not_ready'])
+    expect(await instance.reconcile()).toBe('host_not_ready')
+    instance.stop()
+  })
+
+  test('passes a runtime override to the host, and none by default', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    const named = manager({ credentialStore: store, runtime: '/usr/local/bin/adea' })
+    expect(await named.instance.reconcile()).toBe('running')
+    expect(named.hostInputs[0]!.runtime).toBe('/usr/local/bin/adea')
+    named.instance.stop()
+    const plain = manager({ credentialStore: store })
+    expect(await plain.instance.reconcile()).toBe('running')
+    expect(plain.hostInputs[0]!.runtime).toBeUndefined()
+    plain.instance.stop()
   })
 
   test('pins the primary device at first pairing and refuses a different one later', async () => {

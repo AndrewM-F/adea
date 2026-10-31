@@ -79,6 +79,33 @@ export const STATUS = Object.freeze({
   candidateCompatible: 'candidate-compatible',
 })
 
+/**
+ * Where an id's remaining evidence comes from. It never changes an id's status: a disposition
+ * says what would close the id, not that it is closed.
+ *  - `repo-evidence`: exact repository evidence (file, test title, command) at the pin.
+ *  - `needs-live-run`: the in-app live run on the first new dev build (`liveRun` names its steps).
+ *  - `needs-packaged-candidate`: a packaged or deployed candidate run.
+ *  - `superseded`: no longer applies; `supersededBy` links the issues or PRs that replaced it.
+ */
+export const DISPOSITION = Object.freeze({
+  repoEvidence: 'repo-evidence',
+  needsLiveRun: 'needs-live-run',
+  needsPackagedCandidate: 'needs-packaged-candidate',
+  superseded: 'superseded',
+})
+
+/** The steps of the in-app live run on the first new dev build. */
+export const LIVE_RUN_STEPS = Object.freeze([
+  'lead-turn',
+  'child-session',
+  'child-cancel',
+  'cap-and-alert',
+  'relay-approval',
+])
+
+const GITHUB_LINK =
+  /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/(pull|issues)\/([1-9]\d*)$/
+
 const CHANNELS = new Set(['packaged', 'deployed'])
 const EXECUTION_SCHEMA = 'adea.evidence.execution.v1'
 const CANDIDATE_SCHEMA = 'adea.evidence.candidate.v1'
@@ -899,6 +926,76 @@ function evaluate(id, entry, io, manifest) {
   return { status: STATUS.candidateCompatible, reasons: [] }
 }
 
+/**
+ * An optional disposition names where the id's remaining evidence comes from. A live run names
+ * its steps; a superseded id links what replaced it and cannot claim complete coverage.
+ */
+function dispositionErrors(entry) {
+  const { id, disposition } = entry
+  if (disposition === undefined) return []
+  const states = Object.values(DISPOSITION)
+  if (!isObject(disposition) || !states.includes(disposition.state)) {
+    return [`${id} disposition.state must be one of ${states.join(', ')}`]
+  }
+  const errors = []
+  if (typeof disposition.note !== 'string' || disposition.note.length === 0) {
+    errors.push(`${id} disposition must carry a note`)
+  }
+  const { liveRun, supersededBy } = disposition
+  if (disposition.state === DISPOSITION.needsLiveRun) {
+    if (
+      !Array.isArray(liveRun) ||
+      liveRun.length === 0 ||
+      liveRun.some((step) => !LIVE_RUN_STEPS.includes(step)) ||
+      new Set(liveRun).size !== liveRun.length
+    ) {
+      errors.push(`${id} needs-live-run must list distinct steps of ${LIVE_RUN_STEPS.join(', ')}`)
+    }
+  } else if (liveRun !== undefined) {
+    errors.push(`${id} only needs-live-run may list liveRun`)
+  }
+  if (disposition.state === DISPOSITION.superseded) {
+    const linked =
+      Array.isArray(supersededBy) &&
+      supersededBy.length > 0 &&
+      supersededBy.every((link) => {
+        const match = isObject(link) && typeof link.url === 'string' && GITHUB_LINK.exec(link.url)
+        return (
+          Boolean(match) &&
+          link.repository === match[1] &&
+          link.number === Number(match[3]) &&
+          typeof link.title === 'string' &&
+          link.title.length > 0
+        )
+      })
+    if (!linked) {
+      errors.push(
+        `${id} superseded must link each replacing issue or PR as { repository, number, url, title }`
+      )
+    }
+    if (entry.coverage === 'complete')
+      errors.push(`${id} superseded cannot claim complete coverage`)
+  } else if (supersededBy !== undefined) {
+    errors.push(`${id} only superseded may list supersededBy`)
+  }
+  return errors
+}
+
+/** Disposition counts over the #1225 ids; an id without one is `unassigned`. */
+export function countDispositions(entries) {
+  const counts = Object.fromEntries(Object.values(DISPOSITION).map((state) => [state, 0]))
+  counts.unassigned = 0
+  const byId = new Map(
+    (Array.isArray(entries) ? entries : []).filter(isObject).map((entry) => [entry.id, entry])
+  )
+  for (const id of REQUIRED_IDS) {
+    const state = byId.get(id)?.disposition?.state
+    if (Object.hasOwn(counts, state) && state !== 'unassigned') counts[state] += 1
+    else counts.unassigned += 1
+  }
+  return counts
+}
+
 /** A criterion cites tests by repository, path, and title; the repository must be declared. */
 function criteriaErrors(entry, repositories) {
   const errors = []
@@ -1009,6 +1106,7 @@ function manifestErrors(manifest, io) {
         errors.push(`${entry.id} complete coverage must list criteria`)
       }
     }
+    errors.push(...dispositionErrors(entry))
     if (entry.criteria !== undefined && !Array.isArray(entry.criteria)) {
       errors.push(`${entry.id} criteria must be an array`)
     } else {
@@ -1070,12 +1168,14 @@ function validateChecked(manifest, io, { strict = false } = {}) {
   const byId = new Map(manifest.entries.map((entry) => [entry.id, entry]))
   const results = REQUIRED_IDS.map((id) => {
     const group = id.startsWith('REQ-') ? 'requirement' : 'acceptance'
-    return { id, group, ...evaluate(id, byId.get(id), io, manifest) }
+    const disposition = byId.get(id)?.disposition ?? null
+    return { id, group, ...evaluate(id, byId.get(id), io, manifest), disposition }
   })
   const counts = countStatuses(results)
+  const dispositions = countDispositions(manifest.entries)
   const complete = counts[STATUS.candidateCompatible] === REQUIRED_IDS.length
   const ok = counts[STATUS.invalid] === 0 && (!strict || complete)
-  return { ok, schemaErrors, results, counts }
+  return { ok, schemaErrors, results, counts, dispositions }
 }
 
 function countStatuses(results) {
@@ -1102,6 +1202,7 @@ function summarize(manifest, report, provenance = {}) {
     )
   }
   lines.push(JSON.stringify(report.counts))
+  if (report.dispositions) lines.push(`dispositions: ${JSON.stringify(report.dispositions)}`)
   for (const error of report.schemaErrors) lines.push(`schema: ${error}`)
   for (const result of report.results.filter((r) => r.status === STATUS.invalid)) {
     lines.push(`${result.id}: ${result.reasons.join('; ')}`)
@@ -1109,6 +1210,14 @@ function summarize(manifest, report, provenance = {}) {
   if (report.schemaErrors.length === 0) {
     const pending = report.results.filter((r) => r.status === STATUS.pending).map((r) => r.id)
     if (pending.length > 0) lines.push(`pending: ${pending.join(' ')}`)
+    for (const state of [
+      DISPOSITION.needsLiveRun,
+      DISPOSITION.needsPackagedCandidate,
+      DISPOSITION.superseded,
+    ]) {
+      const ids = report.results.filter((r) => r.disposition?.state === state).map((r) => r.id)
+      if (ids.length > 0) lines.push(`${state}: ${ids.join(' ')}`)
+    }
     const certified = report.counts[STATUS.candidateCompatible]
     lines.push(
       certified === REQUIRED_IDS.length

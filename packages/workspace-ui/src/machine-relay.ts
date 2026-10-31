@@ -85,6 +85,7 @@ export async function connectMachine(input: {
   const disconnect = () => {
     input.client.useMachineModelConnections(input.workspaceId, null)
     input.client.useMachineLeadTurns(input.workspaceId, null)
+    input.client.useMachineLeadEvents(input.workspaceId, null)
     input.client.useMachineContent(input.workspaceId, null)
     return false
   }
@@ -118,15 +119,19 @@ export async function connectMachine(input: {
       canManage,
     })
   )
+  // Octy prompts are sealed for the machine, and sealed messages and turn events open here.
+  const content = createRelayContent({ session, workspaceId })
+  const lead = createRelayLeadClient({ call, workspaceId, content })
   input.client.useMachineLeadTurns(
     input.workspaceId,
     createRelayLeadTurn({
       request: (path, init) => input.client.relayJson(path, init),
       workspaceId: input.workspaceId,
-      lead: createRelayLeadClient({ call, workspaceId }),
+      lead,
     })
   )
-  // Octy prompts are sealed for the machine, and sealed messages open here.
-  input.client.useMachineContent(input.workspaceId, createRelayContent({ session, workspaceId }))
+  // The same client reads a turn's events and answers its questions, sealed here.
+  input.client.useMachineLeadEvents(input.workspaceId, lead)
+  input.client.useMachineContent(input.workspaceId, content)
   return true
 }

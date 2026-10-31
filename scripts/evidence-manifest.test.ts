@@ -16,6 +16,9 @@ import { dirname, join, resolve } from 'node:path'
 import {
   ACCEPTANCE_IDS,
   CommandError,
+  countDispositions,
+  DISPOSITION,
+  LIVE_RUN_STEPS,
   gitCheckout,
   MAX_EVIDENCE_BYTES,
   openAuthorizedCheckout,
@@ -292,6 +295,108 @@ describe('schema and repository identity', () => {
         fixtureIo()
       ).ok
     ).toBe(false)
+  })
+})
+
+/** A partial A01 that carries only a disposition. */
+const partialA01 = (disposition) => ({
+  id: 'A01',
+  coverage: 'partial',
+  gaps: ['x'],
+  disposition,
+  repoEvidence: [],
+  candidateEvidence: [],
+})
+
+const errorsFor = (disposition) =>
+  validateEvidenceManifest(manifest([partialA01(disposition)]), fixtureIo()).schemaErrors
+
+describe('dispositions', () => {
+  const link = {
+    repository: 'adea-ai/control-plane',
+    number: 1478,
+    url: 'https://github.com/adea-ai/control-plane/pull/1478',
+    title: 'retire the LangGraph runtime',
+  }
+
+  test('a valid disposition is counted and never changes the status', () => {
+    const report = validateEvidenceManifest(
+      manifest([
+        partialA01({ state: DISPOSITION.needsLiveRun, liveRun: ['lead-turn'], note: 'n' }),
+      ]),
+      fixtureIo()
+    )
+    expect(report.schemaErrors).toEqual([])
+    expect(statusOf(report, 'A01')).toMatchObject({
+      status: STATUS.pending,
+      disposition: { state: DISPOSITION.needsLiveRun },
+    })
+    expect(report.dispositions).toMatchObject({ 'needs-live-run': 1, unassigned: 63 })
+    expect(LIVE_RUN_STEPS).toEqual([
+      'lead-turn',
+      'child-session',
+      'child-cancel',
+      'cap-and-alert',
+      'relay-approval',
+    ])
+  })
+
+  test('the state is one of four and carries a note', () => {
+    expect(errorsFor({ state: 'passed', note: 'n' })[0]).toContain('disposition.state must be')
+    expect(errorsFor('repo-evidence')[0]).toContain('disposition.state must be')
+    expect(errorsFor({ state: DISPOSITION.repoEvidence })).toEqual([
+      'A01 disposition must carry a note',
+    ])
+  })
+
+  test('a live run names distinct known steps, and only a live run names steps', () => {
+    for (const liveRun of [undefined, [], ['soak'], ['lead-turn', 'lead-turn']]) {
+      expect(errorsFor({ state: DISPOSITION.needsLiveRun, liveRun, note: 'n' })[0]).toContain(
+        'needs-live-run must list distinct steps'
+      )
+    }
+    expect(
+      errorsFor({ state: DISPOSITION.needsPackagedCandidate, liveRun: ['lead-turn'], note: 'n' })
+    ).toEqual(['A01 only needs-live-run may list liveRun'])
+  })
+
+  test('superseded links what replaced it and cannot claim complete coverage', () => {
+    expect(errorsFor({ state: DISPOSITION.superseded, supersededBy: [link], note: 'n' })).toEqual(
+      []
+    )
+    for (const supersededBy of [
+      undefined,
+      [],
+      [{ ...link, number: 1479 }],
+      [{ ...link, repository: 'adea-ai/adea' }],
+      [{ ...link, url: 'http://github.com/adea-ai/control-plane/pull/1478' }],
+      [{ ...link, title: '' }],
+    ]) {
+      expect(errorsFor({ state: DISPOSITION.superseded, supersededBy, note: 'n' })[0]).toContain(
+        'superseded must link'
+      )
+    }
+    expect(errorsFor({ state: DISPOSITION.repoEvidence, supersededBy: [link], note: 'n' })).toEqual(
+      ['A01 only superseded may list supersededBy']
+    )
+    const { entry } = completeA01({
+      overrides: {
+        disposition: { state: DISPOSITION.superseded, supersededBy: [link], note: 'n' },
+      },
+    })
+    expect(validateEvidenceManifest(manifest([entry]), fixtureIo()).schemaErrors).toEqual([
+      'A01 superseded cannot claim complete coverage',
+    ])
+  })
+
+  test('ids without a disposition are counted as unassigned', () => {
+    expect(countDispositions([])).toEqual({
+      'repo-evidence': 0,
+      'needs-live-run': 0,
+      'needs-packaged-candidate': 0,
+      superseded: 0,
+      unassigned: REQUIRED_IDS.length,
+    })
   })
 })
 
@@ -817,7 +922,10 @@ describe('committed manifest at its pinned commit (authorized read)', () => {
       expect(report.ok).toBe(true)
       expect(report.counts[STATUS.invalid]).toBe(0)
       expect(report.counts[STATUS.candidateCompatible]).toBe(0)
-      expect(report.counts[STATUS.pending]).toBe(REQUIRED_IDS.length)
+      const complete = committed.entries.filter((entry) => entry.coverage === 'complete').length
+      expect(report.counts[STATUS.repoVerified]).toBe(complete)
+      expect(report.counts[STATUS.pending]).toBe(REQUIRED_IDS.length - complete)
+      expect(report.dispositions.unassigned).toBe(0)
       expect(io.sources().adea).toMatch(/^(local|authorized)/)
     } finally {
       io.close()

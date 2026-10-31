@@ -55,6 +55,13 @@
       "import": "./dist/preferences.js",
       "default": "./dist/preferences.js"
     },
+    "./lead-turn-events": {
+      "types": "./dist/lead-turn-events.d.ts",
+      "solid": "./src/lead-turn-events.ts",
+      "development": "./src/lead-turn-events.ts",
+      "import": "./dist/lead-turn-events.js",
+      "default": "./dist/lead-turn-events.js"
+    },
     "./global-workspace-rail": {
       "types": "./dist/global-workspace-rail.d.ts",
       "solid": "./src/global-workspace-rail.tsx",

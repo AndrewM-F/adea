@@ -3,7 +3,9 @@
 // mocked workspace API. The lead is provisioned from the Agents entry only when
 // none exists, the roster keeps listing its available agent either way, and a
 // broken lead route shows a retryable error without hiding direct roster work.
-import { expect, test, type Page, type Route } from '@playwright/test'
+// Model connections live on the workspace's main machine and are reached only over an approved
+// device relay; this browser has none, so it never asks Adea for them and the lead stays blocked.
+import { expect, test, type Page } from '@playwright/test'
 
 const timestamp = '2026-08-30T12:00:00.000Z'
 const workspace = {
@@ -39,23 +41,13 @@ const researchAgent = {
   updatedAt: timestamp,
   workspaceId: workspace.id,
 }
-const connectionRef = `mconn_${'a'.repeat(32)}`
-const readyChoice = { connectionRef, providerModel: 'fixture-model' }
-
 type Lead = Record<string, unknown>
-type Hold = 'leadPost' | 'defaultsSave'
+type Hold = 'leadPost'
 type MountOptions = {
-  canManage?: boolean
-  /** A non-member: the lead and model routes refuse the workspace. */
+  /** A non-member: the lead routes refuse the workspace. */
   nonMember?: boolean
-  /** Model inventory and defaults are readable (funding is not fail-closed). */
-  models?: boolean
   /** The Work lead already exists with an approved profile. */
   availableLead?: boolean
-  /** Model inventory is readable but binds no execution target. */
-  targetless?: boolean
-  /** A lead model is already selected in the workspace defaults. */
-  leadModelSelected?: boolean
 }
 type LeadState = {
   /** Work workspace lead (the primary fixture). */
@@ -65,8 +57,8 @@ type LeadState = {
   gets: number
   /** Home workspace lead. */
   home: { lead: Lead | null; posts: number; gets: number }
-  defaults: { revision: number; lead?: typeof readyChoice }
-  defaultsRequests: number
+  /** Requests for model connections, which only the machine relay serves. */
+  modelConnectionRequests: string[]
   /** Profile saves through the roster's Customize form, and the agent they named. */
   profileSaves: number
   profileSaveAgentId: string | null
@@ -93,38 +85,7 @@ function leadFor(workspaceId: string, available: boolean): Lead {
   }
 }
 
-function readyInventory(canManage: boolean) {
-  return {
-    availability: 'available',
-    canManage,
-    target: {
-      location: 'remote_host',
-      harness: 'pi_durable',
-      harnessVersion: '1.0.0',
-      providerBinding: 'pi_durable_models',
-    },
-    connections: [
-      {
-        connectionRef,
-        revision: 1,
-        provider: 'fixture-provider',
-        accountRef: 'provider-account',
-        authKind: 'api_key',
-        fundingSource: 'byo_api',
-        status: 'active',
-        models: [
-          {
-            providerModel: 'fixture-model',
-            readiness: { ready: true, reasonCode: 'READY', remedy: null },
-          },
-        ],
-      },
-    ],
-  }
-}
-
 async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadState> {
-  const canManage = options.canManage ?? true
   const holds: Partial<Record<Hold, Promise<void>>> = {}
   const state: LeadState = {
     lead: options.availableLead ? leadFor(workspace.id, true) : null,
@@ -132,8 +93,7 @@ async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadS
     posts: 0,
     gets: 0,
     home: { lead: leadFor(homeWorkspace.id, true), posts: 0, gets: 0 },
-    defaults: { revision: 1, ...(options.leadModelSelected ? { lead: readyChoice } : {}) },
-    defaultsRequests: 0,
+    modelConnectionRequests: [],
     profileSaves: 0,
     profileSaveAgentId: null,
     hold(kind) {
@@ -164,50 +124,9 @@ async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadS
   await page.route('**/api/v1/account/summary', (route) =>
     route.fulfill({ contentType: 'application/json', json: { workspaces: [] } })
   )
-  // Model metadata: fail closed unless the scenario makes the inventory readable.
-  await page.route('**/api/workspaces/*/model-connections', async (route: Route) => {
-    const request = route.request()
-    const workspaceId = /\/workspaces\/([^/]+)\//.exec(new URL(request.url()).pathname)?.[1]
-    if (options.nonMember || workspaceId !== workspace.id)
-      return route.fulfill({
-        status: 404,
-        contentType: 'application/json',
-        json: { code: 'workspace_unavailable', message: 'Workspace unavailable' },
-      })
-    const body = (request.postDataJSON?.() ?? {}) as {
-      action?: string
-      input?: { lead?: typeof readyChoice; expectedRevision?: number }
-    }
-    if (body.action === 'list')
-      return route.fulfill({
-        contentType: 'application/json',
-        json: options.models
-          ? options.targetless
-            ? { ...readyInventory(canManage), target: null }
-            : readyInventory(canManage)
-          : { availability: 'unavailable', canManage, target: null, connections: [] },
-      })
-    if (body.action === 'defaults.get' || body.action === 'defaults.set') {
-      if (body.action === 'defaults.set') {
-        state.defaultsRequests += 1
-        if (holds.defaultsSave) await holds.defaultsSave
-        state.defaults = {
-          revision: state.defaults.revision + 1,
-          ...(body.input?.lead
-            ? { lead: body.input.lead }
-            : state.defaults.lead
-              ? { lead: state.defaults.lead }
-              : {}),
-        }
-      }
-      return route.fulfill({
-        contentType: 'application/json',
-        json: options.models
-          ? { availability: 'available', canManage, defaults: state.defaults }
-          : { availability: 'unavailable', canManage, defaults: null },
-      })
-    }
-    return route.fulfill({ status: 400, contentType: 'application/json', json: {} })
+  page.on('request', (request) => {
+    if (/^\/api\/.*\/model-connections(\/|$)/.test(new URL(request.url()).pathname))
+      state.modelConnectionRequests.push(request.url())
   })
   await page.route('**/api/v1/workspaces/**', async (route) => {
     const request = route.request()
@@ -330,6 +249,7 @@ test('the Agents entry provisions the structural lead once and keeps the roster 
   await expect(leadStatus(page)).not.toContainText('ready')
   await expect(page.getByText('Research Agent').first()).toBeVisible()
   expect(state.posts).toBe(1)
+  expect(state.modelConnectionRequests).toEqual([])
 })
 
 test('re-entering Agents after a reload does not provision the lead again', async ({ page }) => {
@@ -369,21 +289,6 @@ test('a failed lead provisioning shows a retryable error while the roster stays 
     'unconfigured'
   )
   expect(state.posts).toBe(2)
-})
-
-test('a member without manage rights sees the lead as not set up and the roster stays usable', async ({
-  page,
-}) => {
-  const state = await mountShell(page, { canManage: false })
-  await openAgents(page)
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'not_permitted',
-    { timeout: 30_000 }
-  )
-  await expect(leadStatus(page).getByRole('button', { name: 'Try again' })).toHaveCount(0)
-  await expect(page.getByText('Research Agent').first()).toBeVisible()
-  expect(state.posts).toBe(0)
 })
 
 test('a non-member lead read is unavailable, never provisions, and offers no success state', async ({
@@ -431,49 +336,6 @@ test('a workspace switch while the lead write is parked never applies it to the 
   // Home already has its lead (approved profile, no eligible model): the switch must not provision there, and Work's result must not show here.
   expect(state.home.posts).toBe(0)
   expect(state.posts).toBe(1)
-})
-
-test('a delayed defaults save that completes after settings close still updates the Agents lead status', async ({
-  page,
-}) => {
-  const state = await mountShell(page, { availableLead: true, models: true })
-  await openAgents(page)
-  await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked',
-    { timeout: 30_000 }
-  )
-
-  const releaseSave = state.hold('defaultsSave')
-  await openWorkspaceSettings(page)
-  const details = page.getByRole('dialog', { name: 'Settings', exact: true })
-  await expect(details).toBeVisible()
-  await details.getByRole('tab', { name: 'Connections', exact: true }).click()
-  await expect(details.getByRole('heading', { name: 'Agent models' })).toBeVisible()
-  await details.getByRole('button', { name: /^Workspace Lead\b/ }).click()
-  await page.getByRole('option', { name: 'fixture-provider · fixture-model', exact: true }).click()
-  await expect.poll(() => state.defaultsRequests).toBe(1)
-  // The model list finishes closing before Escape, which would otherwise dismiss only it.
-  await expect(page.getByRole('listbox')).toHaveCount(0)
-
-  // The settings surface closes while the save is still in flight.
-  await page.keyboard.press('Escape')
-  await expect(details).toBeHidden()
-  releaseSave()
-
-  await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'setup_ready',
-    { timeout: 30_000 }
-  )
-  // Reopening shows the persisted default, with no second save.
-  await openWorkspaceSettings(page)
-  await expect(details).toBeVisible()
-  await details.getByRole('tab', { name: 'Connections', exact: true }).click()
-  await expect(details.getByRole('button', { name: /^Workspace Lead\b/ })).toContainText(
-    'fixture-provider · fixture-model'
-  )
-  expect(state.defaultsRequests).toBe(1)
 })
 
 test('refreshing agent models in workspace settings reloads the Agents lead status behind it', async ({
@@ -566,29 +428,10 @@ test('an auto-provisioned lead reaches Customize, and its profile save updates t
   ).toBe('same')
 })
 
-test('a bound execution target is shown as placement, alongside the lead audience', async ({
+test('without an approved machine the lead stays blocked before a key, with unknown placement', async ({
   page,
 }) => {
-  await mountShell(page, { models: true })
-  await openAgents(page)
-  const main = page.locator('#workspace-main')
-  await expect(main.getByTestId('lead-setup-state')).toHaveAttribute('data-state', 'unconfigured', {
-    timeout: 30_000,
-  })
-  await expect(main.getByTestId('lead-placement')).toHaveAttribute('data-state', 'bound')
-  await expect(main.getByTestId('lead-placement')).toHaveText('Remote host · Pi durable')
-  await expect(main.getByTestId('lead-audience')).toContainText('Visible to workspace members')
-})
-
-test('a selected lead model with no bound execution target never infers placement and stays fail-closed', async ({
-  page,
-}) => {
-  const state = await mountShell(page, {
-    availableLead: true,
-    models: true,
-    targetless: true,
-    leadModelSelected: true,
-  })
+  const state = await mountShell(page, { availableLead: true })
   await openAgents(page)
   const main = page.locator('#workspace-main')
   await expect(main.getByTestId('lead-setup-state')).toHaveAttribute(
@@ -602,22 +445,17 @@ test('a selected lead model with no bound execution target never infers placemen
   await expect(main.getByTestId('lead-placement')).toContainText(
     'Placement is not inferred from model selection'
   )
-  expect(state.posts).toBe(0)
-})
-
-test('without a model inventory the lead shows unknown placement and no inferred audience', async ({
-  page,
-}) => {
-  await mountShell(page, { availableLead: true })
-  await openAgents(page)
-  const main = page.locator('#workspace-main')
-  await expect(main.getByTestId('lead-setup-state')).toHaveAttribute(
-    'data-state',
-    'funding_blocked',
-    {
-      timeout: 30_000,
-    }
-  )
-  await expect(main.getByTestId('lead-placement')).toHaveAttribute('data-state', 'unknown')
   await expect(main.getByTestId('lead-audience')).toContainText('Visible to workspace members')
+
+  // Agent models in workspace settings are unavailable here, and no lead model can be chosen.
+  await openWorkspaceSettings(page)
+  const details = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await expect(details).toBeVisible()
+  await details.getByRole('tab', { name: 'Connections', exact: true }).click()
+  await expect(details.getByRole('heading', { name: 'Agent models' })).toBeVisible()
+  await expect(details.getByText(/^Model setup is unavailable\./)).toBeVisible()
+  await expect(details.getByRole('button', { name: /^Workspace Lead\b/ })).toBeDisabled()
+  // The client refuses before sending: Adea is never asked for model connections.
+  expect(state.modelConnectionRequests).toEqual([])
+  expect(state.posts).toBe(0)
 })

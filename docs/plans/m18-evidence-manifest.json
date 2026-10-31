@@ -7,7 +7,7 @@
     "adea": {
       "name": "adea-ai/adea",
       "rootCommit": "663f2bd9133cd8bd3b4576224eb1caabf96cc34b",
-      "sourceSha": "e8b75daa5cc996a4c0d84489a3885535c3045a2f"
+      "sourceSha": "ec8b8dcc4d9830689758bece66bd6592ab9f0f06"
     }
   },
   "compatibility": {
@@ -17,15 +17,13 @@
     {
       "id": "REQ-005",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "No implicit model call: the structural lead is setup-blocked without catalog or model calls, and a blocked lead never blocks a direct session."
+      },
       "gaps": [
-        "workspace creation, browse, reconnect and transcript open with zero model calls are not tested",
-        "the setup test covers only a structural lead without catalog access"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "apps/web/src/server/lead-turn-request.ts"
-        }
+        "browse, reconnect and transcript open with zero model calls are not asserted as one journey",
+        "Home and blank-workspace provisioning with no outbound call: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
       ],
       "repoEvidence": [
         {
@@ -35,89 +33,256 @@
           "name": "structural lead remains setup-blocked without catalog or model calls"
         },
         {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/agent-profile-availability.test.ts",
+          "name": "empty inventory never calls scope or catalog"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/workspace-lead-setup.test.ts",
+          "name": "a blocked lead never blocks a direct session: it keeps its own role and model"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/blank-workspace-isolation.test.ts",
+          "name": "Home is provisioned with no lead and no outbound call; its lead is only created on request"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-setup-blocked-independence.test.ts",
+          "name": "a direct session with another agent runs while the lead is blocked and creates no lead turn"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__agent-profile-availability.test.execution.json",
-          "sha256": "c3bd71102cb34624f09fdff72bbb381b086a5bec9d82c5837ca7bd8dae33480a"
+          "sha256": "38e73ecf5b5cf728f88bcbdb87f42bd4e7272386dc04f547bf30e89fcd76d6cf"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-setup.test.execution.json",
+          "sha256": "c6f846e85b0f564fdfd74ecf4b9d5c896d13443dc662a999d0e88bb3eb44729e"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/web/src/server/lead-turn-request.ts"
+        }
+      ]
     },
     {
       "id": "REQ-012",
-      "coverage": "partial",
-      "gaps": [
-        "no alternate lead backend is offered in product; only the candidate adapter is tested",
-        "responsiveness, delegation, approval and recovery requirements are not tested for any alternate"
-      ],
-      "sourceReferences": [
+      "coverage": "complete",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Pi Durable on the device pi-host is the only lead source (control-plane #1507); no alternate lead backend is offered, so none needs qualifying. The shell runs one pinned, digest-verified pi-host per signed-in workspace."
+      },
+      "criteria": [
         {
-          "repository": "adea",
-          "path": "apps/web/src/server/lead-turn-sdk-adapter.ts"
-        }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
-    },
-    {
-      "id": "REQ-033",
-      "coverage": "partial",
-      "gaps": [
-        "no test asserts use of the shared @adea-ai/ui components rather than local controls",
-        "migration #811 is not evidenced in the repository"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/workspace-ui/src/lead-turn-controls.tsx"
-        }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
-    },
-    {
-      "id": "REQ-059",
-      "coverage": "partial",
-      "gaps": [
-        "add, inspect, label, authorize, reconnect, revoke and remove flows are not tested as one manager",
-        "secure credential entry and the provider sign-in flow are not tested",
-        "the detaches test covers only reverse profile links"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/api-client/src/index.ts"
+          "text": "Pi Durable is the only lead backend offered: the shell runs one device pi-host and relay per signed-in workspace, and a release build runs only the pinned, digest-verified pi-host bundle, so no weaker alternate can be offered as a lead. Qualifying an alternate is not applicable until one is offered.",
+          "tests": [
+            {
+              "repository": "adea",
+              "path": "apps/desktop/tests/pi-device.test.ts",
+              "name": "runs one host and relay per signed-in workspace and stops them on sign-out"
+            },
+            {
+              "repository": "adea",
+              "path": "apps/desktop/tests/pi-device.test.ts",
+              "name": "a development override names a bundle; a release build only runs the pinned one"
+            },
+            {
+              "repository": "adea",
+              "path": "apps/desktop/tests/pi-device.test.ts",
+              "name": "the committed pin is what the shell runs"
+            }
+          ]
         }
       ],
       "repoEvidence": [
         {
           "kind": "test-reference",
           "repository": "adea",
-          "path": "apps/desktop/tests/workspace-local-data.test.ts",
-          "name": "detaches reverse account-profile links but preserves reusable credentials and sibling bindings"
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "runs one host and relay per signed-in workspace and stops them on sign-out"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "a development override names a bundle; a release build only runs the pinned one"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "the committed pin is what the shell runs"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
-          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__workspace-local-data.test.execution.json",
-          "sha256": "4293860ed305724e26e2d14dfa15e94314452a261f93b1e04436f7c290f5947f"
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
+          "sha256": "5ef76651d30658d99979a7867007e05c8540bb5aa615437e61864d5ff50cdc52"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/pi-device/host.ts"
+        },
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/pi-device/pi-host-pin.json"
+        }
+      ]
+    },
+    {
+      "id": "REQ-033",
+      "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Code-structure requirement; evidence is the shared @adea-ai/ui composition in source."
+      },
+      "gaps": [
+        "the lint guard forbids local control, class and inline-style drift in consumer source; it does not prove every lead and Agent view surface composes the canonical @adea-ai/ui component",
+        "migration #811 is not evidenced in the repository"
+      ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "scripts/shared-ui-lint-config.test.ts",
+          "name": "Oxlint rejects control, class, inline-style, and icon-tooltip drift"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "scripts/shared-ui-lint-config.test.ts",
+          "name": "consumer source does not suppress shared UI rules inline"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "scripts/shared-ui-lint-config.test.ts",
+          "name": "consumer enforcement has no path exemptions"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/scripts__shared-ui-lint-config.test.execution.json",
+          "sha256": "f12218c39141635b865537e7313686866776dc05dffee97f2bcaa5e0d5f2adea"
+        }
+      ],
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/workspace-ui/src/lead-turn-controls.tsx"
+        },
+        {
+          "repository": "adea",
+          "path": "packages/workspace-ui/src/relay-session-panel.tsx"
+        }
+      ]
+    },
+    {
+      "id": "REQ-059",
+      "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "Provider keys now stay on the device: an OpenAI key goes only to the loopback pi-host and the vault fails closed on the OS keychain. The true OS-keychain lane runs only in a packaged build."
+      },
+      "gaps": [
+        "only OpenAI keys are routed to the local pi-host; other providers still go to the cloud connection path (pi-device-local-credentials test \"other providers, other workspaces and a stopped host all go to the cloud\")",
+        "add, label, reconnect, revoke and remove are not tested as one manager journey in rendered UI",
+        "the real OS keychain is exercised only by the packaged vault lane (bun run test:packaged:vault), not by unit tests"
+      ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device-local-credentials.test.ts",
+          "name": "an OpenAI key goes to the loopback host only, signed by the local key"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device-local-credentials.test.ts",
+          "name": "rotation and revocation stay with the vault that holds the key"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device-local-credentials.test.ts",
+          "name": "a caller without this machine session, or not allowed to manage, never reaches the host"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/dev-runtime-vault-keychain.test.ts",
+          "name": "item-not-found permits first-time generation, exactly once"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/dev-runtime-vault-keychain.test.ts",
+          "name": "an unreadable store never replaces an existing key"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-model-connections.test.ts",
+          "name": "changes run as commands keyed by the request idempotency key"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device-local-credentials.test.execution.json",
+          "sha256": "974fad793594563469e8189294b165f24d12c63176c78b184cdef04fe285da70"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-vault-keychain.test.execution.json",
+          "sha256": "38b0e7ffec0cc924236925565dfc9aad625bc627f4bf6dce2cd62a42647fbf02"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
+          "sha256": "0819e79f5f614326498dc92dd217ee2e3bc17bf8b90dfd8c325665be745be59c"
+        }
+      ],
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/pi-device/local-credentials.ts"
+        },
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/dev-runtime/vault.ts"
+        }
+      ]
     },
     {
       "id": "REQ-108",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Picker eligibility is resolved from machine model connections over the relay and from the lead model state; selections must match the requested override and target."
+      },
       "gaps": [
         "Pi-usable provider access versus native-only authentication is not distinguished by any test",
-        "Pi Models registry resolution is not exercised",
-        "revalidation is covered in UI state at confirmation time, not at inference"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/workspace-ui/src/lead-model-pane.tsx"
-        }
+        "Pi Models registry resolution runs in pi-host (control-plane) and is not exercised here"
       ],
       "repoEvidence": [
         {
@@ -135,6 +300,24 @@
         {
           "kind": "test-reference",
           "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/lead-model-request.test.ts",
+          "name": "unready choice, invalid accepted response and changed audience fail without retained fallback"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-model-connections.test.ts",
+          "name": "lists the machine connections for the Pi Durable target, projected for the product"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-model-connections.test.ts",
+          "name": "a selection must match the requested override and target"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
           "path": "packages/workspace-ui/tests/unit/lead-turn-state.test.ts",
           "name": "revoked or expired funding at confirmation time never dispatches"
         },
@@ -142,25 +325,28 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-state.test.execution.json",
-          "sha256": "211d00aae21127d0283cd1dc9a44cf60af56b39c2dd1cf2400787e1e82852779"
+          "sha256": "944757074b668ebd56959eeb07bf2b323844be4f5876c32bb2828bfec0e07a18"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-request.test.execution.json",
+          "sha256": "f2473f76d9eb1e25c1da378cd6407d811fa55020f05ac455b3d2b9623a38e6a0"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
+          "sha256": "0819e79f5f614326498dc92dd217ee2e3bc17bf8b90dfd8c325665be745be59c"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "086fa11b7db3ba44fa48ec50c8e2b3208abb3e4551909360c967118ed7e7a835"
+          "sha256": "958f02b99c7c32a4241005e29b2f491db47c934707911acf0903d3594b477f6f"
         }
       ],
-      "candidateEvidence": []
-    },
-    {
-      "id": "REQ-118",
-      "coverage": "partial",
-      "gaps": [
-        "cross-workspace account reuse and Home credential reuse are not exercised",
-        "native child subscription non-funding is asserted only at view-model level",
-        "no admission-time quota or budget check is tested"
-      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
@@ -168,8 +354,21 @@
         },
         {
           "repository": "adea",
-          "path": "apps/web/src/server/lead-turn-composition.ts"
+          "path": "packages/api-client/src/relay-model-connections.ts"
         }
+      ]
+    },
+    {
+      "id": "REQ-118",
+      "coverage": "partial",
+      "disposition": {
+        "state": "needs-live-run",
+        "liveRun": ["lead-turn", "cap-and-alert"],
+        "note": "BYO selection and funding separation are unit-tested; the provider call now goes directly from the device, and the budget check before inference is the on-device $25 cap, which only the live run exercises."
+      },
+      "gaps": [
+        "the direct device-to-provider call with a user key is not exercised by any repository test",
+        "the admission-time budget check is the pi-host spend cap (control-plane #1469); this repository only passes the cap and alert values to the host"
       ],
       "repoEvidence": [
         {
@@ -187,45 +386,100 @@
         {
           "kind": "test-reference",
           "repository": "adea",
-          "path": "packages/workspace-ui/tests/unit/lead-model-state.test.ts",
-          "name": "ready funding displays exact authenticated provider identity and explicit funder separately"
+          "path": "packages/workspace-ui/tests/unit/lead-model-request.test.ts",
+          "name": "no explicit choice invokes no metadata; child-only never inherits lead"
         },
         {
           "kind": "test-reference",
           "repository": "adea",
-          "path": "packages/api-client/tests/unit/model-connections.test.ts",
-          "name": "model metadata methods reuse canonical auth and encode workspace without provider secrets"
+          "path": "packages/api-client/tests/unit/relay-model-connections.test.ts",
+          "name": "funding is projected for the Adea workspace and expires on the session clock"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-model-connections.test.ts",
+          "name": "a refusal keeps only its readiness reason, and other workspaces are refused"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "configures the host on loopback with public settings only, and pipes the secrets"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-state.test.execution.json",
-          "sha256": "211d00aae21127d0283cd1dc9a44cf60af56b39c2dd1cf2400787e1e82852779"
+          "sha256": "944757074b668ebd56959eeb07bf2b323844be4f5876c32bb2828bfec0e07a18"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
-          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__model-connections.test.execution.json",
-          "sha256": "2421a0a8643219b5955507fa00bce738819b04bd1d555603fa04cfe44d8d4780"
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-request.test.execution.json",
+          "sha256": "f2473f76d9eb1e25c1da378cd6407d811fa55020f05ac455b3d2b9623a38e6a0"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
+          "sha256": "0819e79f5f614326498dc92dd217ee2e3bc17bf8b90dfd8c325665be745be59c"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
+          "sha256": "5ef76651d30658d99979a7867007e05c8540bb5aa615437e61864d5ff50cdc52"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/workspace-ui/src/lead-model-pane.tsx"
+        },
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/pi-device/host.ts"
+        }
+      ]
     },
     {
       "id": "REQ-119",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Setup-blocked state, remedy wording, draft retention and direct-session independence are unit-tested at current main."
+      },
       "gaps": [
-        "specific remedy wording and draft or conversation preservation are not asserted",
-        "direct native session availability is not tested",
-        "quota and budget remedies are not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "apps/web/src/server/lead-turn-runtime.ts"
-        }
+        "quota and budget remedies (the device cap) are covered by the live run under A26, not here",
+        "saved message retained while setup is blocked: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
       ],
       "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/workspace-lead-setup.test.ts",
+          "name": "funding fails closed: no lead default, unavailable inventory, or a non-ready model"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/workspace-lead-setup.test.ts",
+          "name": "a blocked lead never blocks a direct session: it keeps its own role and model"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/lead-turn-presentation.test.ts",
+          "name": "a refused readiness check names its remedy and says nothing ran"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/lead-conversation-model.test.ts",
+          "name": "lead setup and changed audience retain the draft; ordinary direct messages clear it normally"
+        },
         {
           "kind": "test-reference",
           "repository": "adea",
@@ -235,47 +489,86 @@
         {
           "kind": "test-reference",
           "repository": "adea",
-          "path": "packages/workspace-ui/tests/unit/lead-turn-state.test.ts",
-          "name": "revoked or expired funding at confirmation time never dispatches"
+          "path": "packages/db/tests/integration/lead-setup-blocked-independence.test.ts",
+          "name": "the blocked lead keeps its saved message and has no prepared runtime"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-setup.test.execution.json",
+          "sha256": "c6f846e85b0f564fdfd74ecf4b9d5c896d13443dc662a999d0e88bb3eb44729e"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-presentation.test.execution.json",
+          "sha256": "0813e1256cd74358f4cc4499c7db98ce300dd580522b804160d6605e87b11f18"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-conversation-model.test.execution.json",
+          "sha256": "026e579f8a092d0e2bb5ba3dd60aeb25919e101ab16c347aebb7da1a7945d349"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__agent-profile-availability.test.execution.json",
-          "sha256": "c3bd71102cb34624f09fdff72bbb381b086a5bec9d82c5837ca7bd8dae33480a"
-        },
-        {
-          "kind": "execution-reference",
-          "repository": "adea",
-          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "086fa11b7db3ba44fa48ec50c8e2b3208abb3e4551909360c967118ed7e7a835"
+          "sha256": "38e73ecf5b5cf728f88bcbdb87f42bd4e7272386dc04f547bf30e89fcd76d6cf"
         }
       ],
-      "candidateEvidence": []
-    },
-    {
-      "id": "REQ-120",
-      "coverage": "partial",
-      "gaps": [
-        "no profile capability matrix exists in merged source; no test asserts per-profile evidence"
-      ],
-      "sourceReferences": [],
-      "repoEvidence": [],
-      "candidateEvidence": []
-    },
-    {
-      "id": "REQ-130",
-      "coverage": "partial",
-      "gaps": [
-        "loading, denied, offline and failed are not distinguished by a test; the empty state is covered only for the global directory and inbox first pages",
-        "denied title and participant masking is not tested",
-        "empty-workspace creation actions are not tested"
-      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "packages/workspace-ui/src/lead-turn-controls.tsx"
         }
+      ]
+    },
+    {
+      "id": "REQ-120",
+      "coverage": "partial",
+      "disposition": {
+        "state": "needs-live-run",
+        "liveRun": ["lead-turn", "child-session"],
+        "note": "The hosted-server and self-hosted server profiles were removed (control-plane #1504, #1480); one lead profile remains, the device pi-host, and its own evidence is the live run."
+      },
+      "gaps": [
+        "no profile capability matrix document exists in the repository",
+        "the remaining device profile is released only against the live run on the first new dev build"
+      ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "runs nothing without a verified bundle, an https cloud, or a usable credential store"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
+          "sha256": "5ef76651d30658d99979a7867007e05c8540bb5aa615437e61864d5ff50cdc52"
+        }
+      ],
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/pi-device/host.ts"
+        }
+      ]
+    },
+    {
+      "id": "REQ-130",
+      "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Unavailable reads never present an empty set across lead turn, child job and directory surfaces."
+      },
+      "gaps": [
+        "denied title and participant masking is not tested on every list",
+        "empty-workspace creation actions are not tested"
       ],
       "repoEvidence": [
         {
@@ -285,10 +578,16 @@
           "name": "unavailable reads preserve a last report without presenting setup or a new action"
         },
         {
-          "kind": "execution-reference",
+          "kind": "test-reference",
           "repository": "adea",
-          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-presentation.test.execution.json",
-          "sha256": "bcc7d037c3d2a752a7ecbdeada9316a82f9ed2eb94aa512408208dac12da0164"
+          "path": "packages/workspace-ui/tests/unit/lead-child-jobs.test.ts",
+          "name": "an unavailable read carries no empty set"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/lead-turn-children.test.ts",
+          "name": "unobserved children are unavailable, never an empty or complete set"
         },
         {
           "kind": "test-reference",
@@ -297,35 +596,56 @@
           "name": "an empty directory first page settles exhausted with no rows and no load-more request"
         },
         {
-          "kind": "test-reference",
+          "kind": "execution-reference",
           "repository": "adea",
-          "path": "apps/web/test/account-directory-pages.test.ts",
-          "name": "an empty inbox first page settles exhausted with no rows and no load-more request"
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-presentation.test.execution.json",
+          "sha256": "0813e1256cd74358f4cc4499c7db98ce300dd580522b804160d6605e87b11f18"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-child-jobs.test.execution.json",
+          "sha256": "a6aac6e81619640bc13f488c620e0e5532f8766619cdb0949450b4d419536b62"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-children.test.execution.json",
+          "sha256": "4acc0cf33f1cb6874ab84093d6c173acbba1b915b21cd47b63bdc7fbba0a6440"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__account-directory-pages.test.execution.json",
-          "sha256": "dedec35746c8b69cc9be41fa91257a84e78d4e2d78b9a09af1ca21df8cdc2c5b"
+          "sha256": "8a90f103256f1b1131cace1c8804bcecacc868581a20d1cadc7970867957edc8"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/workspace-ui/src/lead-child-jobs.tsx"
+        }
+      ]
     },
     {
       "id": "REQ-131",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Submission identity and retry keys are unit-tested; relayed changes are commands keyed by the request idempotency key."
+      },
       "gaps": [
         "locally unsent, queued and offline-draft states are not tested",
-        "job-level duplicate suppression on retry is not tested",
         "reconnect never auto-sending drafts is not tested"
       ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/api-client/src/index.ts"
-        }
-      ],
       "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/composer-submission-identity.test.ts",
+          "name": "an interrupted or repeated unchanged save retries the same canonical key"
+        },
         {
           "kind": "test-reference",
           "repository": "adea",
@@ -339,35 +659,81 @@
           "name": "explicit lead-turn message retains its blocked receipt and retry key"
         },
         {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-model-connections.test.ts",
+          "name": "changes run as commands keyed by the request idempotency key"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__composer-submission-identity.test.execution.json",
-          "sha256": "ec931a8cbecd8eb7ef4e0da667dcd1ef02ba20bb65581b579192be527dab798b"
+          "sha256": "7869235a50e01c75ac2a11de8653dca15eef5c7d13a2373e5d6dd760a029b7f0"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__lead-turns.test.execution.json",
-          "sha256": "041ff12bafaf69df3b16f97d21136524a800ae503db559b5351ee2985daf1f1f"
+          "sha256": "3810e7b9d2eee902b1f48d754bb5e72be9240e2f9ab0cb1cbe86aa2be4c50990"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
+          "sha256": "0819e79f5f614326498dc92dd217ee2e3bc17bf8b90dfd8c325665be745be59c"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/api-client/src/relay-lead-turn.ts"
+        }
+      ]
     },
     {
       "id": "REQ-132",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-live-run",
+        "liveRun": ["child-cancel"],
+        "note": "Per-job cancel is unit-tested and is now executed on the machine over the relay; the in-app child cancel is the closing evidence."
+      },
       "gaps": [
-        "separate stop-response, cancel-job and cancel-all controls are not tested",
-        "descendant and external-effect explanation is not tested",
+        "stop-current-response and cancel-all controls are not tested as separate controls",
         "noncooperative-tool escalation is not tested"
       ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/workspace-ui/src/lead-turn-controls.tsx"
-        }
-      ],
       "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/lead-child-jobs.test.ts",
+          "name": "each live job has its own cancel; finished, stopping and in-flight jobs say why not"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/lead-child-jobs.test.ts",
+          "name": "cancel outcomes are reported truthfully"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/lead-turn-child-cancel.test.ts",
+          "name": "cancelling one job uses cancel authority, names the exact child and leaves the lead running"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/lead-turn-child-cancel.test.ts",
+          "name": "a transport failure is an unknown outcome, never a refusal"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-lead-turn.test.ts",
+          "name": "child jobs are read and cancelled on the machine, then recorded with what was asked"
+        },
         {
           "kind": "test-reference",
           "repository": "adea",
@@ -375,49 +741,114 @@
           "name": "cancel keeps the acknowledged cancelling state until observed termination"
         },
         {
-          "kind": "test-reference",
+          "kind": "execution-reference",
           "repository": "adea",
-          "path": "packages/workspace-ui/tests/unit/lead-turn-state.test.ts",
-          "name": "failed cancellation preserves observed runtime state and cannot claim completion"
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-child-jobs.test.execution.json",
+          "sha256": "a6aac6e81619640bc13f488c620e0e5532f8766619cdb0949450b4d419536b62"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-child-cancel.test.execution.json",
+          "sha256": "b4bdc6f2d141d938ed34b4d9a2761bcda8dc61f5fe5339e08c126f969e2a1df2"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
+          "sha256": "af49cdb64c69613cfb7c6c3d57354eb1786c2c4d1a57cf76dfd6b917e4ef1852"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "086fa11b7db3ba44fa48ec50c8e2b3208abb3e4551909360c967118ed7e7a835"
+          "sha256": "958f02b99c7c32a4241005e29b2f491db47c934707911acf0903d3594b477f6f"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/workspace-ui/src/lead-child-jobs.tsx"
+        },
+        {
+          "repository": "adea",
+          "path": "apps/web/src/server/lead-turn-children.ts"
+        }
+      ]
     },
     {
       "id": "REQ-133",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "A refused model says nothing ran and no other model was substituted; no retained fallback."
+      },
       "gaps": [
-        "provider failure preserving draft, transcript and job receipts is not tested end to end",
-        "fallback that changes provider or billing under configured approval policy is not tested"
+        "a real provider failure on the device preserving draft, transcript and receipts is not tested end to end"
       ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/lead-turn-presentation.test.ts",
+          "name": "a refused requested model says nothing ran and no other model was substituted"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/lead-turn-presentation.test.ts",
+          "name": "a refusal after dispatch does not claim that nothing ran"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/lead-model-request.test.ts",
+          "name": "unready choice, invalid accepted response and changed audience fail without retained fallback"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/lead-turn-relay.test.ts",
+          "name": "a relayed refusal keeps only the agreed readiness reason"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-presentation.test.execution.json",
+          "sha256": "0813e1256cd74358f4cc4499c7db98ce300dd580522b804160d6605e87b11f18"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-request.test.execution.json",
+          "sha256": "f2473f76d9eb1e25c1da378cd6407d811fa55020f05ac455b3d2b9623a38e6a0"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-relay.test.execution.json",
+          "sha256": "9c357b00e820a9f0f1ddf0d452a6e7976da925009fe55df62e6b324f12011e21"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
-          "path": "apps/web/src/server/lead-turn-runtime.ts"
+          "path": "apps/web/src/server/lead-turn-relay.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "REQ-134",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "Reconnect, multi-tab and slow-client convergence need a running build with more than one client; unit tests cover cursor ordering and socket reconnect only."
+      },
       "gaps": [
         "multiple tabs and slow-client convergence are not tested",
-        "reconnect restoring pending approvals is not tested",
-        "absence of side-effect replay on reconnect is not tested end to end"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/data/src/events.ts"
-        }
+        "reconnect restoring pending approvals is not tested"
       ],
       "repoEvidence": [
         {
@@ -429,141 +860,264 @@
         {
           "kind": "test-reference",
           "repository": "adea",
-          "path": "packages/workspace-ui/tests/unit/lead-turn-state.test.ts",
-          "name": "late progress, start and cancel acknowledgements cannot repopulate a reset audience"
+          "path": "apps/web/test/lead-turn-runtime.test.ts",
+          "name": "progress validates cursor ordering and projects no raw data or provider errors"
         },
         {
           "kind": "test-reference",
           "repository": "adea",
-          "path": "apps/web/test/lead-turn-runtime.test.ts",
-          "name": "progress validates cursor ordering and projects no raw data or provider errors"
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "reconnects a dropped or refused socket with capped backoff, and stops for good"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/machine-lead-turns.test.ts",
+          "name": "a settled, published turn is read from Adea alone"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "086fa11b7db3ba44fa48ec50c8e2b3208abb3e4551909360c967118ed7e7a835"
+          "sha256": "958f02b99c7c32a4241005e29b2f491db47c934707911acf0903d3594b477f6f"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-runtime.test.execution.json",
-          "sha256": "21c103036ca18b219e2d68a04fab3873f38835ec0e52698aa672b34e3f6d60ea"
+          "sha256": "febee2af2d5a42f2db03bead128d46e061cf8aa29b734383ba3b21e20483a444"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
+          "sha256": "5ef76651d30658d99979a7867007e05c8540bb5aa615437e61864d5ff50cdc52"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__machine-lead-turns.test.execution.json",
+          "sha256": "7f08a22ba721cf128f7092394bd5617b1090b0200433ca0974e2e5a27a2e3fb9"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/pi-device/relay-client.ts"
+        }
+      ]
     },
     {
       "id": "REQ-135",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "Keyboard traversal, focus return and status announcements in Agent view need a rendered build."
+      },
       "gaps": [
-        "keyboard traversal, focus return and status announcements are not asserted by any unit or E2E test in this repository",
-        "the audit script is not run as evidence here"
+        "keyboard traversal, focus return and status announcements are not asserted by any unit test in this repository",
+        "the a11y audit script is not run as evidence here"
       ],
+      "repoEvidence": [],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "scripts/audit-a11y-dev-view.mjs"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "REQ-136",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "Contrast, zoom, reduced motion and screen-reader order need a rendered build; WCAG 2.2 AA scope is not recorded for Agent view."
+      },
       "gaps": [
         "contrast, zoom, reduced motion and color-only status are not asserted by a test",
-        "WCAG 2.2 AA scope is not recorded as executed"
+        "WCAG 2.2 AA scope is not recorded as executed for Agent view"
       ],
+      "repoEvidence": [],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "scripts/audit-a11y-dev-view.mjs"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "REQ-150",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-live-run",
+        "liveRun": ["cap-and-alert"],
+        "note": "Hosted budget reservation is gone; the limit is the on-device $25 cap with a $10 alert, enforced by pi-host (control-plane #1469). This repository passes the values to the host; enforcement is proved only by the live run."
+      },
       "gaps": [
-        "no budget reservation, child allocation or per-request enforcement exists in merged source or tests"
+        "cap enforcement code and tests live in control-plane (#1469), not here",
+        "per-request enforcement including retries, compaction and child aggregation is a control-plane claim not re-verified here"
       ],
-      "sourceReferences": [],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "configures the host on loopback with public settings only, and pipes the secrets"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
+          "sha256": "5ef76651d30658d99979a7867007e05c8540bb5aa615437e61864d5ff50cdc52"
+        }
+      ],
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/pi-device/host.ts"
+        }
+      ]
     },
     {
       "id": "REQ-151",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-live-run",
+        "liveRun": ["cap-and-alert"],
+        "note": "Cost is metered on the device against the $25 cap and $10 alert; the live run shows the alert and the cap stop."
+      },
       "gaps": [
-        "estimate, reserved, reported, reconciled and settled cost states are not represented by a tested source"
+        "estimate, reserved, reported, reconciled and settled cost states are not represented by a tested source in this repository",
+        "unknown cost shown as unknown is not tested"
       ],
-      "sourceReferences": [],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "configures the host on loopback with public settings only, and pipes the secrets"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
+          "sha256": "5ef76651d30658d99979a7867007e05c8540bb5aa615437e61864d5ff50cdc52"
+        }
+      ],
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/pi-device/host.ts"
+        }
+      ]
     },
     {
       "id": "REQ-153",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "Hosted measurement was removed (control-plane #1499); device-side Pi instrumentation has no test here and needs a packaged candidate run."
+      },
       "gaps": [
-        "the source measures Dev resource metrics, not admission latency, approval age or duplicate suppression",
-        "no Pi-specific instrumentation test exists"
+        "no Pi-specific instrumentation test exists for the device pi-host",
+        "the cited source measures Dev resource metrics, not admission latency, approval age or duplicate suppression"
       ],
+      "repoEvidence": [],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "apps/desktop/shell/src/dev-runtime/resources/metrics.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "REQ-154",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Fence attribution and operator fences on lead turns are tested by DB-backed integration suites at current main."
+      },
       "gaps": [
-        "no lead admission stop by backend or profile is tested",
-        "attributed, auditable operator intervention is not tested"
+        "operator fence attribution: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
+        "stopping new admissions by backend or profile does not apply to the single device profile and is not tested"
       ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+          "name": "A31 REQ 154 fence attribution is written with the fence and the first attribution is kept"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+          "name": "A31 REQ 154 a plain member cannot fence and an outsider learns nothing"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+          "name": "A31 REQ 154 recorded fence attribution cannot be rewritten or cleared, and unrelated updates still pass"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
-          "path": "apps/desktop/shell/src/dev-runtime/resources/foreign-stop.ts"
+          "path": "apps/web/src/server/lead-product-reader.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "REQ-155",
       "coverage": "partial",
+      "disposition": {
+        "state": "superseded",
+        "supersededBy": [
+          {
+            "repository": "adea-ai/adea",
+            "number": 1818,
+            "url": "https://github.com/adea-ai/adea/pull/1818",
+            "title": "refactor(relay)!: remove the hosted lead paths; read a channel's recent lead turns"
+          },
+          {
+            "repository": "adea-ai/control-plane",
+            "number": 1504,
+            "url": "https://github.com/adea-ai/control-plane/pull/1504",
+            "title": "refactor(deployment)!: remove the hosted-server deployment profile"
+          },
+          {
+            "repository": "adea-ai/control-plane",
+            "number": 1489,
+            "url": "https://github.com/adea-ai/control-plane/pull/1489",
+            "title": "refactor(cloud)!: retire the workflow worker and the cloud Restate path"
+          }
+        ],
+        "note": "Hosted lead execution, the hosted-server profile and the cloud Restate path were removed, so there is no hosted active-object runtime to measure. Inference now runs on the device against the user key and the $25 cap."
+      },
       "gaps": [
-        "active-object time, storage writes and service consumption are not measured by any source or test"
+        "superseded: hosted execution removed by adea #1818 and control-plane #1504 and #1489; the remaining relay Durable Object consumption is not measured"
       ],
-      "sourceReferences": [],
       "repoEvidence": [],
       "candidateEvidence": []
     },
     {
       "id": "REQ-174",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "Comparator and capture are tested; the migration report itself must be produced against real before and after data from a deployed candidate."
+      },
       "gaps": [
-        "comparator-level only; no migration report over real before and after data",
-        "active attempts and unresolved records are not compared",
-        "previously-unauthorized negative tests exist only as comparator findings"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/db/src/migration-snapshot-comparator.ts"
-        },
-        {
-          "repository": "adea",
-          "path": "packages/types/src/migration-snapshot.ts"
-        }
+        "comparator-level and capture-level only; no migration report over real before and after data",
+        "snapshot capture: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
       ],
       "repoEvidence": [
         {
@@ -585,26 +1139,65 @@
           "name": "a channel widened from participants to workspace visibility is widened access"
         },
         {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/migration-snapshot-capture.test.ts",
+          "name": "captures every supported family at one consistent snapshot, byte-identically"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__migration-snapshot-comparator.test.execution.json",
-          "sha256": "5c95d1b16f201835f6b5994212ddd4ab945048e4315430efc9344a1b026a841c"
+          "sha256": "b41b9d3f743da7bc0b2e18eaa35be5d9974a6ea1daa26aea320e6953bdb45b75"
         }
       ],
-      "candidateEvidence": []
-    },
-    {
-      "id": "REQ-175",
-      "coverage": "partial",
-      "gaps": [
-        "no routing-back test to the previous supported path",
-        "no compatible-reader test for the rollback window"
-      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "packages/db/src/migration-snapshot-comparator.ts"
+        },
+        {
+          "repository": "adea",
+          "path": "packages/db/src/migration-snapshot-capture.ts"
         }
+      ]
+    },
+    {
+      "id": "REQ-175",
+      "coverage": "partial",
+      "disposition": {
+        "state": "superseded",
+        "supersededBy": [
+          {
+            "repository": "adea-ai/adea",
+            "number": 1818,
+            "url": "https://github.com/adea-ai/adea/pull/1818",
+            "title": "refactor(relay)!: remove the hosted lead paths; read a channel's recent lead turns"
+          },
+          {
+            "repository": "adea-ai/control-plane",
+            "number": 1478,
+            "url": "https://github.com/adea-ai/control-plane/pull/1478",
+            "title": "feat(sdk)!: retire the LangGraph runtime, graph operations and checkpoint schema"
+          },
+          {
+            "repository": "adea-ai/control-plane",
+            "number": 1489,
+            "url": "https://github.com/adea-ai/control-plane/pull/1489",
+            "title": "refactor(cloud)!: retire the workflow worker and the cloud Restate path"
+          },
+          {
+            "repository": "adea-ai/control-plane",
+            "number": 1507,
+            "url": "https://github.com/adea-ai/control-plane/pull/1507",
+            "title": "refactor(pi-host)!: make the device relay the only lead source"
+          }
+        ],
+        "note": "There is no previous supported lead path to route new admissions back to: hosted lead routes, the LangGraph runtime and the Restate path were removed, and the device relay is the only lead source."
+      },
+      "gaps": [
+        "superseded: the previous paths were removed by adea #1818 and control-plane #1478, #1489 and #1507"
       ],
       "repoEvidence": [],
       "candidateEvidence": []
@@ -612,39 +1205,58 @@
     {
       "id": "REQ-176",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Single-owner fencing of a lead attempt is tested by DB-backed integration suites; there is one engine (device pi-host), so rollback between engines no longer occurs."
+      },
       "gaps": [
-        "the cleanup fence is for deletion, not lead attempt ownership",
-        "no fenced-owner rollback test exists"
+        "fenced owner per attempt: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
+        "rollback between two engines no longer applies after adea #1818 and control-plane #1478 and #1489"
       ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+          "name": "A31 fencing a prepared admission blocks new dispatch and keeps the prepared record intact"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+          "name": "A31 uncertain dispatch keeps its evidence, reconciles by binding and is never redispatched"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
-          "path": "apps/desktop/shell/src/workspace-cleanup.ts"
+          "path": "apps/web/src/server/lead-product-reader.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "REQ-177",
       "coverage": "partial",
-      "gaps": ["no destructive cleanup gate or restoration-limit test exists in merged source"],
-      "sourceReferences": [],
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Destructive removals already landed (adea #1818; control-plane #1478, #1489, #1504, #1506); evidence would be a restoration-limits record for them."
+      },
+      "gaps": [
+        "no restoration-limits record exists in the repository for the hosted-path, LangGraph and Restate removals"
+      ],
       "repoEvidence": [],
       "candidateEvidence": []
     },
     {
       "id": "A01",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Exactly one lead per workspace, with identities kept, is tested in unit and DB-backed suites."
+      },
       "gaps": [
-        "exactly-one-lead invariant at workspace creation is not tested",
-        "identity and history survival through lead designation is not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/workspace-ui/src/lead-conversation-model.ts"
-        }
+        "one lead under concurrent provisioning and identity survival: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
       ],
       "repoEvidence": [
         {
@@ -654,56 +1266,141 @@
           "name": "only the designated same-workspace direct Agent uses explicit lead admission"
         },
         {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/workspace-lead-presentation.test.ts",
+          "name": "a designated lead is visible to members, and topics keep their own participants"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/workspace-leads.test.ts",
+          "name": "provisions exactly one lead under concurrent retries without replacing existing Agents"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/workspace-leads.test.ts",
+          "name": "leaves custom Agent identity, pins, placement, and attribution intact through lead provisioning and edits"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-conversation-model.test.execution.json",
-          "sha256": "813cef6a38a5a13108f27dcf61f0abd5d3db56ce83559685b260af11b1dd286d"
+          "sha256": "026e579f8a092d0e2bb5ba3dd60aeb25919e101ab16c347aebb7da1a7945d349"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-presentation.test.execution.json",
+          "sha256": "cfea9240d1e2ce34225d7036db043fac0a0f1619d338690339f82f595a5c7c10"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/workspace-ui/src/lead-conversation-model.ts"
+        }
+      ]
     },
     {
       "id": "A02",
       "coverage": "partial",
-      "gaps": ["retried topic creation returning the original id is not tested"],
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Topic creation retry identity is unit-tested; DB-backed suites cover the original id on retry."
+      },
+      "gaps": [
+        "retried creation returning the original id: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
+      ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/conversations.test.ts",
+          "name": "starts distinct topics with caller retry keys while default opening stays separate"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/data/tests/unit/conversations.test.ts",
+          "name": "creates a topic with its own retry identity and caches only its workspace"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/conversations.test.ts",
+          "name": "isolates topic histories and caller retries from the legacy default lane"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+          "name": "A02 a retried admission after the fence returns the original intent and topics with one Agent stay distinct"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__conversations.test.execution.json",
+          "sha256": "bd92480353109e60dde7286fa3d58844aac520094e2a190b27c58c9c648ea661"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__conversations.test.execution.json",
+          "sha256": "cc1a3b9fd96d93f5bde1bcdee3178404268507486fbf24ab7a2815ac53a19020"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "packages/db/src/conversations.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "A03",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "Separate private and group runtime contexts for one persona now live in the device pi-host; leakage needs a packaged run with both chats active."
+      },
       "gaps": [
         "separate private and group runtime contexts are not tested",
         "transcript and tool-result leakage between chats is not tested"
       ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/data/tests/unit/events-audience.test.ts",
+          "name": "withheld events preserve authorized caches and audience frames reject identifier payloads"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__events-audience.test.execution.json",
+          "sha256": "d97fe3fd7d7b592c535d5b5403eff96abb5954c3c5858490137f2dc897072fa9"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "packages/db/src/group-participation-policy.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "A04",
       "coverage": "partial",
-      "gaps": [
-        "global inbox counts not leaking across switches are not asserted",
-        "authorized-conversation stability under focus is not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/db/src/account-inbox.ts"
-        }
-      ],
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Directory and inbox keys sit outside the per-workspace prefix and survive switches."
+      },
+      "gaps": ["global inbox counts not leaking across switches are not asserted"],
       "repoEvidence": [
         {
           "kind": "test-reference",
@@ -727,57 +1424,136 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__account-directory-keys.test.execution.json",
-          "sha256": "0c19ae76f01bef953e8f2200b5bf6145d4a5d87feeac1ea4e5849daa60a4bb32"
+          "sha256": "f5ff587b5e85c0c8c11295b9208d54e043578480eda0b39bb5a7b4a862945c97"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__account-directory-pages.test.execution.json",
-          "sha256": "dedec35746c8b69cc9be41fa91257a84e78d4e2d78b9a09af1ca21df8cdc2c5b"
+          "sha256": "8a90f103256f1b1131cace1c8804bcecacc868581a20d1cadc7970867957edc8"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/db/src/account-inbox.ts"
+        }
+      ]
     },
     {
       "id": "A05",
       "coverage": "partial",
-      "gaps": ["same-name Agents from different workspaces are not tested"],
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Same-name Agents are separated by workspace-qualified identity in data, policy, grant and UI models."
+      },
+      "gaps": ["dispatch to the correct same-name Agent is not tested end to end"],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/data/tests/unit/addressed-turns.test.ts",
+          "name": "same-name Agents from different workspaces stay separate rows by qualified identity"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/unit/group-participation-policy.test.ts",
+          "name": "distinguishes same-name Agents by their workspace-qualified identity"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/unit/group-grant-issuance.test.ts",
+          "name": "same-named Agents in different workspaces get different grant ids"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/group-audience-model.test.ts",
+          "name": "same-named Agents are told apart by workspace, and by short id when the workspace is the same"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__addressed-turns.test.execution.json",
+          "sha256": "af2bc47eeba4bbeeea92bbaabff627b6a142b85e1f20d979650d0ca99c22d20e"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__group-participation-policy.test.execution.json",
+          "sha256": "4b737e56eb62006896fa2810f3d6ec15d902252c7087f198e65202ba8a3cfc82"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__group-grant-issuance.test.execution.json",
+          "sha256": "e86633803a592e54bc5c76643fc0c824beb7539ffc2802eecf03c55fd1ae73c0"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__group-audience-model.test.execution.json",
+          "sha256": "6c52dd407613c5825d4e8533f6e7a780827b6d56ca8e76a55cabb3bfaae8def6"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "packages/db/src/conversations.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "A06",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Candidate listing never reports enlistment authority; DB-backed route suites deny enlistment without authority."
+      },
       "gaps": [
-        "invitation without enlistment authority is not tested; the group test covers grant revocation metadata only"
+        "enlistment refusal without authority: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
       ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/group-agent-candidates.test.ts",
+          "name": "never reports enlistment authority and never carries a grant identity"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/integration/group-channel-routes.test.ts",
+          "name": "an unrelated host owner cannot enlist a foreign Agent or learn its source identity"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__group-agent-candidates.test.execution.json",
+          "sha256": "5f9e2cc564c9f9177b8976dd19160a217a7ae34fc567958e8e6ab6f979dbfa06"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "packages/db/src/group-participation-policy.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "A07",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Audience change erases caches and late publication is held, in unit and DB-backed suites."
+      },
       "gaps": [
-        "participant add and remove and history policy are not tested",
-        "late publication redirect is not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/db/src/event-visibility.ts"
-        }
+        "removed and re-added Agent late result held: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
       ],
       "repoEvidence": [
         {
@@ -789,48 +1565,89 @@
         {
           "kind": "test-reference",
           "repository": "adea",
+          "path": "packages/data/tests/unit/mutations-audience.test.ts",
+          "name": "an accepted message response arriving after audience revocation cannot restore its body"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
           "path": "packages/db/tests/unit/group-participation-policy.test.ts",
           "name": "late publication holds a result whose grant has a malformed revokedAt"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/integration/group-turn-authority-journey.test.ts",
+          "name": "a removed and re-added Agent does not authorize the old work: the late result is held"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__events-audience.test.execution.json",
-          "sha256": "4e4a296146fc05a9fe1e246c9c44231f13620f5472465949e00fba9938358de2"
+          "sha256": "d97fe3fd7d7b592c535d5b5403eff96abb5954c3c5858490137f2dc897072fa9"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__mutations-audience.test.execution.json",
+          "sha256": "6c3db61569a7c38d21c093cc40bd78830381362710f6e55fd84ebc99a66e079d"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__group-participation-policy.test.execution.json",
-          "sha256": "14bf82548dfcaac14e588fe9169e7690068cfd6d8174e60e11c88c3229bbdb9a"
+          "sha256": "4b737e56eb62006896fa2810f3d6ec15d902252c7087f198e65202ba8a3cfc82"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/db/src/event-visibility.ts"
+        }
+      ]
     },
     {
       "id": "A08",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-live-run",
+        "liveRun": ["lead-turn", "child-session"],
+        "note": "Agent-to-Agent dispatch is now the lead and its children on the device; bounded dispatch is observable only in the live run."
+      },
       "gaps": ["bounded explicit dispatch with no broadcast feedback loop is not tested"],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/data/tests/unit/addressed-turns.test.ts",
+          "name": "a duplicate request, a retried response and a replay of the same turn are one row"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__addressed-turns.test.execution.json",
+          "sha256": "af2bc47eeba4bbeeea92bbaabff627b6a142b85e1f20d979650d0ca99c22d20e"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
-          "path": "apps/web/src/server/lead-turn-routes.ts"
+          "path": "apps/web/src/server/lead-turn-children.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "A09",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Exact-version artifact grants are tested at policy level; DB-backed service and route suites exist at current main."
+      },
       "gaps": [
-        "the exact-version share into a group is covered at policy level and by DB-backed service and route integration receipts (#1246, at e8b75daa); a group send path is not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/db/src/artifact-reference-policy.ts"
-        }
+        "artifact reference service and routes: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
+        "a group send path is not tested"
       ],
       "repoEvidence": [
         {
@@ -855,31 +1672,7 @@
           "kind": "test-reference",
           "repository": "adea",
           "path": "packages/db/tests/integration/artifact-reference-service.test.ts",
-          "name": "an exact live grant publishes and delivers the sanitized target only"
-        },
-        {
-          "kind": "test-reference",
-          "repository": "adea",
-          "path": "packages/db/tests/integration/artifact-reference-service.test.ts",
-          "name": "a stale version or substituted digest never matches"
-        },
-        {
-          "kind": "test-reference",
-          "repository": "adea",
-          "path": "packages/db/tests/integration/artifact-reference-service.test.ts",
-          "name": "a different audience workspace is denied even with the registered grant"
-        },
-        {
-          "kind": "test-reference",
-          "repository": "adea",
-          "path": "packages/db/tests/integration/artifact-reference-service.test.ts",
           "name": "a locator or URL alone never grants access"
-        },
-        {
-          "kind": "test-reference",
-          "repository": "adea",
-          "path": "apps/web/test/integration/artifact-reference-routes.test.ts",
-          "name": "an authorized route flow publishes and retrieves without leaking a locator"
         },
         {
           "kind": "test-reference",
@@ -891,44 +1684,63 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__artifact-reference-policy.test.execution.json",
-          "sha256": "2f831a9e6621184b8d621f5d80fda716510ae4cff4c89100293d628d822d2ee1"
-        },
-        {
-          "kind": "execution-reference",
-          "repository": "adea",
-          "path": "docs/plans/m18-evidence-runs/packages__db__tests__integration__artifact-reference-service.test.execution.json",
-          "sha256": "11df9fce3d3db820e6d8d4c4d5777f8581ec644c6ef05ccef71e63a412e55f2d"
-        },
-        {
-          "kind": "execution-reference",
-          "repository": "adea",
-          "path": "docs/plans/m18-evidence-runs/apps__web__test__integration__artifact-reference-routes.test.execution.json",
-          "sha256": "2b1ac6bd4154f04fd206617f1a4892f2092f9edef4a1b46780d3a5c56df123f2"
+          "sha256": "b09e39dadf0d38fa594197749bff81a640add0d6a3b04dd1582d42267660b4a4"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/db/src/artifact-reference-policy.ts"
+        }
+      ]
     },
     {
       "id": "A10",
       "coverage": "partial",
-      "gaps": ["Home protection and blank-workspace no-charge setup are not tested"],
-      "sourceReferences": [],
-      "repoEvidence": [],
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Protected Home and blank optional workspaces with no setup model charge are tested by DB-backed suites; the no-model-call lead is unit-tested."
+      },
+      "gaps": [
+        "Home protection and blank workspace isolation: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
+      ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/agent-profile-availability.test.ts",
+          "name": "structural lead remains setup-blocked without catalog or model calls"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/blank-workspace-isolation.test.ts",
+          "name": "an optional blank workspace inherits nothing from Home: no lead, agents, channels, or context"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/integration/protected-home-lifecycle.test.ts",
+          "name": "the protected Home is renameable, never archivable, and keeps its identity"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__agent-profile-availability.test.execution.json",
+          "sha256": "38e73ecf5b5cf728f88bcbdb87f42bd4e7272386dc04f547bf30e89fcd76d6cf"
+        }
+      ],
       "candidateEvidence": []
     },
     {
       "id": "A11",
       "coverage": "partial",
-      "gaps": [
-        "reconfiguring an Agent during an active attempt is not tested",
-        "future-version change with preserved active authority is not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "apps/web/src/server/lead-product-reader.ts"
-        }
-      ],
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Exact profile pins refuse superseded versions and stale edits."
+      },
+      "gaps": ["reconfiguring an Agent during an active device attempt is not tested"],
       "repoEvidence": [
         {
           "kind": "test-reference",
@@ -943,78 +1755,201 @@
           "name": "refuses deprecated, revoked, draft and superseded versions without resolving"
         },
         {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/agent-profile-pin.test.ts",
+          "name": "rejects caller-asserted state, malformed references and stale edits"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__agent-profile-pin.test.execution.json",
-          "sha256": "2ed1718ae3fcc72900df97ac1972adc54c70bd1ac3bbfae3c8bde4659553fa4b"
+          "sha256": "0b07784968c32cb5d7f8f84e685fcfb002f9f797c7e72853d25fb621f579db9c"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/web/src/server/lead-product-reader.ts"
+        }
+      ]
     },
     {
       "id": "A12",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "One canonical direct session inspected from Dev and Agent view (formerly Chat view) needs a rendered build."
+      },
       "gaps": [
-        "a direct session inspected from Dev and Chat as one canonical session is not tested"
+        "a direct session inspected from Dev and Agent view as one canonical session is not tested"
       ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/direct-session-model.test.ts",
+          "name": "an existing session keeps its own pin and the default never replaces it"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/workspace-lead-setup.test.ts",
+          "name": "a blocked lead never blocks a direct session: it keeps its own role and model"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__direct-session-model.test.execution.json",
+          "sha256": "1ee41d0448a61b6aa439b6a83cc66201b35f13270ec645ca8892f7a0f16c6964"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-setup.test.execution.json",
+          "sha256": "c6f846e85b0f564fdfd74ecf4b9d5c896d13443dc662a999d0e88bb3eb44729e"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "packages/workspace-ui/src/lead-model-pane.tsx"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "A13",
       "coverage": "partial",
-      "gaps": ["attach, review, hand-off and return with controller audit are not tested"],
-      "sourceReferences": [],
-      "repoEvidence": [],
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Handoff moves routing only, retains one run, and fences stale bindings."
+      },
+      "gaps": ["controller audit of attach, review, hand-off and return is not asserted"],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/project-session-handoff-journey.test.ts",
+          "name": "view transfer moves routing only and retains one run across reload"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/project-session-handoff-journey.test.ts",
+          "name": "stale generations, versions, and foreign bindings are fenced, not applied"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__project-session-handoff-journey.test.execution.json",
+          "sha256": "8518044c86e3dcfa0e24f023c70634e0c2a884c0cccd8564f2be593047a71c0e"
+        }
+      ],
       "candidateEvidence": []
     },
     {
       "id": "A14",
       "coverage": "partial",
-      "gaps": [
-        "writer lease and conflict handling are not tested",
-        "dirty cleanup refusal is not tested in a worktree-writer scenario"
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Worktree leases, idempotent creation and dirty-cleanup refusal are unit-tested on the desktop shell."
+      },
+      "gaps": ["two concurrent writers on one worktree are not tested"],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/worktree-service.test.ts",
+          "name": "happy path: isolated worktree + terminal lease, primary untouched"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/worktree-service.test.ts",
+          "name": "an idempotency key prevents duplicate worktrees after a retry"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/worktree-cleanup-preview.test.ts",
+          "name": "a dirty worktree is classified dirty and blocked; the plan stays narrowable"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__worktree-service.test.execution.json",
+          "sha256": "cecf75fa5d3122795bc53715222340a6e366925147d162e8daa615aa04ce2d8b"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__worktree-cleanup-preview.test.execution.json",
+          "sha256": "57267c65e18c3245568382297cfa3df602bd7a0e375b0774d6a997b93a0a1d7e"
+        }
       ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "apps/desktop/shell/src/dev-runtime/resources/policy.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "A15",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-live-run",
+        "liveRun": ["lead-turn", "child-session"],
+        "note": "The lead and its children run in the device pi-host; admitting two children while the human keeps talking is shown only in the live run."
+      },
       "gaps": ["admitting two children while receiving human input is not tested"],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-lead-turn.test.ts",
+          "name": "each step relays the machine signed answers to Adea in order"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/lead-turn-relay.test.ts",
+          "name": "answers about several children are kept per child and given to the call about that child"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
+          "sha256": "af49cdb64c69613cfb7c6c3d57354eb1786c2c4d1a57cf76dfd6b917e4ef1852"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-relay.test.execution.json",
+          "sha256": "9c357b00e820a9f0f1ddf0d452a6e7976da925009fe55df62e6b324f12011e21"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
-          "path": "apps/web/src/server/lead-turn-runtime.ts"
+          "path": "apps/web/src/server/lead-turn-relay.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "A16",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "Crash boundaries are now in the device pi-host (control-plane); a crash at admission, child send, outcome and publication needs a packaged candidate fault run."
+      },
       "gaps": [
-        "crashes at child-send, outcome and publication boundaries are not tested",
-        "duplicate-announcement suppression is not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "apps/web/src/server/lead-turn-runtime.ts"
-        }
+        "crashes at child-send, outcome and publication boundaries are not tested against the device pi-host",
+        "one outcome per child under replay: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
       ],
       "repoEvidence": [
         {
@@ -1024,31 +1959,85 @@
           "name": "lost acknowledgement recovers actual binding after preparation expires without start or funding"
         },
         {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-child-publications.test.ts",
+          "name": "two first deliveries on separate connections commit one logical outcome"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-runtime.test.execution.json",
-          "sha256": "21c103036ca18b219e2d68a04fab3873f38835ec0e52698aa672b34e3f6d60ea"
+          "sha256": "febee2af2d5a42f2db03bead128d46e061cf8aa29b734383ba3b21e20483a444"
         }
       ],
-      "candidateEvidence": []
-    },
-    {
-      "id": "A17",
-      "coverage": "partial",
-      "gaps": ["aborting the lead with a queued child completion is not tested"],
-      "sourceReferences": [],
-      "repoEvidence": [],
-      "candidateEvidence": []
-    },
-    {
-      "id": "A18",
-      "coverage": "partial",
-      "gaps": ["new-attempt fencing against a late old-attempt event is not tested"],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "apps/web/src/server/lead-turn-runtime.ts"
         }
+      ]
+    },
+    {
+      "id": "A17",
+      "coverage": "partial",
+      "disposition": {
+        "state": "needs-live-run",
+        "liveRun": ["child-session", "child-cancel"],
+        "note": "Retained child outcomes are kept separately from the lead; the live run shows a child outcome surviving an aborted lead."
+      },
+      "gaps": ["aborting the lead with a queued child completion is not tested"],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/lead-turn-children.test.ts",
+          "name": "child reads preserve completed lead and separate retained child outcome; no effect is invoked"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-lead-turn.test.ts",
+          "name": "finished children are delivered with the page and one publication per published child"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-child-publications.test.ts",
+          "name": "an independent child completes after the lead is still running; one message/event/receipt survives replay"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-children.test.execution.json",
+          "sha256": "4acc0cf33f1cb6874ab84093d6c173acbba1b915b21cd47b63bdc7fbba0a6440"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-lead-turn.test.execution.json",
+          "sha256": "af49cdb64c69613cfb7c6c3d57354eb1786c2c4d1a57cf76dfd6b917e4ef1852"
+        }
+      ],
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/web/src/server/lead-turn-children.ts"
+        }
+      ]
+    },
+    {
+      "id": "A18",
+      "coverage": "partial",
+      "disposition": {
+        "state": "needs-live-run",
+        "liveRun": ["lead-turn", "child-cancel"],
+        "note": "Truthful cancel state is unit-tested; the cancel then retry on the device is shown in the live run."
+      },
+      "gaps": [
+        "new-attempt fencing against a late old-attempt event from the device is not tested"
       ],
       "repoEvidence": [
         {
@@ -1064,50 +2053,76 @@
           "name": "cancel keeps the acknowledged cancelling state until observed termination"
         },
         {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/lead-turn-state.test.ts",
+          "name": "failed cancellation preserves observed runtime state and cannot claim completion"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-runtime.test.execution.json",
-          "sha256": "21c103036ca18b219e2d68a04fab3873f38835ec0e52698aa672b34e3f6d60ea"
+          "sha256": "febee2af2d5a42f2db03bead128d46e061cf8aa29b734383ba3b21e20483a444"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "086fa11b7db3ba44fa48ec50c8e2b3208abb3e4551909360c967118ed7e7a835"
+          "sha256": "958f02b99c7c32a4241005e29b2f491db47c934707911acf0903d3594b477f6f"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/web/src/server/lead-turn-runtime.ts"
+        }
+      ]
     },
     {
       "id": "A19",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "Tool approval pending across restart, expiry or changed input runs in the device pi-host and needs a packaged run with a restart."
+      },
       "gaps": [
         "approval pending across restart, expiry or changed input is not tested for lead work"
-      ],
-      "sourceReferences": [],
-      "repoEvidence": [],
-      "candidateEvidence": []
-    },
-    {
-      "id": "A20",
-      "coverage": "partial",
-      "gaps": [
-        "a crash after an external write before a local receipt is not tested",
-        "same-effect identity under reconciliation is not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "apps/web/src/server/lead-turn-sdk-adapter.ts"
-        }
       ],
       "repoEvidence": [
         {
           "kind": "test-reference",
           "repository": "adea",
-          "path": "apps/web/test/lead-turn-sdk-adapter.test.ts",
-          "name": "candidate adapter rejects wrong workspace, substituted transport principal and changed retry key"
+          "path": "apps/desktop/tests/dev-runtime-computeruse.test.ts",
+          "name": "expired consent records stop admitting input"
         },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/dev-runtime-computeruse.test.ts",
+          "name": "activation refuses a consent bound to another lane or generation"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-computeruse.test.execution.json",
+          "sha256": "4634aa0b5755fbc87dccbb82b550b95f6520fd3723e09cc89e312a05314bff27"
+        }
+      ],
+      "candidateEvidence": []
+    },
+    {
+      "id": "A20",
+      "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "External effects run on the device; a crash after an external write before the local receipt needs a packaged candidate fault run."
+      },
+      "gaps": [
+        "a crash after an external write before a local receipt is not tested",
+        "same-effect identity under reconciliation on the device is not tested"
+      ],
+      "repoEvidence": [
         {
           "kind": "test-reference",
           "repository": "adea",
@@ -1115,68 +2130,126 @@
           "name": "unknown transport outcome stays pending and cancel acknowledgement is not cancellation"
         },
         {
-          "kind": "execution-reference",
+          "kind": "test-reference",
           "repository": "adea",
-          "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-sdk-adapter.test.execution.json",
-          "sha256": "fd4a1e3873d2fde37c8fc3d9fdf3d7aed90e7ab94d79aa55a6422d22cb58e741"
+          "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+          "name": "A31 uncertain dispatch keeps its evidence, reconciles by binding and is never redispatched"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-runtime.test.execution.json",
-          "sha256": "21c103036ca18b219e2d68a04fab3873f38835ec0e52698aa672b34e3f6d60ea"
+          "sha256": "febee2af2d5a42f2db03bead128d46e061cf8aa29b734383ba3b21e20483a444"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/web/src/server/lead-turn-runtime.ts"
+        }
+      ]
     },
     {
       "id": "A21",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Harness capabilities and degraded states are shown truthfully, never substituted."
+      },
       "gaps": [
-        "truthful degraded display for an adapter lacking resume, usage or confirmed cancel is not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/dev-view/src/agents/harness-status-model.ts"
-        }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
-    },
-    {
-      "id": "A22",
-      "coverage": "partial",
-      "gaps": ["subscription quota exhaustion and auth-mode change are not tested"],
-      "sourceReferences": [],
-      "repoEvidence": [],
-      "candidateEvidence": []
-    },
-    {
-      "id": "A23",
-      "coverage": "partial",
-      "gaps": [
-        "device offline waiting state and revalidation on reconnect are not tested",
-        "revoked target generation is not tested end to end"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/db/src/runtime-node-delivery.ts"
-        }
+        "missing resume, usage or confirmed cancel for a specific native adapter is not asserted"
       ],
       "repoEvidence": [
         {
           "kind": "test-reference",
           "repository": "adea",
-          "path": "packages/data/tests/unit/mutations-audience.test.ts",
-          "name": "late channel and read-state mutations cannot recreate revoked cache entries"
+          "path": "packages/dev-view/tests/harness-status-model.test.ts",
+          "name": "names known capabilities and keeps unknown ones readable"
         },
         {
           "kind": "test-reference",
           "repository": "adea",
-          "path": "packages/api-client/tests/unit/runtime-node-delivery.test.ts",
-          "name": "outbound node pulls carry only signed proof and never user credentials or redirects"
+          "path": "packages/dev-view/tests/harness-status-model.test.ts",
+          "name": "a working run with no ready connection flags the terminal fallback"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/dev-view/tests/harness-status-model.test.ts",
+          "name": "a device default that is not usable here is reported missing, never substituted"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__dev-view__tests__harness-status-model.test.execution.json",
+          "sha256": "c63a2a7eaaf75de185b0907b61fada8299405eff5120274e6061e1fcb1908943"
+        }
+      ],
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/dev-view/src/agents/harness-status-model.ts"
+        }
+      ]
+    },
+    {
+      "id": "A22",
+      "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "Subscription quota exhaustion and auth-mode change need a signed-in native subscription on a packaged build."
+      },
+      "gaps": ["subscription quota exhaustion and auth-mode change are not tested"],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/dev-view/tests/harness-status-model.test.ts",
+          "name": "auth-required, ineligible and disabled installations cannot become a default"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__dev-view__tests__harness-status-model.test.execution.json",
+          "sha256": "c63a2a7eaaf75de185b0907b61fada8299405eff5120274e6061e1fcb1908943"
+        }
+      ],
+      "candidateEvidence": []
+    },
+    {
+      "id": "A23",
+      "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Without an approved relay session nothing reaches the machine; a revoked or different primary device is refused; signed node pulls carry no user credentials."
+      },
+      "gaps": ["the waiting state while the device is offline is not asserted in rendered UI"],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-session.test.ts",
+          "name": "after pinning, a session refuses another primary device, an older keyring and a revoked key"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/pi-device-relay.test.ts",
+          "name": "a machine connects only with its own node key, for its own workspace, on the relay audience"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "refuses a revoked node, an unsigning deployment, and any malformed answer"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/data/tests/unit/mutations-audience.test.ts",
+          "name": "late channel and read-state mutations cannot recreate revoked cache entries"
         },
         {
           "kind": "test-reference",
@@ -1187,36 +2260,52 @@
         {
           "kind": "execution-reference",
           "repository": "adea",
-          "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__mutations-audience.test.execution.json",
-          "sha256": "fedaf52274998a14cc065717278d57ed5d3f6ba809fc71b8f1d33cde11cf48ea"
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-session.test.execution.json",
+          "sha256": "dfa9109395599a27f4d686066e587cd7cf97c57742cb30d482f19c0b139ed520"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
-          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__runtime-node-delivery.test.execution.json",
-          "sha256": "1bddd00403a20ef701a9d3a863a3463dd1e4267fddd5c023a65a0fe9e661fe48"
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__pi-device-relay.test.execution.json",
+          "sha256": "9b4ffe4041681bc99a9de4ad4309cb6d38d7af90b13b0258ec7130e4c0cc5ef5"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
+          "sha256": "5ef76651d30658d99979a7867007e05c8540bb5aa615437e61864d5ff50cdc52"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__mutations-audience.test.execution.json",
+          "sha256": "6c3db61569a7c38d21c093cc40bd78830381362710f6e55fd84ebc99a66e079d"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__types__tests__runtime-node-delivery.test.execution.json",
-          "sha256": "7cad99a04e8a4bbfd9b9c15d9b8ae96bedf7088cfbb443cde2c6f886aac21078"
+          "sha256": "677c4d3fa4ea7a018e8262bf1f03a3d94384c5ac62968125b2d15989f4fb031c"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/api-client/src/relay-session.ts"
+        }
+      ]
     },
     {
       "id": "A24",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "Slow streams, two tabs and reconnect during a deployment need a running build and a deployment."
+      },
       "gaps": [
         "slow stream and two-tab convergence are not tested",
         "reconnect during deployment is not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/data/src/events.ts"
-        }
       ],
       "repoEvidence": [
         {
@@ -1235,55 +2324,99 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__data__tests__unit__events-audience.test.execution.json",
-          "sha256": "4e4a296146fc05a9fe1e246c9c44231f13620f5472465949e00fba9938358de2"
+          "sha256": "d97fe3fd7d7b592c535d5b5403eff96abb5954c3c5858490137f2dc897072fa9"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "086fa11b7db3ba44fa48ec50c8e2b3208abb3e4551909360c967118ed7e7a835"
+          "sha256": "958f02b99c7c32a4241005e29b2f491db47c934707911acf0903d3594b477f6f"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/data/src/events.ts"
+        }
+      ]
     },
     {
       "id": "A25",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "Screen reader, keyboard, zoom and reduced motion need a rendered build."
+      },
       "gaps": [
         "screen reader, keyboard, zoom and reduced-motion checks are not asserted by a test"
       ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/dev-view/tests/harness-status-model.test.ts",
+          "name": "every run state has a full accessible label"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__dev-view__tests__harness-status-model.test.execution.json",
+          "sha256": "c63a2a7eaaf75de185b0907b61fada8299405eff5120274e6061e1fcb1908943"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "scripts/audit-a11y-dev-view.mjs"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "A26",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-live-run",
+        "liveRun": ["cap-and-alert", "child-session"],
+        "note": "The covered limit is the on-device $25 cap with a $10 alert (control-plane #1469); the live run must exhaust it with children running."
+      },
       "gaps": [
-        "no budget reservation, child allocation or per-request enforcement exists in merged source or tests",
-        "budget exhaustion by concurrent children, retries or compaction is not tested"
+        "cap enforcement is in the device pi-host (control-plane #1469); this repository only configures it",
+        "budget exhaustion by concurrent children, retries or compaction is not tested here"
       ],
-      "sourceReferences": [],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "configures the host on loopback with public settings only, and pipes the secrets"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
+          "sha256": "5ef76651d30658d99979a7867007e05c8540bb5aa615437e61864d5ff50cdc52"
+        }
+      ],
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/pi-device/host.ts"
+        }
+      ]
     },
     {
       "id": "A27",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Workspace purge retention and portable export audience are tested; export routes are DB-backed."
+      },
       "gaps": [
-        "offline executor delete and export with retained evidence is not tested",
-        "portable authorized export is not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "apps/desktop/shell/src/workspace-local-data.ts"
-        }
+        "offline executor delete with retained evidence is not tested",
+        "portable authorized export: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
       ],
       "repoEvidence": [
         {
@@ -1299,86 +2432,119 @@
           "name": "permanent deletion requires the current name and a positive version"
         },
         {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/integration/portable-export-authenticated-path.test.ts",
+          "name": "each requester receives only the audience they hold, with no credential, ciphertext, locator or native reference"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__workspace-local-data.test.execution.json",
-          "sha256": "4293860ed305724e26e2d14dfa15e94314452a261f93b1e04436f7c290f5947f"
+          "sha256": "0e1dc23a33016a0880ce29f00ac09b8b775d43fc1db56c59b4cb311fbbc01ed8"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__workspace-deletion.test.execution.json",
-          "sha256": "54bb577ec203da586ba3bec7e8ab09e5b45639833ddb5c5288390b81b11c5ec0"
+          "sha256": "fa2c38141a1f977cf4642e8e902cc8fe5478e2abb508e37ba2e7ff0bc5107514"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/workspace-local-data.ts"
+        }
+      ]
     },
     {
       "id": "A28",
       "coverage": "partial",
+      "disposition": {
+        "state": "superseded",
+        "supersededBy": [
+          {
+            "repository": "adea-ai/control-plane",
+            "number": 1478,
+            "url": "https://github.com/adea-ai/control-plane/pull/1478",
+            "title": "feat(sdk)!: retire the LangGraph runtime, graph operations and checkpoint schema"
+          },
+          {
+            "repository": "adea-ai/control-plane",
+            "number": 1489,
+            "url": "https://github.com/adea-ai/control-plane/pull/1489",
+            "title": "refactor(cloud)!: retire the workflow worker and the cloud Restate path"
+          }
+        ],
+        "note": "The graph path was retired outright rather than replaced by a typed JSON artifact workflow: the LangGraph runtime, graph operations and checkpoint schema and the cloud Restate path were removed."
+      },
       "gaps": [
-        "no typed JSON artifact workflow runtime was located in packages or apps at the pinned SHA"
+        "superseded: LangGraph retired by control-plane #1478 and the Restate workflow worker by #1489; no graph path remains to replace"
       ],
-      "sourceReferences": [],
       "repoEvidence": [],
       "candidateEvidence": []
     },
     {
       "id": "A29",
       "coverage": "partial",
-      "gaps": [
-        "resume after a version change or revocation is not tested",
-        "the test pins provenance only, not resumption"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "apps/web/src/server/lead-product-reader.ts"
-        }
-      ],
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "The device pi-host is pinned by release and digest; resuming pinned work after a pi-host version change needs a packaged candidate upgrade."
+      },
+      "gaps": ["resume after a pi-host version change or revocation is not tested"],
       "repoEvidence": [
         {
           "kind": "test-reference",
           "repository": "adea",
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "the pin names one workspace release and its sha256, or pins nothing"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "downloads the pinned release asset and keeps it only at the pinned digest"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
           "path": "apps/web/test/lead-product-reader.test.ts",
-          "name": "fresh canonical evidence pins original actor/audience/profile and has a stable bounded intent expiry"
+          "name": "intent evidence pins the original actor and profile, with a stable bounded expiry"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
+          "sha256": "5ef76651d30658d99979a7867007e05c8540bb5aa615437e61864d5ff50cdc52"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-product-reader.test.execution.json",
-          "sha256": "d135d950b8f09d3c851a820ffde84beb269ba15a7ddaf913e8a9713cf31ff3ac"
+          "sha256": "40f54d9dc6c4ed1efa44f6fcb80fd1f3386bfe620055df54a58ebe1825baea27"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/pi-device/pi-host-pin.json"
+        }
+      ]
     },
     {
       "id": "A30",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Archived lead history and migration comparisons are tested; the historical suites are DB-backed."
+      },
       "gaps": [
-        "no archived or participant-only channel fixture",
-        "read-state and link preservation are not compared",
-        "legacy-user denial exists only as comparator findings"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/db/src/migration-snapshot-comparator.ts"
-        }
+        "archived history and denied users: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map",
+        "read-state and link preservation are not compared"
       ],
       "repoEvidence": [
-        {
-          "kind": "test-reference",
-          "repository": "adea",
-          "path": "packages/db/tests/unit/migration-snapshot-comparator.test.ts",
-          "name": "a record present before and absent after is a missing record"
-        },
-        {
-          "kind": "test-reference",
-          "repository": "adea",
-          "path": "packages/db/tests/unit/migration-snapshot-comparator.test.ts",
-          "name": "an auth identity resolving to a different user is a remapped record"
-        },
         {
           "kind": "test-reference",
           "repository": "adea",
@@ -1386,61 +2552,151 @@
           "name": "a channel widened from participants to workspace visibility is widened access"
         },
         {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-historical.test.ts",
+          "name": "A30 a removed participant or a removed membership loses observation, recovery and cancellation of archived history"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+          "name": "A30 archival denies every new effect while retained history stays readable"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__db__tests__unit__migration-snapshot-comparator.test.execution.json",
-          "sha256": "5c95d1b16f201835f6b5994212ddd4ab945048e4315430efc9344a1b026a841c"
+          "sha256": "b41b9d3f743da7bc0b2e18eaa35be5d9974a6ea1daa26aea320e6953bdb45b75"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/db/src/migration-snapshot-comparator.ts"
+        }
+      ]
     },
     {
       "id": "A31",
       "coverage": "partial",
-      "gaps": ["rollback with active new and old work and uncertain effects is not tested"],
-      "sourceReferences": [],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "One fenced owner per attempt and no redispatch of uncertain work are tested by DB-backed suites."
+      },
+      "gaps": [
+        "fencing and reconciliation: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
+      ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+          "name": "A31 fencing a prepared admission blocks new dispatch and keeps the prepared record intact"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+          "name": "A31 uncertain dispatch keeps its evidence, reconciles by binding and is never redispatched"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-historical.test.ts",
+          "name": "A31 a current participant reconciles an archived uncertain dispatch by binding and observation, and never by redispatch"
+        }
+      ],
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/web/src/server/lead-product-reader.ts"
+        }
+      ]
     },
     {
       "id": "A32",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-packaged-candidate",
+        "note": "The removals landed (adea #1818; control-plane #1478, #1489, #1504); \"all supported workflows pass\" needs a packaged candidate run of the remaining workflows."
+      },
       "gaps": [
-        "no LangGraph references were found in packages or apps at the pinned SHA; removal of Cloud services is not evidenced",
-        "readability of historical evidence is not tested"
+        "no workflow suite has run against a packaged candidate after the removals",
+        "historical lead turns stay readable: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
       ],
-      "sourceReferences": [],
-      "repoEvidence": [],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-historical.test.ts",
+          "name": "A30 an archived uncertain dispatch is readable through every canonical read API by a current participant"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turns-recent.test.ts",
+          "name": "a member reads the newest turns first, bounded by the limit; an outsider reads none"
+        }
+      ],
       "candidateEvidence": []
     },
     {
       "id": "A33",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Lead management tools route through the shared operation with exact-call authority and confirmations."
+      },
       "gaps": [
-        "lead-tool management of configuration, memory, projects, worktrees and sessions is not tested",
-        "UI and lead paths sharing one policy are not tested"
+        "memory, projects, worktrees and sessions are not each exercised through the lead path"
       ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/lead-management-tools.test.ts",
+          "name": "a current exact-call bound decision routes through the shared operation"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/lead-management-tools.test.ts",
+          "name": "workspace archive binds explicit confirmation before invoking the shared operation"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/lead-management-tools.test.ts",
+          "name": "missing, unresolved or throwing authority fails closed before any operation"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-management-tools.test.execution.json",
+          "sha256": "9289601b22d7bdc3d74240fa5c1e5a5a6c691f72cb1db57ee1fe8bee28eb7beb"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "apps/desktop/shell/src/memory/store.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "A34",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Setup blocks before inference with a remedy, and a blocked lead never blocks direct native work."
+      },
       "gaps": [
-        "direct native work remaining available is not tested",
-        "no native child signed-in fixture exists"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "apps/web/src/server/lead-turn-runtime.ts"
-        }
+        "no native child signed-in fixture exists",
+        "direct session while the lead is blocked: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
       ],
       "repoEvidence": [
         {
@@ -1448,6 +2704,12 @@
           "repository": "adea",
           "path": "apps/web/test/agent-profile-availability.test.ts",
           "name": "structural lead remains setup-blocked without catalog or model calls"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/workspace-lead-setup.test.ts",
+          "name": "a blocked lead never blocks a direct session: it keeps its own role and model"
         },
         {
           "kind": "test-reference",
@@ -1462,57 +2724,64 @@
           "name": "revoked or expired funding at confirmation time never dispatches"
         },
         {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-setup-blocked-independence.test.ts",
+          "name": "a direct session with another agent runs while the lead is blocked and creates no lead turn"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__agent-profile-availability.test.execution.json",
-          "sha256": "c3bd71102cb34624f09fdff72bbb381b086a5bec9d82c5837ca7bd8dae33480a"
+          "sha256": "38e73ecf5b5cf728f88bcbdb87f42bd4e7272386dc04f547bf30e89fcd76d6cf"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__workspace-lead-setup.test.execution.json",
+          "sha256": "c6f846e85b0f564fdfd74ecf4b9d5c896d13443dc662a999d0e88bb3eb44729e"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-state.test.execution.json",
-          "sha256": "211d00aae21127d0283cd1dc9a44cf60af56b39c2dd1cf2400787e1e82852779"
+          "sha256": "944757074b668ebd56959eeb07bf2b323844be4f5876c32bb2828bfec0e07a18"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "086fa11b7db3ba44fa48ec50c8e2b3208abb3e4551909360c967118ed7e7a835"
+          "sha256": "958f02b99c7c32a4241005e29b2f491db47c934707911acf0903d3594b477f6f"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/workspace-ui/src/lead-model-pane.tsx"
+        }
+      ]
     },
     {
       "id": "A35",
       "coverage": "partial",
-      "gaps": [
-        "human and lead permanent-deletion paths are not both tested to fail closed",
-        "trusted cleanup verification prerequisite is not directly tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "apps/web/src/lib/desktop-workspace-deletion.ts"
-        }
-      ],
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Permanent deletion is gated on verified local cleanup."
+      },
+      "gaps": ["the lead permanent-deletion path is not tested to fail closed"],
       "repoEvidence": [
         {
           "kind": "test-reference",
           "repository": "adea",
           "path": "apps/web/test/desktop-workspace-deletion.test.ts",
-          "name": "unsupported external cleanup preserves the root and asks the shell to cancel only after cloud proof"
+          "name": "retains the cloud root until local cleanup is verified, then finalizes and does not wrap twice"
         },
         {
           "kind": "test-reference",
           "repository": "adea",
           "path": "apps/web/test/desktop-workspace-deletion.test.ts",
           "name": "restart retry preserves unverified pending receipts and never asks cloud to finalize"
-        },
-        {
-          "kind": "test-reference",
-          "repository": "adea",
-          "path": "apps/web/test/desktop-workspace-deletion.test.ts",
-          "name": "retains the cloud root until local cleanup is verified, then finalizes and does not wrap twice"
         },
         {
           "kind": "test-reference",
@@ -1524,57 +2793,155 @@
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__desktop-workspace-deletion.test.execution.json",
-          "sha256": "a03a94b871d7f5da5e808343c95e70a069e022b41c07959da26efa50f0e47469"
+          "sha256": "f89c057eda31a085502637055c79775b939745140b0ab58a109e86e560a84a2f"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__workspace-deletion.test.execution.json",
-          "sha256": "54bb577ec203da586ba3bec7e8ab09e5b45639833ddb5c5288390b81b11c5ec0"
+          "sha256": "fa2c38141a1f977cf4642e8e902cc8fe5478e2abb508e37ba2e7ff0bc5107514"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/web/src/lib/desktop-workspace-deletion.ts"
+        }
+      ]
     },
     {
       "id": "A36",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-live-run",
+        "liveRun": ["relay-approval"],
+        "note": "History from another device is read through the end-to-end relay once the primary device approves the session; no new native history sync."
+      },
       "gaps": [
-        "native cross-device history sync absence and supported-state reconnect are not tested"
+        "reading history from a second device after relay approval is not tested in a running build",
+        "pre-fence projection unchanged: DB-backed integration suite cited as source text only; its receipt needs a disposable database (docs/plans/m18-evidence-manifest.md) and was not run for this map"
       ],
-      "sourceReferences": [],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-session.test.ts",
+          "name": "a session is approved once its person compares both fingerprints, then seals end to end"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/web/test/pi-device-relay.test.ts",
+          "name": "sessions ask the primary device for approval; each member sees only their own requests"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/machine-lead-turns.test.ts",
+          "name": "a settled, published turn is read from Adea alone"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/db/tests/integration/lead-turn-rollback.test.ts",
+          "name": "A36 the pre-fence projection is unchanged by the fence and every new column stays nullable"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-session.test.execution.json",
+          "sha256": "dfa9109395599a27f4d686066e587cd7cf97c57742cb30d482f19c0b139ed520"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__web__test__pi-device-relay.test.execution.json",
+          "sha256": "9b4ffe4041681bc99a9de4ad4309cb6d38d7af90b13b0258ec7130e4c0cc5ef5"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__machine-lead-turns.test.execution.json",
+          "sha256": "7f08a22ba721cf128f7092394bd5617b1090b0200433ca0974e2e5a27a2e3fb9"
+        }
+      ],
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/api-client/src/relay-session.ts"
+        }
+      ]
     },
     {
       "id": "A37",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Desktop dev-runtime consent and deny policy are enforced before effect."
+      },
       "gaps": [
         "native hooks, MCP, shell and network effects with changed configuration are not tested",
-        "post-hoc events as insufficient evidence are not tested"
+        "pi-host tool policy lives in control-plane and is not re-verified here"
       ],
+      "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/dev-runtime-computeruse.test.ts",
+          "name": "close is the kill switch: consent drops and nothing is admitted"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/dev-runtime-computeruse.test.ts",
+          "name": "pending consent prompt refuses with the request remediation"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/dev-runtime-deny-policy.test.ts",
+          "name": "credential stores are denied anywhere in the tree, not only under $HOME"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-computeruse.test.execution.json",
+          "sha256": "4634aa0b5755fbc87dccbb82b550b95f6520fd3723e09cc89e312a05314bff27"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-deny-policy.test.execution.json",
+          "sha256": "84791e0fc22b77716d34f3becd7e87f5c64dbbbeac134f3decc34cef095ba2bb"
+        }
+      ],
+      "candidateEvidence": [],
       "sourceReferences": [
         {
           "repository": "adea",
           "path": "apps/desktop/shell/src/dev-runtime/computeruse/consent-gate.ts"
         }
-      ],
-      "repoEvidence": [],
-      "candidateEvidence": []
+      ]
     },
     {
       "id": "A38",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "pi-host secrets go over stdin once, never into the environment or onto disk; credential stores are denied to agents."
+      },
       "gaps": [
-        "secret exclusion from recovery, export, logs and context preparation is not tested",
-        "reusable credentials in checkpoints and ordinary events are not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "apps/desktop/shell/src/dev-runtime/vault.ts"
-        }
+        "secret exclusion from recovery, export, logs and model context preparation in pi-host is not tested here"
       ],
       "repoEvidence": [
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device.test.ts",
+          "name": "configures the host on loopback with public settings only, and pipes the secrets"
+        },
         {
           "kind": "test-reference",
           "repository": "adea",
@@ -1588,41 +2955,61 @@
           "name": "detaches reverse account-profile links but preserves reusable credentials and sibling bindings"
         },
         {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-session.test.ts",
+          "name": "the SDK fetch reaches the machine sealed, and only its own answer comes back"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device.test.execution.json",
+          "sha256": "5ef76651d30658d99979a7867007e05c8540bb5aa615437e61864d5ff50cdc52"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__dev-runtime-deny-policy.test.execution.json",
-          "sha256": "93170384303174e6f7e3072111285437d51307c4ff534417e4d8be03f53bc109"
+          "sha256": "84791e0fc22b77716d34f3becd7e87f5c64dbbbeac134f3decc34cef095ba2bb"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__workspace-local-data.test.execution.json",
-          "sha256": "4293860ed305724e26e2d14dfa15e94314452a261f93b1e04436f7c290f5947f"
+          "sha256": "0e1dc23a33016a0880ce29f00ac09b8b775d43fc1db56c59b4cb311fbbc01ed8"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-session.test.execution.json",
+          "sha256": "dfa9109395599a27f4d686066e587cd7cf97c57742cb30d482f19c0b139ed520"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/pi-device/host.ts"
+        },
+        {
+          "repository": "adea",
+          "path": "apps/desktop/shell/src/dev-runtime/vault.ts"
+        }
+      ]
     },
     {
       "id": "A39",
       "coverage": "partial",
+      "disposition": {
+        "state": "needs-live-run",
+        "liveRun": ["lead-turn"],
+        "note": "Connecting a provider key on the device and running a lead turn with the resolved model and funding is the closing evidence."
+      },
       "gaps": [
-        "harness and location eligibility with workspace grants is not tested in the rendered picker",
-        "resolved model and funding display is not verified in rendered UI",
-        "the connect-provider flow is not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "packages/workspace-ui/src/lead-model-pane.tsx"
-        }
+        "only OpenAI keys are held by the local pi-host; other providers still go to the cloud connection path",
+        "resolved model and funding display is not verified in rendered UI"
       ],
       "repoEvidence": [
-        {
-          "kind": "test-reference",
-          "repository": "adea",
-          "path": "packages/workspace-ui/tests/unit/lead-model-state.test.ts",
-          "name": "selection requires a listed active ready model with complete model metadata"
-        },
         {
           "kind": "test-reference",
           "repository": "adea",
@@ -1632,37 +3019,75 @@
         {
           "kind": "test-reference",
           "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/direct-session-model.test.ts",
+          "name": "an explicit per-session choice wins over the default and is checked on its own"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-model-connections.test.ts",
+          "name": "lists the machine connections for the Pi Durable target, projected for the product"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
           "path": "packages/api-client/tests/unit/model-connections.test.ts",
-          "name": "model metadata methods reuse canonical auth and encode workspace without provider secrets"
+          "name": "an approved relay routes one workspace’s model metadata to its machine"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "apps/desktop/tests/pi-device-local-credentials.test.ts",
+          "name": "an OpenAI key goes to the loopback host only, signed by the local key"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-model-state.test.execution.json",
-          "sha256": "211d00aae21127d0283cd1dc9a44cf60af56b39c2dd1cf2400787e1e82852779"
+          "sha256": "944757074b668ebd56959eeb07bf2b323844be4f5876c32bb2828bfec0e07a18"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__direct-session-model.test.execution.json",
+          "sha256": "1ee41d0448a61b6aa439b6a83cc66201b35f13270ec645ca8892f7a0f16c6964"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
+          "sha256": "0819e79f5f614326498dc92dd217ee2e3bc17bf8b90dfd8c325665be745be59c"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__model-connections.test.execution.json",
-          "sha256": "2421a0a8643219b5955507fa00bce738819b04bd1d555603fa04cfe44d8d4780"
+          "sha256": "2d06a1432659faf564181ec4f0617db08afbf4f9376ec5fc2d6f574b9c551cba"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/apps__desktop__tests__pi-device-local-credentials.test.execution.json",
+          "sha256": "974fad793594563469e8189294b165f24d12c63176c78b184cdef04fe285da70"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "packages/workspace-ui/src/lead-model-pane.tsx"
+        }
+      ]
     },
     {
       "id": "A40",
       "coverage": "partial",
+      "disposition": {
+        "state": "repo-evidence",
+        "note": "Revoked or expired funding never dispatches; refusals keep only the readiness reason; no fallback."
+      },
       "gaps": [
-        "quota exhaustion after selection is not tested",
-        "absence of silent provider or account fallback is asserted only indirectly",
-        "reconnect remedy presentation is not tested"
-      ],
-      "sourceReferences": [
-        {
-          "repository": "adea",
-          "path": "apps/web/src/server/lead-turn-runtime.ts"
-        }
+        "quota exhaustion after selection on the device is covered by the cap live run under A26, not here"
       ],
       "repoEvidence": [
         {
@@ -1684,19 +3109,49 @@
           "name": "missing or expired preparation never persists a start or reaches inference"
         },
         {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/api-client/tests/unit/relay-model-connections.test.ts",
+          "name": "a refusal keeps only its readiness reason, and other workspaces are refused"
+        },
+        {
+          "kind": "test-reference",
+          "repository": "adea",
+          "path": "packages/workspace-ui/tests/unit/direct-session-model.test.ts",
+          "name": "an unavailable or unauthorized default blocks with its recovery path and never falls back"
+        },
+        {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__lead-turn-state.test.execution.json",
-          "sha256": "086fa11b7db3ba44fa48ec50c8e2b3208abb3e4551909360c967118ed7e7a835"
+          "sha256": "958f02b99c7c32a4241005e29b2f491db47c934707911acf0903d3594b477f6f"
         },
         {
           "kind": "execution-reference",
           "repository": "adea",
           "path": "docs/plans/m18-evidence-runs/apps__web__test__lead-turn-runtime.test.execution.json",
-          "sha256": "21c103036ca18b219e2d68a04fab3873f38835ec0e52698aa672b34e3f6d60ea"
+          "sha256": "febee2af2d5a42f2db03bead128d46e061cf8aa29b734383ba3b21e20483a444"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__api-client__tests__unit__relay-model-connections.test.execution.json",
+          "sha256": "0819e79f5f614326498dc92dd217ee2e3bc17bf8b90dfd8c325665be745be59c"
+        },
+        {
+          "kind": "execution-reference",
+          "repository": "adea",
+          "path": "docs/plans/m18-evidence-runs/packages__workspace-ui__tests__unit__direct-session-model.test.execution.json",
+          "sha256": "1ee41d0448a61b6aa439b6a83cc66201b35f13270ec645ca8892f7a0f16c6964"
         }
       ],
-      "candidateEvidence": []
+      "candidateEvidence": [],
+      "sourceReferences": [
+        {
+          "repository": "adea",
+          "path": "apps/web/src/server/lead-turn-runtime.ts"
+        }
+      ]
     }
   ]
 }

@@ -1,0 +1,185 @@
+import { expect, test } from 'bun:test'
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
+import { createRoot, createSignal } from 'solid-js'
+
+import {
+  LEAD_TURN_EVENTS_WAIT_MS,
+  useLeadTurnEvents,
+  type LeadTurnEventsPageLike,
+  type LeadTurnEventsSource,
+} from '../../src/lead-turn-events'
+
+const event = (seq: number, dispatchId = 'dsp_1') =>
+  ({
+    schemaVersion: 1,
+    eventId: `${dispatchId}-${seq}`,
+    runtimeSessionId: `pi-lead:${dispatchId}`,
+    generation: 1,
+    seq: String(seq),
+    occurredAt: '2026-10-31T10:00:00.000Z',
+    receivedAt: '2026-10-31T10:00:00.000Z',
+    source: 'native',
+    sourceEventId: `s${seq}`,
+    confidence: 'authoritative',
+    classification: 'workspace_private',
+    kind: 'turn.assistant_delta',
+    payload: { messageId: 'm1', deltaIndex: seq - 1, text: `${seq}` },
+  }) satisfies RuntimeEvent
+
+type Reply = LeadTurnEventsPageLike | Error
+
+/** A source that answers each read with the next scripted reply, then waits forever. */
+function scripted(replies: Reply[]) {
+  const reads: number[][] = []
+  const source: LeadTurnEventsSource = {
+    events: (afterSeq, waitMs) => {
+      reads.push([afterSeq, waitMs])
+      const reply = replies.shift()
+      if (!reply) return new Promise(() => {})
+      return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply)
+    },
+  }
+  return { source, reads }
+}
+
+/** Timers run on the next microtask; their delays are recorded. */
+function timers() {
+  const delays: number[] = []
+  let cancelled = 0
+  const schedule = (run: () => void, ms: number) => {
+    delays.push(ms)
+    let live = true
+    queueMicrotask(() => live && run())
+    return () => {
+      live = false
+      cancelled += 1
+    }
+  }
+  return { delays, schedule, cancelled: () => cancelled }
+}
+
+const flush = async () => {
+  for (let index = 0; index < 20; index += 1) await Promise.resolve()
+}
+
+const seqs = (events: readonly RuntimeEvent[]) => events.map((item) => Number(item.seq))
+const page = (events: RuntimeEvent[], nextSeq: number, complete = false) => ({
+  events,
+  nextSeq,
+  complete,
+})
+
+test('events arrive ordered and de-duplicated by seq, and reading stops on complete', async () => {
+  const { source, reads } = scripted([
+    page([event(2), event(1)], 2),
+    page([event(2), event(3)], 3),
+    page([event(4)], 4, true),
+    page([event(5)], 5),
+  ])
+  const clock = timers()
+  const hook = createRoot((dispose) => ({
+    dispose,
+    ...useLeadTurnEvents({ source, dispatchId: 'dsp_1', schedule: clock.schedule }),
+  }))
+  expect(hook.state()).toBe('loading')
+  await flush()
+  expect(seqs(hook.events())).toEqual([1, 2, 3, 4])
+  expect(hook.state()).toBe('complete')
+  // Each read long-polls from the last seq received; nothing is read after complete.
+  expect(reads).toEqual([
+    [0, LEAD_TURN_EVENTS_WAIT_MS],
+    [2, LEAD_TURN_EVENTS_WAIT_MS],
+    [3, LEAD_TURN_EVENTS_WAIT_MS],
+  ])
+  hook.dispose()
+})
+
+test('a failed read backs off, keeps the events already received, and resumes from the last seq', async () => {
+  const { source, reads } = scripted([
+    page([event(1)], 1),
+    new Error('relay down'),
+    new Error('relay down'),
+    page([event(2)], 2),
+  ])
+  const clock = timers()
+  const hook = createRoot((dispose) => ({
+    dispose,
+    ...useLeadTurnEvents({ source, dispatchId: () => 'dsp_1', schedule: clock.schedule }),
+  }))
+  await flush()
+  expect(seqs(hook.events())).toEqual([1, 2])
+  expect(hook.state()).toBe('live')
+  expect(reads.map(([afterSeq]) => afterSeq)).toEqual([0, 1, 1, 1, 2])
+  // Immediate re-poll after a page, a growing delay after each failure.
+  expect(clock.delays).toEqual([0, 1000, 2000, 0])
+  hook.dispose()
+})
+
+test('the state is unavailable while a read fails, with the events kept', async () => {
+  const { source } = scripted([page([event(1)], 1), new Error('relay down')])
+  const delays: number[] = []
+  const hook = createRoot((dispose) => ({
+    dispose,
+    ...useLeadTurnEvents({
+      source,
+      dispatchId: 'dsp_1',
+      // The backoff timer never fires here.
+      schedule: (run, ms) => {
+        delays.push(ms)
+        if (ms === 0) queueMicrotask(run)
+        return () => {}
+      },
+    }),
+  }))
+  await flush()
+  expect(hook.state()).toBe('unavailable')
+  expect(seqs(hook.events())).toEqual([1])
+  expect(delays).toEqual([0, 1000])
+  hook.dispose()
+})
+
+test('a dispatch change resets the events, and dispose stops reading', async () => {
+  const first = scripted([page([event(1)], 1), page([event(2)], 2)])
+  const second = scripted([page([event(1, 'dsp_2')], 1)])
+  const clock = timers()
+  const hook = createRoot((dispose) => {
+    const [dispatchId, setDispatchId] = createSignal<string | undefined>('dsp_1')
+    const source = () => (dispatchId() === 'dsp_2' ? second.source : first.source)
+    return {
+      dispose,
+      setDispatchId,
+      ...useLeadTurnEvents({ source, dispatchId, schedule: clock.schedule }),
+    }
+  })
+  await flush()
+  expect(hook.events().map((item) => item.eventId)).toEqual(['dsp_1-1', 'dsp_1-2'])
+  hook.setDispatchId('dsp_2')
+  expect(hook.events()).toEqual([])
+  expect(hook.state()).toBe('loading')
+  await flush()
+  expect(hook.events().map((item) => item.eventId)).toEqual(['dsp_2-1'])
+  expect(second.reads.map(([afterSeq]) => afterSeq)).toEqual([0, 1])
+  // The first dispatch's pending read was left; nothing more was read from it.
+  expect(first.reads.map(([afterSeq]) => afterSeq)).toEqual([0, 1, 2])
+
+  hook.setDispatchId(undefined)
+  expect(hook.state()).toBe('unavailable')
+  expect(hook.events()).toEqual([])
+
+  // A late answer after dispose changes nothing.
+  let answer!: (value: LeadTurnEventsPageLike) => void
+  const late = createRoot((dispose) => ({
+    dispose,
+    ...useLeadTurnEvents({
+      source: { events: () => new Promise((resolve) => (answer = resolve)) },
+      dispatchId: 'dsp_3',
+      schedule: clock.schedule,
+    }),
+  }))
+  late.dispose()
+  answer(page([event(1, 'dsp_3')], 1, true))
+  await flush()
+  expect(late.events()).toEqual([])
+  expect(late.state()).toBe('loading')
+  hook.dispose()
+})

@@ -17,12 +17,14 @@ export const runtimeInteractionKinds = [
 ] as const
 export type RuntimeInteractionKind = (typeof runtimeInteractionKinds)[number]
 
-/** A host fact, never permission inferred from a request or a callback's presence.
- * Positive eligibility requires the still-unavailable M11 response command. */
-export type RuntimeResponseEligibility = Readonly<{
-  eligible: false
-  reason: 'response_unavailable'
-}>
+/** A host fact, never permission inferred from a request or a callback's presence. Positive
+ * eligibility names the one response command the host accepts for the request. */
+export type RuntimeResponseEligibility =
+  | Readonly<{ eligible: false; reason: 'response_unavailable' }>
+  | Readonly<{ eligible: true; command: RuntimeResponseCommand }>
+/** Response commands a host can name; a Pi lead turn's questions are answered over the relay. */
+export const runtimeResponseCommands = ['pi-durable.lead.question-answer'] as const
+export type RuntimeResponseCommand = (typeof runtimeResponseCommands)[number]
 export type RuntimeQuestionOption = Readonly<{ id: string; label: string; description?: string }>
 export type RuntimeQuestion = Readonly<{ id: string; prompt: string; required: boolean }> &
   (
@@ -222,9 +224,16 @@ export function decodeRuntimeInteractionPayload(
       'interaction'
     )
     const eligibility = record(item.eligibility, 'interaction.eligibility')
-    exactKeys(eligibility, ['eligible', 'reason'], [], 'interaction.eligibility')
-    literal(eligibility.eligible, [false], 'interaction.eligibility.eligible')
-    literal(eligibility.reason, ['response_unavailable'], 'interaction.eligibility.reason')
+    if (eligibility.eligible === true) {
+      exactKeys(eligibility, ['eligible', 'command'], [], 'interaction.eligibility')
+      // Only a question has a response command today; an approval stays unanswerable here.
+      if (!question) fail('interaction.eligibility.eligible', 'expected false')
+      literal(eligibility.command, runtimeResponseCommands, 'interaction.eligibility.command')
+    } else {
+      exactKeys(eligibility, ['eligible', 'reason'], [], 'interaction.eligibility')
+      literal(eligibility.eligible, [false], 'interaction.eligibility.eligible')
+      literal(eligibility.reason, ['response_unavailable'], 'interaction.eligibility.reason')
+    }
     if (question) {
       const questionIds = new Set<string>()
       boundedArray(item.questions, 'interaction.questions', 1, 32).forEach((entry, index) => {

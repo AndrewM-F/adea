@@ -7,6 +7,11 @@ label `20261027` is the **UTC** date of this revision run, which crossed midnigh
 03:56 UTC). Same wall-clock window; the base and every reading below are unchanged. The name stays
 for PR continuity; no other file referenced it.
 
+> **Superseded on 2026-10-31** by
+> [1225-local-first-evidence-map-2026-10-31.md](1225-local-first-evidence-map-2026-10-31.md), which
+> re-pins the manifest to current `main` after the move to local-first execution. This record is
+> kept as history.
+
 ## Disposition
 
 Documentation only. Maps the 24 requirement ids and the 40 acceptance ids (A01–A40) named by

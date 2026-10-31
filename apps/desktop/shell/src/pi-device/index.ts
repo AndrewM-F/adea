@@ -6,11 +6,22 @@
 // It reconciles on every sign-in or workspace change: the same session and workspace keep what is
 // running, anything else stops it before the next one starts. A machine that cannot pair, has no
 // verified bundle, or targets a non-https cloud runs nothing and says why, once per reconcile.
+//
+// A started host is available only while its GET /ready answers 200 (host.ts). Until then, and
+// whenever it stops answering, the status says so and the relay and the local key calls refuse
+// with pi_device_unavailable rather than reaching the host or falling back to the cloud.
 import { join } from 'node:path'
 
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
 import type { VaultKeyStore } from '../dev-runtime/vault'
-import { startPiHost, piHostDataDir, verifyPiHostBundle, type PiHostBundle } from './host'
+import {
+  startPiHost,
+  piHostDataDir,
+  verifyPiHostBundle,
+  type PiHostBundle,
+  type PiHostHandle,
+  type PiHostState,
+} from './host'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
 import type { PiDeviceLocalHost } from './local-credentials'
 import { pairPiDevice, PiDevicePairingError } from './pairing'
@@ -51,6 +62,10 @@ export const PI_HOST_DEFAULT_PORT = 3210
 export type PiDeviceStatus =
   | 'idle'
   | 'running'
+  /** The host was launched or is being re-checked, and GET /ready has not yet answered 200. */
+  | 'host_starting'
+  /** The host is up but GET /ready refuses (a damaged store fails closed there), or it exited. */
+  | 'host_not_ready'
   | 'no_bundle'
   | 'insecure_cloud'
   | 'credential_store_unavailable'
@@ -75,6 +90,9 @@ export function createPiDeviceManager(
     platform: string
     softwareVersion: string
     port?: number
+    /** The executable that runs the pi-host bundle; this process's own Bun when not named. */
+    runtime?: string
+    /** Each reconcile's status, and each later change of the running host's readiness. */
     onStatus?: (status: PiDeviceStatus) => void
     /**
      * Asks this machine's person whether to let a browser or phone session send commands, after
@@ -100,8 +118,28 @@ export function createPiDeviceManager(
   const startRelay = options.start?.relay ?? startPiDeviceRelay
   const publishKeyring = options.start?.keyring ?? publishPrimaryRelayKeyring
   const answerApprovals = options.start?.approvals ?? answerRelaySessionApprovals
-  let running: { key: string; local: PiDeviceLocalHost; stop(): void } | undefined
+  let running:
+    | {
+        key: string
+        local: PiDeviceLocalHost
+        host: PiHostHandle
+        state: PiHostState
+        stop(): void
+      }
+    | undefined
   let queue: Promise<PiDeviceStatus> = Promise.resolve('idle')
+  let lastStatus: PiDeviceStatus | undefined
+
+  const hostStatus = (entry: NonNullable<typeof running>): PiDeviceStatus =>
+    entry.host.ready()
+      ? 'running'
+      : entry.state === 'running' || entry.state === 'ready'
+        ? 'host_starting'
+        : 'host_not_ready'
+  const emit = (status: PiDeviceStatus) => {
+    lastStatus = status
+    options.onStatus?.(status)
+  }
 
   const stopRunning = () => {
     running?.stop()
@@ -116,7 +154,7 @@ export function createPiDeviceManager(
       return 'idle'
     }
     const key = `${session.sessionId}\u0000${workspaceId}`
-    if (running?.key === key) return 'running'
+    if (running?.key === key) return hostStatus(running)
     stopRunning()
     if (!options.cloudOrigin.startsWith('https://')) return 'insecure_cloud'
     if (!options.bundle || !verifyPiHostBundle(options.bundle)) return 'no_bundle'
@@ -151,18 +189,30 @@ export function createPiDeviceManager(
     const latest = options.readSession()
     if (latest?.sessionId !== session.sessionId || options.currentWorkspaceId() !== workspaceId)
       return 'idle'
+    let hostState: PiHostState = 'running'
     const host = startHost({
       bundle: options.bundle,
       dataDir: piHostDataDir(options.dataDir, pairing.controlPlaneWorkspaceId),
       port,
       pairing,
       identity,
+      ...(options.runtime ? { runtime: options.runtime } : {}),
+      onState: (state) => {
+        hostState = state
+        if (!running || running.host !== host) return
+        running.state = state
+        // Readiness changes between reconciles are reported as they happen, once each.
+        const status = hostStatus(running)
+        if (status !== lastStatus) emit(status)
+      },
     })
     const relay = startRelay({
       cloudOrigin: options.cloudOrigin,
       pairing,
       identity,
       hostOrigin: `http://127.0.0.1:${port}`,
+      hostReady: () => host.ready(),
+      recheckHost: () => host.recheck(),
     })
     const keyringInput = {
       cloudOrigin: options.cloudOrigin,
@@ -204,22 +254,28 @@ export function createPiDeviceManager(
         hostOrigin: `http://127.0.0.1:${port}`,
         pairing,
         identity,
+        ready: () => host.ready(),
+        recheck: () => host.recheck(),
       }),
+      host,
+      state: hostState,
       stop() {
         if (approvals) clearInterval(approvals)
         relay.stop()
         host.stop()
       },
     }
-    return 'running'
+    return hostStatus(running)
   }
 
   return {
     reconcile() {
       // Serialized: one machine runs one host, so reconciles never overlap.
       queue = queue.then(reconcileOnce, reconcileOnce).then((status) => {
-        options.onStatus?.(status)
-        return status
+        // A host's readiness may have changed since reconcileOnce answered.
+        const current = running ? hostStatus(running) : status
+        emit(current)
+        return current
       })
       return queue
     },

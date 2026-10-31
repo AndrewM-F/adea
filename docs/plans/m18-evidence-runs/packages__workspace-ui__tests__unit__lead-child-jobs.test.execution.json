@@ -1,0 +1,16 @@
+{
+  "schema": "adea.evidence.execution.v1",
+  "repository": "adea",
+  "sourceSha": "ec8b8dcc4d9830689758bece66bd6592ab9f0f06",
+  "executedAtHead": "ec8b8dcc4d9830689758bece66bd6592ab9f0f06",
+  "file": "packages/workspace-ui/tests/unit/lead-child-jobs.test.ts",
+  "command": "bun test packages/workspace-ui/tests/unit/lead-child-jobs.test.ts --reporter=junit --reporter-outfile=junit.xml",
+  "exitCode": 0,
+  "status": "passed",
+  "summary": {
+    "pass": 3,
+    "fail": 0
+  },
+  "ids": ["REQ-130", "REQ-132"],
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"3\" assertions=\"11\" failures=\"0\" skipped=\"0\" time=\"0.015249314\">\n  <testsuite name=\"packages/workspace-ui/tests/unit/lead-child-jobs.test.ts\" file=\"packages/workspace-ui/tests/unit/lead-child-jobs.test.ts\" tests=\"3\" assertions=\"11\" failures=\"0\" skipped=\"0\" time=\"0.005065272\">\n    <testsuite name=\"lead child job controls\" file=\"packages/workspace-ui/tests/unit/lead-child-jobs.test.ts\" line=\"22\" tests=\"3\" assertions=\"11\" failures=\"0\" skipped=\"0\" time=\"0\">\n      <testcase name=\"each live job has its own cancel; finished, stopping and in-flight jobs say why not\" classname=\"lead child job controls\" time=\"0.000348\" file=\"packages/workspace-ui/tests/unit/lead-child-jobs.test.ts\" line=\"23\" assertions=\"4\" />\n      <testcase name=\"an unavailable read carries no empty set\" classname=\"lead child job controls\" time=\"0.000059\" file=\"packages/workspace-ui/tests/unit/lead-child-jobs.test.ts\" line=\"42\" assertions=\"1\" />\n      <testcase name=\"cancel outcomes are reported truthfully\" classname=\"lead child job controls\" time=\"0.000269\" file=\"packages/workspace-ui/tests/unit/lead-child-jobs.test.ts\" line=\"54\" assertions=\"6\" />\n    </testsuite>\n  </testsuite>\n</testsuites>\n"
+}

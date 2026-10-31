@@ -832,7 +832,11 @@ const piDevice = createPiDeviceManager({
   platform: `${process.platform}-${process.arch}`,
   softwareVersion: APP_VERSION,
   onStatus: (status) => {
-    if (status !== 'idle' && status !== 'running')
+    if (status === 'host_not_ready')
+      console.error(
+        "desktop shell: this machine's Pi host is up but not ready; its requests are refused until it is"
+      )
+    else if (status !== 'idle' && status !== 'running' && status !== 'host_starting')
       console.error(`desktop shell: this machine's Pi host is not running (${status})`)
   },
   // A browser or phone session asks to send this workspace's machines commands. Approving adds its

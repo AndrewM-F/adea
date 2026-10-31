@@ -15,14 +15,24 @@ internally valid; it does not mean the criteria are certified.
 
 ## Current state
 
-The committed manifest pins `adea` to `e8b75daa…`, canonical `main` at the last reconciliation. That head
-includes #1246 (artifact-reference grants) and #1251 (directory empty-state coverage, which closes the
-#1250 issue). Every execution receipt was regenerated at that head with `bun test <file> --reporter=junit
---reporter-outfile=junit.xml`, plus `--conditions=browser` for files that need it, and each envelope records the
-exact command. Every mapped id is `partial`: the cited tests cover part of the criterion, and the gaps are
-listed on the entry. Nothing is certified: `certification: incomplete (0 of 64 candidate-compatible)`.
+The committed manifest pins `adea` to `ec8b8dcc…`, canonical `main` after #1818 removed the hosted
+lead paths. The map that explains it is
+[docs/evidence/1225-local-first-evidence-map-2026-10-31.md](../evidence/1225-local-first-evidence-map-2026-10-31.md).
+Every execution receipt was regenerated at that head with `bun test <file> --reporter=junit
+--reporter-outfile=junit.xml`, plus the flags a file needs, and each envelope records the exact
+command. `packages/data` files and the `relay-session-panel` test run from their package directory
+with the package's own test flags. Workspace packages were built first so tests resolve their
+exports.
 
-The two DB-backed receipts for A09 (`packages/db/tests/integration/artifact-reference-service.test.ts` and `apps/web/test/integration/artifact-reference-routes.test.ts`) ran against a disposable local database. It came from `compose.yml` and `infra/postgres/init` under its own compose project, and it was torn down afterwards. `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and `DATABASE_MIGRATION_URL` pointed at its application and migration roles. `database-health` and `db:verify` passed first. The commands in the receipts record the bun flags and the file, not that environment. The shared local database is not used for receipts.
+`REQ-012` is `repo-verified`; the other 63 ids are `partial` and list their gaps. Nothing is
+certified: `certification: incomplete (0 of 64 candidate-compatible)`.
+
+DB-backed integration suites (for example `lead-turn-rollback`, `lead-turn-historical` and the
+artifact-reference service and routes) are cited as source text only. Their receipts need a
+disposable database from `compose.yml` and `infra/postgres/init` under its own compose project,
+with `DATABASE_URL`, `DATABASE_URL_UNPOOLED` and `DATABASE_MIGRATION_URL` pointing at its
+application and migration roles, and `database-health` and `db:verify` passing first. The shared
+local database is not used for receipts.
 
 ## Repositories and identity
 
@@ -34,7 +44,7 @@ The two DB-backed receipts for A09 (`packages/db/tests/integration/artifact-refe
 
 ## Entries
 
-`entries[]` is `{ id, coverage, gaps?, criteria?, repoEvidence[], candidateEvidence[], sourceReferences? }`.
+`entries[]` is `{ id, coverage, disposition?, gaps?, criteria?, repoEvidence[], candidateEvidence[], sourceReferences? }`.
 
 - `coverage` is required. `partial` must list `gaps` and cannot carry candidates; its
   status is always `pending`. `complete` must list `criteria` and no `gaps`.
@@ -44,6 +54,17 @@ The two DB-backed receipts for A09 (`packages/db/tests/integration/artifact-refe
   matches.
 - `sourceReferences` (`[{ repository, path }]`) are merged source files that must exist at
   `sourceSha`. They are context, not evidence.
+- `disposition` (`{ state, note, liveRun?, supersededBy? }`) names where the evidence that would
+  close the id comes from. It never changes the status. `state` is one of:
+  - `repo-evidence`: exact repository evidence (file, test title, receipt command) at the pin.
+  - `needs-live-run`: the in-app live run on the first new dev build. `liveRun` lists distinct
+    steps from `lead-turn`, `child-session`, `child-cancel`, `cap-and-alert`, `relay-approval`.
+  - `needs-packaged-candidate`: a packaged or deployed candidate run.
+  - `superseded`: no longer applies. `supersededBy` lists `{ repository, number, url, title }` for
+    each GitHub issue or PR that replaced it, and the entry cannot claim `complete` coverage.
+
+  The report counts dispositions (`dispositions`, with `unassigned` for ids without one) and the
+  default output lists the ids in each state other than `repo-evidence`.
 
 ### References
 

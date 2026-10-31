@@ -8,7 +8,8 @@
 // The socket is opened with a connect assertion signed by the node key and lives only until that
 // assertion expires, so the client opens the next socket before then; Adea replaces the old one.
 // A dropped socket reconnects with capped backoff. The client bounds each answer a second time,
-// never logs a frame, and holds nothing after a frame is answered.
+// never logs a frame, and holds nothing after a frame is answered. While the host is not ready
+// (its GET /ready does not answer 200) every frame is refused with 503 without reaching it.
 import {
   PI_DEVICE_RELAY_AUDIENCE,
   PI_DEVICE_RELAY_CONNECT_PATH,
@@ -44,6 +45,10 @@ export type RelayClientOptions = Readonly<{
   identity: PiDeviceIdentity
   /** The loopback Pi host, e.g. `http://127.0.0.1:3210`. */
   hostOrigin: string
+  /** Whether the loopback host is ready; frames reach it only while it is. */
+  hostReady: () => boolean
+  /** Asks for the host's readiness again after a frame it could not answer. */
+  recheckHost?: () => void
   now?: () => number
   fetchImpl?: typeof fetch
   open?: (url: string, headers: Record<string, string>) => RelaySocket
@@ -158,13 +163,14 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
       if (socket !== current) return
       const frame = parsePiDeviceRelayFrame(event.data)
       if (!frame) return
-      if (inFlight >= RELAY_MAX_IN_FLIGHT) {
+      if (inFlight >= RELAY_MAX_IN_FLIGHT || !options.hostReady()) {
         socket.send(JSON.stringify({ type: 'response', id: frame.id, status: 503, body: '' }))
         return
       }
       inFlight += 1
       void answerRelayEnvelope(frame, options.hostOrigin, options.fetchImpl)
         .then((response) => {
+          if (response.status >= 500) options.recheckHost?.()
           // A frame answered after its socket closed is dropped: Adea has already failed it.
           if (socket === current) socket.send(JSON.stringify(response))
         })

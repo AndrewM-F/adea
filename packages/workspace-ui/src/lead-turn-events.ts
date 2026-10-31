@@ -1,0 +1,110 @@
+import type { RuntimeEvent } from '@adea-ai/types/dev-runtime-wire'
+import { createEffect, createSignal, on, onCleanup, untrack, type Accessor } from 'solid-js'
+
+/** The part of an events page the hook reads; `leadTurnEvents` from the relay lead client fits. */
+export type LeadTurnEventsPageLike = Readonly<{
+  events: readonly RuntimeEvent[]
+  /** The next `afterSeq`: the highest seq the page delivered. */
+  nextSeq: number
+  complete: boolean
+}>
+
+/** One lead turn's events, read after a seq; the machine may hold a read up to `waitMs`. */
+export type LeadTurnEventsSource = Readonly<{
+  events(afterSeq: number, waitMs: number): Promise<LeadTurnEventsPageLike>
+}>
+
+export type LeadTurnEventsState = 'loading' | 'live' | 'complete' | 'unavailable'
+
+/** How long the machine may hold one read; under the contract's 8 s bound. */
+export const LEAD_TURN_EVENTS_WAIT_MS = 7_000
+const BACKOFF_MIN_MS = 1_000
+const BACKOFF_MAX_MS = 30_000
+
+type MaybeAccessor<T> = T | Accessor<T>
+
+/**
+ * A lead turn's runtime events, long-polled from its machine from the last seq received, ordered
+ * and de-duplicated by seq, until the turn is complete. A failed read backs off and keeps what
+ * arrived; a new dispatch starts again from nothing.
+ */
+export function useLeadTurnEvents(input: {
+  /** The source for the current dispatch, or nothing while there is none to read. */
+  source: MaybeAccessor<LeadTurnEventsSource | undefined>
+  dispatchId: MaybeAccessor<string | undefined>
+  /** Test seam: runs `run` after `ms` and returns its cancel. */
+  schedule?: (run: () => void, ms: number) => () => void
+}): {
+  events: Accessor<readonly RuntimeEvent[]>
+  state: Accessor<LeadTurnEventsState>
+} {
+  const read = <T>(value: MaybeAccessor<T>): T =>
+    typeof value === 'function' ? (value as Accessor<T>)() : value
+  const schedule =
+    input.schedule ??
+    ((run: () => void, ms: number) => {
+      const timer = setTimeout(run, ms)
+      return () => clearTimeout(timer)
+    })
+  const [events, setEvents] = createSignal<readonly RuntimeEvent[]>([])
+  const [state, setState] = createSignal<LeadTurnEventsState>('loading')
+
+  createEffect(
+    on(
+      () => read(input.dispatchId),
+      (dispatchId) => {
+        setEvents([])
+        const source = untrack(() => read(input.source))
+        if (!dispatchId || !source) {
+          setState('unavailable')
+          return
+        }
+        setState('loading')
+        let active = true
+        let cancelTimer: (() => void) | undefined
+        let cursor = 0
+        let failures = 0
+        const bySeq = new Map<number, RuntimeEvent>()
+        const poll = async () => {
+          cancelTimer = undefined
+          try {
+            const page = await source.events(cursor, LEAD_TURN_EVENTS_WAIT_MS)
+            if (!active) return
+            failures = 0
+            let added = false
+            for (const event of page.events) {
+              const seq = Number(event.seq)
+              if (!Number.isSafeInteger(seq) || seq <= 0 || bySeq.has(seq)) continue
+              bySeq.set(seq, event)
+              cursor = Math.max(cursor, seq)
+              added = true
+            }
+            if (Number.isSafeInteger(page.nextSeq)) cursor = Math.max(cursor, page.nextSeq)
+            if (added)
+              setEvents([...bySeq.keys()].toSorted((a, b) => a - b).map((seq) => bySeq.get(seq)!))
+            if (page.complete) {
+              setState('complete')
+              return
+            }
+            setState('live')
+            cancelTimer = schedule(() => void poll(), 0)
+          } catch {
+            if (!active) return
+            // Keep what arrived; try again later from the same seq.
+            setState('unavailable')
+            const delay = Math.min(BACKOFF_MAX_MS, BACKOFF_MIN_MS * 2 ** failures)
+            failures += 1
+            cancelTimer = schedule(() => void poll(), delay)
+          }
+        }
+        void poll()
+        onCleanup(() => {
+          active = false
+          cancelTimer?.()
+        })
+      }
+    )
+  )
+
+  return { events, state }
+}

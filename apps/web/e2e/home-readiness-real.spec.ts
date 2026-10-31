@@ -3,9 +3,10 @@
 // talks to the owned, disposable Postgres named by DATABASE_URL. Browser sessions
 // are the app's own temporary sessions, minted by the bootstrap route.
 //
-// The Control Plane is not reachable from this lane. Model inventory, profile
-// approval and funding are therefore reported as the app really renders them when
-// the binding is missing: unknown or setup-blocked, never ready, and no model runs.
+// Model connections live on the member's main machine (provider keys in its OS keychain, Pi on the
+// device), reached only over an approved device relay. This browser never approved one, so the
+// lead is reported as the app really renders it before any key exists: setup-blocked with unknown
+// placement, never ready, and no model runs. Adea serves no hosted model-connections fallback.
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test'
 import { and, eq } from 'drizzle-orm'
 
@@ -91,17 +92,26 @@ function recordRequests(page: Page) {
   }
 }
 
-/** The POSTs a browse may send: the session bootstrap, and read-only model metadata. */
-function isBrowseRead(entry: { body: string | null; url: string }): boolean {
-  const path = new URL(entry.url).pathname
-  if (path === '/api/workspaces/bootstrap') return true
-  if (!/^\/api\/workspaces\/[^/]+\/model-connections$/.test(path)) return false
-  try {
-    const action = (JSON.parse(entry.body ?? 'null') as { action?: unknown }).action
-    return action === 'list' || action === 'defaults.get'
-  } catch {
-    return false
-  }
+/** The only POST a browse may send: the session bootstrap. */
+function isBrowseRead(entry: { url: string }): boolean {
+  return new URL(entry.url).pathname === '/api/workspaces/bootstrap'
+}
+
+const MODEL_CONNECTIONS_API = /^\/api\/.*\/model-connections(\/|$)/
+
+/** Requests for model connections: only the approved machine relay serves them, never Adea. */
+function modelConnectionRequests(seen: readonly { url: string }[]) {
+  return seen.filter((entry) => MODEL_CONNECTIONS_API.test(new URL(entry.url).pathname))
+}
+
+/** Opens the active workspace's settings section the way the real-shell specs do. */
+async function openWorkspaceSettings(page: Page, section: 'general' | 'connections') {
+  await page.evaluate((name) => {
+    window.location.hash = `settings/workspace-${name}`
+  }, section)
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await expect(settings).toBeVisible({ timeout: 30_000 })
+  return settings
 }
 
 const EXECUTION_PATH = /\/(lead-turn|lead-turns|prepare|progress)(\/|$|\?)/
@@ -164,9 +174,10 @@ test('Home bootstraps, provisions its lead once, and the server refuses to delet
   expect(row?.id).toBe(home.id)
 
   // The settings surface offers no deletion path for Home.
-  await page.getByRole('button', { name: `Workspace settings for ${home.name}` }).click()
-  const details = page.getByRole('dialog', { name: `${home.name} workspace settings` })
-  await expect(details).toBeVisible()
+  const details = await openWorkspaceSettings(page, 'general')
+  await expect(details).toContainText(
+    'Home can’t be archived or deleted. It stays with your account'
+  )
   await expect(details.getByRole('button', { name: 'Delete workspace' })).toHaveCount(0)
   expect(pageErrors).toEqual([])
   await context.close()
@@ -209,13 +220,14 @@ test('a blank optional workspace gets its own lead and copies nothing from Home'
   const blankId = created.body.workspace.id
   expect(blankId).not.toBe(home.id)
 
-  // The shell reads its workspace list at load; a reload includes the new workspace, and the
-  // contextual sidebar switches to it the way a person does.
+  // The shell reads its workspace list at load; a reload includes the new workspace, and the top
+  // bar's switcher moves to it the way a person does.
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible({
     timeout: 60_000,
   })
-  await page.getByRole('button', { name: 'Blank optional', exact: true }).click()
+  await page.getByRole('button', { name: /^Switch workspace, current:/ }).click()
+  await page.getByRole('menuitemradio', { name: /^Blank optional( |$)/ }).click()
   await expect(page.getByRole('heading', { name: 'Blank optional', level: 1 })).toBeVisible({
     timeout: 60_000,
   })
@@ -301,20 +313,20 @@ test('browsing makes no model inference or execution request and writes no execu
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
   await page.reload()
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
-  await page
-    .getByRole('button', { name: `Workspace settings for ${boot.activeWorkspace!.name}` })
-    .click()
-  await page.getByRole('dialog').first().press('Escape')
+  const settings = await openWorkspaceSettings(page, 'general')
+  await settings.press('Escape')
+  await expect(settings).toBeHidden()
   await page.waitForTimeout(1_000)
 
-  // Browse may read model metadata (list and defaults.get are POSTs by contract) and the
-  // session bootstrap. Any other write, and any inference or execution path, fails the proof.
-  // The browse really sent requests: the proof is not vacuous.
+  // Browse may send the session bootstrap. Any other write, any model-connections request, and
+  // any inference or execution path fails the proof. The browse really sent requests: the proof
+  // is not vacuous.
   expect(requests.seen.length).toBeGreaterThan(0)
   const writes = requests.seen.filter(
     (entry) => entry.method !== 'GET' && entry.method !== 'HEAD' && !isBrowseRead(entry)
   )
   expect(writes).toEqual([])
+  expect(modelConnectionRequests(requests.seen)).toEqual([])
   expect(requests.seen.filter((entry) => EXECUTION_PATH.test(new URL(entry.url).pathname))).toEqual(
     []
   )
@@ -322,27 +334,48 @@ test('browsing makes no model inference or execution request and writes no execu
   await context.close()
 })
 
-test('a missing Control Plane binding stays unknown and setup-blocked, never ready', async ({
+test('without an approved machine the lead stays blocked before a key, with no hosted fallback', async ({
   browser,
 }, testInfo) => {
   const context = await freshContext(browser)
   const page = await context.newPage()
+  const requests = recordRequests(page)
   const boot = await openHome(page)
   const home = boot.activeWorkspace!
   await page.getByRole('button', { name: 'Agents', exact: true }).first().click()
-  const status = page.locator('#workspace-main').getByTestId('lead-setup-state')
+  const main = page.locator('#workspace-main')
+  const status = main.getByTestId('lead-setup-state')
   await expect(status).toHaveAttribute('data-state', 'unconfigured', { timeout: 60_000 })
-  // Without an approved profile and a bound execution target, nothing reads as ready.
-  await expect(page.locator('#workspace-main').getByText('setup_ready')).toHaveCount(0)
+  // Without an approved profile, a provider key on the machine and a bound target, nothing
+  // reads as ready, and placement is never inferred.
+  await expect(main.getByText('setup_ready')).toHaveCount(0)
   await expect(status).not.toHaveAttribute('data-state', 'setup_ready')
-  await expect(
-    page.locator('#workspace-main').getByText(/Unknown: no execution target is bound/)
-  ).toBeVisible({ timeout: 60_000 })
+  await expect(main.getByTestId('lead-placement')).toHaveAttribute('data-state', 'unknown')
+  await expect(main.getByText(/Unknown: no execution target is bound/)).toBeVisible({
+    timeout: 60_000,
+  })
   await page.screenshot({ path: testInfo.outputPath('home-lead-setup-blocked.png') })
-  // The model inventory the page reads is what the server really answers, without a binding. The
-  // route is a POST carrying the read action; a read that cannot reach the Control Plane is not
-  // availability.
-  const inventory = await page.evaluate(async (id) => {
+
+  // Agent models in the workspace's connections: model setup is unavailable here and no default
+  // can be chosen, because the keys and the inventory live on the machine.
+  const settings = await openWorkspaceSettings(page, 'connections')
+  await expect(settings.getByRole('heading', { name: 'Agent models' })).toBeVisible({
+    timeout: 30_000,
+  })
+  await expect(settings.getByText(/^Model setup is unavailable\./)).toBeVisible({
+    timeout: 30_000,
+  })
+  await expect(settings.getByRole('button', { name: /^Workspace Lead\b/ })).toBeDisabled()
+  await expect(settings.getByTestId('lead-setup-state')).not.toHaveAttribute(
+    'data-state',
+    'setup_ready'
+  )
+  await page.screenshot({ path: testInfo.outputPath('home-agent-models-blocked.png') })
+
+  // The browser never asked Adea for model connections: the client refuses before any request.
+  expect(modelConnectionRequests(requests.seen)).toEqual([])
+  // And Adea serves no hosted fallback: the removed route does not exist.
+  const removed = await page.evaluate(async (id) => {
     const response = await fetch(`/api/workspaces/${id}/model-connections`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -350,14 +383,11 @@ test('a missing Control Plane binding stays unknown and setup-blocked, never rea
     })
     return { status: response.status, body: await response.text() }
   }, home.id)
-  testInfo.attach('model-inventory', {
-    body: JSON.stringify(inventory),
+  testInfo.attach('hosted-model-connections', {
+    body: JSON.stringify(removed),
     contentType: 'application/json',
   })
-  expect(inventory.status).toBe(200)
-  const availability = (JSON.parse(inventory.body) as { availability?: unknown }).availability
-  expect(availability).toEqual(expect.any(String))
-  expect(availability).toBe('unavailable')
-  expect((JSON.parse(inventory.body) as { target: unknown }).target).toBeNull()
+  expect(removed.status).toBe(404)
+  expect(await executionFootprint(home.id)).toEqual({ intents: 0, messages: 0, submissions: 0 })
   await context.close()
 })

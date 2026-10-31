@@ -1,0 +1,16 @@
+{
+  "schema": "adea.evidence.execution.v1",
+  "repository": "adea",
+  "sourceSha": "ec8b8dcc4d9830689758bece66bd6592ab9f0f06",
+  "executedAtHead": "ec8b8dcc4d9830689758bece66bd6592ab9f0f06",
+  "file": "packages/data/tests/unit/conversations.test.ts",
+  "command": "cd packages/data && bun test --preload @adea-ai/ui/testing/solid-transform tests/unit/conversations.test.ts --reporter=junit --reporter-outfile=junit.xml",
+  "exitCode": 0,
+  "status": "passed",
+  "summary": {
+    "pass": 3,
+    "fail": 0
+  },
+  "ids": ["A02"],
+  "junit": "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"bun test\" tests=\"3\" assertions=\"6\" failures=\"0\" skipped=\"0\" time=\"0.351486061\">\n  <testsuite name=\"tests/unit/conversations.test.ts\" file=\"tests/unit/conversations.test.ts\" tests=\"3\" assertions=\"6\" failures=\"0\" skipped=\"0\" time=\"0.348164004\">\n    <testsuite name=\"conversation query contracts\" file=\"tests/unit/conversations.test.ts\" line=\"11\" tests=\"3\" assertions=\"6\" failures=\"0\" skipped=\"0\" time=\"0.003\">\n      <testcase name=\"creates a topic with its own retry identity and caches only its workspace\" classname=\"conversation query contracts\" time=\"0.003287\" file=\"tests/unit/conversations.test.ts\" line=\"12\" assertions=\"3\" />\n      <testcase name=\"keeps Channel and Message caches workspace scoped\" classname=\"conversation query contracts\" time=\"0.000052\" file=\"tests/unit/conversations.test.ts\" line=\"30\" assertions=\"2\" />\n      <testcase name=\"invalidates one canonical Channel timeline after message creation\" classname=\"conversation query contracts\" time=\"0.000564\" file=\"tests/unit/conversations.test.ts\" line=\"42\" assertions=\"1\" />\n    </testsuite>\n  </testsuite>\n</testsuites>\n"
+}

@@ -1,4 +1,10 @@
 import type { createRelayContent } from './relay-content'
+import type {
+  LeadQuestionAnswerRequest,
+  LeadQuestionAnswerResult,
+  LeadTurnEventsPage,
+  LeadTurnEventsRequest,
+} from './relay-lead'
 import type { createRelayLeadTurn } from './relay-lead-turn'
 import type {
   AgentHqModelConnectionsClient,
@@ -752,6 +758,10 @@ export class MachineNotConnectedError extends Error {
 }
 
 type RelayLeadTurn = ReturnType<typeof createRelayLeadTurn>
+type MachineLeadEvents = Readonly<{
+  leadTurnEvents(request: LeadTurnEventsRequest): Promise<LeadTurnEventsPage>
+  answerQuestion(request: LeadQuestionAnswerRequest): Promise<LeadQuestionAnswerResult>
+}>
 type RelayContent = ReturnType<typeof createRelayContent>
 type SealedSend = Readonly<{
   messageId: string
@@ -798,6 +808,7 @@ export class AgentHqApiClient {
   private readonly machineModels = new Map<string, AgentHqModelConnectionsClient>()
   private readonly machineLeadTurns = new Map<string, RelayLeadTurn>()
   private readonly machineContent = new Map<string, RelayContent>()
+  private readonly machineLeadEvents = new Map<string, MachineLeadEvents>()
   /**
    * The seal of each unacknowledged send, by its idempotency key. A retry after a lost ack sends
    * the same message id and ciphertext, so Adea converges on the first write instead of refusing
@@ -1179,6 +1190,47 @@ export class AgentHqApiClient {
   useMachineContent(workspaceId: string, content: RelayContent | null) {
     if (content) this.machineContent.set(workspaceId, content)
     else this.machineContent.delete(workspaceId)
+  }
+
+  /**
+   * Reads a workspace's lead-turn runtime events from its machine over the device relay, and
+   * answers the questions its turns ask there, once this session's relay is approved; null leaves
+   * the session without them.
+   */
+  useMachineLeadEvents(workspaceId: string, lead: MachineLeadEvents | null) {
+    if (lead) this.machineLeadEvents.set(workspaceId, lead)
+    else this.machineLeadEvents.delete(workspaceId)
+  }
+
+  /**
+   * One lead turn's runtime events, read from the workspace's machine after a seq; undefined while
+   * this session has no approved machine for the workspace.
+   */
+  leadTurnEvents(
+    workspaceId: string,
+    turn: Readonly<{ dispatchId: string; messageId: string }>
+  ):
+    | Readonly<{ events(afterSeq: number, waitMs: number): Promise<LeadTurnEventsPage> }>
+    | undefined {
+    const lead = this.machineLeadEvents.get(workspaceId)
+    if (!lead) return undefined
+    return {
+      events: (afterSeq, waitMs) => lead.leadTurnEvents({ ...turn, afterSeq, waitMs }),
+    }
+  }
+
+  /**
+   * Answers a question a lead turn asked, on the workspace's machine; the answers are sealed here
+   * and never cross Adea readable. Rejects with `MachineNotConnectedError` while this session has
+   * no approved machine for the workspace. Retrying an unsettled answer repeats the same command.
+   */
+  answerLeadQuestion(
+    workspaceId: string,
+    request: Omit<LeadQuestionAnswerRequest, 'issuedAt'>
+  ): Promise<LeadQuestionAnswerResult> {
+    const lead = this.machineLeadEvents.get(workspaceId)
+    if (!lead) return Promise.reject(new MachineNotConnectedError())
+    return lead.answerQuestion(request)
   }
 
   /**

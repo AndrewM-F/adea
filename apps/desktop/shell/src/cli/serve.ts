@@ -193,6 +193,10 @@ export function serveStatusLine(status: string): string {
       return 'starting this machine’s Pi agent'
     case 'running':
       return 'this machine’s Pi agent is running and paired; it is reachable through the relay'
+    case 'host_starting':
+      return 'paired; waiting for this machine’s Pi host to report ready'
+    case 'host_not_ready':
+      return 'not serving: this machine’s Pi host is up but not ready (its store may be damaged); requests are refused until it is'
     case 'idle':
       return 'not serving: sign in with adea login and choose a workspace with adea workspace use <id>'
     case 'stopped':

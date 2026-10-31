@@ -1,0 +1,216 @@
+# #1225 local-first evidence map — 2026-10-31
+
+Re-points the 24 requirement ids and A01–A40 named by
+[#1225](https://github.com/adea-ai/adea/issues/1225) (parent
+[#1183](https://github.com/adea-ai/adea/issues/1183)) at current `main` after the move to
+local-first execution. It replaces the 2026-10-26 map
+([1225-requirement-evidence-map-2026-10-26.md](1225-requirement-evidence-map-2026-10-26.md)),
+whose receipts were pinned to `e8b75daa…` and pointed at hosted lead paths that no longer exist.
+
+This is a readiness map. It certifies nothing and closes no issue: #1225 and #1183 stay open.
+
+- **Pin:** `adea` at `ec8b8dcc4d9830689758bece66bd6592ab9f0f06`
+  (`fix(ci): derive qualification cache identity from toolchain manifests (#1819)`), which is
+  `origin/main` after [#1818](https://github.com/adea-ai/adea/pull/1818) removed the hosted lead
+  paths.
+- **Manifest:** [docs/plans/m18-evidence-manifest.json](../plans/m18-evidence-manifest.json).
+- **Validator:** [scripts/evidence-manifest.mjs](../../scripts/evidence-manifest.mjs) (merged by
+  [#1236](https://github.com/adea-ai/adea/pull/1236)), extended here to validate and count
+  dispositions.
+- **Requirement and A-id wording:** the #1225 PRD and TDD (Google Docs). They were read to choose
+  the evidence; this repository still carries ids, gaps and notes only.
+
+## What changed since the last map
+
+| Then (pin `e8b75daa…`)                                      | Now (pin `ec8b8dcc…`)                                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The lead ran on the hosted Control Plane, prepared by Adea. | The Pi durable agent runs in the desktop app's local control plane (`pi-host`), pinned by release and digest.                                                                                                                                                          |
+| Provider keys reached a hosted model-connections proxy.     | Keys stay in the OS keychain on the device and model calls go directly to the provider. Only OpenAI keys go to the local pi-host so far.                                                                                                                               |
+| Budget reservation was a hosted admission claim.            | pi-host enforces a $25 cap with a $10 alert per workspace on the device (control-plane [#1469](https://github.com/adea-ai/control-plane/pull/1469)).                                                                                                                   |
+| Hosted execution, LangGraph and Restate were in the stack.  | Removed: adea [#1818](https://github.com/adea-ai/adea/pull/1818); control-plane [#1478](https://github.com/adea-ai/control-plane/pull/1478), [#1489](https://github.com/adea-ai/control-plane/pull/1489), [#1504](https://github.com/adea-ai/control-plane/pull/1504). |
+| Browsers and phones called hosted routes.                   | An end-to-end encrypted device relay carries sealed envelopes; the primary device approves each session.                                                                                                                                                               |
+| Chat view.                                                  | Agent view.                                                                                                                                                                                                                                                            |
+
+## Validator counts, before and after
+
+Before: the validator as merged, on the manifest as merged (`node scripts/evidence-manifest.mjs`
+at `ec8b8dcc`, pin `e8b75daa`):
+
+```text
+{"pending":64,"invalid":0,"repo-verified":0,"candidate-compatible":0}
+certification: incomplete (0 of 64 candidate-compatible)
+```
+
+After: this change (pin `ec8b8dcc`):
+
+```text
+{"pending":63,"invalid":0,"repo-verified":1,"candidate-compatible":0}
+dispositions: {"repo-evidence":33,"needs-live-run":12,"needs-packaged-candidate":16,"superseded":3,"unassigned":0}
+certification: incomplete (0 of 64 candidate-compatible)
+```
+
+`REQ-012` is the one `repo-verified` id: its single criterion (Pi Durable is the only lead offered)
+is proved by three passing titles in `apps/desktop/tests/pi-device.test.ts`. Every other id stays
+`partial` with its gaps listed, because its criterion is not fully proved by a passing test.
+
+Volume: 183 test references (154 distinct titles in 67 files), 115 execution references to 52
+receipts, all regenerated at the pin. 32 references in 15 DB-backed files are source text only.
+
+## Dispositions
+
+Every id names exactly one disposition: where the evidence that would close it comes from. A
+disposition never changes the validator status.
+
+- `repo-evidence`: exact current repository evidence: a test file, the test title, and the command
+  in its receipt.
+- `needs-live-run`: the in-app live run on the first new dev build. Its steps are `lead-turn`,
+  `child-session`, `child-cancel`, `cap-and-alert` and `relay-approval`.
+- `needs-packaged-candidate`: a packaged or deployed candidate run.
+- `superseded`: no longer applies; links name the PRs that replaced it.
+
+## Matrix — 64 ids
+
+"Run" titles passed in a receipt generated at the pin. "Source-only" titles are declared in a
+DB-backed integration suite that was not run for this map (no disposable database was available).
+
+| Id        | Disposition                | Closes with                                                                                                                                                                                                                                                                             | Validator status | Titles (receipted / source-only) | Test files |
+| --------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------- | -------------------------------- | ---------- |
+| `REQ-005` | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 2 source-only            | 4          |
+| `REQ-012` | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | repo-verified    | 3 run / 0 source-only            | 1          |
+| `REQ-033` | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 0 source-only            | 1          |
+| `REQ-059` | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 6 run / 0 source-only            | 3          |
+| `REQ-108` | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 6 run / 0 source-only            | 4          |
+| `REQ-118` | `needs-live-run`           | live run: `lead-turn`, `cap-and-alert`                                                                                                                                                                                                                                                  | pending          | 6 run / 0 source-only            | 4          |
+| `REQ-119` | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 5 run / 1 source-only            | 5          |
+| `REQ-120` | `needs-live-run`           | live run: `lead-turn`, `child-session`                                                                                                                                                                                                                                                  | pending          | 1 run / 0 source-only            | 1          |
+| `REQ-130` | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 4 run / 0 source-only            | 4          |
+| `REQ-131` | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 4 run / 0 source-only            | 3          |
+| `REQ-132` | `needs-live-run`           | live run: `child-cancel`                                                                                                                                                                                                                                                                | pending          | 6 run / 0 source-only            | 4          |
+| `REQ-133` | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 4 run / 0 source-only            | 3          |
+| `REQ-134` | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 4 run / 0 source-only            | 4          |
+| `REQ-135` | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | none                             | 0          |
+| `REQ-136` | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | none                             | 0          |
+| `REQ-150` | `needs-live-run`           | live run: `cap-and-alert`                                                                                                                                                                                                                                                               | pending          | 1 run / 0 source-only            | 1          |
+| `REQ-151` | `needs-live-run`           | live run: `cap-and-alert`                                                                                                                                                                                                                                                               | pending          | 1 run / 0 source-only            | 1          |
+| `REQ-153` | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | none                             | 0          |
+| `REQ-154` | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 0 run / 3 source-only            | 1          |
+| `REQ-155` | `superseded`               | by [adea#1818](https://github.com/adea-ai/adea/pull/1818), [control-plane#1504](https://github.com/adea-ai/control-plane/pull/1504), [control-plane#1489](https://github.com/adea-ai/control-plane/pull/1489)                                                                           | pending          | none                             | 0          |
+| `REQ-174` | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 1 source-only            | 2          |
+| `REQ-175` | `superseded`               | by [adea#1818](https://github.com/adea-ai/adea/pull/1818), [control-plane#1478](https://github.com/adea-ai/control-plane/pull/1478), [control-plane#1489](https://github.com/adea-ai/control-plane/pull/1489), [control-plane#1507](https://github.com/adea-ai/control-plane/pull/1507) | pending          | none                             | 0          |
+| `REQ-176` | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 0 run / 2 source-only            | 1          |
+| `REQ-177` | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | none                             | 0          |
+| `A01`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 2 run / 2 source-only            | 3          |
+| `A02`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 2 run / 2 source-only            | 4          |
+| `A03`     | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 1 run / 0 source-only            | 1          |
+| `A04`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 0 source-only            | 2          |
+| `A05`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 4 run / 0 source-only            | 4          |
+| `A06`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 1 run / 1 source-only            | 2          |
+| `A07`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 1 source-only            | 4          |
+| `A08`     | `needs-live-run`           | live run: `lead-turn`, `child-session`                                                                                                                                                                                                                                                  | pending          | 1 run / 0 source-only            | 1          |
+| `A09`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 2 source-only            | 3          |
+| `A10`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 1 run / 2 source-only            | 3          |
+| `A11`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 0 source-only            | 1          |
+| `A12`     | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 2 run / 0 source-only            | 2          |
+| `A13`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 2 run / 0 source-only            | 1          |
+| `A14`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 0 source-only            | 2          |
+| `A15`     | `needs-live-run`           | live run: `lead-turn`, `child-session`                                                                                                                                                                                                                                                  | pending          | 2 run / 0 source-only            | 2          |
+| `A16`     | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 1 run / 1 source-only            | 2          |
+| `A17`     | `needs-live-run`           | live run: `child-session`, `child-cancel`                                                                                                                                                                                                                                               | pending          | 2 run / 1 source-only            | 3          |
+| `A18`     | `needs-live-run`           | live run: `lead-turn`, `child-cancel`                                                                                                                                                                                                                                                   | pending          | 3 run / 0 source-only            | 2          |
+| `A19`     | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 2 run / 0 source-only            | 1          |
+| `A20`     | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 1 run / 1 source-only            | 2          |
+| `A21`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 0 source-only            | 1          |
+| `A22`     | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 1 run / 0 source-only            | 1          |
+| `A23`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 5 run / 0 source-only            | 5          |
+| `A24`     | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 2 run / 0 source-only            | 2          |
+| `A25`     | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 1 run / 0 source-only            | 1          |
+| `A26`     | `needs-live-run`           | live run: `cap-and-alert`, `child-session`                                                                                                                                                                                                                                              | pending          | 1 run / 0 source-only            | 1          |
+| `A27`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 2 run / 1 source-only            | 3          |
+| `A28`     | `superseded`               | by [control-plane#1478](https://github.com/adea-ai/control-plane/pull/1478), [control-plane#1489](https://github.com/adea-ai/control-plane/pull/1489)                                                                                                                                   | pending          | none                             | 0          |
+| `A29`     | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 0 source-only            | 2          |
+| `A30`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 1 run / 2 source-only            | 3          |
+| `A31`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 0 run / 3 source-only            | 2          |
+| `A32`     | `needs-packaged-candidate` | —                                                                                                                                                                                                                                                                                       | pending          | 0 run / 2 source-only            | 2          |
+| `A33`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 0 source-only            | 1          |
+| `A34`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 4 run / 1 source-only            | 5          |
+| `A35`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 0 source-only            | 2          |
+| `A36`     | `needs-live-run`           | live run: `relay-approval`                                                                                                                                                                                                                                                              | pending          | 3 run / 1 source-only            | 4          |
+| `A37`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 3 run / 0 source-only            | 2          |
+| `A38`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 4 run / 0 source-only            | 4          |
+| `A39`     | `needs-live-run`           | live run: `lead-turn`                                                                                                                                                                                                                                                                   | pending          | 5 run / 0 source-only            | 5          |
+| `A40`     | `repo-evidence`            | —                                                                                                                                                                                                                                                                                       | pending          | 5 run / 0 source-only            | 4          |
+
+Gaps, notes and exact titles for each id are in the
+[manifest](../plans/m18-evidence-manifest.json).
+
+## Live run on the first new dev build
+
+| Step             | Ids it closes or completes           |
+| ---------------- | ------------------------------------ |
+| `lead-turn`      | REQ-118, REQ-120, A08, A15, A18, A39 |
+| `child-session`  | REQ-120, A08, A15, A17, A26          |
+| `child-cancel`   | REQ-132, A17, A18                    |
+| `cap-and-alert`  | REQ-118, REQ-150, REQ-151, A26       |
+| `relay-approval` | A36                                  |
+
+The cap and alert are configured by this repository
+(`PI_HOST_SPEND_CAP_USD = '25'`, `PI_HOST_SPEND_ALERT_USD = '10'` in
+`apps/desktop/shell/src/pi-device/host.ts`, asserted by the pi-device test "configures the host
+on loopback with public settings only, and pipes the secrets"). Enforcement is in pi-host
+(control-plane #1469) and is not re-verified here, so only the live run proves it.
+
+## Needs a packaged candidate (16)
+
+REQ-059, REQ-134, REQ-135, REQ-136, REQ-153, REQ-174, A03, A12, A16, A19, A20, A22, A24, A25, A29,
+A32. These need a packaged build (true OS keychain, a11y in rendered Agent view, crash and restart
+faults in the device pi-host, a pi-host upgrade, multi-client reconnect) or a deployed candidate
+(migration report over real data, workflows after the removals).
+
+## Superseded (3)
+
+| Id        | Replaced by                                                                                                                                                                                                                                                  | Why                                                                                                    |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `REQ-155` | adea [#1818](https://github.com/adea-ai/adea/pull/1818); control-plane [#1504](https://github.com/adea-ai/control-plane/pull/1504), [#1489](https://github.com/adea-ai/control-plane/pull/1489)                                                              | No hosted active-object runtime runs leads any more. Relay Durable Object consumption is not measured. |
+| `REQ-175` | adea [#1818](https://github.com/adea-ai/adea/pull/1818); control-plane [#1478](https://github.com/adea-ai/control-plane/pull/1478), [#1489](https://github.com/adea-ai/control-plane/pull/1489), [#1507](https://github.com/adea-ai/control-plane/pull/1507) | There is no previous lead path to route new admissions back to.                                        |
+| `A28`     | control-plane [#1478](https://github.com/adea-ai/control-plane/pull/1478), [#1489](https://github.com/adea-ai/control-plane/pull/1489)                                                                                                                       | The graph path was retired outright, not replaced by a typed JSON workflow.                            |
+
+These are judgements from the merged removals, not owner decisions. The owner should confirm them.
+
+## Findings
+
+- Only OpenAI keys go to the local pi-host. Other providers still take the cloud connection path
+  (`apps/desktop/tests/pi-device-local-credentials.test.ts`, "other providers, other workspaces and
+  a stopped host all go to the cloud"). Recorded as a gap on REQ-059 and A39.
+- The cap is configured here and enforced in control-plane. No repository test here proves
+  enforcement.
+- `REQ-177` has no repository record of restoration limits for the hosted-path, LangGraph and
+  Restate removals.
+- Fence and rollback suites (`lead-turn-rollback`, `lead-turn-historical`) still exist at the pin,
+  so A31, REQ-154 and REQ-176 keep repository evidence. They are DB-backed and need a disposable
+  database receipt.
+- Two titles cited by the old map no longer exist (`lead-product-reader` and `model-connections`
+  were rewritten for the relay). Their ids now cite the current titles.
+
+## DB-backed suites cited as source text
+
+These 15 files hold 32 cited titles. Each receipt needs a disposable database (see
+[docs/plans/m18-evidence-manifest.md](../plans/m18-evidence-manifest.md)), then
+`bun test --conditions=react-server --timeout 120000 <file> --reporter=junit --reporter-outfile=junit.xml`:
+`apps/web/test/integration/{artifact-reference-routes,group-channel-routes,group-turn-authority-journey,portable-export-authenticated-path,protected-home-lifecycle}.test.ts`
+and
+`packages/db/tests/integration/{artifact-reference-service,blank-workspace-isolation,conversations,lead-child-publications,lead-setup-blocked-independence,lead-turn-historical,lead-turn-rollback,lead-turns-recent,migration-snapshot-capture,workspace-leads}.test.ts`.
+
+## Reproduction
+
+```sh
+bun install --frozen-lockfile
+# workspace packages resolve their built exports in tests
+for p in types state auth api-client data db remote-content ui workspace-nav app-core dev-view workspace-ui; do (cd packages/$p && bun run build); done
+# each receipt's own command, from docs/plans/m18-evidence-runs/*.execution.json
+node scripts/evidence-manifest.mjs
+node scripts/evidence-manifest.mjs --json
+bun test scripts/evidence-manifest.test.ts
+```
+
+Receipts for `packages/data` files and the `relay-session-panel` test were run from their package
+directory with the package's own test flags; the command in each receipt says so.

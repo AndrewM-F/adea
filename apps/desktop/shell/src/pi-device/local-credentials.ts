@@ -1,7 +1,8 @@
 // Provider keys live only in the vault of this machine's Pi host. The shell answers every
 // provider key call itself, against the loopback host, and never forwards one to the cloud: a key
 // the user enters goes from the window to the host and nowhere else. A key the host cannot take
-// (a provider it does not serve, or no Pi host running for the workspace) is refused.
+// (a provider it does not serve, or no Pi host running for the workspace) is refused, and so is
+// every call while the host runs but is not ready (its GET /ready does not answer 200).
 //
 // The caller must present this machine's own desktop session, and the cloud must say that session
 // may manage the workspace (owners and admins), so the cloud keeps deciding who may change keys
@@ -48,6 +49,10 @@ export type PiDeviceLocalHost = Readonly<{
   hostOrigin: string
   pairing: PiDevicePairing
   identity: PiDeviceIdentity
+  /** True only while the host's GET /ready answers 200. */
+  ready: () => boolean
+  /** A call to the host failed: re-check its readiness before the next one. */
+  recheck: () => void
 }>
 
 export type LocalCredentialContext = Readonly<{
@@ -93,7 +98,7 @@ export async function handlePiDeviceCredentialRequest(
   const running = context.host()
   const host =
     running && running.workspaceId === workspaceId && UUID.test(workspaceId!) ? running : undefined
-  if (!host) return failure(503, 'pi_device_unavailable')
+  if (!host || !host.ready()) return failure(503, 'pi_device_unavailable')
   const client = hostClient(host, context)
 
   if (listing) {
@@ -216,17 +221,26 @@ function hostClient(host: PiDeviceLocalHost, context: LocalCredentialContext) {
       now: now(),
       lifetimeMs: CREDENTIAL_LIFETIME_MS,
     })
-    const response = await doFetch(new URL(path, host.hostOrigin), {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${token}`,
-        'content-type': 'application/json',
-        'x-correlation-id': body.correlation.traceId,
-      },
-      body: JSON.stringify(body),
-      redirect: 'manual',
-      signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
-    })
+    // Checked again before each call: the host may have stopped being ready since the last one.
+    if (!host.ready()) throw new HostRefusal(503, 'pi_device_unavailable')
+    let response: Response
+    try {
+      response = await doFetch(new URL(path, host.hostOrigin), {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'x-correlation-id': body.correlation.traceId,
+        },
+        body: JSON.stringify(body),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
+      })
+    } catch (error) {
+      host.recheck()
+      throw error
+    }
+    if (response.status >= 500) host.recheck()
     const envelope: unknown = await response.json().catch(() => null)
     if (!isRecord(envelope) || envelope.requestId !== body.requestId)
       throw new HostRefusal(503, 'pi_device_unavailable')

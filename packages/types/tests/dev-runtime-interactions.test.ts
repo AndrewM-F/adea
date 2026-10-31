@@ -55,6 +55,31 @@ describe('versioned runtime interaction payloads', () => {
     expect(() => validateRuntimeQuestionAnswers(requested, resolved)).not.toThrow()
   })
 
+  test('a host may name the one response command that answers a question', () => {
+    const answerable = {
+      ...requested,
+      eligibility: { eligible: true, command: 'pi-durable.lead.question-answer' },
+    }
+    expect(decodeRuntimeInteractionPayload('question.requested', answerable)).toEqual(answerable)
+    expect(() => validateRuntimeQuestionAnswers(answerable, resolved)).not.toThrow()
+    for (const forged of [
+      { eligible: true, command: 'dev.answer' },
+      { eligible: true, command: 'pi-durable.lead.question-answer', reason: 'x' },
+      { eligible: 'true', command: 'pi-durable.lead.question-answer' },
+    ])
+      expect(() =>
+        decodeRuntimeInteractionPayload('question.requested', { ...requested, eligibility: forged })
+      ).toThrow()
+    expect(() =>
+      decodeRuntimeInteractionPayload('approval.requested', {
+        schemaVersion: 1,
+        requestId: 'approval-1',
+        prompt: 'Allow?',
+        eligibility: answerable.eligibility,
+      })
+    ).toThrow()
+  })
+
   test('retains legacy payloads as opaque, with no structured eligibility claim', () => {
     for (const payload of ['Which target?', { text: 'Which target?' }, null])
       expect(decodeRuntimeInteractionPayload('question.requested', payload)).toBeUndefined()

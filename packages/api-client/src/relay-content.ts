@@ -3,6 +3,7 @@ import {
   openContent,
   sealContent,
   type ContentKey,
+  type ContentSeal,
 } from '@adea-ai/runtime-gateway-protocol/content-key'
 import type { createRelaySession } from './relay-session.js'
 
@@ -33,6 +34,14 @@ export function createRelayContent(options: {
     if (!found) throw new Error('RELAY_CONTENT_KEY_UNAVAILABLE')
     return found
   }
+  async function sealField(
+    messageId: string,
+    field: string,
+    plaintext: string
+  ): Promise<ContentSeal> {
+    const current = await key()
+    return sealContent(current, { workspaceId: options.workspaceId, messageId, field }, plaintext)
+  }
   return {
     /**
      * Seals a message body for the message id the session chose for it: an Octy prompt as
@@ -43,15 +52,31 @@ export function createRelayContent(options: {
       field: 'body' | 'prompt',
       text: string
     ): Promise<SealedMessageBody> {
-      const current = await key()
       const binding = { workspaceId: options.workspaceId, messageId, field }
-      return { ...binding, ...(await sealContent(current, binding, text)) }
+      return { ...binding, ...(await sealField(messageId, field, text)) }
     },
+    /**
+     * Seals one field of a message for the machine under the newest content key, such as the
+     * answers to a lead turn's question (`answers:<requestId>`); the binding is this workspace's.
+     */
+    sealField,
     /** Opens a body Adea stores sealed; it must be bound to this workspace. */
     async open(body: SealedMessageBody): Promise<string> {
       if (body.workspaceId !== options.workspaceId) throw new Error('RELAY_CONTENT_FOREIGN')
       const { ckv, nonce, ciphertext, ...binding } = body
       return openContent(await key(ckv), binding, { ckv, nonce, ciphertext })
+    },
+    /**
+     * Opens a seal the machine made for one field of a message that Adea never stores, such as a
+     * page of a lead turn's events (`events:<firstSeq>`); the binding is this workspace's.
+     */
+    async openField(messageId: string, field: string, seal: ContentSeal): Promise<string> {
+      const { ckv, nonce, ciphertext } = seal
+      return openContent(
+        await key(ckv),
+        { workspaceId: options.workspaceId, messageId, field },
+        { ckv, nonce, ciphertext }
+      )
     },
   }
 }
