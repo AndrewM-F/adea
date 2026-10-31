@@ -1,6 +1,6 @@
 #!/bin/sh
-# Installs the Adea desktop app, or the headless `adea` CLI, from a GitHub
-# Release on macOS or Linux. Needs only sh, tar, sha256sum or shasum, and curl
+# Installs the Adea desktop app, or the headless `adea` CLI, from an Adea
+# release on adea.dev on macOS or Linux. Needs only sh, tar, sha256sum or shasum, and curl
 # or wget. Ported from T3 Code's installer (MIT, https://github.com/pingdotgg/t3code).
 #
 #   curl -fsSL https://adea.dev/install.sh | sh
@@ -13,8 +13,7 @@
 #   ADEA_INSTALL_DIR        macOS only: where Adea.app goes
 #                           (default: /Applications, or ~/Applications if it is not writable)
 #   ADEA_NO_LAUNCH          macOS only: set to 1 to skip opening Adea after installing
-#   ADEA_RELEASE_API_URL    GitHub API for the repository (default: api.github.com)
-#   ADEA_RELEASE_BASE_URL   mirror for releases/download (default: GitHub)
+#   ADEA_RELEASE_URL        where releases are published (default: https://adea.dev/releases/adea)
 #   ADEA_CLI_HOME           cli only: where CLI releases are unpacked
 #                           (default: ${XDG_DATA_HOME:-~/.local/share}/adea-cli-releases)
 #   ADEA_BIN_DIR            cli only: the PATH directory that gets the adea link
@@ -22,13 +21,14 @@
 #
 # Each release publishes one desktop build per platform: macOS Apple silicon
 # (the DMG's Adea.app) and Linux x64 (the Setup tar.gz installer), plus the
-# qualified `adea` CLI archive (adea-cli-<tag>-<platform>.tar.gz). The download
-# is checked against the SHA-256 digest GitHub records for the release asset.
+# qualified `adea` CLI archive (adea-cli-<tag>-<platform>.tar.gz). Each release
+# folder <tag>/ holds its files and a release.json that lists their SHA-256
+# digests; channels/<channel>.json is a copy of the newest release.json on that
+# channel. The download is checked against the digest the release lists.
 set -eu
 
-repo="adea-ai/adea"
-api_url="${ADEA_RELEASE_API_URL:-https://api.github.com/repos/${repo}}"
-base_url="${ADEA_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
+release_url="${ADEA_RELEASE_URL:-https://adea.dev/releases/adea}"
+release_url="${release_url%/}"
 
 fail() {
   printf '\nadea install: %s\n' "$1" >&2
@@ -167,37 +167,34 @@ trap 'printf "\n" >&2; exit 143' TERM
 
 # One key per line, whether or not the API pretty-prints its JSON.
 json_lines() { tr ',{}[' '\n\n\n\n' < "$1"; }
-# Release tags such as v0.112.0; per-commit builds add a -dev.N suffix.
-plain_tag='v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*'
 
 channel="${ADEA_CHANNEL:-stable}"
 version="${ADEA_VERSION:-}"
 release="${staging}/release.json"
+fetch_status=0
 if [ -n "$version" ]; then
   case "$version" in v*) ;; *) version="v${version}" ;; esac
-  fetch_status=0
-  fetch "${api_url}/releases/tags/${version}" "$release" application/vnd.github+json || fetch_status=$?
+  case "$version" in */* | *..*) fail "ADEA_VERSION must be a release tag such as v0.112.0" ;; esac
+  fetch "${release_url}/${version}/release.json" "$release" application/json || fetch_status=$?
   [ "$fetch_status" -ne 44 ] || fail "there is no Adea release ${version}"
   [ "$fetch_status" -eq 0 ] || fail "could not look up release ${version}"
 else
   case "$channel" in
-    stable)
-      # The promoter marks only a qualified all-platform daily as Latest.
-      fetch "${api_url}/releases/latest" "$release" application/vnd.github+json || fail "could not find the latest Stable release"
-      ;;
-    daily)
-      # Dailies carry plain version tags; per-commit builds carry -dev.N tags.
-      index="${staging}/releases.json"
-      fetch "${api_url}/releases?per_page=50" "$index" application/vnd.github+json || fail "could not list Adea releases"
-      version="$(json_lines "$index" | sed -n "s/^ *\"tag_name\": *\"\(${plain_tag}\)\" *\$/\1/p" | head -n 1)"
-      [ -n "$version" ] || fail "could not find a Daily release; set ADEA_VERSION"
-      fetch "${api_url}/releases/tags/${version}" "$release" application/vnd.github+json || fail "could not look up release ${version}"
-      ;;
+    stable) name="Stable" ;;
+    daily) name="Daily" ;;
     *) fail "ADEA_CHANNEL must be stable or daily" ;;
   esac
+  # The release scripts write the channel pointer last, after every file is uploaded.
+  fetch "${release_url}/channels/${channel}.json" "$release" application/json || fetch_status=$?
+  [ "$fetch_status" -ne 44 ] || fail "there is no ${name} release yet; set ADEA_VERSION"
+  [ "$fetch_status" -eq 0 ] || fail "could not find the latest ${name} release"
 fi
-tag="$(json_lines "$release" | sed -n 's/^ *"tag_name": *"\([^"]*\)" *$/\1/p' | head -n 1)"
-[ -n "$tag" ] || fail "the release lookup returned no tag"
+tag="$(json_lines "$release" | sed -n 's/^ *"tag": *"\([^"]*\)" *$/\1/p' | head -n 1)"
+case "$tag" in
+  v[0-9]*.[0-9]*.[0-9]*) ;;
+  *) fail "the release lookup returned no tag" ;;
+esac
+case "$tag" in */* | *..*) fail "the release lookup returned no tag" ;; esac
 if [ "$product" = cli ]; then
   # The CLI archive holds one directory named after it: <root>/bin/adea runs it.
   build="${platform} CLI"
@@ -206,17 +203,20 @@ if [ "$product" = cli ]; then
 else
   asset="Adea-${tag}-${build}"
 fi
-# The asset's own object holds its name and digest; the uploader object has neither.
+# Each asset object lists its name, size and sha256.
 expected="$(json_lines "$release" | awk -v name="\"${asset}\"" '
   /^ *"name":/ { found = (index($0, name) > 0); next }
-  found && /^ *"digest":/ { sub(/^ *"digest": *"sha256:/, ""); sub(/".*$/, ""); print; exit }
+  found && /^ *"sha256":/ { sub(/^ *"sha256": *"/, ""); sub(/".*$/, ""); print; exit }
 ')"
-[ -n "$expected" ] || fail "release ${tag} has no ${build} build with a published checksum"
+case "$expected" in
+  *[!0-9a-f]* | '') fail "release ${tag} has no ${build} build with a published checksum" ;;
+esac
+[ "${#expected}" -eq 64 ] || fail "release ${tag} has no ${build} build with a published checksum"
 
 if "$interactive"; then printf '\r\033[2K' >&2; fi
 printf '  %sInstalling%s %s %s%s%s\n\n' "$muted" "$reset" "$label" "$bold" "$tag" "$reset" >&2
 step "Downloading..."
-download "${base_url}/${tag}/${asset}" "${staging}/${asset}" || fail "could not download ${asset}"
+download "${release_url}/${tag}/${asset}" "${staging}/${asset}" || fail "could not download ${asset}"
 
 step "Verifying the download..."
 actual="$(checksum "${staging}/${asset}")"

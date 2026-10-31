@@ -114,10 +114,22 @@ store distribution remains a separate lane requiring its own provisioning.
 
 `scripts/install.sh` (macOS and Linux) and `scripts/install.ps1` (Windows) are
 served by adea.dev as `curl -fsSL https://adea.dev/install.sh | sh` and
-`irm https://adea.dev/install.ps1 | iex`. They resolve the Latest release
-(`ADEA_CHANNEL=daily` takes the newest version tag, `ADEA_VERSION` an exact
-one), download the same native installer as the download page, check it against
-the SHA-256 `digest` GitHub records for that release asset and then run it: the
+`irm https://adea.dev/install.ps1 | iex`. Each release publish uploads both
+scripts from the released commit to `adea/install/` in the R2 bucket
+`adea-releases`, and the adea.dev Worker (adea-ai/site) serves them from there.
+The scripts read releases from `https://adea.dev/releases/adea` (override with
+`ADEA_RELEASE_URL`), not GitHub Releases:
+
+| Key under `releases/adea/`           | Contents                                                           |
+| ------------------------------------ | ------------------------------------------------------------------ |
+| `<tag>/<asset>`                      | The release files, uploaded first                                  |
+| `<tag>/release.json`                 | `{ tag, channel, publishedAt, assets: [{ name, size, sha256 }] }`  |
+| `channels/<stable\|daily\|dev>.json` | A copy of the newest `release.json` on that channel, uploaded last |
+
+They resolve `channels/stable.json` (`ADEA_CHANNEL=daily` reads
+`channels/daily.json`, `ADEA_VERSION` reads `<tag>/release.json`), download the
+same native installer as the download page from `<tag>/`, check it against the
+SHA-256 the release lists for that file and then run it: the
 DMG's `Adea.app` is copied to `/Applications` (or `~/Applications`) and opened,
 and the Linux and Windows Setup installers run as published. An Intel Mac, ARM
 Linux or ARM Windows machine gets a clear refusal, since the matrix has no such
@@ -127,7 +139,7 @@ and pinned by `apps/desktop/tests/release-config.test.ts`.
 `ADEA_INSTALL=cli` installs the `adea` CLI instead, from the same release
 (`curl -fsSL https://adea.dev/install.sh | ADEA_INSTALL=cli sh`, or
 `$env:ADEA_INSTALL="cli"; irm https://adea.dev/install.ps1 | iex`). The script
-downloads `adea-cli-<tag>-<platform>.tar.gz`, checks its GitHub digest, requires
+downloads `adea-cli-<tag>-<platform>.tar.gz`, checks its listed SHA-256, requires
 the unpacked `adea --version` to print the release version, and moves the tree
 into place under a temporary name before renaming it:
 

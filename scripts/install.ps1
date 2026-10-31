@@ -1,5 +1,5 @@
-# Installs the Adea desktop app, or the headless `adea` CLI, from a GitHub
-# Release on Windows. Needs only PowerShell 5.1+ (and, for the CLI, the tar.exe
+# Installs the Adea desktop app, or the headless `adea` CLI, from an Adea
+# release on adea.dev on Windows. Needs only PowerShell 5.1+ (and, for the CLI, the tar.exe
 # Windows 10 1803+ ships). Ported from T3 Code's installer (MIT,
 # https://github.com/pingdotgg/t3code).
 #
@@ -10,24 +10,23 @@
 #   ADEA_INSTALL            what to install: desktop or cli (default: desktop)
 #   ADEA_CHANNEL            release to follow: stable or daily (default: stable)
 #   ADEA_VERSION            exact release, such as v0.112.0 (overrides ADEA_CHANNEL)
-#   ADEA_RELEASE_API_URL    GitHub API for the repository (default: api.github.com)
-#   ADEA_RELEASE_BASE_URL   mirror for releases/download (default: GitHub)
+#   ADEA_RELEASE_URL        where releases are published (default: https://adea.dev/releases/adea)
 #   ADEA_CLI_HOME           cli only: where CLI releases are unpacked and the
 #                           adea.cmd shim lives (default: %LOCALAPPDATA%\Programs\adea-cli)
 #
 # Each release publishes one Windows x64 desktop build, the Setup ZIP, plus the
-# qualified `adea` CLI archive (adea-cli-<tag>-windows-x64.tar.gz). The download
-# is checked against the SHA-256 digest GitHub records for the release asset.
+# qualified `adea` CLI archive (adea-cli-<tag>-windows-x64.tar.gz). Each release
+# folder <tag>/ holds its files and a release.json that lists their SHA-256
+# digests; channels/<channel>.json is a copy of the newest release.json on that
+# channel. The download is checked against the digest the release lists.
 # The desktop's Adea-Setup.exe installs Adea under %LOCALAPPDATA%\dev.adea.desktop
 # and opens it; the CLI is unpacked under ADEA_CLI_HOME and its bin directory's
 # adea.cmd shim is added to the user PATH.
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-$repo = "adea-ai/adea"
-$apiUrl = if ($env:ADEA_RELEASE_API_URL) { $env:ADEA_RELEASE_API_URL.TrimEnd("/") } else { "https://api.github.com/repos/$repo" }
-$baseUrl = if ($env:ADEA_RELEASE_BASE_URL) { $env:ADEA_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
-$headers = @{ "User-Agent" = "adea-install"; "Accept" = "application/vnd.github+json" }
+$releaseUrl = if ($env:ADEA_RELEASE_URL) { $env:ADEA_RELEASE_URL.TrimEnd("/") } else { "https://adea.dev/releases/adea" }
+$headers = @{ "User-Agent" = "adea-install"; "Accept" = "application/json" }
 
 function Fail([string] $message) {
   Write-Error "adea install: $message"
@@ -135,22 +134,19 @@ $channel = if ($env:ADEA_CHANNEL) { $env:ADEA_CHANNEL } else { "stable" }
 $version = $env:ADEA_VERSION
 if ($version) {
   if (-not $version.StartsWith("v")) { $version = "v$version" }
-  $release = Get-Release "$apiUrl/releases/tags/$version" "there is no Adea release $version"
+  if ($version -notmatch '^v\d+\.\d+\.\d+(-dev\.\d+)?$') { Fail "ADEA_VERSION must be a release tag such as v0.112.0" }
+  $release = Get-Release "$releaseUrl/$version/release.json" "there is no Adea release $version"
 } else {
   switch ($channel) {
-    # The promoter marks only a qualified all-platform daily as Latest.
-    "stable" { $release = Get-Release "$apiUrl/releases/latest" "could not find the latest Stable release" }
-    "daily" {
-      # Dailies carry plain version tags; per-commit builds carry -dev.N tags.
-      $releases = Invoke-RestMethod -Uri "$apiUrl/releases?per_page=50" -Headers $headers
-      $release = $releases | Where-Object { -not $_.draft -and $_.tag_name -match '^v\d+\.\d+\.\d+$' } | Select-Object -First 1
-      if (-not $release) { Fail "could not find a Daily release; set ADEA_VERSION" }
-    }
+    "stable" { $name = "Stable" }
+    "daily" { $name = "Daily" }
     default { Fail "ADEA_CHANNEL must be stable or daily" }
   }
+  # The release scripts write the channel pointer last, after every file is uploaded.
+  $release = Get-Release "$releaseUrl/channels/$channel.json" "there is no $name release yet; set ADEA_VERSION"
 }
-$tag = $release.tag_name
-if (-not $tag) { Fail "the release lookup returned no tag" }
+$tag = $release.tag
+if (-not ($tag -is [string]) -or $tag -notmatch '^v\d+\.\d+\.\d+(-dev\.\d+)?$') { Fail "the release lookup returned no tag" }
 if ($product -eq "cli") {
   # The CLI archive holds one directory named after it: <root>\bin\adea.cmd runs it.
   $build = "windows-x64 CLI"
@@ -159,9 +155,8 @@ if ($product -eq "cli") {
 } else {
   $asset = "Adea-$tag-$build"
 }
-$digest = ($release.assets | Where-Object { $_.name -eq $asset } | Select-Object -First 1).digest
-if (-not $digest -or -not $digest.StartsWith("sha256:")) { Fail "release $tag has no $build build with a published checksum" }
-$expected = $digest.Substring(7).ToLowerInvariant()
+$expected = ($release.assets | Where-Object { $_.name -eq $asset } | Select-Object -First 1).sha256
+if (-not ($expected -is [string]) -or $expected -notmatch '^[0-9a-f]{64}$') { Fail "release $tag has no $build build with a published checksum" }
 
 $staging = Join-Path ([System.IO.Path]::GetTempPath()) ("adea-install-" + [System.IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $staging | Out-Null
@@ -170,7 +165,7 @@ try {
   [Console]::Error.WriteLine("  ${muted}Installing$reset $label $bold$tag$reset`n")
   Step "Downloading..."
   $zip = Join-Path $staging $asset
-  Fetch "$baseUrl/$tag/$asset" $zip
+  Fetch "$releaseUrl/$tag/$asset" $zip
 
   Step "Verifying the download..."
   $actual = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()

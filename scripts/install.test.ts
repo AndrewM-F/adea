@@ -1,5 +1,5 @@
-// Drives the real shell installer against a local GitHub fixture. Nothing is
-// fetched from GitHub and no Adea build is installed.
+// Drives the real shell installer against a local copy of the adea.dev release
+// layout. Nothing is fetched from adea.dev and no Adea build is installed.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -26,7 +26,9 @@ let digest: string
 let server: Server
 let origin: string
 let releases: Record<string, unknown>[] = []
+// The tags the stable and daily channel pointers name.
 let latest = 'v0.111.0'
+let daily = 'v0.112.0'
 let pretty = true
 const requests: string[] = []
 // One CLI archive per tag, each holding adea-cli-<tag>-linux-x64/bin/adea.
@@ -34,24 +36,23 @@ const cliTags = ['v0.111.0', 'v0.112.0', 'v0.113.0']
 const cliArchives = new Map<string, { bytes: Buffer; digest: string }>()
 const cliAsset = (tag: string) => `adea-cli-${tag}-linux-x64.tar.gz`
 
+const find = (tag: string) => releases.find((item) => item.tag === tag)
+
+// A release.json, as the release scripts publish it in <tag>/ and copy to channels/.
 function release(tag: string, sum = digest) {
   return {
-    tag_name: tag,
-    name: tag,
-    draft: false,
+    tag,
+    channel: 'stable',
+    publishedAt: '2026-10-31T12:00:00Z',
     assets: [
-      {
-        name: `Adea-${tag}-macos-arm64.dmg`,
-        uploader: { login: 'github-actions[bot]' },
-        digest: 'sha256:0000',
-      },
-      { name: `Adea-${tag}-${build}`, uploader: { login: 'github-actions[bot]' }, digest: sum },
+      { name: `Adea-${tag}-macos-arm64.dmg`, size: 1, sha256: 'f'.repeat(64) },
+      { name: `Adea-${tag}-${build}`, size: archive.length, sha256: sum },
       ...(cliArchives.has(tag)
         ? [
             {
               name: cliAsset(tag),
-              uploader: { login: 'github-actions[bot]' },
-              digest: sum === digest ? cliArchives.get(tag)!.digest : sum,
+              size: cliArchives.get(tag)!.bytes.length,
+              sha256: sum === digest ? cliArchives.get(tag)!.digest : sum,
             },
           ]
         : []),
@@ -85,21 +86,23 @@ beforeAll(async () => {
     const bytes = readFileSync(file)
     cliArchives.set(tag, {
       bytes,
-      digest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+      digest: createHash('sha256').update(bytes).digest('hex'),
     })
   }
-  digest = `sha256:${createHash('sha256').update(archive).digest('hex')}`
+  digest = createHash('sha256').update(archive).digest('hex')
   server = createServer((request, response) => {
     const url = new URL(request.url ?? '/', 'http://fixture')
     requests.push(url.pathname + url.search)
     const send = (body: unknown) => response.end(JSON.stringify(body, null, pretty ? 2 : 0))
-    const byTag = url.pathname.match(/^\/api\/releases\/tags\/(.+)$/)
-    const download = url.pathname.match(/^\/download\/([^/]+)\/(.+)$/)
-    if (url.pathname === '/api/releases/latest')
-      return send(releases.find((item) => item.tag_name === latest))
-    if (url.pathname === '/api/releases') return send(releases)
+    const pointer = url.pathname.match(/^\/releases\/channels\/(stable|daily)\.json$/)
+    const byTag = url.pathname.match(/^\/releases\/([^/]+)\/release\.json$/)
+    const download = url.pathname.match(/^\/releases\/([^/]+)\/(.+)$/)
+    if (pointer) {
+      const found = find(pointer[1] === 'daily' ? daily : latest)
+      if (found) return send(found)
+    }
     if (byTag) {
-      const found = releases.find((item) => item.tag_name === byTag[1])
+      const found = find(byTag[1]!)
       if (found) return send(found)
     }
     if (download && download[2] === `Adea-${download[1]}-${build}`) return response.end(archive)
@@ -137,8 +140,7 @@ function install(env: Record<string, string>, machine = 'x86_64', path = '') {
         PATH: `${bin}:${path}${process.env.PATH}`,
         HOME: root,
         TMPDIR: root,
-        ADEA_RELEASE_API_URL: `${origin}/api`,
-        ADEA_RELEASE_BASE_URL: `${origin}/download`,
+        ADEA_RELEASE_URL: `${origin}/releases/`,
         ...env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -160,18 +162,37 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
       const { code, output } = await install({})
       expect(code, output).toBe(0)
       expect(output).toContain('Installed Adea v0.111.0')
-      expect(requests).toContain(`/download/v0.111.0/Adea-v0.111.0-${build}`)
+      expect(requests).toContain(`/releases/v0.111.0/Adea-v0.111.0-${build}`)
+      expect(requests).toContain('/releases/channels/stable.json')
       // The installer ran from the extracted archive, which is removed afterwards.
       expect(readFileSync(marker, 'utf8')).toStartWith(join(root, 'adea-install-'))
     }
     pretty = true
   })
 
-  test('daily follows the newest version tag, skipping dev builds', async () => {
+  test('daily follows the daily channel pointer', async () => {
     releases = [release('v0.113.0-dev.3'), release('v0.112.0'), release('v0.111.0')]
+    daily = 'v0.112.0'
     const { code, output } = await install({ ADEA_CHANNEL: 'daily' })
     expect(code, output).toBe(0)
     expect(output).toContain('Installed Adea v0.112.0')
+    expect(requests).toContain('/releases/channels/daily.json')
+  })
+
+  test('says when a channel has no release yet', async () => {
+    releases = []
+    const { code, output } = await install({})
+    expect(code).toBe(1)
+    expect(output).toContain('there is no Stable release yet; set ADEA_VERSION')
+  })
+
+  test('refuses a pointer whose tag could leave the release folder', async () => {
+    releases = [{ ...release('v0.111.0'), tag: 'v0.111.0/../../x' }]
+    latest = 'v0.111.0/../../x'
+    const { code, output } = await install({})
+    expect(code).toBe(1)
+    expect(output).toContain('the release lookup returned no tag')
+    latest = 'v0.111.0'
   })
 
   test('an exact version accepts the tag with or without its v', async () => {
@@ -187,7 +208,7 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
   })
 
   test('refuses a download whose digest does not match', async () => {
-    releases = [release('v0.111.0', `sha256:${'0'.repeat(64)}`)]
+    releases = [release('v0.111.0', '0'.repeat(64))]
     latest = 'v0.111.0'
     const { code, output } = await install({})
     expect(code).toBe(1)
@@ -197,6 +218,7 @@ describe.skipIf(process.platform === 'win32')('install.sh', () => {
 
   test('refuses a release without a published digest', async () => {
     releases = [{ ...release('v0.111.0'), assets: [{ name: `Adea-v0.111.0-${build}` }] }]
+    latest = 'v0.111.0'
     const { code, output } = await install({})
     expect(code).toBe(1)
     expect(output).toContain(`has no ${build} build with a published checksum`)
@@ -231,7 +253,7 @@ describe.skipIf(process.platform === 'win32')('install.sh ADEA_INSTALL=cli', () 
     expect(code, output).toBe(0)
     expect(output).toContain('Installed the Adea CLI v0.111.0')
     expect(output).toContain('adea login')
-    expect(requests).toContain(`/download/v0.111.0/${cliAsset('v0.111.0')}`)
+    expect(requests).toContain(`/releases/v0.111.0/${cliAsset('v0.111.0')}`)
     expect(requests.some((path) => path.includes(build))).toBe(false)
     expect(readlinkSync(join(binDir, 'adea'))).toBe(
       join(cliHome, 'adea-cli-v0.111.0-linux-x64', 'bin', 'adea')
@@ -249,8 +271,9 @@ describe.skipIf(process.platform === 'win32')('install.sh ADEA_INSTALL=cli', () 
       'adea-cli-v0.112.0-linux-x64',
       'adea-cli-v0.113.0-linux-x64',
     ])
-    const daily = await cli({ ADEA_CHANNEL: 'daily' })
-    expect(daily.code, daily.output).toBe(0)
+    daily = 'v0.113.0'
+    const dailyRun = await cli({ ADEA_CHANNEL: 'daily' })
+    expect(dailyRun.code, dailyRun.output).toBe(0)
     expect(linked()).toBe('0.113.0')
   })
 
@@ -261,7 +284,7 @@ describe.skipIf(process.platform === 'win32')('install.sh ADEA_INSTALL=cli', () 
   })
 
   test('refuses a mismatched digest and a foreign adea, changing nothing', async () => {
-    releases = [release('v0.112.0', `sha256:${'0'.repeat(64)}`)]
+    releases = [release('v0.112.0', '0'.repeat(64))]
     latest = 'v0.112.0'
     const before = readlinkSync(join(binDir, 'adea'))
     const mismatch = await cli()
@@ -297,7 +320,11 @@ describe('install.ps1', () => {
     expect(source).toContain('$build = "windows-x64-Setup.zip"')
     expect(source).toContain('$asset = "Adea-$tag-$build"')
     expect(source).toContain('.installer\\Adea-Setup.tar.zst')
-    expect(source).toContain("'^v\\d+\\.\\d+\\.\\d+$'")
+    expect(source).toContain('"$releaseUrl/channels/$channel.json"')
+    expect(source).toContain('"$releaseUrl/$version/release.json"')
+    expect(source).toContain("'^[0-9a-f]{64}$'")
+    expect(source).not.toContain('api.github.com')
+    expect(source).not.toContain('/releases/download')
     expect(source).toContain('Get-FileHash -Algorithm SHA256')
   })
 
@@ -320,8 +347,7 @@ describe('install.ps1', () => {
       'ADEA_CLI_HOME',
       'ADEA_CHANNEL',
       'ADEA_VERSION',
-      'ADEA_RELEASE_API_URL',
-      'ADEA_RELEASE_BASE_URL',
+      'ADEA_RELEASE_URL',
     ]) {
       expect(source).toContain(`$env:${name}`)
       expect(shell).toContain(`\${${name}:-`)
