@@ -81,7 +81,7 @@ export function resolveAcceptanceNativeLibrary(
 
 function openNativePort(): NativePort {
   if (process.platform !== 'darwin') throw new Error('native acceptance requires macOS')
-  // The vendored SDK tries cwd before argv0's directory. Refuse any distinct
+  // Electrobun 2.0.5's SDK (proc/native.ts) tries cwd before argv0's directory. Refuse any distinct
   // candidate rather than potentially attest another loaded image.
   // Pinned ElectrobunCore resolves this exact path. File/artifact provenance
   // must additionally be verified by the runner before any launch is admitted.

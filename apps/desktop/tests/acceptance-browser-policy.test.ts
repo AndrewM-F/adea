@@ -40,7 +40,7 @@ describe('acceptance browser boundaries', () => {
 
   test('acceptance native patch blocks off-origin navigation, downloads and popups', () => {
     const patch = readFileSync(
-      join(import.meta.dir, '../shell/patches/electrobun-2.0.1-acceptance-native.patch'),
+      join(import.meta.dir, '../shell/patches/electrobun-2.0.5-acceptance-native.patch'),
       'utf8'
     )
     expect(patch).toContain('adeaAcceptanceNavigationURL(newURL)')

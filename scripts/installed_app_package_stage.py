@@ -18,19 +18,39 @@ from pathlib import Path
 from installed_app_canary_loopback import port_from_target
 
 
-SOURCE_COMMIT = "8d09d15db791f346e419efd452d6759750addb62"
-PATCH_SHA256 = "fdae51f328aefe3978271ed9039183c1c159506c13f49d6330ddd7f8efb29605"
-DEVKIT_MANIFEST_SHA256 = (
-    "e7978b03a3f06b0068160dd39532c59dc8e39b403c1626a7d1ce7831a7e07a95"
-)
-TOOLS = {
-    "bun": "0a2237cdcfa0d16ef501d9acca9f0026309ef348bea7393a64e8d1e3609565cc",
-    "bundled_bun": "539598c775882420b9d8deb7dc14d845f20f7d26f5600c50ab067dde6ac3f3bf",
-    "node": "ee6fb0e015284d83a91e8ec5213f43a157f8a392b58555301682892ba928c04a",
-    "hutch": "b5f2c0dbbd8e2645fd9699318e125aa801f90b0990dab1584c52ebc8ddc54216",
-    "engine": "a79a506f529fdae423c435a2ff6d340173815c1c6f889a02c4d20cc2afb74b70",
-    "cottontail": "ec86cb8b82fbbef9aab3172aa6072830c02ade0bebbca09ee3337b6d97a0e7e2",
+ELECTROBUN_VERSION = "2.0.5"
+# Electrobun 2.0.5's package/src/shared/bun-version.ts.
+BUNDLED_BUN_VERSION = "1.4.4"
+SOURCE_COMMIT = "d06abc9edf0b4e55116129cabbfe17bf89e11791"
+PATCH_SHA256 = "738306a821fa3ac6d68be1f911e1535b7c88bb058a46143010a4eea7ea1ff0ec"
+# The 2.0.5 devkit manifest and the build tools are observed on the macOS build
+# host (see src/acceptance/README.md). Until they are recorded, staging, the
+# build and the receipt check all refuse.
+DEVKIT_MANIFEST_SHA256: str | None = None
+TOOLS: dict[str, str | None] = {
+    "bun": None,
+    "bundled_bun": None,
+    "node": None,
+    "hutch": None,
+    "engine": None,
+    "cottontail": None,
 }
+
+
+def require_recorded_devkit(devkit_manifest: str | None) -> None:
+    """Refuse until the macOS host's 2.0.5 devkit manifest digest is pinned."""
+    if devkit_manifest is None:
+        raise ValueError(
+            f"Electrobun {ELECTROBUN_VERSION} devkit manifest digest is not recorded"
+        )
+
+
+def require_recorded_tools(tools: dict) -> None:
+    """Refuse until every macOS host build tool digest for 2.0.5 is pinned."""
+    if any(value is None for value in tools.values()):
+        raise ValueError(
+            f"Electrobun {ELECTROBUN_VERSION} build tool digests are not recorded"
+        )
 
 
 def digest(path: Path) -> str:
@@ -90,7 +110,9 @@ def stage_acceptance_config(shell: Path) -> None:
             spread, spread + "\n  scripts: {},"
         )
     )
-    hutch.write_text('export default { electrobun: { version: "2.0.1" } }\n')
+    hutch.write_text(
+        f'export default {{ electrobun: {{ version: "{ELECTROBUN_VERSION}" }} }}\n'
+    )
 
 
 def prepare(
@@ -101,6 +123,7 @@ def prepare(
         lambda p: p.resolve(strict=True),
         (source, stage, devkit, native, core, observation),
     )
+    require_recorded_devkit(DEVKIT_MANIFEST_SHA256)
     if not native.is_file() or not core.is_file() or not observation.is_file():
         raise ValueError("native output and compile observation must be files")
     if not stage.is_dir() or any(stage.iterdir()):
@@ -139,7 +162,7 @@ def prepare(
     if (
         digest(
             source
-            / "apps/desktop/shell/patches/electrobun-2.0.1-acceptance-native.patch"
+            / f"apps/desktop/shell/patches/electrobun-{ELECTROBUN_VERSION}-acceptance-native.patch"
         )
         != PATCH_SHA256
     ):
@@ -213,6 +236,7 @@ def build(
     source, stage = source.resolve(strict=True), stage.resolve(strict=True)
     if type(canary_cloud_port) is not int or not 1 <= canary_cloud_port <= 65535:
         raise ValueError("invalid canary cloud port")
+    require_recorded_tools(TOOLS)
     receipt = json.loads((stage / "acceptance-staging.json").read_text())
     if any(digest(tools[name]) != expected for name, expected in TOOLS.items()):
         raise ValueError("build tool digest mismatch")
@@ -231,11 +255,11 @@ def build(
                 dependency_roots.append(target)
     dependency_escapes = count_dependency_escapes(stage, dependency_roots)
     home = stage / "acceptance-hutch-home"
-    bundled = home / "toolchains/bun/1.4.0/macos-arm64"
+    bundled = home / f"toolchains/bun/{BUNDLED_BUN_VERSION}/macos-arm64"
     bundled.mkdir(parents=True)
     shutil.copyfile(tools["bundled_bun"], bundled / "bun")
     (bundled / "bun").chmod(0o755)
-    (bundled / ".hutch-toolchain").write_text("1.4.0")
+    (bundled / ".hutch-toolchain").write_text(BUNDLED_BUN_VERSION)
     env = {
         "PATH": os.pathsep.join(
             [
@@ -302,8 +326,8 @@ def build(
     metadata = json.loads(build_json.read_text())
     if (
         metadata.get("mainProcess") != "bun"
-        or metadata.get("electrobunVersion") != "2.0.1"
-        or metadata.get("runtimeVersions", {}).get("bun") != "1.4.0"
+        or metadata.get("electrobunVersion") != ELECTROBUN_VERSION
+        or metadata.get("runtimeVersions", {}).get("bun") != BUNDLED_BUN_VERSION
     ):
         raise ValueError("packaged build metadata does not select pinned Bun mode")
     if (

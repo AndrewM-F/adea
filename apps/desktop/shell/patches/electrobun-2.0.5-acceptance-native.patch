@@ -1,6 +1,60 @@
+--- a/package/build.ts
++++ b/package/build.ts
+@@ -2267,0 +2268,4 @@
++		const canaryBuild = process.env.ADEA_ISOLATED_CANARY_BUILD;
++		if (canaryBuild !== undefined && canaryBuild !== "1") {
++			throw new Error("ADEA_ISOLATED_CANARY_BUILD must be exactly 1 when set");
++		}
+@@ -2269,0 +2274,2 @@
++			"-DADEA_ISOLATED_ACCEPTANCE=1",
++			...(canaryBuild === "1" ? ["-DADEA_ISOLATED_CANARY=1"] : []),
+--- a/package/src/core/main.zig
++++ b/package/src/core/main.zig
+@@ -1699,0 +1700,9 @@
++// Acceptance-only protocol: absence of the profile variable leaves the regular
++// Core ABI untouched. A present value requires a handshake on Core's own handle.
++extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
++const AcceptanceCoreImageFn = *const fn (*const anyopaque, [*:0]const u8) callconv(.c) c_int;
++fn acceptanceCoreImageMatches(handshake: ?AcceptanceCoreImageFn, entry: *const anyopaque, path: [*:0]const u8) bool {
++    const check = handshake orelse return false;
++    return check(entry, path) == 1;
++}
++
+@@ -1738,0 +1748,16 @@
++    if (builtin.os.tag == .macos and getenv("ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID") != null) {
++        const path_z = allocator.dupeZ(u8, native_wrapper_path) catch {
++            native_wrapper.close();
++            allocator.free(native_wrapper_path);
++            return false;
++        };
++        defer allocator.free(path_z);
++        const handshake = native_wrapper.lookup(AcceptanceCoreImageFn, "adeaAcceptanceCoreImage");
++        if (!acceptanceCoreImageMatches(handshake, @ptrCast(start_event_loop), path_z.ptr)) {
++            setLastError("Native acceptance Core image mismatch", .{});
++            native_wrapper.close();
++            allocator.free(native_wrapper_path);
++            return false;
++        }
++    }
++
+@@ -4588,0 +4614,14 @@
++
++const AcceptanceHandshakeTest = struct {
++    fn accept(entry: *const anyopaque, path: [*:0]const u8) callconv(.c) c_int {
++        return if (entry == @as(*const anyopaque, @ptrCast(&accept)) and std.mem.eql(u8, std.mem.span(path), "/expected")) 1 else 0;
++    }
++};
++test "acceptance Core handshake rejects missing and distinct entries" {
++    const expected: *const anyopaque = @ptrCast(&AcceptanceHandshakeTest.accept);
++    const other: *const anyopaque = @ptrCast(&acceptanceCoreImageMatches);
++    try std.testing.expect(acceptanceCoreImageMatches(AcceptanceHandshakeTest.accept, expected, "/expected"));
++    try std.testing.expect(!acceptanceCoreImageMatches(null, expected, "/expected"));
++    try std.testing.expect(!acceptanceCoreImageMatches(AcceptanceHandshakeTest.accept, other, "/expected"));
++    try std.testing.expect(!acceptanceCoreImageMatches(AcceptanceHandshakeTest.accept, expected, "/other"));
++}
 --- a/package/src/native/macos/nativeWrapper.mm
 +++ b/package/src/native/macos/nativeWrapper.mm
-@@ -31,0 +32,13 @@
+@@ -38,0 +39,13 @@
 +#if defined(ADEA_ISOLATED_CANARY) && (!defined(ADEA_ISOLATED_ACCEPTANCE) || ADEA_ISOLATED_CANARY != 1)
 +#error "canary requires the isolated acceptance build and flag value 1"
 +#endif
@@ -14,7 +68,7 @@
 +#include <limits.h>
 +#include <stdlib.h>
 +#endif
-@@ -694,0 +708,216 @@
+@@ -741,0 +755,216 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +// Acceptance-only native binary. The launcher starts the Worker and native
 +// event loop concurrently; this state is not ready until CEF is initialized.
@@ -231,7 +285,7 @@
 +}
 +#endif
 +
-@@ -695,0 +925,12 @@
+@@ -743,0 +973,12 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +    if (!partitionIdentifier || g_adeaAcceptancePartition != partitionIdentifier) adeaAcceptanceRefuse();
 +    // Use only an in-memory native store; never create or open an OS-managed
@@ -244,7 +298,13 @@
 +    if (!acceptanceStore || acceptanceStore.isPersistent) adeaAcceptanceRefuse();
 +    return acceptanceStore;
 +#endif
-@@ -2154,0 +2396,7 @@
+@@ -808,0 +1050,5 @@
++#ifdef ADEA_ISOLATED_ACCEPTANCE
++    // appdata:// (new in 2.0.5) would read the real Application Support
++    // directory, outside the owned acceptance root.
++    adeaAcceptanceRefuse();
++#endif
+@@ -2458,0 +2705,7 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +        if (!adeaAcceptanceNavigationURL(newURL) || !navigationAction.targetFrame ||
 +            !navigationAction.targetFrame.isMainFrame || navigationAction.shouldPerformDownload) {
@@ -252,7 +312,7 @@
 +            return;
 +        }
 +#endif
-@@ -2188,0 +2437,7 @@
+@@ -2504,0 +2758,7 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +        if (!navigationResponse.isForMainFrame || !navigationResponse.canShowMIMEType ||
 +            !adeaAcceptanceNavigationURL(navigationResponse.response.URL)) {
@@ -260,24 +320,24 @@
 +            return;
 +        }
 +#endif
-@@ -2362,0 +2618,4 @@
+@@ -2726,0 +2987,4 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +        // Never forward popup events to another application.
 +        return nil;
 +#endif
-@@ -2617,0 +2877,4 @@
+@@ -3028,0 +3293,4 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +                if (!configuration.websiteDataStore || configuration.websiteDataStore.isPersistent)
 +                    adeaAcceptanceRefuse();
 +#endif
-@@ -2631,0 +2895,6 @@
+@@ -3054,0 +3323,6 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +                WKWebsiteDataStore* actual = self.webView.configuration.websiteDataStore;
 +                if (!self.webView || !actual || actual.isPersistent || actual != configuration.websiteDataStore)
 +                    adeaAcceptanceRefuse();
 +                g_adeaAcceptanceWKState.store(1, std::memory_order_release);
 +#endif
-@@ -4741,0 +5011,7 @@
+@@ -5565,0 +5840,7 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +        // Neither inherited arguments nor configured Chromium flags may open
 +        // a debugging listener or pipe in the acceptance process.
@@ -285,51 +345,51 @@
 +        command_line->RemoveSwitch("remote-debugging-pipe");
 +        command_line->RemoveSwitch("remote-debugging-address");
 +#endif
-@@ -6147,0 +6424,5 @@
+@@ -7090,0 +7372,5 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +    settings.command_line_args_disabled = true;
 +    settings.remote_debugging_port = 0;
 +    g_remoteDebugPort = 0;
 +#else
-@@ -6169,0 +6451 @@
+@@ -7111,0 +7398 @@
 +#endif
-@@ -6207,0 +6490,4 @@
+@@ -7151,0 +7439,4 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +    if (!adeaAcceptanceOwnedDirectory(g_adeaAcceptanceCEFRoot)) adeaAcceptanceRefuse();
 +    std::string cachePathStr = g_adeaAcceptanceCEFRoot;
 +#else
-@@ -6216,0 +6503 @@
+@@ -7161,0 +7453 @@
 +#endif
-@@ -6220,2 +6507,3 @@
--    // One-shot wipe if Electrobun's cache format version has been bumped
--    // since the user's last launch. See cache_migration.h.
+@@ -7165,2 +7457,3 @@
+-  // One-shot wipe if Electrobun's cache format version has been bumped
+-  // since the user's last launch. See cache_migration.h.
 +#ifndef ADEA_ISOLATED_ACCEPTANCE
 +    // Production retains upstream cache migration. Acceptance never runs a
 +    // migration against a test root before its ownership is independently proved.
-@@ -6222,0 +6511 @@
+@@ -7167,0 +7461 @@
 +#endif
-@@ -6261,0 +6551,3 @@
+@@ -7210,0 +7505,3 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +    g_adeaAcceptanceCEFState.store(1, std::memory_order_release);
 +#endif
-@@ -6469,0 +6762,4 @@
+@@ -7455,0 +7753,4 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +    // This WK-only acceptance binary never admits a CEF view or partition.
 +    adeaAcceptanceRefuse();
 +#endif
-@@ -7150,0 +7447,3 @@
+@@ -8245,0 +8547,3 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +    adeaAcceptancePrepare();
 +#endif
-@@ -7151,0 +7451,3 @@
+@@ -8246,0 +8551,3 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +    if (!useCEF) adeaAcceptanceRefuse();
 +#endif
-@@ -7205,0 +7508,3 @@
+@@ -8300,0 +8608,3 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +                adeaAcceptanceRefuse();
 +#endif
-@@ -7324,0 +7630,8 @@
+@@ -8423,0 +8734,8 @@
 +#ifdef ADEA_ISOLATED_ACCEPTANCE
 +    if (adeaAcceptanceCEFState() != 1 || !renderer || strcmp(renderer, "native") != 0 ||
 +        !partitionIdentifier || g_adeaAcceptancePartition != partitionIdentifier || webviewId == 0)
@@ -338,57 +398,9 @@
 +    if (!g_adeaAcceptanceWKView.compare_exchange_strong(noView, webviewId))
 +        adeaAcceptanceRefuse();
 +#endif
---- a/package/build.ts
-+++ b/package/build.ts
-@@ -2265,0 +2266,4 @@
-+        const canaryBuild = process.env.ADEA_ISOLATED_CANARY_BUILD;
-+        if (canaryBuild !== undefined && canaryBuild !== "1") {
-+            throw new Error("ADEA_ISOLATED_CANARY_BUILD must be exactly 1 when set");
-+        }
-@@ -2266,0 +2271,2 @@
-+            "-DADEA_ISOLATED_ACCEPTANCE=1",
-+            ...(canaryBuild === "1" ? ["-DADEA_ISOLATED_CANARY=1"] : []),
---- a/package/src/core/main.zig
-+++ b/package/src/core/main.zig
-@@ -1417,0 +1418,9 @@
-+// Acceptance-only protocol: absence of the profile variable leaves the regular
-+// Core ABI untouched. A present value requires a handshake on Core's own handle.
-+extern "c" fn getenv(name: [*:0]const u8) ?[*:0]const u8;
-+const AcceptanceCoreImageFn = *const fn (*const anyopaque, [*:0]const u8) callconv(.c) c_int;
-+fn acceptanceCoreImageMatches(handshake: ?AcceptanceCoreImageFn, entry: *const anyopaque, path: [*:0]const u8) bool {
-+    const check = handshake orelse return false;
-+    return check(entry, path) == 1;
-+}
-+
-@@ -1456,0 +1466,16 @@
-+    if (builtin.os.tag == .macos and getenv("ADEA_INSTALLED_ACCEPTANCE_PROFILE_ID") != null) {
-+        const path_z = allocator.dupeZ(u8, native_wrapper_path) catch {
-+            native_wrapper.close();
-+            allocator.free(native_wrapper_path);
-+            return false;
-+        };
-+        defer allocator.free(path_z);
-+        const handshake = native_wrapper.lookup(AcceptanceCoreImageFn, "adeaAcceptanceCoreImage");
-+        if (!acceptanceCoreImageMatches(handshake, @ptrCast(start_event_loop), path_z.ptr)) {
-+            setLastError("Native acceptance Core image mismatch", .{});
-+            native_wrapper.close();
-+            allocator.free(native_wrapper_path);
-+            return false;
-+        }
-+    }
-+
-@@ -4199,0 +4225,14 @@
-+
-+const AcceptanceHandshakeTest = struct {
-+    fn accept(entry: *const anyopaque, path: [*:0]const u8) callconv(.c) c_int {
-+        return if (entry == @as(*const anyopaque, @ptrCast(&accept)) and std.mem.eql(u8, std.mem.span(path), "/expected")) 1 else 0;
-+    }
-+};
-+test "acceptance Core handshake rejects missing and distinct entries" {
-+    const expected: *const anyopaque = @ptrCast(&AcceptanceHandshakeTest.accept);
-+    const other: *const anyopaque = @ptrCast(&acceptanceCoreImageMatches);
-+    try std.testing.expect(acceptanceCoreImageMatches(AcceptanceHandshakeTest.accept, expected, "/expected"));
-+    try std.testing.expect(!acceptanceCoreImageMatches(null, expected, "/expected"));
-+    try std.testing.expect(!acceptanceCoreImageMatches(AcceptanceHandshakeTest.accept, other, "/expected"));
-+    try std.testing.expect(!acceptanceCoreImageMatches(AcceptanceHandshakeTest.accept, expected, "/other"));
-+}
+@@ -8430,0 +8749,5 @@
++#ifdef ADEA_ISOLATED_ACCEPTANCE
++  // The appdata:// protocol (new in 2.0.5) reads the app data directory;
++  // the acceptance view never admits it.
++  if (allowAppDataProtocol) adeaAcceptanceRefuse();
++#endif

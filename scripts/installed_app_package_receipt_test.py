@@ -10,11 +10,13 @@ from unittest.mock import patch
 import installed_app_package_receipt as verifier
 from installed_app_package_receipt import LIMITS, verify_package_receipt
 from installed_app_package_stage import (
-    DEVKIT_MANIFEST_SHA256,
     PATCH_SHA256,
     TOOLS,
     tree_digest,
 )
+
+# Stand-ins for the digests the macOS build host records for 2.0.5.
+RECORDED_DEVKIT_MANIFEST = "d" * 64
 
 
 class ReceiptTests(unittest.TestCase):
@@ -38,17 +40,21 @@ class ReceiptTests(unittest.TestCase):
             json.dumps(
                 {
                     "mainProcess": "bun",
-                    "electrobunVersion": "2.0.1",
-                    "runtimeVersions": {"bun": "1.4.0"},
+                    "electrobunVersion": "2.0.5",
+                    "runtimeVersions": {"bun": "1.4.4"},
                 }
             )
         )
-        tool_digests = dict(TOOLS)
+        tool_digests = {name: "e" * 64 for name in TOOLS}
         tool_digests["bundled_bun"] = hashlib.sha256(
             (self.bundle / self.files["bundled_bun_sha256"]).read_bytes()
         ).hexdigest()
         self.tool_patch = patch.object(verifier, "TOOLS", tool_digests)
         self.tool_patch.start()
+        self.devkit_patch = patch.object(
+            verifier, "DEVKIT_MANIFEST_SHA256", RECORDED_DEVKIT_MANIFEST
+        )
+        self.devkit_patch.start()
         client = self.bundle / "Contents/Resources/app/client"
         client.mkdir(parents=True)
         (client / "index.html").write_text("client")
@@ -57,7 +63,7 @@ class ReceiptTests(unittest.TestCase):
             "native_canary_build": True,
             "native_compile_observation_sha256": "b" * 64,
             "patch_sha256": PATCH_SHA256,
-            "devkit_manifest_sha256": DEVKIT_MANIFEST_SHA256,
+            "devkit_manifest_sha256": RECORDED_DEVKIT_MANIFEST,
             "limitations": LIMITS,
             "build_tools_sha256": tool_digests,
             "client_tree_sha256": tree_digest(client),
@@ -72,6 +78,7 @@ class ReceiptTests(unittest.TestCase):
         self.path = self.root / "receipt.json"
 
     def tearDown(self):
+        self.devkit_patch.stop()
         self.tool_patch.stop()
         self.temp.cleanup()
 
@@ -89,6 +96,15 @@ class ReceiptTests(unittest.TestCase):
             verify_package_receipt(self.path, "0" * 64, "a" * 40, self.bundle)
         with self.assertRaisesRegex(ValueError, "source head mismatch"):
             verify_package_receipt(self.path, expected, "b" * 40, self.bundle)
+
+    def test_unrecorded_devkit_or_tool_digests_refuse(self):
+        expected = self.write_receipt()
+        with patch.object(verifier, "DEVKIT_MANIFEST_SHA256", None):
+            with self.assertRaisesRegex(ValueError, "devkit manifest digest is not recorded"):
+                verify_package_receipt(self.path, expected, "a" * 40, self.bundle)
+        with patch.object(verifier, "TOOLS", {**verifier.TOOLS, "hutch": None}):
+            with self.assertRaisesRegex(ValueError, "build tool digests are not recorded"):
+                verify_package_receipt(self.path, expected, "a" * 40, self.bundle)
 
     def test_missing_extra_or_invalid_fields_refuse(self):
         for key, value in (
@@ -133,8 +149,8 @@ class ReceiptTests(unittest.TestCase):
             json.dumps(
                 {
                     "mainProcess": "zig",
-                    "electrobunVersion": "2.0.1",
-                    "runtimeVersions": {"bun": "1.4.0"},
+                    "electrobunVersion": "2.0.5",
+                    "runtimeVersions": {"bun": "1.4.4"},
                 }
             )
         )

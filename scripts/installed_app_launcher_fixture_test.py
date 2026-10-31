@@ -29,8 +29,8 @@ class FixtureCleanupTests(unittest.TestCase):
                 json.dumps(
                     {
                         "mainProcess": "bun",
-                        "electrobunVersion": "2.0.1",
-                        "runtimeVersions": {"bun": "1.4.0"},
+                        "electrobunVersion": "2.0.5",
+                        "runtimeVersions": {"bun": "1.4.4"},
                     }
                 )
             )

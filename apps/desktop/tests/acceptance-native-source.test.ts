@@ -26,7 +26,7 @@ test('native source provenance refuses changed commits, dirty checkouts and chan
 
 test('canary is compile-time opt-in and separately refuses without exact runtime admission', () => {
   const patch = readFileSync(
-    join(import.meta.dir, '../shell/patches/electrobun-2.0.1-acceptance-native.patch'),
+    join(import.meta.dir, '../shell/patches/electrobun-2.0.5-acceptance-native.patch'),
     'utf8'
   )
   expect(patch).toContain(
@@ -54,7 +54,7 @@ test('canary is compile-time opt-in and separately refuses without exact runtime
 
 test('acceptance CEF disables remote debugging and strips all remote debugging switches', () => {
   const patch = readFileSync(
-    join(import.meta.dir, '../shell/patches/electrobun-2.0.1-acceptance-native.patch'),
+    join(import.meta.dir, '../shell/patches/electrobun-2.0.5-acceptance-native.patch'),
     'utf8'
   )
   expect(patch).toContain('settings.command_line_args_disabled = true;')
@@ -68,6 +68,18 @@ test('acceptance CEF disables remote debugging and strips all remote debugging s
     expect(patch).toContain(`command_line->RemoveSwitch("${name}")`)
   }
   expect(patch).toMatch(
-    /settings\.remote_debugging_port = 0;[\s\S]*?#else\n@@ -6169,0 \+6451 @@\n\+#endif/
+    /settings\.remote_debugging_port = 0;[\s\S]*?#else\n@@ -7111,0 \+7398 @@\n\+#endif/
+  )
+})
+
+test('acceptance refuses the appdata protocol Electrobun 2.0.5 added', () => {
+  const patch = readFileSync(
+    join(import.meta.dir, '../shell/patches/electrobun-2.0.5-acceptance-native.patch'),
+    'utf8'
+  )
+  expect(patch).toContain('+  if (allowAppDataProtocol) adeaAcceptanceRefuse();')
+  // The reader itself refuses, so no view can reach the real Application Support.
+  expect(patch).toMatch(
+    /@@ -808,0 \+[\d,]+ @@\n\+#ifdef ADEA_ISOLATED_ACCEPTANCE\n[^@]*adeaAcceptanceRefuse\(\);\n\+#endif/
   )
 })

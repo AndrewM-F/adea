@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from installed_app_native_lease import create_native_lease
-from installed_app_package_stage import digest
+from installed_app_package_stage import BUNDLED_BUN_VERSION, ELECTROBUN_VERSION, digest
 
 
 def run_fixture_process(args, *, cwd, env, fds, timeout=15, observations=None):
@@ -122,8 +122,8 @@ def run_fixture(
     info = json.loads(metadata.read_text())
     if (
         info.get("mainProcess") != "bun"
-        or info.get("electrobunVersion") != "2.0.1"
-        or info.get("runtimeVersions", {}).get("bun") != "1.4.0"
+        or info.get("electrobunVersion") != ELECTROBUN_VERSION
+        or info.get("runtimeVersions", {}).get("bun") != BUNDLED_BUN_VERSION
     ):
         raise ValueError("fixture metadata is not pinned Bun mode")
     root = Path(tempfile.mkdtemp(prefix="adea-bun-launcher-fixture-")).resolve()

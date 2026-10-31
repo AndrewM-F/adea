@@ -29,7 +29,7 @@ class StageTests(unittest.TestCase):
             (shell / "acceptance-electrobun.config.ts").write_text(
                 "import production from './electrobun.config'\nexport default {\n  ...production,\n}\n"
             )
-            native_patch = shell / "patches/electrobun-2.0.1-acceptance-native.patch"
+            native_patch = shell / "patches/electrobun-2.0.5-acceptance-native.patch"
             native_patch.write_text("patch")
             subprocess.run(["git", "init", "-q", str(source)], check=True)
             subprocess.run(["git", "-C", str(source), "add", "."], check=True)
@@ -147,6 +147,20 @@ class StageTests(unittest.TestCase):
                     staging.build(source, stage, tools, 49123)
             self.assertFalse((stage / "acceptance-package-observation.json").exists())
 
+    def test_unrecorded_devkit_or_tool_digests_refuse_before_any_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source, stage, tools, expected = self._build_fixture(Path(directory))
+            with (
+                patch.object(staging, "TOOLS", {**expected, "engine": None}),
+                patch.object(staging.subprocess, "run") as run,
+            ):
+                with self.assertRaisesRegex(ValueError, "build tool digests are not recorded"):
+                    staging.build(source, stage, tools, 49123)
+                run.assert_not_called()
+            with patch.object(staging, "DEVKIT_MANIFEST_SHA256", None):
+                with self.assertRaisesRegex(ValueError, "devkit manifest digest is not recorded"):
+                    staging.prepare(source, stage, stage, stage, stage, stage)
+
     def test_client_target_mismatch_refuses_before_packaging(self):
         with tempfile.TemporaryDirectory() as directory:
             source, stage, tools, expected = self._build_fixture(Path(directory))
@@ -262,8 +276,8 @@ class StageTests(unittest.TestCase):
                                     "mainProcess": "zig"
                                     if mismatch == "metadata"
                                     else "bun",
-                                    "electrobunVersion": "2.0.1",
-                                    "runtimeVersions": {"bun": "1.4.0"},
+                                    "electrobunVersion": "2.0.5",
+                                    "runtimeVersions": {"bun": "1.4.4"},
                                 }
                             )
                         )
@@ -353,7 +367,7 @@ class StageTests(unittest.TestCase):
             staged = (shell / "electrobun.config.ts").read_text()
             self.assertIn("'./electrobun.production.config'", staged)
             self.assertIn("scripts: {}", staged)
-            self.assertIn('version: "2.0.1"', (shell / "hutch.config.ts").read_text())
+            self.assertIn('version: "2.0.5"', (shell / "hutch.config.ts").read_text())
             with self.assertRaises((FileExistsError, ValueError)):
                 stage_acceptance_config(shell)
 

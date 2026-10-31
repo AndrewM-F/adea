@@ -9,8 +9,12 @@ review of the substitutions. The bootstrap waits for native CEF acknowledgement
 before dynamically importing the shell Worker; static shell imports therefore do
 not execute before that barrier.
 
-The proposed acceptance-only native patch applies to Electrobun commit
-`8d09d15db791f346e419efd452d6759750addb62`. It checks a selected CEF root and
+The proposed acceptance-only native patch
+(`patches/electrobun-2.0.5-acceptance-native.patch`) applies to Electrobun
+v2.0.5, commit `d06abc9edf0b4e55116129cabbfe17bf89e11791`, the version the
+shell pins. It was ported from the 2.0.1 patch hunk by hunk with the same
+guards; 2.0.5's new `appdata://` protocol is refused as well, both when a view
+asks for it and if its reader is reached. It checks a selected CEF root and
 only allows one native WKWebView backed by a nonpersistent store; the native
 check happens before scheduling navigation and the Worker later checks the
 view ID and native acknowledgement. It disables CEF cache migration in that
@@ -37,8 +41,8 @@ This reviewed-artifact boundary does not authenticate the compile observation
 or prove the loaded image. The admission gate remains closed.
 
 These checks cannot prevent a same-UID actor from replacing the CEF pathname
-after validation and before CEF or its helpers open it. A synthetic Zig 0.16.0
-spawn preserved four descriptors. In a private fixture the exact packaged
+after validation and before CEF or its helpers open it. On the 2.0.1 launcher, a
+synthetic Zig 0.16.0 spawn preserved four descriptors. In a private fixture the exact packaged
 launcher and Bun bytes, with the packaged Bun-mode metadata, forwarded all four
 descriptors into a substitute Bun parent and Worker. The fixture contained no
 native wrapper, app code or real Electrobun `main.js`, and uses bounded
@@ -88,17 +92,18 @@ upstream whitespace; it must never be applied without these exact-source checks.
 The command does not apply the patch, fetch dependencies, compile or package a
 native library. The full pinned build uses upstream's CEF, Zig and macOS SDK
 dependencies; a compile-only check succeeded with the pinned source and official
-dependencies. The official CEF index lists SHA-1
-`f3bdb0a67de82dd984b610f0a87858d636cf4da6` for the pinned
-`147.0.10+gd58e84d+chromium-147.0.7727.118` macOS arm64 minimal archive; the
-preserved download matches that checksum and has SHA-256
-`9421da64c9fa7c8d5ba63123a270454e11675ec93d71fea24447cfee1a382e0d`.
+dependencies (that compile-only check was on 2.0.1 and has not been repeated
+for 2.0.5). Electrobun 2.0.5 pins CEF `156.0.7+g47dbc1d+chromium-156.0.8078.17`.
+The official CEF index lists SHA-1 `038a6ce70a814181f6a507d40155c81e80b328e3`
+for its macOS arm64 minimal archive; a download on 2026-10-31 matched that
+checksum and has SHA-256
+`d9a4e98dfde499bfecc49ec2290395fbfffc3923fed5f967bb95c6e05e03e903`.
 The index is hosted at `https://cef-builds.spotifycdn.com/index.json`; the
-archive is `https://cef-builds.spotifycdn.com/cef_binary_147.0.10+gd58e84d+chromium-147.0.7727.118_macosarm64_minimal.tar.bz2`.
+archive is `https://cef-builds.spotifycdn.com/cef_binary_156.0.7+g47dbc1d+chromium-156.0.8078.17_macosarm64_minimal.tar.bz2`.
 This checksum is not a signature or a modern collision-resistant attestation.
 Packaging and trusted build-to-installed digest custody still need proof before
 the result can be treated as executable acceptance. Hutch must explicitly pin
-Electrobun 2.0.1: the current shell Hutch configuration otherwise resolves a
+Electrobun 2.0.5: the current shell Hutch configuration otherwise resolves a
 floating stable version, even when the Bun dependency is pinned.
 
 `scripts/installed_app_package_stage.py` prepares a private source archive and
@@ -106,7 +111,10 @@ devkit copy, pins the staged Hutch configuration, disables build hooks, builds
 the client before the dev package and checks the packaged client, launcher and
 native wrapper and Core library bytes. The compile observation must contain
 `library_sha256` and `core_sha256` for the supplied `--native` and `--core`
-files. For the pinned upstream build, the macOS arm64 Core command, run from
+files. The staging script pins Electrobun 2.0.5 with its bundled Bun 1.4.4. The 2.0.5
+devkit manifest and build tool digests have not been observed yet, so staging,
+the build and the receipt check refuse until they are recorded from the macOS
+build host. For the pinned upstream build, the macOS arm64 Core command, run from
 `package/src/core`, is `../../vendors/zig/zig build -Dtarget=aarch64-macos.14.0`
 (add `-Doptimize=ReleaseSmall` for the upstream release channel); its output is
 `zig-out/lib/libElectrobunCore.dylib`. This command has not been run as a package

@@ -6,12 +6,13 @@ import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-export const UPSTREAM_COMMIT = '8d09d15db791f346e419efd452d6759750addb62'
+// Electrobun v2.0.5, the version apps/desktop/shell/package.json pins.
+export const UPSTREAM_COMMIT = 'd06abc9edf0b4e55116129cabbfe17bf89e11791'
 export const INPUTS = Object.freeze({
   'package/src/native/macos/nativeWrapper.mm':
-    'e8c443a7bba6c2a1f98359ec8c1983f91821a9c700f0d12a91697665a27a3a36',
-  'package/src/core/main.zig': 'd54aca1e70780e1ffd6450e05fcd3f242cb755355227e6a6b4b1d32e8df51683',
-  'package/build.ts': 'db6fb9b31732cb085032032d678631b36d3fed429958201e44afdb4e9af6f8dc',
+    '81e2067cb5cd762f251f445d6c047a2bd14133e3e8d19419fcfe53127ff89c08',
+  'package/src/core/main.zig': '432e75da5da02d4050aefb122a3d5a5d2b065cef052da38cf7245b0c2d316d8f',
+  'package/build.ts': '192f5d8e2677e652a3f3fd699f6c8c6f256a21db69ca25c7f48ad6bbd62e0d5d',
 })
 
 export function assertPinnedNativeInputs(commit, dirty, hashes) {
@@ -47,7 +48,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     throw new Error('usage: node check-acceptance-native-source.mjs <pinned-source-checkout>')
   const patch = join(
     dirname(fileURLToPath(import.meta.url)),
-    '../patches/electrobun-2.0.1-acceptance-native.patch'
+    '../patches/electrobun-2.0.5-acceptance-native.patch'
   )
   console.log(JSON.stringify(checkPinnedNativeSource(process.argv[2], patch)))
 }

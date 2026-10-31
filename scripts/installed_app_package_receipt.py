@@ -15,9 +15,13 @@ import stat
 from pathlib import Path
 
 from installed_app_package_stage import (
+    BUNDLED_BUN_VERSION,
     DEVKIT_MANIFEST_SHA256,
+    ELECTROBUN_VERSION,
     PATCH_SHA256,
     TOOLS,
+    require_recorded_devkit,
+    require_recorded_tools,
     tree_digest,
 )
 
@@ -93,6 +97,8 @@ def verify_package_receipt(
     receipt_path: Path, expected_sha256: str, expected_head: str, bundle: Path
 ) -> str:
     """Return only the checked native digest, before creating a child."""
+    require_recorded_devkit(DEVKIT_MANIFEST_SHA256)
+    require_recorded_tools(TOOLS)
     if not SHA256.fullmatch(expected_sha256) or not HEAD.fullmatch(expected_head):
         raise ValueError("invalid expected receipt hash or source head")
     if not bundle.is_absolute() or str(bundle) != str(bundle.resolve(strict=True)):
@@ -152,9 +158,9 @@ def verify_package_receipt(
     if (
         not isinstance(metadata, dict)
         or metadata.get("mainProcess") != "bun"
-        or metadata.get("electrobunVersion") != "2.0.1"
+        or metadata.get("electrobunVersion") != ELECTROBUN_VERSION
         or not isinstance(metadata.get("runtimeVersions"), dict)
-        or metadata["runtimeVersions"].get("bun") != "1.4.0"
+        or metadata["runtimeVersions"].get("bun") != BUNDLED_BUN_VERSION
     ):
         raise ValueError("packaged build metadata does not select pinned Bun mode")
     client = _package_file(bundle, "Contents/Resources/app/client")
