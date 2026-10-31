@@ -20,7 +20,6 @@ import { createProject } from '../../src/projects'
 import { setProjectVisibility } from '../../src/project-sharing'
 import { listReadStateForUser, markChannelReadState } from '../../src/read-state'
 import { channels, messages, workspaceMemberships } from '../../src/schema'
-import { searchWorkspaceForUser } from '../../src/search'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 
 /**
@@ -326,13 +325,15 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
     )
     const elsewhere = await post(f, { bodyText: 'Message in another channel' }, f.other.id)
     const anchor = await post(f, { bodyText: 'Anchor of the reply chain' })
-    const token = `barechain-${crypto.randomUUID()}`
     const bareB = await post(f, {
-      bodyText: `SEARCH-${token}-B`,
+      bodyText: 'Bare reply to the anchor',
       mentions: [{ kind: 'user', userId: f.recipient.principal.userId }],
       replyToMessageId: anchor.id,
     })
-    const bareC = await post(f, { bodyText: `SEARCH-${token}-C`, replyToMessageId: bareB.id })
+    const bareC = await post(f, {
+      bodyText: 'Bare reply to the bare reply',
+      replyToMessageId: bareB.id,
+    })
     const rootedAtBareB = await post(f, {
       bodyText: 'Thread rooted at a reply whose parent is hidden',
       replyToMessageId: bareB.id,
@@ -386,7 +387,6 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
       f,
       replica,
       rootedAtBareB,
-      token,
       visibleRoot,
     }
   }
@@ -483,27 +483,6 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
       getMessageForUser(connection.db, f.workspace.id, bareC.id, f.recipient.principal)
     ).rejects.toThrow('Message unavailable')
     expect(replica.outcome).toBe('created')
-  }, 30_000)
-
-  test('search hides bare replies once their ancestry breaks', async () => {
-    const { bareB, bareC, breakAncestry, f, token } = await bareReplyAncestryFixture()
-    expect(
-      (
-        await searchWorkspaceForUser(connection.db, f.workspace.id, f.recipient.principal, token)
-      ).results.map((result) => result.messageId)
-    ).toEqual(expect.arrayContaining([bareB.id, bareC.id]))
-
-    await breakAncestry()
-    const searched = await searchWorkspaceForUser(
-      connection.db,
-      f.workspace.id,
-      f.recipient.principal,
-      token
-    )
-    const found = searched.results.map((result) => result.messageId)
-    expect(found).not.toContain(bareB.id)
-    expect(found).not.toContain(bareC.id)
-    expect(searched.privateResultsUnavailable).toBe(false)
   }, 30_000)
 
   test('events withhold bare replies once their ancestry breaks', async () => {

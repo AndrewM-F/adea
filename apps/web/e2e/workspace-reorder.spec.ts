@@ -91,7 +91,7 @@ async function mockWorkspaces(page: Page) {
     if (url.pathname.endsWith('/search'))
       return route.fulfill({
         contentType: 'application/json',
-        json: { privateResultsUnavailable: true, results: [] },
+        json: { results: [] },
       })
     return route.fulfill({ contentType: 'application/json', json: [] })
   })

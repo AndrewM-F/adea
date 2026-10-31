@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { eq } from 'drizzle-orm'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { and, eq, ne, sql } from 'drizzle-orm'
 import { ensureWorkspaceLead } from '../../src/agents'
 import {
   publishLeadChildTerminal,
@@ -164,7 +166,8 @@ describe.skipIf(!databaseUrl)('Adea child terminal publication receipt', () => {
       .where(eq(messages.channelId, f.topic.id))
     expect(timeline).toHaveLength(2)
     expect(timeline.find((message) => message.id === first)).toMatchObject({
-      bodyText: 'Child researcher completed.',
+      bodyText: null,
+      bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'completed' },
       senderAgentId: f.lead.id,
       executionRef: f.binding.executionId,
     })
@@ -220,23 +223,6 @@ describe.skipIf(!databaseUrl)('Adea child terminal publication receipt', () => {
     }
   })
 
-  test('attested bounded conclusion reaches the timeline once and stays bound to its attempt', async () => {
-    const f = await fixture()
-    const withConclusion = { ...completed, conclusion: 'The requested answer is 42.' }
-    const messageId = await f.publish(withConclusion)
-    expect(await f.publish(withConclusion)).toBe(messageId)
-    const [message] = await connection.db.select().from(messages).where(eq(messages.id, messageId))
-    expect(message?.bodyText).toBe('Child researcher completed: The requested answer is 42.')
-    await expect(f.publish({ ...withConclusion, conclusion: 'A changed answer.' })).rejects.toThrow(
-      'CHILD_PUBLICATION_CONFLICT'
-    )
-    expect(
-      (
-        await connection.db.select().from(messages).where(eq(messages.channelId, f.topic.id))
-      ).filter((row) => row.id === messageId)
-    ).toHaveLength(1)
-  })
-
   test("a sealed conclusion is stored unopened, bound to the turn's prompt and its child", async () => {
     const f = await fixture()
     const sealed = {
@@ -247,13 +233,12 @@ describe.skipIf(!databaseUrl)('Adea child terminal publication receipt', () => {
       nonce: 'A'.repeat(16),
       ciphertext: 'c2VhbGVkLWNvbmNsdXNpb24',
     }
-    // Bound to another prompt, another child, or beside a clear conclusion, it is withheld.
+    // Bound to another prompt or another child, it is withheld.
     await expect(
       f.publish({ ...completed, sealedConclusion: { ...sealed, messageId: crypto.randomUUID() } })
     ).rejects.toThrow('CHILD_PUBLICATION_WITHHELD')
     for (const evidence of [
       { sealedConclusion: { ...sealed, field: `conclusion:${id('dlg', '9')}` as const } },
-      { sealedConclusion: sealed, conclusion: 'clear' },
     ])
       expect(() => f.publish({ ...completed, ...evidence })).toThrow('CHILD_PUBLICATION_WITHHELD')
     const messageId = await f.publish({ ...completed, sealedConclusion: sealed })
@@ -261,15 +246,25 @@ describe.skipIf(!databaseUrl)('Adea child terminal publication receipt', () => {
     const [message] = await connection.db.select().from(messages).where(eq(messages.id, messageId))
     expect(message?.bodyText).toBeNull()
     expect(message?.bodySealed).toEqual(sealed)
+    expect(message?.bodyStatus).toBeNull()
+    // The publication stays bound to the outcome it first recorded.
+    await expect(
+      f.publish({ ...completed, sealedConclusion: { ...sealed, ciphertext: 'Y2hhbmdlZA' } })
+    ).rejects.toThrow('CHILD_PUBLICATION_CONFLICT')
   })
 
-  test('unbounded, control-bearing and unsuccessful conclusions are withheld', async () => {
+  test('an unsuccessful child never publishes a conclusion', async () => {
     const f = await fixture()
-    for (const conclusion of ['x'.repeat(1025), 'hidden\u202evalue', ' padded ']) {
-      expect(() => f.publish({ ...completed, conclusion })).toThrow('CHILD_PUBLICATION_WITHHELD')
+    const sealedConclusion = {
+      workspaceId: f.pin.workspaceId,
+      messageId: f.admitted.message.id,
+      field: `conclusion:${completed.delegationId}` as const,
+      ckv: 1,
+      nonce: 'A'.repeat(16),
+      ciphertext: 'bGVhaw',
     }
     expect(() =>
-      f.publish({ ...completed, state: 'failed', resultRef: undefined, conclusion: 'leak' })
+      f.publish({ ...completed, state: 'failed', resultRef: undefined, sealedConclusion })
     ).toThrow('CHILD_PUBLICATION_WITHHELD')
     expect(
       await connection.db
@@ -403,10 +398,49 @@ describe.skipIf(!databaseUrl)('Adea child terminal publication receipt', () => {
       .select()
       .from(messages)
       .where(eq(messages.channelId, f.topic.id))
-    expect(rows.find((row) => row.id === failed)?.bodyText).toBe('Child researcher failed.')
-    expect(rows.find((row) => row.id === cancelled)?.bodyText).toBe(
-      'Child researcher was cancelled.'
-    )
+    expect(rows.find((row) => row.id === failed)).toMatchObject({
+      bodyText: null,
+      bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'failed' },
+    })
+    expect(rows.find((row) => row.id === cancelled)).toMatchObject({
+      bodyText: null,
+      bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'cancelled' },
+    })
     expect(JSON.stringify(rows)).not.toContain('CHILD_RUNTIME_FAILED')
+  })
+
+  test('migration 0070 turns stored child status lines into statuses and leaves other text', async () => {
+    const f = await fixture()
+    const published = await f.publish({ ...completed, state: 'cancelled', resultRef: undefined })
+    // Rows written before 0070 held the status as text.
+    await tableOwner.db
+      .update(messages)
+      .set({ bodyText: 'Child researcher was cancelled.', bodyStatus: null })
+      .where(eq(messages.id, published))
+    // The same line on a message no child publication wrote stays text.
+    await tableOwner.db
+      .update(messages)
+      .set({ bodyText: 'Child researcher completed.' })
+      .where(and(eq(messages.channelId, f.topic.id), ne(messages.id, published)))
+    const backfill = readFileSync(
+      join(import.meta.dir, '../../drizzle/0070_message_body_status.sql'),
+      'utf8'
+    )
+      .split('--> statement-breakpoint')
+      .map((statement) => statement.trim())
+      .find((statement) => statement.startsWith('UPDATE'))!
+    await tableOwner.db.execute(sql.raw(backfill))
+    const rows = await connection.db
+      .select()
+      .from(messages)
+      .where(eq(messages.channelId, f.topic.id))
+    expect(rows.find((row) => row.id === published)).toMatchObject({
+      bodyText: null,
+      bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'cancelled' },
+    })
+    expect(rows.find((row) => row.id !== published)).toMatchObject({
+      bodyText: 'Child researcher completed.',
+      bodyStatus: null,
+    })
   })
 })

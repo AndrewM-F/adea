@@ -111,8 +111,8 @@ export const readStateQueryKeys = {
 }
 
 export const workspaceSearchQueryKeys = {
-  search: (workspaceId: string, query: string, channelId?: string) =>
-    ['workspaces', workspaceId, 'search', { channelId, query }] as const,
+  search: (workspaceId: string, query: string) =>
+    ['workspaces', workspaceId, 'search', { query }] as const,
 }
 
 export const readStateQueryOptions = {
@@ -124,11 +124,11 @@ export const readStateQueryOptions = {
 }
 
 export const workspaceSearchQueryOptions = {
-  search: (client: AgentHqApiClient, workspaceId?: string, query = '', channelId?: string) => ({
-    queryKey: workspaceSearchQueryKeys.search(workspaceId ?? '', query, channelId),
+  search: (client: AgentHqApiClient, workspaceId?: string, query = '', enabled = true) => ({
+    queryKey: workspaceSearchQueryKeys.search(workspaceId ?? '', query),
     queryFn: ({ signal }: { signal: AbortSignal }) =>
-      client.searchWorkspace(workspaceId!, query, { channelId, limit: 30, signal }),
-    enabled: Boolean(workspaceId && query.trim().length >= 2),
+      client.searchWorkspace(workspaceId!, query, { limit: 30, signal }),
+    enabled: enabled && Boolean(workspaceId && query.trim().length >= 2),
   }),
 }
 
@@ -1560,15 +1560,16 @@ export function useWorkspaceSearchQuery(
   client: AgentHqApiClient,
   workspaceId?: MaybeAccessor<string | undefined>,
   query: MaybeAccessor<string> = '',
-  channelId?: MaybeAccessor<string | undefined>
+  enabled: MaybeAccessor<boolean> = true
 ) {
   return useQuery(() =>
     workspaceSearchQueryOptions.search(
       client,
       resolveAccessor(workspaceId),
       resolveAccessor(query),
-      resolveAccessor(channelId)
+      resolveAccessor(enabled)
     )
   )
 }
 export * from './addressed-turns'
+export * from './message-search'

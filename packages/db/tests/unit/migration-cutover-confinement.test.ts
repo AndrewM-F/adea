@@ -12,7 +12,7 @@ import {
   canonicalTargetUrl,
   parseLocalDisposableTarget,
 } from '../fixtures/migration-cutover-target'
-import { assertAuthorizedMemberSearch } from '../fixtures/migration-cutover-surface-evidence'
+import { assertAuthorizedMemberHistory } from '../fixtures/migration-cutover-surface-evidence'
 
 const CANONICAL = 'postgresql://postgres:0123456789abcdef@127.0.0.1:54329/postgres?sslmode=disable'
 
@@ -120,10 +120,10 @@ test('a scratch database name outside the owned shape is refused', () => {
   )
 })
 
-test('a denied search cannot satisfy the positive control', () => {
+test('a denied history read cannot satisfy the positive control', () => {
   const seeded = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
-  expect(() => assertAuthorizedMemberSearch({ searchMessages: 'denied' }, seeded)).toThrow(
-    'search was denied'
+  expect(() => assertAuthorizedMemberHistory({ historyMessages: 'denied' }, seeded)).toThrow(
+    'history was denied'
   )
   // The sentinel is a string: a length check alone would have counted it.
   expect('denied'.length).toBeGreaterThan(0)
@@ -162,16 +162,16 @@ test('a server identity mismatch is refused before anything is migrated', async 
 
 test('only the exact seeded message ids satisfy the positive control', () => {
   const seeded = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
-  expect(() => assertAuthorizedMemberSearch({ searchMessages: seeded }, seeded)).not.toThrow()
-  expect(() => assertAuthorizedMemberSearch({ searchMessages: [seeded[0]!] }, seeded)).toThrow(
+  expect(() => assertAuthorizedMemberHistory({ historyMessages: seeded }, seeded)).not.toThrow()
+  expect(() => assertAuthorizedMemberHistory({ historyMessages: [seeded[0]!] }, seeded)).toThrow(
     'exactly the seeded fixture messages'
   )
-  expect(() => assertAuthorizedMemberSearch({ searchMessages: [] }, seeded)).toThrow(
+  expect(() => assertAuthorizedMemberHistory({ historyMessages: [] }, seeded)).toThrow(
     'exactly the seeded fixture messages'
   )
   expect(() =>
-    assertAuthorizedMemberSearch(
-      { searchMessages: [...seeded, '33333333-3333-4333-8333-333333333333'] },
+    assertAuthorizedMemberHistory(
+      { historyMessages: [...seeded, '33333333-3333-4333-8333-333333333333'] },
       seeded
     )
   ).toThrow('exactly the seeded fixture messages')

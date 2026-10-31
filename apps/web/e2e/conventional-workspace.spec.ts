@@ -565,23 +565,10 @@ async function mockWorkspace(page: Page, empty = false) {
               workspaceId: workspace.id,
             },
           ]
-        : query.includes('durable')
-          ? [
-              {
-                channelId: 'channel-product',
-                id: 'message-root',
-                kind: 'message',
-                label: 'This is durable workspace history.',
-                messageId: 'message-root',
-                projectId: 'project-product',
-                secondary: 'Product · Message',
-                workspaceId: workspace.id,
-              },
-            ]
-          : []
+        : []
       return route.fulfill({
         contentType: 'application/json',
-        json: { privateResultsUnavailable: true, results },
+        json: { results },
       })
     }
     if (url.pathname.endsWith('/projects'))
@@ -1259,10 +1246,11 @@ test('the artifact detail keeps the surface header composition', async ({ page }
   await page.goto('/?view=agent')
   const composer = page.locator('textarea[id^="composer-"]')
   await expect(composer).toBeVisible()
-  await page.getByRole('button', { name: 'Search this conversation' }).click()
-  const search = page.getByRole('dialog', { name: /Search/i })
-  await search.getByPlaceholder('Find a Project, conversation, Agent, or Task').fill('brief')
-  await search.getByText('launch-brief.md').click()
+  // Artifacts are found through workspace search; conversation search reads opened messages only.
+  await page.keyboard.press('Control+k')
+  const search = page.getByRole('dialog', { name: 'Search workspace' })
+  await search.getByRole('combobox', { name: 'Search workspace' }).fill('brief')
+  await search.getByRole('option', { name: /launch-brief\.md/ }).click()
   const detail = page.locator('.conventional-artifact-detail')
   await expect(detail).toBeVisible()
   const composition = await page.evaluate(() => {
@@ -2239,7 +2227,7 @@ test('operates unread actions and deep-linked search entirely by keyboard', asyn
   )
   await supportPrefetch
 
-  await searchInput.fill('launch brief')
+  await searchInput.fill('launch-brief')
   await expect(globalSearch.getByRole('option', { name: /launch-brief\.md/ })).toBeVisible()
   await expect(searchInput).toBeFocused()
   await expect(globalSearch.getByRole('option', { name: /launch-brief\.md/ })).toHaveAttribute(

@@ -53,7 +53,6 @@ import {
   shareGroupHistory,
 } from '../../src/group-channels'
 import type { GroupPostBarrier, GroupRosterBarrier } from '../../src/group-channels'
-import { searchWorkspaceForUser } from '../../src/search'
 import { validateGroupCreation } from '../../src/group-participation-policy'
 import { createTemporaryUserSession } from '../../src/identity'
 import * as schema from '../../src/schema'
@@ -62,6 +61,7 @@ import {
   createWorkspaceWithOwner,
   removeWorkspaceMembership,
 } from '../../src/workspaces'
+import { sealedAnswer } from '../fixtures/sealed-answer'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -2551,83 +2551,6 @@ describe('durable binding, fences and shared read boundary', () => {
     }
   )
 
-  T('search snippets obey the same join point as the message reads', async () => {
-    const f = await isolatedFixture()
-    try {
-      const channelId = crypto.randomUUID()
-      const founder = {
-        expiresAt: null,
-        grantId: 'gra_owner',
-        groupId: channelId,
-        issuedAt: ISSUED,
-        participant: f.owner,
-        revision: 1,
-        revokedAt: null,
-      }
-      const memberGrant = {
-        expiresAt: null,
-        grantId: 'gra_member',
-        groupId: channelId,
-        issuedAt: ISSUED,
-        participant: f.member,
-        revision: 1,
-        revokedAt: null,
-      }
-      const created = await createGroupChannelWithGrants(f.local.db, f.workspace.id, f.owner, {
-        candidates: groupCreationCandidatesFromGrants(f.workspace.id, {
-          audienceGrants: [founder],
-          enlistmentGrants: [],
-        }),
-        channelId,
-        idempotencyKey: crypto.randomUUID(),
-        now: NOW,
-        title: 'Group',
-      })
-      await createMessage(f.local.db, f.workspace.id, channelId, f.owner, {
-        bodyText: 'zephyr confidential note',
-        idempotencyKey: crypto.randomUUID(),
-        sender: f.owner,
-      })
-      await setGroupChannelParticipantsWithGrants(f.local.db, f.workspace.id, channelId, f.owner, {
-        candidates: groupCreationCandidatesFromGrants(f.workspace.id, {
-          audienceGrants: [founder, memberGrant],
-          enlistmentGrants: [],
-        }),
-        expectedVersion: created.channel.version,
-        now: LATER,
-      })
-      const founderHits = await searchWorkspaceForUser(
-        f.local.db,
-        f.workspace.id,
-        f.owner,
-        'zephyr',
-        {
-          channelId,
-          now: LATER,
-        }
-      )
-      expect(
-        founderHits.results.some(
-          (result) => result.kind === 'message' && result.channelId === channelId
-        )
-      ).toBe(true)
-      const memberHits = await searchWorkspaceForUser(
-        f.local.db,
-        f.workspace.id,
-        f.member,
-        'zephyr',
-        { channelId, now: LATER }
-      )
-      expect(
-        memberHits.results.some(
-          (result) => result.kind === 'message' && result.channelId === channelId
-        )
-      ).toBe(false)
-    } finally {
-      await f.local.close()
-    }
-  })
-
   T('post and roster rewrite share one lock order: two connections never deadlock', async () => {
     // Both directions take the channel row before any admission/grant row.
     // Each side holds its first lock while the other waits; whichever waits
@@ -3524,14 +3447,14 @@ describe('durable binding, fences and shared read boundary', () => {
         f.local.db,
         f.workspace.id,
         f.owner,
-        { binding, bodyText: 'result text', channelId, intentId },
+        { binding, ...sealedAnswer('result text'), channelId, intentId },
         { now: NOW }
       )
       const [result] = await f.local.db
         .select()
         .from(schema.messages)
         .where(eq(schema.messages.id, messageId))
-      expect(result?.bodyText).toBe('result text')
+      expect(result?.bodySealed).toEqual(sealedAnswer('result text').bodySealed)
       expect(result?.senderAgentId).toBe(lead.id)
     } finally {
       await f.local.close()
@@ -3628,7 +3551,7 @@ describe('durable binding, fences and shared read boundary', () => {
         f.local.db,
         f.workspace.id,
         f.owner,
-        { binding, bodyText: 'result text', channelId, intentId },
+        { binding, ...sealedAnswer('result text'), channelId, intentId },
         {
           beforeService: async () => {
             // Rotate the grant row behind the frozen rev1 snapshot without
@@ -3765,7 +3688,7 @@ describe('durable binding, fences and shared read boundary', () => {
           f.local.db,
           f.workspace.id,
           stranger,
-          { binding, bodyText: 'result text', channelId, intentId },
+          { binding, ...sealedAnswer('result text'), channelId, intentId },
           { now: NOW }
         ).then(
           () => {
@@ -3787,7 +3710,7 @@ describe('durable binding, fences and shared read boundary', () => {
           f.local.db,
           f.workspace.id,
           f.owner,
-          { binding, bodyText: 'result text', channelId, intentId },
+          { binding, ...sealedAnswer('result text'), channelId, intentId },
           { now: LATER }
         ).then(
           () => {
@@ -3981,14 +3904,19 @@ describe('durable binding, fences and shared read boundary', () => {
         f.local.db,
         f.workspace.id,
         f.owner,
-        { binding: linked.binding, bodyText: 'result text', channelId, intentId: linked.intentId },
+        {
+          binding: linked.binding,
+          ...sealedAnswer('result text'),
+          channelId,
+          intentId: linked.intentId,
+        },
         { now: NOW }
       )
       const [result] = await f.local.db
         .select()
         .from(schema.messages)
         .where(eq(schema.messages.id, messageId))
-      expect(result?.bodyText).toBe('result text')
+      expect(result?.bodySealed).toEqual(sealedAnswer('result text').bodySealed)
       // Soft-deleted link: one linked row with no readable artifact must hold
       // as unresolved — never pass as artifact-free. The already-completed
       // job is published again; nothing new may appear.
@@ -4015,7 +3943,7 @@ describe('durable binding, fences and shared read boundary', () => {
         f.owner,
         {
           binding: linked.binding,
-          bodyText: 'result text',
+          ...sealedAnswer('result text'),
           channelId,
           intentId: linked.intentId,
         },
@@ -4390,7 +4318,7 @@ describe('durable binding, fences and shared read boundary', () => {
         f.local.db,
         f.workspace.id,
         f.owner,
-        { binding, bodyText: 'result text', channelId, intentId },
+        { binding, ...sealedAnswer('result text'), channelId, intentId },
         { now: NOW }
       ).then(
         () => {
@@ -4490,7 +4418,7 @@ describe('durable binding, fences and shared read boundary', () => {
         observedAt: NOW,
         state: 'completed',
       })
-      const input = { binding, bodyText: 'result text', channelId, intentId }
+      const input = { binding, ...sealedAnswer('result text'), channelId, intentId }
       const first = await publishGroupLeadResult(f.local.db, f.workspace.id, f.owner, input, {
         now: NOW,
       })
@@ -5262,7 +5190,7 @@ describe('durable binding, fences and shared read boundary', () => {
       const job = await completedLeadJob(f)
       const input = {
         binding: job.binding,
-        bodyText: 'result text',
+        ...sealedAnswer('result text'),
         channelId: job.channelId,
         intentId: job.intentId,
       }
@@ -5302,7 +5230,7 @@ describe('durable binding, fences and shared read boundary', () => {
         const job = await completedLeadJob(f)
         const input = {
           binding: job.binding,
-          bodyText: 'result text',
+          ...sealedAnswer('result text'),
           channelId: job.channelId,
           intentId: job.intentId,
         }
@@ -5350,7 +5278,7 @@ describe('durable binding, fences and shared read boundary', () => {
           f.owner,
           {
             binding: job.binding,
-            bodyText: 'result text',
+            ...sealedAnswer('result text'),
             channelId: job.channelId,
             intentId: job.intentId,
           },
@@ -5415,7 +5343,7 @@ describe('durable binding, fences and shared read boundary', () => {
         }
         const input = (job: Awaited<ReturnType<typeof completedLeadJob>>) => ({
           binding: job.binding,
-          bodyText: 'result text',
+          ...sealedAnswer('result text'),
           channelId: job.channelId,
           intentId: job.intentId,
         })

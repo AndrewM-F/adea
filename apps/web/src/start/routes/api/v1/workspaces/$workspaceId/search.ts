@@ -7,7 +7,6 @@ import {
   guardDesktopWorkspaceRequest,
   handleDesktopWorkspacePreflight,
 } from '../../../../../../server/desktop-workspace'
-import { isUuid } from '../../../../../../server/task-request'
 import { authorizeWorkspace } from '../../../../../../server/workspace-authorization'
 import { resolveWorkspacePrincipal } from '../../../../../../server/workspace-principal'
 import {
@@ -27,11 +26,9 @@ async function get(request: Request, { params }: Context) {
     return workspaceUnavailableResponse(request)
   const parameters = new URL(request.url).searchParams
   const query = parameters.get('q') ?? ''
-  const channelId = parameters.get('channelId') ?? undefined
   const limit = parameters.has('limit') ? Number(parameters.get('limit')) : undefined
   const offset = parameters.has('offset') ? Number(parameters.get('offset')) : undefined
   if (
-    (channelId !== undefined && !isUuid(channelId)) ||
     (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)) ||
     (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0 || offset > 5_000))
   )
@@ -44,7 +41,6 @@ async function get(request: Request, { params }: Context) {
         resolution.principal,
         query,
         {
-          ...(channelId ? { channelId } : {}),
           ...(limit !== undefined ? { limit } : {}),
           ...(offset !== undefined ? { offset } : {}),
         }

@@ -176,13 +176,20 @@ async function removeAddressedTurnGrantBinding(db: AgentHqDatabase): Promise<voi
   )
 }
 
-// The product reads select the sealed message body 0068 adds, so the same holds for its column.
-const SEALED_BODY_SQL = `${DRIZZLE_DIR}/0068_sealed_message_body.sql`
+// The product reads select the sealed message body 0068 adds and the body status 0070 adds, so the
+// same holds for their columns. 0070 also moves child status lines out of lead_child_publications,
+// which holds no rows here, so only its column and constraint statements run.
+const SEALED_BODY_SQL = [
+  `${DRIZZLE_DIR}/0068_sealed_message_body.sql`,
+  `${DRIZZLE_DIR}/0070_message_body_status.sql`,
+]
 
 async function installSealedMessageBody(db: AgentHqDatabase): Promise<void> {
-  for (const statement of readFileSync(SEALED_BODY_SQL, 'utf8').split('--> statement-breakpoint')) {
-    await db.execute(sql.raw(statement))
-  }
+  for (const file of SEALED_BODY_SQL)
+    for (const statement of readFileSync(file, 'utf8').split('--> statement-breakpoint')) {
+      if (statement.trim().startsWith('UPDATE ')) continue
+      await db.execute(sql.raw(statement))
+    }
 }
 
 async function removeSealedMessageBody(db: AgentHqDatabase): Promise<void> {
@@ -191,6 +198,7 @@ async function removeSealedMessageBody(db: AgentHqDatabase): Promise<void> {
     sql`alter table app.messages
       drop constraint messages_body_available_or_deleted,
       drop column body_sealed,
+      drop column body_status,
       add constraint messages_body_available_or_deleted check (
         deleted_at is not null or body_text is not null or body_content_ref_id is not null
       )`

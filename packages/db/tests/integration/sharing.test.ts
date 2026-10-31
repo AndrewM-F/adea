@@ -603,7 +603,7 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
       idempotencyKey: 'zephyr-message',
       sender: owner,
     })
-    const openMessage = await createMessage(connection.db, workspace.id, openChannel!.id, owner, {
+    await createMessage(connection.db, workspace.id, openChannel!.id, owner, {
       bodyText: 'Zephyr mentioned in the open',
       idempotencyKey: 'open-message',
       sender: owner,
@@ -695,7 +695,7 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
       outsider,
       'zephyr'
     )
-    expect(outsiderSearch.results.map(({ id }) => id)).toEqual([openMessage.id])
+    expect(outsiderSearch.results).toEqual([])
     expect(JSON.stringify(outsiderSearch)).not.toContain(secret.id)
 
     // Reordering as the outsider moves only what they can see; the hidden project keeps its slot.
@@ -714,7 +714,7 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
       ).toContain(secret.id)
       const search = await searchWorkspaceForUser(connection.db, workspace.id, principal, 'zephyr')
       expect(new Set(search.results.map(({ kind }) => kind))).toEqual(
-        new Set(['project', 'channel', 'task', 'artifact', 'message'])
+        new Set(['project', 'channel', 'task', 'artifact'])
       )
     }
 

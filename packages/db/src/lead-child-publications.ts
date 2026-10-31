@@ -31,7 +31,6 @@ export type LeadChildTerminalEvidence = Readonly<{
   role: string
   state: 'completed' | 'failed' | 'cancelled'
   resultRef?: string
-  conclusion?: string
   /** The conclusion the machine sealed for the lead's prompt; Adea stores it without opening. */
   sealedConclusion?: SealedMessageBody
   failureCode?: string
@@ -50,34 +49,15 @@ function validated(evidence: LeadChildTerminalEvidence): LeadChildTerminalEviden
       ? !evidence.resultRef ||
         !artifactId.test(evidence.resultRef) ||
         evidence.failureCode !== undefined
-      : evidence.resultRef !== undefined ||
-        evidence.conclusion !== undefined ||
-        evidence.sealedConclusion !== undefined) ||
+      : evidence.resultRef !== undefined || evidence.sealedConclusion !== undefined) ||
     (evidence.sealedConclusion !== undefined &&
-      (evidence.conclusion !== undefined ||
-        !isSealedMessageBody(evidence.sealedConclusion) ||
+      (!isSealedMessageBody(evidence.sealedConclusion) ||
         evidence.sealedConclusion.field !== `conclusion:${evidence.delegationId}`)) ||
-    (evidence.conclusion !== undefined &&
-      (typeof evidence.conclusion !== 'string' ||
-        evidence.conclusion.length < 1 ||
-        evidence.conclusion.length > 1024 ||
-        new TextEncoder().encode(evidence.conclusion).byteLength > 1024 ||
-        evidence.conclusion !== evidence.conclusion.trim() ||
-        /[\p{Cc}\p{Cf}]/u.test(evidence.conclusion))) ||
     (evidence.failureCode !== undefined &&
       (evidence.state !== 'failed' || !isRetainedChildFailureCode(evidence.failureCode)))
   )
     throw new Error('CHILD_PUBLICATION_WITHHELD')
   return evidence
-}
-
-function summary(evidence: LeadChildTerminalEvidence): string {
-  if (evidence.state === 'completed')
-    return evidence.conclusion
-      ? `Child ${evidence.role} completed: ${evidence.conclusion}`
-      : `Child ${evidence.role} completed.`
-  if (evidence.state === 'failed') return `Child ${evidence.role} failed.`
-  return `Child ${evidence.role} was cancelled.`
 }
 
 /**
@@ -159,9 +139,17 @@ export function publishLeadChildTerminal(
           { kind: 'user', userId: admitted.actorUserId },
           {
             sender: { kind: 'agent', agentId: admitted.agentId },
+            // A completed child's conclusion is the machine's seal; otherwise the message records
+            // only the child's role and terminal state, which clients render.
             ...(evidence.sealedConclusion
               ? { bodySealed: evidence.sealedConclusion }
-              : { bodyText: summary(evidence) }),
+              : {
+                  bodyStatus: {
+                    kind: 'lead_child' as const,
+                    role: evidence.role,
+                    state: evidence.state,
+                  },
+                }),
             executionRef: row.executionId,
             externalSessionRef: row.runtimeSessionId,
             idempotencyKey: `lead-child:${admitted.id}:${evidence.delegationId}`,

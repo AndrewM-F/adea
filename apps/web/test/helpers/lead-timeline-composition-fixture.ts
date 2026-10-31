@@ -15,6 +15,12 @@ export async function timelineCompositionFixture(input: {
   if (!/^[a-f0-9]{32}$/.test(hex)) throw new Error('Fixture intent invalid')
   const canonicalId = hex.slice(0, 26).toUpperCase()
   const text = input.text ?? 'Accepted answer\n'
+  // The machine seals its answer; the fixture carries the text as the ciphertext's bytes.
+  const sealed = {
+    ckv: 1,
+    nonce: 'n'.repeat(16),
+    ciphertext: Buffer.from(text).toString('base64url'),
+  }
   const expiry = new Date(Date.now() + 300_000).toISOString()
   const prepared = {
     ...input,
@@ -39,7 +45,11 @@ export async function timelineCompositionFixture(input: {
     schemaVersion: 'pi-lead-publication/v1',
     canonicalActorPrincipalId: input.originalActorRef,
     authorityRevision: 1,
-    resultContentDigest: `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`,
+    resultContentDigest: `sha256:${createHash('sha256')
+      .update(
+        JSON.stringify({ ciphertext: sealed.ciphertext, ckv: sealed.ckv, nonce: sealed.nonce })
+      )
+      .digest('hex')}`,
   }
   const originalPublication = { ...publication }
   const calls: { method: LeadSdkMethod; parameters: Record<string, unknown> }[] = []
@@ -79,7 +89,7 @@ export async function timelineCompositionFixture(input: {
                       state: 'completed',
                       status: {
                         observedAt: new Date().toISOString(),
-                        result: { output: { text } },
+                        result: { output: { sealed } },
                       },
                     }
                   : method === 'getPiDurableLeadProgress'

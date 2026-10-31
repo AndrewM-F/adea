@@ -132,43 +132,12 @@ describe.skipIf(!connectionUrl)('distinct topic search and read-state acceptance
         threadUnreadCount: 1,
         unread: true,
       })
-    const global = await searchWorkspaceForUser(
-      connection.db,
-      workspace.id,
-      owner,
-      'topicsearchcanary'
-    )
-    expect(global.results.map(({ id }) => id).toSorted()).toEqual(
-      [...roots.slice(0, 3), ...replies.slice(0, 3)].map(({ id }) => id).toSorted()
-    )
-    const scoped = await searchWorkspaceForUser(
-      connection.db,
-      workspace.id,
-      owner,
-      'topicsearchcanary',
-      { channelId: first.id }
-    )
-    expect(scoped.results.map(({ id }) => id).toSorted()).toEqual(
-      [roots[0]!.id, replies[0]!.id].toSorted()
-    )
-    expect(scoped.results.find(({ id }) => id === replies[0]!.id)).toMatchObject({
-      channelId: first.id,
-      threadRootMessageId: roots[0]!.id,
-    })
-    const memberSearch = await searchWorkspaceForUser(
-      connection.db,
-      workspace.id,
-      member,
-      'topicsearchcanary'
-    )
-    expect(memberSearch.results.map(({ id }) => id).toSorted()).toEqual(
-      [roots[3]!.id, replies[3]!.id].toSorted()
-    )
-    await expect(
-      searchWorkspaceForUser(connection.db, workspace.id, member, 'topicsearchcanary', {
-        channelId: first.id,
-      })
-    ).rejects.toThrow('Search unavailable')
+    // Message bodies are searched on the reader's device; the server never matches one.
+    for (const reader of [owner, member])
+      expect(
+        (await searchWorkspaceForUser(connection.db, workspace.id, reader, 'topicsearchcanary'))
+          .results
+      ).toEqual([])
     await expect(
       markChannelReadState(connection.db, workspace.id, first.id, member, 'read')
     ).rejects.toThrow('Read state unavailable')
@@ -194,16 +163,6 @@ describe.skipIf(!connectionUrl)('distinct topic search and read-state acceptance
         ({ channelId }) => channelId === first.id
       )
     ).toBe(false)
-    expect(
-      (
-        await searchWorkspaceForUser(connection.db, workspace.id, owner, 'topicsearchcanary')
-      ).results.some(({ channelId }) => channelId === first.id)
-    ).toBe(false)
-    await expect(
-      searchWorkspaceForUser(connection.db, workspace.id, owner, 'topicsearchcanary', {
-        channelId: first.id,
-      })
-    ).rejects.toThrow('Search unavailable')
     await expect(listMessagesForUser(connection.db, workspace.id, first.id, owner)).rejects.toThrow(
       'Channel unavailable'
     )
@@ -247,11 +206,6 @@ describe.skipIf(!connectionUrl)('distinct topic search and read-state acceptance
       listMessagesForUser(connection.db, workspace.id, second.id, owner)
     ).rejects.toThrow('Channel unavailable')
     await expect(
-      searchWorkspaceForUser(connection.db, workspace.id, owner, 'topicsearchcanary', {
-        channelId: second.id,
-      })
-    ).rejects.toThrow('Search unavailable')
-    await expect(
       markChannelReadState(connection.db, workspace.id, second.id, owner, 'read')
     ).rejects.toThrow('Read state unavailable')
     expect(
@@ -263,13 +217,6 @@ describe.skipIf(!connectionUrl)('distinct topic search and read-state acceptance
       idempotencyKey: 'new-after-archive',
       title: 'Fresh topic',
     })
-    expect(
-      (
-        await searchWorkspaceForUser(connection.db, workspace.id, owner, 'topicsearchcanary', {
-          channelId: newTopic.id,
-        })
-      ).results
-    ).toEqual([])
     expect(
       (await listReadStateForUser(connection.db, workspace.id, owner)).find(
         ({ channelId }) => channelId === newTopic.id

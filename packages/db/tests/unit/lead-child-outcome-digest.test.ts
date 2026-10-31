@@ -22,7 +22,7 @@ const evidence = {
   role: 'researcher',
   state: 'completed',
   resultRef: `art_${'1'.repeat(26)}`,
-  conclusion: 'The requested answer is 42.',
+  sealedConclusion: { ckv: 1, ciphertext: 'NDI' },
   publication: 'published',
 }
 
@@ -30,7 +30,7 @@ describe('child outcome digest', () => {
   test('is independent of the property order of the evidence', () => {
     const reordered = {
       publication: 'published',
-      conclusion: 'The requested answer is 42.',
+      sealedConclusion: { ckv: 1, ciphertext: 'NDI' },
       resultRef: `art_${'1'.repeat(26)}`,
       state: 'completed',
       role: 'researcher',
@@ -60,7 +60,10 @@ describe('child outcome digest', () => {
   test('changes when the outcome, the attempt or the parent binding changes', () => {
     const digest = leadChildOutcomeDigest(binding, evidence)
     expect(
-      leadChildOutcomeDigest(binding, { ...evidence, conclusion: 'A changed answer.' })
+      leadChildOutcomeDigest(binding, {
+        ...evidence,
+        sealedConclusion: { ckv: 1, ciphertext: 'Y2hhbmdlZA' },
+      })
     ).not.toBe(digest)
     expect(
       leadChildOutcomeDigest(binding, { ...evidence, childAttemptId: `att_${'2'.repeat(26)}` })
@@ -72,9 +75,9 @@ describe('child outcome digest', () => {
 
   test('treats an absent optional key and an explicitly absent key as one outcome', () => {
     const withoutConclusion = { ...evidence } as Record<string, unknown>
-    delete withoutConclusion.conclusion
+    delete withoutConclusion.sealedConclusion
     expect(leadChildOutcomeDigest(binding, withoutConclusion)).toBe(
-      leadChildOutcomeDigest(binding, { ...evidence, conclusion: undefined })
+      leadChildOutcomeDigest(binding, { ...evidence, sealedConclusion: undefined })
     )
   })
 

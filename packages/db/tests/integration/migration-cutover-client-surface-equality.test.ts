@@ -25,6 +25,7 @@ import postgres from 'postgres'
 import { accountConversationInbox } from '../../src/account-inbox'
 import { accountWorkspaceSummaries } from '../../src/account-summary'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
+import { listMessagesForUser } from '../../src/conversations'
 import { classifyWorkspaceEventsForUser } from '../../src/event-visibility'
 import type { WorkspaceEventView } from '../../src/event-log'
 import { createTemporaryUserSession } from '../../src/identity'
@@ -61,7 +62,7 @@ import {
   parseLocalDisposableTarget,
   type LocalDisposableTarget,
 } from '../fixtures/migration-cutover-target'
-import { assertAuthorizedMemberSearch } from '../fixtures/migration-cutover-surface-evidence'
+import { assertAuthorizedMemberHistory } from '../fixtures/migration-cutover-surface-evidence'
 import {
   legacyBackfillProfile,
   quarantineLegacyAudience,
@@ -196,7 +197,7 @@ async function seedLegacySurfaceFixture(connection: DatabaseConnection): Promise
       workspaceId,
     })
   }
-  // The exact seeded messages, so the search positive control can name them
+  // The exact seeded messages, so the history positive control can name them
   // instead of counting results.
   const seeded = await connection.db
     .select({ id: schemaMessages.id })
@@ -268,7 +269,7 @@ type ReadStateProjection = {
 
 type SurfaceRead = {
   searchChannels: string[] | 'denied'
-  searchMessages: string[] | 'denied'
+  historyMessages: string[] | 'denied'
   inbox: string[] | 'denied'
   readState: ReadStateProjection[] | 'denied'
   unreadChannels: number | 'denied'
@@ -303,6 +304,11 @@ async function captureSurfaces(
   const search = await readSurface(() =>
     searchWorkspaceForUser(db, workspaceId, principal, 'rehearsal-shared-body')
   )
+  // Search matches names only and never reads a body, so the shared history read is what shows
+  // the seeded messages.
+  const history = await readSurface(() =>
+    listMessagesForUser(db, workspaceId, sharedChannelId, principal)
+  )
   const inbox = await readSurface(() => accountConversationInbox(db, principal))
   const readState = await readSurface(() => listReadStateForUser(db, workspaceId, principal))
   const summaries = await readSurface(() => accountWorkspaceSummaries(db, principal))
@@ -321,12 +327,8 @@ async function captureSurfaces(
             .filter((hit) => hit.kind === 'channel')
             .map((hit) => hit.id)
             .toSorted(),
-    searchMessages:
-      search === 'denied'
-        ? 'denied'
-        : search.results
-            .flatMap((hit) => (hit.kind === 'message' && hit.messageId ? [hit.messageId] : []))
-            .toSorted(),
+    historyMessages:
+      history === 'denied' ? 'denied' : history.messages.map((message) => message.id).toSorted(),
     inbox: inbox === 'denied' ? 'denied' : inbox.conversations.map((entry) => entry.id).toSorted(),
     readState:
       readState === 'denied'
@@ -486,7 +488,7 @@ describe.skipIf(!provisioningUrl && !inCi)(
       // equality below vacuous. The control names the exact seeded messages and
       // rejects the denial sentinel, which is a string and would otherwise
       // count as six results.
-      assertAuthorizedMemberSearch(before.member, fixture.messageIds)
+      assertAuthorizedMemberHistory(before.member, fixture.messageIds)
       expect(before.member.inbox).toContain(fixture.sharedChannelId)
       expect(before.member.events).toBe('deliver')
       // The read progress is narrowed here: a denied read is not an empty one.
@@ -511,15 +513,15 @@ describe.skipIf(!provisioningUrl && !inCi)(
 
     test('the outsider and the collaborator keep exactly the same denial', async () => {
       const { before, after } = await runScenario()
-      // The outsider has no workspace access: the search and the read state
+      // The outsider has no workspace access: the history and the read state
       // refuse them, and the inbox has nothing for them.
-      expect(before.outsider.searchMessages).toEqual('denied')
+      expect(before.outsider.historyMessages).toEqual('denied')
       expect(before.outsider.inbox).toEqual([])
       expect(before.outsider.readState).toEqual('denied')
       expect(before.outsider.events).toBe('none')
-      // The collaborator is a member but never a participant: the group stays
-      // unreadable to them, and the event is withheld rather than delivered.
-      expect(before.collaborator.searchMessages).toEqual([])
+      // The collaborator is a member but never a participant: the group's history
+      // refuses them, and the event is withheld rather than delivered.
+      expect(before.collaborator.historyMessages).toEqual('denied')
       expect(before.collaborator.inbox).toEqual([])
       expect(before.collaborator.readState).toEqual([])
       expect(before.collaborator.events).toBe('withheld')
@@ -531,7 +533,7 @@ describe.skipIf(!provisioningUrl && !inCi)(
       const { before, after } = await runScenario()
       // The participant left the workspace before the cutover, so the client
       // already refused them; the cutover must not change what they see.
-      expect(before.removed.searchMessages).toEqual('denied')
+      expect(before.removed.historyMessages).toEqual('denied')
       expect(before.removed.inbox).toEqual([])
       expect(before.removed.readState).toEqual('denied')
       expect(before.removed.events).toBe('none')

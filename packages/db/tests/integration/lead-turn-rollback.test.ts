@@ -28,6 +28,7 @@ import {
   workspaces,
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedAnswer } from '../fixtures/sealed-answer'
 
 /** Returns the constraint name a rejected write violated, so tests can assert the exact rule. */
 async function violatedConstraint(write: Promise<unknown>) {
@@ -288,7 +289,7 @@ describe.skipIf(!databaseUrl)('lead-turn rollback fence and readers', () => {
         pin.intentId,
         owner.principal,
         binding,
-        { bodyText: 'Answer' },
+        sealedAnswer('Answer'),
         async () => {
           granted++
         }
@@ -355,7 +356,7 @@ describe.skipIf(!databaseUrl)('lead-turn rollback fence and readers', () => {
             pin.intentId,
             owner.principal,
             binding,
-            { bodyText: 'Answer' },
+            sealedAnswer('Answer'),
             async () => {
               granted++
             }

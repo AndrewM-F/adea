@@ -29,6 +29,7 @@ import {
   workspaces,
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedAnswer } from '../fixtures/sealed-answer'
 
 const databaseUrl = process.env.DATABASE_URL
 
@@ -482,7 +483,7 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
         pin.intentId,
         owner.principal,
         binding,
-        { bodyText: 'Answer' },
+        sealedAnswer('Answer'),
         grant
       )
     )
@@ -685,7 +686,7 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
         pin.intentId,
         owner.principal,
         binding,
-        { bodyText: 'Answer' },
+        sealedAnswer('Answer'),
         grant
       )
     )
@@ -726,7 +727,7 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
         pin.intentId,
         owner.principal,
         binding,
-        { bodyText: 'Answer' },
+        sealedAnswer('Answer'),
         async () => {
           granted++
         }

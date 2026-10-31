@@ -7,9 +7,10 @@ import type {
   MessageSenderRef,
   MessageSummary,
   UserPrincipalRef,
+  MessageBodyStatus,
   SealedMessageBody,
 } from '@adea-ai/types'
-import { isSealedMessageBody } from '@adea-ai/types'
+import { isMessageBodyStatus, isSealedMessageBody } from '@adea-ai/types'
 import { portableJsonUtf8ByteLength } from '@adea-ai/types/portable-export'
 import {
   and,
@@ -1637,6 +1638,7 @@ function messageSummaryFrom(row: MessageRow, reads: MessageChildReads): MessageS
     ...(!row.deletedAt && row.bodyContentRefId ? { bodyContentRefId: row.bodyContentRefId } : {}),
     ...(!row.deletedAt && row.bodyText ? { bodyText: row.bodyText } : {}),
     ...(!row.deletedAt && row.bodySealed ? { bodySealed: row.bodySealed } : {}),
+    ...(!row.deletedAt && row.bodyStatus ? { bodyStatus: row.bodyStatus } : {}),
     channelId: row.channelId,
     createdAt: row.createdAt.toISOString(),
     deleted: Boolean(row.deletedAt),
@@ -1721,6 +1723,8 @@ type CreateMessageInput = Readonly<{
   bodyText?: string
   /** The sender's sealed body; Adea stores it unopened. */
   bodySealed?: SealedMessageBody
+  /** A status the product records; only a runtime result carries one. */
+  bodyStatus?: MessageBodyStatus
   executionRef?: string
   externalSessionRef?: string
   idempotencyKey: string
@@ -1785,7 +1789,11 @@ export function createRuntimeResultMessage(
   channelId: string,
   principal: UserPrincipalRef,
   input: Readonly<
-    ({ bodyText: string } | { bodySealed: SealedMessageBody }) & {
+    (
+      | { bodyText: string }
+      | { bodySealed: SealedMessageBody }
+      | { bodyStatus: MessageBodyStatus }
+    ) & {
       executionRef: string
       externalSessionRef: string
       idempotencyKey: string
@@ -1858,14 +1866,20 @@ async function createMessageWithTextPolicy(
         Boolean(input.bodyText?.trim()),
         Boolean(input.bodyContentRefId),
         Boolean(input.bodySealed),
+        Boolean(input.bodyStatus),
       ].filter(Boolean).length !== 1 ||
+      (input.bodyStatus !== undefined &&
+        (!preserveText || !isMessageBodyStatus(input.bodyStatus))) ||
       (input.bodySealed !== undefined &&
         (!isSealedMessageBody(input.bodySealed) ||
-          // A sender seals a prompt for the message id it chose; only a runtime result carries
-          // an answer or a child's conclusion, sealed by the machine for the prompt it answers.
+          // A sender seals a body or a prompt for the message id it chose; only a runtime result
+          // carries an answer or a child's conclusion, sealed by the machine for its prompt.
           (preserveText
-            ? input.bodySealed.field === 'prompt' || input.id !== undefined
-            : input.bodySealed.field !== 'prompt' || input.bodySealed.messageId !== input.id))) ||
+            ? input.bodySealed.field === 'prompt' ||
+              input.bodySealed.field === 'body' ||
+              input.id !== undefined
+            : (input.bodySealed.field !== 'prompt' && input.bodySealed.field !== 'body') ||
+              input.bodySealed.messageId !== input.id))) ||
       (input.id !== undefined && input.bodySealed === undefined)
     )
       throw new Error('Message body invalid')
@@ -1922,6 +1936,7 @@ async function createMessageWithTextPolicy(
         ...(input.id ? { id: input.id } : {}),
         bodyContentRefId: input.bodyContentRefId ?? null,
         bodySealed: input.bodySealed ?? null,
+        bodyStatus: input.bodyStatus ?? null,
         bodyText: bodyText || null,
         channelId,
         createPayloadHash: payloadHash,
@@ -2646,7 +2661,11 @@ export async function editMessage(
   workspaceId: string,
   messageId: string,
   principal: UserPrincipalRef,
-  input: Readonly<{ bodyContentRefId?: string | null; bodyText?: string | null }>,
+  input: Readonly<{
+    bodyContentRefId?: string | null
+    bodySealed?: SealedMessageBody | null
+    bodyText?: string | null
+  }>,
   expectedVersion: number
 ) {
   return database.transaction(async (transaction) => {
@@ -2668,12 +2687,24 @@ export async function editMessage(
       throw new Error('Message unavailable')
     if (message.deletedAt) throw new Error('Message unavailable')
     if (message.version !== expectedVersion) throw new Error('Message version conflict')
-    if (Boolean(input.bodyText?.trim()) === Boolean(input.bodyContentRefId))
+    if (
+      [
+        Boolean(input.bodyText?.trim()),
+        Boolean(input.bodyContentRefId),
+        Boolean(input.bodySealed),
+      ].filter(Boolean).length !== 1 ||
+      // An edit is sealed as a body for the message it changes.
+      (input.bodySealed &&
+        (!isSealedMessageBody(input.bodySealed) ||
+          input.bodySealed.field !== 'body' ||
+          input.bodySealed.messageId !== messageId))
+    )
       throw new Error('Message body invalid')
     const [updated] = await transaction
       .update(messages)
       .set({
         bodyContentRefId: input.bodyContentRefId ?? null,
+        bodySealed: input.bodySealed ?? null,
         bodyText: input.bodyText?.trim() || null,
         editedAt: new Date(),
         updatedAt: new Date(),

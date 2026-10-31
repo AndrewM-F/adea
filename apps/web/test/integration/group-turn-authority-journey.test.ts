@@ -51,6 +51,16 @@ import {
   type DatabaseConnection,
 } from '@adea-ai/db'
 
+// The machine seals every answer; Adea stores the ciphertext without opening it.
+const sealedAnswer = {
+  workspaceId: 'ws_fixture',
+  messageId: 'msg_fixture',
+  field: 'answer' as const,
+  ckv: 1,
+  nonce: 'AAAAAAAAAAAAAAAA',
+  ciphertext: 'VGhlIGFuc3dlcg',
+}
+
 const connectionUrl = process.env.DATABASE_URL
 
 if (!connectionUrl) {
@@ -269,7 +279,7 @@ describe.skipIf(!connectionUrl)('group turn authority journey: route to held pub
         intentId,
         f.owner,
         binding,
-        { bodyText: 'The answer' },
+        { bodySealed: sealedAnswer },
         async () => {}
       )
   }

@@ -371,7 +371,11 @@ export function mapPortableContent(
         ? { kind: 'deleted' }
         : message.bodyContentRefId
           ? { contentRefId: message.bodyContentRefId, kind: 'content_ref' }
-          : { kind: 'text', text: message.bodyText ?? '' }
+          : message.bodySealed
+            ? { kind: 'sealed', sealed: message.bodySealed }
+            : message.bodyStatus
+              ? { kind: 'status', status: message.bodyStatus }
+              : { kind: 'text', text: message.bodyText ?? '' }
       const sender: PortableMessage['sender'] =
         message.sender.kind === 'user'
           ? { kind: 'user', userId: message.sender.userId }

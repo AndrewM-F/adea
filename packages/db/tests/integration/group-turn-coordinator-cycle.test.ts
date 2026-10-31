@@ -26,6 +26,7 @@ import {
 import { createTemporaryUserSession } from '../../src/identity'
 import * as schema from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedAnswer } from '../fixtures/sealed-answer'
 
 const connectionUrl = process.env.DATABASE_URL
 const ISSUED = '2026-10-01T00:00:00.000Z'
@@ -1585,7 +1586,7 @@ describe.skipIf(!connectionUrl)('coordinator application-cycle reproduction', ()
             intentId,
             f.owner,
             binding,
-            { bodyText: 'The answer' },
+            sealedAnswer('The answer'),
             async () => {}
           ),
           rewriteRoster(runner.db),

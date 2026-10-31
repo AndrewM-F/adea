@@ -18,7 +18,7 @@ import { agents } from './agents'
 import { artifacts } from './artifacts'
 import { contentRefs } from './content-refs'
 import { entityId, timestampColumns } from './conventions'
-import type { SealedMessageBody } from '@adea-ai/types'
+import type { MessageBodyStatus, SealedMessageBody } from '@adea-ai/types'
 import { users } from './identity'
 
 import { projects } from './projects'
@@ -168,6 +168,8 @@ export const messages = appSchema.table(
      * it and never holds a key that opens it.
      */
     bodySealed: jsonb('body_sealed').$type<SealedMessageBody>(),
+    /** A status the product recorded, such as a lead's child reaching a terminal state. */
+    bodyStatus: jsonb('body_status').$type<MessageBodyStatus>(),
     bodyContentRefId: uuid('body_content_ref_id').references(() => contentRefs.id, {
       onDelete: 'restrict',
     }),
@@ -198,7 +200,7 @@ export const messages = appSchema.table(
     ),
     check(
       'messages_body_available_or_deleted',
-      sql`${table.deletedAt} is not null or ${table.bodyText} is not null or ${table.bodyContentRefId} is not null or ${table.bodySealed} is not null`
+      sql`${table.deletedAt} is not null or ${table.bodyText} is not null or ${table.bodyContentRefId} is not null or ${table.bodySealed} is not null or ${table.bodyStatus} is not null`
     ),
     index('messages_channel_order_idx').on(table.channelId, table.sequence),
     index('messages_workspace_thread_idx').on(

@@ -700,16 +700,12 @@ describe.skipIf(!provisioned)(
         expect(await unreadChannelsFor(db(), ws(), stale())).toBe(0)
       })
 
-      test('search returns neither the stale group as a channel nor its messages', async () => {
+      test('search does not return the stale group as a channel', async () => {
         const { title } = await getChannelForUser(db(), ws(), active(), seed.owner)
         const staleHits = await searchWorkspaceForUser(db(), ws(), stale(), title)
         expect(staleHits.results.filter((hit) => hit.kind === 'channel')).not.toContainEqual(
           expect.objectContaining({ id: active() })
         )
-        const staleMessages = await searchWorkspaceForUser(db(), ws(), stale(), 'legacy hello')
-        expect(staleMessages.results.filter((hit) => hit.kind === 'message')).toEqual([])
-        const ownerHits = await searchWorkspaceForUser(db(), ws(), seed.owner, 'legacy hello')
-        expect(ownerHits.results.some((hit) => hit.kind === 'message')).toBe(true)
       })
 
       test('workspace events about the stale group are not delivered to it', async () => {

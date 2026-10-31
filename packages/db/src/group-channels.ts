@@ -396,9 +396,12 @@ export async function authorizeGroupChannelTurnNow(
 }
 
 export type GroupChannelDirectPostInput = Readonly<{
+  /** The id the sender chose, so it could seal the body for this message before posting. */
+  id?: string
   artifactIds?: readonly string[]
   bodyContentRefId?: string
   bodyText?: string
+  bodySealed?: SealedMessageBody
   executionRef?: string
   externalSessionRef?: string
   idempotencyKey: string
@@ -1246,8 +1249,8 @@ export type GroupLeadPublicationInput = Readonly<{
   channelId: string
   /** Canonical job: the retained lead-turn intent id. */
   intentId: string
-  /** Result text for the audience-authorized projection. */
-  bodyText: string
+  /** The answer the machine sealed for the prompt it answers. */
+  bodySealed: SealedMessageBody
 }>
 
 /**
@@ -1350,7 +1353,7 @@ export async function publishGroupLeadResult(
     intent.id,
     principal,
     input.binding,
-    { bodyText: input.bodyText },
+    { bodySealed: input.bodySealed },
     async (transaction) => {
       // The check reads through the service transaction, so it joins the locks
       // the service already holds (channel, roster and grants, the lead Agent,

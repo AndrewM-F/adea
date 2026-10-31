@@ -1,4 +1,9 @@
 import type { TaskExecutionLocation } from './task-execution'
+import {
+  isRetainedChildRole,
+  isRetainedChildTerminalState,
+  type RetainedChildTerminalState,
+} from './retained-child-observation'
 
 // Management authority runtime helpers stay on the dedicated /management
 // subpath so browser consumers of this shared barrel do not ship that contract.
@@ -401,8 +406,8 @@ export type ChannelSummary = Readonly<{
 export type SealedMessageBody = Readonly<{
   workspaceId: string
   messageId: string
-  /** A prompt, its answer, or one child's conclusion for that prompt. */
-  field: 'prompt' | 'answer' | `conclusion:${string}`
+  /** A chat message's body, an Octy prompt, its answer, or one child's conclusion for it. */
+  field: 'body' | 'prompt' | 'answer' | `conclusion:${string}`
   ckv: number
   nonce: string
   ciphertext: string
@@ -422,7 +427,8 @@ export function isSealedMessageBody(value: unknown): value is SealedMessageBody 
     SEAL_ID.test(body.workspaceId) &&
     typeof body.messageId === 'string' &&
     SEAL_ID.test(body.messageId) &&
-    (body.field === 'prompt' ||
+    (body.field === 'body' ||
+      body.field === 'prompt' ||
       body.field === 'answer' ||
       (typeof body.field === 'string' && SEAL_CONCLUSION_FIELD.test(body.field))) &&
     Number.isSafeInteger(body.ckv) &&
@@ -436,12 +442,37 @@ export function isSealedMessageBody(value: unknown): value is SealedMessageBody 
   )
 }
 
+/**
+ * A message whose body is a fact the product records rather than words anyone wrote: a lead's
+ * child reaching a terminal state. Clients render it; it is stored in the clear because it holds
+ * only the child's role and state.
+ */
+export type MessageBodyStatus = Readonly<{
+  kind: 'lead_child'
+  role: string
+  state: RetainedChildTerminalState
+}>
+
+/** Whether a value is a well-formed status body. */
+export function isMessageBodyStatus(value: unknown): value is MessageBodyStatus {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const body = value as Record<string, unknown>
+  return (
+    Object.keys(body).toSorted().join() === 'kind,role,state' &&
+    body.kind === 'lead_child' &&
+    isRetainedChildRole(body.role) &&
+    isRetainedChildTerminalState(body.state)
+  )
+}
+
 export type MessageSummary = Readonly<{
   artifactIds: readonly string[]
   bodyContentRefId?: string
   bodyText?: string
   /** A sealed body, which only the user's approved sessions and devices can open. */
   bodySealed?: SealedMessageBody
+  /** A status the product recorded, such as a child's terminal state. */
+  bodyStatus?: MessageBodyStatus
   channelId: string
   createdAt: string
   deleted: boolean
@@ -518,7 +549,6 @@ export type WorkspaceSearchResult = Readonly<{
 
 export type WorkspaceSearchPage = Readonly<{
   nextOffset?: number
-  privateResultsUnavailable: boolean
   results: readonly WorkspaceSearchResult[]
 }>
 

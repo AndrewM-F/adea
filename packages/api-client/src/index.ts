@@ -24,6 +24,7 @@ import type {
   ContentReplicaSummary,
   ConversationParticipantRef,
   ContentRefSummary,
+  MessageBodyStatus,
   MessageSummary,
   PrincipalRef,
   ProjectMemberRole,
@@ -655,6 +656,13 @@ export type ApiClientOptions = {
  * turns a footgun into a well-defined request instead of a guaranteed
  * rejection, and keeps the two sides from drifting apart silently.
  */
+/** A recorded status, as the timeline shows it. */
+function statusText(status: MessageBodyStatus): string {
+  if (status.state === 'completed') return `Child ${status.role} completed.`
+  if (status.state === 'failed') return `Child ${status.role} failed.`
+  return `Child ${status.role} was cancelled.`
+}
+
 function boundedInt(value: number | undefined, min: number, max: number, fallback: number) {
   if (value === undefined) return fallback
   if (!Number.isFinite(value)) return fallback
@@ -1148,8 +1156,13 @@ export class AgentHqApiClient {
     else this.machineContent.delete(workspaceId)
   }
 
-  /** A message with its sealed body opened for display, when this session holds its key. */
+  /**
+   * A message as it is displayed: a recorded status in words, and a sealed body opened when this
+   * session holds its key.
+   */
   private async opened(workspaceId: string, message: MessageSummary): Promise<MessageSummary> {
+    if (message.bodyStatus && message.bodyText === undefined)
+      return { ...message, bodyText: statusText(message.bodyStatus) }
     const content = this.machineContent.get(workspaceId)
     if (!message.bodySealed || message.bodyText !== undefined || !content) return message
     try {
@@ -1632,14 +1645,12 @@ export class AgentHqApiClient {
     workspaceId: string,
     query: string,
     options: Readonly<{
-      channelId?: string
       limit?: number
       offset?: number
       signal?: AbortSignal
     }> = {}
   ): Promise<WorkspaceSearchPage> {
     const parameters = new URLSearchParams({ q: query })
-    if (options.channelId) parameters.set('channelId', options.channelId)
     // Clamped to the bounds the route accepts, rather than forwarded and 400'd.
     parameters.set('limit', String(boundedInt(options.limit, 1, 50, 30)))
     parameters.set('offset', String(boundedInt(options.offset, 0, 5_000, 0)))
@@ -1912,13 +1923,17 @@ export class AgentHqApiClient {
   ): Promise<ApiMessageResponse> {
     const { idempotencyKey, ...body } = input
     const content = this.machineContent.get(workspaceId)
-    // An Octy prompt to a machine this session reaches is sealed here, for a message id chosen
-    // here; Adea stores it unopened and hands it to the machine as sealed.
+    // A body is sealed here, for a message id chosen here, whenever this session holds the
+    // workspace content key; Adea stores it unopened. An Octy prompt reaches the machine sealed.
     let sent: Record<string, unknown> = body
-    if (content && body.leadTurn && body.bodyText !== undefined) {
+    if (content && body.bodyText !== undefined) {
       const { bodyText, ...rest } = body
       const messageId = crypto.randomUUID()
-      sent = { ...rest, messageId, bodySealed: await content.sealPrompt(messageId, bodyText) }
+      sent = {
+        ...rest,
+        messageId,
+        bodySealed: await content.seal(messageId, body.leadTurn ? 'prompt' : 'body', bodyText),
+      }
     }
     return this.openedResponse(
       workspaceId,
@@ -2104,13 +2119,22 @@ export class AgentHqApiClient {
     input: Readonly<{ bodyContentRefId?: string | null; bodyText?: string | null }>,
     expectedVersion: number
   ): Promise<ApiMessageResponse> {
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/messages/${encodeURIComponent(messageId)}`,
-      {
-        body: JSON.stringify(input),
-        headers: { 'Content-Type': 'application/json', 'If-Match': String(expectedVersion) },
-        method: 'PATCH',
-      }
+    const content = this.machineContent.get(workspaceId)
+    // An edited body is sealed for the message it changes, like a new one.
+    const sent =
+      content && input.bodyText
+        ? { bodySealed: await content.seal(messageId, 'body', input.bodyText) }
+        : input
+    return this.openedResponse(
+      workspaceId,
+      await this.request<ApiMessageResponse>(
+        `/v1/workspaces/${encodeURIComponent(workspaceId)}/messages/${encodeURIComponent(messageId)}`,
+        {
+          body: JSON.stringify(sent),
+          headers: { 'Content-Type': 'application/json', 'If-Match': String(expectedVersion) },
+          method: 'PATCH',
+        }
+      )
     )
   }
 

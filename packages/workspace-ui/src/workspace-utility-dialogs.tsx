@@ -1,5 +1,5 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { settledData, useWorkspaceSearchQuery } from '@adea-ai/data'
+import { searchOpenedMessages, settledData, useWorkspaceSearchQuery } from '@adea-ai/data'
 import type {
   AgentSummary,
   ArtifactSummary,
@@ -18,6 +18,7 @@ import {
   MessageSquare,
   Settings,
 } from 'lucide-solid'
+import { useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { keyedRows } from './keyed-rows'
 
@@ -99,12 +100,35 @@ export function WorkspaceSearchDialog(props: {
     onCleanup(() => window.clearTimeout(timeout))
   })
 
+  // The server matches names only, so a search inside one conversation is all local.
   const remote = useWorkspaceSearchQuery(
     props.client,
     () => props.workspaceId,
     debouncedQuery,
-    () => props.scopeChannelId
+    () => !props.scopeChannelId
   )
+  const queryClient = useQueryClient()
+  // Message bodies are searched here, over the history this client has opened.
+  const openedResults = createMemo((): readonly SearchResult[] => {
+    const workspaceId = props.workspaceId
+    const titles = new Map(props.channels.map((channel) => [channel.id, channel.title]))
+    return searchOpenedMessages(queryClient, workspaceId, debouncedQuery(), {
+      ...(props.scopeChannelId ? { channelId: props.scopeChannelId } : {}),
+      limit: 20,
+    }).map(({ message, snippet }) => ({
+      channelId: message.channelId,
+      id: message.id,
+      kind: 'message',
+      label: snippet,
+      messageId: message.id,
+      secondary: `${titles.get(message.channelId) ?? 'Conversation'} · ${
+        message.threadRootMessageId ? 'Thread reply' : 'Message'
+      }`,
+      ...(message.taskId ? { taskId: message.taskId } : {}),
+      ...(message.threadRootMessageId ? { threadRootMessageId: message.threadRootMessageId } : {}),
+      workspaceId,
+    }))
+  })
 
   createEffect(() => {
     let active = true
@@ -248,8 +272,16 @@ export function WorkspaceSearchDialog(props: {
         ['action', 'settings'].includes(result.kind) &&
         fuzzySearchMatch(`${result.label} ${result.secondary}`, debounced)
     )
-    if (debounced.length >= 2)
-      return [...paletteMatches, ...localResults(), ...(settledData(remote)?.results ?? [])]
+    if (debounced.length >= 2) {
+      const opened = openedResults()
+      const openedIds = new Set(opened.map(({ id }) => id))
+      return [
+        ...paletteMatches,
+        ...opened,
+        ...localResults().filter((result) => !result.messageId || !openedIds.has(result.messageId)),
+        ...(props.scopeChannelId ? [] : (settledData(remote)?.results ?? [])),
+      ]
+    }
     if (props.scopeChannelId) return []
     if (debounced)
       return quickResults().filter((result) =>
@@ -338,11 +370,9 @@ export function WorkspaceSearchDialog(props: {
       <Show when={(remote.isFetching || localSearching()) && debouncedQuery().length >= 2}>
         <CommandStatus role="status">Searching…</CommandStatus>
       </Show>
-      <Show when={settledData(remote)?.privateResultsUnavailable}>
+      <Show when={debouncedQuery().length >= 2}>
         <CommandStatus role="status">
-          {props.privateContent?.search
-            ? 'Cloud results exclude private bodies; this authorized device was searched separately.'
-            : 'Private local content can only be searched on its trusted desktop device.'}
+          Messages are searched on this device, in conversations you have opened.
         </CommandStatus>
       </Show>
       <Show

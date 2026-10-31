@@ -234,6 +234,16 @@ function issuesOf(value: unknown): readonly PortableWorkspaceExportIssue[] {
   return result.issues
 }
 
+/** A well-formed seal bound to one message. */
+const boundSeal = (boundMessageId: string, field = 'body', workspaceId = 'cp-workspace') => ({
+  workspaceId,
+  messageId: boundMessageId,
+  field,
+  ckv: 1,
+  nonce: 'AAAAAAAAAAAAAAAA',
+  ciphertext: 'c2VhbGVk',
+})
+
 describe('portable workspace export contract', () => {
   test('accepts a closed version-1 document covering every family', () => {
     const result = validatePortableWorkspaceExport(fixture())
@@ -423,6 +433,59 @@ describe('portable workspace export contract', () => {
     bodyOnDeleted.content.messages[2]!.deletedAt = null
     expect(issuesOf(deletedWithBody).some((issue) => issue.code === 'invariant')).toBe(true)
     expect(issuesOf(bodyOnDeleted).some((issue) => issue.code === 'invariant')).toBe(true)
+  })
+
+  test('carries a sealed body as its ciphertext and binding, and refuses a malformed seal', () => {
+    const sealed = clone(fixture())
+    const seal = {
+      workspaceId: 'cp-workspace',
+      messageId: sealed.content.messages[0]!.messageId,
+      field: 'body',
+      ckv: 1,
+      nonce: 'AAAAAAAAAAAAAAAA',
+      ciphertext: 'c2VhbGVk',
+    }
+    sealed.content.messages[0]!.body = { kind: 'sealed', sealed: seal as never }
+    expect(validatePortableWorkspaceExport(sealed).ok).toBe(true)
+    for (const changed of [{ nonce: 'short' }, { field: 'other' }, { ckv: 0 }, { extra: 'x' }]) {
+      const malformed = clone(sealed)
+      malformed.content.messages[0]!.body = {
+        kind: 'sealed',
+        sealed: { ...seal, ...changed } as never,
+      }
+      expect(validatePortableWorkspaceExport(malformed).ok).toBe(false)
+    }
+  })
+
+  test('refuses a seal bound to another message, another workspace, or the wrong sender', () => {
+    const base = clone(fixture())
+    const [first, second] = base.content.messages
+    const sealedWith = (firstSeal: object, secondSeal = boundSeal(second!.messageId)) => {
+      const bundle = clone(base)
+      bundle.content.messages[0]!.body = { kind: 'sealed', sealed: firstSeal as never }
+      bundle.content.messages[1]!.body = { kind: 'sealed', sealed: secondSeal as never }
+      return validatePortableWorkspaceExport(bundle).ok
+    }
+    expect(first!.sender.kind).toBe('user')
+    expect(sealedWith(boundSeal(first!.messageId))).toBe(true)
+    expect(sealedWith(boundSeal(second!.messageId))).toBe(false)
+    expect(sealedWith(boundSeal(first!.messageId, 'body', 'cp-elsewhere'))).toBe(false)
+    expect(sealedWith(boundSeal(second!.messageId, 'answer'))).toBe(false)
+  })
+
+  test("carries a child's recorded status, and refuses one that is not a child status", () => {
+    const status = clone(fixture())
+    const recorded = { kind: 'lead_child', role: 'researcher', state: 'cancelled' }
+    status.content.messages[0]!.body = { kind: 'status', status: recorded as never }
+    expect(validatePortableWorkspaceExport(status).ok).toBe(true)
+    for (const changed of [{ kind: 'other' }, { state: 'running' }, { role: '' }, { extra: 'x' }]) {
+      const malformed = clone(status)
+      malformed.content.messages[0]!.body = {
+        kind: 'status',
+        status: { ...recorded, ...changed } as never,
+      }
+      expect(validatePortableWorkspaceExport(malformed).ok).toBe(false)
+    }
   })
 
   test('requires exactly one task objective source and a standalone workspace lead', () => {

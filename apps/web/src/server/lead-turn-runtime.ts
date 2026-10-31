@@ -178,47 +178,43 @@ export type LeadRuntimeStore = {
   publish(
     scope: LeadRuntimeScope,
     binding: LeadRuntimeBinding,
-    body: Readonly<{ bodyText: string } | { bodySealed: SealedMessageBody }>,
+    body: Readonly<{ bodySealed: SealedMessageBody }>,
     check: () => Promise<void>
   ): Promise<string>
 }
 const sha256 = (text: string) => `sha256:${createHash('sha256').update(text).digest('hex')}`
 
 /**
- * The answer a completed lead turn publishes, and the digest its machine attests for it: the text,
- * or the answer the machine sealed for the turn's prompt, which Adea stores without opening.
+ * The answer a completed lead turn publishes, and the digest its machine attests for it: the answer
+ * the machine sealed for the turn's prompt, which Adea stores without opening. Anything else is
+ * withheld.
  */
 function leadAnswer(
   output: Record<string, unknown>,
   authority: Readonly<{ controlPlaneWorkspaceId: string; messageId: string }>
 ):
   | Readonly<{
-      body: Readonly<{ bodyText: string } | { bodySealed: SealedMessageBody }>
+      body: Readonly<{ bodySealed: SealedMessageBody }>
       digest: string
     }>
   | undefined {
-  if (output.sealed !== undefined) {
-    const seal = record(output.sealed) ? output.sealed : {}
-    const bodySealed = {
-      workspaceId: authority.controlPlaneWorkspaceId,
-      messageId: authority.messageId,
-      field: 'answer' as const,
-      ckv: seal.ckv,
-      nonce: seal.nonce,
-      ciphertext: seal.ciphertext,
-    }
-    if (Object.keys(seal).length !== 3 || !isSealedMessageBody(bodySealed)) return undefined
-    // The machine attests the seal by the digest of its canonical JSON.
-    const canonical = JSON.stringify({
-      ciphertext: bodySealed.ciphertext,
-      ckv: bodySealed.ckv,
-      nonce: bodySealed.nonce,
-    })
-    return { body: { bodySealed }, digest: sha256(canonical) }
+  const seal = record(output.sealed) ? output.sealed : {}
+  const bodySealed = {
+    workspaceId: authority.controlPlaneWorkspaceId,
+    messageId: authority.messageId,
+    field: 'answer' as const,
+    ckv: seal.ckv,
+    nonce: seal.nonce,
+    ciphertext: seal.ciphertext,
   }
-  const text = output.text
-  if (typeof text !== 'string' || !text.trim() || text.length > 100_000) return undefined
-  return { body: { bodyText: text }, digest: sha256(text) }
+  if (Object.keys(seal).length !== 3 || !isSealedMessageBody(bodySealed)) return undefined
+  // The machine attests the seal by the digest of its canonical JSON.
+  const canonical = JSON.stringify({
+    ciphertext: bodySealed.ciphertext,
+    ckv: bodySealed.ckv,
+    nonce: bodySealed.nonce,
+  })
+  return { body: { bodySealed }, digest: sha256(canonical) }
 }
 
 const STATES = [

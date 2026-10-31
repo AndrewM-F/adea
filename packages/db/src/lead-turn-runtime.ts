@@ -679,16 +679,15 @@ export async function publishLeadTurnResult(
   intentId: string,
   reader: UserPrincipalRef,
   binding: LeadTurnRuntimeBinding,
-  /** The answer's text, or the answer the machine sealed for the prompt it answers. */
-  body: Readonly<{ bodyText: string } | { bodySealed: SealedMessageBody }>,
+  /** The answer the machine sealed for the prompt it answers; Adea stores it without opening it. */
+  body: Readonly<{ bodySealed: SealedMessageBody }>,
   // Runs on the publication transaction with its canonical locks held, so it can read and
   // lock through that transaction; it must not check out another pool connection.
   assertCurrentGrant: (transaction: AgentHqTransaction) => Promise<void>
 ) {
   if (
-    ('bodyText' in body
-      ? !body.bodyText.trim() || body.bodyText.length > 100_000
-      : !isSealedMessageBody(body.bodySealed) || body.bodySealed.field !== 'answer') ||
+    !isSealedMessageBody(body.bodySealed) ||
+    body.bodySealed.field !== 'answer' ||
     typeof assertCurrentGrant !== 'function'
   )
     throw new Error('PUBLICATION_WITHHELD')

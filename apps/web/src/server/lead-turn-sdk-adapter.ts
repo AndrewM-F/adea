@@ -292,18 +292,8 @@ export function createLeadTurnSdkAdapter(
               Date.parse(value.expiresAt) <= Date.now()
             )
               throw new Error('RUNTIME_RESPONSE_INVALID')
-            const conclusion = value.conclusion
-            if (
-              conclusion !== undefined &&
-              (value.state !== 'completed' ||
-                typeof conclusion !== 'string' ||
-                conclusion.length < 1 ||
-                conclusion.length > 1024 ||
-                new TextEncoder().encode(conclusion).byteLength > 1024 ||
-                conclusion !== conclusion.trim() ||
-                /[\p{Cc}\p{Cf}]/u.test(conclusion))
-            )
-              throw new Error('RUNTIME_RESPONSE_INVALID')
+            // A conclusion only ever arrives sealed; a plain-text one is refused.
+            if (value.conclusion !== undefined) throw new Error('RUNTIME_RESPONSE_INVALID')
             // The machine seals a child's conclusion for the lead's prompt; Adea keeps it unopened.
             let sealedConclusion: SealedMessageBody | undefined
             if (value.sealedConclusion !== undefined) {
@@ -318,7 +308,6 @@ export function createLeadTurnSdkAdapter(
               }
               if (
                 value.state !== 'completed' ||
-                conclusion !== undefined ||
                 Object.keys(seal).length !== 3 ||
                 !isSealedMessageBody(sealedConclusion)
               )
@@ -342,7 +331,6 @@ export function createLeadTurnSdkAdapter(
               role: value.role as string,
               state: value.state,
               ...(value.resultRef ? { resultRef: value.resultRef as string } : {}),
-              ...(conclusion ? { conclusion: conclusion as string } : {}),
               ...(sealedConclusion ? { sealedConclusion } : {}),
               ...(value.failureCode ? { failureCode: value.failureCode as string } : {}),
               publication: 'published',

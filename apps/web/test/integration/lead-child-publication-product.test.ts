@@ -28,7 +28,6 @@ const terminal = {
   role: 'researcher',
   state: 'completed' as const,
   resultRef: opaque('art', '3'),
-  conclusion: 'The requested answer is 42.',
   publication: 'published' as const,
 }
 
@@ -195,7 +194,10 @@ describe.skipIf(!url)('connected child terminal to canonical timeline', () => {
       .from(messages)
       .where(eq(messages.id, receipts[0]!.messageId))
     expect(emitted).toHaveLength(1)
-    expect(emitted[0]!.bodyText).toBe('Child researcher completed: The requested answer is 42.')
+    expect(emitted[0]).toMatchObject({
+      bodyText: null,
+      bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'completed' },
+    })
   })
 
   test('changed child outcome, revoked CP grant and removed audience append nothing', async () => {

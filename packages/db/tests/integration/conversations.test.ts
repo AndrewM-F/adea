@@ -42,6 +42,14 @@ import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/work
 
 const connectionUrl = process.env.DATABASE_URL
 
+const seal = (messageId: string, field: 'body' | 'answer', ciphertext: string) => ({
+  workspaceId: 'cp-workspace',
+  messageId,
+  field,
+  ckv: 1,
+  nonce: 'AAAAAAAAAAAAAAAA',
+  ciphertext,
+})
 describe.skipIf(!connectionUrl)('canonical conversations', () => {
   let connection: DatabaseConnection
   beforeAll(() => {
@@ -87,6 +95,57 @@ describe.skipIf(!connectionUrl)('canonical conversations', () => {
       await connection.db.delete(users).where(eq(users.id, userId))
     }
   }
+
+  test('stores a sealed body for the id the sender chose, and a sealed edit for its message', async () => {
+    const { owner, workspace } = await fixture('Sealed bodies')
+    const project = await createProject(connection.db, workspace.id, owner.principal, {
+      iconKey: 'engineering',
+      name: 'Sealed',
+    })
+    const [channel] = await listChannelsForUser(connection.db, workspace.id, owner.principal)
+    const id = crypto.randomUUID()
+    const post = (input: Record<string, unknown>) =>
+      createMessage(connection.db, workspace.id, channel!.id, owner.principal, {
+        idempotencyKey: crypto.randomUUID(),
+        sender: owner.principal,
+        ...input,
+      } as never)
+    const created = await post({ id, bodySealed: seal(id, 'body', 'c2VhbGVk') })
+    expect(created).toMatchObject({ id, bodySealed: seal(id, 'body', 'c2VhbGVk') })
+    expect(created.bodyText).toBeUndefined()
+    // A sender cannot claim a machine's answer, nor seal for an id it did not choose.
+    await expect(
+      post({ id: crypto.randomUUID(), bodySealed: seal(id, 'body', 'eA') })
+    ).rejects.toThrow('Message body invalid')
+    const other = crypto.randomUUID()
+    await expect(post({ id: other, bodySealed: seal(other, 'answer', 'eA') })).rejects.toThrow(
+      'Message body invalid'
+    )
+    const edited = await editMessage(
+      connection.db,
+      workspace.id,
+      id,
+      owner.principal,
+      { bodySealed: seal(id, 'body', 'ZWRpdGVk') },
+      created.version
+    )
+    expect(edited).toMatchObject({ bodySealed: seal(id, 'body', 'ZWRpdGVk'), version: 2 })
+    // An edit is sealed for the message it changes, never for another.
+    await expect(
+      editMessage(
+        connection.db,
+        workspace.id,
+        id,
+        owner.principal,
+        { bodySealed: seal(other, 'body', 'eA') },
+        edited.version
+      )
+    ).rejects.toThrow('Message body invalid')
+    const [row] = await connection.db.select().from(messages).where(eq(messages.id, id))
+    expect(row).toMatchObject({ bodyText: null, bodyContentRefId: null })
+    expect(project.id).toBeDefined()
+    await cleanup(workspace.id, [owner.principal.userId])
+  })
 
   test('provisions exactly one primary Channel and protects it through Project lifecycle', async () => {
     const { owner, workspace } = await fixture('Projects and channels')

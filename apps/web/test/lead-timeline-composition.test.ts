@@ -51,7 +51,7 @@ async function fixture() {
     publish: async (_scope, _binding, body, check) => {
       await check()
       if (!stored!.publishedMessageId) {
-        messages.push('bodyText' in body ? body.bodyText : '')
+        messages.push(Buffer.from(body.bodySealed.ciphertext, 'base64url').toString())
         stored = { ...stored!, publishedMessageId: crypto.randomUUID() }
       }
       return stored!.publishedMessageId!

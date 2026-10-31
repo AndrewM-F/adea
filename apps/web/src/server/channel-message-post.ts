@@ -74,14 +74,14 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
     return workspaceInvalidRequestResponse(request)
   }
   const hasBodyRef = isConversationUuid(body?.bodyContentRefId)
-  // A sealed Octy prompt names the message id it was sealed for; only a lead turn takes one.
+  // A sealed body names the message id it was sealed for: an Octy prompt for a lead turn, a
+  // body for any other message.
   const hasBodySealed = body?.bodySealed !== undefined
   if (
     hasBodySealed &&
-    (leadTurnMode !== 'lead' ||
-      !isConversationUuid(body.messageId) ||
+    (!isConversationUuid(body.messageId) ||
       !isSealedMessageBody(body.bodySealed) ||
-      body.bodySealed.field !== 'prompt' ||
+      body.bodySealed.field !== (leadTurnMode === 'lead' ? 'prompt' : 'body') ||
       body.bodySealed.messageId !== body.messageId)
   )
     return workspaceInvalidRequestResponse(request)
@@ -189,6 +189,9 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
               : {}),
             ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
             ...(hasBodyText ? { bodyText: body.bodyText as string } : {}),
+            ...(hasBodySealed
+              ? { id: body.messageId as string, bodySealed: body.bodySealed as SealedMessageBody }
+              : {}),
             ...(typeof body.executionRef === 'string' ? { executionRef: body.executionRef } : {}),
             ...(typeof body.externalSessionRef === 'string'
               ? { externalSessionRef: body.externalSessionRef }
@@ -257,6 +260,9 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
           ...(Array.isArray(body.artifactIds) ? { artifactIds: body.artifactIds as string[] } : {}),
           ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
           ...(hasBodyText ? { bodyText: body.bodyText as string } : {}),
+          ...(hasBodySealed
+            ? { id: body.messageId as string, bodySealed: body.bodySealed as SealedMessageBody }
+            : {}),
           ...(typeof body.executionRef === 'string' ? { executionRef: body.executionRef } : {}),
           ...(typeof body.externalSessionRef === 'string'
             ? { externalSessionRef: body.externalSessionRef }

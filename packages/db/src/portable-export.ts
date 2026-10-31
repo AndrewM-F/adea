@@ -312,7 +312,11 @@ async function readVisibleMessages(
         // before reading another page. Content-ref messages may be withheld, so
         // they are counted later after their visibility is known.
         if (message.deleted || !message.bodyContentRefId) {
-          if (!message.deleted) accountExportLowerBound(budget, message.bodyText ?? '')
+          if (!message.deleted)
+            accountExportLowerBound(
+              budget,
+              message.bodySealed ?? message.bodyStatus ?? message.bodyText ?? ''
+            )
           accountExportLowerBound(budget, message.mentions.map(toPortableParticipant))
         }
       }
@@ -702,6 +706,8 @@ async function readCompleteInputs(
     artifactIds: [],
     ...(!row.deletedAt && row.bodyContentRefId ? { bodyContentRefId: row.bodyContentRefId } : {}),
     ...(!row.deletedAt && row.bodyText ? { bodyText: row.bodyText } : {}),
+    ...(!row.deletedAt && row.bodySealed ? { bodySealed: row.bodySealed } : {}),
+    ...(!row.deletedAt && row.bodyStatus ? { bodyStatus: row.bodyStatus } : {}),
     channelId: row.channelId,
     createdAt: iso(row.createdAt),
     deleted: Boolean(row.deletedAt),

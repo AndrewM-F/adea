@@ -22,6 +22,7 @@ import {
   workspaces,
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedAnswer } from '../fixtures/sealed-answer'
 
 const databaseUrl = process.env.DATABASE_URL
 describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', () => {
@@ -263,7 +264,7 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
         f.pin.intentId,
         f.owner.principal,
         f.binding,
-        { bodyText: 'Authorized answer' },
+        sealedAnswer('Authorized answer'),
         async () => {
           throw new Error('grant revoked')
         }
@@ -278,7 +279,7 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
       f.pin.intentId,
       f.owner.principal,
       f.binding,
-      { bodyText: 'Authorized answer' },
+      sealedAnswer('Authorized answer'),
       async () => {}
     )
     expect(
@@ -288,7 +289,7 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
         f.pin.intentId,
         f.owner.principal,
         f.binding,
-        { bodyText: 'Authorized answer' },
+        sealedAnswer('Authorized answer'),
         async () => {}
       )
     ).toBe(first)
@@ -300,7 +301,7 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
         f.pin.intentId,
         f.owner.principal,
         f.binding,
-        { bodyText: 'Authorized answer\n' },
+        sealedAnswer('Authorized answer\n'),
         async () => {}
       )
     ).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
@@ -311,7 +312,7 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
         f.pin.intentId,
         f.owner.principal,
         f.binding,
-        { bodyText: 'Changed answer' },
+        sealedAnswer('Changed answer'),
         async () => {}
       )
     ).rejects.toThrow('RUNTIME_RESPONSE_INVALID')
@@ -322,7 +323,7 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
     expect(rows).toHaveLength(2)
     expect(rows.find((row) => row.id === first)).toMatchObject({
       senderAgentId: f.lead.id,
-      bodyText: 'Authorized answer',
+      bodySealed: sealedAnswer('Authorized answer').bodySealed,
       executionRef: f.binding.executionId,
       externalSessionRef: f.binding.runtimeSessionId,
     })

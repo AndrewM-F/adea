@@ -57,7 +57,10 @@ function adapterCalls() {
         attemptId: selection.attemptId,
         runtimeSessionId: `ses_${'0'.repeat(26)}`,
         state: 'completed',
-        status: { observedAt: '2026-10-08T00:00:00Z', result: { output: { text: 'Answer' } } },
+        status: {
+          observedAt: '2026-10-08T00:00:00Z',
+          result: { output: { sealed: { ckv: 1, nonce: 'n'.repeat(16), ciphertext: 'QW5zd2Vy' } } },
+        },
       }
     },
     async progress() {

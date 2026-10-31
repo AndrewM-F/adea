@@ -30,6 +30,7 @@ import {
 } from '../../src/lead-turn-runtime'
 import * as schema from '../../src/schema'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedAnswer } from '../fixtures/sealed-answer'
 
 const connectionUrl = process.env.DATABASE_URL
 const ISSUED = '2026-10-01T00:00:00.000Z'
@@ -460,7 +461,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
         intentId,
         f.owner,
         binding,
-        { bodyText: 'The answer' },
+        sealedAnswer('The answer'),
         async () => {}
       )
   }

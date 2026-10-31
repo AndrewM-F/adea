@@ -105,7 +105,6 @@ test('child terminal publisher accepts only the exact current parent and delegat
     role: 'researcher',
     state: 'completed',
     resultRef: `art_${'1'.repeat(26)}`,
-    conclusion: 'The requested answer is 42.',
     authorityRevision: 1,
     expiresAt: '2100-01-01T00:00:00Z',
   }
@@ -136,17 +135,14 @@ test('child terminal publisher accepts only the exact current parent and delegat
     delegationId,
     state: 'completed',
     publication: 'published',
-    conclusion: 'The requested answer is 42.',
   })
   for (const changed of [
     { attemptId: `att_${'2'.repeat(26)}` },
     { delegationId: `dlg_${'2'.repeat(26)}` },
     { canonicalActorPrincipalId: `user:${crypto.randomUUID()}` },
     { expiresAt: '2000-01-01T00:00:00Z' },
-    { conclusion: 'x'.repeat(1025) },
-    { conclusion: 'hidden\u202evalue' },
-    { conclusion: ' padded ' },
-    { state: 'failed' },
+    // A conclusion only ever arrives sealed.
+    { conclusion: 'The requested answer is 42.' },
     { state: 'running' },
     { state: 'awaiting_input' },
     { state: 'manual_intervention' },
@@ -162,15 +158,14 @@ test('child terminal publisher accepts only the exact current parent and delegat
 
   // A conclusion the machine sealed is bound here to the turn's prompt and this child.
   const seal = { ckv: 2, nonce: 'A'.repeat(16), ciphertext: 'c2VhbGVk' }
-  const { conclusion: _, ...unconcluded } = publication
-  response = { data: { publication: { ...unconcluded, sealedConclusion: seal } } }
+  response = { data: { publication: { ...publication, sealedConclusion: seal } } }
   const sealed = await adapter.childPublicationCurrent!(
     authority,
     binding,
     selection.preparationRef,
     delegationId
   )
-  expect(sealed.conclusion).toBeUndefined()
+  expect('conclusion' in sealed).toBe(false)
   expect(sealed.sealedConclusion).toEqual({
     workspaceId: authority.controlPlaneWorkspaceId,
     messageId: authority.messageId,
@@ -183,7 +178,7 @@ test('child terminal publisher accepts only the exact current parent and delegat
     { sealedConclusion: { ...seal, nonce: 'short' } },
     { sealedConclusion: seal, state: 'cancelled', resultRef: undefined },
   ]) {
-    response = { data: { publication: { ...unconcluded, ...changed } } }
+    response = { data: { publication: { ...publication, ...changed } } }
     await expect(
       adapter.childPublicationCurrent!(authority, binding, selection.preparationRef, delegationId)
     ).rejects.toThrow('RUNTIME_RESPONSE_INVALID')

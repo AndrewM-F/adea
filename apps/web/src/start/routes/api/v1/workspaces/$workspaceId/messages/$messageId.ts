@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/solid-router'
 import { withRequestScope } from '../../../../../../../server/request-scope'
 import type { ApiMessageResponse } from '@adea-ai/api-client'
+import { isSealedMessageBody, type SealedMessageBody } from '@adea-ai/types'
 import {
   deleteMessage,
   editMessage,
@@ -91,9 +92,15 @@ async function patch(request: Request, { params }: Context) {
   }
   const hasBodyText = typeof body?.bodyText === 'string' && Boolean(body.bodyText.trim())
   const hasBodyRef = isConversationUuid(body?.bodyContentRefId)
+  // An edit seals the new body for the message it changes.
+  const hasBodySealed = body?.bodySealed !== undefined
   if (
     !expectedVersion ||
-    hasBodyText === hasBodyRef ||
+    [hasBodyText, hasBodyRef, hasBodySealed].filter(Boolean).length !== 1 ||
+    (hasBodySealed &&
+      (!isSealedMessageBody(body.bodySealed) ||
+        body.bodySealed.field !== 'body' ||
+        body.bodySealed.messageId !== messageId)) ||
     (hasBodyText && (body.bodyText as string).length > 100_000)
   )
     return workspaceInvalidRequestResponse(request)
@@ -107,6 +114,7 @@ async function patch(request: Request, { params }: Context) {
         {
           ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
           ...(hasBodyText ? { bodyText: body.bodyText as string } : {}),
+          ...(hasBodySealed ? { bodySealed: body.bodySealed as SealedMessageBody } : {}),
         },
         expectedVersion
       ),

@@ -7,8 +7,8 @@ import {
 import type { createRelaySession } from './relay-session.js'
 
 /**
- * This session's end of conversation content: it seals Octy prompts for the user's machine and
- * opens the bodies Adea stores sealed. Keys are the content key versions the primary device
+ * This session's end of conversation content: it seals every message body it writes and opens
+ * the bodies Adea stores sealed. Keys are the content key versions the primary device
  * wrapped to this session; they never leave it, and Adea never holds one.
  */
 export function createRelayContent(options: {
@@ -34,10 +34,17 @@ export function createRelayContent(options: {
     return found
   }
   return {
-    /** Seals an Octy prompt for the message id the session chose for it. */
-    async sealPrompt(messageId: string, text: string): Promise<SealedMessageBody> {
+    /**
+     * Seals a message body for the message id the session chose for it: an Octy prompt as
+     * `prompt`, any other message as `body`.
+     */
+    async seal(
+      messageId: string,
+      field: 'body' | 'prompt',
+      text: string
+    ): Promise<SealedMessageBody> {
       const current = await key()
-      const binding = { workspaceId: options.workspaceId, messageId, field: 'prompt' as const }
+      const binding = { workspaceId: options.workspaceId, messageId, field }
       return { ...binding, ...(await sealContent(current, binding, text)) }
     },
     /** Opens a body Adea stores sealed; it must be bound to this workspace. */

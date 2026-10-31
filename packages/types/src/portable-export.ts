@@ -18,6 +18,8 @@
  * - synchronized ciphertext and its keys (#193) and transient remote envelopes
  *   (#189): the export never holds material a reader could decrypt;
  * - local-authority content bodies: a content ref travels as metadata only;
+ * - content keys: a sealed message body travels as its ciphertext and binding,
+ *   which only a session the workspace's primary device approved can open;
  * - artifact bytes, storage locations and artifact links (#86): deferred until
  *   Adea object storage promotion is operational;
  * - native checkpoints, native session files, runtime node bindings and
@@ -30,6 +32,12 @@
  * read it. Records outside the requester's audience are simply absent, and
  * links to them are cleared to null, so a document never names a hidden record.
  */
+import {
+  isMessageBodyStatus,
+  isSealedMessageBody,
+  type MessageBodyStatus,
+  type SealedMessageBody,
+} from './index'
 
 export const PORTABLE_WORKSPACE_EXPORT_FORMAT = 'adea.portable-workspace-export' as const
 export const PORTABLE_WORKSPACE_EXPORT_FORMAT_VERSION = 1 as const
@@ -317,12 +325,17 @@ export type PortableMessageSender =
 
 /**
  * A message body. `text` is product-database plaintext, as it is stored in the
- * source. `content_ref` names a body that lives in the local authority and is
- * never in the document. `deleted` is a tombstone and carries no body at all.
+ * source. `sealed` is a body sealed under the source's content key, carried as
+ * ciphertext with its binding; the document never holds a key that opens it.
+ * `status` is a status the product recorded, such as a child's terminal state.
+ * `content_ref` names a body that lives in the local authority and is never in
+ * the document. `deleted` is a tombstone and carries no body at all.
  */
 export type PortableMessageBody =
   | Readonly<{ kind: 'content_ref'; contentRefId: string }>
   | Readonly<{ kind: 'deleted' }>
+  | Readonly<{ kind: 'sealed'; sealed: SealedMessageBody }>
+  | Readonly<{ kind: 'status'; status: MessageBodyStatus }>
   | Readonly<{ kind: 'text'; text: string }>
 
 /**
@@ -519,6 +532,31 @@ const messageBodySpec = {
   variants: {
     content_ref: { contentRefId: uuid, kind: { kind: 'literal', value: 'content_ref' } },
     deleted: { kind: { kind: 'literal', value: 'deleted' } },
+    sealed: {
+      kind: { kind: 'literal', value: 'sealed' },
+      sealed: {
+        kind: 'object',
+        fields: {
+          ciphertext: { kind: 'text', max: 1_400_000, nonEmpty: true },
+          ckv: count,
+          field: { kind: 'text', max: 128, nonEmpty: true },
+          messageId: { kind: 'text', max: 128, nonEmpty: true },
+          nonce: { kind: 'text', max: 16, nonEmpty: true },
+          workspaceId: { kind: 'text', max: 128, nonEmpty: true },
+        },
+      },
+    },
+    status: {
+      kind: { kind: 'literal', value: 'status' },
+      status: {
+        kind: 'object',
+        fields: {
+          kind: { kind: 'literal', value: 'lead_child' },
+          role: { kind: 'text', max: 256, nonEmpty: true },
+          state: { kind: 'enum', values: ['completed', 'failed', 'cancelled'] },
+        },
+      },
+    },
     text: {
       kind: { kind: 'literal', value: 'text' },
       text: {
@@ -890,6 +928,30 @@ function checkContent(content: Record<string, unknown>, sink: IssueSink): void {
     else requireRef(agentIds, participant.agentId, `${path}.agentId`, 'agent')
   }
 
+  // A seal is bound to the record that holds it, as the message routes require on write, so a
+  // restore cannot store ciphertext moved from another message or another workspace.
+  let sealWorkspaceId: string | undefined
+  const requireSealBinding = (
+    sealed: SealedMessageBody,
+    message: Record<string, unknown>,
+    path: string
+  ) => {
+    sealWorkspaceId ??= sealed.workspaceId
+    if (sealed.workspaceId !== sealWorkspaceId)
+      sink.add('invariant', `${path}.workspaceId`, 'every seal names the same workspace')
+    const sender = message.sender as Record<string, unknown>
+    if (sealed.field === 'body' || sealed.field === 'prompt') {
+      if (sealed.messageId !== message.messageId)
+        sink.add('invariant', `${path}.messageId`, 'a body is sealed for its own message')
+    } else if (sender.kind === 'user') {
+      sink.add(
+        'invariant',
+        `${path}.field`,
+        'only a runtime result carries an answer or conclusion'
+      )
+    }
+  }
+
   for (const [index, project] of projects.entries()) {
     const base = `content.projects[${index}]`
     uniqueIds(recordsOf(project.members), 'userId', `projects[${index}].members`, sink)
@@ -942,6 +1004,13 @@ function checkContent(content: Record<string, unknown>, sink: IssueSink): void {
     const body = message.body as Record<string, unknown>
     if (body.kind === 'content_ref')
       requireRef(contentRefIds, body.contentRefId, `${base}.body.contentRefId`, 'content ref')
+    if (body.kind === 'sealed') {
+      if (!isSealedMessageBody(body.sealed))
+        sink.add('invariant', `${base}.body.sealed`, 'must be a well-formed seal')
+      else requireSealBinding(body.sealed, message, `${base}.body.sealed`)
+    }
+    if (body.kind === 'status' && !isMessageBodyStatus(body.status))
+      sink.add('invariant', `${base}.body.status`, 'must be a well-formed status')
     const deleted = body.kind === 'deleted'
     if (deleted !== (message.deletedAt !== null))
       sink.add(

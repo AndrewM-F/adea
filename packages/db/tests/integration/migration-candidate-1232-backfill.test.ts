@@ -287,12 +287,19 @@ async function executeScenario() {
   const comparison = compareMigrationSnapshots({ after: after.document, before: before.document })
 
   // The chain itself has no quarantine surface (recorded above and asserted below). The product read
-  // path of this branch filters through app.legacy_audience_quarantine and selects the sealed body,
-  // so install the live 0058 and 0068 now, after the chain captures, to read through the real product
-  // path. The seeded members are clean.
-  for (const file of ['0058_legacy_audience_quarantine.sql', '0068_sealed_message_body.sql'])
+  // path of this branch filters through app.legacy_audience_quarantine and selects the sealed body
+  // and body status, so install the live 0058, 0068 and 0070 now, after the chain captures, to read
+  // through the real product path. The seeded members are clean. 0070 also moves child status lines
+  // out of lead_child_publications, a table this chain predates and holds no rows of, so only its
+  // column and constraint statements run here.
+  for (const file of [
+    '0058_legacy_audience_quarantine.sql',
+    '0068_sealed_message_body.sql',
+    '0070_message_body_status.sql',
+  ])
     await connection.db.transaction(async (transaction) => {
       for (const statement of liveMigrationStatements(file)) {
+        if (statement.startsWith('UPDATE ')) continue
         await transaction.execute(sql.raw(statement))
       }
     })

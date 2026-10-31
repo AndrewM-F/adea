@@ -785,9 +785,6 @@ async function probeStaleAudience(
     searchChannels: (
       await searchWorkspaceForUser(db, workspaceId, stale, 'Shared rehearsal channel')
     ).results.filter((hit) => hit.kind === 'channel'),
-    searchMessages: (
-      await searchWorkspaceForUser(db, workspaceId, stale, 'rehearsal-shared-body')
-    ).results.filter((hit) => hit.kind === 'message'),
     events: (
       await classifyWorkspaceEventsForUser(db, workspaceId, stale.userId, [
         channelUpdatedEvent(channelId),
@@ -869,9 +866,6 @@ async function probeCleanMember(connection: DatabaseConnection, fixture: Fixture
     searchChannels: (
       await searchWorkspaceForUser(db, workspaceId, member, 'Shared rehearsal channel')
     ).results.filter((hit) => hit.kind === 'channel'),
-    searchMessages: (
-      await searchWorkspaceForUser(db, workspaceId, member, 'rehearsal-shared-body')
-    ).results.filter((hit) => hit.kind === 'message'),
     events: (
       await classifyWorkspaceEventsForUser(db, workspaceId, member.userId, [
         channelUpdatedEvent(channelId),
@@ -1604,7 +1598,6 @@ describe.skipIf(!provisioningUrl && !inCi)('migration cutover rehearsal (#1222)'
     expect(denial.read.readState).toEqual([])
     expect(denial.read.unreadChannels).toBe(0)
     expect(denial.read.searchChannels).toEqual([])
-    expect(denial.read.searchMessages).toEqual([])
     expect(denial.read.events).toBe('withheld')
     // Every write path refuses them too.
     for (const outcome of Object.values(denial.append)) {
@@ -1650,12 +1643,6 @@ describe.skipIf(!provisioningUrl && !inCi)('migration cutover rehearsal (#1222)'
       sequence: 3,
     })
     expect(control.searchChannels.map((hit) => hit.id)).toEqual([fixture.sharedChannelId])
-    expect(control.searchMessages.map((hit) => hit.messageId).toSorted()).toEqual(
-      listed.map((entry) => entry.id).toSorted()
-    )
-    expect(control.searchMessages.every((hit) => hit.channelId === fixture.sharedChannelId)).toBe(
-      true
-    )
     expect(control.channels).toEqual([fixture.sharedChannelId])
     expect(control.inbox).toEqual([fixture.sharedChannelId])
     expect(control.events).toBe('deliver')

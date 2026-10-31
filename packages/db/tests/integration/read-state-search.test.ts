@@ -239,27 +239,15 @@ describe.skipIf(!connectionUrl)('read state and workspace search', () => {
       'aurora',
       { limit: 50 }
     )
+    // Message bodies are searched on the reader's device; the server matches names only.
     expect(new Set(global.results.map(({ kind }) => kind))).toEqual(
-      new Set(['artifact', 'channel', 'message', 'task'])
+      new Set(['artifact', 'channel', 'task'])
     )
-    expect(global.privateResultsUnavailable).toBe(true)
     expect(global.results).toContainEqual(expect.objectContaining({ id: artifact.id }))
-    expect(global.results.find(({ kind }) => kind === 'message')).toMatchObject({
-      channelId: channel.id,
-      messageId: root.id,
-    })
-    const scoped = await searchWorkspaceForUser(
-      connection.db,
-      workspace.id,
-      owner.principal,
-      'thread-only',
-      { channelId: channel.id }
-    )
-    expect(scoped.results).toHaveLength(1)
-    expect(scoped.results[0]).toMatchObject({
-      messageId: reply.id,
-      threadRootMessageId: root.id,
-    })
+    expect(
+      (await searchWorkspaceForUser(connection.db, workspace.id, owner.principal, 'thread-only'))
+        .results
+    ).toEqual([])
     expect(
       await searchWorkspaceForUser(connection.db, workspace.id, owner.principal, 'research', {
         limit: 50,

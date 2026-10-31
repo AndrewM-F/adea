@@ -50,6 +50,15 @@ const sourceUrl = process.env.DATABASE_URL
 const provisioningUrl = process.env.MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL
 const run = randomBytes(6).toString('hex')
 const future = () => new Date(Date.now() + 60 * 60 * 1000)
+const sealedId = crypto.randomUUID()
+const sealedBody = {
+  workspaceId: 'cp-portable',
+  messageId: sealedId,
+  field: 'body' as const,
+  ckv: 1,
+  nonce: 'AAAAAAAAAAAAAAAA',
+  ciphertext: 'c2VhbGVkLXJlc3RvcmU',
+}
 const canary = {
   ciphertext: `CIPHERTEXT-CANARY-${run}`,
   deletedText: `DELETED-CANARY-${run}`,
@@ -145,6 +154,12 @@ describe.skipIf(!sourceUrl || !provisioningUrl)('clean destination restore', () 
     await createMessage(source.db, sourceWorkspaceId, channel.id, owner.principal, {
       bodyText: 'Restored plaintext',
       idempotencyKey: `restore-text-${run}`,
+      sender: owner.principal,
+    })
+    await createMessage(source.db, sourceWorkspaceId, channel.id, owner.principal, {
+      id: sealedId,
+      bodySealed: sealedBody,
+      idempotencyKey: `restore-sealed-${run}`,
       sender: owner.principal,
     })
     await source.db.insert(contentReplicas).values({
@@ -282,10 +297,12 @@ describe.skipIf(!sourceUrl || !provisioningUrl)('clean destination restore', () 
     expect(await destination.db.select().from(temporaryUserSessions)).toEqual([])
 
     const stored = await destination.db
-      .select({ bodyText: messages.bodyText })
+      .select({ bodyText: messages.bodyText, bodySealed: messages.bodySealed })
       .from(messages)
       .where(and(eq(messages.workspaceId, sourceWorkspaceId)))
     expect(stored.map((row) => row.bodyText).filter(Boolean)).toEqual(['Restored plaintext'])
+    // A sealed body restores as the same ciphertext and binding; no key travels with it.
+    expect(stored.map((row) => row.bodySealed).filter(Boolean)).toEqual([sealedBody])
     expect(JSON.stringify(stored)).not.toContain(canary.deletedText)
     expect(JSON.stringify(bundle)).not.toContain(canary.ciphertext)
     expect(JSON.stringify(bundle)).not.toContain(canary.locator)

@@ -520,15 +520,6 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
       getMessageForUser(db(), f.workspace.id, visibleThreadReply.id, f.member)
     ).rejects.toThrow('Message unavailable')
 
-    const search = await searchWorkspaceForUser(
-      db(),
-      f.workspace.id,
-      f.member,
-      'hidden-root-post-join-thread-reply-token',
-      { channelId: group.channelId }
-    )
-    expect(search.results.map((result) => result.messageId)).not.toContain(visibleThreadReply.id)
-
     await expect(
       markThreadReadState(db(), f.workspace.id, group.channelId, hiddenRoot.id, f.member, 'read')
     ).rejects.toThrow('Read state unavailable')
