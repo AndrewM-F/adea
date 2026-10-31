@@ -122,8 +122,6 @@ export function createRepoRegistryStore(dataDir: string) {
   return Object.freeze({ load, save, find, upsert, remove })
 }
 
-export type RepoRegistryStore = ReturnType<typeof createRepoRegistryStore>
-
 /** Remote URLs are redacted before any DTO: embedded user-info is removed
  *  while full nested namespace paths are preserved. SCP-like remotes
  *  (`git@host:owner/repo.git`) are parsed structurally, never with a shell;

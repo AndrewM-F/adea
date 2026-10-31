@@ -32,7 +32,7 @@ export function isUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID.test(value)
 }
 
-export function optionalUuid(value: unknown): value is string | null | undefined {
+function optionalUuid(value: unknown): value is string | null | undefined {
   return value === undefined || value === null || isUuid(value)
 }
 

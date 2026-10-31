@@ -187,8 +187,6 @@ async function proveRegistration(worktreeRoot: string): Promise<void> {
   }
 }
 
-export type BootstrapRunner = ReturnType<typeof createBootstrapRunner>
-
 export function createBootstrapRunner(options: { clock?: () => Date } = {}) {
   const clock = options.clock ?? (() => new Date())
 

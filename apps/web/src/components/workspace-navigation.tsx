@@ -414,12 +414,12 @@ export function createDeferredPluginsProvider(
  * shows before the runtime has any session. Without it, Dev sessions show as
  * terminals only.
  */
-export type DevSessionChatSlots = Readonly<{
+type DevSessionChatSlots = Readonly<{
   renderSessionChat: (session: DevSessionChatTarget) => JSX.Element
   renderFirstRun: (context: { fallback: JSX.Element; onAddProject: () => void }) => JSX.Element
 }>
 
-export type WorkspaceNavigationAccount = Readonly<{
+type WorkspaceNavigationAccount = Readonly<{
   authenticated: boolean
   busy: boolean
   label: string

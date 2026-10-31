@@ -71,14 +71,14 @@ export function stackText(failure: ChatResultFailure): string | undefined {
     .join('\n')
 }
 
-export type ChatWorkItem = Readonly<{
+type ChatWorkItem = Readonly<{
   id: string
   title: string
   status: ChatWorkStatus
   description?: string
 }>
 
-export type ChatResultCounts = Readonly<{
+type ChatResultCounts = Readonly<{
   total?: number
   passed?: number
   failed?: number
@@ -129,7 +129,7 @@ export type ChatTestRunResult = Readonly<{
   complete?: boolean
 }>
 
-export type ChatFailureResult = Readonly<{ type: 'failure' }> & ChatResultFailure
+type ChatFailureResult = Readonly<{ type: 'failure' }> & ChatResultFailure
 
 export type ChatFilesResult = Readonly<{
   type: 'files'
@@ -177,7 +177,7 @@ export type ChatTaskResult = Readonly<{
  * (`restore.supported`), never a guess: only a marker the host says can be returned to may
  * offer a restore, and even then the host decides when the command is run.
  */
-export type ChatCheckpointResult = Readonly<{
+type ChatCheckpointResult = Readonly<{
   type: 'checkpoint'
   checkpointId: string
   name: string

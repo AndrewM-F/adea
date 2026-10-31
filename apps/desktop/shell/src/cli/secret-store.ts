@@ -29,7 +29,7 @@ import { join } from 'node:path'
 
 import { createSystemVaultKeyStore, type VaultKeyStore } from '../dev-runtime/vault'
 
-export const CLI_SECRET_STORES = ['keychain', 'file'] as const
+const CLI_SECRET_STORES = ['keychain', 'file'] as const
 export type CliSecretStoreKind = (typeof CLI_SECRET_STORES)[number]
 
 /** A secret store the operator chose that cannot be used. The message is fixed and secret-free. */

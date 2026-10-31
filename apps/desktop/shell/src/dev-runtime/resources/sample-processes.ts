@@ -19,11 +19,11 @@ const SAMPLE_MAX_OUTPUT_BYTES = 1024 * 1024
 /** Bounded PID list per invocation (spec: bounded sampling, never a scan). */
 export const SAMPLE_MAX_PIDS = 64
 
-export type PsRunResult = Readonly<{ exitCode: number; stdout: string; stderr: string }>
+type PsRunResult = Readonly<{ exitCode: number; stdout: string; stderr: string }>
 
 /** Injectable host transport: fixed argv in, observed output out. Tests
  *  script this; production spawns `ps` verbatim (no shell, bounded time). */
-export type ProcessSampleRunner = (args: readonly string[]) => Promise<PsRunResult>
+type ProcessSampleRunner = (args: readonly string[]) => Promise<PsRunResult>
 
 export type ProcessSamplerInput = Readonly<{
   runPs?: ProcessSampleRunner

@@ -102,7 +102,7 @@ export type ManagedCloneAuthority = Readonly<{
   ): Promise<Project>
 }>
 
-export type ManagedCloneRequest = Readonly<{
+type ManagedCloneRequest = Readonly<{
   projectId: string
   remote: CloneRemoteInput
   credentialRefId?: string

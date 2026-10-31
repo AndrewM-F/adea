@@ -11,8 +11,8 @@ import type { ApiModelConnectionsResponse } from '@adea-ai/api-client/model-conn
  *   inventory. It is never inferred from a selected model, a lead default, or an
  *   operator environment variable. Without a bound target the placement is unknown.
  */
-export type WorkspaceLeadAudience = Readonly<{ label: string; detail: string }>
-export type WorkspaceLeadPlacement =
+type WorkspaceLeadAudience = Readonly<{ label: string; detail: string }>
+type WorkspaceLeadPlacement =
   | Readonly<{ state: 'bound'; label: string }>
   | Readonly<{ state: 'unknown'; label: string }>
 export type WorkspaceLeadPresentation = Readonly<{

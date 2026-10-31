@@ -20,14 +20,14 @@ import {
   type ManagementUnsupportedReason,
 } from '@adea-ai/types/management'
 
-export type ManagementFailureCode =
+type ManagementFailureCode =
   | 'conflict'
   | 'forbidden'
   | 'stale_revision'
   | 'unavailable'
   | 'unsupported'
 
-export type ManagementFailureReason = ManagementUnsupportedReason | 'workspace_personal_protected'
+type ManagementFailureReason = ManagementUnsupportedReason | 'workspace_personal_protected'
 
 export type ManagementFailure = Readonly<{
   code: ManagementFailureCode
@@ -52,7 +52,7 @@ export type ManagementGatewayDependencies = Readonly<{
   authorize(input: ManagementAuthorizationInput): Promise<boolean>
 }>
 
-export type ManagementRunInput = Readonly<{
+type ManagementRunInput = Readonly<{
   includeArchived?: boolean
   principal: UserPrincipalRef
   workspaceId: string

@@ -11,7 +11,7 @@
 // deleted, with stale entries never probe-published as previewable.
 import type { PortRecord, Scope } from '../../../../../../packages/types/src/dev-runtime'
 
-export const LSOF_LOCAL_HOST_TOKENS: ReadonlySet<string> = new Set([
+const LSOF_LOCAL_HOST_TOKENS: ReadonlySet<string> = new Set([
   'localhost',
   '127.0.0.1',
   '0.0.0.0',
@@ -93,12 +93,12 @@ export type PortInventoryOptions = Readonly<{
   ) => PortPreviewAssociation | undefined
 }>
 
-export type PortPreviewAssociation = Readonly<{
+type PortPreviewAssociation = Readonly<{
   browserLaneId: string
   url: string
 }>
 
-export type AdeaOwnedPortService = Readonly<{
+type AdeaOwnedPortService = Readonly<{
   port: number
   processRecordId: string
   runtimeSessionId?: string
@@ -228,5 +228,3 @@ export function createPortInventory(options: PortInventoryOptions) {
     },
   }
 }
-
-export type PortInventory = ReturnType<typeof createPortInventory>

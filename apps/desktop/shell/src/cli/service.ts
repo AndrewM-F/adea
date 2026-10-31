@@ -13,12 +13,12 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-export const SYSTEMD_UNIT = 'adea.service'
-export const LAUNCHD_LABEL = 'dev.adea.cli'
-export const WINDOWS_TASK = 'Adea CLI'
+const SYSTEMD_UNIT = 'adea.service'
+const LAUNCHD_LABEL = 'dev.adea.cli'
+const WINDOWS_TASK = 'Adea CLI'
 
 /** One service manager run; a non-zero status is a failure the operator sees verbatim. */
-export type ServiceRun = Readonly<{ status: number | null; stderr: string }>
+type ServiceRun = Readonly<{ status: number | null; stderr: string }>
 export type ServiceRunner = (argv: readonly string[]) => ServiceRun
 
 function runCommand(argv: readonly string[]): ServiceRun {

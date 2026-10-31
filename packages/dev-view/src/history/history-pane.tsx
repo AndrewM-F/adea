@@ -190,7 +190,6 @@ function TurnRow(props: {
 }
 
 // Moved to the pure turns model so tests can reach it without loading this component.
-export { turnIdForEvent }
 
 const REVEAL_MS = 2_400
 

@@ -66,7 +66,7 @@ export class ComputerUseGateError extends Error {
   }
 }
 
-export type ConsentRecord = ComputerUseConsent & { consumed: boolean }
+type ConsentRecord = ComputerUseConsent & { consumed: boolean }
 
 export type ComputerUseConsentGate = Readonly<{
   issue(input: {

@@ -25,7 +25,7 @@ import { devProjectDisplayName, type DevProjectNames } from '../platform'
  */
 
 /** One project that names a repo binding. */
-export type RepoProjectRef = Readonly<{
+type RepoProjectRef = Readonly<{
   id: string
   name: string
   archived: boolean

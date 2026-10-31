@@ -28,14 +28,14 @@ import { join } from 'node:path'
 
 import type { ImportedCookie } from './cookie-import'
 
-export type CookieSourceKind = 'chrome' | 'chromium' | 'brave' | 'edge' | 'firefox' | 'safari'
+type CookieSourceKind = 'chrome' | 'chromium' | 'brave' | 'edge' | 'firefox' | 'safari'
 
 /**
  * How a detected source can be used right now. `locked` means the store exists
  * and is not readable (a browser holding it, or file permissions);
  * `unsupported_format` means the store is one this lane does not parse yet.
  */
-export type CookieSourceAvailability = 'available' | 'locked' | 'unsupported_format' | 'unreadable'
+type CookieSourceAvailability = 'available' | 'locked' | 'unsupported_format' | 'unreadable'
 
 export type DetectedCookieSource = Readonly<{
   /**
@@ -52,7 +52,7 @@ export type DetectedCookieSource = Readonly<{
   detail?: string
 }>
 
-export type CookieReadErrorCode =
+type CookieReadErrorCode =
   | 'keychain_denied'
   | 'decryption_failed'
   | 'unsupported_format'

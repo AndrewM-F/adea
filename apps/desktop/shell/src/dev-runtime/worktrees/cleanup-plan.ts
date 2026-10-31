@@ -136,7 +136,7 @@ export type CleanupResult = Readonly<{
   >
 }>
 
-export function planDigestOf(plan: Omit<CleanupPlan, 'digest' | 'createdAt'>): string {
+function planDigestOf(plan: Omit<CleanupPlan, 'digest' | 'createdAt'>): string {
   return createHash('sha256').update(canonicalPlanJson(plan)).digest('hex')
 }
 

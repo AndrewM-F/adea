@@ -42,8 +42,7 @@ export type SimSessionLookup = (
  * session is written in the same step as the code spend, so a failed session write leaves the
  * code redeemable instead of consuming a launch.
  */
-export type SimHostCodeStore = SimLaunchCodeStore &
-  Required<Pick<SimLaunchCodeStore, 'redeemAndSave'>>
+type SimHostCodeStore = SimLaunchCodeStore & Required<Pick<SimLaunchCodeStore, 'redeemAndSave'>>
 
 export type SimHostServiceOptions = Readonly<{
   /** The operator's host configuration: exact origins, the asset prefix and the entry names. */

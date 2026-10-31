@@ -167,11 +167,11 @@ export type HarnessRuntimeInput = {
  * The terminal runtime's harness-in-PTY spawn verdict. `ok: true` binds the
  * run to the terminal id/generation; `ok: false` is the typed spawn refusal.
  */
-export type HarnessPtySpawnResult =
+type HarnessPtySpawnResult =
   | Readonly<{ ok: true; terminalId: string; terminalGeneration: number }>
   | Readonly<{ ok: false; code: string; message: string }>
 
-export type HarnessPtySpawnSeam = (request: {
+type HarnessPtySpawnSeam = (request: {
   runtimeSessionId: string
   worktreeId: string
   /** Host-resolved harness executable identity; never renderer-supplied. */
@@ -185,16 +185,16 @@ export type HarnessPtySpawnSeam = (request: {
 }) => HarnessPtySpawnResult | Promise<HarnessPtySpawnResult>
 
 /** One sidecar-observed terminal termination. `exitCode: null` is a signal. */
-export type TerminalExitNotice = Readonly<{
+type TerminalExitNotice = Readonly<{
   terminalId: string
   generation: number
   exitCode: number | null
 }>
 
-export type TerminalExitSubscription = (cb: (notice: TerminalExitNotice) => void) => () => void
+type TerminalExitSubscription = (cb: (notice: TerminalExitNotice) => void) => () => void
 
 /** A launch's initial-prompt delivery request into the session's PTY. */
-export type PromptDeliveryRequest = Readonly<{
+type PromptDeliveryRequest = Readonly<{
   runtimeSessionId: string
   harnessRunId: string
   prompt: string
@@ -208,7 +208,7 @@ export type PromptDeliveryRequest = Readonly<{
  * session's structured transport, so its lane adapter delivers the prompt and
  * the host never touches the PTY input stream.
  */
-export type PromptDeliveryResult =
+type PromptDeliveryResult =
   | Readonly<{
       ok: true
       terminalId: string
@@ -218,7 +218,7 @@ export type PromptDeliveryResult =
     }>
   | Readonly<{ ok: false; code: string; message: string }>
 
-export type PromptDeliverySeam = (
+type PromptDeliverySeam = (
   request: PromptDeliveryRequest
 ) => PromptDeliveryResult | Promise<PromptDeliveryResult>
 

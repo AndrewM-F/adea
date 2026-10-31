@@ -1,6 +1,6 @@
 import type { ChannelSummary, ProjectSummary } from '@adea-ai/types'
 
-export type ProjectNavigationItem = Readonly<{
+type ProjectNavigationItem = Readonly<{
   primaryChannel?: ChannelSummary
   project: ProjectSummary
   selectionChannelId?: string

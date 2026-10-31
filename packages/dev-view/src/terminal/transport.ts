@@ -724,5 +724,3 @@ export function createTerminalTransport(options: TerminalTransportOptions) {
     },
   }
 }
-
-export type TerminalTransport = ReturnType<typeof createTerminalTransport>

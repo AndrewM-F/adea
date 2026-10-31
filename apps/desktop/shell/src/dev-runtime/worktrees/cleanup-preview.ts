@@ -48,7 +48,7 @@ export const AUTOMATIC_CLEANUP_STEPS: ReadonlyArray<CleanupStepKind> = [
   'prune_retained_data',
 ]
 
-export type CleanupConsequenceKind =
+type CleanupConsequenceKind =
   | 'uncommitted_changes'
   | 'untracked_files'
   | 'merge_conflicts'
@@ -67,7 +67,7 @@ export type CleanupConsequenceKind =
   | 'branch_deletion'
   | 'retained_data_prune'
 
-export type CleanupConsequence = Readonly<{
+type CleanupConsequence = Readonly<{
   kind: CleanupConsequenceKind
   /** True when the fact blocks a destructive step outright. */
   blocking: boolean
@@ -75,13 +75,13 @@ export type CleanupConsequence = Readonly<{
   detail: string
 }>
 
-export type CleanupPreviewBlocker = Readonly<{
+type CleanupPreviewBlocker = Readonly<{
   code: string
   detail: string
   narrowable: boolean
 }>
 
-export type CleanupSensitivity = 'clean' | 'dirty' | 'sensitive'
+type CleanupSensitivity = 'clean' | 'dirty' | 'sensitive'
 
 function consequence(
   kind: CleanupConsequenceKind,
@@ -196,7 +196,7 @@ function previewBlockers(blockers: readonly PlanCleanupBlocker[]): CleanupPrevie
   )
 }
 
-export type InteractiveCleanupRefusal = 'nothing_selected' | 'cleanup_blocked'
+type InteractiveCleanupRefusal = 'nothing_selected' | 'cleanup_blocked'
 
 export type CleanupPreview = Readonly<{
   worktreeId: string
@@ -291,7 +291,7 @@ export function previewCleanupCommit(input: {
   return { kind: 'runnable', executesNothing: true }
 }
 
-export type AutomaticCleanupRefusal =
+type AutomaticCleanupRefusal =
   | 'policy_unavailable'
   | 'policy_not_approved'
   | 'policy_expired'
@@ -439,7 +439,7 @@ export function previewAutomaticCleanup(input: {
   }
 }
 
-export type CleanupRecoveryNextAction =
+type CleanupRecoveryNextAction =
   | 'none'
   | 'resume'
   | 'replan'

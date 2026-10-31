@@ -56,7 +56,7 @@ const ERROR_CODES = new Set([
   'path_escape',
 ])
 
-export type TerminalRegistryEntry = {
+type TerminalRegistryEntry = {
   scope: Scope
   runtimeSessionId: string
   worktreeId: string
@@ -157,7 +157,7 @@ export type TerminalRuntimeRegistration = {
 
 /** One census entry: the registrar's binding for a live terminal, cited by
  *  terminal id (the provenance unit the #424 cleanup facts use). */
-export type TerminalCensusEntry = {
+type TerminalCensusEntry = {
   terminalId: string
   runtimeSessionId: string
   worktreeId: string

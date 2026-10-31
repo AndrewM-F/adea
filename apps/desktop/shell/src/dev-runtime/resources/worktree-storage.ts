@@ -35,7 +35,7 @@ const BUILD_ROOT_NAMES: ReadonlySet<string> = new Set([
   'DerivedData',
 ])
 
-export type StorageWorktree = Readonly<{ id: string; root: string }>
+type StorageWorktree = Readonly<{ id: string; root: string }>
 
 type FileInfo = Readonly<{
   isDirectory: boolean
@@ -47,7 +47,7 @@ type FileInfo = Readonly<{
   bytes: number
 }>
 
-export type StorageFs = Readonly<{
+type StorageFs = Readonly<{
   lstat(path: string): Promise<FileInfo>
   readdir(path: string): Promise<readonly string[]>
 }>

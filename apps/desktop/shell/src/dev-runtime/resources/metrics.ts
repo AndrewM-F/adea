@@ -38,7 +38,7 @@ export type ResourceSample = Readonly<{
   writeBytes?: number
 }>
 
-export type MetricOwner = Readonly<{
+type MetricOwner = Readonly<{
   ownerId: string
   processRecordId?: string
   runtimeSessionId?: string

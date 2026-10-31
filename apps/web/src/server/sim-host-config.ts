@@ -6,7 +6,7 @@ import {
   type SimSurface,
 } from '../lib/sim-host-contract'
 
-export { SIM_SURFACES, type SimSurface }
+export { type SimSurface }
 
 /** What an operator supplies. Every field is required except `allowLoopbackHttp`, which defaults to false. */
 export type SimHostConfigurationInput = {

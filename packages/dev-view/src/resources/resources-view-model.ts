@@ -350,7 +350,7 @@ export type OwnedServerRow = Readonly<{
   previewUrl?: string
 }>
 
-export type ForeignServerRow = Readonly<{
+type ForeignServerRow = Readonly<{
   kind: 'foreign'
   id: string
   record: ForeignProcessRecord
@@ -465,7 +465,7 @@ function sum(values: readonly (number | undefined)[]): number | undefined {
 }
 
 /** `this session` for the session the sheet is scoped to, else a short id. */
-export function sessionLabel(runtimeSessionId: string, currentSessionId?: string): string {
+function sessionLabel(runtimeSessionId: string, currentSessionId?: string): string {
   if (runtimeSessionId === currentSessionId) return 'this session'
   return `session ${runtimeSessionId.slice(0, 8)}`
 }

@@ -26,10 +26,10 @@ import type { UserPrincipalRef } from '@adea-ai/types'
  */
 
 /** The state a member's standing can be in. */
-export type GroupStandingState = 'effective' | 'expired' | 'not_yet_issued' | 'revoked'
+type GroupStandingState = 'effective' | 'expired' | 'not_yet_issued' | 'revoked'
 
 /** The wire shape of one member's standing. */
-export type GroupStandingMemberRead = Readonly<{
+type GroupStandingMemberRead = Readonly<{
   /** When the member's access ends, or null when it does not expire. */
   expiresAt: string | null
   /** Whether the member's standing is effective right now. */

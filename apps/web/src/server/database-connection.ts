@@ -3,7 +3,7 @@ import { readDatabaseUrl, type DatabaseEnvironment } from '@adea-ai/db/config'
 import { workerBindings } from './worker-bindings'
 
 /** Which connection role the Worker resolved: the edge pooler or a direct URL. */
-export type DatabaseConnectionSource = 'hyperdrive' | 'direct'
+type DatabaseConnectionSource = 'hyperdrive' | 'direct'
 
 export interface ResolvedDatabaseConnection {
   connectionString: string

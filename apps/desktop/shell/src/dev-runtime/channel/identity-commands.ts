@@ -33,7 +33,7 @@ export const IDENTITY_COMMANDS = [
   'desktop_identity_workspace_cleanup_pending',
 ] as const
 
-export type IdentityCommand = (typeof IDENTITY_COMMANDS)[number]
+type IdentityCommand = (typeof IDENTITY_COMMANDS)[number]
 
 export type IdentityCommandSurface = Readonly<{
   handles(cmd: string): cmd is IdentityCommand

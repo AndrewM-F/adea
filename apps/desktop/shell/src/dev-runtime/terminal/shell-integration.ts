@@ -173,14 +173,6 @@ export function buildTerminalEnv(
   return env
 }
 
-export type WrapperDescriptor = {
-  shellKind: ShellKind
-  features: readonly ShellFeature[]
-  /** Content address (sha256) of the wrapper text. */
-  contentSha256: string
-  content: string
-}
-
 /** Pure wrapper text for one shell kind + feature set. */
 export function wrapperContent(shellKind: ShellKind, features: readonly ShellFeature[]): string {
   const enabled = (feature: ShellFeature): boolean => features.includes(feature)

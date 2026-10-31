@@ -99,7 +99,7 @@ export function simAssetKeyWithheld(key: string, withheld: readonly string[]): b
   })
 }
 
-export type SimPrivateAssetRequest = Readonly<{ location: string; key: string }>
+type SimPrivateAssetRequest = Readonly<{ location: string; key: string }>
 
 /** Reads one object from the named private location, or null when it is absent. */
 export type SimPrivateAssetStore = (

@@ -13,13 +13,8 @@ const RETENTION = new Set(['ephemeral', 'standard', 'retain'])
 const SENSITIVITY = new Set(['workspace', 'sensitive', 'restricted'])
 const LOCATION_TYPES = new Set(['object_store', 'runtime_node', 'external_harness'])
 
-export function isArtifactUuid(value: unknown): value is string {
+function isArtifactUuid(value: unknown): value is string {
   return typeof value === 'string' && UUID.test(value)
-}
-
-export function readArtifactVersion(request: Request): number | null {
-  const version = Number(request.headers.get('if-match')?.trim())
-  return Number.isInteger(version) && version > 0 ? version : null
 }
 
 export function parseArtifactCreateInput(value: unknown): ApiArtifactCreateInput | null {

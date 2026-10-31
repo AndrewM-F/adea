@@ -34,7 +34,7 @@ const QUERY_KEYS = [
   'version',
 ] as const
 
-export type ArtifactReferenceRequestInput = Readonly<{
+type ArtifactReferenceRequestInput = Readonly<{
   grant: ArtifactReferenceGrantPresentation
   target: ArtifactReferenceTarget
 }>

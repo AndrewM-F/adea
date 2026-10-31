@@ -46,7 +46,7 @@ export type ResumeTarget = Readonly<{
   nextGeneration: number
 }>
 
-export type SessionResume =
+type SessionResume =
   | Readonly<{ kind: 'available'; target: ResumeTarget }>
   | Readonly<{ kind: 'blocked'; reason: string }>
 

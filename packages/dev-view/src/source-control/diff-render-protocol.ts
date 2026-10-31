@@ -10,7 +10,7 @@ import type { RenderedDiffLine } from './source-control-model'
 
 /** One hunk's rendered body (the pane draws its own hunk bar, so the meta
  *  header line is intentionally not part of the payload). */
-export type RenderedHunk = Readonly<{
+type RenderedHunk = Readonly<{
   /** The hunk's index in the flat diff page the request carried. */
   index: number
   lines: readonly RenderedDiffLine[]
@@ -29,13 +29,13 @@ export type DiffRenderRequest = Readonly<{
   budgetLines: number
 }>
 
-export type DiffRenderSuccess = Readonly<{
+type DiffRenderSuccess = Readonly<{
   id: number
   ok: true
   files: readonly RenderedFileGroup[]
 }>
 
-export type DiffRenderFailure = Readonly<{
+type DiffRenderFailure = Readonly<{
   id: number
   ok: false
 }>

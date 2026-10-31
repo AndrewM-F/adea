@@ -73,7 +73,7 @@ export type ResourcesSupervisionView = Readonly<{
   restart?(componentId: string): Promise<SupervisionResult<unknown>>
 }>
 
-export type ResourceOwnerBinding = Readonly<{
+type ResourceOwnerBinding = Readonly<{
   ownerKind: ProcessRecord['ownerKind']
   ownerId: string
   runtimeSessionId?: string
@@ -81,7 +81,7 @@ export type ResourceOwnerBinding = Readonly<{
 }>
 
 /** Port-inventory seam (#422 surface, consumed read-only). */
-export type ResourcePortSource = Readonly<{
+type ResourcePortSource = Readonly<{
   snapshot(): Promise<{
     ports: readonly PortRecord[]
     observedAt: string

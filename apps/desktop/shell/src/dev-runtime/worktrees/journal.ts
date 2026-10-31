@@ -8,7 +8,7 @@ import { dirname } from 'node:path'
 
 import { nowIso } from '../authority'
 
-export type JournalStepState = 'started' | 'completed' | 'rolled_back'
+type JournalStepState = 'started' | 'completed' | 'rolled_back'
 
 export type JournalEntry = Readonly<{
   jobId: string
@@ -107,7 +107,7 @@ export function createCleanupJournal(options: { file: string }) {
   return Object.freeze({ append, replay, completedSteps, lastSeq, latestSteps })
 }
 
-export function digestOf(value: unknown): string {
+function digestOf(value: unknown): string {
   return createHash('sha256')
     .update(JSON.stringify(value ?? null))
     .digest('hex')

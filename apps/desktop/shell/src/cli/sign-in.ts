@@ -24,10 +24,10 @@ import type { VaultKeyStore } from '../dev-runtime/vault'
 /** The origin the cloud's desktop lane trusts; the CLI presents it exactly as the desktop shell does. */
 export const CLI_SHELL_ORIGIN = 'http://127.0.0.1:4789'
 
-export const CLI_SECRET_SERVICE = 'com.adea.cli'
-export const CLI_SESSION_ACCOUNT = 'desktop-user-session'
+const CLI_SECRET_SERVICE = 'com.adea.cli'
+const CLI_SESSION_ACCOUNT = 'desktop-user-session'
 
-export function loadCliSession(store: VaultKeyStore): DesktopSession | undefined {
+function loadCliSession(store: VaultKeyStore): DesktopSession | undefined {
   const raw = store.get(CLI_SECRET_SERVICE, CLI_SESSION_ACCOUNT)
   if (!raw) return undefined
   try {
@@ -53,7 +53,7 @@ export function saveCliSession(store: VaultKeyStore, session: DesktopSession): v
     throw new Error('the secret store did not keep the session')
 }
 
-export function clearCliSession(store: VaultKeyStore): void {
+function clearCliSession(store: VaultKeyStore): void {
   store.delete(CLI_SECRET_SERVICE, CLI_SESSION_ACCOUNT)
 }
 

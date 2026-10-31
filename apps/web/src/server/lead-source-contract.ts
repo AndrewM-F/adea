@@ -14,7 +14,7 @@ type ContextIdentity = Readonly<{
 /** Actual candidate shared-contract exports, supplied by the server composition.
  * Missing released SDK support cannot be replaced with handwritten schemas.
  */
-export type SourceLeadContracts = Readonly<{
+type SourceLeadContracts = Readonly<{
   piLeadConversationAgentContextRef(input: ContextIdentity): string
   PiLeadHostSourceAuthoritySchema: Readonly<{ parse(input: unknown): unknown }>
   PiLeadSourcePublicationSchema: Readonly<{ parse(input: unknown): unknown }>

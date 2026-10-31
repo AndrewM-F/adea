@@ -90,7 +90,7 @@ import {
   type CleanupStepKind,
 } from './cleanup-plan'
 
-export type WorktreeLifecycle =
+type WorktreeLifecycle =
   | 'discovered'
   | 'authorizing'
   | 'creating'
@@ -127,7 +127,7 @@ export type RepoRecord = RepoRegistryRecord & Readonly<{ defaultBranch?: string 
 /** `primary` is the repository's own checkout (one per git repository,
  *  created on registration); `managed` worktrees were created by Adea;
  *  `external` worktrees were adopted after gitdir proof. */
-export type WorktreeKind = 'primary' | 'managed' | 'external'
+type WorktreeKind = 'primary' | 'managed' | 'external'
 
 /** Local display titles are workspace-private and bounded. */
 const WORKTREE_TITLE_MAX_LENGTH = 120

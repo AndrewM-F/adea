@@ -9,7 +9,6 @@ import { ChatRuntimeError, MAX_CHAT_PROMPT_CHARACTERS } from './model/commands'
 import type { ChatDraftValue } from './model/types'
 import type { Scope } from '@adea-ai/types/dev-runtime'
 
-export { MAX_CHAT_PROMPT_CHARACTERS } from './model/commands'
 export type { ChatDraftValue } from './model/types'
 
 export type ChatDraftIdentity = Readonly<{

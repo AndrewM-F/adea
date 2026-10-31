@@ -13,9 +13,9 @@
 // Probe output never enters diagnostics; only a classified code does.
 import { spawn } from 'node:child_process'
 
-export const VERSION_PROBE_TIMEOUT_MS = 10_000
-export const VERSION_PROBE_MAX_BYTES = 1024 * 1024
-export const VERSION_RECORD_MAX_BYTES = 64 * 1024
+const VERSION_PROBE_TIMEOUT_MS = 10_000
+const VERSION_PROBE_MAX_BYTES = 1024 * 1024
+const VERSION_RECORD_MAX_BYTES = 64 * 1024
 
 export type DiscoveryEnv = Readonly<Record<string, string | undefined>>
 
@@ -58,7 +58,7 @@ function splitPathList(value: string | undefined): string[] {
 
 /** Node version managers shape PATH in shell init, which a GUI launch never
  *  runs; their fixed bin directories are probed explicitly (Zeron semantics). */
-export function nodeVersionManagerBins(env: DiscoveryEnv, home: string | undefined): string[] {
+function nodeVersionManagerBins(env: DiscoveryEnv, home: string | undefined): string[] {
   if (!home) return []
   const dirs: string[] = []
   const fnmRoots = [

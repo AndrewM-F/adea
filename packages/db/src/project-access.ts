@@ -47,7 +47,7 @@ export type ProjectAccessScope = Readonly<{
  * The scopes of several members of one workspace, in two indexed reads whatever their
  * number. A user with no membership in the workspace has no entry, which is no access.
  */
-export async function resolveProjectAccessScopes(
+async function resolveProjectAccessScopes(
   database: Database,
   workspaceId: string,
   userIds: readonly string[]

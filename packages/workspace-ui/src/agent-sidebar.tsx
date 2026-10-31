@@ -163,7 +163,7 @@ function ConversationChannelRow(props: {
 }
 
 /** Whether any conversation in the read state has unread activity. */
-export function readStateHasUnread(readState: readonly ChannelReadStateSummary[]): boolean {
+function readStateHasUnread(readState: readonly ChannelReadStateSummary[]): boolean {
   return readState.some(
     (state) =>
       (state.topLevelUnreadCount ?? 0) + (state.threadUnreadCount ?? 0) > 0 ||
@@ -175,7 +175,7 @@ export function readStateHasUnread(readState: readonly ChannelReadStateSummary[]
  * The sidebar's global quick actions (ADR 0011): Agents and Mark all read.
  * They sit above the Conversations in Agent and Virtual view.
  */
-export function GlobalQuickActions(props: {
+function GlobalQuickActions(props: {
   hasUnread: boolean
   onMarkAllRead: () => void
   onOpenAgents: () => void
@@ -217,7 +217,7 @@ const DEFAULT_DIRECT_TITLE = 'Direct conversation'
  * conversation with the workspace's lead Agent. Presentational: the host owns
  * the data and every action.
  */
-export function ConversationsSection(props: {
+function ConversationsSection(props: {
   agents: readonly AgentSummary[]
   createDisabled?: boolean
   directChannels: readonly ChannelSummary[]

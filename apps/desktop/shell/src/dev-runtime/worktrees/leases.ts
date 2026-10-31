@@ -210,5 +210,3 @@ export function createLeaseStore(options: {
     },
   })
 }
-
-export type LeaseStore = ReturnType<typeof createLeaseStore>

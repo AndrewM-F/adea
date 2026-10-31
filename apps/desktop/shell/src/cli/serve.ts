@@ -29,11 +29,11 @@ import {
 } from './state'
 
 /** How long a session request waits for the operator before it is declined. */
-export const RELAY_APPROVAL_WAIT_MS = 120_000
+const RELAY_APPROVAL_WAIT_MS = 120_000
 /** How often serve re-checks the session, the chosen workspace and the host. */
-export const SERVE_RECONCILE_MS = 30_000
+const SERVE_RECONCILE_MS = 30_000
 /** How often serve refreshes (and so rotates) the desktop session. */
-export const SESSION_REFRESH_MS = 12 * 60 * 60_000
+const SESSION_REFRESH_MS = 12 * 60 * 60_000
 
 type Timer = ReturnType<typeof setInterval>
 

@@ -44,7 +44,7 @@ export class AuthSchemaInitError extends Error {
 }
 
 /** Pending tables and indexes, sorted by name. */
-export type AuthSchemaTables = Readonly<{
+type AuthSchemaTables = Readonly<{
   add: readonly string[]
   create: readonly string[]
   indexes: readonly string[]

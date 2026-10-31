@@ -46,7 +46,7 @@ const MEASURE_MAX_DEPTH = 12
 const MAX_ITEMS = 2048
 const PLAN_TTL_MS = 10 * 60_000
 
-export type JanitorError = Readonly<{ code: string; message: string; retryable?: boolean }>
+type JanitorError = Readonly<{ code: string; message: string; retryable?: boolean }>
 
 function janitorError(code: string, message: string): JanitorError {
   return { code, message, retryable: false }

@@ -22,7 +22,7 @@ import type { DevErrorCode } from '../../../../../../packages/types/src/dev-runt
 
 export type PtyExitEvent = Readonly<{ exitCode: number; signal: number | null }>
 
-export type PtySpawnResult =
+type PtySpawnResult =
   | { ok: true; value: PtyProcess }
   | { ok: false; code: DevErrorCode; message: string }
 

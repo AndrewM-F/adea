@@ -22,7 +22,7 @@ const DEV_SIDECAR_IDENTITY = 'adea-terminal-sidecar@dev'
 
 /** The dev fallback's entry: the same source the packaged sidecar is bundled
  *  from (mirrors the supervision smoke's dev-fallback mode). */
-export const DEV_SIDECAR_ENTRY = join(import.meta.dir, '../dev-runtime/terminal/sidecar/entry.ts')
+const DEV_SIDECAR_ENTRY = join(import.meta.dir, '../dev-runtime/terminal/sidecar/entry.ts')
 
 export type ShellSidecarPlan =
   | Readonly<{

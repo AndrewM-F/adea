@@ -114,9 +114,9 @@ export type SidecarClient = {
   isClosed(): boolean
 }
 
-export type SidecarResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string }
+type SidecarResult<T> = { ok: true; value: T } | { ok: false; code: string; message: string }
 
-export type AttachReply =
+type AttachReply =
   | { resyncRequired: false; replayed: number; nextSeq: string }
   | { resyncRequired: true; checkpointSequence: string }
 

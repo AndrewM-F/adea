@@ -22,7 +22,7 @@
  * schema (`packages/contracts/src/pi-child-publication.ts` at e9c1e206): one
  * ASCII alphanumeric, then `[A-Za-z0-9._:/-]`, 256 characters at most.
  */
-export const retainedChildTokenPattern = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/
+const retainedChildTokenPattern = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/
 
 /** A child role names the delegation's job. It is a canonical control-plane token. */
 export const retainedChildRolePattern = retainedChildTokenPattern

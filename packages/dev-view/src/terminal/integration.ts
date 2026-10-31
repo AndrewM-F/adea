@@ -27,7 +27,7 @@ export type IntegrationState = Readonly<{
   streamCwd: boolean
 }>
 
-export type IntegrationStatus = 'active' | 'pending' | 'unavailable'
+type IntegrationStatus = 'active' | 'pending' | 'unavailable'
 
 export type IntegrationPresentation = Readonly<{
   status: IntegrationStatus

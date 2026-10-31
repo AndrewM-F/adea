@@ -101,9 +101,9 @@ import { registerConnectionsRuntime, type ConnectionsRuntime } from './connectio
 import { isHarnessAccountFamily } from './connections/store'
 import { createGitRemoteEnvResolver } from './connections/transport-env'
 
-export type DevProviderKind = 'provider' | 'typed_unavailable'
+type DevProviderKind = 'provider' | 'typed_unavailable'
 
-export type DevRuntimeHostRegistration = Readonly<{
+type DevRuntimeHostRegistration = Readonly<{
   /** operation → how the shipped shell serves it. */
   matrix: Readonly<Record<DevOperation, DevProviderKind>>
   providers: readonly DevOperation[]

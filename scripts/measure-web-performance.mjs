@@ -276,7 +276,7 @@ async function measureTtfb(port) {
 }
 
 async function measureBrowser(port) {
-  const { chromium } = await import('playwright')
+  const { chromium } = await import('@playwright/test')
   const browser = await chromium.launch({ headless: true })
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } })
   const page = await context.newPage()

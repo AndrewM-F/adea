@@ -80,7 +80,7 @@ export type JanitorScanEntry = Readonly<{
   worktree?: Readonly<{ branchLabel?: string; prunableReason?: string; registered: false }>
 }>
 
-export type JanitorWorktreeInput = Readonly<{
+type JanitorWorktreeInput = Readonly<{
   path: string
   branchRef?: string
   detached: boolean

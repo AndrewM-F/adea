@@ -19,15 +19,10 @@ import type {
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { createDurableJsonStore } from '../host-store'
-import {
-  RUN_ACTIVE_STATES,
-  RUN_TERMINAL_STATES,
-  RunStatusError,
-  assertRunTransition,
-} from './status'
+import { RUN_TERMINAL_STATES, RunStatusError, assertRunTransition } from './status'
 
 /** One observed status transition on a run (bounded per run). */
-export type RunTransition = Readonly<{
+type RunTransition = Readonly<{
   from: HarnessRunState
   to: HarnessRunState
   source: RuntimeEvent['source']
@@ -181,4 +176,3 @@ export function createRunHistoryStore(input: { dataDir: string; scope: Scope }):
 }
 
 /** Re-exported for the register's active-run fencing (single source of truth). */
-export { RUN_ACTIVE_STATES, RUN_TERMINAL_STATES }

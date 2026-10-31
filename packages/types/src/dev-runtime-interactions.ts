@@ -23,8 +23,8 @@ export type RuntimeResponseEligibility =
   | Readonly<{ eligible: false; reason: 'response_unavailable' }>
   | Readonly<{ eligible: true; command: RuntimeResponseCommand }>
 /** Response commands a host can name; a Pi lead turn's questions are answered over the relay. */
-export const runtimeResponseCommands = ['pi-durable.lead.question-answer'] as const
-export type RuntimeResponseCommand = (typeof runtimeResponseCommands)[number]
+const runtimeResponseCommands = ['pi-durable.lead.question-answer'] as const
+type RuntimeResponseCommand = (typeof runtimeResponseCommands)[number]
 export type RuntimeQuestionOption = Readonly<{ id: string; label: string; description?: string }>
 export type RuntimeQuestion = Readonly<{ id: string; prompt: string; required: boolean }> &
   (

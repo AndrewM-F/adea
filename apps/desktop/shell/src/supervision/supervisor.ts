@@ -35,9 +35,9 @@ import {
 
 /** Process states follow the spec's machine; health is orthogonal. */
 export type ComponentState = 'idle' | 'running' | 'draining' | 'stopping' | 'exited' | 'crash_loop'
-export type ComponentHealth = 'unknown' | 'healthy' | 'degraded' | 'unhealthy'
+type ComponentHealth = 'unknown' | 'healthy' | 'degraded' | 'unhealthy'
 
-export type SupervisionErrorCode =
+type SupervisionErrorCode =
   | 'not_found'
   | 'invalid_state'
   | 'capability_unavailable'
@@ -71,7 +71,7 @@ export type SupervisionAdapter = {
   signalIdentity(identity: ProcessIdentity, signalName: 'SIGTERM' | 'SIGKILL'): Promise<void>
 }
 
-export type LaunchRecordPublic = {
+type LaunchRecordPublic = {
   processRecordId: string
   componentId: ComponentId
   generation: number
@@ -80,7 +80,7 @@ export type LaunchRecordPublic = {
   startedAt: string
 }
 
-export type AuditEvent = {
+type AuditEvent = {
   at: string
   kind: 'spawn' | 'exit' | 'signal' | 'crash_loop' | 'adoption' | 'drain' | 'health'
   componentId: ComponentId
@@ -162,7 +162,7 @@ export const SUPERVISION_EVENT_WINDOW_MS = 60_000
 export const SUPERVISION_EVENT_MAX_PER_KIND = 5
 
 /** How the launched generation came about (the `start` event's `cause`). */
-export type SupervisionStartCause = 'start' | 'restart' | 'auto-restart'
+type SupervisionStartCause = 'start' | 'restart' | 'auto-restart'
 
 export type SupervisionSnapshot = {
   components: Array<{

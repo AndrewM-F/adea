@@ -67,7 +67,7 @@ export type GroupGrantCommandDependencies = Readonly<{
 }>
 
 /** The group a command acts on. A command authorizes nothing in another group. */
-export type GroupGrantCommandTarget = Readonly<{
+type GroupGrantCommandTarget = Readonly<{
   /** The group the command names; it must be the group the command acts on. */
   groupId: string
   workspaceId: string
@@ -106,7 +106,7 @@ export type GroupGrantShareCommand = GroupGrantCommandTarget &
   }>
 
 /** The one refusal every failed command returns. */
-export type GroupGrantCommandRefusal = Readonly<{
+type GroupGrantCommandRefusal = Readonly<{
   code: 'group_grant_unavailable'
   ok: false
 }>

@@ -35,9 +35,9 @@ function sameScope(left: Scope, right: Scope): boolean {
   )
 }
 
-export type HarnessPreferenceRecord = HarnessPreference
+type HarnessPreferenceRecord = HarnessPreference
 
-export type PreferenceResolution =
+type PreferenceResolution =
   | Readonly<{ kind: 'preference'; preference: HarnessPreference }>
   | Readonly<{ kind: 'root_default' }>
 

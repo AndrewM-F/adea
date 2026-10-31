@@ -6,7 +6,7 @@
  * run of deletions with the run of additions that follows it.
  */
 
-export type DiffRowKind = 'hunk' | 'context' | 'add' | 'delete' | 'meta'
+type DiffRowKind = 'hunk' | 'context' | 'add' | 'delete' | 'meta'
 
 export type DiffRow = Readonly<{
   kind: DiffRowKind

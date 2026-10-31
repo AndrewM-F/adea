@@ -40,12 +40,12 @@ import {
 const SEGMENT_FORMAT_VERSION = 1
 const SEGMENT_MAGIC = 'ADT1'
 
-export type CheckpointError = Readonly<{
+type CheckpointError = Readonly<{
   code: 'checkpoint_corrupt' | 'not_found' | 'invalid_state' | 'limit_exceeded'
   message: string
 }>
 
-export type CheckpointOk<T> = { ok: true; value: T } | { ok: false; error: CheckpointError }
+type CheckpointOk<T> = { ok: true; value: T } | { ok: false; error: CheckpointError }
 
 export type SegmentChunk = Readonly<{
   /** Canonical unsigned decimal sequence. */
@@ -54,7 +54,7 @@ export type SegmentChunk = Readonly<{
   bytes: Uint8Array
 }>
 
-export type SegmentFooter = Readonly<{
+type SegmentFooter = Readonly<{
   fromSeq: string
   toSeq: string
   chunkCount: number

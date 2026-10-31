@@ -23,7 +23,7 @@ export type ComputerUseLaneRecord = ComputerUseLane &
   }>
 
 export type ComputerUseLaneState = ComputerUseLane['state']
-export type ComputerUseOwner = ComputerUseLane['automationOwner']
+type ComputerUseOwner = ComputerUseLane['automationOwner']
 
 export class ComputerUseLaneError extends Error {
   readonly code: string

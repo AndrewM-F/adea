@@ -17,9 +17,9 @@ const COMPONENT_MANIFEST_VERSION = 1
 
 export type ComponentId = string
 
-export type HealthProbeKind = 'process' | 'endpoint'
+type HealthProbeKind = 'process' | 'endpoint'
 
-export type ComponentHealthProbe = {
+type ComponentHealthProbe = {
   kind: HealthProbeKind
   /** Probe cadence in milliseconds (supervision default: 15 seconds). */
   intervalMs: number
@@ -27,7 +27,7 @@ export type ComponentHealthProbe = {
   unhealthyAfterMs: number
 }
 
-export type ComponentProtocol = {
+type ComponentProtocol = {
   name: string
   major: number
   minor: number
@@ -46,7 +46,7 @@ export type ComponentProtocol = {
  *   present; the manifest carries the build-time pin (version + digest) the
  *   owning lifecycle installs.
  */
-export type ComponentInstallKind = 'bundled' | 'managed-data-dir'
+type ComponentInstallKind = 'bundled' | 'managed-data-dir'
 
 export type ComponentSpec = {
   /** Opaque stable identity; never a path, PID, port, or product name. */
@@ -233,7 +233,7 @@ export function decodeComponentManifest(raw: unknown): ManifestDecodeResult {
 
 export type HostIdentity = { platform: string; arch: string; appVersion: string }
 
-export type IncompatibilityReason = 'platform' | 'arch' | 'version_window'
+type IncompatibilityReason = 'platform' | 'arch' | 'version_window'
 
 export type CompatibilityResult = {
   compatible: ComponentSpec[]

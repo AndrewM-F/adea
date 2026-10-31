@@ -120,7 +120,7 @@ export function audienceLabel(visibility: ChannelSummary['visibility']): string 
   return visibility === 'participants' ? 'Participants only' : 'Whole workspace'
 }
 
-export type TurnTone = 'neutral' | 'success' | 'warning' | 'info' | 'pending'
+type TurnTone = 'neutral' | 'success' | 'warning' | 'info' | 'pending'
 
 export type TurnPresentation = Readonly<{
   tone: TurnTone

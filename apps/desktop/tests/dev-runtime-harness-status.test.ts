@@ -12,7 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { HarnessRun, HarnessRunState, Scope } from '../../../../packages/types/src/dev-runtime'
+import type { HarnessRun, HarnessRunState, Scope } from '../../../packages/types/src/dev-runtime'
 import {
   MAX_RETAINED_RUNS,
   MAX_TRANSITIONS_PER_RUN,

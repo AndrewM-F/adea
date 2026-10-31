@@ -16,9 +16,9 @@ import { createHash } from 'node:crypto'
 
 import type { ScreenshotRef, Scope } from '../../../../../../packages/types/src/dev-runtime'
 
-export type CaptureFormat = 'png' | 'jpeg' | 'webp'
+type CaptureFormat = 'png' | 'jpeg' | 'webp'
 
-export type CaptureProvenance = Readonly<{
+type CaptureProvenance = Readonly<{
   ownerId: string
   laneKind: 'human_embedded' | 'task_owned' | 'user_context' | 'device'
   profileId?: string

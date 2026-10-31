@@ -32,7 +32,7 @@ const FOREIGN_GRACEFUL_WINDOW_MS = 10_000
 const FOREIGN_KILL_WINDOW_MS = 2_000
 const POLL_INTERVAL_MS = 200
 
-export type LiveIdentity = Readonly<{
+type LiveIdentity = Readonly<{
   uid: number
   startIdentity: string
   executableIdentity: string

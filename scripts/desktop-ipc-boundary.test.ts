@@ -53,7 +53,7 @@ async function invokedCommands(): Promise<Set<string>> {
   const invoked = new Set<string>()
   for (const path of await coveredSources()) {
     const source = await readFile(path, 'utf8')
-    for (const match of source.matchAll(/invoke(?:<[\s\S]*?>)?\(\s*['"]([a-z0-9_]+)['"]/g)) {
+    for (const match of source.matchAll(/invoke(?:<[^()]*?>)?\(\s*['"]([a-z0-9_]+)['"]/g)) {
       invoked.add(match[1]!)
     }
   }

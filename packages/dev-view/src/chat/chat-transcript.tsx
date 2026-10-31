@@ -131,11 +131,6 @@ export type ChatTranscriptProps = Readonly<{
   onReadingPositionChange?: (position: Readonly<{ top: number; following: boolean }>) => void
 }>
 
-export {
-  CHAT_RESPONSE_UNAVAILABLE_REASON,
-  chatTranscriptActionDisabledReason,
-} from './transcript-availability'
-
 /** Words for a runtime event kind that stands on a line of its own. */
 const KIND_TITLES: Partial<Record<RuntimeEvent['kind'], string>> = {
   'session.created': 'Session created',

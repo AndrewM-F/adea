@@ -55,7 +55,7 @@ export type BrowserWebViewFactory = (options: {
   console: (type: string, ...args: unknown[]) => void
 }) => BrowserWebView
 
-export type BrowserEngineDiagnostic = Readonly<{
+type BrowserEngineDiagnostic = Readonly<{
   level: 'info' | 'warning' | 'error'
   category: 'console' | 'network' | 'crash' | 'policy'
   message: string

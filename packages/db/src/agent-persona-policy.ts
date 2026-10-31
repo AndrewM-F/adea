@@ -30,8 +30,6 @@ export const AGENT_AUTHORITY_FIELDS = [
   'profileRevision',
 ] as const
 
-export type AgentAuthorityField = (typeof AGENT_AUTHORITY_FIELDS)[number]
-
 export type AgentPersonaRefusalReason =
   | 'agent_unavailable'
   /** The change record names a structural field; fails closed, nothing written. */

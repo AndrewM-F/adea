@@ -15,7 +15,7 @@
  * the switch. The surface strips the whole link once it has consumed it.
  */
 
-export type DeepLinkAttemptState = 'switching' | 'settled' | 'failed'
+type DeepLinkAttemptState = 'switching' | 'settled' | 'failed'
 
 export type DeepLinkAttempts = Readonly<{
   /** Starts the attempt for `workspace` unless the current attempt already owns that link. */

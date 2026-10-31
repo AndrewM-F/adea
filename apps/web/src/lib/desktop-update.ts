@@ -5,7 +5,7 @@
 // signed channel descriptors, verified download and a staged swap.
 import { invoke, isDesktopRuntime } from './desktop-bridge'
 
-export type DesktopUpdatePhase =
+type DesktopUpdatePhase =
   | 'idle'
   | 'checking'
   | 'current'

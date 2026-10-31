@@ -57,7 +57,7 @@ export type SocketWriterOptions = {
 /** Queue bound: comfortably above the 1 MiB subscriber high-water × the 8
  *  subscribers a session may have, and small enough that a vanished peer
  *  cannot balloon a connection's memory. */
-export const DEFAULT_MAX_QUEUED_BYTES = 8 * 1024 * 1024
+const DEFAULT_MAX_QUEUED_BYTES = 8 * 1024 * 1024
 
 export type BackpressuredSocketWriter = {
   /** Queues and writes bytes in order; synchronous, never drops. */

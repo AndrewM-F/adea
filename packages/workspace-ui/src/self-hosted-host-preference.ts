@@ -18,7 +18,7 @@ export type SelfHostedHostPreferenceScope = Readonly<{
   workspaceId: string
 }>
 
-export type SelfHostedHostPreference = Readonly<{
+type SelfHostedHostPreference = Readonly<{
   version: 1
   /** The chosen host id per scope. */
   chosen: Readonly<Record<string, string>>
@@ -48,7 +48,7 @@ function normalizeRecord(raw: unknown): SelfHostedHostPreference | undefined {
   return { version: 1, chosen: Object.freeze(normalized) }
 }
 
-export type NormalizedSelfHostedHostPreference = Readonly<{
+type NormalizedSelfHostedHostPreference = Readonly<{
   value: SelfHostedHostPreference
   /** The unread raw record when it could not be normalized. Retained, never erased. */
   retainedRaw?: unknown
@@ -67,7 +67,7 @@ function normalizeSelfHostedHostPreference(raw: unknown): NormalizedSelfHostedHo
  * that was there before was malformed: its text is preserved in the quarantine key and the write
  * started from a clean record. `failed` — nothing was persisted, and the reason says why.
  */
-export type SelfHostedHostPreferenceWriteStatus = 'persisted' | 'quarantined' | 'failed'
+type SelfHostedHostPreferenceWriteStatus = 'persisted' | 'quarantined' | 'failed'
 
 export type SelfHostedHostPreferenceWriteOutcome = Readonly<{
   status: SelfHostedHostPreferenceWriteStatus

@@ -29,7 +29,7 @@ import {
 } from './status'
 import type { ProviderCapabilities, PullRequestView } from './types'
 
-export type MergeControl =
+type MergeControl =
   | Readonly<{ kind: 'merge_now'; label: string; helper: string }>
   | Readonly<{ kind: 'merge_when_ready'; label: string; helper: string }>
   | Readonly<{ kind: 'auto_enabled'; label: string; helper: string }>

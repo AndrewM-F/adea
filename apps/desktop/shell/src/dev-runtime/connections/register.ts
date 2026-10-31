@@ -56,7 +56,7 @@ const HARNESS_ACCOUNT_PROVIDER_ENV = Object.freeze({
   'api.anthropic.com': 'ANTHROPIC_API_KEY',
   'api.openai.com': 'OPENAI_API_KEY',
 } as const)
-export type HarnessAccountProviderHost = keyof typeof HARNESS_ACCOUNT_PROVIDER_ENV
+type HarnessAccountProviderHost = keyof typeof HARNESS_ACCOUNT_PROVIDER_ENV
 
 /** The closed family table: which provider hosts each harness accepts. */
 const HARNESS_ACCOUNT_HOSTS: Readonly<

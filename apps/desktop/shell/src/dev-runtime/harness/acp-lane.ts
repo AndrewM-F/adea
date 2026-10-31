@@ -41,7 +41,7 @@ const ACP_REQUIRED_CAPABILITIES: readonly string[] = ['session']
 /** Optional capability names the adapter understands but never requires. */
 const ACP_OPTIONAL_CAPABILITIES: readonly string[] = ['history', 'models', 'tools']
 
-export type AcpHandshake = Readonly<{
+type AcpHandshake = Readonly<{
   protocolVersion: string
   capabilities: readonly string[]
   sessionOperations: readonly string[]
@@ -63,20 +63,8 @@ export type ResolvedHarnessInstallation = Readonly<{
   capabilities: readonly string[]
 }>
 
-export type AcpSpawnFailure = { ok: false; code: DevErrorCode; message: string }
-export type AcpSpawnSuccess = { ok: true; handshake: AcpHandshake }
-
-/**
- * One prompt-delivery handoff into a live ACP lane (#400). The host hands the
- * run/session-bound prompt to the lane adapter; the lane's protocol delivers
- * it over the structured transport. The prompt is control-plane content — the
- * lane never logs it and the host's provenance event carries counts, never
- * text.
- */
-export type AcpPromptDeliveryRequest = Readonly<{
-  harnessRunId: string
-  prompt: string
-}>
+type AcpSpawnFailure = { ok: false; code: DevErrorCode; message: string }
+type AcpSpawnSuccess = { ok: true; handshake: AcpHandshake }
 
 /**
  * The lane's delivery verdict. `ok: true` carries the structured-transport
@@ -116,7 +104,7 @@ export type AcpLaneDriver = Readonly<{
   }): Promise<AcpPromptDeliveryResult>
 }>
 
-export type StoredAcpConnection = Readonly<{
+type StoredAcpConnection = Readonly<{
   id: string
   scope: DevScope
   runtimeSessionId: string
@@ -148,7 +136,7 @@ export type AcpLaneInput = {
   requiredCapabilities?: readonly string[]
 }
 
-export type AcpLaneConnectInput = {
+type AcpLaneConnectInput = {
   runtimeSessionId: string
   installation: ResolvedHarnessInstallation
   /** Requested protocol version; defaults to the adapter's own. */
@@ -175,12 +163,6 @@ export type AcpLane = Readonly<{
     prompt: string
     signal?: AbortSignal
   }): Promise<AcpPromptDeliveryResult>
-}>
-
-export type AcpLaneFailure = Readonly<{
-  code: DevErrorCode
-  retryable: boolean
-  message: string
 }>
 
 function projectConnection(record: StoredAcpConnection): AcpConnection {

@@ -1,7 +1,7 @@
 // Renderer policy for the terminal (issue #396): lazy WebGL with a truthful
 // DOM fallback. The decision logic is pure so the fallback ladder is
 // unit-testable without a canvas; the Solid component applies it.
-export type RendererKind = 'webgl' | 'dom'
+type RendererKind = 'webgl' | 'dom'
 
 export type RendererPolicyState = Readonly<{
   active: RendererKind

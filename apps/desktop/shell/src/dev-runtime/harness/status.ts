@@ -12,8 +12,6 @@ import type {
   RuntimeEvent,
 } from '../../../../../../packages/types/src/dev-runtime'
 
-export type RunObservationSource = RuntimeEvent['source']
-
 /** States that accept no further transitions; cancel/launch refuse on them. */
 export const RUN_TERMINAL_STATES: readonly HarnessRunState[] = [
   'completed',

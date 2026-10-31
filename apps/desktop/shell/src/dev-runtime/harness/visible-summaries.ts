@@ -12,7 +12,7 @@ import {
 /** Verified by the adapter against an authenticated, explicitly user-visible source
  * observation. Never implement this by trusting labels from the event payload.
  */
-export type VisibleSummaryObservation = Readonly<{ scope: Scope }> &
+type VisibleSummaryObservation = Readonly<{ scope: Scope }> &
   Pick<
     RuntimeEvent,
     | 'runtimeSessionId'

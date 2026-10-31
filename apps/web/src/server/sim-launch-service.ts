@@ -32,7 +32,7 @@ import {
  * supplies each one, and an absent origin is `not_configured` rather than a default.
  */
 
-export type SimLaunchServicePorts<TPrincipal> = Readonly<{
+type SimLaunchServicePorts<TPrincipal> = Readonly<{
   /** The request's authenticated principal, or null when the request has none. */
   resolvePrincipal: SimPrincipalResolver<TPrincipal>
   /** The workspace read authorization for the request's principal. */

@@ -33,11 +33,11 @@ export type UsageObservation = Readonly<{
   expiresInSeconds?: number
 }>
 
-export type UsageAdapterSuccess = Readonly<{ ok: true; observations: readonly UsageObservation[] }>
+type UsageAdapterSuccess = Readonly<{ ok: true; observations: readonly UsageObservation[] }>
 
 /** Typed failure: the adapter reports why it could not observe usage; the
  * service turns this into an explicit failure row, never a fabricated 0. */
-export type UsageAdapterFailure = Readonly<{
+type UsageAdapterFailure = Readonly<{
   ok: false
   code: DevErrorCode
   message: string
@@ -47,7 +47,7 @@ export type UsageAdapterFailure = Readonly<{
 
 export type UsageAdapterResult = UsageAdapterSuccess | UsageAdapterFailure
 
-export type UsageAdapterContext = Readonly<{
+type UsageAdapterContext = Readonly<{
   now: () => number
 }>
 

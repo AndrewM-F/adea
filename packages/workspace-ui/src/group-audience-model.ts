@@ -69,7 +69,7 @@ export type AgentChoice = Readonly<{
   workspaceLabel: string
 }>
 
-export type AudienceChoice = HumanChoice | AgentChoice
+type AudienceChoice = HumanChoice | AgentChoice
 
 export type AudienceChoices = Readonly<{
   agents: readonly AgentChoice[]
@@ -329,13 +329,7 @@ const rejectionCopy = {
   participant_unqualified: 'This participant could not be identified exactly.',
 } as const satisfies Record<GroupCreationRejectionReason, string>
 
-export type GroupFailureKind =
-  | 'conflict'
-  | 'invalid'
-  | 'offline'
-  | 'rejected'
-  | 'unavailable'
-  | 'unknown'
+type GroupFailureKind = 'conflict' | 'invalid' | 'offline' | 'rejected' | 'unavailable' | 'unknown'
 
 export type GroupFailure = Readonly<{
   /**

@@ -26,7 +26,7 @@ import {
 import { controlPlaneOrigin } from './control-plane-origin'
 
 /** Catalog and credential administration are additive in contract major 3. */
-export const CONTROL_PLANE_ADMIN_CONTRACT_VERSION = Object.freeze({ major: 3, minor: 0 })
+const CONTROL_PLANE_ADMIN_CONTRACT_VERSION = Object.freeze({ major: 3, minor: 0 })
 
 const CROCKFORD_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const OPAQUE_ID_PATTERN = /^[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}$/u
@@ -276,7 +276,7 @@ function reportFailure(operation: string, status: number, code: string, requestI
   )
 }
 
-export function sha256Hex(value: string): string {
+function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex')
 }
 

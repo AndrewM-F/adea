@@ -62,7 +62,7 @@ describe.skipIf(process.platform !== 'darwin')('packaged macOS real PTY smoke', 
   const secret = Buffer.from(handshakeReply.clientSecret, 'base64url')
 
   function execute(
-    operation: keyof typeof import('../../packages/types/src/dev-runtime').devOperationDefinitions,
+    operation: keyof typeof import('../../../packages/types/src/dev-runtime').devOperationDefinitions,
     body: Record<string, unknown>
   ): Promise<DevReply> {
     // Lazy import keeps the type-only reference honest.

@@ -249,7 +249,7 @@ async function requireGroupSender(
  * channel lock, with the same rule the fenced group post applies. Used before
  * the writes and again after them, so a lapse during a wait denies.
  */
-export async function requireGroupUserAdmission(
+async function requireGroupUserAdmission(
   database: Database,
   workspaceId: string,
   channelId: string,
@@ -2580,7 +2580,7 @@ async function getMessageForUserInSnapshot(
  * A group mutation locks the channel before its admission and grant, matching
  * the group write fence so mutation and grant revocation serialize together.
  */
-export async function requireGroupMutationStanding(
+async function requireGroupMutationStanding(
   database: Database,
   workspaceId: string,
   channelId: string,

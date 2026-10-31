@@ -6,7 +6,7 @@ export type LeadProductServiceVerifier = (
   workspaceId: string,
   principalId: string
 ) => Promise<boolean>
-export type LeadProductServicePublicJwk = Readonly<{
+type LeadProductServicePublicJwk = Readonly<{
   kty: 'OKP'
   crv: 'Ed25519'
   x: string
@@ -18,7 +18,7 @@ export type LeadProductServicePublicJwk = Readonly<{
 }>
 
 /** The public trust one signing key carries; no credentials or grants are created here. */
-export type LeadProductServiceTrust = Readonly<{
+type LeadProductServiceTrust = Readonly<{
   issuer: string
   keyId: string
   publicJwk: LeadProductServicePublicJwk

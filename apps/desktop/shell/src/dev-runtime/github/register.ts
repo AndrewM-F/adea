@@ -90,7 +90,7 @@ const DEFAULT_HOST = 'github.com'
 const GH_EXIT_AUTH = 4
 const NUL = '\u0000'
 
-export function devError(code: DevError['code'], message: string, retryable = false): DevError {
+function devError(code: DevError['code'], message: string, retryable = false): DevError {
   return { code, retryable, message }
 }
 
@@ -138,7 +138,7 @@ export type GhRunner = (
  *  fails typed instead of hanging the pipeline. The executable goes through
  *  the shared CLI resolver: launchd's PATH hides Homebrew installs from a
  *  Dock-launched app. */
-export const defaultRunGh: GhRunner = async (args, options) => {
+const defaultRunGh: GhRunner = async (args, options) => {
   let proc: Bun.Subprocess<'ignore' | Uint8Array, 'pipe', 'pipe'>
   try {
     proc = Bun.spawn([resolveCliExecutable('gh') ?? 'gh', ...args], {
@@ -254,7 +254,7 @@ export type GithubRepoContext = Readonly<{
   defaultBranch?: string
 }>
 
-export type GithubWorktreeContext = Readonly<{
+type GithubWorktreeContext = Readonly<{
   canonicalRoot: string
   rootIdentity: FileIdentityValue
   generation: number

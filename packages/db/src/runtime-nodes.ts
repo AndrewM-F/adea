@@ -22,13 +22,13 @@ import type { JsonObject } from './schema'
 import { inTransaction } from './transactions'
 
 export type RuntimeNodeKindValue = 'local_device' | 'remote_host'
-export type RuntimeNodeKeyRoleValue = 'signing' | 'command_encryption'
-export type RuntimeNodeKeyAlgorithmValue = 'ed25519' | 'x25519'
+type RuntimeNodeKeyRoleValue = 'signing' | 'command_encryption'
+type RuntimeNodeKeyAlgorithmValue = 'ed25519' | 'x25519'
 export type RuntimeNodeChallengePurposeValue = 'pair' | 'rotate' | 'proof'
 
 export const PAIRING_CHALLENGE_LIFETIME_MS = 10 * 60 * 1_000
 export const PROOF_CHALLENGE_LIFETIME_MS = 2 * 60 * 1_000
-export const EXCHANGE_CREDENTIAL_LIFETIME_MS = 10 * 60 * 1_000
+const EXCHANGE_CREDENTIAL_LIFETIME_MS = 10 * 60 * 1_000
 /** A node whose last proof is older than this reads as stale rather than healthy. */
 export const RUNTIME_NODE_STALE_AFTER_MS = 5 * 60 * 1_000
 
@@ -158,7 +158,7 @@ export async function createRuntimeNodeChallenge(
  * an expired challenge, or a mismatched purpose/kind/node is refused with names
  * the caller can act on.
  */
-export async function consumeRuntimeNodeChallenge(
+async function consumeRuntimeNodeChallenge(
   transaction: AgentHqTransaction,
   input: Readonly<{
     challengeId: string

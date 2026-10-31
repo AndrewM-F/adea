@@ -25,7 +25,7 @@ export type DenyVerdict =
   | Readonly<{ denied: false }>
   | Readonly<{ denied: true; rule: DenyRuleId; policyVersion: number; reason: string }>
 
-export type DenyRuleId = 'key_material' | 'credential_store' | 'agent_hq_authority'
+type DenyRuleId = 'key_material' | 'credential_store' | 'agent_hq_authority'
 
 export type DenyPolicyOptions = Readonly<{
   /**

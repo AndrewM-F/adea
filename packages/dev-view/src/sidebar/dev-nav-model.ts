@@ -87,7 +87,7 @@ export type DevNavWorktreeRecord = Readonly<{
   rootIdentity?: Readonly<{ device?: string; inode?: string; mtimeNs: string; size: string }>
 }>
 
-export type DevNavSession = Readonly<{
+type DevNavSession = Readonly<{
   id: string
   title: string
   worktreeId?: string
@@ -153,7 +153,7 @@ export type DevNavLeafTarget = Readonly<{
   sessions: readonly DevNavSession[]
 }>
 
-export type DevNavProjectEntry = Readonly<{
+type DevNavProjectEntry = Readonly<{
   cloud?: DevNavCloudProject
   binding?: DevNavBinding
 }>

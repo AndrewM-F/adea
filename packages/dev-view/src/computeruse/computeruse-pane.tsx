@@ -22,7 +22,7 @@ import '../browser/browser-pane.css'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
-export type ComputerUseLanesPage = { items: readonly ComputerUseLane[] }
+type ComputerUseLanesPage = { items: readonly ComputerUseLane[] }
 
 export function ComputerUsePane(props: { runtime: DevRuntimeService; runtimeSessionId?: string }) {
   const [error, setError] = createSignal<string | undefined>(undefined)

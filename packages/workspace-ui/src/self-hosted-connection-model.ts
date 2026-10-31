@@ -22,9 +22,9 @@ import {
 } from './runtime-inventory-model'
 
 /** The subset of the shared status tones this surface uses. */
-export type FactTone = 'danger' | 'neutral' | 'success' | 'unknown' | 'warning'
+type FactTone = 'danger' | 'neutral' | 'success' | 'unknown' | 'warning'
 
-export type DiagnosticId =
+type DiagnosticId =
   | 'access'
   | 'capabilities'
   | 'compatibility'
@@ -345,7 +345,7 @@ function supportedCapabilities(connection: ApiRuntimeConnection): readonly strin
   return details.filter((item) => item.support === 'supported').map((item) => item.name)
 }
 
-export function missingCapabilities(
+function missingCapabilities(
   connection: ApiRuntimeConnection,
   required: readonly string[]
 ): readonly string[] {
@@ -706,7 +706,7 @@ export function hostChoiceHealthCopy(input: {
 // ---------------------------------------------------------------------------------------------
 // Failures
 
-export type FailureKind =
+type FailureKind =
   | 'credential_rejected'
   | 'endpoint'
   | 'expired'
@@ -718,7 +718,7 @@ export type FailureKind =
   | 'stale_state'
   | 'unknown'
 
-export type FailureRetry = 'new_pairing' | 'refresh' | 'same' | 'sign_in' | 'switch_account'
+type FailureRetry = 'new_pairing' | 'refresh' | 'same' | 'sign_in' | 'switch_account'
 
 export type FailureGuidance = Readonly<{
   kind: FailureKind

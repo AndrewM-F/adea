@@ -25,7 +25,7 @@ import {
  * is dropped with the session or generation (a new instance is made for each).
  */
 
-export type PresentedEntry = ChatTurnEntry & Readonly<{ key: string }>
+type PresentedEntry = ChatTurnEntry & Readonly<{ key: string }>
 
 type ColumnType = 'activity' | 'call' | 'result' | 'reasoning' | 'method'
 export type PresentedColumnEntry = Extract<PresentedEntry, { type: ColumnType }>
@@ -50,7 +50,7 @@ export type PresentedTurn = Readonly<{
   segments: readonly PresentedSegment[]
 }>
 
-export type PresentedProjection = Readonly<{
+type PresentedProjection = Readonly<{
   turns: readonly PresentedTurn[]
   entryByEventId: ChatTurnProjection['entryByEventId']
 }>

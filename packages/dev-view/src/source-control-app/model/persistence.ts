@@ -56,8 +56,6 @@ export type ReviewDraft = Readonly<{
   comments: readonly PendingComment[]
 }>
 
-export type ViewedFiles = Readonly<{ headSha: string; paths: readonly string[] }>
-
 const PREFIX = 'adea:source-control:v1'
 
 function scopeKey(scope: Scope): string {

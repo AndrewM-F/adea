@@ -35,7 +35,7 @@ const TEMPLATE_MAX_FILES = 250_000
 const TEMPLATE_MAX_TOTAL_BYTES = 8 * 1024 * 1024 * 1024
 const TEMPLATE_SCAN_MAX_ENTRIES = 1_000_000
 
-export type TemplateState = 'building' | 'ready' | 'stale' | 'failed'
+type TemplateState = 'building' | 'ready' | 'stale' | 'failed'
 
 export type TemplateValidityComponents = Readonly<{
   packageManager: string

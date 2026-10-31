@@ -54,7 +54,7 @@ export const SIDECAR_COMPONENT_ID = 'dev-runtime-sidecar'
 export const SIDECAR_READY_TIMEOUT_MS = 20_000
 const SIDECAR_POLL_STEP_MS = 100
 
-export type BootReconcileComponent = Readonly<{
+type BootReconcileComponent = Readonly<{
   componentId: string
   processRecordId: string
   generation: number

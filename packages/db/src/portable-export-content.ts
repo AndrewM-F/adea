@@ -152,7 +152,7 @@ export function byKey<T>(rows: readonly T[], key: (row: T) => string): T[] {
   })
 }
 
-export function participantKey(participant: PortableParticipant) {
+function participantKey(participant: PortableParticipant) {
   return participant.kind === 'user' ? `user:${participant.userId}` : `agent:${participant.agentId}`
 }
 
@@ -172,8 +172,8 @@ export function toPortableParticipant(ref: ConversationParticipantRef): Portable
     : { agentId: ref.agentId, kind: 'agent' }
 }
 
-export type ProjectRow = typeof projects.$inferSelect
-export type MemberRow = typeof projectMembers.$inferSelect
+type ProjectRow = typeof projects.$inferSelect
+type MemberRow = typeof projectMembers.$inferSelect
 export type TaskRow = Pick<
   typeof tasks.$inferSelect,
   | 'agentId'
@@ -193,7 +193,7 @@ export type TaskRow = Pick<
   | 'updatedAt'
   | 'version'
 >
-export type ContentRefRow = typeof contentRefs.$inferSelect
+type ContentRefRow = typeof contentRefs.$inferSelect
 export type AgentRow = Pick<
   typeof agents.$inferSelect,
   | 'createdAt'

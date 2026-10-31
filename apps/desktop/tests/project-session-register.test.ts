@@ -17,7 +17,7 @@ import type {
   Project,
   RuntimeSession,
   Scope,
-} from '../../../../packages/types/src/dev-runtime'
+} from '../../../packages/types/src/dev-runtime'
 
 const scope: Scope = {
   accountId: '00000000-0000-4000-8000-000000000001',

@@ -21,7 +21,7 @@ export type LeadHandoffPort = Pick<
   'getWorkspaceLead' | 'listChannels' | 'getChannelLeadTurn' | 'cancelLeadTurn' | 'createMessage'
 >
 
-export type LeadHandoffUnresolvedReason =
+type LeadHandoffUnresolvedReason =
   | 'no-link'
   | 'no-lead'
   | 'lead-unavailable'

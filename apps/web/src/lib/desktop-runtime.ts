@@ -28,7 +28,7 @@ import { invoke } from './desktop-bridge'
  */
 declare const __ADEA_DESKTOP_CLOUD_ORIGIN__: string
 
-export function desktopCloudOrigin(value = __ADEA_DESKTOP_CLOUD_ORIGIN__): string {
+function desktopCloudOrigin(value = __ADEA_DESKTOP_CLOUD_ORIGIN__): string {
   if (typeof value !== 'string' || !value) {
     throw new Error('Desktop cloud origin is unavailable in this build')
   }

@@ -17,8 +17,6 @@ export const WORKSPACE_DEEP_LINK_KEYS = [
   'workspace',
 ] as const
 
-export type WorkspaceDeepLinkKey = (typeof WORKSPACE_DEEP_LINK_KEYS)[number]
-
 /** A section retained by links to the removed standalone account directory. */
 export type LegacyDirectorySection = 'agents' | 'inbox'
 

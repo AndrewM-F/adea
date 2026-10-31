@@ -113,7 +113,7 @@ const FixtureTerminalPane = import.meta.env.DEV
 export type DevProjectFixture = DevNavBinding
 
 /** A URL-owning host's current deep-link request (`?devProject=`/`?devSession=`). */
-export type DevWorkspaceDeepLinkSelection = Readonly<{
+type DevWorkspaceDeepLinkSelection = Readonly<{
   projectId?: string
   sessionId?: string
 }>
@@ -205,8 +205,6 @@ export type DevSessionChatTarget = Readonly<{
   projectId: string
   runtimeSessionId: string
 }>
-
-export { devViewFixtureProjects } from './sidebar/fixture-scale'
 
 /** The read capability each utility pane depends on for its provider state. */
 const PANE_CAPABILITY: Record<DevUtilityPane, DevCapability> = {

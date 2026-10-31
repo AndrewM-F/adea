@@ -64,7 +64,7 @@ import {
 import { appendWorkspaceEvent } from './transactions'
 
 /** An external domain the bundle withholds. This destination restores none of them, so each is unavailable. */
-export type PortableExternalDomain = Readonly<{
+type PortableExternalDomain = Readonly<{
   authority: string
   class: string
   status: 'unavailable'

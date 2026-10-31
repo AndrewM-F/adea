@@ -68,18 +68,18 @@ export type StoredConnection = Readonly<{
   generation: number
 }>
 
-export type RuntimeConnectionBlockerCode =
+type RuntimeConnectionBlockerCode =
   | 'auth_required'
   | 'unavailable'
   | 'incompatible'
   | 'capability_unavailable'
 
-export type RuntimeConnectionBlocker = Readonly<{
+type RuntimeConnectionBlocker = Readonly<{
   code: RuntimeConnectionBlockerCode
   message: string
 }>
 
-export type RuntimeConnectionEligibility = Readonly<{
+type RuntimeConnectionEligibility = Readonly<{
   eligible: boolean
   blockers: readonly RuntimeConnectionBlocker[]
 }>
@@ -532,8 +532,6 @@ function candidateFamilyLabel(candidate: unknown): string {
   if (typeof family === 'string' && family.length > 0) return family.slice(0, 128)
   return '*'
 }
-
-export type RuntimeConnectionInventory = ReturnType<typeof createRuntimeConnectionInventory>
 
 /**
  * Project the exact `HarnessInstallation` DTO shape from an inventory entry —

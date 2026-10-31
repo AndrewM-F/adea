@@ -21,7 +21,7 @@ const DEFAULT_GIT_HOSTS = ['github.com'] as const
 /** Provider API hosts belong to harness accounts, never to git hosting. */
 const PROVIDER_HOSTS: ReadonlySet<string> = new Set(['api.anthropic.com', 'api.openai.com'])
 
-export type ConnectionOption = Readonly<{ value: string; label: string; disabled?: boolean }>
+type ConnectionOption = Readonly<{ value: string; label: string; disabled?: boolean }>
 
 export type GitHostingRow = Readonly<{
   host: string
@@ -139,7 +139,7 @@ const UNAVAILABLE_CODES: ReadonlySet<string> = new Set([
   'channel_unauthenticated',
 ])
 
-export function errorCode(error: unknown): string {
+function errorCode(error: unknown): string {
   return typeof error === 'object' &&
     error !== null &&
     typeof (error as { code?: unknown }).code === 'string'

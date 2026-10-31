@@ -65,7 +65,7 @@ import type { FileIdentityValue } from '../worktrees/identity'
 /** The narrow worktree-service seam the composition root populates from
  *  `service.getWorktree(scope, id)`; the provider consumes canonical roots —
  *  never service internals. */
-export type WorktreeRootContext = Readonly<{
+type WorktreeRootContext = Readonly<{
   canonicalRoot: string
   rootIdentity: FileIdentityValue
   generation: number
@@ -2062,7 +2062,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
 
 /** What an opener reports back: a label at least, and a position only when it
  *  actually opened there. */
-export type OpenHandoff = Readonly<{
+type OpenHandoff = Readonly<{
   label?: string
   position?: Readonly<{ line: number; column: number }>
 }>

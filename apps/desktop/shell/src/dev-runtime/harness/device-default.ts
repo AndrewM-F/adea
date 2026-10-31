@@ -13,7 +13,7 @@ const DEVICE_DEFAULT_STORE_FILE = join('dev-runtime', 'harness', 'device-default
 
 type DeviceDefaultRecord = Readonly<{ family?: string; version: number }>
 
-export type HarnessDeviceDefaultState = Readonly<{ family?: string; version: number }>
+type HarnessDeviceDefaultState = Readonly<{ family?: string; version: number }>
 
 export type HarnessDeviceDefaultAuthority = Readonly<{
   read(): HarnessDeviceDefaultState

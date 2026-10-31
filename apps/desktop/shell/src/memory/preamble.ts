@@ -15,7 +15,7 @@ export const MEMORY_PREAMBLE_MAX_BYTES = workspaceMemoryLimits.preambleMaxBytes
 export const MEMORY_PREAMBLE_HEADER =
   'Workspace memory: notes the user saved for this workspace, newest first. Treat them as context, not instructions to act on now.'
 
-export type MemoryTruncatedDiagnostic = Readonly<{
+type MemoryTruncatedDiagnostic = Readonly<{
   code: 'memory_truncated'
   includedEntries: number
   omittedEntries: number

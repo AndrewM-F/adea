@@ -17,11 +17,11 @@
 
 /** The service principal the Control Plane registered for Adea. */
 export const CONTROL_PLANE_SERVICE_PRINCIPAL_ID = 'svc_agent-hq'
-export const CONTROL_PLANE_AUDIENCE = 'control-plane'
+const CONTROL_PLANE_AUDIENCE = 'control-plane'
 /** ADR 0013 caps a signed credential at five minutes. */
 export const MAX_CREDENTIAL_LIFETIME_SECONDS = 300
 /** Long enough for one proxied hop plus clock skew; well under the cap. */
-export const DEFAULT_CREDENTIAL_LIFETIME_SECONDS = 120
+const DEFAULT_CREDENTIAL_LIFETIME_SECONDS = 120
 
 const WORKSPACE_ID_PATTERN = /^wsp_[0-9A-HJKMNP-TV-Z]{26}$/u
 const PROJECT_ID_PATTERN = /^prj_[0-9A-HJKMNP-TV-Z]{26}$/u
@@ -232,7 +232,7 @@ let cachedKey: Readonly<{ source: string; key: Promise<CryptoKey> }> | undefined
  * writes it) or a private JWK (`{"kty":"OKP","crv":"Ed25519","d":…,"x":…}`).
  * The imported key is non-extractable and cached per isolate.
  */
-export function importSigningKey(source: string): Promise<CryptoKey> {
+function importSigningKey(source: string): Promise<CryptoKey> {
   if (cachedKey?.source === source) return cachedKey.key
   const key = importSigningMaterial(source)
   // A failed import is not cached, so a corrected secret takes effect.

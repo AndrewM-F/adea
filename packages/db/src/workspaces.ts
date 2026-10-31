@@ -128,7 +128,7 @@ type WorkspaceCreationInput = Readonly<{
  * it fails closed with this error instead of handing back a workspace list
  * that omits Home or that adopts a row which was never a root.
  */
-export class WorkspacePersonalRootUnavailableError extends Error {
+class WorkspacePersonalRootUnavailableError extends Error {
   constructor() {
     super('Workspace personal root unavailable')
     this.name = 'WorkspacePersonalRootUnavailableError'

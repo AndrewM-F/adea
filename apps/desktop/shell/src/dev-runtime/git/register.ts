@@ -70,7 +70,7 @@ const HUNK_PATCH_BUDGET = 4 * 1024 * 1024
 
 /** The narrow worktree-service seam the composition root populates from
  *  `service.getWorktree(scope, id)`. */
-export type GitWorktreeContext = Readonly<{
+type GitWorktreeContext = Readonly<{
   canonicalRoot: string
   rootIdentity: FileIdentityValue
   generation: number

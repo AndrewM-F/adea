@@ -15,7 +15,7 @@ import type {
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 export type LaneKind = BrowserLane['kind']
-export type AutomationOwner = BrowserLane['automationOwner']
+type AutomationOwner = BrowserLane['automationOwner']
 export type LaneState = BrowserLane['state']
 
 export type LaneViewport = Readonly<{

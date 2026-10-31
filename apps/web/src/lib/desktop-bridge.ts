@@ -46,11 +46,6 @@ export function listen<T>(
   return shell().listen(event, handler as (payload: unknown) => void)
 }
 
-export async function getVersion(): Promise<string> {
-  const version = await invoke<string>('adea_app_version')
-  return version
-}
-
 /**
  * Open a web link in the system browser. The CEF webview's window.open cannot
  * leave the app, so feedback, help, and source links hand off through the

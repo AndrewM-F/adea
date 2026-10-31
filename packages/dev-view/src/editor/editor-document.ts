@@ -7,7 +7,7 @@
  */
 import type { FileReadResult } from '@adea-ai/types/dev-runtime'
 
-export type LineEnding = 'lf' | 'crlf'
+type LineEnding = 'lf' | 'crlf'
 
 export type EditorDocument = Readonly<{
   /** BOM-prefixed, line-ending-normalized text handed to CodeMirror. */

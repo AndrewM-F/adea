@@ -126,7 +126,7 @@ export type StatusWatcherInput<T> = {
 
 /** Production handle factory: recursive watch with deprecation-safe
  *  handling — unsupported platforms and mid-stream failures both degrade. */
-export function openRecursiveFsWatcher(
+function openRecursiveFsWatcher(
   canonicalRoot: string,
   handlers: Readonly<{ onEvent(): void; onFailed(): void }>
 ): WatcherHandle | undefined {

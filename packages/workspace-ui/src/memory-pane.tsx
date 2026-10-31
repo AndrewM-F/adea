@@ -39,7 +39,7 @@ type LoadState =
   | Readonly<{ kind: 'ready'; view: MemoryView }>
   | Readonly<{ kind: 'refused'; code: MemoryErrorCode }>
 
-export function MemoryPane(props: { service?: WorkspaceMemoryService; workspaceId: string }) {
+function MemoryPane(props: { service?: WorkspaceMemoryService; workspaceId: string }) {
   return (
     <Show
       when={props.service}

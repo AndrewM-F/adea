@@ -48,7 +48,7 @@ export function computeDiffRender(
 /** How the last render was actually produced. `worker` is the off-thread
  *  path; `main-thread` is the typed degraded fallback (worker unavailable,
  *  errored, timed out, or refused). */
-export type DiffRenderMode = 'worker' | 'main-thread'
+type DiffRenderMode = 'worker' | 'main-thread'
 
 export type DiffRenderOutcome = Readonly<{
   files: readonly RenderedFileGroup[]

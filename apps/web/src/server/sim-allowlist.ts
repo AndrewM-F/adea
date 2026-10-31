@@ -15,7 +15,7 @@ import type { SimEntitlementPolicy } from './sim-entitlement'
  * that exact workspace, so guests are denied by default.
  */
 
-export type SimAllowlistScope = Readonly<{ workspaceId: string; surface: string }>
+type SimAllowlistScope = Readonly<{ workspaceId: string; surface: string }>
 
 /** Answers whether one workspace is granted one surface. Only a literal `true` grants. */
 export type SimAllowlistLookup = (scope: SimAllowlistScope) => unknown

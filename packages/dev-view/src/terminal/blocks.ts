@@ -8,7 +8,7 @@
 // ever asserted by authenticated observations — never inferred from screen
 // text, and unauthenticated output never opens, closes, or annotates a
 // block.
-export type CommandBlockState = 'running' | 'completed'
+type CommandBlockState = 'running' | 'completed'
 
 export type CommandBlock = Readonly<{
   id: string

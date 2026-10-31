@@ -5,7 +5,7 @@
 // and the pane then reveals the event in its own Turns list instead.
 import { createSignal } from 'solid-js'
 
-export type EventRevealRequest = Readonly<{
+type EventRevealRequest = Readonly<{
   token: number
   runtimeSessionId: string
   eventId: string

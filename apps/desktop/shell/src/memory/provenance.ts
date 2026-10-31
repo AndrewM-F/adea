@@ -36,7 +36,7 @@ export type MemoryProvenanceRefusal =
   | 'memory_stale_revision'
   | 'memory_invalid_state'
 
-export type MemoryProvenanceError = Error & { readonly reason: MemoryProvenanceRefusal }
+type MemoryProvenanceError = Error & { readonly reason: MemoryProvenanceRefusal }
 
 function refusal(reason: MemoryProvenanceRefusal): MemoryProvenanceError {
   const error = new Error(reason) as MemoryProvenanceError

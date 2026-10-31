@@ -113,13 +113,11 @@ export function createDurableJsonStore<T>(options: {
   return Object.freeze({ load, save })
 }
 
-export type DurableJsonStore<T> = ReturnType<typeof createDurableJsonStore<T>>
-
 const SQLITE_FORMAT_VERSION = 1
 const MIGRATION_LEDGER_VERSION = 1
 const SQLITE_MIGRATION_STAGES = ['before_commit'] as const
 
-export type DurableStoreScope = Readonly<{
+type DurableStoreScope = Readonly<{
   accountId: string
   workspaceId: string
   runtimeNodeId: string
@@ -827,5 +825,3 @@ export function createDurableSqliteStore<T>(options: DurableSqliteOptions<T>) {
 
   return Object.freeze({ load, save })
 }
-
-export type DurableSqliteStore<T> = ReturnType<typeof createDurableSqliteStore<T>>

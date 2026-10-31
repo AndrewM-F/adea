@@ -107,8 +107,6 @@ function shortToken(token: string): string {
   return token.slice(0, 8)
 }
 
-export type MergeService = ReturnType<typeof createMergeService>
-
 export function createMergeService(options: {
   dataDir: string
   /** Directory root for temporary detached worktrees. */

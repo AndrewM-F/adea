@@ -11,7 +11,6 @@
 // `search.ts` for it would pull that module's five parallel queries into the
 // coverage lane and drag the aggregate below its threshold, for a rule that is
 // three comparisons wide.
-import type { WorkspaceSearchPage } from '@adea-ai/types'
 
 /** Deepest offset a caller may request. */
 export const SEARCH_MAX_OFFSET = 5_000
@@ -65,5 +64,3 @@ export function searchPageWindow(input: { limit?: number; offset?: number; resul
     ...(hasMore ? { nextOffset: candidateNext } : {}),
   }
 }
-
-export type { WorkspaceSearchPage }

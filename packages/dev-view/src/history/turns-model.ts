@@ -10,7 +10,7 @@ import type { HarnessRun, RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { redactSearchText } from '../chat/search/conversation-search-model'
 import type { ConversationSearchJump } from '../chat/search/conversation-search-model'
 
-export type HistoryTurnState =
+type HistoryTurnState =
   /** A reply has not arrived and the session's harness run is still active. */
   | 'working'
   | 'done'

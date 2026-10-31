@@ -17,8 +17,8 @@
 import type { PtyAdapter, PtyProcess } from './pty-adapter'
 import { TERMINAL_LIMITS } from './limits'
 
-export type TerminalLifecycle = 'creating' | 'running' | 'detached' | 'terminating' | 'exited'
-export type TerminalHealth = 'healthy' | 'degraded' | 'replay_required' | 'faulted'
+type TerminalLifecycle = 'creating' | 'running' | 'detached' | 'terminating' | 'exited'
+type TerminalHealth = 'healthy' | 'degraded' | 'replay_required' | 'faulted'
 
 export type TerminalError = Readonly<{
   code:
@@ -54,20 +54,20 @@ export interface TerminalSubscriber {
   deliver(chunk: TerminalChunk): void
 }
 
-export type ResyncNotice = Readonly<{
+type ResyncNotice = Readonly<{
   subscriberId: string
   terminalId: string
   reason: 'backpressure'
   checkpointSequence: string
 }>
 
-export type TerminalExitNotice = Readonly<{
+type TerminalExitNotice = Readonly<{
   terminalId: string
   generation: number
   exitCode: number | null
 }>
 
-export type TerminalManagerEvents = {
+type TerminalManagerEvents = {
   onResync?(notice: ResyncNotice): void
   onExit?(notice: TerminalExitNotice): void
   /** Every appended ring chunk; the checkpoint sink consumes this. */

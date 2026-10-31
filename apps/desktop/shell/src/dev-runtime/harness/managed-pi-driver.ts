@@ -53,7 +53,7 @@ import type {
   ManagedPiStatus,
 } from '../../../../../../packages/types/src/dev-runtime'
 
-export const MANAGED_PI_DRIVER_ID = 'managed-pi'
+const MANAGED_PI_DRIVER_ID = 'managed-pi'
 const MANAGED_PI_DRIVER_VERSION = '1'
 
 /**
@@ -87,7 +87,7 @@ export const MANAGED_PI_MIN_RUNTIME_VERSION = '1.4.0'
 /** The on-disk install manifest is bounded; anything larger is drift. */
 const INSTALL_MANIFEST_MAX_BYTES = 65_536
 
-export type ManagedPiDriverError = Readonly<{
+type ManagedPiDriverError = Readonly<{
   code: DevErrorCode
   retryable: boolean
   message: string
@@ -95,15 +95,15 @@ export type ManagedPiDriverError = Readonly<{
   remediation?: Readonly<{ action: string; parameters?: Readonly<Record<string, string>> }>
 }>
 
-export type ManagedPiHostProbe = Readonly<{
+type ManagedPiHostProbe = Readonly<{
   supported: boolean
   reason?: string
 }>
 
 /** Where the verified archive bytes came from; recorded as install provenance. */
-export type ManagedPiArchiveOrigin = 'bundled' | 'cache' | 'network' | 'override'
+type ManagedPiArchiveOrigin = 'bundled' | 'cache' | 'network' | 'override'
 
-export type ManagedPiArchiveSource = Readonly<{
+type ManagedPiArchiveSource = Readonly<{
   bytes: Uint8Array
   origin: ManagedPiArchiveOrigin
   /**
@@ -114,7 +114,7 @@ export type ManagedPiArchiveSource = Readonly<{
   declaredVersion: string
 }>
 
-export type StoredManagedPi = Readonly<{
+type StoredManagedPi = Readonly<{
   scope: DevScope
   state: ManagedPiInstallState
   installationId?: string

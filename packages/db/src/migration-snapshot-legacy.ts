@@ -33,7 +33,7 @@ import {
 const APP = 'app'
 
 /** A family the historical schema does not define: its table must be absent, and the reason is schema-defined. */
-export type AbsentFamily = Readonly<{ table: string; reason: string }>
+type AbsentFamily = Readonly<{ table: string; reason: string }>
 
 export type LegacySchemaVersion = Readonly<{
   id: string
@@ -70,7 +70,7 @@ export class LegacySnapshotRefusal extends Error {
   }
 }
 
-export type LegacySnapshotProvenance = Readonly<{
+type LegacySnapshotProvenance = Readonly<{
   versionId: string
   migrations: Readonly<{ count: number; digest: string; schema: string; table: string }>
   catalogFingerprint: string

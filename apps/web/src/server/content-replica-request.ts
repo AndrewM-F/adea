@@ -4,8 +4,6 @@ import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { workspaceJsonResponse, workspaceUnavailableResponse } from './workspace-response'
 import { classifyContentReplicaError } from './content-replica-error-classification'
 
-export { parseContentReplicaUpsertInput } from './content-replica-input'
-
 export function contentReplicaErrorResponse(
   error: unknown,
   resolution: WorkspacePrincipalResolution,

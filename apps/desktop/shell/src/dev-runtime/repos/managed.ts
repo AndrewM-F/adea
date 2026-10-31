@@ -129,12 +129,6 @@ export function nonInteractiveTransportEnv(): Record<string, string> {
   }
 }
 
-/** Structural containment: `path` is the managed root itself or below it. */
-export function isWithin(root: string, path: string): boolean {
-  const resolved = resolve(path)
-  return resolved === root || resolved.startsWith(root + sep)
-}
-
 /**
  * The managed bare-repository proof. Returns the proven identity; throws a
  * typed refusal for anything else — a path outside the managed root, a

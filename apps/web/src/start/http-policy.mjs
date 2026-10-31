@@ -4,15 +4,13 @@
  * response produced here stays private/no-store and unindexed, mirroring the
  * migration-era gateway contract.
  */
-export const PRIVATE_HEADERS = {
+const PRIVATE_HEADERS = {
   'Cache-Control': 'private, no-store',
   'X-Robots-Tag': 'noindex, nofollow, noarchive',
 }
 
 /** Internal request header carrying the entry decision into the document render. */
 export const ENTRY_ACCESS_HEADER = 'x-adea-entry-access'
-
-export const ENTRY_ACCESS_VALUES = ['allowed', 'denied']
 
 /** @param {number} status @param {string} message @param {string} [allow] */
 export function failure(status, message, allow) {

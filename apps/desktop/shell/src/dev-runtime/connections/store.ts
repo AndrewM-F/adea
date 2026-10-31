@@ -41,7 +41,7 @@ export const MAX_ACCOUNT_PROFILES = 256
 const MAX_BINDERS_PER_PROFILE = 1024
 const SCOPE_DIGEST_PATTERN = /^[0-9a-f]{64}$/
 
-export type ConnectionsStoreError = Readonly<{
+type ConnectionsStoreError = Readonly<{
   code: 'corrupt_state'
   retryable: true
   message: string

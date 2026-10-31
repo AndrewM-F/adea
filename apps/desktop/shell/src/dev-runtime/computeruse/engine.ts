@@ -47,7 +47,7 @@ export type DesktopFrame = Readonly<{
  * not a readable PNG header — the pipeline never guesses dimensions for
  * bytes it cannot parse.
  */
-export function pngDimensions(bytes: Uint8Array): { width: number; height: number } | undefined {
+function pngDimensions(bytes: Uint8Array): { width: number; height: number } | undefined {
   if (bytes.byteLength < 24) return undefined
   const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
   for (let index = 0; index < signature.length; index += 1)

@@ -45,7 +45,7 @@ export type TreeProject = Readonly<{
   ci?: GitHubCheckRollupState
 }>
 
-export type TreeOwner = Readonly<{
+type TreeOwner = Readonly<{
   key: string
   owner: string
   host: string

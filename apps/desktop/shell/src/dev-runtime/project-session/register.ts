@@ -34,7 +34,7 @@ import {
   type CloneRemoteInput,
 } from '../projects/clone-policy'
 
-export type ProjectRepoBindingView = Readonly<{
+type ProjectRepoBindingView = Readonly<{
   repoId: string
   rootBookmarkId: string
   canonicalRoot: string

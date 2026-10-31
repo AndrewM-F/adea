@@ -72,7 +72,7 @@ const REF_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/
 const LOGIN_PATTERN = /^[A-Za-z0-9_.-]{1,255}$/
 const DRAFT_PREFIX = /^\s*(?:\[draft\]|\(draft\)|draft:|draft\s-|draft\s)\s*/i
 
-export function devError(code: DevError['code'], message: string, retryable = false): DevError {
+function devError(code: DevError['code'], message: string, retryable = false): DevError {
   return { code, retryable, message }
 }
 
@@ -102,7 +102,7 @@ function redact(text: string): string {
 
 // ─── glab transport ─────────────────────────────────────────────────────────
 
-export type GlabRunResult = Readonly<{
+type GlabRunResult = Readonly<{
   stdout: string
   stderr: string
   exitCode: number
@@ -394,7 +394,7 @@ const MERGE_STATE: Record<string, GitHubPullRequestSummary['mergeState']> = {
   PREPARING: 'unknown',
 }
 
-export type ProjectSettings = Readonly<{
+type ProjectSettings = Readonly<{
   mergeMethods: readonly GitHubMergeMethod[]
   defaultBranch: string
 }>
@@ -732,7 +732,7 @@ function idsOf(list: unknown, path: string): number[] {
 
 // ─── Registrar ──────────────────────────────────────────────────────────────
 
-export type GitLabRepoContext = Readonly<{ repoId: string; canonicalRoot: string }>
+type GitLabRepoContext = Readonly<{ repoId: string; canonicalRoot: string }>
 
 export type GitLabRegistrarInput = {
   authority: ChannelAuthority

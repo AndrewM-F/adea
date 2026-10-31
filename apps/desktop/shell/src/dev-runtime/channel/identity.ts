@@ -72,9 +72,9 @@ export type MembershipProof =
   | Readonly<{ session: DesktopSessionCredential; temporaryCredential?: undefined }>
   | Readonly<{ temporaryCredential: string; session?: undefined }>
 
-export type DesktopIdentityKind = 'guest' | 'device' | 'cloud'
+type DesktopIdentityKind = 'guest' | 'device' | 'cloud'
 
-export type DeviceWorkspaceSelection = Readonly<{
+type DeviceWorkspaceSelection = Readonly<{
   scope: Scope
   kind: DesktopIdentityKind
 }>

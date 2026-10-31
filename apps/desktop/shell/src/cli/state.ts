@@ -53,7 +53,7 @@ export type CliConfig = Readonly<{
   updateChannel?: CliUpdateChannel
 }>
 
-export function cliConfigPath(dataDir: string): string {
+function cliConfigPath(dataDir: string): string {
   return join(dataDir, 'cli', 'config.json')
 }
 
@@ -91,7 +91,7 @@ export type CliServeStatus = Readonly<{
   updatedAt: string
 }>
 
-export function cliStatusPath(dataDir: string): string {
+function cliStatusPath(dataDir: string): string {
   return join(dataDir, 'cli', 'serve-status.json')
 }
 
@@ -131,7 +131,7 @@ export function processAlive(pid: number): boolean {
 }
 
 /** One relay session waiting for this machine's operator. */
-export type PendingRelaySession = Readonly<{
+type PendingRelaySession = Readonly<{
   label: string
   sessionFingerprint: string
   deviceFingerprint: string
@@ -143,7 +143,7 @@ type ApprovalsFile = {
   decisions: Record<string, 'approve' | 'deny'>
 }
 
-export function relayApprovalsPath(dataDir: string): string {
+function relayApprovalsPath(dataDir: string): string {
   return join(dataDir, 'cli', 'relay-approvals.json')
 }
 

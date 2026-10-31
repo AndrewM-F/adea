@@ -12,7 +12,7 @@
 // reported as a classified diagnostic instead of being silently dropped.
 import type { HarnessProtocol } from './types'
 
-export type HarnessFamilyId = 'claude-code' | 'codex' | 'opencode' | 'pi'
+type HarnessFamilyId = 'claude-code' | 'codex' | 'opencode' | 'pi'
 
 export type HarnessFamilySpec = Readonly<{
   family: HarnessFamilyId

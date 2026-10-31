@@ -44,7 +44,7 @@ const INCLUDE_COPY_MAX_FILES = 1_000
 const INCLUDE_COPY_MAX_TOTAL_BYTES = 100 * 1024 * 1024
 const INCLUDE_COPY_MAX_FILE_BYTES = 16 * 1024 * 1024
 
-export type IncludeCopyCandidate = Readonly<{
+type IncludeCopyCandidate = Readonly<{
   relativePath: string
   sizeBytes: number
   sourceIdentity: FileIdentityValue

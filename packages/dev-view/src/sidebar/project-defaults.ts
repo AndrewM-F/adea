@@ -34,7 +34,7 @@ import {
 
 type Execute = (command: DevCommand) => Promise<DevReply>
 
-export type ProjectDefaultsHarness = Readonly<{
+type ProjectDefaultsHarness = Readonly<{
   installationId: string
   name: string
   models: readonly HarnessModel[]

@@ -28,7 +28,7 @@ export type AnnotationRectDraft = Readonly<{
   height: number
 }>
 
-export type AnnotationNoteDraft = Readonly<{
+type AnnotationNoteDraft = Readonly<{
   kind: 'text'
   x: number
   y: number

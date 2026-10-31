@@ -1,1 +1,1 @@
-export { ProjectIcon, projectIconFor } from '@adea-ai/workspace-nav/project-icon'
+export { ProjectIcon } from '@adea-ai/workspace-nav/project-icon'

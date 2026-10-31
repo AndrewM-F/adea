@@ -115,7 +115,7 @@ export type ChatTurnReasoning = Readonly<{
   eventIds: readonly string[]
 }>
 
-export type ChatTurnMethodStep = Readonly<{
+type ChatTurnMethodStep = Readonly<{
   stepId: string
   position: number
   summary: RuntimeMethodStepSummary
@@ -1012,7 +1012,7 @@ export function buildChatTurns(items: readonly ChatTranscriptItem[]): ChatTurnPr
 }
 
 /** The entries that share the turn's one quiet column of lines. */
-export type ChatTurnColumnEntry =
+type ChatTurnColumnEntry =
   | ChatTurnActivity
   | ChatTurnCall
   | ChatTurnResult

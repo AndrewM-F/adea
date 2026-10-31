@@ -11,8 +11,6 @@
 
 import type { DevScope } from '../authority'
 
-export type { DevScope }
-
 export type HarnessProtocol = 'native' | 'acp' | 'pty'
 export type HarnessAuthState = 'ready' | 'required' | 'expired' | 'unknown'
 export type HarnessHealth = 'healthy' | 'degraded' | 'unhealthy' | 'unknown'
@@ -20,7 +18,7 @@ export type HarnessAcpAvailability = 'available' | 'adapter_required' | 'unavail
 export type RuntimeConnectionTransport = 'direct_local' | 'remote_gateway'
 export type RuntimeConnectionProvenance = 'user_managed' | 'managed'
 
-export type HarnessModelRef = Readonly<{
+type HarnessModelRef = Readonly<{
   id: string
   displayName: string
   capabilities: readonly string[]
@@ -28,7 +26,7 @@ export type HarnessModelRef = Readonly<{
 
 // Classified diagnostics. Codes are closed strings; messages carry class
 // information only — never host paths, environment contents, or process output.
-export type DiscoveryDiagnosticCode =
+type DiscoveryDiagnosticCode =
   | 'not_installed'
   | 'version_probe_failed'
   | 'version_probe_timeout'

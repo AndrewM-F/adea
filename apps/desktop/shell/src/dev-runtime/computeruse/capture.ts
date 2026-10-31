@@ -40,7 +40,7 @@ import type { ComputerUseConsentGate } from './consent-gate'
  * The classification is derived, never negotiated: a frame that cannot be
  * fenced and classified is never sent.
  */
-export type DesktopFrameEgress = Readonly<{
+type DesktopFrameEgress = Readonly<{
   laneId: string
   runtimeSessionId: string
   generation: number
@@ -52,7 +52,7 @@ export type DesktopFrameEgress = Readonly<{
 }>
 
 /** The subset of the channel gateway's stream session this publisher uses. */
-export type DesktopFrameSession = {
+type DesktopFrameSession = {
   grant: DevStreamGrant
   onFrame?: (frame: DevStreamFrame) => void
   /** Provider cleanup when the stream ends for any reason. */

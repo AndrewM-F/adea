@@ -37,7 +37,7 @@ import {
  * The host actions this build mounts. The rename row on its own: revocation is not part of them,
  * so a revocation operation handed to the mounted component is never run.
  */
-export function selfHostedHostActionsSlot() {
+function selfHostedHostActionsSlot() {
   return RenameHostActions
 }
 

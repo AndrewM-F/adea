@@ -19,7 +19,7 @@ export const EVENT_CURSOR_LIFETIME_MS = 30 * 24 * 60 * 60 * 1_000
 
 export type WorkspaceEventCursor = Readonly<{ sequence: number; workspaceId: string }>
 
-export type CursorRejection = 'expired' | 'foreign-workspace' | 'malformed' | 'unavailable'
+type CursorRejection = 'expired' | 'foreign-workspace' | 'malformed' | 'unavailable'
 
 export type CursorDecodeResult =
   | Readonly<{ ok: true; cursor: WorkspaceEventCursor }>

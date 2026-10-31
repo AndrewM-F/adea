@@ -19,7 +19,7 @@ export function shellKindOf(shellPath: string): ShellKindName {
   return 'unknown'
 }
 
-export type ShellChoice =
+type ShellChoice =
   | { status: 'preferred'; profile: ShellProfile }
   | {
       status: 'fallback'

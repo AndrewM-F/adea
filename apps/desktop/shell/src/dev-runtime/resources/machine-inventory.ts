@@ -288,7 +288,7 @@ export function protectionFor(
   return 'none'
 }
 
-export function foreignProcessId(
+function foreignProcessId(
   row: Pick<ProcessListingRow, 'pid' | 'startIdentity' | 'executableIdentity'>
 ): string {
   const digest = createHash('sha256')
@@ -316,7 +316,7 @@ export type ForeignMember = Readonly<{
 }>
 
 /** The latest observation of one foreign row plus what the stop path needs. */
-export type ForeignObservation = Readonly<{
+type ForeignObservation = Readonly<{
   record: ForeignProcessRecord
   root: ForeignMember
   /** Descendants, deepest first, so the stop path signals children first. */
@@ -370,7 +370,7 @@ export type MachineInventoryInput = Readonly<{
   now?: () => number
 }>
 
-export type MachineObservation = Readonly<{
+type MachineObservation = Readonly<{
   foreign: readonly ForeignProcessRecord[]
   machine: MachineResourceSummary
 }>

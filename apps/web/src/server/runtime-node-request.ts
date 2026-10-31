@@ -7,8 +7,8 @@
 import { parseRuntimeNodePublicKey, parseRuntimeNodeSignature } from './runtime-node-proof'
 
 export type RuntimeNodeKindValue = 'local_device' | 'remote_host'
-export type RuntimeNodeKeyRoleValue = 'signing' | 'command_encryption'
-export type RuntimeNodeKeyAlgorithmValue = 'ed25519' | 'x25519'
+type RuntimeNodeKeyRoleValue = 'signing' | 'command_encryption'
+type RuntimeNodeKeyAlgorithmValue = 'ed25519' | 'x25519'
 
 const MAX_DISPLAY_NAME = 120
 const MAX_PLATFORM = 64

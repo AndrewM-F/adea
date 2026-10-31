@@ -59,7 +59,6 @@ import {
 } from './group-audience-model'
 import { createClientRequestId } from './request-id'
 
-export { canManageGroup } from './group-audience-model'
 export type { AudienceChoices } from './group-audience-model'
 
 /** What the server needs to create a group: the person's choices by identity. The server issues every grant. */

@@ -35,8 +35,8 @@ export type LocalDiscoverySourceOptions = {
   driverVersion?: string
 }
 
-export const LOCAL_EXECUTABLE_DRIVER_ID = 'local-executable'
-export const LOCAL_EXECUTABLE_DRIVER_VERSION = '1'
+const LOCAL_EXECUTABLE_DRIVER_ID = 'local-executable'
+const LOCAL_EXECUTABLE_DRIVER_VERSION = '1'
 
 type AuthClassification =
   | { state: 'ready' | 'required' | 'unknown'; permissionDenied?: false }

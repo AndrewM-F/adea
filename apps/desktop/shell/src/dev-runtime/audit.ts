@@ -8,7 +8,7 @@ import { dirname } from 'node:path'
 
 import { nowIso } from './authority'
 
-export type AuthorityAuditOutcome = 'granted' | 'denied' | 'revoked' | 'failed' | 'recovered'
+type AuthorityAuditOutcome = 'granted' | 'denied' | 'revoked' | 'failed' | 'recovered'
 
 export type AuthorityAuditEntry = Readonly<{
   action: string

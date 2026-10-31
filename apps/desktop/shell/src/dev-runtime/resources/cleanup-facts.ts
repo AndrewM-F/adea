@@ -42,14 +42,14 @@ import type { CleanupFacts } from './policy'
 const GIT_FACT_TIMEOUT_MS = 5_000
 
 /** Narrow read-only view of the worktree service this adapter consumes. */
-export type CleanupWorktreeSource = Readonly<{
+type CleanupWorktreeSource = Readonly<{
   getWorktree(scope: Scope, worktreeId: string): WorktreeRecord | undefined
   leases: Readonly<{ list(worktreeId: string): readonly LeaseView[] }>
 }>
 
 /** Injectable read-only git transport: fixed argv plus cwd in, observed
  *  output out. Tests script this; production spawns `git` verbatim. */
-export type GitFactRunner = (
+type GitFactRunner = (
   args: readonly string[],
   cwd: string
 ) => { exitCode: number; stdout: string } | undefined
@@ -70,9 +70,7 @@ export type OwnedResourceRef = Readonly<{
  *  right now. Production builds it in the composition from the terminal
  *  registrar's census, the durable harness run history, the browser lane
  *  registry, and the project-session records; tests script it. */
-export type OwnedResourceCensus = () =>
-  | readonly OwnedResourceRef[]
-  | Promise<readonly OwnedResourceRef[]>
+type OwnedResourceCensus = () => readonly OwnedResourceRef[] | Promise<readonly OwnedResourceRef[]>
 
 export type CleanupWorktreeFactsInput = Readonly<{
   worktrees: CleanupWorktreeSource
@@ -154,7 +152,7 @@ function archivedSecondsFact(record: WorktreeRecord, atMs: number): string | und
 
 /** The merge journal record shape this adapter reads (the merge service's
  *  durable `MergeRecord`); unknown extra fields are ignored. */
-export type MergeJournalRecord = Readonly<{
+type MergeJournalRecord = Readonly<{
   token?: unknown
   worktreeId?: unknown
   state?: unknown

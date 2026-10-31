@@ -43,7 +43,7 @@ export type SpawnFacts = {
   cwd: string | null
 }
 
-export type BootAdoptionEntry =
+type BootAdoptionEntry =
   | {
       kind: 'adoption-attempt'
       at: string

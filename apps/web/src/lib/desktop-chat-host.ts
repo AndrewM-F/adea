@@ -8,7 +8,7 @@ import type {
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 
-export type DesktopChatDraftIdentity = Readonly<{
+type DesktopChatDraftIdentity = Readonly<{
   runtimeSessionId: string
   generation: number
 }>
@@ -17,7 +17,7 @@ export type DesktopChatDraftWriteIdentity = Readonly<
   DesktopChatDraftIdentity & { scopeKey: string }
 >
 
-export type DesktopChatReadingPosition = Readonly<{
+type DesktopChatReadingPosition = Readonly<{
   top: number
   following: boolean
 }>

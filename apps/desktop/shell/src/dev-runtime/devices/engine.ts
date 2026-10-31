@@ -28,7 +28,7 @@ import {
   simctlShutdownArgv,
 } from './inventory'
 
-export type DeviceRunnerResult = Readonly<{
+type DeviceRunnerResult = Readonly<{
   exitCode: number
   stdout: string | Uint8Array
   stderr?: string
@@ -41,7 +41,7 @@ export type DeviceRunner = Readonly<{
   spawn(argv: readonly string[]): Promise<Readonly<{ pid: number }>>
 }>
 
-export type DeviceLaunchSpec = Readonly<{
+type DeviceLaunchSpec = Readonly<{
   argv: readonly string[]
   executable: string
   inventoryId: string
@@ -49,7 +49,7 @@ export type DeviceLaunchSpec = Readonly<{
 }>
 
 /** The subset of a session record the engine needs to act on a device. */
-export type ManagedDevice = Readonly<
+type ManagedDevice = Readonly<
   Pick<DeviceSessionRecord, 'id' | 'kind' | 'inventoryId' | 'startedByAdea'> & {
     process?: DeviceProcessIdentity
   }

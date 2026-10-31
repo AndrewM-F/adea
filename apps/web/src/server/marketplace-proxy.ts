@@ -51,7 +51,7 @@ export function inboundCorrelation(request: Request | undefined): InboundCorrela
  */
 export type MarketplaceCatalogPage = Readonly<{ cursor?: string; limit?: number }>
 
-export const MARKETPLACE_INSTALLATIONS_PAGE_MAX = 100
+const MARKETPLACE_INSTALLATIONS_PAGE_MAX = 100
 const CURSOR_PATTERN = /^cur_[A-Za-z0-9_-]{4,508}$/u
 
 /** Reads `cursor`/`limit` from a caller's body; `null` when either is malformed. */
