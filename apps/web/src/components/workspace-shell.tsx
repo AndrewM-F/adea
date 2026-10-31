@@ -7,6 +7,7 @@ import { hqHomeManifest, hqWorkManifest, type SceneStartPosition } from '@adea-a
 // re-exports the dialogs and the conventional shell, which would otherwise be
 // preloaded with the virtual scene.
 import { VirtualRoomControls } from '@adea-ai/workspace-ui/virtual-room-controls'
+import { VirtualSceneMap } from '@adea-ai/workspace-ui/virtual-scene-map'
 import { HostedSimEntry } from './hosted-sim-entry'
 import type { WorkspaceNavHost } from '@adea-ai/workspace-ui/conventional-workspace-shell'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
@@ -62,6 +63,19 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
     document.title = `Adea | ${scene().label}`
   })
 
+  // The map opens what it shows in Agent view, on the same conversation id the sidebar selects.
+  const openConversation = (channelId: string) => {
+    const store = workspaceStore.getState()
+    store.setSelectedProjectId(null)
+    store.setSelectedChannelId(channelId)
+    store.setActiveSurface('conversation')
+    props.onWorkspaceViewChange?.('agent')
+  }
+  const openAgents = () => {
+    workspaceStore.getState().setActiveSurface('agents')
+    props.onWorkspaceViewChange?.('agent')
+  }
+
   return (
     <main class="workspace-shell workspace-shell--contextual">
       <VirtualRoomControls
@@ -72,6 +86,11 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
       />
       <div class="workspace-scene-viewport">
         <HostedSimEntry client={apiClient()} character={props.initialCharacter} scene={sceneId()} />
+        <VirtualSceneMap
+          client={apiClient()}
+          onOpenConversation={openConversation}
+          onOpenAgents={openAgents}
+        />
       </div>
     </main>
   )

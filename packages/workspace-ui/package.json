@@ -195,6 +195,13 @@
       "import": "./dist/virtual-room-controls.js",
       "default": "./dist/virtual-room-controls.js"
     },
+    "./virtual-scene-map": {
+      "types": "./dist/virtual-scene-map.d.ts",
+      "solid": "./src/virtual-scene-map.tsx",
+      "development": "./src/virtual-scene-map.tsx",
+      "import": "./dist/virtual-scene-map.js",
+      "default": "./dist/virtual-scene-map.js"
+    },
     "./workspace-apps": {
       "types": "./dist/workspace-apps.d.ts",
       "solid": "./src/workspace-apps.ts",
@@ -226,6 +233,7 @@
   },
   "dependencies": {
     "@adea-ai/api-client": "workspace:*",
+    "@adea-ai/app-core": "workspace:*",
     "@adea-ai/app-framework": "0.24.0",
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/audio": "workspace:*",
