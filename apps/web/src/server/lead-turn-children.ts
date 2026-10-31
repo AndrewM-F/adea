@@ -14,39 +14,6 @@ export function leadTurnChildrenQuery(value: unknown): ApiLeadTurnChildrenQuery 
   return pageSchema.parse(value)
 }
 
-/** Reject incomplete, duplicate and unknown query parameters before any product read. */
-export function parseLeadTurnChildrenQuery(
-  query: URLSearchParams
-): ApiLeadTurnChildrenQuery | null {
-  const allowed = new Set(['limit', 'afterAcceptedAt', 'afterDelegationId'])
-  if ([...query.keys()].some((key) => !allowed.has(key) || query.getAll(key).length !== 1))
-    return null
-  const limit = query.get('limit')
-  const acceptedAt = query.get('afterAcceptedAt')
-  const delegationId = query.get('afterDelegationId')
-  if (
-    (acceptedAt === null) !== (delegationId === null) ||
-    (limit !== null && !/^[1-9]\d{0,2}$/.test(limit))
-  )
-    return null
-  try {
-    return leadTurnChildrenQuery({
-      ...(limit === null ? {} : { limit: Number(limit) }),
-      ...(acceptedAt === null ? {} : { after: { acceptedAt, delegationId } }),
-    })
-  } catch {
-    return null
-  }
-}
-
-/** A single display selector, never a native target or authority claim. */
-export function parseLeadTurnChildTargetQuery(query: URLSearchParams): string | null {
-  const values = query.getAll('targetDelegationId')
-  if ([...query.keys()].some((key) => key !== 'targetDelegationId') || values.length !== 1)
-    return null
-  return /^dlg_[0-9A-HJKMNP-TV-Z]{26}$/.test(values[0]!) ? values[0]! : null
-}
-
 function invalidPage(): never {
   throw new Error('RUNTIME_RESPONSE_INVALID')
 }

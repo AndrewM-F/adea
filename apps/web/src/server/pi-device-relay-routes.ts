@@ -311,7 +311,7 @@ export async function handlePiDeviceRelayLeadIntent(
         return undefined
       const intent = leadIntentEvidence(product, RELAY_INTENT_LIFETIME_MS, now)
       // The machine takes only a sealed prompt, so a prompt Adea could read never reaches it.
-      if (!intent || !('sealedPrompt' in intent)) return undefined
+      if (!intent) return undefined
       // Prepare and dispatch repeat the admission instant, so a retried command is the same one.
       return { intent, admittedAt: product.intentCreatedAt }
     }

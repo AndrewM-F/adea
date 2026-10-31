@@ -1,14 +1,11 @@
 /**
- * The Pi device relay: how Adea's server reaches the Pi host running on a user's machine.
+ * The Pi device relay: how a user's browser, phone or other device reaches the Pi host running on
+ * one of the user's machines.
  *
  * The machine dials out to Adea over one WebSocket, so nothing on the user's network is exposed.
- * Adea sends each Control Plane lead call down that socket as a request frame, and the machine
- * forwards it to its loopback Pi host and returns the response frame. The relay only routes: it
- * keeps no copy of a frame, and neither side logs a frame's body or authorization.
- *
- * Both ends enforce the same narrow surface. Only these POST paths cross, only these request
- * headers cross, and every body is bounded. The Pi host still verifies Adea's own signed Control
- * Plane credential on each call, so the relay adds reach, never authority.
+ * Adea forwards sealed envelopes and the primary device's signed sender keyring down that socket,
+ * and the machine returns sealed results. Adea reads only routing fields, keeps no copy of a frame,
+ * and neither side logs a frame's body.
  */
 
 /** Audience of the machine's connect assertion, signed with its runtime node signing key. */
@@ -30,53 +27,8 @@ export const PI_DEVICE_RELAY_HOST_KEYRING_PATH = '/v1/relay/keyring'
 /** Largest envelope or keyring text a frame carries: a 1 MiB sealed payload in base64url, plus header. */
 export const PI_DEVICE_RELAY_MAX_ENVELOPE = 1_441_792
 
-/**
- * The Control Plane SDK paths a relayed request may name: the lead calls, and the machine's model
- * connections and defaults, which carry references only. Credential calls never cross: keys are
- * entered on the machine itself. Nothing else crosses.
- */
-export const PI_DEVICE_RELAY_PATHS = Object.freeze([
-  '/v3/pi-durable/lead-dispatches/prepare',
-  '/v3/pi-durable/lead-dispatches/lookup',
-  '/v3/pi-durable/lead-dispatches/dispatch',
-  '/v3/pi-durable/lead-dispatches/status',
-  '/v3/pi-durable/lead-dispatches/progress',
-  '/v3/pi-durable/lead-dispatches/cancel',
-  '/v3/pi-durable/lead-dispatches/children',
-  '/v3/pi-durable/lead-dispatches/child-target',
-  '/v1/pi-durable/lead-publication/current',
-  '/v1/pi-durable/child-publication/current',
-  '/v1/model-connections/selection/funding/get',
-  '/v1/model-connections/create',
-  '/v1/model-connections/revoke',
-  '/v1/model-connections/list',
-  '/v1/model-connections/defaults/get',
-  '/v1/model-connections/defaults/set',
-  '/v1/model-connections/selection/resolve',
-] as const)
-
-export type PiDeviceRelayPath = (typeof PI_DEVICE_RELAY_PATHS)[number]
-
-/** The request headers that cross, lower-cased. The SDK sets exactly these. */
-export const PI_DEVICE_RELAY_HEADERS = Object.freeze([
-  'authorization',
-  'x-correlation-id',
-  'x-request-id',
-] as const)
-
-/** Largest request or response body a frame carries, in UTF-16 code units of the JSON text. */
-export const PI_DEVICE_RELAY_MAX_BODY = 1_048_576
-
 /** How long Adea waits for the machine to answer one request. */
 export const PI_DEVICE_RELAY_TIMEOUT_MS = 10_000
-
-export type PiDeviceRelayRequest = Readonly<{
-  type: 'request'
-  id: string
-  path: PiDeviceRelayPath
-  headers: Readonly<Partial<Record<(typeof PI_DEVICE_RELAY_HEADERS)[number], string>>>
-  body: string
-}>
 
 /** An opaque sealed command for the machine's Pi host. */
 export type PiDeviceRelayEnvelopeFrame = Readonly<{
@@ -88,10 +40,7 @@ export type PiDeviceRelayEnvelopeFrame = Readonly<{
 /** The primary device's newest signed sender keyring, for the machine's Pi host to verify. */
 export type PiDeviceRelayKeyringFrame = Readonly<{ type: 'keyring'; id: string; keyring: string }>
 
-export type PiDeviceRelayFrame =
-  | PiDeviceRelayRequest
-  | PiDeviceRelayEnvelopeFrame
-  | PiDeviceRelayKeyringFrame
+export type PiDeviceRelayFrame = PiDeviceRelayEnvelopeFrame | PiDeviceRelayKeyringFrame
 
 export type PiDeviceRelayResponse = Readonly<{
   type: 'response'
@@ -111,47 +60,10 @@ function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boo
   return actual.length === keys.length && actual.every((key) => keys.includes(key))
 }
 
-/** Parses a request frame, or returns null for anything outside the relay's surface. */
-export function parsePiDeviceRelayRequest(text: unknown): PiDeviceRelayRequest | null {
-  const value = parseFrame(text)
-  if (
-    !value ||
-    !exactKeys(value, ['type', 'id', 'path', 'headers', 'body']) ||
-    value.type !== 'request' ||
-    typeof value.id !== 'string' ||
-    !ID.test(value.id) ||
-    typeof value.path !== 'string' ||
-    !(PI_DEVICE_RELAY_PATHS as readonly string[]).includes(value.path) ||
-    !isRecord(value.headers) ||
-    typeof value.body !== 'string' ||
-    value.body.length > PI_DEVICE_RELAY_MAX_BODY
-  )
-    return null
-  const headers: Record<string, string> = {}
-  for (const [name, header] of Object.entries(value.headers)) {
-    if (
-      !(PI_DEVICE_RELAY_HEADERS as readonly string[]).includes(name) ||
-      typeof header !== 'string' ||
-      header.length > 8_192 ||
-      /[\r\n]/.test(header)
-    )
-      return null
-    headers[name] = header
-  }
-  return {
-    type: 'request',
-    id: value.id,
-    path: value.path as PiDeviceRelayPath,
-    headers,
-    body: value.body,
-  }
-}
-
 /** Parses any frame Adea sends a machine, or returns null for anything outside the surface. */
 export function parsePiDeviceRelayFrame(text: unknown): PiDeviceRelayFrame | null {
   const value = parseFrame(text)
   if (!value) return null
-  if (value.type === 'request') return parsePiDeviceRelayRequest(text)
   const field = value.type === 'envelope' ? 'envelope' : value.type === 'keyring' ? 'keyring' : null
   if (
     !field ||

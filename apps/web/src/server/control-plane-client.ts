@@ -24,7 +24,6 @@ import {
   type ControlPlaneServiceScope,
 } from './control-plane-credential'
 import { controlPlaneOrigin } from './control-plane-origin'
-import type { RelayNamespace } from './pi-device-relay'
 
 /** Catalog and credential administration are additive in contract major 3. */
 export const CONTROL_PLANE_ADMIN_CONTRACT_VERSION = Object.freeze({ major: 3, minor: 0 })
@@ -56,11 +55,6 @@ export type ControlPlaneHopDependencies = Readonly<{
   environment?: Readonly<Record<string, string | undefined>>
   fetch?: typeof fetch
   now?: () => number
-  /**
-   * The Pi device relay. Absent, the worker's own binding is used; null turns the relay off. When a
-   * machine serves the workspace, Pi lead calls go to it instead of the Control Plane origin.
-   */
-  piDeviceRelay?: RelayNamespace | null
 }>
 
 /**

@@ -7,8 +7,6 @@ export const Route = createFileRoute('/api/v1/workspaces/$workspaceId/lead-turns
     handlers: {
       GET: ({ request, params }) =>
         withRequestScope(() => handleLeadTurnRequest(request, params, 'status')),
-      POST: ({ request, params }) =>
-        withRequestScope(() => handleLeadTurnRequest(request, params, 'dispatch')),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

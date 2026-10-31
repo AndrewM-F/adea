@@ -1,7 +1,6 @@
 import { ServiceCredentialClaimsSchema, type ServiceCredentialClaims } from '@adea-ai/contracts'
 import { CONTROL_PLANE_SERVICE_PRINCIPAL_ID } from './control-plane-credential'
 
-export type LeadProductServiceEnvironment = Readonly<{ PI_LEAD_PRODUCT_TRUST?: string }>
 export type LeadProductServiceVerifier = (
   request: Request,
   workspaceId: string,
@@ -18,7 +17,7 @@ export type LeadProductServicePublicJwk = Readonly<{
   ext?: boolean
 }>
 
-/** Operator-supplied public trust only; no credentials or grants are created here. */
+/** The public trust one signing key carries; no credentials or grants are created here. */
 export type LeadProductServiceTrust = Readonly<{
   issuer: string
   keyId: string
@@ -28,7 +27,6 @@ export type LeadProductServiceTrust = Readonly<{
   revokedCredentialIds: readonly string[]
 }>
 
-const audience = 'adea-lead-product'
 const lifetimeMs = 300_000
 const maxTokenLength = 8_192
 const claimKeys = [
@@ -45,25 +43,19 @@ const claimKeys = [
   'workspaceIds',
 ] as const
 
-/** Resolves the trust a key id carries when it is not the operator-configured key. */
+/** Resolves the trust a key id carries, or null for an unknown, retired or revoked key. */
 export type LeadProductServiceTrustResolver = (
   keyId: string
 ) => Promise<LeadProductServiceTrust | null>
 
 /** Fresh trust/revocation and time checks surround asynchronous verification. */
 export function createLeadProductServiceVerifier(
-  environment: LeadProductServiceEnvironment,
-  now: () => number = Date.now,
-  /** The same trusted CP service signs one audience per internal route. */
-  expectedAudience: string = audience,
   /** A paired machine's key, for the Pi host running on that machine (`runtimeNodeServiceTrust`). */
-  resolveTrust?: LeadProductServiceTrustResolver
+  trustFor: LeadProductServiceTrustResolver,
+  /** Each route accepts only its own audience. */
+  expectedAudience: string,
+  now: () => number = Date.now
 ): LeadProductServiceVerifier {
-  const trustFor = async (keyId: string) => {
-    const configured = readTrust(environment)
-    if (configured?.keyId === keyId) return configured
-    return resolveTrust ? await resolveTrust(keyId) : null
-  }
   return async (request, workspaceId, principalId) => {
     try {
       const authorization = request.headers.get('authorization')
@@ -195,62 +187,6 @@ function authorized(
     expires > issued &&
     expires - issued <= lifetimeMs
   )
-}
-
-function readTrust(environment: LeadProductServiceEnvironment): LeadProductServiceTrust | null {
-  const source = environment.PI_LEAD_PRODUCT_TRUST
-  if (typeof source !== 'string' || !source || source.length > 65_536) return null
-  const trust = record(JSON.parse(source))
-  if (
-    !trust ||
-    !exactKeys(trust, [
-      'issuer',
-      'keyId',
-      'publicJwk',
-      'principalId',
-      'workspaceIds',
-      'revokedCredentialIds',
-    ])
-  )
-    return null
-  const shape = ServiceCredentialClaimsSchema.shape
-  if (
-    !shape.issuer.safeParse(trust.issuer).success ||
-    !shape.keyId.safeParse(trust.keyId).success ||
-    !shape.principalId.safeParse(trust.principalId).success ||
-    !shape.workspaceIds.safeParse(trust.workspaceIds).success ||
-    !Array.isArray(trust.revokedCredentialIds) ||
-    trust.revokedCredentialIds.length > 1_024 ||
-    new Set(trust.revokedCredentialIds).size !== trust.revokedCredentialIds.length ||
-    !trust.revokedCredentialIds.every((id) => shape.credentialId.safeParse(id).success)
-  )
-    return null
-  const jwk = record(trust.publicJwk)
-  const allowedJwkKeys = ['kty', 'crv', 'x', 'alg', 'kid', 'use', 'key_ops', 'ext']
-  if (
-    !jwk ||
-    Object.keys(jwk).some((key) => !allowedJwkKeys.includes(key)) ||
-    jwk.kty !== 'OKP' ||
-    jwk.crv !== 'Ed25519' ||
-    typeof jwk.x !== 'string' ||
-    decodeCanonical(jwk.x, 43)?.byteLength !== 32 ||
-    // WebCrypto exports use Ed25519; JOSE public JWKs also use EdDSA.
-    (jwk.alg !== undefined && jwk.alg !== 'EdDSA' && jwk.alg !== 'Ed25519') ||
-    (jwk.kid !== undefined && jwk.kid !== trust.keyId) ||
-    (jwk.use !== undefined && jwk.use !== 'sig') ||
-    (jwk.ext !== undefined && typeof jwk.ext !== 'boolean') ||
-    (jwk.key_ops !== undefined &&
-      (!Array.isArray(jwk.key_ops) || jwk.key_ops.length !== 1 || jwk.key_ops[0] !== 'verify'))
-  )
-    return null
-  return {
-    issuer: trust.issuer as string,
-    keyId: trust.keyId as string,
-    publicJwk: { ...jwk } as LeadProductServicePublicJwk,
-    principalId: trust.principalId as string,
-    workspaceIds: [...(trust.workspaceIds as string[])],
-    revokedCredentialIds: [...(trust.revokedCredentialIds as string[])],
-  }
 }
 
 function decodedJson(value: string, maxLength: number): Record<string, unknown> | null {

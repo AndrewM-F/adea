@@ -80,6 +80,8 @@ export type ApiLeadTurnStatus = Readonly<{
 }>
 export type ApiLeadTurnResponse = Readonly<{ leadTurn: ApiLeadTurnStatus }>
 export type ApiChannelLeadTurnResponse = Readonly<{ leadTurn: ApiLeadTurnStatus | null }>
+/** A channel's most recent lead turns, newest first. */
+export type ApiChannelLeadTurnsResponse = Readonly<{ leadTurns: readonly ApiLeadTurnStatus[] }>
 export type ApiLeadTurnProgress = Readonly<{
   sequence: number
   occurredAt: string

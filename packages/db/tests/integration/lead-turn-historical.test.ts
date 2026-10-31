@@ -11,7 +11,6 @@ import {
 } from '../../src/lead-turns'
 import { readCurrentLeadTurnProduct } from '../../src/lead-turn-product'
 import {
-  authorizeLeadTurnFundingBinding,
   markLeadTurnDispatchPending,
   observeLeadTurnRuntime,
   prepareLeadTurnRuntime,
@@ -318,9 +317,6 @@ describe.skipIf(!databaseUrl)('lead-turn historical reads and reconciliation', (
         idempotencyKey: crypto.randomUUID(),
       })
     )
-    expect(
-      await authorizeLeadTurnFundingBinding(connection.db, workspace.id, owner.principal, pin)
-    ).toBe(false)
     expect(
       await readLeadTurnRuntime(connection.db, workspace.id, pin.intentId, owner.principal)
     ).toEqual(before!)

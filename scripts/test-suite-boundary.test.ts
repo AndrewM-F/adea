@@ -333,16 +333,10 @@ describe('test suite boundaries', () => {
       expect(main).toBeDefined()
       expect(main!.args).toContain('apps/web/e2e/lead-role-choices.spec.ts')
       expect(main!.args).toContain('apps/web/e2e/lead-payer-journey.spec.ts')
-      expect(main!.args).not.toContain('apps/web/e2e/lead-role-choices-connected.spec.ts')
     }
-    for (const spec of ['lead-role-choices', 'lead-payer-journey', 'lead-role-choices-connected']) {
+    for (const spec of ['lead-role-choices', 'lead-payer-journey']) {
       expect(existsSync(resolve(root, `apps/web/e2e/${spec}.spec.ts`))).toBeTrue()
     }
-    const connected = readFileSync(
-      resolve(root, 'apps/web/e2e/lead-role-choices-connected.spec.ts'),
-      'utf8'
-    )
-    expect(connected).toContain("process.env.PI_ROLE_CONNECTED_PROOF !== '1'")
   })
 
   test('keeps the lead E2E fixture servers off the managed dev server cache', () => {
@@ -351,7 +345,6 @@ describe('test suite boundaries', () => {
     for (const spec of [
       'lead-role-choices',
       'lead-payer-journey',
-      'lead-role-choices-connected',
       'lead-turn-controls',
       'message-composer',
     ]) {

@@ -154,6 +154,30 @@ describe.skipIf(!connectionUrl)('direct-POST handoff fence', () => {
     expect(typeof payload.leadTurn?.intentId).toBe('string')
   })
 
+  test('a sealed Octy prompt admits a lead turn for the message id it was sealed for', async () => {
+    const f = await fixture()
+    const messageId = crypto.randomUUID()
+    const response = await call(f.workspace.id, f.topic.id, `Temporary ${f.rawCredential}`, {
+      leadTurn: true,
+      messageId,
+      bodySealed: {
+        workspaceId: 'cp-workspace',
+        messageId,
+        field: 'prompt',
+        ckv: 1,
+        nonce: 'AAAAAAAAAAAAAAAA',
+        ciphertext: 'c2VhbGVk',
+      },
+    })
+    expect(response.status).toBe(201)
+    const payload = (await response.json()) as {
+      message?: { id?: string }
+      leadTurn?: { intentId?: string }
+    }
+    expect(payload.message?.id).toBe(messageId)
+    expect(typeof payload.leadTurn?.intentId).toBe('string')
+  })
+
   test('a repeated admission with the same key returns the same receipt', async () => {
     const f = await fixture()
     const key = crypto.randomUUID()

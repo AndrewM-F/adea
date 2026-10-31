@@ -2,6 +2,7 @@ import type { AgentHqDatabase } from '@adea-ai/db'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
 import {
   getLatestLeadTurnForChannel,
+  listRecentLeadTurnsForChannel,
   getLatestLeadTurnForTarget,
   resolveLeadTurnAuthority,
   readLeadTurnRuntime,
@@ -12,9 +13,7 @@ import {
   requestLeadTurnCancellation,
   publishLeadTurnResult,
   publishLeadChildTerminal,
-  controlPlaneScopeIds,
 } from '@adea-ai/db'
-import { createConfiguredLeadTurnDependencies } from './lead-turn-composition'
 import {
   createLeadTurnRuntime,
   type LeadRuntimeAdapter,
@@ -22,7 +21,7 @@ import {
   type LeadPreparedSelection,
 } from './lead-turn-runtime'
 
-/** Composition can be installed only with existing authorized transport and exact released contracts. */
+/** The lead runtime's adapter over the relay, and its confirmed-start check. */
 export type LeadTurnProductDependencies = Readonly<{
   adapter?: LeadRuntimeAdapter | null
   authorizeConfirmedStart?: (
@@ -30,19 +29,6 @@ export type LeadTurnProductDependencies = Readonly<{
     prepared: LeadPreparedSelection
   ) => Promise<LeadPreparedSelection>
 }>
-/** No SDK operation guesses, scope expansion, credential discovery, or inferred project. */
-export async function configuredLeadTurnProductDependencies(
-  database: AgentHqDatabase,
-  workspaceId: string,
-  request?: Request
-): Promise<LeadTurnProductDependencies> {
-  return createConfiguredLeadTurnDependencies(
-    {
-      resolveControlPlaneScope: () => controlPlaneScopeIds(database, { workspaceId }),
-    },
-    request
-  )
-}
 const principal = (scope: Readonly<{ userId: string }>) => ({
   kind: 'user' as const,
   userId: scope.userId,
@@ -288,6 +274,27 @@ export function createLeadTurnProduct(
         receipt.intentId,
         userId
       )
+    },
+    /** A channel's most recent turns, newest first, each as `latest` reads it. */
+    async recent(workspaceId: string, channelId: string, userId: string, limit: number) {
+      const receipts = await listRecentLeadTurnsForChannel(
+        database,
+        workspaceId,
+        channelId,
+        { kind: 'user', userId },
+        limit
+      )
+      const turns = []
+      for (const { intentId } of receipts)
+        turns.push(
+          withObservedTarget(
+            await service.snapshot({ workspaceId, intentId, userId }),
+            workspaceId,
+            intentId,
+            userId
+          )
+        )
+      return Promise.all(turns)
     },
     async latestForTarget(
       workspaceId: string,

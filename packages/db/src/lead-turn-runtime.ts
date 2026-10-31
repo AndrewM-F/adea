@@ -210,55 +210,6 @@ export function readLeadTurnRuntime(
         readStoredRuntime(tx, intent)
       )
 }
-/** Caller identifiers are selectors only; exact accepted product authority is resolved server-side. */
-export async function authorizeLeadTurnFundingBinding(
-  database: AgentHqDatabase,
-  workspaceId: string,
-  principal: UserPrincipalRef,
-  binding: Pick<
-    LeadTurnAcceptedSelection,
-    'executionId' | 'attemptId' | 'selectionRef' | 'selectionRevision'
-  >
-) {
-  const [retained] = await database
-    .select({ intentId: leadTurnRuntime.intentId })
-    .from(leadTurnRuntime)
-    .where(
-      and(
-        eq(leadTurnRuntime.executionId, binding.executionId),
-        eq(leadTurnRuntime.attemptId, binding.attemptId),
-        eq(leadTurnRuntime.selectionRef, binding.selectionRef),
-        eq(leadTurnRuntime.selectionRevision, binding.selectionRevision)
-      )
-    )
-  if (!retained) return false
-  try {
-    return await withAuthorizedLeadTurn(
-      database,
-      workspaceId,
-      retained.intentId,
-      principal,
-      true,
-      async (tx, intent) => {
-        await assertLeadTurnNotFenced(tx, intent.id, 'share')
-        const [current] = await tx
-          .select()
-          .from(leadTurnRuntime)
-          .where(eq(leadTurnRuntime.intentId, intent.id))
-          .for('share')
-        return Boolean(
-          current &&
-          current.executionId === binding.executionId &&
-          current.attemptId === binding.attemptId &&
-          current.selectionRef === binding.selectionRef &&
-          current.selectionRevision === binding.selectionRevision
-        )
-      }
-    )
-  } catch {
-    return false
-  }
-}
 function childAllowanceColumns(value: LeadTurnChildAllowance | undefined) {
   if (value === undefined)
     return {

@@ -1133,9 +1133,29 @@ export async function getLatestLeadTurnForChannel(
   channelId: string,
   principal: UserPrincipalRef
 ) {
+  const [latest] = await listRecentLeadTurnsForChannel(
+    database,
+    workspaceId,
+    channelId,
+    principal,
+    1
+  )
+  return latest ?? null
+}
+
+/** The most recent lead turns in a channel the member can read, newest first. */
+export async function listRecentLeadTurnsForChannel(
+  database: Database,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef,
+  limit: number
+) {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_RECENT_LEAD_TURNS)
+    throw new Error('LEAD_TURN_LIMIT_INVALID')
   return database.transaction(async (tx) => {
     await lockHistoricalChannel(tx, workspaceId, channelId, principal, 'read', null)
-    const [latest] = await tx
+    const recent = await tx
       .select({ id: leadTurnIntents.id })
       .from(leadTurnIntents)
       .innerJoin(messages, eq(messages.id, leadTurnIntents.messageId))
@@ -1147,15 +1167,16 @@ export async function getLatestLeadTurnForChannel(
         )
       )
       .orderBy(sql`${messages.sequence} desc`)
-      .limit(1)
-    if (!latest) return null
-    return withHistoricalLeadTurn(
-      tx,
-      workspaceId,
-      latest.id,
-      principal,
-      'read',
-      async (_tx, intent) => receipt(intent)
-    )
+      .limit(limit)
+    const receipts = []
+    for (const { id } of recent)
+      receipts.push(
+        await withHistoricalLeadTurn(tx, workspaceId, id, principal, 'read', async (_tx, intent) =>
+          receipt(intent)
+        )
+      )
+    return receipts
   })
 }
+
+export const MAX_RECENT_LEAD_TURNS = 20

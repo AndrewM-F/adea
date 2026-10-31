@@ -73,9 +73,7 @@ const specs = [
   // distinct named topic beside the default lane, over real routes with no mocks.
   'apps/web/e2e/agent-topics.spec.ts',
   // Lead model-role choices (#1211): the requested-reference picker, composer carry-through and
-  // the mismatch refusal, mounted over module-only fixtures that need no host inputs. The
-  // connected CP journey is deliberately absent: it is the opt-in PI_ROLE_CONNECTED_PROOF lane
-  // behind the hash-verified candidate wrapper.
+  // the mismatch refusal, mounted over module-only fixtures that need no host inputs.
   'apps/web/e2e/lead-role-choices.spec.ts',
   // Lead payer journey (#1211): the same module-only fixture class.
   'apps/web/e2e/lead-payer-journey.spec.ts',

@@ -1,23 +1,19 @@
 import { expect, test } from 'bun:test'
 import { ServiceCredentialClaimsSchema } from '@adea-ai/contracts'
 import {
-  parsePiDeviceRelayRequest,
+  parsePiDeviceRelayFrame,
   PI_DEVICE_RELAY_AUDIENCE,
   piRelayKeyFingerprint,
-  type PiDeviceRelayRequest,
+  type PiDeviceRelayEnvelopeFrame,
 } from '@adea-ai/types/pi-device-relay'
 import { runtimeNodeServiceIssuer } from '../src/server/lead-product-service-auth'
 import {
   handleRelayObjectRequest,
-  PiDeviceOffline,
-  piDeviceRelayFetch,
   PiDeviceRelayHub,
   RELAY_REPLACED_CLOSE_CODE,
   type RelayNamespace,
 } from '../src/server/pi-device-relay'
 import { handlePiDeviceRelayConnect } from '../src/server/pi-device-relay-connect'
-import { readEnvelope } from '../src/server/control-plane-client'
-import { installedModelMetadataPort } from '../src/server/model-connections-sdk'
 
 const workspaceId = `wsp_${'0'.repeat(26)}`
 const runtimeNodeRefId = `rnr_${'2'.repeat(26)}`
@@ -55,12 +51,10 @@ function state() {
 const accept = () => ({ client: {}, server: new FakeSocket() })
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
 
-const frame = (id = 'a'.repeat(32)): PiDeviceRelayRequest => ({
-  type: 'request',
+const frame = (id = 'a'.repeat(32)): PiDeviceRelayEnvelopeFrame => ({
+  type: 'envelope',
   id,
-  path: '/v3/pi-durable/lead-dispatches/prepare',
-  headers: { authorization: 'Bearer cp-credential' },
-  body: '{"requestId":"req"}',
+  envelope: '{"opaque":"sealed"}',
 })
 
 test('the hub delivers to the connected machine and resolves only its own answer', async () => {
@@ -72,7 +66,7 @@ test('the hub delivers to the connected machine and resolves only its own answer
   const socket = new FakeSocket()
   hub.connect(socket, runtimeNodeRefId, at + 60_000)
   const pending = hub.forward(frame())
-  expect(socket.sent.map((text) => parsePiDeviceRelayRequest(text))).toEqual([frame()])
+  expect(socket.sent.map((text) => parsePiDeviceRelayFrame(text))).toEqual([frame()])
   // A malformed answer, an answer to another id and an answer from another socket are ignored.
   hub.message(socket, 'not json')
   hub.message(
@@ -119,7 +113,7 @@ test('a newer machine connection replaces the previous one and fails its pending
   expect(await next).toEqual({ status: 200, body: '{}' })
 })
 
-test('the relay object accepts only verified connects and well-formed frames', async () => {
+test('the relay object accepts only verified connects, and carries no plaintext request', async () => {
   const hub = new PiDeviceRelayHub(state(), 50, () => 0)
   const connect = (headers: Record<string, string>) =>
     handleRelayObjectRequest(
@@ -138,100 +132,27 @@ test('the relay object accepts only verified connects and well-formed frames', a
     { ...valid, 'x-pi-relay-expires': new Date(0).toISOString() },
   ])
     expect((await connect(headers)).status).toBe(400)
-  const forward = (body: string) =>
-    handleRelayObjectRequest(
-      hub,
-      new Request('https://pi-device-relay.invalid/forward', { method: 'POST', body }),
-      accept
-    )
-  // Offline is distinguishable from a failed delivery, and frames outside the surface are refused.
-  expect((await forward(JSON.stringify(frame()))).status).toBe(409)
-  expect((await forward(JSON.stringify({ ...frame(), path: '/v1/credentials' }))).status).toBe(400)
-  expect(
-    (await forward(JSON.stringify({ ...frame(), headers: { cookie: 'session=1' } }))).status
-  ).toBe(400)
-})
-
-function namespace(answer: (frame: PiDeviceRelayRequest) => Response) {
-  const seen: PiDeviceRelayRequest[] = []
-  const relay: RelayNamespace = {
-    idFromName: (name) => name,
-    get: () => ({
-      async fetch(request: Request) {
-        const parsed = parsePiDeviceRelayRequest(await request.text())
-        if (!parsed) return new Response(null, { status: 400 })
-        seen.push(parsed)
-        return answer(parsed)
-      },
-    }),
+  // Adea only forwards sealed envelopes: a plaintext request has no route and no frame type.
+  const request = {
+    type: 'request',
+    id: 'a'.repeat(32),
+    path: '/v3/pi-durable/lead-dispatches/prepare',
+    headers: {},
+    body: '{}',
   }
-  return { relay, seen }
-}
-
-test('the SDK relay fetch carries only the allowed path, headers and body', async () => {
-  const { relay, seen } = namespace(
-    (request) =>
-      new Response(
-        JSON.stringify({ type: 'response', id: request.id, status: 200, body: '{"ok":1}' })
+  expect(parsePiDeviceRelayFrame(JSON.stringify(request))).toBeNull()
+  expect(
+    (
+      await handleRelayObjectRequest(
+        hub,
+        new Request('https://pi-device-relay.invalid/forward', {
+          method: 'POST',
+          body: JSON.stringify(request),
+        }),
+        accept
       )
-  )
-  const relayFetch = piDeviceRelayFetch(relay, workspaceId)
-  const response = await relayFetch(
-    'https://pi-device-relay.invalid/v3/pi-durable/lead-dispatches/status',
-    {
-      method: 'POST',
-      headers: {
-        authorization: 'Bearer cp-credential',
-        'x-request-id': 'req_1',
-        cookie: 'session=1',
-        'x-forwarded-for': '10.0.0.1',
-      },
-      body: '{"requestId":"req_1"}',
-    }
-  )
-  expect(response.status).toBe(200)
-  expect(await response.json()).toEqual({ ok: 1 })
-  expect(seen[0]!.headers).toEqual({
-    authorization: 'Bearer cp-credential',
-    'x-request-id': 'req_1',
-  })
-  for (const [url, method] of [
-    ['https://pi-device-relay.invalid/v1/credentials', 'POST'],
-    ['https://pi-device-relay.invalid/v3/pi-durable/lead-dispatches/status', 'GET'],
-    ['https://pi-device-relay.invalid/v3/pi-durable/lead-dispatches/status?x=1', 'POST'],
-  ] as const)
-    await expect(relayFetch(url, { method, body: '{}' })).rejects.toThrow(
-      'PI_DEVICE_RELAY_REQUEST_REFUSED'
-    )
-  expect(seen).toHaveLength(1)
-
-  const offline = namespace(() => new Response(null, { status: 409 }))
-  await expect(
-    piDeviceRelayFetch(offline.relay, workspaceId)(
-      'https://pi-device-relay.invalid/v3/pi-durable/lead-dispatches/status',
-      { method: 'POST', body: '{}' }
-    )
-  ).rejects.toBeInstanceOf(PiDeviceOffline)
-  // A delivered request that failed is not "offline": the caller must not retry it elsewhere.
-  const failed = namespace(() => new Response(null, { status: 502 }))
-  const error = await piDeviceRelayFetch(failed.relay, workspaceId)(
-    'https://pi-device-relay.invalid/v3/pi-durable/lead-dispatches/dispatch',
-    { method: 'POST', body: '{}' }
-  ).catch((caught: unknown) => caught)
-  expect(error).not.toBeInstanceOf(PiDeviceOffline)
-  // An answer to another frame is refused.
-  const swapped = namespace(
-    () =>
-      new Response(
-        JSON.stringify({ type: 'response', id: 'z'.repeat(32), status: 200, body: '{}' })
-      )
-  )
-  await expect(
-    piDeviceRelayFetch(swapped.relay, workspaceId)(
-      'https://pi-device-relay.invalid/v3/pi-durable/lead-dispatches/status',
-      { method: 'POST', body: '{}' }
-    )
-  ).rejects.toThrow('PI_DEVICE_RELAY_UNAVAILABLE')
+    ).status
+  ).toBe(404)
 })
 
 test('a machine connects only with its own node key, for its own workspace, on the relay audience', async () => {
@@ -312,70 +233,6 @@ test('a machine connects only with its own node key, for its own workspace, on t
   ])
     expect(response.status).toBe(404)
   expect(forwarded).toHaveLength(1)
-})
-
-test('model connections go to the machine; credentials never cross the relay', async () => {
-  const credential = { token: 'cp-credential', workspaceId }
-  const body = readEnvelope(
-    credential,
-    { requestId: `req_${'3'.repeat(26)}`, traceId: `trc_${'4'.repeat(26)}` },
-    'model-defaults.get',
-    {},
-    Date.parse('2026-10-30T15:00:00.000Z')
-  )
-  const answer = {
-    requestId: body.requestId,
-    correlation: body.correlation,
-    contractVersion: body.contractVersion,
-    data: { defaults: null },
-  }
-  const machine = namespace(
-    (request) =>
-      new Response(
-        JSON.stringify({
-          type: 'response',
-          id: request.id,
-          status: 200,
-          body: JSON.stringify(answer),
-        })
-      )
-  )
-  const origin: string[] = []
-  const originFetch = (async (input: RequestInfo | URL) => {
-    origin.push(String(input instanceof Request ? input.url : input))
-    return Response.json(answer)
-  }) as typeof fetch
-  const environment = { CONTROL_PLANE_ORIGIN: 'https://cp.example.test' }
-  await installedModelMetadataPort
-    .invoke('getModelDefaults', credential, body, {
-      environment,
-      fetch: originFetch,
-      piDeviceRelay: machine.relay,
-    } as never)
-    .catch(() => undefined)
-  expect(machine.seen.map((sent) => sent.path)).toEqual(['/v1/model-connections/defaults/get'])
-  expect(origin).toEqual([])
-
-  // No machine connected: the call goes to the Control Plane origin instead.
-  const offline = namespace(() => new Response(null, { status: 409 }))
-  await installedModelMetadataPort
-    .invoke('getModelDefaults', credential, body, {
-      environment,
-      fetch: originFetch,
-      piDeviceRelay: offline.relay,
-    } as never)
-    .catch(() => undefined)
-  expect(origin).toHaveLength(1)
-  expect(new URL(origin[0]!).pathname).toBe('/v1/model-connections/defaults/get')
-
-  // A key is only ever entered on the machine itself.
-  for (const path of ['create', 'rotate', 'revoke', 'list'])
-    await expect(
-      piDeviceRelayFetch(machine.relay, workspaceId)(
-        `https://pi-device-relay.invalid/v1/credentials/${path}`,
-        { method: 'POST', body: '{"secret":"sk-x"}' }
-      )
-    ).rejects.toThrow('PI_DEVICE_RELAY_REQUEST_REFUSED')
 })
 
 test('an end-to-end envelope reaches only the machine it names, and is answered unchanged', async () => {

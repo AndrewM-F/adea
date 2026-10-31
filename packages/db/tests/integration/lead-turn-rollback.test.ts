@@ -6,7 +6,6 @@ import { archiveChannel, createDirectAgentTopic } from '../../src/conversations'
 import { createTemporaryUserSession } from '../../src/identity'
 import { createLeadTurn } from '../../src/lead-turns'
 import {
-  authorizeLeadTurnFundingBinding,
   markLeadTurnDispatchPending,
   observeLeadTurnRuntime,
   prepareLeadTurnRuntime,
@@ -181,9 +180,6 @@ describe.skipIf(!databaseUrl)('lead-turn rollback fence and readers', () => {
     await expect(
       prepareLeadTurnRuntime(connection.db, workspace.id, pin.intentId, owner.principal, pin)
     ).rejects.toThrow('LEAD_TURN_FENCED')
-    expect(
-      await authorizeLeadTurnFundingBinding(connection.db, workspace.id, owner.principal, pin)
-    ).toBe(false)
     expect(
       await readLeadTurnRuntime(connection.db, workspace.id, pin.intentId, owner.principal)
     ).toMatchObject({ state: 'prepared', selectionRef: pin.selectionRef })
@@ -569,9 +565,6 @@ describe.skipIf(!databaseUrl)('lead-turn rollback fence and readers', () => {
     await expect(
       prepareLeadTurnRuntime(connection.db, workspace.id, pin.intentId, owner.principal, pin)
     ).rejects.toThrow('unavailable')
-    expect(
-      await authorizeLeadTurnFundingBinding(connection.db, workspace.id, owner.principal, pin)
-    ).toBe(false)
     await expect(
       createLeadTurn(connection.db, workspace.id, topic.id, owner.principal, {
         bodyText: 'After archive',

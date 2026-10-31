@@ -4,11 +4,7 @@ import {
   type LeadRuntimeAdapter,
   type LeadRuntimeStore,
 } from '../src/server/lead-turn-runtime'
-import {
-  parseLeadTurnChildrenQuery,
-  parseLeadTurnChildTargetQuery,
-  projectLeadTurnChildrenPage,
-} from '../src/server/lead-turn-children'
+import { projectLeadTurnChildrenPage } from '../src/server/lead-turn-children'
 
 const intentId = '65a15864-a6b7-4c9c-9be3-cde31d9b3b8d'
 const scope = { workspaceId: 'workspace', intentId, userId: 'owner' }
@@ -349,53 +345,9 @@ test('mapping or retained lineage change during a read withholds the page', asyn
   }
 })
 
-test('cursor/query parser accepts only one complete bounded page selector', () => {
-  const cursor = { acceptedAt: child().acceptedAt, delegationId: child().delegationId }
-  expect(parseLeadTurnChildrenQuery(new URLSearchParams())).toEqual({})
-  expect(
-    parseLeadTurnChildrenQuery(
-      new URLSearchParams({
-        limit: '256',
-        afterAcceptedAt: cursor.acceptedAt,
-        afterDelegationId: cursor.delegationId,
-      })
-    )
-  ).toEqual({ limit: 256, after: cursor })
-  for (const query of [
-    'limit=0',
-    'limit=257',
-    'limit=1.5',
-    'limit=01',
-    'limit=1&limit=2',
-    'afterSequence=1',
-    'dispatchId=x',
-    'afterAcceptedAt=2026-10-17T00:00:00Z',
-    'afterDelegationId=bad',
-    'afterAcceptedAt=bad&afterDelegationId=bad',
-  ])
-    expect(parseLeadTurnChildrenQuery(new URLSearchParams(query))).toBeNull()
-})
-
 test('page decoder refuses repeat cursors, out-of-order pages, and excess requested page size', () => {
   const cursor = { acceptedAt: child().acceptedAt, delegationId: child().delegationId }
   expect(() => projectLeadTurnChildrenPage(page(), { after: cursor })).toThrow()
   expect(() => projectLeadTurnChildrenPage(page([child(1), child(0)]), {})).toThrow()
   expect(() => projectLeadTurnChildrenPage(page([child(0), child(1)]), { limit: 1 })).toThrow()
-})
-
-test('one-child target query refuses duplicate selectors, paging and caller authority fields', () => {
-  const delegationId = `dlg_${'1'.repeat(26)}`
-  expect(
-    parseLeadTurnChildTargetQuery(new URLSearchParams({ targetDelegationId: delegationId }))
-  ).toBe(delegationId)
-  for (const query of [
-    '',
-    'targetDelegationId=invalid',
-    `targetDelegationId=${delegationId}&targetDelegationId=${delegationId}`,
-    `targetDelegationId=${delegationId}&limit=1`,
-    `targetDelegationId=${delegationId}&nativeSessionId=claimed`,
-    `targetDelegationId=${delegationId}&observedGeneration=1`,
-    `targetDelegationId=${delegationId}&dispatchId=claimed`,
-  ])
-    expect(parseLeadTurnChildTargetQuery(new URLSearchParams(query))).toBeNull()
 })

@@ -62,7 +62,6 @@ export const CLEANUP_REFUSAL = {
   // Two reclaimers could reach for the same stale record, and nothing here can
   // prove which of them is entitled to it.
   unsafeArbitration: 'unsafe-arbitration',
-  freshRequired: 'fresh-resource-required',
 }
 
 /** The states a lease can be in. */
@@ -799,7 +798,6 @@ export function claimSharedResource({
   // been read and before it is moved aside, so a test can let a second
   // reclaimer finish in between.
   afterClaimRead = null,
-  freshOnly = false,
 }) {
   // The lock is held for the whole operation, so the record on disk is only
   // ever changed by the process that holds it. That is what makes the
@@ -819,7 +817,6 @@ export function claimSharedResource({
       now,
       isProcessAlive,
       afterClaimRead,
-      freshOnly,
     })
   } finally {
     releaseLock({ directory, resourceKey, token: lock.record.token })
@@ -838,7 +835,6 @@ function claimUnderLock({
   now,
   isProcessAlive,
   afterClaimRead,
-  freshOnly,
 }) {
   const path = claimPath(directory, resourceKey)
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -854,8 +850,6 @@ function claimUnderLock({
         return { decision: 'refused', reason: CLEANUP_REFUSAL.uncertain, claim: null }
       }
     }
-    if (freshOnly && raw !== null)
-      return { decision: 'refused', reason: CLEANUP_REFUSAL.freshRequired, claim: existing }
     if (existing) {
       const state = classifyClaim(existing, { isProcessAlive })
       if (state === CLAIM_STATE.active) {
@@ -1054,7 +1048,6 @@ export function claimResource({
   owner,
   now = Date.now,
   isProcessAlive = UNKNOWN_LIVENESS_IS_ALIVE,
-  freshOnly = false,
 }) {
   const lock = acquireLeaseLock(directory, runId, { attempts: 60, sleepMs: 5 })
   if (!lock.acquired) return { decision: 'refused', reason: lock.reason, lease: null }
@@ -1067,31 +1060,19 @@ export function claimResource({
       owner,
       now,
       isProcessAlive,
-      freshOnly,
     })
   } finally {
     releaseLeaseLock(directory, runId, lock.token)
   }
 }
 
-function claimLeaseUnderLock({
-  directory,
-  runId,
-  mode,
-  identity,
-  owner,
-  now,
-  isProcessAlive,
-  freshOnly,
-}) {
+function claimLeaseUnderLock({ directory, runId, mode, identity, owner, now, isProcessAlive }) {
   const existing = readLeaseSafely(directory, runId)
   if (existing === UNREADABLE) {
     // The run's own record cannot be read. Its ownership is unknown, and an
     // unknown owner is never overwritten.
     return { decision: 'refused', reason: CLEANUP_REFUSAL.uncertain, lease: null }
   }
-  if (freshOnly && existing)
-    return { decision: 'refused', reason: CLEANUP_REFUSAL.freshRequired, lease: existing }
   if (existing) {
     const state = classifyLease(existing, { isProcessAlive, expectedIdentity: identity })
     if (state === LEASE_STATE.foreign) {
@@ -1606,7 +1587,6 @@ export function reconcileLeases({
   identity,
   now = Date.now,
   retentionMs = DEFAULT_LEASE_RETENTION_MS,
-  pruneSettled = true,
   isProcessAlive = UNKNOWN_LIVENESS_IS_ALIVE,
 } = {}) {
   const { leases, unreadable } = scanLeases(directory)
@@ -1629,9 +1609,7 @@ export function reconcileLeases({
       own: false,
     })
   }
-  const pruned = pruneSettled
-    ? pruneSettledLeases({ directory, now, retentionMs, isProcessAlive })
-    : []
+  const pruned = pruneSettledLeases({ directory, now, retentionMs, isProcessAlive })
   return {
     runId,
     identity: identity?.label ?? null,

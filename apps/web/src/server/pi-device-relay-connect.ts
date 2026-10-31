@@ -43,7 +43,7 @@ export async function handlePiDeviceRelayConnect(
       resolved = node ? { keyId, runtimeNodeRefId: node.runtimeNodeRefId } : undefined
       return runtimeNodeServiceTrust(async () => node)(keyId)
     }
-    const verify = createLeadProductServiceVerifier({}, now, PI_DEVICE_RELAY_AUDIENCE, resolve)
+    const verify = createLeadProductServiceVerifier(resolve, PI_DEVICE_RELAY_AUDIENCE, now)
     if (!(await verify(request, workspaceId, CONTROL_PLANE_SERVICE_PRINCIPAL_ID)) || !resolved)
       return refused()
     const expiresAt = verifiedExpiry(request)

@@ -1,10 +1,6 @@
 import {
   parsePiDeviceRelayFrame,
-  parsePiDeviceRelayRequest,
   parsePiDeviceRelayResponse,
-  PI_DEVICE_RELAY_HEADERS,
-  PI_DEVICE_RELAY_MAX_BODY,
-  PI_DEVICE_RELAY_PATHS,
   PI_DEVICE_RELAY_TIMEOUT_MS,
   PI_RELAY_CONTENT_KEY_VERSIONS,
   PI_RELAY_SESSION_APPROVAL_LIMIT,
@@ -14,8 +10,6 @@ import {
   parsePiRelaySessionApproval,
   parsePiRelaySessionApprovalRequest,
   type PiDeviceRelayFrame,
-  type PiDeviceRelayPath,
-  type PiDeviceRelayRequest,
   type PiRelayContentKeyWrap,
   type PiRelaySessionApproval,
 } from '@adea-ai/types/pi-device-relay'
@@ -23,7 +17,8 @@ import {
 /**
  * The Pi device relay's routing core (see `@adea-ai/types/pi-device-relay`). One relay object per
  * Control Plane workspace holds the socket of the machine that serves that workspace's Pi turns.
- * It forwards one request frame at a time per id and resolves it with the machine's response frame.
+ * It forwards one sealed envelope or keyring frame at a time per id and resolves it with the
+ * machine's response frame.
  * Nothing here stores or logs a frame: frames live only in memory until answered.
  */
 
@@ -264,14 +259,6 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   }
 }
 
-/** The relay was never handed the request: no machine serves this workspace right now. */
-export class PiDeviceOffline extends Error {
-  constructor() {
-    super('PI_DEVICE_OFFLINE')
-    this.name = 'PiDeviceOffline'
-  }
-}
-
 /** The parts of a Durable Object namespace the worker uses. */
 export interface RelayNamespace {
   idFromName(name: string): unknown
@@ -286,57 +273,8 @@ export function relayStub(namespace: RelayNamespace, workspaceId: string) {
 }
 
 /**
- * A `fetch` for the Control Plane SDK that carries each call to the workspace's machine. It throws
- * `PiDeviceOffline` only when nothing was delivered; any other failure is an ordinary error.
- */
-export function piDeviceRelayFetch(namespace: RelayNamespace, workspaceId: string): typeof fetch {
-  const relayFetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(input instanceof Request ? input.url : String(input))
-    const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
-    const path = url.pathname as PiDeviceRelayPath
-    if (method !== 'POST' || url.search || !PI_DEVICE_RELAY_PATHS.includes(path))
-      throw new Error('PI_DEVICE_RELAY_REQUEST_REFUSED')
-    const source = new Headers(init?.headers ?? (input instanceof Request ? input.headers : {}))
-    const headers: Record<string, string> = {}
-    for (const name of PI_DEVICE_RELAY_HEADERS) {
-      const value = source.get(name)
-      if (value !== null) headers[name] = value
-    }
-    const body = typeof init?.body === 'string' ? init.body : ''
-    if (body.length > PI_DEVICE_RELAY_MAX_BODY) throw new Error('PI_DEVICE_RELAY_REQUEST_REFUSED')
-    const frame: PiDeviceRelayRequest = {
-      type: 'request',
-      id: crypto.randomUUID().replaceAll('-', ''),
-      path,
-      headers,
-      body,
-    }
-    const response = await relayStub(namespace, workspaceId).fetch(
-      new Request(`${RELAY_ORIGIN}/forward`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(frame),
-        ...(init?.signal ? { signal: init.signal } : {}),
-      })
-    )
-    if (response.status === 409) throw new PiDeviceOffline()
-    if (response.status !== 200) throw new Error('PI_DEVICE_RELAY_UNAVAILABLE')
-    const answer = parsePiDeviceRelayResponse(await response.text())
-    if (!answer || answer.id !== frame.id) throw new Error('PI_DEVICE_RELAY_UNAVAILABLE')
-    return new Response(answer.body, {
-      status: answer.status,
-      headers: { 'content-type': 'application/json' },
-    })
-  }
-  return relayFetch as typeof fetch
-}
-
-/** The base URL the SDK addresses when calls go through the relay; it is never resolved. */
-export const PI_DEVICE_RELAY_BASE_URL = `${RELAY_ORIGIN}/`
-
-/**
  * The relay object's HTTP surface. `/connect` accepts a machine's socket (the worker has already
- * verified the machine); `/forward` sends one request frame and answers with the response frame,
+ * verified the machine); `/envelope` sends one sealed envelope and answers with the response frame,
  * or 409 when no machine is connected and nothing was sent. `/keyring` and `/session-approvals`
  * keep the public sender keyring and the sessions' approval requests; the worker names the
  * principal, having already checked who is asking.
@@ -415,11 +353,6 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
         status: (await hub.closeSessionApproval(principalId, requestId)) ? 204 : 404,
       })
     }
-  }
-  if (url.pathname === '/forward' && request.method === 'POST') {
-    const frame = parsePiDeviceRelayRequest(await request.text())
-    if (!frame) return new Response(null, { status: 400 })
-    return answered(frame.id, await hub.forward(frame))
   }
   return new Response(null, { status: 404 })
 }

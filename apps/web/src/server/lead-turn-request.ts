@@ -8,8 +8,10 @@ export function parseLeadTurnMode(body: Record<string, unknown>): 'lead' | 'hist
     'artifactIds',
     'bodyContentRefId',
     'bodyText',
+    'bodySealed',
     'handoffTarget',
     'mentions',
+    'messageId',
     'requestedModelSelections',
   ])
   return Object.keys(body).every((key) => allowed.has(key)) ? 'lead' : null

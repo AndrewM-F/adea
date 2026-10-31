@@ -16,7 +16,6 @@ import {
   workspaceMemberships,
 } from '@adea-ai/db'
 import { createLeadTurnProduct } from '../../../../apps/web/src/server/lead-turn-product.ts'
-import { createConfiguredLeadTurnDependencies } from '../../../../apps/web/src/server/lead-turn-composition.ts'
 import { timelineCompositionFixture } from '../../../../apps/web/test/helpers/lead-timeline-composition-fixture.ts'
 
 if (!process.env.DATABASE_URL) throw new Error('Owned restricted database required')
@@ -157,18 +156,6 @@ try {
   await assert.rejects(() => product.status(scope), /unavailable/)
   assert.equal((await channelRows()).length, 2)
   assert.equal(cp.calls.filter((call) => call.method === 'dispatchPiDurableLead').length, 1)
-  let resolved = false
-  assert.deepEqual(
-    await createConfiguredLeadTurnDependencies({
-      environment: {},
-      resolveControlPlaneScope: async () => {
-        resolved = true
-        return { workspaceId: mapped.controlPlaneWorkspaceId }
-      },
-    }),
-    {}
-  )
-  assert.equal(resolved, false)
   console.log(
     JSON.stringify({
       schemaVersion: 'adea-timeline-publication-proof/v1',

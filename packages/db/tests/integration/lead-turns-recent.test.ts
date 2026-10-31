@@ -1,0 +1,88 @@
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { ensureWorkspaceLead } from '../../src/agents'
+import { createDatabase, type DatabaseConnection } from '../../src/connection'
+import { createDirectAgentTopic } from '../../src/conversations'
+import { createTemporaryUserSession } from '../../src/identity'
+import {
+  createLeadTurn,
+  getLatestLeadTurnForChannel,
+  listRecentLeadTurnsForChannel,
+} from '../../src/lead-turns'
+import { createWorkspaceWithOwner } from '../../src/workspaces'
+
+// The Agent view's threads panel lists the turns each conversation started, newest first.
+const databaseUrl = process.env.DATABASE_URL
+describe.skipIf(!databaseUrl)('recent lead turns in a channel', () => {
+  let connection: DatabaseConnection
+  beforeAll(() => {
+    connection = createDatabase(databaseUrl!)
+  })
+  afterAll(() => connection.close())
+
+  const session = () =>
+    createTemporaryUserSession(connection.db, {
+      credentialDigest: crypto.randomUUID(),
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+
+  test('a member reads the newest turns first, bounded by the limit; an outsider reads none', async () => {
+    const owner = await session()
+    const { workspace } = await createWorkspaceWithOwner(connection.db, {
+      name: 'Recent lead turns',
+      owner: owner.principal,
+      idempotencyKey: crypto.randomUUID(),
+    })
+    const lead = await ensureWorkspaceLead(connection.db, workspace.id, owner.principal)
+    const topic = await createDirectAgentTopic(
+      connection.db,
+      workspace.id,
+      lead.id,
+      owner.principal,
+      { title: 'Recent', idempotencyKey: crypto.randomUUID() }
+    )
+    const intents: string[] = []
+    for (const bodyText of ['first', 'second', 'third']) {
+      const admitted = await createLeadTurn(
+        connection.db,
+        workspace.id,
+        topic.id,
+        owner.principal,
+        { bodyText, idempotencyKey: crypto.randomUUID() }
+      )
+      intents.push(admitted.leadTurn.intentId)
+    }
+
+    const recent = await listRecentLeadTurnsForChannel(
+      connection.db,
+      workspace.id,
+      topic.id,
+      owner.principal,
+      2
+    )
+    expect(recent.map((turn) => turn.intentId)).toEqual([intents[2], intents[1]])
+    expect(
+      (
+        await listRecentLeadTurnsForChannel(
+          connection.db,
+          workspace.id,
+          topic.id,
+          owner.principal,
+          20
+        )
+      ).map((turn) => turn.intentId)
+    ).toEqual(intents.toReversed())
+    expect(
+      (await getLatestLeadTurnForChannel(connection.db, workspace.id, topic.id, owner.principal))
+        ?.intentId
+    ).toBe(intents[2])
+
+    for (const limit of [0, 21, 1.5])
+      await expect(
+        listRecentLeadTurnsForChannel(connection.db, workspace.id, topic.id, owner.principal, limit)
+      ).rejects.toThrow('LEAD_TURN_LIMIT_INVALID')
+    const outsider = await session()
+    await expect(
+      listRecentLeadTurnsForChannel(connection.db, workspace.id, topic.id, outsider.principal, 20)
+    ).rejects.toThrow()
+  })
+})

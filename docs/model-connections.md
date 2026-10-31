@@ -1,27 +1,23 @@
 # Model metadata and explicit payer disclosure
 
-The workspace model metadata route uses the existing Adea principal and signed
-Control Plane credential pathways. It never accepts a reusable provider secret,
-runtime authority, caller-selected target, payer assertion or spending grant.
-Connection metadata is separate from connector credential administration.
+Model connections live on the workspace's main machine, beside the provider keys.
+A browser or phone reaches them only over the end-to-end device relay, once the
+main machine approved that session: Adea's server carries sealed envelopes and
+never reads, proxies or stores model metadata. The machine's Pi host never accepts
+a reusable provider secret, runtime authority, caller-selected target, payer
+assertion or spending grant. Connection metadata is separate from connector
+credential administration.
 
 `@adea-ai/api-client/model-connections` defines the product DTOs and a structural
-`AgentHqModelConnectionsClient` interface. The existing `AgentHqApiClient`
-implements registration/revocation, list, role defaults/get/set, selection
-preparation and funding reads.
+`AgentHqModelConnectionsClient` interface. `AgentHqApiClient` implements it over
+the relay (`createRelayModelConnections`): registration/revocation, list, role
+defaults/get/set, selection preparation and funding reads. A session whose relay
+is not approved has no model connections to reach and gets
+`MachineNotConnectedError`.
 `@adea-ai/data/model-connections` provides workspace-scoped reactive query and
 mutation hooks. Updating defaults uses the accepted revision and idempotency key;
 lead, child and direct choices remain independent. A missing choice does not
 inherit another role's model or take over a direct/native session.
-
-`POST /api/workspaces/:workspaceId/model-connections` accepts the strict
-`{action,input}` product envelope. The actions are `list`, `defaults.get`,
-`defaults.set`, `selection.resolve`, `funding.get`, `connections.create` and
-`connections.revoke`. Reads require workspace membership. All metadata mutations
-additionally require `workspace.update` at request and publication boundaries. Response
-publication rechecks workspace authorization, and all responses use private,
-no-store caching. Selection resolution prepares immutable metadata; it does not
-invoke a model, spend funds, acquire a credential lease or admit execution.
 
 Registration takes only `credentialRef`, `credentialRevision` and an idempotency
 key. The reference is the existing cloud-credential metadata's canonical
@@ -34,21 +30,6 @@ metadata. The product mutation response strips credential/grant/owner internals
 and returns no assessed models. Create/revoke mutations invalidate the current
 workspace's inventory and defaults; only a subsequent qualified inventory read
 can supply model readiness.
-
-## Public SDK and host activation
-
-The server probes the actual installed public SDK's seven model operation
-descriptors, request/response schemas and corresponding client methods. It uses
-those exported schemas and methods exclusively. Older versions remain inactive;
-there is no fabricated API implementation or raw HTTP fallback. SDK 1.18.1
-exports all seven operations.
-
-Host composition must independently supply a qualified execution target
-(`PI_DURABLE_LEAD_ENABLED` with `PI_DURABLE_LEAD_TARGET`). Browser requests
-cannot supply or qualify one. Without a target, list/defaults explicitly return
-`availability: unavailable` and selection preparation fails closed. No
-live-provider qualification, credential configuration, access change or
-production activation is claimed.
 
 ## Refused lead checks keep their reason
 

@@ -2,62 +2,6 @@ import { createHash } from 'node:crypto'
 import type { CurrentLeadTurnProduct } from '@adea-ai/db'
 import { canonicalJson, isRecord } from './control-plane-client'
 
-export type LeadProductReaderDependencies = Readonly<{
-  verify(request: Request, workspaceId: string, principalId: string): Promise<boolean>
-  withCurrent(
-    workspaceId: string,
-    intentId: string,
-    disclose: (product: CurrentLeadTurnProduct) => Promise<Response>
-  ): Promise<Response | undefined>
-  /** Explicit operator policy, never a credential grant or automatic renewal. */
-  lifetimeMs: number
-  now?: () => number
-}>
-const unavailable = () =>
-  Response.json(
-    { code: 'LEAD_PRODUCT_UNAVAILABLE' },
-    {
-      status: 404,
-      headers: { 'cache-control': 'private, no-store' },
-    }
-  )
-async function readSelectors(request: Request) {
-  const reader = request.body?.getReader()
-  if (!reader) return null
-  let length = 0
-  const chunks: Uint8Array[] = []
-  try {
-    while (true) {
-      const result = await reader.read()
-      if (result.done) break
-      length += result.value.byteLength
-      if (length > 4096) {
-        await reader.cancel()
-        return null
-      }
-      chunks.push(result.value)
-    }
-    const data: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
-    if (
-      !isRecord(data) ||
-      Object.keys(data).toSorted().join(',') !== 'intentId,principalId,workspaceId' ||
-      typeof data.workspaceId !== 'string' ||
-      !/^wsp_[0-9A-HJKMNP-TV-Z]{26}$/.test(data.workspaceId) ||
-      typeof data.intentId !== 'string' ||
-      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
-        data.intentId
-      ) ||
-      typeof data.principalId !== 'string' ||
-      !/^svc_[a-z][a-z0-9-]{0,59}$/.test(data.principalId)
-    )
-      return null
-    return { workspaceId: data.workspaceId, intentId: data.intentId, principalId: data.principalId }
-  } catch {
-    return null
-  } finally {
-    reader.releaseLock()
-  }
-}
 const fenceReasons: ReadonlySet<string> = new Set(['operator_intervention', 'rollback_cohort'])
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const operatorIdPattern = /^[a-z0-9][a-z0-9._:-]{0,127}$/
@@ -139,22 +83,9 @@ function scopeRefFor(product: CurrentLeadTurnProduct): string {
 }
 
 /**
- * The v2 retained pins, read from the same canonical product that signed evidence uses. The original admission
- * actor is the cancel binding, not the fence actor. The principal is the one the service proof verified.
- */
-function fencePins(product: CurrentLeadTurnProduct, verifiedPrincipalId: string) {
-  return {
-    authorityRevision: product.channelVersion,
-    canonicalActorPrincipalId: `user:${product.actorUserId}`,
-    scopeRef: scopeRefFor(product),
-    allowedPrincipalIds: [verifiedPrincipalId],
-  }
-}
-
-/**
- * The admitted turn's intent evidence for an unfenced, dispatchable product while its lifetime
- * lasts, or undefined. The audience is the reader's to set: the Control Plane service it verified,
- * or the machine itself when a session hands the intent over the device relay.
+ * The admitted turn's intent evidence for an unfenced, dispatchable product with a sealed prompt,
+ * while its lifetime lasts, or undefined. A session hands it to the machine over the device relay,
+ * and the machine sets the audience.
  */
 export function leadIntentEvidence(
   product: CurrentLeadTurnProduct,
@@ -163,7 +94,9 @@ export function leadIntentEvidence(
 ) {
   const createdAt = Date.parse(product.intentCreatedAt)
   const expiresAt = createdAt + lifetimeMs
-  if (!Number.isFinite(createdAt) || createdAt > now || expiresAt <= now) return undefined
+  const sealedPrompt = product.sealedPrompt
+  if (!sealedPrompt || !Number.isFinite(createdAt) || createdAt > now || expiresAt <= now)
+    return undefined
   const actor = `user:${product.actorUserId}`
   return {
     schemaVersion: 'pi-lead-intent/v1' as const,
@@ -176,96 +109,17 @@ export function leadIntentEvidence(
     canonicalActorPrincipalId: actor,
     scopeRef: scopeRefFor(product),
     expiresAt: new Date(expiresAt).toISOString(),
-    // A sealed prompt goes to the user's machine as sealed; only the machine opens it.
-    ...(product.sealedPrompt
-      ? {
-          sealedPrompt: {
-            ckv: product.sealedPrompt.ckv,
-            nonce: product.sealedPrompt.nonce,
-            ciphertext: product.sealedPrompt.ciphertext,
-          },
-        }
-      : { prompt: product.prompt }),
+    // The prompt goes to the user's machine sealed; only the machine opens it.
+    sealedPrompt: {
+      ckv: sealedPrompt.ckv,
+      nonce: sealedPrompt.nonce,
+      ciphertext: sealedPrompt.ciphertext,
+    },
     profileId: product.profileId,
     profileVersion: product.profileVersion,
     profileRevision: product.profileRevision,
     ...(product.requestedModelSelections
       ? { requestedModelSelections: product.requestedModelSelections }
       : {}),
-  }
-}
-
-/** Authenticated private service read. The browser cannot supply actor, profile, selection or grants. */
-export function createLeadProductReaderHandler(dependencies: LeadProductReaderDependencies) {
-  return async (request: Request): Promise<Response> => {
-    try {
-      if (
-        request.method !== 'POST' ||
-        !Number.isSafeInteger(dependencies.lifetimeMs) ||
-        dependencies.lifetimeMs < 60_000 ||
-        dependencies.lifetimeMs > 300_000
-      )
-        return unavailable()
-      const selectors = await readSelectors(request)
-      if (
-        !selectors ||
-        !(await dependencies.verify(request, selectors.workspaceId, selectors.principalId))
-      )
-        return unavailable()
-      const response = await dependencies.withCurrent(
-        selectors.workspaceId,
-        selectors.intentId,
-        async (product) => {
-          if (
-            product.controlPlaneWorkspaceId !== selectors.workspaceId ||
-            product.intentId !== selectors.intentId ||
-            // The current CP contract has one execution/model/tool workspace.
-            // An enlistment permits group participation, not host execution
-            // authority over a foreign Agent's source workspace.
-            product.agentWorkspaceId !== product.workspaceId
-          )
-            return unavailable()
-          // Canonical product locks remain held across final service verification and response construction.
-          if (!(await dependencies.verify(request, selectors.workspaceId, selectors.principalId)))
-            return unavailable()
-          // Fail closed before any branch: a fence must be well formed, not from the future, and agree with
-          // dispatchPermitted. A product with no fence is refused unless dispatch is explicitly permitted.
-          const now = dependencies.now?.() ?? Date.now()
-          const fence = readFenceEnvelope(product, now)
-          if (fence === undefined) return unavailable()
-          // A fenced admission is not admissible. The v2 body carries the requested identity, the validated fence
-          // facts and the retained-pin fields that observe and actor-bound cancel need. It has no prompt, profile
-          // or message content, so no prepare, dispatch, resume or publication can be built from it.
-          if (fence) {
-            const pins = fencePins(product, selectors.principalId)
-            return Response.json(
-              {
-                schemaVersion: 'pi-lead-intent-fence/v2',
-                intentId: selectors.intentId,
-                workspaceId: selectors.workspaceId,
-                dispatchPermitted: false,
-                rollbackFence: fence,
-                authorityRevision: pins.authorityRevision,
-                canonicalActorPrincipalId: pins.canonicalActorPrincipalId,
-                scopeRef: pins.scopeRef,
-                allowedPrincipalIds: pins.allowedPrincipalIds,
-              },
-              { headers: { 'cache-control': 'private, no-store' } }
-            )
-          }
-          const intent = leadIntentEvidence(product, dependencies.lifetimeMs, now)
-          // A hosted reader reads prompts in the clear; a sealed prompt is never served here.
-          if (!intent || !('prompt' in intent) || typeof intent.prompt !== 'string')
-            return unavailable()
-          return Response.json(
-            { ...intent, allowedPrincipalIds: [selectors.principalId] },
-            { headers: { 'cache-control': 'private, no-store' } }
-          )
-        }
-      )
-      return response ?? unavailable()
-    } catch {
-      return unavailable()
-    }
   }
 }

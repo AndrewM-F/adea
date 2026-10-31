@@ -36,7 +36,6 @@ import {
   RELAY_ASSERTION_LIFETIME_MS,
   RELAY_ROTATE_BEFORE_MS,
   answerRelayEnvelope,
-  answerRelayRequest,
   relayConnectUrl,
   startPiDeviceRelay,
   type RelaySocket,
@@ -346,11 +345,9 @@ const pairing: PiDevicePairing = {
 
 function frame(overrides: Record<string, unknown> = {}) {
   return JSON.stringify({
-    type: 'request',
-    id: 'request-0123456789ab',
-    path: '/v3/pi-durable/lead-dispatches/status',
-    headers: { authorization: 'Bearer adea-signed', 'x-request-id': 'r-1' },
-    body: '{"leadId":"l-1"}',
+    type: 'envelope',
+    id: 'envelope-0123456789ab',
+    envelope: '{"opaque":"sealed"}',
     ...overrides,
   })
 }
@@ -431,7 +428,7 @@ describe('Pi device relay client', () => {
     relay.stop()
   })
 
-  test('forwards allowed frames to the loopback host and answers on the same socket', async () => {
+  test('hands each envelope to the loopback host and answers on the same socket', async () => {
     const seen: Request[] = []
     const host = (async (input: URL, init: RequestInit) => {
       seen.push(new Request(input, init))
@@ -443,18 +440,23 @@ describe('Pi device relay client', () => {
     socket.emit('message', { data: frame() })
     await settle()
     expect(seen).toHaveLength(1)
-    expect(seen[0]!.url).toBe('http://127.0.0.1:3210/v3/pi-durable/lead-dispatches/status')
+    expect(seen[0]!.url).toBe('http://127.0.0.1:3210/v1/relay/envelopes')
     expect(seen[0]!.method).toBe('POST')
-    expect(seen[0]!.headers.get('authorization')).toBe('Bearer adea-signed')
-    expect(await seen[0]!.text()).toBe('{"leadId":"l-1"}')
+    expect(await seen[0]!.text()).toBe('{"opaque":"sealed"}')
     expect(socket.sent.map((text) => JSON.parse(text))).toEqual([
-      { type: 'response', id: 'request-0123456789ab', status: 200, body: '{"state":"running"}' },
+      { type: 'response', id: 'envelope-0123456789ab', status: 200, body: '{"state":"running"}' },
     ])
 
-    // Frames outside the surface are dropped without reaching the host.
+    // Plaintext requests and malformed frames are dropped without reaching the host.
     for (const data of [
-      frame({ path: '/v1/credentials' }),
-      frame({ headers: { cookie: 'x' } }),
+      JSON.stringify({
+        type: 'request',
+        id: 'request-0123456789ab',
+        path: '/v3/pi-durable/lead-dispatches/status',
+        headers: {},
+        body: '{}',
+      }),
+      frame({ extra: 'x' }),
       frame({ id: 'short' }),
       '{not json',
       new Uint8Array([1, 2]),
@@ -464,21 +466,6 @@ describe('Pi device relay client', () => {
     expect(seen).toHaveLength(1)
     expect(socket.sent).toHaveLength(1)
     relay.stop()
-  })
-
-  test('answers an unreachable or oversized host with 502, never the host error', async () => {
-    const down = (async () => {
-      throw new Error('ECONNREFUSED 127.0.0.1:3210 secret-path')
-    }) as unknown as typeof fetch
-    const request = JSON.parse(frame())
-    expect(await answerRelayRequest(request, 'http://127.0.0.1:3210', down)).toEqual({
-      type: 'response',
-      id: 'request-0123456789ab',
-      status: 502,
-      body: '',
-    })
-    const huge = (async () => new Response('x'.repeat(1_048_577))) as unknown as typeof fetch
-    expect((await answerRelayRequest(request, 'http://127.0.0.1:3210', huge)).status).toBe(502)
   })
 
   test('hands sealed envelopes and keyrings to the Pi host unchanged', async () => {
@@ -518,6 +505,16 @@ describe('Pi device relay client', () => {
           { type: 'envelope', id: 'envelope-0123456789ab', envelope },
           'http://127.0.0.1:3210',
           down
+        )
+      ).status
+    ).toBe(502)
+    const huge = (async () => new Response('x'.repeat(1_441_793))) as unknown as typeof fetch
+    expect(
+      (
+        await answerRelayEnvelope(
+          { type: 'envelope', id: 'envelope-0123456789ab', envelope },
+          'http://127.0.0.1:3210',
+          huge
         )
       ).status
     ).toBe(502)

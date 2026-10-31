@@ -13,9 +13,17 @@ import { leadRequestedChoicesKey } from '../../../../packages/workspace-ui/src/r
 import { MessageComposer } from '../../../../packages/workspace-ui/src/message-composer'
 import { LeadTurnControls } from '../../../../packages/workspace-ui/src/lead-turn-controls'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
-import type { ApiModelFundingView } from '@adea-ai/api-client/model-connections'
+import type {
+  AgentHqModelConnectionsClient,
+  ApiModelFundingView,
+} from '@adea-ai/api-client/model-connections'
 
-// Mounted behavior uses scripted metadata/message HTTP; CP and funding are not qualified here.
+async function unscripted(): Promise<never> {
+  throw new Error('Not scripted')
+}
+
+// Mounted behavior uses a scripted machine for model metadata and scripted HTTP for messages; CP
+// and funding are not qualified here.
 function Harness() {
   const [choices, setChoices] = createSignal<LeadRequestedChoices>({})
   const [draft, setDraft] = createSignal('Unsent lead question')
@@ -44,49 +52,8 @@ function Harness() {
   }
   const client = new AgentHqApiClient({
     baseUrl: '/api',
-    fetchImpl: async (input, init) => {
+    fetchImpl: async (_input, init) => {
       const payload = JSON.parse(String(init?.body))
-      if (String(input).endsWith('/model-connections')) {
-        if (payload.action === 'list')
-          return Response.json({
-            availability: 'available',
-            target,
-            canManage: true,
-            connections: ['a', 'b'].map((key) => ({
-              connectionRef: `mconn_${key.repeat(32)}`,
-              revision: 1,
-              provider: 'scripted',
-              accountRef: `account-${key}`,
-              authKind: 'api_key',
-              fundingSource: 'byo_api',
-              status: 'active',
-              models: [
-                {
-                  providerModel: `model-${key}`,
-                  readiness: {
-                    ready,
-                    reasonCode: ready ? 'READY' : 'CONNECTION_REVOKED',
-                    remedy: null,
-                  },
-                },
-              ],
-            })),
-          })
-        if (payload.action === 'selection.resolve') {
-          setResolves((value) => value + 1)
-          return Response.json({
-            selection: {
-              ...payload.input.override,
-              target,
-              provider: 'scripted',
-              authKind: 'api_key',
-              fundingSource: 'byo_api',
-              selectionRef: `msel_${(payload.input.role === 'lead' ? 'a' : 'b').repeat(32)}`,
-              selectionRevision: 1,
-            },
-          })
-        }
-      }
       setPosts((value) => value + 1)
       setSaved(JSON.stringify(payload.requestedModelSelections ?? null))
       admittedLeadSelectionRef = payload.requestedModelSelections?.lead?.selectionRef
@@ -101,6 +68,52 @@ function Harness() {
       })
     },
   })
+  // Model connections live on the workspace's machine; the fixture scripts what it answers.
+  client.useMachineModelConnections('fixture', {
+    listModelConnections: async () => ({
+      availability: 'available',
+      target,
+      canManage: true,
+      connections: ['a', 'b'].map((key) => ({
+        connectionRef: `mconn_${key.repeat(32)}`,
+        revision: 1,
+        provider: 'scripted',
+        accountRef: `account-${key}`,
+        authKind: 'api_key',
+        fundingSource: 'byo_api',
+        status: 'active',
+        models: [
+          {
+            providerModel: `model-${key}`,
+            readiness: {
+              ready,
+              reasonCode: ready ? 'READY' : 'CONNECTION_REVOKED',
+              remedy: null,
+            },
+          },
+        ],
+      })),
+    }),
+    resolveWorkspaceModelSelection: async (_workspaceId, input) => {
+      setResolves((value) => value + 1)
+      return {
+        selection: {
+          ...input.override,
+          target,
+          provider: 'scripted',
+          authKind: 'api_key',
+          fundingSource: 'byo_api',
+          selectionRef: `msel_${(input.role === 'lead' ? 'a' : 'b').repeat(32)}`,
+          selectionRevision: 1,
+        },
+      }
+    },
+    createModelConnection: unscripted,
+    revokeModelConnection: unscripted,
+    getWorkspaceModelDefaults: unscripted,
+    setWorkspaceModelDefaults: unscripted,
+    getModelSelectionFunding: unscripted,
+  } as AgentHqModelConnectionsClient)
   const funding: Extract<ApiModelFundingView, { state: 'ready' }> = {
     schemaVersion: 'model-funding-display/v1',
     workspaceId: 'fixture',

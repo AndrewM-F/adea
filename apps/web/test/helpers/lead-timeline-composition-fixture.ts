@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { SuccessResponseEnvelopeSchema } from '@adea-ai/contracts'
-import { createConfiguredLeadTurnDependencies } from '../../src/server/lead-turn-composition'
+import { PublicContractFixtures, SuccessResponseEnvelopeSchema } from '@adea-ai/contracts'
+import { leadTurnDependencies } from '../../src/server/lead-turn-composition'
 import type { LeadSdkMethod, LeadSdkPort } from '../../src/server/lead-turn-sdk-port'
 
-/** Mock CP transport only; signing and Adea composition use their real implementations. */
+/** The machine's answers are mocked; Adea's composition is the real one. */
 export async function timelineCompositionFixture(input: {
   workspaceId: string
   intentId: string
@@ -42,18 +42,21 @@ export async function timelineCompositionFixture(input: {
     resultContentDigest: `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`,
   }
   const originalPublication = { ...publication }
-  const calls: { method: LeadSdkMethod; body: Record<string, unknown> }[] = []
+  const calls: { method: LeadSdkMethod; parameters: Record<string, unknown> }[] = []
   let denied = false
   let malformed: LeadSdkMethod | undefined
   let envelopeFault: 'request' | 'unknown' | 'missingData' | undefined
   let envelopeFaultMethod: LeadSdkMethod = 'dispatchPiDurableLead'
-  const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])
   const port: LeadSdkPort = {
     supported: true,
     preparationSchema: { parse: (value) => value },
     lookupResponseSchema: { parse: (value) => value },
-    async invoke(method, _credential, body) {
-      calls.push({ method, body })
+  }
+  const { contractVersion, requestId, correlation } = PublicContractFixtures.request
+  const dependencies = leadTurnDependencies(
+    input.workspaceId,
+    async (method, _operation, parameters) => {
+      calls.push({ method, parameters })
       if (method === 'getPiDurableLeadPublication' && denied) throw new Error('denied')
       const funding = { ...prepared, schemaVersion: 'model-funding-display/v1', state: 'ready' }
       const data =
@@ -83,9 +86,7 @@ export async function timelineCompositionFixture(input: {
                     ? {
                         ...binding,
                         events: [],
-                        nextSequence: Number(
-                          (body.parameters as Record<string, unknown>).afterSequence
-                        ),
+                        nextSequence: Number(parameters.afterSequence),
                       }
                     : {
                         ...binding,
@@ -93,9 +94,9 @@ export async function timelineCompositionFixture(input: {
                         replayed: false,
                       }
       const response: Record<string, unknown> = {
-        contractVersion: body.contractVersion,
-        requestId: body.requestId,
-        correlation: body.correlation,
+        contractVersion,
+        requestId,
+        correlation,
         data: method === malformed ? { ...data, schemaVersion: 'wrong' } : data,
       }
       if (method === envelopeFaultMethod && envelopeFault === 'request')
@@ -103,30 +104,9 @@ export async function timelineCompositionFixture(input: {
       if (method === envelopeFaultMethod && envelopeFault === 'unknown')
         response.callerAuthority = 'untrusted'
       if (method === envelopeFaultMethod && envelopeFault === 'missingData') delete response.data
-      // Real installed base envelope grammar only. New lead DTO parsers and actual SDK
-      // transport remain unqualified until #996's released packages are available.
+      // The installed base envelope grammar, as the SDK parses a relayed answer.
       return SuccessResponseEnvelopeSchema.strict().parse(response)
     },
-  }
-  const dependencies = await createConfiguredLeadTurnDependencies(
-    {
-      resolveControlPlaneScope: async () => ({ workspaceId: input.workspaceId }),
-      environment: {
-        PI_DURABLE_LEAD_ENABLED: 'true',
-        PI_DURABLE_LEAD_TARGET: JSON.stringify({
-          location: 'remote_host',
-          harness: 'pi_durable',
-          harnessVersion: '1.1.0',
-          providerBinding: 'pi_durable_models',
-        }),
-        CONTROL_PLANE_SIGNING_KEY: JSON.stringify(
-          await crypto.subtle.exportKey('jwk', pair.privateKey)
-        ),
-        CONTROL_PLANE_SIGNING_KEY_ID: 'synthetic-timeline-key',
-        CONTROL_PLANE_SIGNING_ISSUER: 'https://synthetic.invalid',
-      },
-    },
-    undefined,
     port
   )
   return {

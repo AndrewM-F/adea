@@ -1,27 +1,23 @@
-// The machine's end of the Pi device relay: one outbound WebSocket to Adea, over which Adea sends
-// the Control Plane lead calls for this machine's workspace. Each request frame is forwarded to
-// the loopback Pi host and its answer returned. Nothing listens on the network.
+// The machine's end of the Pi device relay: one outbound WebSocket to Adea. Nothing listens on the
+// network.
 //
-// End-to-end frames carry a sealed envelope from one of the user's approved sessions, or the
-// primary device's signed sender keyring. The client hands each to the Pi host unchanged: it never
-// decrypts an envelope or judges a keyring. The Pi host verifies both.
+// Each frame carries a sealed envelope from one of the user's approved sessions, or the primary
+// device's signed sender keyring. The client hands each to the loopback Pi host unchanged and
+// returns its answer: it never decrypts an envelope or judges a keyring. The Pi host verifies both.
 //
 // The socket is opened with a connect assertion signed by the node key and lives only until that
 // assertion expires, so the client opens the next socket before then; Adea replaces the old one.
-// A dropped socket reconnects with capped backoff. The client enforces the relay's own surface
-// (paths, headers, body bound) a second time, never logs a frame, and holds nothing after a frame
-// is answered. The Pi host still verifies Adea's signed credential on every call.
+// A dropped socket reconnects with capped backoff. The client bounds each answer a second time,
+// never logs a frame, and holds nothing after a frame is answered.
 import {
   PI_DEVICE_RELAY_AUDIENCE,
   PI_DEVICE_RELAY_CONNECT_PATH,
   PI_DEVICE_RELAY_HOST_ENVELOPES_PATH,
   PI_DEVICE_RELAY_HOST_KEYRING_PATH,
-  PI_DEVICE_RELAY_MAX_BODY,
   PI_DEVICE_RELAY_MAX_ENVELOPE,
   PI_DEVICE_RELAY_TIMEOUT_MS,
   parsePiDeviceRelayFrame,
   type PiDeviceRelayFrame,
-  type PiDeviceRelayRequest,
   type PiDeviceRelayResponse,
 } from '../../../../../packages/types/src/pi-device-relay'
 import { signPiDeviceAssertion } from './assertion'
@@ -73,38 +69,9 @@ export function relayConnectUrl(cloudOrigin: string, workspaceId: string): strin
   return url.toString()
 }
 
-/** Answers one request frame from the loopback Pi host. Never throws. */
-export async function answerRelayRequest(
-  request: PiDeviceRelayRequest,
-  hostOrigin: string,
-  fetchImpl: typeof fetch = fetch
-): Promise<PiDeviceRelayResponse> {
-  const failed = (status: number): PiDeviceRelayResponse => ({
-    type: 'response',
-    id: request.id,
-    status,
-    body: '',
-  })
-  try {
-    const response = await fetchImpl(new URL(request.path, hostOrigin), {
-      method: 'POST',
-      headers: { ...request.headers, 'content-type': 'application/json' },
-      body: request.body,
-      redirect: 'manual',
-      signal: AbortSignal.timeout(PI_DEVICE_RELAY_TIMEOUT_MS - 500),
-    })
-    const body = await response.text()
-    if (body.length > PI_DEVICE_RELAY_MAX_BODY || response.status < 200 || response.status > 599)
-      return failed(502)
-    return { type: 'response', id: request.id, status: response.status, body }
-  } catch {
-    return failed(502)
-  }
-}
-
 /** Answers one end-to-end frame from the loopback Pi host's relay routes. Never throws. */
 export async function answerRelayEnvelope(
-  frame: Exclude<PiDeviceRelayFrame, PiDeviceRelayRequest>,
+  frame: PiDeviceRelayFrame,
   hostOrigin: string,
   fetchImpl: typeof fetch = fetch
 ): Promise<PiDeviceRelayResponse> {
@@ -189,18 +156,14 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
     })
     socket.addEventListener('message', (event) => {
       if (socket !== current) return
-      const request = parsePiDeviceRelayFrame(event.data)
-      if (!request) return
+      const frame = parsePiDeviceRelayFrame(event.data)
+      if (!frame) return
       if (inFlight >= RELAY_MAX_IN_FLIGHT) {
-        socket.send(JSON.stringify({ type: 'response', id: request.id, status: 503, body: '' }))
+        socket.send(JSON.stringify({ type: 'response', id: frame.id, status: 503, body: '' }))
         return
       }
       inFlight += 1
-      void (
-        request.type === 'request'
-          ? answerRelayRequest(request, options.hostOrigin, options.fetchImpl)
-          : answerRelayEnvelope(request, options.hostOrigin, options.fetchImpl)
-      )
+      void answerRelayEnvelope(frame, options.hostOrigin, options.fetchImpl)
         .then((response) => {
           // A frame answered after its socket closed is dropped: Adea has already failed it.
           if (socket === current) socket.send(JSON.stringify(response))

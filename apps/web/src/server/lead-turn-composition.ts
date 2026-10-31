@@ -1,22 +1,8 @@
-import { configuredLeadExecutionTarget } from './lead-execution-target'
-import {
-  adminCorrelation,
-  commandEnvelope,
-  isRecord,
-  readEnvelope,
-  scopedAdminCredential,
-  type ControlPlaneHopDependencies,
-} from './control-plane-client'
+import { isRecord } from './control-plane-client'
 import type { ControlPlaneServiceScope } from './control-plane-credential'
 import { LeadRuntimeRefusal, leadReadinessReason } from './lead-runtime-refusal'
 import { createLeadTurnSdkAdapter } from './lead-turn-sdk-adapter'
-import {
-  installedLeadSdkPort,
-  LEAD_CHILD_REMOTE_REFERENCE_CONTRACT_VERSION,
-  LEAD_CHILD_REMOTE_OWNER_CONTRACT_VERSION,
-  type LeadSdkMethod,
-  type LeadSdkPort,
-} from './lead-turn-sdk-port'
+import { installedLeadSdkPort, type LeadSdkMethod, type LeadSdkPort } from './lead-turn-sdk-port'
 import type { LeadTurnProductDependencies } from './lead-turn-product'
 
 /** One lead SDK call: an envelope's method, operation, parameters and the scope it needs. */
@@ -28,65 +14,6 @@ export type LeadSdkCall = (
   key?: string,
   issuedAt?: string
 ) => Promise<unknown>
-
-/** An operator must configure the real CP product/profile/current-authority ports first.
- * This opt-in does not create service grants or install credentials. Missing released APIs stay blocked. */
-export async function createConfiguredLeadTurnDependencies(
-  dependencies: ControlPlaneHopDependencies,
-  request?: Request,
-  port: LeadSdkPort = installedLeadSdkPort
-): Promise<LeadTurnProductDependencies> {
-  const environment = dependencies.environment ?? process.env
-  if (
-    !configuredLeadExecutionTarget(environment) ||
-    !port.supported ||
-    !port.preparationSchema ||
-    !port.lookupResponseSchema
-  )
-    return {}
-  const scope = await dependencies.resolveControlPlaneScope()
-  if (!scope || scope.projectId !== undefined) return {}
-  const correlation = adminCorrelation(request, dependencies.now?.() ?? Date.now())
-  const invoke: LeadSdkCall = async (
-    method,
-    operation,
-    parameters,
-    serviceScope,
-    key,
-    issuedAt
-  ) => {
-    // The publication callback runs with DB locks and must not acquire another pool connection.
-    // Runtime authorization supplies the current mapping; adapter checks it against this captured scope.
-    const credential = await scopedAdminCredential([serviceScope], {
-      ...dependencies,
-      resolveControlPlaneScope: async () => scope,
-    })
-    if (credential.workspaceId !== scope.workspaceId || credential.projectId !== undefined)
-      throw new Error('RUNTIME_RESPONSE_INVALID')
-    const now = dependencies.now?.() ?? Date.now()
-    const body = key
-      ? commandEnvelope(credential, correlation, {
-          operation,
-          idempotencyKey: key,
-          payload: parameters,
-          now,
-          ...(issuedAt ? { issuedAt } : {}),
-        })
-      : readEnvelope(credential, correlation, operation, parameters, now)
-    // Only the existing child-target read opts in; every other envelope retains global 3.0.
-    return port.invoke(
-      method,
-      credential,
-      method === 'getPiDurableLeadChildTarget' && port.childRemoteOwnerSupported
-        ? { ...body, contractVersion: LEAD_CHILD_REMOTE_OWNER_CONTRACT_VERSION }
-        : method === 'getPiDurableLeadChildTarget' && port.childRemoteSessionSupported
-          ? { ...body, contractVersion: LEAD_CHILD_REMOTE_REFERENCE_CONTRACT_VERSION }
-          : body,
-      dependencies
-    )
-  }
-  return leadTurnDependencies(scope.workspaceId, invoke, port, dependencies.now)
-}
 
 /**
  * The lead runtime's adapter and confirmed-start check over `invoke`, for the Control Plane

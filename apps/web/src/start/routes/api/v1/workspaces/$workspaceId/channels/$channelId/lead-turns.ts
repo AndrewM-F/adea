@@ -3,12 +3,12 @@ import { handleLeadTurnRequest } from '../../../../../../../../server/lead-turn-
 import { withRequestScope } from '../../../../../../../../server/request-scope'
 import { handleDesktopWorkspacePreflight } from '../../../../../../../../server/desktop-workspace'
 export const Route = createFileRoute(
-  '/api/v1/workspaces/$workspaceId/lead-turns/$intentId/prepare'
+  '/api/v1/workspaces/$workspaceId/channels/$channelId/lead-turns'
 )({
   server: {
     handlers: {
-      POST: ({ request, params }) =>
-        withRequestScope(() => handleLeadTurnRequest(request, params, 'prepare')),
+      GET: ({ request, params }) =>
+        withRequestScope(() => handleLeadTurnRequest(request, params, 'recent')),
       OPTIONS: ({ request }) => handleDesktopWorkspacePreflight(request),
     },
   },

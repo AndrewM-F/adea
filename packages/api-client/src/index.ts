@@ -1,18 +1,17 @@
 import type { createRelayContent } from './relay-content'
 import type { createRelayLeadTurn } from './relay-lead-turn'
-import {
-  createModelConnectionsAdapter,
-  type AgentHqModelConnectionsClient,
-  type ApiModelConnectionsResponse,
-  type ApiModelDefaultsResponse,
-  type ApiModelDefaultsSetInput,
-  type ApiModelSelectionResolveInput,
-  type ApiModelSelectionResponse,
-  type ApiModelFundingBinding,
-  type ApiModelFundingResponse,
-  type ApiModelConnectionCreateInput,
-  type ApiModelConnectionRevokeInput,
-  type ApiModelConnectionResponse,
+import type {
+  AgentHqModelConnectionsClient,
+  ApiModelConnectionsResponse,
+  ApiModelDefaultsResponse,
+  ApiModelDefaultsSetInput,
+  ApiModelSelectionResolveInput,
+  ApiModelSelectionResponse,
+  ApiModelFundingBinding,
+  ApiModelFundingResponse,
+  ApiModelConnectionCreateInput,
+  ApiModelConnectionRevokeInput,
+  ApiModelConnectionResponse,
 } from './model-connections.js'
 
 import type {
@@ -238,6 +237,7 @@ export type {
   ApiRequestedRoleModelSelections,
   ApiLeadTurnResponse,
   ApiChannelLeadTurnResponse,
+  ApiChannelLeadTurnsResponse,
   ApiLeadTurnProgress,
   ApiLeadTurnProgressResponse,
   LeadTurnRuntimeState,
@@ -253,6 +253,7 @@ import type {
   ApiLeadTurnProgressResponse,
   ApiLeadTurnStatus,
   ApiChannelLeadTurnResponse,
+  ApiChannelLeadTurnsResponse,
 } from './lead-turns'
 
 export type ApiMessageResponse = Readonly<{
@@ -760,6 +761,18 @@ function groupGrantRejections(value: unknown): readonly ApiGroupGrantRejection[]
   return parsed
 }
 
+/**
+ * The workspace's machine is not connected to this session: its relay is not approved yet, or no
+ * main machine serves the workspace. Lead turns and model connections run only there.
+ */
+export class MachineNotConnectedError extends Error {
+  readonly code = 'MACHINE_NOT_CONNECTED'
+  constructor() {
+    super('MACHINE_NOT_CONNECTED')
+    this.name = 'MachineNotConnectedError'
+  }
+}
+
 type RelayLeadTurn = ReturnType<typeof createRelayLeadTurn>
 type RelayContent = ReturnType<typeof createRelayContent>
 const SETTLED_LEAD_STATES = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
@@ -1146,7 +1159,7 @@ export class AgentHqApiClient {
 
   /**
    * Routes a workspace's model metadata to its machine over the device relay, once this session's
-   * relay is approved; null routes it back to Adea.
+   * relay is approved; null leaves the session without them.
    */
   useMachineModelConnections(workspaceId: string, models: AgentHqModelConnectionsClient | null) {
     if (models) this.machineModels.set(workspaceId, models)
@@ -1155,7 +1168,7 @@ export class AgentHqApiClient {
 
   /**
    * Drives a workspace's lead turns on its machine over the device relay, once this session's
-   * relay is approved; null routes them back to Adea.
+   * relay is approved; null leaves the session unable to drive them.
    */
   useMachineLeadTurns(workspaceId: string, turns: RelayLeadTurn | null) {
     if (turns) this.machineLeadTurns.set(workspaceId, turns)
@@ -1189,10 +1202,16 @@ export class AgentHqApiClient {
     return { ...response, message: await this.opened(workspaceId, response.message) }
   }
 
-  /** The machine driver for a turn, with Adea's record of it, when the machine drives it. */
-  private async machineLeadTurn(workspaceId: string, intentId: string) {
+  /** The machine driver for a workspace's lead turns; only an approved session has one. */
+  private leadTurns(workspaceId: string): RelayLeadTurn {
     const turns = this.machineLeadTurns.get(workspaceId)
-    if (!turns) return null
+    if (!turns) throw new MachineNotConnectedError()
+    return turns
+  }
+
+  /** The machine driver for a turn, with Adea's record of it. */
+  private async machineLeadTurn(workspaceId: string, intentId: string) {
+    const turns = this.leadTurns(workspaceId)
     const { leadTurn } = await this.recordedLeadTurn(workspaceId, intentId)
     return { turns, leadTurn }
   }
@@ -1203,51 +1222,51 @@ export class AgentHqApiClient {
     )
   }
 
+  /** Model connections live on the workspace's machine, beside its provider keys. */
   private models(workspaceId: string): AgentHqModelConnectionsClient {
-    return (
-      this.machineModels.get(workspaceId) ??
-      createModelConnectionsAdapter((path, init) => this.request(path, init))
-    )
+    const models = this.machineModels.get(workspaceId)
+    if (!models) throw new MachineNotConnectedError()
+    return models
   }
 
   /** Model metadata remains separate from connector credentials and execution admission. */
-  createModelConnection(
+  async createModelConnection(
     workspaceId: string,
     input: ApiModelConnectionCreateInput
   ): Promise<ApiModelConnectionResponse> {
     return this.models(workspaceId).createModelConnection(workspaceId, input)
   }
 
-  revokeModelConnection(
+  async revokeModelConnection(
     workspaceId: string,
     input: ApiModelConnectionRevokeInput
   ): Promise<ApiModelConnectionResponse> {
     return this.models(workspaceId).revokeModelConnection(workspaceId, input)
   }
 
-  listModelConnections(workspaceId: string): Promise<ApiModelConnectionsResponse> {
+  async listModelConnections(workspaceId: string): Promise<ApiModelConnectionsResponse> {
     return this.models(workspaceId).listModelConnections(workspaceId)
   }
 
-  getWorkspaceModelDefaults(workspaceId: string): Promise<ApiModelDefaultsResponse> {
+  async getWorkspaceModelDefaults(workspaceId: string): Promise<ApiModelDefaultsResponse> {
     return this.models(workspaceId).getWorkspaceModelDefaults(workspaceId)
   }
 
-  setWorkspaceModelDefaults(
+  async setWorkspaceModelDefaults(
     workspaceId: string,
     input: ApiModelDefaultsSetInput
   ): Promise<ApiModelDefaultsResponse> {
     return this.models(workspaceId).setWorkspaceModelDefaults(workspaceId, input)
   }
 
-  resolveWorkspaceModelSelection(
+  async resolveWorkspaceModelSelection(
     workspaceId: string,
     input: ApiModelSelectionResolveInput
   ): Promise<ApiModelSelectionResponse> {
     return this.models(workspaceId).resolveWorkspaceModelSelection(workspaceId, input)
   }
 
-  getModelSelectionFunding(
+  async getModelSelectionFunding(
     workspaceId: string,
     input: ApiModelFundingBinding
   ): Promise<ApiModelFundingResponse> {
@@ -2022,28 +2041,11 @@ export class AgentHqApiClient {
 
   async dispatchLeadTurn(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
     const machine = await this.machineLeadTurn(workspaceId, intentId)
-    if (machine) return machine.turns.start(intentId, machine.leadTurn)
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      }
-    )
+    return machine.turns.start(intentId, machine.leadTurn)
   }
 
   async prepareLeadTurn(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
-    const turns = this.machineLeadTurns.get(workspaceId)
-    if (turns) return turns.prepare(intentId)
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/prepare`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      }
-    )
+    return this.leadTurns(workspaceId).prepare(intentId)
   }
 
   async getChannelLeadTurn(
@@ -2055,6 +2057,18 @@ export class AgentHqApiClient {
       targetSessionId === undefined ? '' : `?targetSessionId=${encodeURIComponent(targetSessionId)}`
     return this.request(
       `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/lead-turn${query}`
+    )
+  }
+
+  /** A channel's most recent lead turns, newest first: at most `limit`, and 20 by default. */
+  async getChannelLeadTurns(
+    workspaceId: string,
+    channelId: string,
+    options: Readonly<{ limit?: number }> = {}
+  ): Promise<ApiChannelLeadTurnsResponse> {
+    const query = options.limit === undefined ? '' : `?limit=${options.limit}`
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/lead-turns${query}`
     )
   }
 
@@ -2075,11 +2089,7 @@ export class AgentHqApiClient {
     if (!Number.isSafeInteger(afterSequence) || afterSequence < 0)
       throw new Error('Invalid lead progress cursor')
     const machine = await this.machineLeadTurn(workspaceId, intentId)
-    if (machine?.leadTurn.dispatchId)
-      return machine.turns.progress(intentId, machine.leadTurn, afterSequence)
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/progress?afterSequence=${afterSequence}`
-    )
+    return machine.turns.progress(intentId, machine.leadTurn, afterSequence)
   }
 
   async getLeadTurnChildren(
@@ -2088,18 +2098,7 @@ export class AgentHqApiClient {
     page: ApiLeadTurnChildrenQuery = {}
   ): Promise<ApiLeadTurnChildrenResponse> {
     const machine = await this.machineLeadTurn(workspaceId, intentId)
-    if (machine?.leadTurn.dispatchId)
-      return machine.turns.children(intentId, machine.leadTurn, page)
-    const query = new URLSearchParams()
-    if (page.limit !== undefined) query.set('limit', String(page.limit))
-    if (page.after) {
-      query.set('afterAcceptedAt', page.after.acceptedAt)
-      query.set('afterDelegationId', page.after.delegationId)
-    }
-    const suffix = query.size ? `?${query}` : ''
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/children${suffix}`
-    )
+    return machine.turns.children(intentId, machine.leadTurn, page)
   }
 
   /** Read one selected child's sampled native metadata. This grants no native controls. */
@@ -2111,26 +2110,16 @@ export class AgentHqApiClient {
     if (!/^dlg_[0-9A-HJKMNP-TV-Z]{26}$/.test(delegationId))
       throw new Error('Invalid child delegation')
     const machine = await this.machineLeadTurn(workspaceId, intentId)
-    if (machine?.leadTurn.dispatchId)
-      return machine.turns.childTarget(intentId, machine.leadTurn, delegationId)
-    const query = new URLSearchParams({ targetDelegationId: delegationId })
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/children?${query}`
-    )
+    return machine.turns.childTarget(intentId, machine.leadTurn, delegationId)
   }
 
-  /** Retries retained child delivery to the canonical Adea timeline. */
+  /** Delivers the turn's finished children from the machine to the canonical Adea timeline. */
   async publishLeadTurnChildren(
     workspaceId: string,
     intentId: string
   ): Promise<Readonly<{ published: number }>> {
     const machine = await this.machineLeadTurn(workspaceId, intentId)
-    if (machine?.leadTurn.dispatchId)
-      return machine.turns.publishChildren(intentId, machine.leadTurn)
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/children`,
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }
-    )
+    return machine.turns.publishChildren(intentId, machine.leadTurn)
   }
 
   /** Cancels one child of the lead turn. The lead and every sibling keep running. */
@@ -2142,29 +2131,12 @@ export class AgentHqApiClient {
     if (!/^dlg_[0-9A-HJKMNP-TV-Z]{26}$/.test(delegationId))
       throw new Error('Invalid child delegation')
     const machine = await this.machineLeadTurn(workspaceId, intentId)
-    if (machine?.leadTurn.dispatchId)
-      return machine.turns.childCancel(intentId, machine.leadTurn, delegationId)
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/child-cancel`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ delegationId }),
-      }
-    )
+    return machine.turns.childCancel(intentId, machine.leadTurn, delegationId)
   }
 
   async cancelLeadTurn(workspaceId: string, intentId: string): Promise<ApiLeadTurnResponse> {
     const machine = await this.machineLeadTurn(workspaceId, intentId)
-    if (machine) return machine.turns.cancel(intentId, machine.leadTurn)
-    return this.request(
-      `/v1/workspaces/${encodeURIComponent(workspaceId)}/lead-turns/${encodeURIComponent(intentId)}/cancel`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      }
-    )
+    return machine.turns.cancel(intentId, machine.leadTurn)
   }
 
   async getMessage(workspaceId: string, messageId: string): Promise<ApiMessageResponse> {

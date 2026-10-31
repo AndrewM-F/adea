@@ -178,10 +178,6 @@ export {
   type ControlPlaneScopeIds,
 } from './control-plane-identifiers'
 export {
-  readCurrentExecutionScopeGrant,
-  type CurrentExecutionScopeGrant,
-} from './execution-scope-grants'
-export {
   createContentRef,
   getContentRefForUser,
   updateContentRef,
@@ -509,6 +505,8 @@ export {
   getLatestLeadTurnForTarget,
   getLeadTurnForUser,
   getLatestLeadTurnForChannel,
+  listRecentLeadTurnsForChannel,
+  MAX_RECENT_LEAD_TURNS,
   parseHandoffTarget,
   type HandoffTarget,
 } from './lead-turns'
@@ -520,7 +518,6 @@ export {
 export {
   resolveLeadTurnAuthority,
   readLeadTurnRuntime,
-  authorizeLeadTurnFundingBinding,
   prepareLeadTurnRuntime,
   markLeadTurnDispatchPending,
   observeLeadTurnRuntime,

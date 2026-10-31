@@ -1,5 +1,5 @@
 import 'server-only'
-import { parseLeadTurnChildrenQuery, parseLeadTurnChildTargetQuery } from './lead-turn-children'
+import { MAX_RECENT_LEAD_TURNS } from '@adea-ai/db'
 import { applicationDatabase } from './database'
 import { isConversationUuid } from './conversation-request'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
@@ -10,17 +10,13 @@ import {
   workspaceJsonResponse,
   workspaceUnavailableResponse,
 } from './workspace-response'
-import { configuredLeadTurnProductDependencies, createLeadTurnProduct } from './lead-turn-product'
+import { createLeadTurnProduct } from './lead-turn-product'
 
-export type LeadTurnOperation =
-  | 'prepare'
-  | 'dispatch'
-  | 'status'
-  | 'progress'
-  | 'cancel'
-  | 'latest'
-  | 'children'
-/** Public commands contain no authority, payer, model, project or session fields. */
+export type LeadTurnOperation = 'status' | 'latest' | 'recent'
+/**
+ * Adea's record of a lead turn, a channel's latest, or a channel's most recent turns. The member's
+ * machine runs the turn; its sessions drive it over the relay, so Adea itself never calls the machine.
+ */
 export async function handleLeadTurnRequest(
   request: Request,
   params: Readonly<{ workspaceId: string; intentId?: string; channelId?: string }>,
@@ -30,112 +26,10 @@ export async function handleLeadTurnRequest(
   if (rejected) return rejected
   if (
     !isConversationUuid(params.workspaceId) ||
-    (operation === 'latest'
-      ? !isConversationUuid(params.channelId)
-      : !isConversationUuid(params.intentId))
+    (operation === 'status'
+      ? !isConversationUuid(params.intentId)
+      : !isConversationUuid(params.channelId))
   )
-    return workspaceUnavailableResponse(request)
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
-  const mutation = ['prepare', 'dispatch', 'cancel'].includes(operation)
-  if (
-    !(
-      await authorizeWorkspace(
-        resolution.principal,
-        mutation ? 'runtime.invoke' : 'workspace.read',
-        params.workspaceId
-      )
-    ).allowed
-  )
-    return workspaceUnavailableResponse(request)
-  if (mutation) {
-    try {
-      const text = await request.text()
-      if (text.length > 512) return workspaceInvalidRequestResponse(request)
-      const body = JSON.parse(text)
-      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length)
-        return workspaceInvalidRequestResponse(request)
-    } catch {
-      return workspaceInvalidRequestResponse(request)
-    }
-  }
-  const url = new URL(request.url)
-  const afterSequence = Number(url.searchParams.get('afterSequence') ?? 0)
-  const targetSessionId = url.searchParams.get('targetSessionId') ?? undefined
-  if (
-    targetSessionId !== undefined &&
-    (operation !== 'latest' || !targetSessionId.trim() || targetSessionId.trim().length > 256)
-  )
-    return workspaceInvalidRequestResponse(request)
-  const childTargetDelegationId =
-    operation === 'children' && url.searchParams.has('targetDelegationId')
-      ? parseLeadTurnChildTargetQuery(url.searchParams)
-      : undefined
-  if (childTargetDelegationId === null) return workspaceInvalidRequestResponse(request)
-  const childrenQuery =
-    operation === 'children' && childTargetDelegationId === undefined
-      ? parseLeadTurnChildrenQuery(url.searchParams)
-      : undefined
-  if (operation === 'children' && childrenQuery === null)
-    return workspaceInvalidRequestResponse(request)
-  if (
-    (operation === 'progress' && (!Number.isSafeInteger(afterSequence) || afterSequence < 0)) ||
-    (operation !== 'children' &&
-      [...url.searchParams.keys()].some(
-        (key) =>
-          (operation !== 'progress' || key !== 'afterSequence') &&
-          (operation !== 'latest' || key !== 'targetSessionId')
-      ))
-  )
-    return workspaceInvalidRequestResponse(request)
-  try {
-    const database = applicationDatabase()
-    const service = createLeadTurnProduct(
-      database,
-      await configuredLeadTurnProductDependencies(database, params.workspaceId, request)
-    )
-    const scope = {
-      workspaceId: params.workspaceId,
-      intentId: params.intentId!,
-      userId: resolution.principal.userId,
-    }
-    const payload =
-      operation === 'latest'
-        ? {
-            leadTurn:
-              targetSessionId === undefined
-                ? await service.latest(params.workspaceId, params.channelId!, scope.userId)
-                : await service.latestForTarget(
-                    params.workspaceId,
-                    params.channelId!,
-                    targetSessionId.trim(),
-                    scope.userId
-                  ),
-          }
-        : operation === 'children'
-          ? childTargetDelegationId !== undefined
-            ? await service.childTarget(scope, childTargetDelegationId)
-            : await service.children(scope, childrenQuery ?? {})
-          : operation === 'progress'
-            ? await service.progress(scope, afterSequence)
-            : { leadTurn: await service[operation](scope) }
-    return workspaceJsonResponse(payload, resolution, request, {
-      headers: { 'cache-control': 'private, no-store' },
-    })
-  } catch {
-    // Neither provider errors nor canonical body/query details enter the public error.
-    return workspaceUnavailableResponse(request)
-  }
-}
-
-/** POST with an empty body retries canonical child delivery; all identities come from the intent. */
-export async function handleLeadChildPublicationRequest(
-  request: Request,
-  params: Readonly<{ workspaceId: string; intentId: string }>
-) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  if (!isConversationUuid(params.workspaceId) || !isConversationUuid(params.intentId))
     return workspaceUnavailableResponse(request)
   const resolution = await resolveWorkspacePrincipal(request)
   if (!resolution) return workspaceUnavailableResponse(request, 401)
@@ -143,79 +37,53 @@ export async function handleLeadChildPublicationRequest(
     !(await authorizeWorkspace(resolution.principal, 'workspace.read', params.workspaceId)).allowed
   )
     return workspaceUnavailableResponse(request)
-  try {
-    const text = await request.text()
-    if (text.length > 512 || text.trim() !== '{}') return workspaceInvalidRequestResponse(request)
-    const database = applicationDatabase()
-    const service = createLeadTurnProduct(
-      database,
-      await configuredLeadTurnProductDependencies(database, params.workspaceId, request)
-    )
-    const result = await service.publishChildren({
-      workspaceId: params.workspaceId,
-      intentId: params.intentId,
-      userId: resolution.principal.userId,
-    })
-    return workspaceJsonResponse(result, resolution, request, {
-      headers: { 'cache-control': 'private, no-store' },
-    })
-  } catch {
-    return workspaceUnavailableResponse(request)
-  }
-}
-
-/** POST `{ delegationId }` cancels one child of the lead turn; the lead and siblings keep running. */
-export async function handleLeadChildCancelRequest(
-  request: Request,
-  params: Readonly<{ workspaceId: string; intentId: string }>
-) {
-  const rejected = guardDesktopWorkspaceRequest(request)
-  if (rejected) return rejected
-  if (!isConversationUuid(params.workspaceId) || !isConversationUuid(params.intentId))
-    return workspaceUnavailableResponse(request)
-  const resolution = await resolveWorkspacePrincipal(request)
-  if (!resolution) return workspaceUnavailableResponse(request, 401)
+  const url = new URL(request.url)
+  const targetSessionId = url.searchParams.get('targetSessionId') ?? undefined
+  const limitParam = url.searchParams.get('limit')
+  const limit = limitParam === null ? MAX_RECENT_LEAD_TURNS : Number(limitParam)
+  const allowed = operation === 'latest' ? 'targetSessionId' : operation === 'recent' ? 'limit' : ''
   if (
-    !(await authorizeWorkspace(resolution.principal, 'runtime.invoke', params.workspaceId)).allowed
+    [...url.searchParams.keys()].some((key) => key !== allowed) ||
+    (targetSessionId !== undefined &&
+      (!targetSessionId.trim() || targetSessionId.trim().length > 256)) ||
+    (limitParam !== null && !/^[1-9][0-9]?$/.test(limitParam)) ||
+    limit > MAX_RECENT_LEAD_TURNS
   )
-    return workspaceUnavailableResponse(request)
-  let delegationId: string
-  try {
-    const text = await request.text()
-    if (text.length > 512 || new URL(request.url).search)
-      return workspaceInvalidRequestResponse(request)
-    const body: unknown = JSON.parse(text)
-    if (
-      !body ||
-      typeof body !== 'object' ||
-      Array.isArray(body) ||
-      Object.keys(body).join() !== 'delegationId' ||
-      typeof Reflect.get(body, 'delegationId') !== 'string' ||
-      !/^dlg_[0-9A-HJKMNP-TV-Z]{26}$/.test(Reflect.get(body, 'delegationId') as string)
-    )
-      return workspaceInvalidRequestResponse(request)
-    delegationId = Reflect.get(body, 'delegationId') as string
-  } catch {
     return workspaceInvalidRequestResponse(request)
-  }
   try {
-    const database = applicationDatabase()
-    const service = createLeadTurnProduct(
-      database,
-      await configuredLeadTurnProductDependencies(database, params.workspaceId, request)
-    )
-    const result = await service.childCancel(
-      {
-        workspaceId: params.workspaceId,
-        intentId: params.intentId,
-        userId: resolution.principal.userId,
-      },
-      delegationId
-    )
-    return workspaceJsonResponse(result, resolution, request, {
+    const service = createLeadTurnProduct(applicationDatabase())
+    const userId = resolution.principal.userId
+    if (operation === 'recent')
+      return workspaceJsonResponse(
+        {
+          leadTurns: await service.recent(params.workspaceId, params.channelId!, userId, limit),
+        },
+        resolution,
+        request,
+        { headers: { 'cache-control': 'private, no-store' } }
+      )
+    const payload = {
+      leadTurn:
+        operation === 'status'
+          ? await service.status({
+              workspaceId: params.workspaceId,
+              intentId: params.intentId!,
+              userId,
+            })
+          : targetSessionId === undefined
+            ? await service.latest(params.workspaceId, params.channelId!, userId)
+            : await service.latestForTarget(
+                params.workspaceId,
+                params.channelId!,
+                targetSessionId.trim(),
+                userId
+              ),
+    }
+    return workspaceJsonResponse(payload, resolution, request, {
       headers: { 'cache-control': 'private, no-store' },
     })
   } catch {
+    // No canonical body or query detail enters the public error.
     return workspaceUnavailableResponse(request)
   }
 }

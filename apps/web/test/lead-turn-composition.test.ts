@@ -1,8 +1,5 @@
 import { expect, test } from 'bun:test'
-import { SuccessResponseEnvelopeSchema } from '@adea-ai/contracts'
-import { ControlPlaneClientError } from '@adea-ai/sdk'
-import { createConfiguredLeadTurnDependencies } from '../src/server/lead-turn-composition'
-import { createLeadTurnRuntime } from '../src/server/lead-turn-runtime'
+import { leadTurnDependencies, type LeadSdkCall } from '../src/server/lead-turn-composition'
 import { installedLeadSdkPort, type LeadSdkPort } from '../src/server/lead-turn-sdk-port'
 import { LeadRuntimeRefusal, leadRefusalReason } from '../src/server/lead-runtime-refusal'
 const workspaceId = `wsp_${'0'.repeat(26)}`
@@ -24,14 +21,18 @@ const prepared = {
   preparationRef: `prep_${'a'.repeat(32)}`,
   expiresAt: '2100-01-01T00:00:00Z',
 }
-async function fixture() {
-  const pair = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify'])
-  const key = JSON.stringify(await crypto.subtle.exportKey('jwk', pair.privateKey))
-  const calls: {
-    method: string
-    body: Record<string, unknown>
-    claims: Record<string, unknown>
-  }[] = []
+type Call = Readonly<{
+  method: string
+  operation: string
+  parameters: Record<string, unknown>
+  serviceScope: string
+  key?: string
+  issuedAt?: string
+}>
+
+// The lead runtime's checks over a relayed call: `invoke` stands for the machine's attested answers.
+function fixture() {
+  const calls: Call[] = []
   let funding = { ...prepared, state: 'ready', expiresAt: prepared.expiresAt }
   let publication = {
     ...prepared,
@@ -45,59 +46,45 @@ async function fixture() {
     supported: true,
     preparationSchema: { parse: (data) => data },
     lookupResponseSchema: { parse: (data) => data },
-    async invoke(method, credential, body) {
-      const claims = JSON.parse(
-        Buffer.from(credential.token.split('.')[1]!, 'base64url').toString()
-      )
-      calls.push({ method, body, claims })
-      if (method === 'getModelSelectionFunding') return { data: { funding } }
-      if (method === 'getPiDurableLeadPublication') return { data: { publication } }
-      if (method === 'dispatchPiDurableLead' || method === 'cancelPiDurableLead') {
-        // Installed public base envelope is real; the new lead DTO is a disclosed mock
-        // until compatible public SDK/runtime schemas are released.
-        return SuccessResponseEnvelopeSchema.strict().parse({
-          contractVersion: body.contractVersion,
-          requestId: body.requestId,
-          correlation: body.correlation,
-          data: {
-            schemaVersion: 'pi-lead-dispatch/v1',
-            dispatchId: publication.dispatchId,
-            intentId: authority.intentId,
-            executionId: prepared.executionId,
-            attemptId: prepared.attemptId,
-            runtimeSessionId: publication.runtimeSessionId,
-            state: 'running',
-            replayed: false,
-          },
-        })
-      }
-      return { data: {} }
-    },
   }
-  let resolutions = 0
-  const dependencies = {
-    resolveControlPlaneScope: async () => {
-      resolutions++
-      return { workspaceId }
-    },
-    environment: {
-      PI_DURABLE_LEAD_ENABLED: 'true',
-      PI_DURABLE_LEAD_TARGET: JSON.stringify({
-        harness: 'pi_durable',
-        harnessVersion: '1.1.0',
-        location: 'remote_host',
-        providerBinding: 'pi_durable_models',
-      }),
-      CONTROL_PLANE_SIGNING_KEY: key,
-      CONTROL_PLANE_SIGNING_KEY_ID: 'synthetic-test-only',
-      CONTROL_PLANE_SIGNING_ISSUER: 'https://fixture.invalid',
-    },
+  let answer: (call: Call) => unknown = (call) => {
+    if (call.method === 'getModelSelectionFunding') return { data: { funding } }
+    if (call.method === 'getPiDurableLeadPublication') return { data: { publication } }
+    if (call.method === 'dispatchPiDurableLead' || call.method === 'cancelPiDurableLead')
+      return {
+        data: {
+          schemaVersion: 'pi-lead-dispatch/v1',
+          dispatchId: publication.dispatchId,
+          intentId: authority.intentId,
+          executionId: prepared.executionId,
+          attemptId: prepared.attemptId,
+          runtimeSessionId: publication.runtimeSessionId,
+          state: 'running',
+          replayed: false,
+        },
+      }
+    return { data: {} }
+  }
+  const invoke: LeadSdkCall = async (
+    method,
+    operation,
+    parameters,
+    serviceScope,
+    key,
+    issuedAt
+  ) => {
+    const call = { method, operation, parameters, serviceScope, key, issuedAt }
+    calls.push(call)
+    return answer(call)
   }
   return {
     calls,
-    resolutions: () => resolutions,
     port,
-    dependencies,
+    compose: (patch: Partial<LeadSdkPort> = {}) =>
+      leadTurnDependencies(workspaceId, invoke, { ...port, ...patch }),
+    answer: (next: (call: Call) => unknown) => {
+      answer = next
+    },
     setFunding: (value: typeof funding) => {
       funding = value
     },
@@ -107,32 +94,21 @@ async function fixture() {
     publication,
   }
 }
-test('unconfigured and unsupported installed SDK cannot sign, admit, or invoke a provider', async () => {
-  let resolutions = 0
-  const dependencies = {
-    resolveControlPlaneScope: async () => {
-      resolutions++
-      return { workspaceId }
-    },
-    environment: {},
-  }
-  expect(await createConfiguredLeadTurnDependencies(dependencies)).toEqual({})
-  expect(resolutions).toBe(0)
-  const f = await fixture()
-  expect(
-    await createConfiguredLeadTurnDependencies(f.dependencies, undefined, {
-      ...f.port,
-      supported: false,
-    })
-  ).toEqual({})
+
+test('an SDK without the lead operations composes nothing and calls nothing', () => {
+  const f = fixture()
+  expect(f.compose({ supported: false })).toEqual({})
   expect(f.calls).toHaveLength(0)
 })
-test('configured composition signs only scoped reference commands and rechecks funding without starting', async () => {
-  const f = await fixture()
-  const composed = await createConfiguredLeadTurnDependencies(f.dependencies, undefined, f.port)
+
+test('a confirmed start rechecks funding, and dispatch names only its references', async () => {
+  const f = fixture()
+  const composed = f.compose()
   expect(await composed.authorizeConfirmedStart!(authority, prepared)).toEqual(prepared)
-  expect(f.calls[0]!.method).toBe('getModelSelectionFunding')
-  expect(f.calls[0]!.claims.scopes).toEqual(['credential:read'])
+  expect(f.calls[0]).toMatchObject({
+    method: 'getModelSelectionFunding',
+    serviceScope: 'credential:read',
+  })
   const dispatched = await composed.adapter!.dispatch(
     authority,
     `lead-turn:${authority.intentId}`,
@@ -148,14 +124,12 @@ test('configured composition signs only scoped reference commands and rechecks f
     state: 'running',
     replayed: false,
   })
-  expect(f.calls[1]!.claims.scopes).toEqual(['execution:accept'])
-  expect(f.calls[1]!.claims.workspaceIds).toEqual([workspaceId])
-  expect(f.calls[1]!.body.payload).toEqual({
-    intentId: authority.intentId,
-    preparationRef: prepared.preparationRef,
+  expect(f.calls[1]).toMatchObject({
+    method: 'dispatchPiDurableLead',
+    serviceScope: 'execution:accept',
+    key: `lead-turn:${authority.intentId}`,
+    parameters: { intentId: authority.intentId, preparationRef: prepared.preparationRef },
   })
-  expect(f.calls[1]!.body.idempotencyKey).toBe(`lead-turn:${authority.intentId}`)
-  expect(f.calls[1]!.body).not.toHaveProperty('projectId')
   f.setFunding({ ...prepared, selectionRevision: 2, state: 'ready' })
   await expect(composed.authorizeConfirmedStart!(authority, prepared)).rejects.toThrow(
     'RUNTIME_RESPONSE_INVALID'
@@ -163,17 +137,16 @@ test('configured composition signs only scoped reference commands and rechecks f
   f.setFunding({ ...prepared, state: 'ready', expiresAt: 'invalid' })
   await expect(composed.authorizeConfirmedStart!(authority, prepared)).rejects.toThrow()
 })
+
 test('publication requires exact current actor, selection, receipt and unmodified output digest', async () => {
-  const f = await fixture()
-  const composed = await createConfiguredLeadTurnDependencies(f.dependencies, undefined, f.port)
+  const f = fixture()
+  const composed = f.compose()
   const expected = { ...authority, ...prepared, ...f.publication }
   await composed.adapter!.assertPublicationCurrent!(expected)
-  expect(f.calls[0]!.body.parameters).toEqual({
-    dispatchId: expected.dispatchId,
-    preparationRef: expected.preparationRef,
+  expect(f.calls[0]).toMatchObject({
+    serviceScope: 'execution:read',
+    parameters: { dispatchId: expected.dispatchId, preparationRef: expected.preparationRef },
   })
-  expect(f.calls[0]!.claims.scopes).toEqual(['execution:read'])
-  expect(f.resolutions()).toBe(1)
   f.setPublication({ ...f.publication, canonicalActorPrincipalId: `user:${crypto.randomUUID()}` })
   await expect(composed.adapter!.assertPublicationCurrent!(expected)).rejects.toThrow(
     'RUNTIME_RESPONSE_INVALID'
@@ -187,14 +160,10 @@ test('publication requires exact current actor, selection, receipt and unmodifie
     'RUNTIME_RESPONSE_INVALID'
   )
 })
+
 test('a retried key-bearing command repeats the same issuedAt so CP binds it to the same digest', async () => {
-  const f = await fixture()
-  let clock = Date.parse('2030-01-01T00:00:00.000Z')
-  const composed = await createConfiguredLeadTurnDependencies(
-    { ...f.dependencies, now: () => (clock += 60_000) },
-    undefined,
-    f.port
-  )
+  const f = fixture()
+  const composed = f.compose()
   const admitted = { ...authority, admittedAt: '2029-12-31T23:00:00.000Z' }
   await composed.adapter!.prepare!(admitted).catch(() => undefined)
   await composed.adapter!.prepare!(admitted).catch(() => undefined)
@@ -212,8 +181,8 @@ test('a retried key-bearing command repeats the same issuedAt so CP binds it to 
     `lead-cancel:${f.publication.dispatchId}`,
     '2029-12-31T23:30:00.000Z'
   )
-  const keyed = f.calls.filter((call) => call.body.idempotencyKey !== undefined)
-  expect(keyed.map((call) => [call.method, call.body.issuedAt])).toEqual([
+  const keyed = f.calls.filter((call) => call.key !== undefined)
+  expect(keyed.map((call) => [call.method, call.issuedAt])).toEqual([
     ['preparePiDurableLead', admitted.admittedAt],
     ['preparePiDurableLead', admitted.admittedAt],
     ['dispatchPiDurableLead', admitted.admittedAt],
@@ -221,23 +190,11 @@ test('a retried key-bearing command repeats the same issuedAt so CP binds it to 
     ['cancelPiDurableLead', '2029-12-31T23:30:00.000Z'],
     ['cancelPiDurableLead', '2029-12-31T23:30:00.000Z'],
   ])
-  // Only the anchor is stable: every attempt is still its own signed, fresh command.
-  expect(new Set(keyed.map((call) => call.body.commandId)).size).toBe(keyed.length)
 })
-test('without an anchor a key-bearing command is issued now, as before', async () => {
-  const f = await fixture()
-  const clock = Date.parse('2030-01-01T00:00:00.000Z')
-  const composed = await createConfiguredLeadTurnDependencies(
-    { ...f.dependencies, now: () => clock },
-    undefined,
-    f.port
-  )
-  await composed.adapter!.dispatch(authority, `lead-turn:${authority.intentId}`, prepared)
-  expect(f.calls.at(-1)!.body.issuedAt).toBe('2030-01-01T00:00:00.000Z')
-})
+
 test('a blocked funding read at start carries only its bounded readiness reason', async () => {
-  const f = await fixture()
-  const composed = await createConfiguredLeadTurnDependencies(f.dependencies, undefined, f.port)
+  const f = fixture()
+  const composed = f.compose()
   for (const reasonCode of ['CREDENTIAL_EXPIRED', 'QUOTA_EXHAUSTED', 'WORKSPACE_GRANT_REVOKED']) {
     f.setFunding({ ...prepared, state: 'blocked', reasonCode } as never)
     const error = await composed.authorizeConfirmedStart!(authority, prepared).catch((e) => e)
@@ -256,25 +213,6 @@ test('a blocked funding read at start carries only its bounded readiness reason'
     expect(String(error.message)).toBe('RUNTIME_UNAVAILABLE')
   }
 })
-const refuse = (code: string, status: number) => async (_url: unknown, init?: RequestInit) => {
-  const request = JSON.parse(String(init?.body))
-  return new Response(
-    JSON.stringify({
-      contractVersion: request.contractVersion,
-      requestId: request.requestId,
-      correlation: { traceId: request.correlation.traceId },
-      error: {
-        class: 'conflict',
-        code,
-        message: 'provider said: secret-token',
-        retryable: false,
-        source: 'policy',
-      },
-    }),
-    { status, headers: { 'content-type': 'application/json' } }
-  )
-}
-
 const nameRefusal = (patch: Record<string, unknown>, matches = true) =>
   leadRefusalReason(
     {
@@ -324,204 +262,8 @@ test('the agreed PI_LEAD_MODEL_NOT_READY refusal keeps only the SDK reason in it
   expect(nameRefusal({ code: 'PI_LEAD_UNAVAILABLE' })).toBeUndefined()
   expect(nameRefusal({ code: 'PI_LEAD_FUNDING_CONFIRMATION_STALE' })).toBeUndefined()
 })
-test('the installed SDK port keeps only a readiness code from a Control Plane refusal', async () => {
-  const f = await fixture()
-  const attempt = async (code: string, status: number) => {
-    const composed = await createConfiguredLeadTurnDependencies(
-      {
-        ...f.dependencies,
-        environment: { ...f.dependencies.environment, CONTROL_PLANE_ORIGIN: 'http://127.0.0.1:1' },
-        fetch: refuse(code, status) as never,
-      },
-      undefined,
-      installedLeadSdkPort
-    )
-    return composed.adapter!.prepare!(authority).catch((error) => error)
-  }
-  const refused = await attempt('CREDENTIAL_EXPIRED', 409)
-  expect(refused).toBeInstanceOf(LeadRuntimeRefusal)
-  expect(refused.readinessReason).toBe('CREDENTIAL_EXPIRED')
-  expect(JSON.stringify(refused)).not.toContain('secret-token')
-  for (const other of [
-    await attempt('PI_LEAD_UNAVAILABLE', 503),
-    await attempt('provider-text', 409),
-    await attempt('QUOTA_EXHAUSTED', 500),
-  ])
-    expect(other).not.toBeInstanceOf(LeadRuntimeRefusal)
-})
-
-test('a connected machine serves the lead call over the relay, and only an offline relay falls back', async () => {
-  const f = await fixture()
-  const relayed: { path: string; headers: Record<string, string> }[] = []
-  let originCalls = 0
-  const relay = (online: boolean) => ({
-    idFromName: (name: string) => name,
-    get: () => ({
-      async fetch(request: Request) {
-        if (!online) return new Response(null, { status: 409 })
-        const frame = JSON.parse(await request.text())
-        relayed.push({ path: frame.path, headers: frame.headers })
-        const answer = await refuse('CREDENTIAL_EXPIRED', 409)(undefined, { body: frame.body })
-        return Response.json({
-          type: 'response',
-          id: frame.id,
-          status: answer.status,
-          body: await answer.text(),
-        })
-      },
-    }),
-  })
-  const attempt = async (online: boolean) => {
-    const composed = await createConfiguredLeadTurnDependencies(
-      {
-        ...f.dependencies,
-        environment: { ...f.dependencies.environment, CONTROL_PLANE_ORIGIN: 'http://127.0.0.1:1' },
-        fetch: (async (...args: Parameters<typeof fetch>) => {
-          originCalls += 1
-          return refuse('CREDENTIAL_EXPIRED', 409)(...(args as [unknown, RequestInit]))
-        }) as never,
-        piDeviceRelay: relay(online),
-      },
-      undefined,
-      installedLeadSdkPort
-    )
-    return composed.adapter!.prepare!(authority).catch((error) => error)
-  }
-  const served = await attempt(true)
-  expect(served).toBeInstanceOf(LeadRuntimeRefusal)
-  expect(served.readinessReason).toBe('CREDENTIAL_EXPIRED')
-  expect(originCalls).toBe(0)
-  expect(relayed.map((call) => call.path)).toEqual(['/v3/pi-durable/lead-dispatches/prepare'])
-  expect(Object.keys(relayed[0]!.headers).toSorted()).toEqual([
-    'authorization',
-    'x-correlation-id',
-    'x-request-id',
-  ])
-  const fallback = await attempt(false)
-  expect(fallback).toBeInstanceOf(LeadRuntimeRefusal)
-  expect(originCalls).toBe(1)
-  expect(relayed).toHaveLength(1)
-})
-
-// CP #1159's real normalized envelope, as captured from its Nest HTTP test: the closed reason
-// rides in `error.details.reasonCode` and `meta.requestId` is a separate transport id.
-const cpReadinessRefusal =
-  (status: number, error: Record<string, unknown>, requestIdOverride?: string) =>
-  async (_url: unknown, init?: RequestInit) => {
-    const request = JSON.parse(String(init?.body))
-    return new Response(
-      JSON.stringify({
-        contractVersion: request.contractVersion,
-        requestId: requestIdOverride ?? request.requestId,
-        correlation: { traceId: request.correlation.traceId },
-        error: {
-          message: 'Lead dispatch request could not be completed',
-          source: 'workflow',
-          ...error,
-        },
-        meta: { requestId: 'req_01JABCDEF0123456789TRANSPT' },
-      }),
-      { status, headers: { 'content-type': 'application/json' } }
-    )
-  }
-const conflict = (reasonCode: string) => ({
-  class: 'conflict',
-  code: 'PI_LEAD_MODEL_NOT_READY',
-  retryable: false,
-  details: { reasonCode },
-})
-const unavailable = {
-  class: 'runtime_unavailable',
-  code: 'PI_LEAD_MODEL_NOT_READY',
-  retryable: true,
-  details: { reasonCode: 'READINESS_UNAVAILABLE' },
-}
-// True once the installed SDK exposes the closed reason (shipped by CP #1159's next release).
-const sdkCarriesReason =
-  new ControlPlaneClientError({
-    code: 'PI_LEAD_MODEL_NOT_READY',
-    errorClass: 'conflict',
-    message: 'm',
-    requestId: 'r',
-    retryable: false,
-    status: 409,
-    reasonCode: 'QUOTA_EXHAUSTED',
-  } as never).reasonCode === 'QUOTA_EXHAUSTED'
-
-test('a Control Plane readiness refusal reaches the Adea lead runtime from the HTTP response', async () => {
-  const f = await fixture()
-  const stored: unknown[] = []
-  const run = async (fetchImpl: unknown) => {
-    const composed = await createConfiguredLeadTurnDependencies(
-      {
-        ...f.dependencies,
-        environment: { ...f.dependencies.environment, CONTROL_PLANE_ORIGIN: 'http://127.0.0.1:1' },
-        fetch: fetchImpl as never,
-      },
-      undefined,
-      installedLeadSdkPort
-    )
-    const service = createLeadTurnRuntime({
-      store: {
-        async authorize() {
-          return authority
-        },
-        async read() {
-          return undefined
-        },
-        async prepare(value: unknown) {
-          stored.push(value)
-        },
-        async pending() {},
-        async observe() {
-          return undefined
-        },
-      } as never,
-      adapter: composed.adapter as never,
-      authorizeConfirmedStart: composed.authorizeConfirmedStart!,
-    })
-    return service.prepare({
-      workspaceId: authority.workspaceId,
-      intentId: authority.intentId,
-      userId: 'owner',
-    } as never)
-  }
-  // 409 with a named reason: exact reason when the SDK carries it, otherwise an unverifiable one.
-  for (const reasonCode of ['QUOTA_EXHAUSTED', 'CREDENTIAL_EXPIRED', 'WORKSPACE_GRANT_REVOKED']) {
-    const result = await run(cpReadinessRefusal(409, conflict(reasonCode)))
-    expect(result).toMatchObject({
-      state: 'blocked',
-      availability: 'unavailable',
-      reasonCode: 'MODEL_NOT_READY',
-      readinessReason: sdkCarriesReason ? reasonCode : 'READINESS_UNAVAILABLE',
-    })
-    expect(JSON.stringify(result)).not.toContain('secret-token')
-  }
-  // The retryable 503 envelope is recognized; the same status with another code or shape is not.
-  expect(await run(cpReadinessRefusal(503, unavailable))).toMatchObject({
-    reasonCode: 'MODEL_NOT_READY',
-    readinessReason: 'READINESS_UNAVAILABLE',
-  })
-  for (const generic of [
-    cpReadinessRefusal(503, { ...unavailable, code: 'PI_LEAD_UNAVAILABLE', details: undefined }),
-    cpReadinessRefusal(503, { ...unavailable, retryable: false }),
-    cpReadinessRefusal(409, { ...conflict('QUOTA_EXHAUSTED'), code: 'PI_LEAD_UNAVAILABLE' }),
-  ]) {
-    const result = await run(generic)
-    expect(result).toMatchObject({ state: 'blocked' })
-    expect((result as { reasonCode?: string }).reasonCode).not.toBe('MODEL_NOT_READY')
-  }
-  // A response for another request ID is never trusted, so no reason is read from it.
-  const foreign = await run(cpReadinessRefusal(409, conflict('QUOTA_EXHAUSTED'), 'req_other'))
-  expect((foreign as { reasonCode?: string }).reasonCode).not.toBe('MODEL_NOT_READY')
-  expect(stored).toEqual([])
-})
-
-test('child observation composition uses the installed SDK, read scope and opaque page parameters', async () => {
-  const f = await fixture()
-  expect(installedLeadSdkPort.childrenSupported).toBe(true)
-  const requests: Record<string, unknown>[] = []
-  const claims: Record<string, unknown>[] = []
+test('child observation reads its page with read scope and opaque page parameters', async () => {
+  const f = fixture()
   const data = {
     schemaVersion: 'pi-lead-dispatch/v1',
     intentId: authority.intentId,
@@ -533,61 +275,37 @@ test('child observation composition uses the installed SDK, read scope and opaqu
     totalChildren: 0,
     complete: true,
   }
-  const composed = await createConfiguredLeadTurnDependencies(
-    {
-      ...f.dependencies,
-      environment: { ...f.dependencies.environment, CONTROL_PLANE_ORIGIN: 'http://127.0.0.1:1' },
-      fetch: (async (input, init) => {
-        expect(String(input)).toBe('http://127.0.0.1:1/v3/pi-durable/lead-dispatches/children')
-        const body = JSON.parse(init!.body as string)
-        requests.push(body)
-        const authorization = new Headers(init!.headers).get('authorization')!
-        claims.push(JSON.parse(Buffer.from(authorization.split('.')[1]!, 'base64url').toString()))
-        return Response.json({
-          contractVersion: body.contractVersion,
-          requestId: body.requestId,
-          correlation: body.correlation,
-          data,
-        })
-      }) as typeof fetch,
-    },
-    undefined,
-    installedLeadSdkPort
-  )
+  f.answer(() => ({ data }))
+  const composed = f.compose({ childrenSupported: true })
   const cursor = { acceptedAt: '2026-10-17T00:00:00Z', delegationId: `dlg_${'0'.repeat(26)}` }
   expect(
     await composed.adapter!.children!(authority, data.dispatchId, { limit: 1, after: cursor })
   ).toEqual(data)
-  expect(requests[0]!.operation).toBe('pi-durable.lead.children')
-  expect(requests[0]!.parameters).toEqual({ dispatchId: data.dispatchId, limit: 1, after: cursor })
-  expect(requests[0]).not.toHaveProperty('payload')
-  expect(requests[0]).not.toHaveProperty('idempotencyKey')
-  expect(claims[0]!.scopes).toEqual(['execution:read'])
-  expect(claims[0]!.workspaceIds).toEqual([workspaceId])
-  expect(f.calls).toEqual([])
+  expect(f.calls).toEqual([
+    {
+      method: 'getPiDurableLeadChildren',
+      operation: 'pi-durable.lead.children',
+      parameters: { dispatchId: data.dispatchId, limit: 1, after: cursor },
+      serviceScope: 'execution:read',
+      key: undefined,
+      issuedAt: undefined,
+    },
+  ])
 })
 
-test('missing children capability leaves ordinary lead composition enabled', async () => {
-  const f = await fixture()
-  const composed = await createConfiguredLeadTurnDependencies(f.dependencies, undefined, {
-    ...f.port,
-    childrenSupported: false,
-  })
+test('missing children capability leaves ordinary lead composition enabled', () => {
+  const f = fixture()
+  const composed = f.compose({ childrenSupported: false })
   expect(composed.adapter).toBeDefined()
   expect(composed.adapter!.children).toBeUndefined()
   expect(composed.adapter!.dispatch).toBeFunction()
   expect(f.calls).toEqual([])
 })
 
-test('optional child target composition signs only existing read scope and exact selectors', async () => {
-  const f = await fixture()
+test('optional child target reads only with read scope and exact selectors', async () => {
+  const f = fixture()
   const delegationId = `dlg_${'1'.repeat(26)}`
   const dispatchId = f.publication.dispatchId
-  const captured: Array<{
-    method: string
-    body: Record<string, unknown>
-    claims: Record<string, unknown>
-  }> = []
   const data = {
     intentId: authority.intentId,
     dispatchId,
@@ -596,199 +314,39 @@ test('optional child target composition signs only existing read scope and exact
     unavailableReason: 'UNAVAILABLE',
   }
   let decoded = 0
-  const composed = await createConfiguredLeadTurnDependencies(f.dependencies, undefined, {
-    ...f.port,
+  f.answer(() => ({ data }))
+  const composed = f.compose({
     childTargetSupported: true,
-    // Explicit candidate decoder double. The actual installed SDK is tested separately;
-    // this decoder double does not claim a released/native consumer journey.
     childTargetResponseSchema: {
       parse(value) {
         decoded++
         return value
       },
     },
-    async invoke(method, credential, body) {
-      captured.push({
-        method,
-        body,
-        claims: JSON.parse(Buffer.from(credential.token.split('.')[1]!, 'base64url').toString()),
-      })
-      return { data }
-    },
   })
   expect(await composed.adapter!.childTarget!(authority, dispatchId, delegationId)).toEqual(data)
   expect(decoded).toBe(1)
-  expect(captured).toHaveLength(1)
-  expect(captured[0]!.method).toBe('getPiDurableLeadChildTarget')
-  expect(captured[0]!.body.operation).toBe('pi-durable.lead.child-target')
-  expect(captured[0]!.body.parameters).toEqual({ dispatchId, delegationId })
-  expect(captured[0]!.body).not.toHaveProperty('payload')
-  expect(captured[0]!.body).not.toHaveProperty('idempotencyKey')
-  expect(captured[0]!.claims.scopes).toEqual(['execution:read'])
-  expect(captured[0]!.claims.workspaceIds).toEqual([workspaceId])
-  expect(f.calls).toHaveLength(0)
-
-  const unsupported = await createConfiguredLeadTurnDependencies(f.dependencies, undefined, {
-    ...f.port,
-    childTargetSupported: false,
-  })
+  expect(f.calls).toEqual([
+    {
+      method: 'getPiDurableLeadChildTarget',
+      operation: 'pi-durable.lead.child-target',
+      parameters: { dispatchId, delegationId },
+      serviceScope: 'execution:read',
+      key: undefined,
+      issuedAt: undefined,
+    },
+  ])
+  const unsupported = f.compose({ childTargetSupported: false })
   expect(unsupported.adapter!.childTarget).toBeUndefined()
   expect(unsupported.adapter!.dispatch).toBeFunction()
 })
 
-test('historical-reference opt-in is child-read-only and the actual released SDK exposes it', async () => {
-  const f = await fixture()
-  const delegationId = `dlg_${'1'.repeat(26)}`
-  const data = {
-    intentId: authority.intentId,
-    dispatchId: f.publication.dispatchId,
-    child: { delegationId },
-    target: null,
-    unavailableReason: 'UNAVAILABLE',
-  }
-  for (const minor of [0, 2, 3]) {
-    const seen: Array<{ method: string; body: Record<string, unknown>; scopes: unknown }> = []
-    const composed = await createConfiguredLeadTurnDependencies(f.dependencies, undefined, {
-      ...f.port,
-      childTargetSupported: true,
-      childRemoteSessionSupported: minor >= 2,
-      childRemoteOwnerSupported: minor >= 3,
-      // Disclosed local contract candidate; this is not released-package qualification.
-      childTargetResponseSchema: { parse: (value) => value },
-      async invoke(method, credential, body, dependencies) {
-        seen.push({
-          method,
-          body,
-          scopes: JSON.parse(Buffer.from(credential.token.split('.')[1]!, 'base64url').toString())
-            .scopes,
-        })
-        return method === 'getPiDurableLeadChildTarget'
-          ? { data }
-          : f.port.invoke(method, credential, body, dependencies)
-      },
-    })
-    await composed.adapter!.childTarget!(authority, f.publication.dispatchId, delegationId)
-    await composed.adapter!.cancel(
-      authority,
-      f.publication.dispatchId,
-      `lead-cancel:${f.publication.dispatchId}`
-    )
-    expect(seen).toHaveLength(2)
-    expect(seen[0]!.body.contractVersion).toEqual({ major: 3, minor })
-    expect(seen[0]!.scopes).toEqual(['execution:read'])
-    expect(seen[0]!.body.parameters).toEqual({ dispatchId: f.publication.dispatchId, delegationId })
-    expect(seen[1]!.body.contractVersion).toEqual({ major: 3, minor: 0 })
-    expect(seen[1]!.method).toBe('cancelPiDurableLead')
-  }
-  // The released tuple exposes both the 3.2 reference and 3.3 owner schemas;
-  // the cases above preserve legacy negotiation behavior without fallback routes.
-  expect(installedLeadSdkPort.childRemoteSessionSupported).toBe(true)
-  expect(installedLeadSdkPort.childRemoteOwnerSupported).toBe(true)
-})
-
-test('installed child-target SDK schema and method qualify together or stay unavailable', async () => {
-  const f = await fixture()
-  const delegationId = `dlg_${'1'.repeat(26)}`
-  let requests = 0
-  let invalidSource = false
-  let invalidOwner = false
-  const data = {
-    schemaVersion: 'pi-lead-dispatch/v1',
-    intentId: authority.intentId,
-    dispatchId: f.publication.dispatchId,
-    executionId: prepared.executionId,
-    attemptId: prepared.attemptId,
-    runtimeSessionId: f.publication.runtimeSessionId,
-    child: {
-      delegationId,
-      childExecutionId: `exe_${'1'.repeat(26)}`,
-      childAttemptId: `att_${'1'.repeat(26)}`,
-      role: 'researcher',
-      state: 'running',
-      awaitingInput: false,
-      stopRequested: false,
-      acceptedAt: '2026-10-25T00:00:00Z',
-      updatedAt: '2026-10-25T00:00:00Z',
-      revision: 1,
-    },
-    remoteSessionReference: {
-      schemaVersion: 'pi-child-remote-session-reference/v1',
-      source: 'control_plane_reported',
-      basis: 'retained_native_attribution',
-      runtimeConnectionId: `rtc_${'1'.repeat(26)}`,
-      nativeSessionId: `ses_${'1'.repeat(26)}`,
-      permission: 'none',
-      history: 'adapter_journal_only',
-      attachment: 'unavailable',
-    },
-    remoteOwnerObservation: {
-      schemaVersion: 'pi-child-owner-observation/v1',
-      runtimeConnectionId: `rtc_${'1'.repeat(26)}`,
-      nativeSessionId: `ses_${'1'.repeat(26)}`,
-      ownerInstanceId: '00000000-0000-4000-8000-000000000005',
-      permission: 'none',
-    },
-    target: {
-      source: 'control_plane_reported',
-      runtimeConnectionId: `rtc_${'1'.repeat(26)}`,
-      nativeSessionId: `ses_${'1'.repeat(26)}`,
-      nativeTaskId: `tsk_${'1'.repeat(26)}`,
-      nativeState: 'running',
-      observedAt: '2026-10-25T00:00:00Z',
-    },
-  }
-  const composed = await createConfiguredLeadTurnDependencies(
-    {
-      ...f.dependencies,
-      environment: { ...f.dependencies.environment, CONTROL_PLANE_ORIGIN: 'http://127.0.0.1:1' },
-      fetch: (async (url, init) => {
-        requests++
-        expect(String(url)).toBe('http://127.0.0.1:1/v3/pi-durable/lead-dispatches/child-target')
-        const body = JSON.parse(String(init!.body))
-        expect(body.operation).toBe('pi-durable.lead.child-target')
-        expect(body.contractVersion).toEqual({ major: 3, minor: 3 })
-        expect(body.parameters).toEqual({ dispatchId: data.dispatchId, delegationId })
-        expect(body).not.toHaveProperty('payload')
-        return Response.json({
-          contractVersion: body.contractVersion,
-          requestId: body.requestId,
-          correlation: body.correlation,
-          data: {
-            ...data,
-            remoteOwnerObservation: {
-              ...data.remoteOwnerObservation,
-              nativeSessionId: invalidOwner
-                ? `ses_${'2'.repeat(26)}`
-                : data.remoteOwnerObservation.nativeSessionId,
-            },
-            target: {
-              ...data.target,
-              source: invalidSource ? 'runtime_authenticated' : data.target.source,
-            },
-          },
-        })
-      }) as typeof fetch,
-    },
-    undefined,
-    installedLeadSdkPort
-  )
-  if (!installedLeadSdkPort.childTargetSupported) {
-    expect(composed.adapter!.childTarget).toBeUndefined()
-    expect(composed.adapter!.dispatch).toBeFunction()
-    expect(requests).toBe(0)
-    return
-  }
-  expect(await composed.adapter!.childTarget!(authority, data.dispatchId, delegationId)).toEqual(
-    data
-  )
-  invalidSource = true
-  await expect(
-    composed.adapter!.childTarget!(authority, data.dispatchId, delegationId)
-  ).rejects.toThrow()
-  invalidSource = false
-  invalidOwner = true
-  await expect(
-    composed.adapter!.childTarget!(authority, data.dispatchId, delegationId)
-  ).rejects.toThrow()
-  expect(requests).toBe(3)
+test('the installed SDK supports every lead and child operation the relay carries', () => {
+  expect(installedLeadSdkPort).toMatchObject({
+    supported: true,
+    childrenSupported: true,
+    childTargetSupported: true,
+    childCancelSupported: true,
+    childPublicationSupported: true,
+  })
 })

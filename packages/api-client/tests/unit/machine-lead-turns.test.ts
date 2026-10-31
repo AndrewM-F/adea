@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { AgentHqApiClient } from '../../src/index'
+import { AgentHqApiClient, MachineNotConnectedError } from '../../src/index'
 
 const intentId = '0f8e7d6c-5b4a-4c3d-8e2f-1a0b9c8d7e6f'
 
@@ -47,12 +47,16 @@ test('an approved relay drives one workspace’s lead turns on its machine, from
     `adea:GET ${intentId}`,
     'machine:cancel:running',
   ])
-  // Another workspace, and this one once disconnected, stay on Adea.
+  // Another workspace, and this one once disconnected, cannot drive a turn at all.
   calls.length = 0
-  await client.cancelLeadTurn('two', intentId)
+  await expect(client.cancelLeadTurn('two', intentId)).rejects.toBeInstanceOf(
+    MachineNotConnectedError
+  )
   client.useMachineLeadTurns('one', null)
-  await client.prepareLeadTurn('one', intentId)
-  expect(calls).toEqual(['adea:POST cancel', 'adea:POST prepare'])
+  await expect(client.prepareLeadTurn('one', intentId)).rejects.toBeInstanceOf(
+    MachineNotConnectedError
+  )
+  expect(calls).toEqual([])
 })
 
 test('a settled, published turn is read from Adea alone', async () => {
