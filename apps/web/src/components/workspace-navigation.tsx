@@ -62,6 +62,7 @@ import { createProjectShare, ProjectShareHost } from '@adea-ai/workspace-ui/proj
 import { updatePending } from '@adea-ai/workspace-ui/update-pending'
 import { relayApprovalRequest } from '@adea-ai/workspace-ui/approval-requests'
 import { useRelayApprovals } from '@adea-ai/workspace-ui/relay-approvals'
+import { relaySessionAccess, useRelayAccess } from '@adea-ai/workspace-ui/relay-access'
 import {
   ApplicationUtilities,
   detectShortcutPlatform,
@@ -713,6 +714,15 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // closed Threads counts them on its toggle so none waits unseen.
   const relayApprovals = useRelayApprovals(props.services.relayApprovals)
   const approvalRequests = createMemo(() => relayApprovals.approvals().map(relayApprovalRequest))
+  // A browser reads the workspace's history only once the main machine approves it; while Threads
+  // is open it says so above every thread. The desktop holds its own keys and never asks.
+  const relayAccessRead = createMemo(() => {
+    const workspaceId = props.activeWorkspace?.id
+    return props.platform === 'web' && threadsOpen() && workspaceId
+      ? relaySessionAccess(props.client, workspaceId)
+      : undefined
+  })
+  const relayAccess = useRelayAccess(relayAccessRead)
   const waitingApprovals = () =>
     view() !== 'dev' && !threadsOpen() ? approvalRequests().length : 0
   const rightSidebarLabel = () =>
@@ -1808,6 +1818,10 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                         }
                       : undefined
                   }
+                  access={{
+                    state: relayAccess(),
+                    onReview: () => openSettings('connections'),
+                  }}
                   onOpenSession={
                     resolveWorkspaceApp(railPreferences(), 'dev')?.id === 'dev'
                       ? (runtimeSessionId) => openDevSession({ runtimeSessionId })

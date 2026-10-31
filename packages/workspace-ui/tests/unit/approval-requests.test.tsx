@@ -4,7 +4,8 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('solid-js/web')
-const { ApprovalRequests, relayApprovalRequest } = await import('../../src/approval-requests')
+const { ApprovalPending, ApprovalRequests, relayApprovalRequest } =
+  await import('../../src/approval-requests')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -119,4 +120,23 @@ test("another of the person's machines asks to join the keyring", () => {
   expect(document.body.textContent).toContain(
     "Another of your machines, Studio Mac, wants to join this machine's keyring."
   )
+})
+
+test('a browser waiting on the main machine says history opens once it approves, and leads to Settings', async () => {
+  let reviewed = 0
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(() => <ApprovalPending state="pending" onReview={() => (reviewed += 1)} />, root)
+  expect(document.querySelector('[aria-label="History access"]')?.textContent).toContain(
+    "History opens here once the owner's main machine approves this browser."
+  )
+  document.querySelector<HTMLButtonElement>('button')?.click()
+  expect(reviewed).toBe(1)
+  dispose()
+  dispose = render(
+    () => <ApprovalPending state="confirm_primary" onReview={() => undefined} />,
+    root
+  )
+  expect(button('Compare codes') ?? document.querySelector('button')?.textContent).toBeTruthy()
+  expect(document.body.textContent).toContain('Compare codes')
 })

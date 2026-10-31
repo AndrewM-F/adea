@@ -76,6 +76,13 @@
       "import": "./dist/relay-approvals.js",
       "default": "./dist/relay-approvals.js"
     },
+    "./relay-access": {
+      "types": "./dist/relay-access.d.ts",
+      "solid": "./src/relay-access.ts",
+      "development": "./src/relay-access.ts",
+      "import": "./dist/relay-access.js",
+      "default": "./dist/relay-access.js"
+    },
     "./approval-requests": {
       "types": "./dist/approval-requests.d.ts",
       "solid": "./src/approval-requests.tsx",

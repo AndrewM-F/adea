@@ -1,0 +1,71 @@
+import { afterAll, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+GlobalRegistrator.register()
+
+const { createRoot, createSignal } = await import('solid-js')
+const { relaySessionAccess, useRelayAccess } = await import('../../src/relay-access')
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+const reader = (state: 'pending' | 'confirm_primary' | 'approved', keyring: unknown) => {
+  const paths: string[] = []
+  const read = relaySessionAccess(
+    {
+      relayJson: async <T>(path: string) => {
+        paths.push(path)
+        return { keyring } as T
+      },
+    },
+    'ws 1',
+    async () => ({ approval: async () => ({ state }) as never })
+  )
+  return { read, paths }
+}
+
+test('a pending browser waits only when the workspace has a keyring to share', async () => {
+  const sealed = reader('pending', { entries: [] })
+  expect(await sealed.read()).toBe('pending')
+  expect(sealed.paths).toEqual(['/v1/workspaces/ws%201/relay/keyring'])
+  expect(await reader('pending', null).read()).toBeNull()
+})
+
+test('an approved or confirming browser reads its state without a keyring read', async () => {
+  const approved = reader('approved', null)
+  expect(await approved.read()).toBe('approved')
+  expect(approved.paths).toEqual([])
+  expect(await reader('confirm_primary', null).read()).toBe('confirm_primary')
+})
+
+test('the hook shows the state, and a workspace that seals nothing shows none', async () => {
+  await createRoot(async (dispose) => {
+    const [read, setRead] = createSignal<(() => Promise<'pending' | null>) | undefined>(
+      async () => 'pending'
+    )
+    const state = useRelayAccess(read)
+    await settle()
+    expect(state()).toBe('pending')
+    setRead(() => async () => null)
+    await settle()
+    expect(state()).toBeUndefined()
+    setRead(undefined)
+    await settle()
+    expect(state()).toBeUndefined()
+    dispose()
+  })
+})
+
+test('a read that fails shows nothing', async () => {
+  await createRoot(async (dispose) => {
+    const state = useRelayAccess(() => async () => {
+      throw new Error('relay unreachable')
+    })
+    await settle()
+    expect(state()).toBeUndefined()
+    dispose()
+  })
+})

@@ -12,11 +12,12 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { PanelRightClose } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
-import { ApprovalRequests, type ApprovalRequest } from './approval-requests'
+import { ApprovalPending, ApprovalRequests, type ApprovalRequest } from './approval-requests'
 import { LeadChildJobs } from './lead-child-jobs'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { LeadTurnTranscript } from './lead-turn-transcript'
 import { leadTurnCanCancel } from './lead-turn-state'
+import type { RelayAccessState } from './relay-access'
 
 export type AgentThreadsPort = Pick<
   AgentHqApiClient,
@@ -74,6 +75,8 @@ export function AgentThreads(props: {
     onApprove: (requestId: string) => Promise<unknown>
     onDeny: (requestId: string) => Promise<unknown>
   }>
+  /** This browser's access to the workspace's history, while the main machine has not approved it. */
+  access?: Readonly<{ state: RelayAccessState | undefined; onReview?: () => void }>
   onClose: () => void
 }) {
   const [read, setRead] = createSignal<ThreadsRead>({ state: 'loading' })
@@ -175,6 +178,14 @@ export function AgentThreads(props: {
         </ActionButton>
       </header>
       <div class="workspace-threads__body">
+        <Show
+          when={(() => {
+            const state = props.access?.state
+            return state && state !== 'approved' ? state : undefined
+          })()}
+        >
+          {(state) => <ApprovalPending state={state()} onReview={props.access?.onReview} />}
+        </Show>
         <Show when={props.approvals}>
           {(approvals) => (
             <ApprovalRequests
