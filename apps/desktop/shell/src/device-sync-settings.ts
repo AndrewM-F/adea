@@ -14,6 +14,8 @@ import { isAbsolute, join, sep } from 'node:path'
 import {
   defaultPiSyncRoot,
   type PiDeviceSyncHandle,
+  type PiSyncApproval,
+  type PiSyncStatus,
   type PiSyncUsage,
 } from './pi-device/sync/surface'
 
@@ -30,11 +32,13 @@ export type DeviceSyncStatusReply = Readonly<{
     | 'syncing'
     | 'synced'
     | 'waiting_for_key'
+    | 'waiting_for_approval'
     | 'storage_full'
     | 'offline'
     | 'failed'
   lastSyncedAt?: string
   conflicts: number
+  approval?: PiSyncApproval
   usage?: PiSyncUsage
 }>
 
@@ -148,7 +152,7 @@ export function createDeviceSyncSettings(
     if (!current.enabled) return { enabled: false, folder, state: 'off', conflicts: 0 }
     const running = options.running()
     if (!running) return { enabled: true, folder, state: 'unavailable', conflicts: 0 }
-    const engine = running.handle.status?.() ?? { state: 'starting' as const, conflicts: 0 }
+    const engine: PiSyncStatus = running.handle.status?.() ?? { state: 'starting', conflicts: 0 }
     const used = await readUsage(running)
     return {
       enabled: true,
@@ -156,6 +160,7 @@ export function createDeviceSyncSettings(
       state: engine.state === 'stopped' ? 'unavailable' : engine.state,
       conflicts: engine.conflicts,
       ...(engine.lastSyncedAt ? { lastSyncedAt: engine.lastSyncedAt } : {}),
+      ...(engine.approval ? { approval: engine.approval } : {}),
       ...(used ? { usage: used } : {}),
     }
   }

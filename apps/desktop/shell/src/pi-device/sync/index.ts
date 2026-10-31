@@ -1,10 +1,12 @@
 // Starts this machine's synced folder for the paired workspace: the device's relay signing key
 // signs requests and entries, the keyring verified against the pinned primary device checks every
 // author, and the content keys are derived (primary device) or unwrapped (any other device).
+import { hostname } from 'node:os'
+
 import { relaySigningKeyPairFromSeed } from '@adea-ai/runtime-gateway-protocol/device-relay'
 
 import { createDeviceSync } from '../../../../../../packages/api-client/src/device-sync'
-import { desktopHeaders, type KeyringInput } from '../relay-keyring'
+import { desktopHeaders, requestRelayDeviceApproval, type KeyringInput } from '../relay-keyring'
 import { syncContentKeys } from './content-keys'
 import { codeOf, createPiSyncEngine, type PiSyncEngineOptions } from './engine'
 import { syncKeyring } from './keyring'
@@ -50,6 +52,12 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       statePath: piSyncStatePath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
       keyId: signingKey.keyId,
       log,
+      requestApproval: async () => {
+        const asked = await requestRelayDeviceApproval({ ...input, label: hostname() })
+        return typeof asked === 'string'
+          ? asked
+          : { fingerprint: asked.fingerprint, expiresAt: asked.expiresAt }
+      },
       client: (hlc) =>
         createDeviceSync({
           ...(input.fetchImpl ? { fetch: input.fetchImpl } : {}),

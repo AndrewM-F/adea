@@ -430,6 +430,7 @@ export type DeviceSyncState =
   | 'syncing'
   | 'synced'
   | 'waiting_for_key'
+  | 'waiting_for_approval'
   | 'storage_full'
   | 'offline'
   | 'failed'
@@ -443,6 +444,8 @@ export type DeviceSyncStatus = Readonly<{
   lastSyncedAt?: string
   /** Files kept beside each other because two devices changed them at once. */
   conflicts: number
+  /** While `waiting_for_approval`: the fingerprint to match on the primary device. */
+  approval?: Readonly<{ fingerprint: string; expiresAt: string }>
   /** Encrypted storage used by the workspace, when the shell could read it. */
   usage?: Readonly<{ usedBytes: number; quotaBytes: number }>
 }>

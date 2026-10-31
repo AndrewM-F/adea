@@ -143,6 +143,12 @@ describe('device sync settings', () => {
       'Paused',
       "Your primary device hasn't shared the newest key with this one yet.",
     ],
+    [
+      'waiting_for_approval',
+      { approval: { fingerprint: 'ab12-cd34', expiresAt: '2026-10-31T00:10:00.000Z' } },
+      'Needs approval',
+      'Approve this device on your primary device to start syncing. Open Adea there and check that the request shows ab12-cd34.',
+    ],
     ['synced', { conflicts: 2 }, '2 conflicts', 'has “conflict” in its name'],
     [
       'storage_full',

@@ -62,6 +62,8 @@ export function deviceSyncBadge(
       return { label: 'Syncing…', variant: 'info' }
     case 'waiting_for_key':
       return { label: 'Paused', variant: 'warning' }
+    case 'waiting_for_approval':
+      return { label: 'Needs approval', variant: 'warning' }
     case 'storage_full':
       return {
         label: status.usage
@@ -382,6 +384,14 @@ function DeviceSyncStateAlert(props: {
           <AlertDescription>
             Your primary device hasn't shared the newest key with this one yet. Open Adea on that
             device and sync continues on its own.
+          </AlertDescription>
+        </Alert>
+      </Show>
+      <Show when={props.status.state === 'waiting_for_approval'}>
+        <Alert role="note" variant="warning">
+          <AlertDescription>
+            Approve this device on your primary device to start syncing. Open Adea there and check
+            that the request shows <strong>{props.status.approval?.fingerprint}</strong>.
           </AlertDescription>
         </Alert>
       </Show>

@@ -431,6 +431,75 @@ describe('desktop synced folder', () => {
     }
   })
 
+  test('a device Adea does not know asks the primary device once and shows the fingerprint', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-sync-approval-'))
+    const clock = { ms: Date.parse('2026-10-31T00:00:00.000Z') }
+    const asked: string[] = []
+    let known = false
+    let answer: { fingerprint: string; expiresAt: string } | 'primary' | 'refused' = {
+      fingerprint: 'ab12-cd34',
+      expiresAt: '2026-10-31T00:10:00.000Z',
+    }
+    const logs: string[] = []
+    const engine = createPiSyncEngine({
+      root: join(directory, 'root'),
+      statePath: join(directory, 'state.json'),
+      keyId: 'key_new_machine',
+      watch: false,
+      now: () => new Date(clock.ms),
+      log: (code) => logs.push(code),
+      requestApproval: async () => {
+        asked.push(new Date(clock.ms).toISOString())
+        return answer
+      },
+      client: () =>
+        ({
+          clock: () => undefined,
+          pull: async () => {
+            if (!known) throw new DeviceSyncRequestError('SYNC_AUTHOR_UNKNOWN', 401)
+            return { entries: [], rejected: [], cursor: 0, waitingForKey: false }
+          },
+          putObject: async () => ({ entryId: 'unused' }),
+          deleteItem: async () => ({ entryId: 'unused' }),
+          getObject: async () => new Uint8Array(),
+          release: async () => undefined,
+        }) as never,
+    })
+    try {
+      expect(await engine.syncOnce()).toEqual({
+        status: 'waiting_for_approval',
+        code: 'SYNC_AUTHOR_UNKNOWN',
+      })
+      expect(engine.status()).toEqual({
+        state: 'waiting_for_approval',
+        conflicts: 0,
+        approval: { fingerprint: 'ab12-cd34', expiresAt: '2026-10-31T00:10:00.000Z' },
+      })
+      // A pending request is not asked again until it expires.
+      clock.ms += 60_000
+      await engine.syncOnce()
+      expect(asked).toHaveLength(1)
+      clock.ms += 10 * 60_000
+      await engine.syncOnce()
+      expect(asked).toHaveLength(2)
+
+      // Once the primary device adds the key, sync runs and the approval is gone.
+      known = true
+      await engine.syncOnce()
+      expect(engine.status()).toMatchObject({ state: 'synced' })
+      expect(engine.status()).not.toHaveProperty('approval')
+
+      // A refused request is a failure the log names, never a pending approval.
+      known = false
+      answer = 'refused'
+      expect(await engine.syncOnce()).toEqual({ status: 'failed', code: 'SYNC_AUTHOR_UNKNOWN' })
+      expect(engine.status().state).toBe('failed')
+      expect(logs).toContain('SYNC_APPROVAL_REFUSED')
+    } finally {
+      rmSync(directory, { force: true, recursive: true })
+    }
+  })
+
   test('refuses remote paths that leave the folder, pass through a link, or name a drive', async () => {
     for (const path of [
       '../escape.txt',

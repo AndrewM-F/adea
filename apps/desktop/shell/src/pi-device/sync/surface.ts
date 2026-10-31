@@ -18,13 +18,23 @@ export type PiSyncPhase =
   | 'syncing'
   | 'synced'
   | 'waiting_for_key'
+  | 'waiting_for_approval'
   | 'storage_full'
   | 'offline'
   | 'failed'
   | 'stopped'
 
+/** An approval of this device that waits on the primary device. */
+export type PiSyncApproval = Readonly<{
+  /** Shown on both devices, so the person approves the device they mean. */
+  fingerprint: string
+  expiresAt: string
+}>
+
 export type PiSyncStatus = Readonly<{
   state: PiSyncPhase
+  /** Set while `waiting_for_approval`. */
+  approval?: PiSyncApproval
   /** When a round last finished in step with the log. */
   lastSyncedAt?: string
   /** Other devices' versions kept beside a file because both changed it at once. */

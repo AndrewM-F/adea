@@ -43,7 +43,7 @@ import {
   type SyncedItem,
   type SyncHead,
 } from './state'
-import type { PiSyncPhase, PiSyncStatus, PiSyncUsage } from './surface'
+import type { PiSyncApproval, PiSyncPhase, PiSyncStatus, PiSyncUsage } from './surface'
 
 export const PI_SYNC_INTERVAL_MS = 60_000
 export const PI_SYNC_DEBOUNCE_MS = 2_000
@@ -57,7 +57,7 @@ export type PiSyncClient = Pick<
   Partial<Pick<ReturnType<typeof createDeviceSync>, 'usage'>>
 
 export type PiSyncResult = Readonly<{
-  status: 'synced' | 'waiting_for_key' | 'failed' | 'stopped'
+  status: 'synced' | 'waiting_for_key' | 'waiting_for_approval' | 'failed' | 'stopped'
   code?: string
 }>
 
@@ -76,6 +76,11 @@ export type PiSyncEngineOptions = Readonly<{
   watch?: boolean
   /** Receives error codes only, never a path or a name. */
   log?: (code: string) => void
+  /**
+   * Asks the primary device to add this device's key to the keyring, when Adea refuses this device
+   * as an author it does not know. Answers the fingerprint the person matches on the primary device.
+   */
+  requestApproval?: () => Promise<PiSyncApproval | 'primary' | 'refused'>
 }>
 
 type Resolution = {
@@ -105,6 +110,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   let interval: ReturnType<typeof setInterval> | undefined
   let debounce: ReturnType<typeof setTimeout> | undefined
   let watcher: FSWatcher | undefined
+  // The approval this device asked for, kept until it expires so a round never asks twice.
+  let approval: PiSyncApproval | undefined
 
   function prepare() {
     if (!root) {
@@ -479,18 +486,36 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         return { status: 'waiting_for_key' }
       }
       await release(current, sync)
+      approval = undefined
       return { status: 'synced' }
     } catch (error) {
       const code = isOffline(error) ? 'SYNC_OFFLINE' : codeOf(error)
       log(code)
+      if (code === 'SYNC_AUTHOR_UNKNOWN' && (await askForApproval()))
+        return { status: 'waiting_for_approval', code }
       return { status: 'failed', code }
     }
+  }
+
+  /** Whether an approval of this device is pending on the primary device, asking for one if not. */
+  async function askForApproval(): Promise<boolean> {
+    if (!options.requestApproval) return false
+    if (approval && Date.parse(approval.expiresAt) > now().getTime()) return true
+    approval = undefined
+    const asked = await options.requestApproval().catch(() => 'refused' as const)
+    if (typeof asked === 'string') {
+      log(asked === 'primary' ? 'SYNC_PRIMARY_KEY_UNKNOWN' : 'SYNC_APPROVAL_REFUSED')
+      return false
+    }
+    approval = asked
+    return true
   }
 
   /** What a finished round means for the person. */
   function settle(result: PiSyncResult) {
     if (result.status === 'stopped') outcome = 'stopped'
     else if (result.status === 'waiting_for_key') outcome = 'waiting_for_key'
+    else if (result.status === 'waiting_for_approval') outcome = 'waiting_for_approval'
     else if (result.code === 'SYNC_OFFLINE') outcome = 'offline'
     else if (roundCodes.has('SYNC_QUOTA_EXCEEDED')) outcome = 'storage_full'
     else if (result.status === 'failed') outcome = 'failed'
@@ -568,10 +593,12 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         (total, item) => total + (item.copies?.length ?? 0),
         0
       )
+      const phase = stopped ? 'stopped' : running ? 'syncing' : outcome
       return {
-        state: stopped ? 'stopped' : running ? 'syncing' : outcome,
+        state: phase,
         conflicts,
         ...(lastSyncedAt ? { lastSyncedAt } : {}),
+        ...(phase === 'waiting_for_approval' && approval ? { approval } : {}),
       }
     },
     /** The workspace's stored bytes and quota, when the client can ask. */
