@@ -1,4 +1,5 @@
 import {
+  encodeBase64Url,
   generateRelayEncryptionKeyPair,
   generateRelaySigningKeyPair,
   openAuthenticatedRelayResult,
@@ -6,8 +7,13 @@ import {
   verifyAuthorizedSenderKeyring,
   type AuthenticatedRelayCommandEnvelope,
   type AuthorizedSenderKeyring,
+  type RelayEncryptionKeyPair,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
-import { piRelayKeyFingerprint, type PiRelaySessionApproval } from '@adea-ai/types/pi-device-relay'
+import {
+  piRelayEncryptionKeySigningInput,
+  piRelayKeyFingerprint,
+  type PiRelaySessionApproval,
+} from '@adea-ai/types/pi-device-relay'
 
 /** This browser's relay signing key. The private half is a non-extractable WebCrypto key. */
 export type RelaySessionKey = Readonly<{ keyId: string; publicKey: string; privateKey: CryptoKey }>
@@ -22,7 +28,12 @@ export type RelayPinnedPrimary = Readonly<{
   revision: number
 }>
 
-export type RelaySessionRecord = Readonly<{ key: RelaySessionKey; primary?: RelayPinnedPrimary }>
+export type RelaySessionRecord = Readonly<{
+  key: RelaySessionKey
+  /** The X25519 key the primary device wraps the workspace content key to. */
+  encryption: RelayEncryptionKeyPair
+  primary?: RelayPinnedPrimary
+}>
 
 /** Where one workspace's session key and pinned primary device live in this browser. */
 export interface RelaySessionStore {
@@ -89,6 +100,7 @@ export function createRelaySession(options: {
     const pair = await generateRelaySigningKeyPair('session')
     const created = {
       key: { keyId: pair.keyId, publicKey: pair.publicKey, privateKey: pair.privateKey },
+      encryption: await generateRelayEncryptionKeyPair(),
     }
     await options.store.save(created)
     return created
@@ -129,13 +141,30 @@ export function createRelaySession(options: {
       }
     },
 
+    /** Whether this session already trusts a primary device, without making a key or a request. */
+    async pinned(): Promise<boolean> {
+      return (await options.store.load())?.primary !== undefined
+    },
+
     /** Asks the primary device to approve this session's key. */
     async requestApproval(label: string): Promise<PiRelaySessionApproval> {
-      const { key } = await record()
+      const { key, encryption } = await record()
+      const signature = new Uint8Array(
+        await crypto.subtle.sign(
+          'Ed25519',
+          key.privateKey,
+          piRelayEncryptionKeySigningInput(key.publicKey, encryption.publicKey)
+        )
+      )
       return options.request<PiRelaySessionApproval>(`${base}/session-approvals`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ label, signingPublicKey: key.publicKey }),
+        body: JSON.stringify({
+          label,
+          signingPublicKey: key.publicKey,
+          encryptionPublicKey: encryption.publicKey,
+          encryptionKeySignature: encodeBase64Url(signature),
+        }),
       })
     },
 

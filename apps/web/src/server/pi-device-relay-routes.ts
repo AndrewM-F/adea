@@ -2,15 +2,25 @@ import 'server-only'
 
 import {
   controlPlaneScopeIds,
+  listRuntimeNodesForUser,
   readRuntimeNode,
   RuntimeNodeError,
   withCurrentLeadTurnProduct,
 } from '@adea-ai/db'
-import { PI_DEVICE_RELAY_MAX_ENVELOPE } from '@adea-ai/types/pi-device-relay'
+import { isPiRelaySenderKeyId, PI_DEVICE_RELAY_MAX_ENVELOPE } from '@adea-ai/types/pi-device-relay'
 
 import { applicationDatabase } from './database'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
 import { leadIntentEvidence, readFenceEnvelope } from './lead-product-reader'
+import { isRecord } from './control-plane-client'
+import { leadTurnDependencies } from './lead-turn-composition'
+import { createLeadTurnProduct } from './lead-turn-product'
+import { attestedLeadAnswers, relayedLeadCall } from './lead-turn-relay'
+import {
+  isModelFundingBinding,
+  projectModelSelectionFunding,
+} from '@adea-ai/api-client/model-projections'
+import { relayPrimaryDevice } from './pi-device-relay-primary'
 import {
   publishRelayKeyring,
   relayEnvelope,
@@ -177,6 +187,48 @@ export async function handlePiDeviceRelayKeyringRead(
   return workspaceJsonResponse({ keyring }, access.resolution, request)
 }
 
+/** The most a content-key publication may carry: 256 wraps of about 700 bytes each. */
+const MAX_CONTENT_KEY_WRAPS_BYTES = 256 * 1_024
+
+/**
+ * Keeps the wraps of the workspace content key that the primary device published (PUT), and hands
+ * one recipient its own wraps (GET). Each wrap is sealed to its recipient and signed by the primary
+ * device, which the recipient checks, so this route can neither read a key nor hand out its own.
+ */
+export async function handlePiDeviceRelayContentKeys(
+  request: Request,
+  params: Readonly<{ workspaceId: string; recipientKeyId?: string }>,
+  dependencies: RelayRouteDependencies = {}
+): Promise<Response> {
+  const access = await relayAccess(request, params.workspaceId, dependencies)
+  if (access instanceof Response) return access
+  if (request.method === 'GET') {
+    if (!isPiRelaySenderKeyId(params.recipientKeyId))
+      return workspaceInvalidRequestResponse(request)
+    const listed = await relayObject(
+      access.namespace,
+      access.workspaceId,
+      `/content-keys?recipient=${params.recipientKeyId}`
+    )
+    if (listed.status !== 200) return workspaceUnavailableResponse(request, 503)
+    return workspaceJsonResponse(await listed.json(), access.resolution, request, {
+      headers: { 'cache-control': 'private, no-store' },
+    })
+  }
+  const wraps = await request.text()
+  if (wraps.length < 1 || wraps.length > MAX_CONTENT_KEY_WRAPS_BYTES)
+    return workspaceInvalidRequestResponse(request)
+  const kept = await relayObject(
+    access.namespace,
+    access.workspaceId,
+    `/content-keys?workspace=${encodeURIComponent(access.workspaceId)}`,
+    { method: 'POST', headers: { 'content-type': 'application/json' }, body: wraps }
+  )
+  if (kept.status === 400) return workspaceInvalidRequestResponse(request)
+  if (kept.status !== 204) return workspaceUnavailableResponse(request, 503)
+  return new Response(null, { status: 204 })
+}
+
 /**
  * A session asks the primary device to approve its relay signing key (POST), and the primary
  * device lists what its own member asked (GET). Adea names the principal from the sign-in, so a
@@ -270,6 +322,88 @@ export async function handlePiDeviceRelayLeadIntent(
   return workspaceJsonResponse(handover, access.resolution, request, {
     headers: { 'cache-control': 'private, no-store' },
   })
+}
+
+/** The lead-turn steps a session drives over the relay and then records here. */
+const RELAY_LEAD_TURN_STEPS = ['prepare', 'dispatch', 'status', 'cancel', 'funding'] as const
+
+/**
+ * Records one lead-turn step the member's session drove on its machine. The session relays the
+ * machine's signed answers; Adea attests each against the keyring the first paired machine signed,
+ * then runs the same lead runtime it always has with those answers as the Control Plane's. It
+ * never opens a sealed payload, and a session cannot record a state its machine did not sign.
+ */
+export async function handleLeadTurnRelay(
+  request: Request,
+  params: Readonly<{ workspaceId: string; intentId: string; step: string }>,
+  dependencies: RelayRouteDependencies & Readonly<{ now?: () => number }> = {}
+): Promise<Response> {
+  const access = await relayAccess(request, params.workspaceId, dependencies)
+  if (access instanceof Response) return access
+  const operation = RELAY_LEAD_TURN_STEPS.find((step) => step === params.step)
+  if (!operation || !UUID.test(params.intentId)) return workspaceUnavailableResponse(request)
+  const text = await request.text()
+  const body = text.length <= PI_DEVICE_RELAY_MAX_ENVELOPE * 2 ? routingFields(text) : null
+  if (!body) return workspaceInvalidRequestResponse(request)
+  const stored = await relayObject(access.namespace, access.workspaceId, '/keyring')
+  const keyring = stored.status === 200 ? routingFields(await stored.text()) : null
+  const database = applicationDatabase()
+  const nodes = await listRuntimeNodesForUser(database, params.workspaceId)
+  const now = dependencies.now?.() ?? Date.now()
+  const answers = await attestedLeadAnswers({
+    answers: body.answers,
+    keyring,
+    primary: relayPrimaryDevice(nodes),
+    deviceIds: new Set(
+      nodes
+        .filter((node) => node.pairingState === 'paired' && node.controlPlaneRuntimeNodeRefId)
+        .map((node) => node.controlPlaneRuntimeNodeRefId!)
+    ),
+    workspaceId: access.workspaceId,
+    now: new Date(now),
+  })
+  if (!answers) return workspaceInvalidRequestResponse(request)
+  if (operation === 'funding') {
+    // The payer the machine disclosed for this exact execution, projected as the proxy does.
+    if (!isModelFundingBinding(body.binding)) return workspaceInvalidRequestResponse(request)
+    try {
+      const response = await relayedLeadCall(answers)(
+        'getModelSelectionFunding',
+        'model-selection.funding.get',
+        {},
+        'credential:read'
+      )
+      const data = isRecord(response) && isRecord(response.data) ? response.data : {}
+      const funding = projectModelSelectionFunding(
+        data.funding,
+        params.workspaceId,
+        access.workspaceId,
+        body.binding,
+        now
+      )
+      return workspaceJsonResponse({ funding }, access.resolution, request, {
+        headers: { 'cache-control': 'private, no-store' },
+      })
+    } catch {
+      return workspaceUnavailableResponse(request)
+    }
+  }
+  const service = createLeadTurnProduct(
+    database,
+    leadTurnDependencies(access.workspaceId, relayedLeadCall(answers), undefined, () => now)
+  )
+  try {
+    const leadTurn = await service[operation]({
+      workspaceId: params.workspaceId,
+      intentId: params.intentId,
+      userId: access.resolution.principal.userId,
+    })
+    return workspaceJsonResponse({ leadTurn }, access.resolution, request, {
+      headers: { 'cache-control': 'private, no-store' },
+    })
+  } catch {
+    return workspaceUnavailableResponse(request)
+  }
 }
 
 function relayAnswer(

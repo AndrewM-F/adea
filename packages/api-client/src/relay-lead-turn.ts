@@ -1,4 +1,5 @@
 import type { ApiLeadTurnResponse, ApiLeadTurnStatus } from './lead-turns.js'
+import type { ApiModelFundingBinding, ApiModelFundingResponse } from './model-connections.js'
 import {
   RelayLeadError,
   type createRelayLeadClient,
@@ -41,11 +42,16 @@ export function createRelayLeadTurn(options: {
   const turn = (intentId: string) =>
     `/v1/workspaces/${encodeURIComponent(options.workspaceId)}/lead-turns/${encodeURIComponent(intentId)}`
 
-  function record(intentId: string, step: string, answers: readonly RelayLeadAnswer[]) {
-    return options.request<ApiLeadTurnResponse>(`${turn(intentId)}/relay/${step}`, {
+  function record<T = ApiLeadTurnResponse>(
+    intentId: string,
+    step: string,
+    answers: readonly RelayLeadAnswer[],
+    extra: Record<string, unknown> = {}
+  ) {
+    return options.request<T>(`${turn(intentId)}/relay/${step}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ answers }),
+      body: JSON.stringify({ ...extra, answers }),
     })
   }
 
@@ -61,6 +67,16 @@ export function createRelayLeadTurn(options: {
         intentId,
         'prepare',
         await answered([() => options.lead.prepare(intentId, admittedAt)])
+      )
+    },
+
+    /** The payer the machine discloses for this exact execution, for the person to confirm. */
+    async funding(intentId: string, binding: ApiModelFundingBinding) {
+      return record<ApiModelFundingResponse>(
+        intentId,
+        'funding',
+        await answered([() => options.lead.funding(binding)]),
+        { binding }
       )
     },
 

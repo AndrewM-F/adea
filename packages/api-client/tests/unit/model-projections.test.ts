@@ -1,9 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import {
-  MODEL_READINESS_REASON_CODES,
-  modelReadiness,
-} from '../src/server/model-selection-readiness'
+import { MODEL_READINESS_REASON_CODES, modelReadiness } from '../../src/model-projections'
 
 describe('model-selection/v1 public readiness projection', () => {
   test('only an explicit consistent READY assessment reports ready', () => {

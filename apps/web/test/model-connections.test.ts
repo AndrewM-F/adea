@@ -3,9 +3,9 @@ import type {
   ApiModelFundingBinding,
   ApiModelExecutionTarget,
 } from '@adea-ai/api-client/model-connections'
+import { projectModelSelectionFunding } from '@adea-ai/api-client/model-projections'
 import {
   createWorkspaceModelMetadataAdapter,
-  projectModelSelectionFunding,
   type ModelMetadataDependencies,
 } from '../src/server/model-connections-proxy'
 import {

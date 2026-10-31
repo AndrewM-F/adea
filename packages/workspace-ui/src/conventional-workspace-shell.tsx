@@ -17,6 +17,8 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 
 import { ArtifactDetail } from './artifact-detail'
 import { ConversationSurface } from './conversation-surface'
+import { connectMachineModels } from './machine-relay'
+import { canManageSharing } from './project-share-model'
 import { TaskBoardSurface } from './task-board-surface'
 import type { DevProjectFlow } from './create-project-flow'
 import { useWorkspaceController } from './use-workspace-controller'
@@ -160,6 +162,23 @@ export function ConventionalWorkspaceShell(props: {
   const sessionIdentity = () => settledData(controller.bootstrap)?.principal.userId
 
   createEffect(on(sessionIdentity, () => setSessionNoticeDismissed(false), { defer: true }))
+
+  // Once this browser's relay is approved, the workspace's model connections come from its main
+  // machine, which holds the provider keys.
+  createEffect(
+    on([() => controller.workspaceId, sessionIdentity], ([workspaceId, userId]) => {
+      if (!workspaceId || !userId) return
+      void connectMachineModels({
+        client: controller.client,
+        workspaceId,
+        canManage: async () =>
+          canManageSharing(
+            (await controller.client.listWorkspaceMembers(workspaceId)).members,
+            userId
+          ),
+      }).catch(() => undefined)
+    })
+  )
 
   // Exactly the render condition of the fallback mains below: while it holds,
   // no contextual sidebar is mounted, so a frame top bar has nothing for its

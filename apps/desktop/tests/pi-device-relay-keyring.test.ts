@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  encodeBase64Url,
+  generateRelayEncryptionKeyPair,
   generateRelaySigningKeyPair,
   relayEncryptionKeyPairFromPrivateKey,
   relaySigningKeyId,
@@ -17,7 +19,10 @@ import {
   publishPrimaryRelayKeyring,
   type RelaySessionApprovalPrompt,
 } from '../shell/src/pi-device/relay-keyring'
-import { piRelayKeyFingerprint } from '../../../packages/types/src/pi-device-relay'
+import {
+  piRelayEncryptionKeySigningInput,
+  piRelayKeyFingerprint,
+} from '../../../packages/types/src/pi-device-relay'
 
 const WORKSPACE = '3f1c2f9e-5d4b-4c3a-9b8a-7f6e5d4c3b2a'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
@@ -156,11 +161,34 @@ describe('primary device session approvals', () => {
       const browser = await generateRelaySigningKeyPair('session')
       const phone = await generateRelaySigningKeyPair('session')
       const stranger = await generateRelaySigningKeyPair('session')
-      const approval = (id: string, principalId: string, signingPublicKey: string) => ({
+      const vouched = async (signing: typeof browser) => {
+        const encryption = await generateRelayEncryptionKeyPair()
+        const signature = new Uint8Array(
+          await crypto.subtle.sign(
+            'Ed25519',
+            signing.privateKey,
+            piRelayEncryptionKeySigningInput(signing.publicKey, encryption.publicKey)
+          )
+        )
+        return {
+          signingPublicKey: signing.publicKey,
+          encryptionPublicKey: encryption.publicKey,
+          encryptionKeySignature: encodeBase64Url(signature),
+        }
+      }
+      const browserKeys = await vouched(browser)
+      const phoneKeys = await vouched(phone)
+      const strangerKeys = await vouched(stranger)
+      // Adea swaps in its own encryption key: the browser's signature no longer covers it.
+      const swapped = {
+        ...(await vouched(browser)),
+        encryptionPublicKey: (await generateRelayEncryptionKeyPair()).publicKey,
+      }
+      const approval = (id: string, principalId: string, keys: typeof browserKeys) => ({
         requestId: id.repeat(32),
         principalId,
         label: 'Laptop browser',
-        signingPublicKey,
+        ...keys,
         requestedAt: '2026-10-30T21:59:00.000Z',
         expiresAt: '2026-10-30T22:09:00.000Z',
       })
@@ -170,10 +198,11 @@ describe('primary device session approvals', () => {
         if (init.method === 'GET')
           return Response.json({
             approvals: [
-              approval('a', 'user:user-1', browser.publicKey),
-              approval('b', 'user:user-1', phone.publicKey),
+              approval('d', 'user:user-1', swapped),
+              approval('a', 'user:user-1', browserKeys),
+              approval('b', 'user:user-1', phoneKeys),
               // Adea cannot slip in another member's key.
-              approval('c', 'user:someone-else', stranger.publicKey),
+              approval('c', 'user:someone-else', strangerKeys),
               { malformed: true },
             ],
           })
@@ -197,7 +226,7 @@ describe('primary device session approvals', () => {
             return prompt.sessionFingerprint === (await piRelayKeyFingerprint(browser.publicKey))
           },
         })
-      expect(await answer()).toEqual({ approved: 1, declined: 2 })
+      expect(await answer()).toEqual({ approved: 1, declined: 3 })
       // The person saw both fingerprints, and was never asked about another member.
       expect(prompts).toEqual([
         {
@@ -223,11 +252,13 @@ describe('primary device session approvals', () => {
         ['session', 'user:user-1'],
       ])
       expect(keyring.entries[1]!.signingPublicKey).toBe(browser.publicKey)
+      // The content key is wrapped only to the encryption key the browser itself vouched for.
+      expect(keyring.entries[1]!.encryptionPublicKey).toBe(browserKeys.encryptionPublicKey)
       expect(JSON.parse(readFileSync(statePath, 'utf8')).revision).toBe(2)
       // Every answered request is removed.
       expect(
         sent.filter((call) => call.method === 'DELETE').map((call) => call.url.slice(-32))
-      ).toEqual(['a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)])
+      ).toEqual(['d'.repeat(32), 'a'.repeat(32), 'b'.repeat(32), 'c'.repeat(32)])
 
       // Asked again for a key already approved: no prompt, no new revision.
       prompts.length = 0

@@ -40,6 +40,36 @@ export function relayApprovalCopy(state: RelaySessionApprovalState['state'] | 'u
   }
 }
 
+/** The sealed device call to the workspace's main machine, which runs its turns and holds its keys. */
+async function primaryMachineCall(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  session: MachineRelaySession
+  keyring: AuthorizedSenderKeyring
+}) {
+  const { createRelayDeviceCall } = await import('@adea-ai/api-client/relay-device-fetch')
+  const { nodes } = await input.client.listRuntimeNodes(input.workspaceId)
+  const machine = nodes.find(
+    (node) =>
+      node.pairingState === 'paired' &&
+      node.controlPlaneRuntimeNodeRefId === input.keyring.primaryDeviceId
+  )
+  if (!machine) return null
+  return createRelayDeviceCall({
+    session: input.session,
+    // Each call uses the newest keyring this browser trusts, so a revocation applies at once.
+    keyring: async () => {
+      const current = await input.session.approval()
+      if (current.state !== 'approved') throw new Error('RELAY_SESSION_NOT_APPROVED')
+      return current.keyring
+    },
+    post: (path, envelope) => input.client.relayEnvelope(path, envelope),
+    workspaceId: input.workspaceId,
+    runtimeNodeId: machine.id,
+    deviceId: machine.controlPlaneRuntimeNodeRefId!,
+  })
+}
+
 /**
  * A lead turn driven from this browser on the workspace's main machine: the sealed device call,
  * the Control Plane envelopes, and the steps that relay each signed answer to Adea.
@@ -50,37 +80,52 @@ export async function machineRelayLeadTurn(input: {
   session: MachineRelaySession
   keyring: AuthorizedSenderKeyring
 }) {
-  const [{ createRelayDeviceCall }, { createRelayLeadClient }, { createRelayLeadTurn }] =
-    await Promise.all([
-      import('@adea-ai/api-client/relay-device-fetch'),
-      import('@adea-ai/api-client/relay-lead'),
-      import('@adea-ai/api-client/relay-lead-turn'),
-    ])
-  const { nodes } = await input.client.listRuntimeNodes(input.workspaceId)
-  const machine = nodes.find(
-    (node) =>
-      node.pairingState === 'paired' &&
-      node.controlPlaneRuntimeNodeRefId === input.keyring.primaryDeviceId
-  )
-  if (!machine) return null
-  let keyring = input.keyring
-  const call = createRelayDeviceCall({
-    session: input.session,
-    // Each call uses the newest keyring this browser trusts, so a revocation applies at once.
-    keyring: async () => {
-      const current = await input.session.approval()
-      if (current.state !== 'approved') throw new Error('RELAY_SESSION_NOT_APPROVED')
-      keyring = current.keyring
-      return keyring
-    },
-    post: (path, envelope) => input.client.relayEnvelope(path, envelope),
-    workspaceId: input.workspaceId,
-    runtimeNodeId: machine.id,
-    deviceId: machine.controlPlaneRuntimeNodeRefId!,
-  })
+  const [call, { createRelayLeadClient }, { createRelayLeadTurn }] = await Promise.all([
+    primaryMachineCall(input),
+    import('@adea-ai/api-client/relay-lead'),
+    import('@adea-ai/api-client/relay-lead-turn'),
+  ])
+  if (!call) return null
   return createRelayLeadTurn({
     request: (path, init) => input.client.relayJson(path, init),
     workspaceId: input.workspaceId,
-    lead: createRelayLeadClient({ call, workspaceId: keyring.workspaceId }),
+    lead: createRelayLeadClient({ call, workspaceId: input.keyring.workspaceId }),
   })
+}
+
+/**
+ * Once this browser's relay is approved, reads and changes the workspace's model connections on
+ * its main machine, which holds the provider keys. Returns whether the machine now serves them.
+ */
+export async function connectMachineModels(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  /** Whether this member may change the workspace's connections and defaults. */
+  canManage: () => Promise<boolean>
+  session?: MachineRelaySession
+}): Promise<boolean> {
+  const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
+  // A browser that never trusted a main machine stays quiet: no key, no request.
+  const approval = (await session.pinned()) ? await session.approval() : null
+  if (approval?.state !== 'approved') {
+    input.client.useMachineModelConnections(input.workspaceId, null)
+    return false
+  }
+  const [call, { createRelayModelConnections }, canManage] = await Promise.all([
+    primaryMachineCall({ ...input, session, keyring: approval.keyring }),
+    import('@adea-ai/api-client/relay-model-connections'),
+    input.canManage(),
+  ])
+  input.client.useMachineModelConnections(
+    input.workspaceId,
+    call
+      ? createRelayModelConnections({
+          call,
+          workspaceId: approval.keyring.workspaceId,
+          adeaWorkspaceId: input.workspaceId,
+          canManage,
+        })
+      : null
+  )
+  return call !== null
 }

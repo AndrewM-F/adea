@@ -497,8 +497,14 @@ test('sessions ask the primary device for approval; each member sees only their 
       accept
     )
   const signingPublicKey = Buffer.alloc(32, 7).toString('base64url')
+  // The relay only stores the vouching signature; the primary device checks it.
+  const keys = {
+    signingPublicKey,
+    encryptionPublicKey: Buffer.alloc(32, 8).toString('base64url'),
+    encryptionKeySignature: Buffer.alloc(64, 9).toString('base64url'),
+  }
   const ask = (principal: string, label = 'Laptop browser') =>
-    call('POST', `principal=${principal}`, { label, signingPublicKey })
+    call('POST', `principal=${principal}`, { label, ...keys })
 
   const created = await ask('user:alice')
   expect(created.status).toBe(201)
@@ -507,20 +513,24 @@ test('sessions ask the primary device for approval; each member sees only their 
     requestId: expect.stringMatching(/^[0-9a-f]{32}$/),
     principalId: 'user:alice',
     label: 'Laptop browser',
-    signingPublicKey,
+    ...keys,
     requestedAt: '2026-10-30T12:00:00.000Z',
     expiresAt: '2026-10-30T12:10:00.000Z',
   })
   expect((await ask('user:bob')).status).toBe(201)
   // A member lists only their own requests.
   expect((await (await call('GET', 'principal=user:alice')).json()).approvals).toEqual([approval])
-  // Malformed asks are refused: no principal, extra fields, a key that is not a raw Ed25519 key.
-  expect((await call('POST', 'principal=', { label: 'x', signingPublicKey })).status).toBe(400)
+  // Malformed asks are refused: no principal, extra or missing fields, a key that is not raw.
+  expect((await call('POST', 'principal=', { label: 'x', ...keys })).status).toBe(400)
   expect(
-    (await call('POST', 'principal=user:alice', { label: 'x', signingPublicKey, extra: 1 })).status
+    (await call('POST', 'principal=user:alice', { label: 'x', ...keys, extra: 1 })).status
   ).toBe(400)
   expect(
-    (await call('POST', 'principal=user:alice', { label: 'x', signingPublicKey: 'short' })).status
+    (await call('POST', 'principal=user:alice', { label: 'x', signingPublicKey })).status
+  ).toBe(400)
+  expect(
+    (await call('POST', 'principal=user:alice', { label: 'x', ...keys, signingPublicKey: 'short' }))
+      .status
   ).toBe(400)
   // Another member cannot close it; its own member can, once.
   const close = (principal: string) =>
@@ -565,4 +575,66 @@ test('a session reads the stored keyring, and the fingerprint is stable and long
     fingerprint
   )
   await expect(piRelayKeyFingerprint('short')).rejects.toThrow('PI_RELAY_KEY_INVALID')
+})
+
+test('the relay keeps the newest content-key wraps per recipient and hands each its own', async () => {
+  const stored = new Map<string, unknown>()
+  const relayState = {
+    ...state(),
+    storage: {
+      get: async (key: string) => structuredClone(stored.get(key)),
+      put: async (key: string, value: unknown) => {
+        stored.set(key, structuredClone(value))
+      },
+    },
+  }
+  const hub = new PiDeviceRelayHub(relayState, 1_000, () => 0)
+  const workspace = 'wsp_content'
+  const session = `spk_${'a'.repeat(32)}`
+  const device = `dpk_${'b'.repeat(32)}`
+  const wrap = (recipientKeyId: string, ckv: number, extra: Record<string, unknown> = {}) => ({
+    wrapVersion: 1,
+    workspaceId: workspace,
+    ckv,
+    recipientKeyId,
+    ciphertext: `sealed-${recipientKeyId}-${ckv}`,
+    ...extra,
+  })
+  const publish = (body: unknown, target = workspace) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request(`https://pi-device-relay.invalid/content-keys?workspace=${target}`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }),
+      accept
+    )
+  const read = async (recipient: string) => {
+    const answer = await handleRelayObjectRequest(
+      hub,
+      new Request(`https://pi-device-relay.invalid/content-keys?recipient=${recipient}`),
+      accept
+    )
+    return answer.status === 200
+      ? ((await answer.json()) as { wraps: unknown[] }).wraps
+      : answer.status
+  }
+
+  expect((await publish({ wraps: [wrap(session, 1), wrap(device, 1)] })).status).toBe(204)
+  for (let ckv = 2; ckv <= 10; ckv += 1)
+    expect((await publish({ wraps: [wrap(session, ckv)] })).status).toBe(204)
+  // A republished version replaces the earlier wrap of that version.
+  await publish({ wraps: [wrap(session, 10, { ciphertext: 'rewrapped' })] })
+  const own = (await read(session)) as { ckv: number; ciphertext: string }[]
+  expect(own.map((entry) => entry.ckv)).toEqual([10, 9, 8, 7, 6, 5, 4, 3])
+  expect(own[0]!.ciphertext).toBe('rewrapped')
+  expect(await read(device)).toEqual([wrap(device, 1)])
+  expect(await read(`spk_${'c'.repeat(32)}`)).toEqual([])
+  // Wraps for another workspace, malformed recipients and bad versions are refused whole.
+  expect((await publish({ wraps: [wrap(session, 11)] }, 'wsp_other')).status).toBe(400)
+  expect((await publish({ wraps: [wrap('server-key', 11)] })).status).toBe(400)
+  expect((await publish({ wraps: [wrap(session, 0)] })).status).toBe(400)
+  expect((await publish({ wraps: [] })).status).toBe(400)
+  expect((await read(session)) as unknown[]).toHaveLength(8)
+  expect(await read('not-a-key')).toBe(400)
 })

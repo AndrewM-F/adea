@@ -93,3 +93,26 @@ test('model metadata methods reuse canonical auth and encode workspace without p
   ).rejects.toThrow('Invalid model metadata input')
   expect(requests).toHaveLength(5)
 })
+
+test('an approved relay routes one workspace’s model metadata to its machine', async () => {
+  const calls: string[] = []
+  const client = new AgentHqApiClient({
+    baseUrl: 'https://adea.test/api',
+    fetchImpl: async () => {
+      calls.push('adea')
+      return Response.json({ availability: 'unavailable', target: null, connections: [] })
+    },
+  })
+  const machine = {
+    listModelConnections: async (workspaceId: string) => {
+      calls.push(`machine:${workspaceId}`)
+      return { availability: 'available' as const, target: null, connections: [], canManage: true }
+    },
+  } as unknown as Parameters<AgentHqApiClient['useMachineModelConnections']>[1]
+  client.useMachineModelConnections('one', machine)
+  await client.listModelConnections('one')
+  await client.listModelConnections('two')
+  client.useMachineModelConnections('one', null)
+  await client.listModelConnections('one')
+  expect(calls).toEqual(['machine:one', 'adea', 'adea'])
+})

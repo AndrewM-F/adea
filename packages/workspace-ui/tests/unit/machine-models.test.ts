@@ -1,0 +1,67 @@
+import { expect, test } from 'bun:test'
+import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { connectMachineModels, type MachineRelaySession } from '../../src/machine-relay'
+
+const primaryDeviceId = 'rtn_primary'
+
+function client(nodes: readonly Record<string, unknown>[]) {
+  const routed: (string | null)[] = []
+  return {
+    routed,
+    client: {
+      listRuntimeNodes: async () => ({ nodes }),
+      useMachineModelConnections: (workspaceId: string, models: unknown) =>
+        routed.push(models ? workspaceId : null),
+    } as unknown as AgentHqApiClient,
+  }
+}
+
+const session = (state: 'pending' | 'approved') =>
+  ({
+    pinned: async () => state === 'approved',
+    approval: async () =>
+      state === 'approved'
+        ? { state, keyring: { primaryDeviceId, workspaceId: `wsp_${'0'.repeat(26)}` } }
+        : { state },
+  }) as unknown as MachineRelaySession
+
+const paired = {
+  id: 'node-1',
+  pairingState: 'paired',
+  controlPlaneRuntimeNodeRefId: primaryDeviceId,
+}
+
+test('an approved browser reads model connections from its main machine', async () => {
+  const host = client([paired])
+  const connected = await connectMachineModels({
+    client: host.client,
+    workspaceId: 'workspace',
+    canManage: async () => true,
+    session: session('approved'),
+  })
+  expect(connected).toBe(true)
+  expect(host.routed).toEqual(['workspace'])
+})
+
+test('without approval or a paired main machine, model connections stay on Adea', async () => {
+  const pending = client([paired])
+  expect(
+    await connectMachineModels({
+      client: pending.client,
+      workspaceId: 'workspace',
+      canManage: async () => true,
+      session: session('pending'),
+    })
+  ).toBe(false)
+  expect(pending.routed).toEqual([null])
+  const unpaired = client([{ ...paired, pairingState: 'revoked' }])
+  expect(
+    await connectMachineModels({
+      client: unpaired.client,
+      workspaceId: 'workspace',
+      canManage: async () => true,
+      session: session('approved'),
+    })
+  ).toBe(false)
+  expect(unpaired.routed).toEqual([null])
+})

@@ -17,6 +17,17 @@ import { LeadTurnModelChoices } from './lead-turn-model-choices'
 import type { LeadRequestedChoices } from './lead-model-request'
 import { leadTurnPresentation } from './lead-turn-presentation'
 import { LeadChildJobs } from './lead-child-jobs'
+import { machineRelayLeadTurn, machineRelaySession } from './machine-relay'
+
+type RelayLeadTurn = NonNullable<Awaited<ReturnType<typeof machineRelayLeadTurn>>>
+const SETTLED = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
+
+/** Whether the turn still has news on its machine: running, or completed but not yet published. */
+function relayObserves(turn: ApiLeadTurnStatus) {
+  if (turn.state === 'dispatch_pending') return true
+  if (!turn.dispatchId) return false
+  return !SETTLED.has(turn.state) || (turn.state === 'completed' && !turn.publishedMessageId)
+}
 
 /** Displays canonical observations. Reads never start inference or take over a native session. */
 export function LeadTurnControls(props: {
@@ -41,6 +52,32 @@ export function LeadTurnControls(props: {
   })
   const [confirmed, setConfirmed] = createSignal(false)
   const [now, setNow] = createSignal(Date.now())
+  // An approved browser drives the turn on the main machine itself; Adea only records it.
+  const [relay, setRelay] = createSignal<RelayLeadTurn | null>(null)
+  createEffect(() => {
+    const workspaceId = props.workspaceId
+    setRelay(null)
+    void (async () => {
+      try {
+        const session = await machineRelaySession(props.client, workspaceId)
+        const approval = await session.approval()
+        if (approval.state !== 'approved') return
+        const driver = await machineRelayLeadTurn({
+          client: props.client,
+          workspaceId,
+          session,
+          keyring: approval.keyring,
+        })
+        if (workspaceId === props.workspaceId) setRelay(driver)
+      } catch {
+        // Not approved here, or the relay is unreachable: the turn shows what Adea recorded.
+      }
+    })()
+  })
+  const turnFor = (intentId: string) => {
+    const turn = view().turn
+    return turn?.intentId === intentId ? turn : null
+  }
   const controller = createLeadTurnViewController({
     scope: () => ({
       workspaceId: props.workspaceId,
@@ -50,14 +87,38 @@ export function LeadTurnControls(props: {
     changed: setView,
     port: {
       latest: (scope) => props.client.getChannelLeadTurn(scope.workspaceId, scope.channelId),
-      status: (scope, intentId) => props.client.getLeadTurnStatus(scope.workspaceId, intentId),
+      status: async (scope, intentId) => {
+        const recorded = await props.client.getLeadTurnStatus(scope.workspaceId, intentId)
+        const driver = relay()
+        return driver && relayObserves(recorded.leadTurn)
+          ? driver.status(intentId, recorded.leadTurn)
+          : recorded
+      },
       progress: (scope, intentId, cursor) =>
         props.client.getLeadTurnProgress(scope.workspaceId, intentId, cursor),
-      prepare: (scope, intentId) => props.client.prepareLeadTurn(scope.workspaceId, intentId),
-      funding: (scope, binding) =>
-        props.client.getModelSelectionFunding(scope.workspaceId, binding),
-      start: (scope, intentId) => props.client.dispatchLeadTurn(scope.workspaceId, intentId),
-      cancel: (scope, intentId) => props.client.cancelLeadTurn(scope.workspaceId, intentId),
+      prepare: (scope, intentId) =>
+        relay()?.prepare(intentId) ?? props.client.prepareLeadTurn(scope.workspaceId, intentId),
+      funding: (scope, binding) => {
+        const intentId = view().turn?.intentId
+        const driver = relay()
+        return driver && intentId
+          ? driver.funding(intentId, binding)
+          : props.client.getModelSelectionFunding(scope.workspaceId, binding)
+      },
+      start: (scope, intentId) => {
+        const turn = turnFor(intentId)
+        const driver = relay()
+        return driver && turn
+          ? driver.start(intentId, turn)
+          : props.client.dispatchLeadTurn(scope.workspaceId, intentId)
+      },
+      cancel: (scope, intentId) => {
+        const turn = turnFor(intentId)
+        const driver = relay()
+        return driver && turn
+          ? driver.cancel(intentId, turn)
+          : props.client.cancelLeadTurn(scope.workspaceId, intentId)
+      },
     },
   })
   createEffect(() => {

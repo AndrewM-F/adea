@@ -1,7 +1,7 @@
 import {
   MODEL_READINESS_REASON_CODES,
   type ModelReadinessReasonCode,
-} from './model-selection-readiness'
+} from '@adea-ai/api-client/model-projections'
 
 export type LeadReadinessReason = Exclude<ModelReadinessReasonCode, 'READY'>
 

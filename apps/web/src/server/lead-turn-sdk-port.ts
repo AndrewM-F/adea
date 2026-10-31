@@ -218,3 +218,13 @@ async function callLeadSdk(
     throw new Error('RUNTIME_RESPONSE_INVALID')
   return response
 }
+
+/**
+ * Checks one lead SDK answer against the installed SDK's response schema. A relayed answer comes
+ * from the device itself, attested by its signature, so it is parsed the same way a direct call is.
+ */
+export function parseLeadSdkResponse(method: LeadSdkMethod, raw: unknown): unknown {
+  const contract = operation(method)
+  if (!contract) throw new Error('RUNTIME_UNAVAILABLE')
+  return parser(contract.responseSchema)!.parse(raw)
+}

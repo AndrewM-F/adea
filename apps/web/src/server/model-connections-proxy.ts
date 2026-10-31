@@ -1,6 +1,4 @@
 import type {
-  ApiModelChoice,
-  ApiModelConnection,
   ApiModelConnectionsResponse,
   ApiModelDefaultsResponse,
   ApiModelDefaultsSetInput,
@@ -9,9 +7,6 @@ import type {
   ApiModelFundingView,
   ApiModelSelection,
   ApiModelSelectionResolveInput,
-  ApiWorkspaceModelDefaults,
-  ApiModelAuthKind,
-  ApiModelFundingSource,
   ApiModelConnectionCreateInput,
   ApiModelConnectionRevokeInput,
   ApiModelConnectionResponse,
@@ -30,7 +25,12 @@ import {
   type ModelMetadataMethod,
   type ModelMetadataPort,
 } from './model-connections-sdk'
-import { modelReadiness } from './model-selection-readiness'
+import {
+  connectionProjection,
+  defaultsProjection,
+  projectModelSelectionFunding,
+  selectionProjection,
+} from '@adea-ai/api-client/model-projections'
 
 export type ModelMetadataDependencies = ControlPlaneHopDependencies &
   Readonly<{
@@ -171,203 +171,6 @@ export function createWorkspaceModelMetadataAdapter(
   }
 }
 
-function connectionProjection(value: unknown, workspaceId: string): ApiModelConnection {
-  const entry = record(value)
-  const connection = record(entry.connection)
-  if (
-    connection.workspaceId !== workspaceId ||
-    !Array.isArray(entry.models) ||
-    entry.models.length > 256
-  )
-    throw unavailable()
-  const status = enumValue(connection.status, ['active', 'revoked'] as const)
-  return {
-    connectionRef: reference(connection.connectionRef, /^mconn_[a-f0-9]{32}$/u),
-    revision: revision(connection.revision),
-    provider: reference(connection.provider, /^[a-z][a-z0-9.-]{0,127}$/u),
-    accountRef: reference(connection.accountRef),
-    authKind: authKind(connection.authKind),
-    fundingSource: fundingSource(connection.fundingSource),
-    status,
-    models: entry.models.map((modelValue) => {
-      const model = record(modelValue)
-      const readiness = modelReadiness(model.readiness)
-      // A connection revocation always dominates an inconsistent provider assessment.
-      return {
-        providerModel: reference(model.providerModel),
-        readiness:
-          status === 'revoked'
-            ? modelReadiness({ ready: false, reasonCode: 'CONNECTION_REVOKED' })
-            : readiness,
-      }
-    }),
-  }
-}
-
-function defaultsProjection(value: unknown, workspaceId: string): ApiWorkspaceModelDefaults | null {
-  if (value === null) return null
-  const defaults = record(value)
-  if (defaults.workspaceId !== workspaceId) throw unavailable()
-  return {
-    revision: revision(defaults.revision),
-    ...(defaults.lead === undefined ? {} : { lead: choice(defaults.lead) }),
-    ...(defaults.child === undefined ? {} : { child: choice(defaults.child) }),
-    ...(defaults.direct === undefined ? {} : { direct: choice(defaults.direct) }),
-  }
-}
-
-function selectionProjection(
-  value: unknown,
-  workspaceId: string,
-  target: ApiModelExecutionTarget
-): ApiModelSelection {
-  const selection = record(value)
-  if (
-    selection.schemaVersion !== 'model-selection/v1' ||
-    selection.workspaceId !== workspaceId ||
-    Object.entries(target).some(([key, expected]) => selection[key] !== expected)
-  )
-    throw unavailable()
-  return {
-    selectionRef: reference(selection.selectionRef, /^msel_[a-f0-9]{32}$/u),
-    selectionRevision: revision(selection.selectionRevision),
-    connectionRef: reference(selection.connectionRef, /^mconn_[a-f0-9]{32}$/u),
-    provider: reference(selection.provider, /^[a-z][a-z0-9.-]{0,127}$/u),
-    providerModel: reference(selection.providerModel),
-    authKind: authKind(selection.authKind),
-    fundingSource: fundingSource(selection.fundingSource),
-    target: { ...target },
-  }
-}
-
-/** Exact execution-bound disclosure; payer comes only from explicit authenticated owner evidence. */
-export function projectModelSelectionFunding(
-  value: unknown,
-  adeaWorkspaceId: string,
-  controlPlaneWorkspaceId: string,
-  binding: ApiModelFundingBinding,
-  now: number
-): ApiModelFundingView {
-  const funding = record(value)
-  if (
-    !isModelFundingBinding(binding) ||
-    funding.schemaVersion !== 'model-funding-display/v1' ||
-    funding.workspaceId !== controlPlaneWorkspaceId ||
-    Object.entries(binding).some(([key, expected]) => funding[key] !== expected)
-  )
-    throw unavailable()
-  const base = {
-    schemaVersion: 'model-funding-display/v1' as const,
-    workspaceId: adeaWorkspaceId,
-    ...binding,
-  }
-  if (funding.state === 'blocked') {
-    const readiness = modelReadiness({ ready: false, reasonCode: funding.reasonCode })
-    return { ...base, state: 'blocked', reasonCode: readiness.reasonCode }
-  }
-  if (funding.state !== 'ready') throw unavailable()
-  const owner = record(funding.fundingOwner)
-  const expiresAt = text(funding.expiresAt, 64)
-  const validUntil = Date.parse(expiresAt)
-  if (!Number.isFinite(validUntil) || validUntil <= now)
-    return { ...base, state: 'blocked', reasonCode: 'READINESS_UNAVAILABLE' }
-  // Authorization/evidence refs must exist, but never leave the private projection.
-  reference(funding.authorizationRef)
-  reference(owner.evidenceRef)
-  const source = fundingSource(funding.fundingSource)
-  const ownerKind = enumValue(owner.kind, [
-    'provider_account',
-    'workspace_account',
-    'adea_account',
-  ] as const)
-  // The payer kind must agree with the funding source: bring-your-own cannot be Adea-paid.
-  if (source === 'byo_api' && ownerKind === 'adea_account')
-    return { ...base, state: 'blocked', reasonCode: 'READINESS_UNAVAILABLE' }
-  return {
-    ...base,
-    state: 'ready',
-    provider: reference(funding.provider, /^[a-z][a-z0-9.-]{0,127}$/u),
-    providerModel: text(funding.providerModel, 256),
-    accountRef: reference(funding.accountRef),
-    authKind: authKind(funding.authKind),
-    fundingSource: fundingSource(funding.fundingSource),
-    fundingOwner: {
-      ownerRef: reference(owner.ownerRef),
-      kind: enumValue(owner.kind, [
-        'provider_account',
-        'workspace_account',
-        'adea_account',
-      ] as const),
-      displayName: text(owner.displayName, 128),
-      revision: revision(owner.revision),
-    },
-    authorityRevision: revision(funding.authorityRevision),
-    expiresAt,
-  }
-}
-
-export function isModelFundingBinding(value: unknown): value is ApiModelFundingBinding {
-  if (
-    !isRecord(value) ||
-    Object.keys(value).toSorted().join(',') !==
-      'attemptId,executionId,selectionRef,selectionRevision'
-  )
-    return false
-  return (
-    typeof value.executionId === 'string' &&
-    /^exe_[0-9A-HJKMNP-TV-Z]{26}$/u.test(value.executionId) &&
-    typeof value.attemptId === 'string' &&
-    /^att_[0-9A-HJKMNP-TV-Z]{26}$/u.test(value.attemptId) &&
-    typeof value.selectionRef === 'string' &&
-    /^msel_[a-f0-9]{32}$/u.test(value.selectionRef) &&
-    Number.isSafeInteger(value.selectionRevision) &&
-    Number(value.selectionRevision) > 0
-  )
-}
-
-export function isModelChoice(value: unknown): value is ApiModelChoice {
-  return (
-    isRecord(value) &&
-    Object.keys(value).toSorted().join(',') === 'connectionRef,providerModel' &&
-    typeof value.connectionRef === 'string' &&
-    /^mconn_[a-f0-9]{32}$/u.test(value.connectionRef) &&
-    typeof value.providerModel === 'string' &&
-    /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/u.test(value.providerModel)
-  )
-}
-
-function choice(value: unknown): ApiModelChoice {
-  if (!isModelChoice(value)) throw unavailable()
-  return { connectionRef: value.connectionRef, providerModel: value.providerModel }
-}
-
-function record(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) throw unavailable()
-  return value
-}
-function text(value: unknown, max: number): string {
-  if (typeof value !== 'string' || value.length < 1 || value.length > max) throw unavailable()
-  return value
-}
-function reference(value: unknown, pattern = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/u): string {
-  const result = text(value, 256)
-  if (!pattern.test(result)) throw unavailable()
-  return result
-}
-function revision(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value <= 0) throw unavailable()
-  return value
-}
-function enumValue<const T extends readonly string[]>(value: unknown, values: T): T[number] {
-  if (typeof value !== 'string' || !values.includes(value)) throw unavailable()
-  return value as T[number]
-}
-function authKind(value: unknown): ApiModelAuthKind {
-  return enumValue(value, ['api_key', 'provider_subscription', 'local_runtime'] as const)
-}
-function fundingSource(value: unknown): ApiModelFundingSource {
-  return enumValue(value, ['byo_api', 'external_subscription', 'hq_managed'] as const)
-}
 function unavailable() {
   return new ControlPlaneProxyError('READINESS_UNAVAILABLE', 'Model metadata is unavailable')
 }

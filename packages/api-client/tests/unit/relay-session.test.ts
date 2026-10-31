@@ -8,7 +8,10 @@ import {
   signAuthorizedSenderKeyring,
   type AuthorizedSenderKey,
 } from '@adea-ai/runtime-gateway-protocol/device-relay'
-import { piRelayKeyFingerprint } from '@adea-ai/types/pi-device-relay'
+import {
+  piRelayEncryptionKeySigningInput,
+  piRelayKeyFingerprint,
+} from '@adea-ai/types/pi-device-relay'
 import { createRelayDeviceFetch, RelayDeviceError } from '../../src/relay-device-fetch'
 import {
   createRelaySession,
@@ -111,8 +114,34 @@ test('a session is approved once its person compares both fingerprints, then sea
 
   await session.requestApproval('Laptop browser')
   expect(server.state.asked).toEqual([
-    { label: 'Laptop browser', signingPublicKey: identity.publicKey },
+    {
+      label: 'Laptop browser',
+      signingPublicKey: identity.publicKey,
+      encryptionPublicKey: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+      encryptionKeySignature: expect.stringMatching(/^[A-Za-z0-9_-]{86}$/),
+    },
   ])
+  // The signing key the person compares vouches for the encryption key.
+  const [asked0] = server.state.asked as {
+    signingPublicKey: string
+    encryptionPublicKey: string
+    encryptionKeySignature: string
+  }[]
+  const vouching = await crypto.subtle.importKey(
+    'raw',
+    Uint8Array.from(Buffer.from(asked0!.signingPublicKey, 'base64url')),
+    { name: 'Ed25519' },
+    false,
+    ['verify']
+  )
+  expect(
+    await crypto.subtle.verify(
+      'Ed25519',
+      vouching,
+      Uint8Array.from(Buffer.from(asked0!.encryptionKeySignature, 'base64url')),
+      piRelayEncryptionKeySigningInput(asked0!.signingPublicKey, asked0!.encryptionPublicKey)
+    )
+  ).toBe(true)
   expect(await session.approval()).toEqual({ state: 'pending' })
   // A keyring without this session's key leaves it pending.
   server.state.keyring = await primary.keyring(1)

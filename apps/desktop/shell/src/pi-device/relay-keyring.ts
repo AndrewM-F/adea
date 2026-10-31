@@ -6,6 +6,8 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 import {
+  decodeBase64Url,
+  relayEncryptionKeyId,
   relayEncryptionKeyPairFromPrivateKey,
   relaySigningKeyId,
   relaySigningKeyPairFromSeed,
@@ -16,6 +18,7 @@ import {
 
 import {
   parsePiRelaySessionApproval,
+  piRelayEncryptionKeySigningInput,
   piRelayKeyFingerprint,
   type PiRelaySessionApproval,
 } from '../../../../../packages/types/src/pi-device-relay'
@@ -101,6 +104,7 @@ export async function answerRelaySessionApprovals(
     const accept =
       !known &&
       approval.principalId === input.pairing.relay.principalId &&
+      (await vouchesForEncryptionKey(approval)) &&
       (await input.confirm({
         label: approval.label,
         sessionFingerprint: await piRelayKeyFingerprint(approval.signingPublicKey),
@@ -122,6 +126,8 @@ export async function answerRelaySessionApprovals(
               kind: 'session',
               principalId: input.pairing.relay.principalId,
               signingPublicKey: approval.signingPublicKey,
+              encryptionKeyId: await relayEncryptionKeyId(approval.encryptionPublicKey),
+              encryptionPublicKey: approval.encryptionPublicKey,
               approvedAt: issuedAt,
             },
           ],
@@ -143,6 +149,27 @@ export async function answerRelaySessionApprovals(
     }
   }
   return { approved, declined }
+}
+
+/** Whether the session's signing key, the one its person compares, signed its encryption key. */
+async function vouchesForEncryptionKey(approval: PiRelaySessionApproval): Promise<boolean> {
+  try {
+    const key = await crypto.subtle.importKey(
+      'raw',
+      Uint8Array.from(decodeBase64Url(approval.signingPublicKey)),
+      { name: 'Ed25519' },
+      false,
+      ['verify']
+    )
+    return await crypto.subtle.verify(
+      'Ed25519',
+      key,
+      Uint8Array.from(decodeBase64Url(approval.encryptionKeySignature)),
+      piRelayEncryptionKeySigningInput(approval.signingPublicKey, approval.encryptionPublicKey)
+    )
+  } catch {
+    return false
+  }
 }
 
 /** This primary device's signing key and its stored keyring, made on first use. */

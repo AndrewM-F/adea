@@ -1,5 +1,6 @@
 import {
   createModelConnectionsAdapter,
+  type AgentHqModelConnectionsClient,
   type ApiModelConnectionsResponse,
   type ApiModelDefaultsResponse,
   type ApiModelDefaultsSetInput,
@@ -780,6 +781,7 @@ export class AgentHqApiClient {
   private readonly getAccessToken?: () => string | undefined
   private readonly getDesktopSession?: () => ApiDesktopSessionCredential | undefined
   private readonly getTemporaryCredential?: () => string | undefined
+  private readonly machineModels = new Map<string, AgentHqModelConnectionsClient>()
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = options.baseUrl ?? '/api'
@@ -1124,62 +1126,64 @@ export class AgentHqApiClient {
     )
   }
 
+  /**
+   * Routes a workspace's model metadata to its machine over the device relay, once this session's
+   * relay is approved; null routes it back to Adea.
+   */
+  useMachineModelConnections(workspaceId: string, models: AgentHqModelConnectionsClient | null) {
+    if (models) this.machineModels.set(workspaceId, models)
+    else this.machineModels.delete(workspaceId)
+  }
+
+  private models(workspaceId: string): AgentHqModelConnectionsClient {
+    return (
+      this.machineModels.get(workspaceId) ??
+      createModelConnectionsAdapter((path, init) => this.request(path, init))
+    )
+  }
+
   /** Model metadata remains separate from connector credentials and execution admission. */
   createModelConnection(
     workspaceId: string,
     input: ApiModelConnectionCreateInput
   ): Promise<ApiModelConnectionResponse> {
-    return createModelConnectionsAdapter((path, init) =>
-      this.request(path, init)
-    ).createModelConnection(workspaceId, input)
+    return this.models(workspaceId).createModelConnection(workspaceId, input)
   }
 
   revokeModelConnection(
     workspaceId: string,
     input: ApiModelConnectionRevokeInput
   ): Promise<ApiModelConnectionResponse> {
-    return createModelConnectionsAdapter((path, init) =>
-      this.request(path, init)
-    ).revokeModelConnection(workspaceId, input)
+    return this.models(workspaceId).revokeModelConnection(workspaceId, input)
   }
 
   listModelConnections(workspaceId: string): Promise<ApiModelConnectionsResponse> {
-    return createModelConnectionsAdapter((path, init) =>
-      this.request(path, init)
-    ).listModelConnections(workspaceId)
+    return this.models(workspaceId).listModelConnections(workspaceId)
   }
 
   getWorkspaceModelDefaults(workspaceId: string): Promise<ApiModelDefaultsResponse> {
-    return createModelConnectionsAdapter((path, init) =>
-      this.request(path, init)
-    ).getWorkspaceModelDefaults(workspaceId)
+    return this.models(workspaceId).getWorkspaceModelDefaults(workspaceId)
   }
 
   setWorkspaceModelDefaults(
     workspaceId: string,
     input: ApiModelDefaultsSetInput
   ): Promise<ApiModelDefaultsResponse> {
-    return createModelConnectionsAdapter((path, init) =>
-      this.request(path, init)
-    ).setWorkspaceModelDefaults(workspaceId, input)
+    return this.models(workspaceId).setWorkspaceModelDefaults(workspaceId, input)
   }
 
   resolveWorkspaceModelSelection(
     workspaceId: string,
     input: ApiModelSelectionResolveInput
   ): Promise<ApiModelSelectionResponse> {
-    return createModelConnectionsAdapter((path, init) =>
-      this.request(path, init)
-    ).resolveWorkspaceModelSelection(workspaceId, input)
+    return this.models(workspaceId).resolveWorkspaceModelSelection(workspaceId, input)
   }
 
   getModelSelectionFunding(
     workspaceId: string,
     input: ApiModelFundingBinding
   ): Promise<ApiModelFundingResponse> {
-    return createModelConnectionsAdapter((path, init) =>
-      this.request(path, init)
-    ).getModelSelectionFunding(workspaceId, input)
+    return this.models(workspaceId).getModelSelectionFunding(workspaceId, input)
   }
 
   /** Cloud connection metadata (ADR 0013); never secret material. */

@@ -6,13 +6,17 @@ import {
   PI_DEVICE_RELAY_MAX_BODY,
   PI_DEVICE_RELAY_PATHS,
   PI_DEVICE_RELAY_TIMEOUT_MS,
+  PI_RELAY_CONTENT_KEY_VERSIONS,
   PI_RELAY_SESSION_APPROVAL_LIMIT,
   PI_RELAY_SESSION_APPROVAL_TTL_MS,
+  isPiRelaySenderKeyId,
+  parsePiRelayContentKeyWraps,
   parsePiRelaySessionApproval,
   parsePiRelaySessionApprovalRequest,
   type PiDeviceRelayFrame,
   type PiDeviceRelayPath,
   type PiDeviceRelayRequest,
+  type PiRelayContentKeyWrap,
   type PiRelaySessionApproval,
 } from '@adea-ai/types/pi-device-relay'
 
@@ -48,6 +52,7 @@ export interface RelayState<Socket extends RelaySocket = RelaySocket> {
 
 const KEYRING_KEY = 'sender-keyring'
 const APPROVALS_KEY = 'session-approvals'
+const CONTENT_KEYS_KEY = 'content-key-wraps'
 const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
 
 /** Close code sent to a machine whose socket was replaced or whose authority expired. */
@@ -109,12 +114,40 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
   }
 
   /**
+   * Keeps the wraps of the workspace content key the primary device published, the newest
+   * versions for each recipient. Each wrap is sealed to its recipient and signed by the primary
+   * device, which the recipient checks; the relay can neither open one nor make one.
+   */
+  async publishContentKeyWraps(wraps: readonly PiRelayContentKeyWrap[]): Promise<void> {
+    const stored = await this.#contentKeyWraps()
+    for (const { recipientKeyId, ckv, wrap } of wraps) {
+      const kept = (stored[recipientKeyId] ?? []).filter((entry) => entry.ckv !== ckv)
+      stored[recipientKeyId] = [wrap, ...kept]
+        .toSorted((left, right) => Number(right.ckv) - Number(left.ckv))
+        .slice(0, PI_RELAY_CONTENT_KEY_VERSIONS)
+    }
+    await this.state.storage?.put(CONTENT_KEYS_KEY, stored)
+  }
+
+  /** One recipient's wraps, newest version first. */
+  async contentKeyWraps(recipientKeyId: string): Promise<readonly Record<string, unknown>[]> {
+    return (await this.#contentKeyWraps())[recipientKeyId] ?? []
+  }
+
+  async #contentKeyWraps(): Promise<Record<string, Record<string, unknown>[]>> {
+    const stored = await this.state.storage?.get(CONTENT_KEYS_KEY)
+    return stored !== null && typeof stored === 'object' && !Array.isArray(stored)
+      ? { ...(stored as Record<string, Record<string, unknown>[]>) }
+      : {}
+  }
+
+  /**
    * Holds one session's request for the primary device to approve its signing key. Returns null
    * when the workspace already has as many unexpired requests as the relay holds. Approving is the
    * primary device's alone: it signs the key into the keyring after its person compares the key.
    */
   async requestSessionApproval(
-    input: Readonly<{ principalId: string; label: string; signingPublicKey: string }>
+    input: Omit<PiRelaySessionApproval, 'requestId' | 'requestedAt' | 'expiresAt'>
   ): Promise<PiRelaySessionApproval | null> {
     const waiting = await this.#approvals()
     if (waiting.length >= PI_RELAY_SESSION_APPROVAL_LIMIT) return null
@@ -348,6 +381,20 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
     return keyring === undefined
       ? new Response(null, { status: 404 })
       : new Response(keyring, { status: 200, headers: { 'content-type': 'application/json' } })
+  }
+  if (url.pathname === '/content-keys' && request.method === 'POST') {
+    const wraps = parsePiRelayContentKeyWraps(
+      await request.text(),
+      url.searchParams.get('workspace') ?? ''
+    )
+    if (!wraps) return new Response(null, { status: 400 })
+    await hub.publishContentKeyWraps(wraps)
+    return new Response(null, { status: 204 })
+  }
+  if (url.pathname === '/content-keys' && request.method === 'GET') {
+    const recipient = url.searchParams.get('recipient')
+    if (!isPiRelaySenderKeyId(recipient)) return new Response(null, { status: 400 })
+    return Response.json({ wraps: await hub.contentKeyWraps(recipient) })
   }
   if (url.pathname === '/session-approvals') {
     const principalId = url.searchParams.get('principal') ?? ''

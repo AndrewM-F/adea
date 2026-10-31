@@ -80,19 +80,20 @@ async function sha256Hex(value: string) {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-/**
- * The lead surface of one machine, driven from a signed-in session over the device relay. The
- * session first hands the machine the turn's intent, prompt included, inside a sealed command; the
- * machine keeps it and admits the turn for the sending principal. Every later call is a Control
- * Plane envelope sealed the same way, so Adea carries the turn without reading or forging it.
- */
-export function createRelayLeadClient(options: {
-  /** A device call from `createRelayDeviceCall`, bound to the machine that runs the turn. */
+/** The machine and workspace a session's Control Plane envelopes go to. */
+export type RelayControlOptions = Readonly<{
+  /** A device call from `createRelayDeviceCall`, bound to the machine that serves the workspace. */
   call: ReturnType<typeof createRelayDeviceCall>
   /** The Control Plane workspace the machine serves. */
   workspaceId: string
   now?: () => number
-}) {
+}>
+
+/**
+ * Control Plane read and command envelopes, run on the machine as the relay principal and sealed
+ * by the device call. Each answer must echo its request id and trace, and keeps its attestation.
+ */
+export function relayControlCalls(options: RelayControlOptions) {
   const now = options.now ?? Date.now
   const traceId = opaqueId('trc', now())
 
@@ -177,6 +178,17 @@ export function createRelayLeadClient(options: {
     )
   }
 
+  return { post, read, command }
+}
+
+/**
+ * The lead surface of one machine, driven from a signed-in session over the device relay. The
+ * session first hands the machine the turn's intent, prompt included, inside a sealed command; the
+ * machine keeps it and admits the turn for the sending principal. Every later call is a Control
+ * Plane envelope sealed the same way, so Adea carries the turn without reading or forging it.
+ */
+export function createRelayLeadClient(options: RelayControlOptions) {
+  const { post, read, command } = relayControlCalls(options)
   return {
     /** Hands the machine this turn's intent. Repeating the same intent is accepted. */
     async deliverIntent(intent: RelayLeadIntent): Promise<void> {

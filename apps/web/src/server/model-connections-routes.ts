@@ -9,10 +9,9 @@ import type {
 import type { UserPrincipalRef } from '@adea-ai/types'
 import type { AdminRouteDependencies } from './control-plane-admin-routes'
 import { ControlPlaneProxyError, adminCorrelation, isRecord } from './control-plane-client'
+import { isModelChoice, isModelFundingBinding } from '@adea-ai/api-client/model-projections'
 import {
   createWorkspaceModelMetadataAdapter,
-  isModelChoice,
-  isModelFundingBinding,
   type ModelMetadataDependencies,
 } from './model-connections-proxy'
 

@@ -6,7 +6,7 @@ import {
   isRecord,
   type ControlPlaneHopDependencies,
 } from './control-plane-client'
-import { modelReadiness } from './model-selection-readiness'
+import { modelReadiness } from '@adea-ai/api-client/model-projections'
 import { controlPlaneOrigin } from './control-plane-origin'
 import { PI_DEVICE_RELAY_BASE_URL, PiDeviceOffline, piDeviceRelayFetch } from './pi-device-relay'
 import { workerBindings } from './worker-bindings'

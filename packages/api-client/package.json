@@ -16,6 +16,16 @@
       "development": "./src/model-connections.ts",
       "import": "./dist/model-connections.js"
     },
+    "./model-projections": {
+      "types": "./dist/model-projections.d.ts",
+      "development": "./src/model-projections.ts",
+      "import": "./dist/model-projections.js"
+    },
+    "./relay-model-connections": {
+      "types": "./dist/relay-model-connections.d.ts",
+      "development": "./src/relay-model-connections.ts",
+      "import": "./dist/relay-model-connections.js"
+    },
     "./relay-session": {
       "types": "./dist/relay-session.d.ts",
       "development": "./src/relay-session.ts",
@@ -60,7 +70,7 @@
     "typecheck": "bun check -p tsconfig.json"
   },
   "dependencies": {
-    "@adea-ai/runtime-gateway-protocol": "1.12.0",
+    "@adea-ai/runtime-gateway-protocol": "1.13.0",
     "@adea-ai/types": "workspace:*"
   }
 }

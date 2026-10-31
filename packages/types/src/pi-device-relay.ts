@@ -205,41 +205,81 @@ export const PI_RELAY_SESSION_APPROVAL_LIMIT = 16
 
 /**
  * A signed-in session asking the workspace's primary device to add its relay signing key to the
- * sender keyring. Adea stamps the principal and the times; the session supplies only a label and
- * its public key. The relay holds it until the primary device answers or it expires, and nothing
- * in it is secret.
+ * sender keyring. Adea stamps the principal and the times; the session supplies a label, its signing
+ * key, and the X25519 key the primary device wraps the workspace content key to, signed with the
+ * signing key so the relay cannot swap it. The relay holds it until the primary device answers or
+ * it expires, and nothing in it is secret.
  */
 export type PiRelaySessionApproval = Readonly<{
   requestId: string
   principalId: string
   label: string
   signingPublicKey: string
+  encryptionPublicKey: string
+  encryptionKeySignature: string
   requestedAt: string
   expiresAt: string
 }>
 
 /** A raw Ed25519 public key, base64url without padding. */
 const RAW_PUBLIC_KEY = /^[A-Za-z0-9_-]{43}$/
+/** A raw Ed25519 signature, base64url without padding. */
+const RAW_SIGNATURE = /^[A-Za-z0-9_-]{86}$/
+const ENCRYPTION_KEY_CONTEXT = 'adea-relay-session-encryption-key-v1'
+
+type PiRelaySessionApprovalRequest = Readonly<{
+  label: string
+  signingPublicKey: string
+  encryptionPublicKey: string
+  encryptionKeySignature: string
+}>
+
+/**
+ * What a session signs with its signing key to vouch for its encryption key. The primary device
+ * checks it against the signing key whose fingerprint its person compared.
+ */
+export function piRelayEncryptionKeySigningInput(
+  signingPublicKey: string,
+  encryptionPublicKey: string
+): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(
+    `${ENCRYPTION_KEY_CONTEXT}\n${signingPublicKey}\n${encryptionPublicKey}`
+  )
+}
 const REQUEST_ID = /^[0-9a-f]{32}$/
 const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
 
 /** Parses what a session sends to ask for approval, or returns null. */
 export function parsePiRelaySessionApprovalRequest(
   text: unknown
-): Readonly<{ label: string; signingPublicKey: string }> | null {
+): PiRelaySessionApprovalRequest | null {
   const value = parseFrame(text)
   if (
     !value ||
-    !exactKeys(value, ['label', 'signingPublicKey']) ||
+    !exactKeys(value, [
+      'label',
+      'signingPublicKey',
+      'encryptionPublicKey',
+      'encryptionKeySignature',
+    ]) ||
     typeof value.label !== 'string' ||
     value.label.trim().length < 1 ||
     value.label.length > 64 ||
     [...value.label].some((character) => character < ' ' || character === '\u007f') ||
     typeof value.signingPublicKey !== 'string' ||
-    !RAW_PUBLIC_KEY.test(value.signingPublicKey)
+    !RAW_PUBLIC_KEY.test(value.signingPublicKey) ||
+    typeof value.encryptionPublicKey !== 'string' ||
+    !RAW_PUBLIC_KEY.test(value.encryptionPublicKey) ||
+    typeof value.encryptionKeySignature !== 'string' ||
+    !RAW_SIGNATURE.test(value.encryptionKeySignature)
   )
     return null
-  return { label: value.label.trim(), signingPublicKey: value.signingPublicKey }
+  return {
+    label: value.label.trim(),
+    signingPublicKey: value.signingPublicKey,
+    encryptionPublicKey: value.encryptionPublicKey,
+    encryptionKeySignature: value.encryptionKeySignature,
+  }
 }
 
 /** Parses one stored approval request, or returns null. */
@@ -251,6 +291,8 @@ export function parsePiRelaySessionApproval(value: unknown): PiRelaySessionAppro
       'principalId',
       'label',
       'signingPublicKey',
+      'encryptionPublicKey',
+      'encryptionKeySignature',
       'requestedAt',
       'expiresAt',
     ]) ||
@@ -265,14 +307,18 @@ export function parsePiRelaySessionApproval(value: unknown): PiRelaySessionAppro
   )
     return null
   const request = parsePiRelaySessionApprovalRequest(
-    JSON.stringify({ label: value.label, signingPublicKey: value.signingPublicKey })
+    JSON.stringify({
+      label: value.label,
+      signingPublicKey: value.signingPublicKey,
+      encryptionPublicKey: value.encryptionPublicKey,
+      encryptionKeySignature: value.encryptionKeySignature,
+    })
   )
   if (!request || request.label !== value.label) return null
   return {
     requestId: value.requestId,
     principalId: value.principalId,
-    label: request.label,
-    signingPublicKey: request.signingPublicKey,
+    ...request,
     requestedAt: value.requestedAt,
     expiresAt: value.expiresAt,
   }
@@ -304,4 +350,50 @@ export async function piRelayKeyFingerprint(signingPublicKey: string): Promise<s
     }
   }
   return text.match(/.{4}/g)!.join('-')
+}
+
+/** Content-key versions the relay keeps for each recipient, newest first. */
+export const PI_RELAY_CONTENT_KEY_VERSIONS = 8
+
+/** One wrap of a workspace content key version, as the relay routes it. */
+export type PiRelayContentKeyWrap = Readonly<{
+  recipientKeyId: string
+  ckv: number
+  wrap: Readonly<Record<string, unknown>>
+}>
+
+const SENDER_KEY_ID = /^(?:spk|dpk)_[a-f0-9]{32}$/
+
+/**
+ * Parses the wraps the primary device publishes, `{ wraps: [...] }`, reading only the routing
+ * fields: the workspace, the key version and the recipient. Each wrap is HPKE-sealed to its
+ * recipient and signed by the primary device, so the relay stores it as it came.
+ */
+export function parsePiRelayContentKeyWraps(
+  text: unknown,
+  workspaceId: string
+): PiRelayContentKeyWrap[] | null {
+  const value = parseFrame(text)
+  if (!value || !exactKeys(value, ['wraps']) || !Array.isArray(value.wraps)) return null
+  if (value.wraps.length < 1 || value.wraps.length > 256) return null
+  const parsed: PiRelayContentKeyWrap[] = []
+  for (const wrap of value.wraps) {
+    if (
+      !isRecord(wrap) ||
+      wrap.wrapVersion !== 1 ||
+      wrap.workspaceId !== workspaceId ||
+      !Number.isSafeInteger(wrap.ckv) ||
+      (wrap.ckv as number) < 1 ||
+      typeof wrap.recipientKeyId !== 'string' ||
+      !SENDER_KEY_ID.test(wrap.recipientKeyId)
+    )
+      return null
+    parsed.push({ recipientKeyId: wrap.recipientKeyId, ckv: wrap.ckv as number, wrap })
+  }
+  return parsed
+}
+
+/** Whether a value names a sender key, as a recipient of content-key wraps. */
+export function isPiRelaySenderKeyId(value: unknown): value is string {
+  return typeof value === 'string' && SENDER_KEY_ID.test(value)
 }
