@@ -5063,10 +5063,17 @@ const threadsToggle = (page: Page) =>
 
 async function openDirectConversation(
   page: Page,
-  options: { theme?: 'light' | 'dark'; width?: number; lateKey?: boolean } = {}
+  options: {
+    theme?: 'light' | 'dark'
+    width?: number
+    lateKey?: boolean
+    /** Routes registered after the workspace mock, so they answer first. */
+    routes?: (page: Page) => Promise<void>
+  } = {}
 ) {
   const theme = options.theme ?? 'light'
   await mockWorkspace(page)
+  await options.routes?.(page)
   // The keyring answers late, so the first page is listed before this browser holds the key.
   if (options.lateKey)
     await page.route('**/api/v1/workspaces/*/relay/keyring', async (route) => {
@@ -5262,5 +5269,76 @@ test.describe('an open direct conversation in Agent view', () => {
         .filter((duration) => duration > 10)
     )
     expect(running).toEqual([])
+  })
+})
+
+const threadsLeadTurn = (index: number, state: string, session?: string) => ({
+  schemaVersion: 'adea-lead-turn/v1',
+  intentId: `a0000000-0000-4000-8000-00000000000${index}`,
+  messageId: `b0000000-0000-4000-8000-00000000000${index}`,
+  state,
+  availability: 'available',
+  ...(session ? { runtimeSessionId: session } : {}),
+})
+
+test.describe("Threads in Agent view lists the conversation's lead turns", () => {
+  // Newest first, as the host returns them.
+  const leadTurns = [
+    threadsLeadTurn(3, 'completed', `ses_${'3'.repeat(26)}`),
+    threadsLeadTurn(2, 'failed'),
+    threadsLeadTurn(1, 'cancelled', `ses_${'1'.repeat(26)}`),
+  ]
+
+  test('the newest turn leads, earlier ones follow newest first, and a session opens in Dev', async ({
+    page,
+  }) => {
+    await openDirectConversation(page, {
+      routes: (routed) =>
+        routed.route('**/lead-turns*', (route) =>
+          route.fulfill({ contentType: 'application/json', json: { leadTurns } })
+        ),
+    })
+    const threads = page.getByRole('complementary', { name: 'Threads' })
+    await expect(threads).toBeVisible()
+    const lead = threads.getByRole('region', { name: 'Lead thread' })
+    await expect(lead).toContainText('Lead')
+    await expect(lead).toContainText('completed')
+    const earlier = threads.getByRole('region', { name: 'Earlier threads' }).getByRole('listitem')
+    await expect(earlier).toHaveCount(2)
+    await expect(earlier.nth(0)).toContainText('Turn 2')
+    await expect(earlier.nth(0)).toContainText('failed')
+    await expect(earlier.nth(0).getByRole('button', { name: 'Open in Dev' })).toHaveCount(0)
+    await expect(earlier.nth(1)).toContainText('Turn 1')
+    await expect(earlier.nth(1)).toContainText('cancelled')
+
+    await lead.getByRole('button', { name: 'Open in Dev' }).click()
+    await expect(page).toHaveURL(/[?&]view=dev\b/)
+  })
+
+  test('a failed read says so and Retry recovers it', async ({ page }) => {
+    let fail = true
+    await openDirectConversation(page, {
+      routes: (routed) =>
+        routed.route('**/lead-turns*', (route) =>
+          fail
+            ? route.fulfill({ status: 503, contentType: 'application/json', json: {} })
+            : route.fulfill({ contentType: 'application/json', json: { leadTurns } })
+        ),
+    })
+    const threads = page.getByRole('complementary', { name: 'Threads' })
+    await expect(threads.getByRole('status')).toContainText('Threads could not be read right now.')
+    fail = false
+    await threads.getByRole('button', { name: 'Retry' }).click()
+    await expect(threads.getByRole('region', { name: 'Lead thread' })).toContainText('completed')
+    await expect(threads.getByText('Threads could not be read right now.')).toHaveCount(0)
+  })
+
+  test('a conversation with no turns says threads appear once the agent starts', async ({
+    page,
+  }) => {
+    await openDirectConversation(page)
+    await expect(page.getByRole('complementary', { name: 'Threads' })).toContainText(
+      'No threads yet. They appear here when the agent starts work in this conversation.'
+    )
   })
 })
