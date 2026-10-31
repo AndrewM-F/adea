@@ -32,7 +32,7 @@ import {
   RUNTIME_ROLE,
 } from '../fixtures/canonical-boundary'
 import { canonicalChainFolders } from '../fixtures/canonical-chain'
-import { DRIZZLE_DIR, migrationsFolderBefore } from '../fixtures/cutover-rehearsal'
+import { migrationsFolderBefore } from '../fixtures/cutover-rehearsal'
 import {
   insertLegacyMessage,
   insertLegacyReadState,
@@ -781,6 +781,9 @@ describe.skipIf(!provisioned)(
       const chain = canonicalChainFolders()
       chainRoot = chain.root
       pre0058Folder = migrationsFolderBefore('0058_legacy_audience_quarantine')
+      // The legacy message keeps its plaintext body, so the chain stops before 0070 drops it.
+      const beforeBodyDrop = migrationsFolderBefore('0073_drop_message_body_text')
+      temporaryFolders.push(beforeBodyDrop)
 
       // Build the repository's historical shape, write legacy records there, then advance to the
       // exact current schema immediately before 0058. This is deliberately not schema.sql replay.
@@ -825,7 +828,7 @@ describe.skipIf(!provisioned)(
       const beforeJournal = await journalRows(database.db)
       const initialDdl = await schemaState(database.db)
 
-      const failedFolder = copyMigrationFolder(DRIZZLE_DIR, 'm18-1222-failure', (contents) =>
+      const failedFolder = copyMigrationFolder(beforeBodyDrop, 'm18-1222-failure', (contents) =>
         instrument0058(contents, true)
       )
       temporaryFolders.push(failedFolder)
@@ -849,7 +852,7 @@ describe.skipIf(!provisioned)(
         folder: failedFolder,
       })
 
-      const successfulFolder = copyMigrationFolder(DRIZZLE_DIR, 'm18-1222-success', (contents) =>
+      const successfulFolder = copyMigrationFolder(beforeBodyDrop, 'm18-1222-success', (contents) =>
         instrument0058(contents, false)
       )
       temporaryFolders.push(successfulFolder)
@@ -891,7 +894,7 @@ describe.skipIf(!provisioned)(
         where q.source_participant_id = ${sourceRows[0].id}::uuid
       `)) as unknown as readonly { source_row_digest: string; current_source_digest: string }[]
       const snapshotRepeatBefore = await capture(database.db, 'after-0058-repeat-before')
-      await migrate(database.db, { migrationsFolder: DRIZZLE_DIR })
+      await migrate(database.db, { migrationsFolder: beforeBodyDrop })
       const snapshotRepeatAfter = await capture(database.db, 'after-0058-repeat-after')
       const repeatedEvidence = await evidenceMatrix(database.db, true)
       const repeatDdl = await schemaState(database.db)

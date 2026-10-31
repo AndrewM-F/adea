@@ -152,11 +152,6 @@ describe.skipIf(!sourceUrl || !provisioningUrl)('clean destination restore', () 
       sender: owner.principal,
     })
     await createMessage(source.db, sourceWorkspaceId, channel.id, owner.principal, {
-      bodyText: 'Restored plaintext',
-      idempotencyKey: `restore-text-${run}`,
-      sender: owner.principal,
-    })
-    await createMessage(source.db, sourceWorkspaceId, channel.id, owner.principal, {
       id: sealedId,
       bodySealed: sealedBody,
       idempotencyKey: `restore-sealed-${run}`,
@@ -297,10 +292,9 @@ describe.skipIf(!sourceUrl || !provisioningUrl)('clean destination restore', () 
     expect(await destination.db.select().from(temporaryUserSessions)).toEqual([])
 
     const stored = await destination.db
-      .select({ bodyText: messages.bodyText, bodySealed: messages.bodySealed })
+      .select({ bodySealed: messages.bodySealed })
       .from(messages)
       .where(and(eq(messages.workspaceId, sourceWorkspaceId)))
-    expect(stored.map((row) => row.bodyText).filter(Boolean)).toEqual(['Restored plaintext'])
     // A sealed body restores as the same ciphertext and binding; no key travels with it.
     expect(stored.map((row) => row.bodySealed).filter(Boolean)).toEqual([sealedBody])
     expect(JSON.stringify(stored)).not.toContain(canary.deletedText)

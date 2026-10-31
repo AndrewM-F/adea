@@ -16,6 +16,7 @@ import { workspaceMemberships, workspaces } from '../../src/schema/workspaces'
 import { leadTurnIntents } from '../../src/schema/lead-turns'
 import { createTask } from '../../src/tasks'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const selection = (revision: number) => ({
   lead: {
@@ -77,7 +78,7 @@ describe.skipIf(!connectionUrl)('lead-turn structured handoff target', () => {
         channelId,
         owner.principal,
         {
-          bodyText: `Requesting lead coordination for direct session ${session}.`,
+          ...sealedBody(`Requesting lead coordination for direct session ${session}.`, 'prompt'),
           idempotencyKey: crypto.randomUUID(),
           handoffTarget: target(session, generation),
           ...extra,
@@ -86,7 +87,7 @@ describe.skipIf(!connectionUrl)('lead-turn structured handoff target', () => {
       )
     const bypass = (session: string, generation: number, extra: Record<string, unknown> = {}) =>
       createLeadTurn(connection.db, workspace.id, topic.id, owner.principal, {
-        bodyText: `Requesting lead coordination for direct session ${session}.`,
+        ...sealedBody(`Requesting lead coordination for direct session ${session}.`, 'prompt'),
         idempotencyKey: crypto.randomUUID(),
         handoffTarget: target(session, generation),
         ...extra,
@@ -223,7 +224,7 @@ describe.skipIf(!connectionUrl)('lead-turn structured handoff target', () => {
         f.topic.id,
         f.owner.principal,
         {
-          bodyText: 'Requesting lead coordination.',
+          ...sealedBody('Requesting lead coordination.', 'prompt'),
           idempotencyKey: crypto.randomUUID(),
           handoffTarget: {
             runtimeSessionId: 'target-session-a',
@@ -261,7 +262,7 @@ describe.skipIf(!connectionUrl)('lead-turn structured handoff target', () => {
         f.topic.id,
         f.owner.principal,
         {
-          bodyText: 'Requesting lead coordination.',
+          ...sealedBody('Requesting lead coordination.', 'prompt'),
           idempotencyKey: crypto.randomUUID(),
           handoffTarget: {
             runtimeSessionId: 'target-session-a',
@@ -298,7 +299,7 @@ describe.skipIf(!connectionUrl)('lead-turn structured handoff target', () => {
   test('malformed targets and phantom tasks fail closed', async () => {
     const f = await fixture()
     const base = {
-      bodyText: 'Requesting lead coordination.',
+      ...sealedBody('Requesting lead coordination.'),
       idempotencyKey: crypto.randomUUID(),
     }
     const principal = f.owner.principal
@@ -418,7 +419,7 @@ describe.skipIf(!connectionUrl)('lead-turn structured handoff target', () => {
       f.workspace.id,
       f.topic.id,
       f.owner.principal,
-      { bodyText: 'Canonical user content', idempotencyKey: crypto.randomUUID() }
+      { ...sealedBody('Canonical user content', 'prompt'), idempotencyKey: crypto.randomUUID() }
     )
     expect(leadTurn.handoffTarget).toBeUndefined()
     expect(leadTurn.state).toBe('blocked')
@@ -435,7 +436,7 @@ describe.skipIf(!connectionUrl)('lead-turn structured handoff target', () => {
         f.topic.id,
         f.owner.principal,
         {
-          bodyText: 'Requesting lead coordination.',
+          ...sealedBody('Requesting lead coordination.', 'prompt'),
           idempotencyKey,
           handoffTarget: { ...target, taskId },
         },
@@ -462,7 +463,7 @@ describe.skipIf(!connectionUrl)('lead-turn structured handoff target', () => {
         f.topic.id,
         f.owner.principal,
         {
-          bodyText: 'Requesting lead coordination.',
+          ...sealedBody('Requesting lead coordination.'),
           idempotencyKey: key,
           sender: f.owner.principal,
         }
@@ -475,7 +476,7 @@ describe.skipIf(!connectionUrl)('lead-turn structured handoff target', () => {
           f.topic.id,
           f.owner.principal,
           {
-            bodyText: 'Requesting lead coordination.',
+            ...sealedBody('Requesting lead coordination.', 'prompt'),
             idempotencyKey: key,
             handoffTarget: f.target('target-session-a', 3),
           },
@@ -495,7 +496,7 @@ describe.skipIf(!connectionUrl)('lead-turn structured handoff target', () => {
       expect(
         (
           await createMessage(connection.db, f.workspace.id, f.topic.id, f.owner.principal, {
-            bodyText: 'Requesting lead coordination.',
+            ...sealedBody('Requesting lead coordination.', 'body', plain.id),
             idempotencyKey: key,
             sender: f.owner.principal,
           })
@@ -532,6 +533,7 @@ describe.skipIf(!connectionUrl)('lead-turn structured handoff target', () => {
         changed = { ...f.target('target-session-a', 3), taskId: other.id }
       }
       const key = crypto.randomUUID()
+      const prompt = sealedBody('Requesting lead coordination.', 'prompt')
       const post = (handoffTarget: typeof original, idempotencyKey = key) =>
         createLeadTurn(
           connection.db,
@@ -540,7 +542,9 @@ describe.skipIf(!connectionUrl)('lead-turn structured handoff target', () => {
           f.owner.principal,
           {
             // Keep the message payload identical: only the intent target changes.
-            bodyText: 'Requesting lead coordination.',
+            ...(idempotencyKey === key
+              ? prompt
+              : sealedBody('Requesting lead coordination.', 'prompt')),
             idempotencyKey,
             ...(handoffTarget ? { handoffTarget } : {}),
           },

@@ -295,7 +295,6 @@ export async function createLeadTurn(
     'artifactIds',
     'bodyContentRefId',
     'bodySealed',
-    'bodyText',
     'handoffTarget',
     'id',
     'idempotencyKey',

@@ -50,6 +50,7 @@ import {
   workspaces,
   type DatabaseConnection,
 } from '@adea-ai/db'
+import { sealedMessage } from '../fixtures/sealed-body'
 
 // The machine seals every answer; Adea stores the ciphertext without opening it.
 const sealedAnswer = {
@@ -174,14 +175,14 @@ describe.skipIf(!connectionUrl)('group turn authority journey: route to held pub
       now: NOW,
       title: 'Group',
     })
-    const post = (sender: UserPrincipalRef, bodyText: string) =>
+    const post = (sender: UserPrincipalRef, text: string) =>
       postGroupChannelMessage(
         connection.db,
         workspace.id,
         channelId,
         sender,
         sender,
-        { message: { bodyText, idempotencyKey: randomUUID() }, mode: 'direct' },
+        { message: { ...sealedMessage(text), idempotencyKey: randomUUID() }, mode: 'direct' },
         { now: NOW }
       )
     const trigger = await post(owner, 'please answer')

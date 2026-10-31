@@ -46,6 +46,7 @@ import {
   workspaceMemberships,
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { ciphertextOf, sealedBody, textOf } from '../fixtures/sealed-body'
 
 // #1222 participation standing at the product boundary. A legacy or retained admission row can
 // outlive the grant it is bound to. The canonical window (revision, subject, revocation, expiry,
@@ -139,7 +140,7 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
       f.owner,
       f.owner,
       {
-        message: { bodyText: `${title} owner note`, idempotencyKey: crypto.randomUUID() },
+        message: { ...sealedBody(`${title} owner note`), idempotencyKey: crypto.randomUUID() },
         mode: 'direct',
       }
     )
@@ -154,19 +155,19 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
     const f = await fixture()
     const group = await groupWithAudience(f, 'Summary-only history window')
     const hiddenRoot = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'hidden historical root',
+      ...sealedBody('hidden historical root'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
     await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'hidden historical reply',
+      ...sealedBody('hidden historical reply'),
       idempotencyKey: crypto.randomUUID(),
       replyToMessageId: hiddenRoot.id,
       sender: f.owner,
       threadRootMessageId: hiddenRoot.id,
     })
     const visible = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'visible after join',
+      ...sealedBody('visible after join'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
@@ -305,19 +306,19 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
     const f = await fixture()
     const group = await groupWithAudience(f, 'History-only summary boundary')
     const hiddenRoot = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'historical root',
+      ...sealedBody('historical root'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
     const hiddenReply = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'historical reply',
+      ...sealedBody('historical reply'),
       idempotencyKey: crypto.randomUUID(),
       replyToMessageId: hiddenRoot.id,
       sender: f.owner,
       threadRootMessageId: hiddenRoot.id,
     })
     const visible = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'visible after join',
+      ...sealedBody('visible after join'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
@@ -374,24 +375,24 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
     const f = await fixture()
     const group = await groupWithAudience(f, 'Rootless reply chain visibility')
     const hiddenRoot = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'pre-join root hidden from member',
+      ...sealedBody('pre-join root hidden from member'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
     const firstReply = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'post-join B replies to hidden A',
+      ...sealedBody('post-join B replies to hidden A'),
       idempotencyKey: crypto.randomUUID(),
       replyToMessageId: hiddenRoot.id,
       sender: f.owner,
     })
     const secondReply = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'post-join C replies to B',
+      ...sealedBody('post-join C replies to B'),
       idempotencyKey: crypto.randomUUID(),
       replyToMessageId: firstReply.id,
       sender: f.owner,
     })
     const thirdReply = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'post-join D replies to C',
+      ...sealedBody('post-join D replies to C'),
       idempotencyKey: crypto.randomUUID(),
       replyToMessageId: secondReply.id,
       sender: f.owner,
@@ -430,7 +431,7 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
       secondReply.id,
       thirdReply.id,
     ])
-    expect(pages.map((message) => message.bodyText)).toEqual([
+    expect(pages.map(textOf)).toEqual([
       'post-join B replies to hidden A',
       'post-join C replies to B',
       'post-join D replies to C',
@@ -442,10 +443,12 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
 
     const directFirst = await getMessageForUser(db(), f.workspace.id, firstReply.id, f.member)
     const directSecond = await getMessageForUser(db(), f.workspace.id, secondReply.id, f.member)
-    expect(directFirst).toMatchObject({ bodyText: 'post-join B replies to hidden A' })
+    expect(directFirst).toMatchObject({
+      bodySealed: { ciphertext: ciphertextOf('post-join B replies to hidden A') },
+    })
     expect(directFirst).not.toHaveProperty('replyToMessageId')
     expect(directSecond).toMatchObject({
-      bodyText: 'post-join C replies to B',
+      bodySealed: { ciphertext: ciphertextOf('post-join C replies to B') },
       replyToMessageId: firstReply.id,
     })
 
@@ -472,7 +475,7 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
     await expect(
       getMessageForUser(db(), f.workspace.id, firstReply.id, f.owner)
     ).resolves.toMatchObject({
-      bodyText: 'post-join B replies to hidden A',
+      bodySealed: { ciphertext: ciphertextOf('post-join B replies to hidden A') },
       replyToMessageId: hiddenRoot.id,
     })
   })
@@ -481,19 +484,19 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
     const f = await fixture()
     const group = await groupWithAudience(f, 'Thread root redaction')
     const hiddenRoot = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'pre-join thread root',
+      ...sealedBody('pre-join thread root'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
     const hiddenReply = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'pre-join thread reply',
+      ...sealedBody('pre-join thread reply'),
       idempotencyKey: crypto.randomUUID(),
       replyToMessageId: hiddenRoot.id,
       sender: f.owner,
       threadRootMessageId: hiddenRoot.id,
     })
     const visibleThreadReply = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'hidden-root-post-join-thread-reply-token',
+      ...sealedBody('hidden-root-post-join-thread-reply-token'),
       idempotencyKey: crypto.randomUUID(),
       replyToMessageId: hiddenReply.id,
       sender: f.owner,
@@ -578,17 +581,17 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
     const f = await fixture()
     const group = await groupWithAudience(f, 'Cyclic reference visibility')
     const first = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'cycle first',
+      ...sealedBody('cycle first'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
     const second = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'cycle second',
+      ...sealedBody('cycle second'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
     const control = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'valid post-join control',
+      ...sealedBody('valid post-join control'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
@@ -619,7 +622,7 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
     const f = await fixture()
     const group = await groupWithAudience(f, 'Mutation history window')
     const hiddenReply = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'hidden reply before rejoin',
+      ...sealedBody('hidden reply before rejoin'),
       idempotencyKey: crypto.randomUUID(),
       replyToMessageId: group.messageId,
       sender: f.owner,
@@ -648,7 +651,14 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
     })
 
     await expect(
-      editMessage(db(), f.workspace.id, group.messageId, f.owner, { bodyText: 'rewritten' }, 99)
+      editMessage(
+        db(),
+        f.workspace.id,
+        group.messageId,
+        f.owner,
+        { bodySealed: sealedBody('rewritten', 'body', group.messageId).bodySealed },
+        99
+      )
     ).rejects.toThrow('Message unavailable')
     await expect(deleteMessage(db(), f.workspace.id, hiddenReply.id, f.owner, 99)).rejects.toThrow(
       'Message unavailable'
@@ -662,7 +672,7 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
     const f = await fixture()
     const group = await groupWithAudience(f, 'Read-state history window')
     const hiddenReply = await createMessage(db(), f.workspace.id, group.channelId, f.owner, {
-      bodyText: 'reply behind hidden root',
+      ...sealedBody('reply behind hidden root'),
       idempotencyKey: crypto.randomUUID(),
       replyToMessageId: group.messageId,
       sender: f.owner,
@@ -834,7 +844,7 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
       expect(
         await settle(() =>
           postGroupChannelMessage(db(), f.workspace.id, group.channelId, f.member, f.member, {
-            message: { bodyText: 'stale post', idempotencyKey: crypto.randomUUID() },
+            message: { ...sealedBody('stale post'), idempotencyKey: crypto.randomUUID() },
             mode: 'direct',
           })
         )
@@ -842,7 +852,7 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
       expect(
         await settle(() =>
           createMessage(db(), f.workspace.id, group.channelId, f.member, {
-            bodyText: 'stale create',
+            ...sealedBody('stale create'),
             idempotencyKey: crypto.randomUUID(),
             sender: { kind: 'user', userId: f.member.userId },
           })
@@ -884,11 +894,11 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
         f.owner,
         f.owner,
         {
-          message: { bodyText: 'owner after defect', idempotencyKey: crypto.randomUUID() },
+          message: { ...sealedBody('owner after defect'), idempotencyKey: crypto.randomUUID() },
           mode: 'direct',
         }
       )
-      expect(posted.bodyText).toBe('owner after defect')
+      expect(textOf(posted)).toBe('owner after defect')
       const renamed = await updateChannel(
         db(),
         f.workspace.id,
@@ -1000,7 +1010,7 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
         f.member,
         f.member,
         {
-          message: { bodyText: 'ordered before revoke', idempotencyKey: crypto.randomUUID() },
+          message: { ...sealedBody('ordered before revoke'), idempotencyKey: crypto.randomUUID() },
           mode: 'direct',
         },
         {
@@ -1024,12 +1034,12 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
       ])
       expect(early).toBe('blocked')
       release()
-      expect((await post).bodyText).toBe('ordered before revoke')
+      expect(textOf(await post)).toBe('ordered before revoke')
       expect((await revoke).revoked).toBe(true)
       expect(
         await settle(() =>
           postGroupChannelMessage(db(), f.workspace.id, group.channelId, f.member, f.member, {
-            message: { bodyText: 'after revoke', idempotencyKey: crypto.randomUUID() },
+            message: { ...sealedBody('after revoke'), idempotencyKey: crypto.randomUUID() },
             mode: 'direct',
           })
         )
@@ -1180,7 +1190,7 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
         await settle(() =>
           postGroupChannelMessage(db(), f.workspace.id, group.channelId, f.member, f.member, {
             message: {
-              bodyText: 'after committed revocation',
+              ...sealedBody('after committed revocation'),
               idempotencyKey: crypto.randomUUID(),
             },
             mode: 'direct',
@@ -1310,7 +1320,7 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
           .from(channels)
           .where(eq(channels.id, group.channelId))
         const messageRows = await transaction
-          .select({ bodyText: messages.bodyText })
+          .select({ bodySealed: messages.bodySealed })
           .from(messages)
           .where(eq(messages.channelId, group.channelId))
           .orderBy(messages.sequence)
@@ -1342,7 +1352,7 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
         expect(revoked.revoked).toBe(true)
         await postGroupChannelMessage(db(), f.workspace.id, group.channelId, f.owner, f.owner, {
           message: {
-            bodyText: 'owner post after the read barrier',
+            ...sealedBody('owner post after the read barrier'),
             idempotencyKey: crypto.randomUUID(),
           },
           mode: 'direct',
@@ -1356,9 +1366,7 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
       const during = await inFlight
       if (mutationError) throw mutationError
       expect(during.channel?.latestMessageSequence).toBe(beforeChannel?.latestMessageSequence)
-      expect(during.messageRows.map(({ bodyText }) => bodyText)).toEqual([
-        'Snapshot barrier owner note',
-      ])
+      expect(during.messageRows.map(textOf)).toEqual(['Snapshot barrier owner note'])
       expect(during.inbox.conversations.map((entry) => entry.id)).toContain(group.channelId)
       expect(
         during.summary.find(({ workspaceId }) => workspaceId === f.workspace.id)?.unreadChannels
@@ -1469,13 +1477,13 @@ describe.skipIf(!connectionUrl)('participation standing at the product boundary 
           f.owner,
           {
             message: {
-              bodyText: 'owner post across a READ COMMITTED transaction',
+              ...sealedBody('owner post across a READ COMMITTED transaction'),
               idempotencyKey: crypto.randomUUID(),
             },
             mode: 'direct',
           }
         )
-        expect(posted.bodyText).toBe('owner post across a READ COMMITTED transaction')
+        expect(textOf(posted)).toBe('owner post across a READ COMMITTED transaction')
       } catch (error) {
         mutationError = error
       } finally {

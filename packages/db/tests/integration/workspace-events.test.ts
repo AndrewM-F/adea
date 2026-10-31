@@ -32,6 +32,7 @@ import { createProject } from '../../src/projects'
 import { workspaceEventDispatches } from '../../src/schema'
 import { appendWorkspaceEvent, inTransaction } from '../../src/transactions'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -353,7 +354,7 @@ describe.skipIf(!connectionUrl)('durable workspace events', () => {
 
     const messageId = crypto.randomUUID()
     const forbidden: Record<string, unknown>[] = [
-      { bodyText: 'private objective', messageId },
+      { ...sealedBody('private objective'), messageId },
       { delta: [{ text: 'partial token' }], messageId },
       { keyEnvelope: { wrapped: 'abc' }, messageId },
       { messageId, storageUrl: 'https://example.test/signed' },
@@ -368,7 +369,7 @@ describe.skipIf(!connectionUrl)('durable workspace events', () => {
     // Fail closed on the append path: no event, no sequence consumed.
     await expect(
       append(workspace.id, 'message.created', {
-        bodyText: 'private message body',
+        ...sealedBody('private message body'),
         messageId: crypto.randomUUID(),
       })
     ).rejects.toThrow(/cannot enter the durable workspace event log/)
@@ -412,7 +413,7 @@ describe.skipIf(!connectionUrl)('durable workspace events', () => {
     )
 
     const created = await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
-      bodyText: 'durable message body',
+      ...sealedBody('durable message body'),
       idempotencyKey: 'event-log-message',
       sender: owner.principal,
     })
@@ -421,7 +422,7 @@ describe.skipIf(!connectionUrl)('durable workspace events', () => {
       workspace.id,
       created.id,
       owner.principal,
-      { bodyText: 'edited durable body' },
+      { bodySealed: sealedBody('edited durable body', 'body', created.id).bodySealed },
       created.version
     )
     await deleteMessage(connection.db, workspace.id, created.id, owner.principal, edited.version)

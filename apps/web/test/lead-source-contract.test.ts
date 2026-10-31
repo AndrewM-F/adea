@@ -34,7 +34,15 @@ const product: CurrentSourceLeadTurnProduct = {
   profileRevision: 1,
   enlistmentGrantId: 'gra_source',
   enlistmentRevision: 1,
-  prompt: 'One current host turn\n',
+  // The source sees the prompt sealed, as the host stored it; it never reads a plaintext prompt.
+  sealedPrompt: {
+    workspaceId: 'cp-workspace',
+    messageId: 'source-message',
+    field: 'prompt',
+    ckv: 1,
+    nonce: 'AAAAAAAAAAAAAAAA',
+    ciphertext: Buffer.from('One current host turn\n').toString('base64url'),
+  },
   rollbackFence: null,
   dispatchPermitted: true,
 }
@@ -84,7 +92,7 @@ function proof() {
     },
   }
 }
-test('actual shared contracts accept canonical host/source projection with original prompt and fixed expiry', () => {
+test('actual shared contracts accept canonical host/source projection with the original sealed prompt and fixed expiry', () => {
   const first = sourceLeadProductSnapshot(product, { contracts, lifetimeMs: 300_000, now })
   const later = sourceLeadProductSnapshot(product, {
     contracts,
@@ -92,7 +100,8 @@ test('actual shared contracts accept canonical host/source projection with origi
     now: now + 1_000,
   })
   expect(first).toEqual(later)
-  expect(first.prompt).toBe(product.prompt)
+  expect(first.sealedPrompt).toEqual(product.sealedPrompt)
+  expect(first).not.toHaveProperty('prompt')
   expect(first.authority.host.workspaceId).toBe(product.controlPlaneWorkspaceId)
   expect(first.authority.source.workspaceId).toBe(product.sourceControlPlaneWorkspaceId)
   expect(first.authority.source.profileId).toBe(product.profileId)

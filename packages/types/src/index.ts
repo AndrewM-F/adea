@@ -466,10 +466,13 @@ export function isMessageBodyStatus(value: unknown): value is MessageBodyStatus 
   )
 }
 
+/**
+ * A message as Adea serves it. Its body is sealed, a recorded status, or a content ref; Adea never
+ * holds it in plaintext.
+ */
 export type MessageSummary = Readonly<{
   artifactIds: readonly string[]
   bodyContentRefId?: string
-  bodyText?: string
   /** A sealed body, which only the user's approved sessions and devices can open. */
   bodySealed?: SealedMessageBody
   /** A status the product recorded, such as a child's terminal state. */
@@ -494,6 +497,12 @@ export type MessageSummary = Readonly<{
   version: number
   workspaceId: string
 }>
+
+/**
+ * A message as a client displays it: `bodyText` is the sealed body this device opened, or a
+ * recorded status in words. It never comes from the server.
+ */
+export type OpenedMessage = MessageSummary & Readonly<{ bodyText?: string }>
 
 export type ThreadReadStateSummary = Readonly<{
   lastReadSequence: number

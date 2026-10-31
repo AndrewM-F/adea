@@ -62,6 +62,7 @@ import {
   removeWorkspaceMembership,
 } from '../../src/workspaces'
 import { sealedAnswer } from '../fixtures/sealed-answer'
+import { retryId, sealedBody, textOf } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -292,7 +293,7 @@ describe.skipIf(!connectionUrl)('grant-gated group channels', () => {
       title: 'Legacy group',
     })
     const posted = await createMessage(connection.db, f.workspace.id, channel.id, f.owner, {
-      bodyText: 'legacy hello',
+      ...sealedBody('legacy hello'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
@@ -444,7 +445,7 @@ describe.skipIf(!connectionUrl)('grant-gated group channels', () => {
       title: 'Group',
     })
     const posted = await createMessage(connection.db, f.workspace.id, channelId, f.owner, {
-      bodyText: 'founder note',
+      ...sealedBody('founder note'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
@@ -797,7 +798,7 @@ describe.skipIf(!connectionUrl)('grant-gated group channels', () => {
       title: 'Group',
     })
     const posted = await createMessage(connection.db, f.workspace.id, channelId, f.owner, {
-      bodyText: 'founder note',
+      ...sealedBody('founder note'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
@@ -851,7 +852,7 @@ describe.skipIf(!connectionUrl)('grant-gated group channels', () => {
       title: 'Group',
     })
     await createMessage(connection.db, f.workspace.id, channelId, f.owner, {
-      bodyText: 'before you joined',
+      ...sealedBody('before you joined'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
@@ -923,7 +924,7 @@ describe.skipIf(!connectionUrl)('grant-gated group channels', () => {
         title: 'Group',
       })
       const earlier = await createMessage(connection.db, f.workspace.id, channelId, f.owner, {
-        bodyText: 'before you joined',
+        ...sealedBody('before you joined'),
         idempotencyKey: crypto.randomUUID(),
         sender: f.owner,
       })
@@ -1074,7 +1075,7 @@ describe.skipIf(!connectionUrl)('grant-gated group channels', () => {
     const stranger = await user('stranger')
     await addWorkspaceMembership(connection.db, f.workspace.id, stranger, 'member')
     await createMessage(connection.db, f.workspace.id, channelId, f.owner, {
-      bodyText: 'private',
+      ...sealedBody('private'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
@@ -1367,7 +1368,7 @@ function leadPost(
 ) {
   return {
     lead: {
-      bodyText: 'lead choice',
+      ...sealedBody('lead choice', 'prompt', retryId(idempotencyKey)),
       idempotencyKey,
       mentions: [],
       requestedModelSelections: { lead },
@@ -1592,7 +1593,11 @@ async function completedLeadJob(
     f.owner,
     f.owner,
     {
-      lead: { bodyText: 'run it', idempotencyKey: crypto.randomUUID(), mentions: [] },
+      lead: {
+        ...sealedBody('run it', 'prompt'),
+        idempotencyKey: crypto.randomUUID(),
+        mentions: [],
+      },
       mode: 'lead',
     },
     { now: NOW }
@@ -1972,7 +1977,7 @@ describe('durable binding, fences and shared read boundary', () => {
           f.member,
           f.member,
           {
-            message: { bodyText: 'fenced hello', idempotencyKey: crypto.randomUUID() },
+            message: { ...sealedBody('fenced hello'), idempotencyKey: crypto.randomUUID() },
             mode: 'direct',
           },
           { barrier, now: LATER }
@@ -2037,7 +2042,7 @@ describe('durable binding, fences and shared read boundary', () => {
           title: 'Group',
         })
         const before = await createMessage(f.local.db, f.workspace.id, channelId, f.owner, {
-          bodyText: 'before join',
+          ...sealedBody('before join'),
           idempotencyKey: crypto.randomUUID(),
           sender: f.owner,
         })
@@ -2096,7 +2101,7 @@ describe('durable binding, fences and shared read boundary', () => {
         // A concurrent writer must block on the held channel lock: it cannot
         // commit (or allocate) ahead of the rewrite's frontier read.
         const writing = createMessage(f.local.db, f.workspace.id, channelId, f.owner, {
-          bodyText: 'racing write',
+          ...sealedBody('racing write'),
           idempotencyKey: crypto.randomUUID(),
           sender: f.owner,
         })
@@ -2175,7 +2180,7 @@ describe('durable binding, fences and shared read boundary', () => {
           f.member,
           f.member,
           {
-            message: { bodyText: 'must not land', idempotencyKey: key },
+            message: { ...sealedBody('must not land'), idempotencyKey: key },
             mode: 'direct',
           },
           { now: LATER }
@@ -2198,7 +2203,7 @@ describe('durable binding, fences and shared read boundary', () => {
         f.owner,
         f.owner,
         {
-          message: { bodyText: 'founder lands', idempotencyKey: crypto.randomUUID() },
+          message: { ...sealedBody('founder lands'), idempotencyKey: crypto.randomUUID() },
           mode: 'direct',
         },
         { now: LATER }
@@ -2254,7 +2259,7 @@ describe('durable binding, fences and shared read boundary', () => {
           channelId,
           f.member,
           f.member,
-          { message: { bodyText: 'must not land', idempotencyKey: key }, mode: 'direct' },
+          { message: { ...sealedBody('must not land'), idempotencyKey: key }, mode: 'direct' },
           { clock }
         )
       ).rejects.toThrow('Channel unavailable')
@@ -2278,7 +2283,7 @@ describe('durable binding, fences and shared read boundary', () => {
         f.member,
         f.member,
         {
-          message: { bodyText: 'in-window lands', idempotencyKey: crypto.randomUUID() },
+          message: { ...sealedBody('in-window lands'), idempotencyKey: crypto.randomUUID() },
           mode: 'direct',
         },
         { clock: steadyClock }
@@ -2335,7 +2340,7 @@ describe('durable binding, fences and shared read boundary', () => {
             f.member,
             {
               lead: {
-                bodyText: 'must not land',
+                ...sealedBody('must not land', 'prompt'),
                 idempotencyKey: crypto.randomUUID(),
                 mentions: [],
               },
@@ -2373,7 +2378,11 @@ describe('durable binding, fences and shared read boundary', () => {
             f.member,
             f.member,
             {
-              lead: { bodyText: 'gate passes', idempotencyKey: crypto.randomUUID(), mentions: [] },
+              lead: {
+                ...sealedBody('gate passes', 'prompt'),
+                idempotencyKey: crypto.randomUUID(),
+                mentions: [],
+              },
               mode: 'lead',
             },
             { clock: steadyClock }
@@ -2438,7 +2447,11 @@ describe('durable binding, fences and shared read boundary', () => {
           f.owner,
           f.owner,
           {
-            lead: { bodyText: 'must not land', idempotencyKey: crypto.randomUUID(), mentions: [] },
+            lead: {
+              ...sealedBody('must not land', 'prompt'),
+              idempotencyKey: crypto.randomUUID(),
+              mentions: [],
+            },
             mode: 'lead',
           },
           { clock }
@@ -2516,7 +2529,7 @@ describe('durable binding, fences and shared read boundary', () => {
           f.owner,
           {
             lead: {
-              bodyText: 'choices ride along',
+              ...sealedBody('choices ride along', 'prompt'),
               idempotencyKey: crypto.randomUUID(),
               mentions: [],
               requestedModelSelections: selections,
@@ -2653,7 +2666,7 @@ describe('durable binding, fences and shared read boundary', () => {
           primary.owner,
           primary.owner,
           {
-            message: { bodyText: 'waits for rewrite', idempotencyKey: crypto.randomUUID() },
+            message: { ...sealedBody('waits for rewrite'), idempotencyKey: crypto.randomUUID() },
             mode: 'direct',
           },
           { now: LATER }
@@ -2685,7 +2698,7 @@ describe('durable binding, fences and shared read boundary', () => {
           primary.owner,
           primary.owner,
           {
-            message: { bodyText: 'holds the lock', idempotencyKey: crypto.randomUUID() },
+            message: { ...sealedBody('holds the lock'), idempotencyKey: crypto.randomUUID() },
             mode: 'direct',
           },
           {
@@ -2789,7 +2802,7 @@ describe('durable binding, fences and shared read boundary', () => {
           channelId,
           f.member,
           f.member,
-          { message: { bodyText: 'must not land', idempotencyKey: key }, mode: 'direct' },
+          { message: { ...sealedBody('must not land'), idempotencyKey: key }, mode: 'direct' },
           { clock }
         )
       ).rejects.toThrow('Channel unavailable')
@@ -2975,7 +2988,11 @@ describe('durable binding, fences and shared read boundary', () => {
           f.owner,
           f.owner,
           {
-            lead: { bodyText: 'must not land', idempotencyKey: crypto.randomUUID(), mentions: [] },
+            lead: {
+              ...sealedBody('must not land', 'prompt'),
+              idempotencyKey: crypto.randomUUID(),
+              mentions: [],
+            },
             mode: 'lead',
           },
           { now: LATER }
@@ -3052,7 +3069,7 @@ describe('durable binding, fences and shared read boundary', () => {
           f.owner,
           f.owner,
           {
-            message: { bodyText: 'seed', idempotencyKey: crypto.randomUUID() },
+            message: { ...sealedBody('seed'), idempotencyKey: crypto.randomUUID() },
             mode: 'direct',
           },
           { now: NOW }
@@ -3072,7 +3089,7 @@ describe('durable binding, fences and shared read boundary', () => {
             f.owner,
             {
               lead: {
-                bodyText: 'must not land',
+                ...sealedBody('must not land', 'prompt'),
                 idempotencyKey: crypto.randomUUID(),
                 mentions: [],
                 requestedModelSelections: selections,
@@ -3159,7 +3176,11 @@ describe('durable binding, fences and shared read boundary', () => {
           f.owner,
           f.owner,
           {
-            lead: { bodyText: 'must not land', idempotencyKey: crypto.randomUUID(), mentions: [] },
+            lead: {
+              ...sealedBody('must not land', 'prompt'),
+              idempotencyKey: crypto.randomUUID(),
+              mentions: [],
+            },
             mode: 'lead',
           },
           { clock }
@@ -3225,7 +3246,7 @@ describe('durable binding, fences and shared read boundary', () => {
         title: 'Group',
       })
       const admitted = await createLeadTurn(f.local.db, f.workspace.id, channelId, f.owner, {
-        bodyText: 'admitted',
+        ...sealedBody('admitted', 'prompt'),
         idempotencyKey: crypto.randomUUID(),
         mentions: [],
       })
@@ -3256,7 +3277,7 @@ describe('durable binding, fences and shared read boundary', () => {
       })
       await expect(
         createLeadTurn(f.local.db, f.workspace.id, channelId, f.owner, {
-          bodyText: 'must not land',
+          ...sealedBody('must not land', 'prompt'),
           idempotencyKey: crypto.randomUUID(),
           mentions: [],
         })
@@ -3311,7 +3332,11 @@ describe('durable binding, fences and shared read boundary', () => {
         f.owner,
         f.owner,
         {
-          lead: { bodyText: 'admitted', idempotencyKey: crypto.randomUUID(), mentions: [] },
+          lead: {
+            ...sealedBody('admitted', 'prompt'),
+            idempotencyKey: crypto.randomUUID(),
+            mentions: [],
+          },
           mode: 'lead',
         },
         { now: NOW }
@@ -3378,7 +3403,7 @@ describe('durable binding, fences and shared read boundary', () => {
         f.owner,
         {
           lead: {
-            bodyText: 'run it',
+            ...sealedBody('run it', 'prompt'),
             idempotencyKey: crypto.randomUUID(),
             mentions: [],
             requestedModelSelections: selections,
@@ -3506,7 +3531,11 @@ describe('durable binding, fences and shared read boundary', () => {
         f.owner,
         f.owner,
         {
-          lead: { bodyText: 'run it', idempotencyKey: crypto.randomUUID(), mentions: [] },
+          lead: {
+            ...sealedBody('run it', 'prompt'),
+            idempotencyKey: crypto.randomUUID(),
+            mentions: [],
+          },
           mode: 'lead',
         },
         { now: NOW }
@@ -3642,7 +3671,11 @@ describe('durable binding, fences and shared read boundary', () => {
           f.owner,
           f.owner,
           {
-            lead: { bodyText: 'run it', idempotencyKey: crypto.randomUUID(), mentions: [] },
+            lead: {
+              ...sealedBody('run it', 'prompt'),
+              idempotencyKey: crypto.randomUUID(),
+              mentions: [],
+            },
             mode: 'lead',
           },
           { now: NOW }
@@ -3866,7 +3899,7 @@ describe('durable binding, fences and shared read boundary', () => {
           {
             lead: {
               artifactIds,
-              bodyText: 'run it',
+              ...sealedBody('run it', 'prompt'),
               idempotencyKey: crypto.randomUUID(),
               mentions: [],
             },
@@ -4109,7 +4142,7 @@ describe('durable binding, fences and shared read boundary', () => {
         f.member,
         f.member,
         {
-          message: { bodyText: 'before removal', idempotencyKey: crypto.randomUUID() },
+          message: { ...sealedBody('before removal'), idempotencyKey: crypto.randomUUID() },
           mode: 'direct',
         },
         { now: NOW }
@@ -4134,14 +4167,21 @@ describe('durable binding, fences and shared read boundary', () => {
           f.member,
           f.member,
           {
-            message: { bodyText: 'after removal', idempotencyKey: crypto.randomUUID() },
+            message: { ...sealedBody('after removal'), idempotencyKey: crypto.randomUUID() },
             mode: 'direct',
           },
           { now: LATER }
         )
       ).rejects.toThrow('Channel unavailable')
       await expect(
-        editMessage(f.local.db, f.workspace.id, posted.id, f.member, { bodyText: 'rewritten' }, 1)
+        editMessage(
+          f.local.db,
+          f.workspace.id,
+          posted.id,
+          f.member,
+          { bodySealed: sealedBody('rewritten', 'body', posted.id).bodySealed },
+          1
+        )
       ).rejects.toThrow('Channel unavailable')
       await expect(
         deleteMessage(f.local.db, f.workspace.id, posted.id, f.member, 1)
@@ -4155,7 +4195,7 @@ describe('durable binding, fences and shared read boundary', () => {
         f.owner,
         { now: LATER }
       )
-      expect(kept.bodyText).toBe('before removal')
+      expect(textOf(kept)).toBe('before removal')
     } finally {
       await f.local.close()
     }
@@ -4266,7 +4306,11 @@ describe('durable binding, fences and shared read boundary', () => {
         f.owner,
         f.owner,
         {
-          lead: { bodyText: 'run it', idempotencyKey: crypto.randomUUID(), mentions: [] },
+          lead: {
+            ...sealedBody('run it', 'prompt'),
+            idempotencyKey: crypto.randomUUID(),
+            mentions: [],
+          },
           mode: 'lead',
         },
         { now: NOW }
@@ -4386,7 +4430,11 @@ describe('durable binding, fences and shared read boundary', () => {
         f.owner,
         f.owner,
         {
-          lead: { bodyText: 'run it', idempotencyKey: crypto.randomUUID(), mentions: [] },
+          lead: {
+            ...sealedBody('run it', 'prompt'),
+            idempotencyKey: crypto.randomUUID(),
+            mentions: [],
+          },
           mode: 'lead',
         },
         { now: NOW }
@@ -4622,7 +4670,7 @@ describe('durable binding, fences and shared read boundary', () => {
           f.owner,
           f.owner,
           {
-            message: { bodyText: 'kickoff', idempotencyKey: crypto.randomUUID() },
+            message: { ...sealedBody('kickoff'), idempotencyKey: crypto.randomUUID() },
             mode: 'direct',
           },
           { now: NOW }
@@ -4635,7 +4683,7 @@ describe('durable binding, fences and shared read boundary', () => {
           f.owner,
           agentSender,
           {
-            message: { bodyText: 'echo replies', idempotencyKey: crypto.randomUUID() },
+            message: { ...sealedBody('echo replies'), idempotencyKey: crypto.randomUUID() },
             mode: 'direct',
           },
           { now: NOW }
@@ -4652,7 +4700,7 @@ describe('durable binding, fences and shared read boundary', () => {
           }
         )
         await createMessage(f.local.db, f.workspace.id, direct.id, f.owner, {
-          bodyText: 'private note',
+          ...sealedBody('private note'),
           idempotencyKey: crypto.randomUUID(),
           sender: f.owner,
         })
@@ -4680,7 +4728,7 @@ describe('durable binding, fences and shared read boundary', () => {
         // shared writer without any fence or route.
         await expect(
           createLeadTurn(f.local.db, f.workspace.id, channelId, f.owner, {
-            bodyText: 'must not dispatch',
+            ...sealedBody('must not dispatch', 'prompt'),
             idempotencyKey: crypto.randomUUID(),
             mentions: [],
           })
@@ -4711,7 +4759,7 @@ describe('durable binding, fences and shared read boundary', () => {
           f.owner,
           {}
         )
-        expect(directMessages.messages.map((message) => message.bodyText)).toContain('private note')
+        expect(directMessages.messages.map(textOf)).toContain('private note')
         const foreignEvents = await listWorkspaceEventsAfter(
           f.local.db,
           other.workspace.id,
@@ -4859,7 +4907,7 @@ describe('durable binding, fences and shared read boundary', () => {
           f.owner,
           f.owner,
           {
-            message: { bodyText: 'kickoff', idempotencyKey: crypto.randomUUID() },
+            message: { ...sealedBody('kickoff'), idempotencyKey: crypto.randomUUID() },
             mode: 'direct',
           },
           { now: NOW }
@@ -4871,7 +4919,7 @@ describe('durable binding, fences and shared read boundary', () => {
           f.owner,
           { agentId: leadAway.id, kind: 'agent' },
           {
-            message: { bodyText: 'foreign echo replies', idempotencyKey: crypto.randomUUID() },
+            message: { ...sealedBody('foreign echo replies'), idempotencyKey: crypto.randomUUID() },
             mode: 'direct',
           },
           { now: NOW }
@@ -4879,7 +4927,7 @@ describe('durable binding, fences and shared read boundary', () => {
         // Correct dispatch: the single (foreign) lead resolves and its turn
         // pins the home workspace's agent row, not the host's.
         const admitted = await createLeadTurn(f.local.db, f.workspace.id, channelId, f.owner, {
-          bodyText: 'dispatch to foreign lead',
+          ...sealedBody('dispatch to foreign lead', 'prompt'),
           idempotencyKey: crypto.randomUUID(),
           mentions: [],
         })
@@ -4904,7 +4952,7 @@ describe('durable binding, fences and shared read boundary', () => {
             f.owner,
             { agentId: stranger.id, kind: 'agent' },
             {
-              message: { bodyText: 'must not land', idempotencyKey: crypto.randomUUID() },
+              message: { ...sealedBody('must not land'), idempotencyKey: crypto.randomUUID() },
               mode: 'direct',
             },
             { now: NOW }
@@ -4961,7 +5009,7 @@ describe('durable binding, fences and shared read boundary', () => {
         expect(participants).toHaveLength(1)
         await expect(
           createMessage(f.local.db, f.workspace.id, channelId, f.member, {
-            bodyText: 'must not land',
+            ...sealedBody('must not land'),
             idempotencyKey: crypto.randomUUID(),
             sender: f.member,
           })
@@ -4982,7 +5030,7 @@ describe('durable binding, fences and shared read boundary', () => {
     try {
       const channelId = await memberGroup(f)
       const posted = await createMessage(f.local.db, f.workspace.id, channelId, f.member, {
-        bodyText: 'hello group',
+        ...sealedBody('hello group'),
         idempotencyKey: crypto.randomUUID(),
         sender: f.member,
       })
@@ -5009,7 +5057,7 @@ describe('durable binding, fences and shared read boundary', () => {
         hold = holdMessageWrites(f.local.db)
         await hold.locked
         const write = createMessage(f.local.db, f.workspace.id, channelId, f.member, {
-          bodyText: 'must not land',
+          ...sealedBody('must not land'),
           idempotencyKey: crypto.randomUUID(),
           mentions: [{ kind: 'user', userId: f.owner.userId }],
           sender: f.member,
@@ -5030,7 +5078,7 @@ describe('durable binding, fences and shared read boundary', () => {
         // Control: the same member posts once the grant is effective again.
         setSystemTime(new Date(NOW))
         await createMessage(f.local.db, f.workspace.id, channelId, f.member, {
-          bodyText: 'lands while effective',
+          ...sealedBody('lands while effective'),
           idempotencyKey: crypto.randomUUID(),
           sender: f.member,
         })
@@ -5057,7 +5105,7 @@ describe('durable binding, fences and shared read boundary', () => {
         setSystemTime(new Date(NOW))
         const channelId = await memberGroup(f, '2026-10-08T12:30:00.000Z')
         const input = {
-          bodyText: 'replayed once',
+          ...sealedBody('replayed once'),
           idempotencyKey: crypto.randomUUID(),
           sender: f.member,
         }
@@ -5103,7 +5151,7 @@ describe('durable binding, fences and shared read boundary', () => {
         hold = holdMessageWrites(f.local.db)
         await hold.locked
         const write = createMessage(f.local.db, f.workspace.id, channelId, f.owner, {
-          bodyText: 'agent must not land',
+          ...sealedBody('agent must not land'),
           idempotencyKey: crypto.randomUUID(),
           mentions: [{ kind: 'user', userId: f.owner.userId }],
           sender: { agentId: agent.id, kind: 'agent' },
@@ -5124,7 +5172,7 @@ describe('durable binding, fences and shared read boundary', () => {
         // Control: the same Agent posts once its enlistment is effective again.
         setSystemTime(new Date(NOW))
         await createMessage(f.local.db, f.workspace.id, channelId, f.owner, {
-          bodyText: 'agent lands while effective',
+          ...sealedBody('agent lands while effective'),
           idempotencyKey: crypto.randomUUID(),
           sender: { agentId: agent.id, kind: 'agent' },
         })
@@ -5151,7 +5199,7 @@ describe('durable binding, fences and shared read boundary', () => {
         setSystemTime(new Date(NOW))
         const { agent, channelId } = await agentGroup(f, '2026-10-08T12:30:00.000Z')
         const input = {
-          bodyText: 'agent replayed once',
+          ...sealedBody('agent replayed once'),
           idempotencyKey: crypto.randomUUID(),
           sender: { agentId: agent.id, kind: 'agent' as const },
         }

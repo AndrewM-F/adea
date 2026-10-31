@@ -21,6 +21,7 @@ import { setProjectVisibility } from '../../src/project-sharing'
 import { listReadStateForUser, markChannelReadState } from '../../src/read-state'
 import { channels, messages, workspaceMemberships } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody } from '../fixtures/sealed-body'
 
 /**
  * Reply and thread-ancestry visibility on real data. A message is shown only while its whole
@@ -105,10 +106,15 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
 
   type Fixture = Awaited<ReturnType<typeof fixture>>
 
-  function post(f: Fixture, input: Record<string, unknown>, channelId = f.channel.id) {
+  function post(
+    f: Fixture,
+    { bodyText, ...input }: Record<string, unknown> & { bodyText?: string },
+    channelId = f.channel.id
+  ) {
     return createMessage(connection.db, f.workspace.id, channelId, f.owner.principal, {
       idempotencyKey: crypto.randomUUID(),
       sender: { kind: 'user', userId: f.owner.principal.userId },
+      ...(bodyText === undefined ? {} : sealedBody(bodyText)),
       ...input,
     })
   }
@@ -152,7 +158,7 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
       .insert(messages)
       .values(
         ids.map((id, index) => ({
-          bodyText: `Reference boundary ${index + 1}`,
+          bodySealed: sealedBody(`Reference boundary ${index + 1}`, 'body', id).bodySealed,
           channelId: f.channel.id,
           createPayloadHash: CHECKSUM,
           id,
@@ -397,7 +403,7 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
     const idempotencyKey = crypto.randomUUID()
     await expect(
       createMessage(connection.db, f.workspace.id, f.channel.id, f.owner.principal, {
-        bodyText: 'Cannot join a hidden reply-root thread',
+        ...sealedBody('Cannot join a hidden reply-root thread'),
         idempotencyKey,
         sender: { kind: 'user', userId: f.owner.principal.userId },
         threadRootMessageId: bareB.id,

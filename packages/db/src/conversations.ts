@@ -90,19 +90,19 @@ type MessagePageOptions = Readonly<{
 }>
 
 export type PortableExportMessagePage = Readonly<{
-  bodyTextByteBudget: number
-  bodyTextJsonBytes: number
-  bodyTextWithinByteBudget: boolean
-  bodyTextWithheldRows: number
+  bodyByteBudget: number
+  bodyJsonBytes: number
+  bodyWithinByteBudget: boolean
+  bodyWithheldRows: number
   messages: readonly MessageSummary[]
   nextAfterSequence?: number
 }>
 
 export type PortableExportMessageProofPage = Readonly<{
-  bodyTextByteBudget: number
-  bodyTextJsonBytes: number
-  bodyTextWithinByteBudget: boolean
-  bodyTextWithheldRows: number
+  bodyByteBudget: number
+  bodyJsonBytes: number
+  bodyWithinByteBudget: boolean
+  bodyWithheldRows: number
   messages: readonly MessageSummary[]
 }>
 
@@ -1642,7 +1642,6 @@ function messageSummaryFrom(row: MessageRow, reads: MessageChildReads): MessageS
   return Object.freeze({
     artifactIds: Object.freeze([...artifactIds]),
     ...(!row.deletedAt && row.bodyContentRefId ? { bodyContentRefId: row.bodyContentRefId } : {}),
-    ...(!row.deletedAt && row.bodyText ? { bodyText: row.bodyText } : {}),
     ...(!row.deletedAt && row.bodySealed ? { bodySealed: row.bodySealed } : {}),
     ...(!row.deletedAt && row.bodyStatus ? { bodyStatus: row.bodyStatus } : {}),
     channelId: row.channelId,
@@ -1726,7 +1725,6 @@ type CreateMessageInput = Readonly<{
   id?: string
   artifactIds?: readonly string[]
   bodyContentRefId?: string
-  bodyText?: string
   /** The sender's sealed body; Adea stores it unopened. */
   bodySealed?: SealedMessageBody
   /** A status the product records; only a runtime result carries one. */
@@ -1752,7 +1750,7 @@ export function createMessage(
   principal: UserPrincipalRef,
   input: CreateMessageInput
 ) {
-  return createMessageWithTextPolicy(
+  return createMessageWithBodyPolicy(
     database,
     workspaceId,
     channelId,
@@ -1777,7 +1775,7 @@ export function createMessageInGroupFence(
   principal: UserPrincipalRef,
   input: CreateMessageInput
 ) {
-  return createMessageWithTextPolicy(
+  return createMessageWithBodyPolicy(
     transaction,
     workspaceId,
     channelId,
@@ -1788,18 +1786,14 @@ export function createMessageInGroupFence(
   )
 }
 
-/** Server-only terminal publication; never expose this text policy as a caller input. */
+/** Server-only terminal publication; never expose this body policy as a caller input. */
 export function createRuntimeResultMessage(
   database: Database,
   workspaceId: string,
   channelId: string,
   principal: UserPrincipalRef,
   input: Readonly<
-    (
-      | { bodyText: string }
-      | { bodySealed: SealedMessageBody }
-      | { bodyStatus: MessageBodyStatus }
-    ) & {
+    ({ bodySealed: SealedMessageBody } | { bodyStatus: MessageBodyStatus }) & {
       executionRef: string
       externalSessionRef: string
       idempotencyKey: string
@@ -1807,7 +1801,7 @@ export function createRuntimeResultMessage(
     }
   >
 ) {
-  return createMessageWithTextPolicy(
+  return createMessageWithBodyPolicy(
     database,
     workspaceId,
     channelId,
@@ -1818,13 +1812,13 @@ export function createRuntimeResultMessage(
   )
 }
 
-async function createMessageWithTextPolicy(
+async function createMessageWithBodyPolicy(
   database: Database,
   workspaceId: string,
   channelId: string,
   principal: UserPrincipalRef,
   input: CreateMessageInput,
-  preserveText: boolean,
+  runtimeResult: boolean,
   fenced: boolean
 ) {
   if (input.groupAddressRequest && !fenced) throw new Error('Message body invalid')
@@ -1869,18 +1863,17 @@ async function createMessageWithTextPolicy(
     }
     if (
       [
-        Boolean(input.bodyText?.trim()),
         Boolean(input.bodyContentRefId),
         Boolean(input.bodySealed),
         Boolean(input.bodyStatus),
       ].filter(Boolean).length !== 1 ||
       (input.bodyStatus !== undefined &&
-        (!preserveText || !isMessageBodyStatus(input.bodyStatus))) ||
+        (!runtimeResult || !isMessageBodyStatus(input.bodyStatus))) ||
       (input.bodySealed !== undefined &&
         (!isSealedMessageBody(input.bodySealed) ||
           // A sender seals a body or a prompt for the message id it chose; only a runtime result
           // carries an answer or a child's conclusion, sealed by the machine for its prompt.
-          (preserveText
+          (runtimeResult
             ? input.bodySealed.field === 'prompt' ||
               input.bodySealed.field === 'body' ||
               input.id !== undefined
@@ -1928,13 +1921,7 @@ async function createMessageWithTextPolicy(
         throw new Error('Message thread conflict')
     }
     if (input.taskId) await requireVisibleTask(transaction, workspaceId, input.taskId, principal)
-    const bodyText = preserveText ? input.bodyText : input.bodyText?.trim()
-    const normalized = {
-      ...input,
-      artifactIds,
-      bodyText: bodyText || undefined,
-      mentions,
-    }
+    const normalized = { ...input, artifactIds, mentions }
     const payloadHash = hashPayload(normalized)
     const [created] = await transaction
       .insert(messages)
@@ -1943,7 +1930,6 @@ async function createMessageWithTextPolicy(
         bodyContentRefId: input.bodyContentRefId ?? null,
         bodySealed: input.bodySealed ?? null,
         bodyStatus: input.bodyStatus ?? null,
-        bodyText: bodyText || null,
         channelId,
         createPayloadHash: payloadHash,
         executionRef: input.executionRef?.trim() || null,
@@ -2039,10 +2025,10 @@ export function listMessagesForUserForPortableExport(
   workspaceId: string,
   channelId: string,
   principal: UserPrincipalRef,
-  options: MessagePageOptions & Readonly<{ bodyTextByteBudget: number }>
+  options: MessagePageOptions & Readonly<{ bodyByteBudget: number }>
 ): Promise<PortableExportMessagePage> {
-  if (!Number.isSafeInteger(options.bodyTextByteBudget) || options.bodyTextByteBudget < 0)
-    throw new RangeError('portable export message text budget must be a non-negative safe integer')
+  if (!Number.isSafeInteger(options.bodyByteBudget) || options.bodyByteBudget < 0)
+    throw new RangeError('portable export message body budget must be a non-negative safe integer')
   return inReadSnapshot(database, async (snapshot) => {
     const page = await listMessagesForUserInSnapshot(
       snapshot,
@@ -2052,12 +2038,12 @@ export function listMessagesForUserForPortableExport(
       options
     )
     if (
-      page.bodyTextByteBudget === undefined ||
-      page.bodyTextJsonBytes === undefined ||
-      page.bodyTextWithinByteBudget === undefined ||
-      page.bodyTextWithheldRows === undefined
+      page.bodyByteBudget === undefined ||
+      page.bodyJsonBytes === undefined ||
+      page.bodyWithinByteBudget === undefined ||
+      page.bodyWithheldRows === undefined
     )
-      throw new Error('portable export message text projection was not applied')
+      throw new Error('portable export message body projection was not applied')
     return page as PortableExportMessagePage
   })
 }
@@ -2186,7 +2172,7 @@ async function listMessagesForUserInSnapshot(
   workspaceId: string,
   channelId: string,
   principal: UserPrincipalRef,
-  options: MessagePageOptions & Readonly<{ bodyTextByteBudget?: number }>
+  options: MessagePageOptions & Readonly<{ bodyByteBudget?: number }>
 ) {
   if (
     options.beforeSequence !== undefined &&
@@ -2229,7 +2215,7 @@ async function listMessagesForUserInSnapshot(
   )
   const order = backward ? desc(messages.sequence) : asc(messages.sequence)
   const rows: MessageRow[] =
-    options.bodyTextByteBudget === undefined
+    options.bodyByteBudget === undefined
       ? await database
           .select()
           .from(messages)
@@ -2239,7 +2225,7 @@ async function listMessagesForUserInSnapshot(
       : await database
           .select({
             ...getTableColumns(messages),
-            bodyText: sql<string | null>`null`,
+            bodySealed: sql<SealedMessageBody | null>`null`,
           })
           .from(messages)
           .where(condition)
@@ -2255,10 +2241,10 @@ async function listMessagesForUserInSnapshot(
     page,
     options.now,
     options.authorizationRecordLimit,
-    options.bodyTextByteBudget
+    options.bodyByteBudget
   )
   let visibleMessages = projection.messages
-  if (channel.kind === 'group' && options.bodyTextByteBudget === undefined) {
+  if (channel.kind === 'group' && options.bodyByteBudget === undefined) {
     const ownIds = visibleMessages
       .filter(
         (message) =>
@@ -2294,13 +2280,13 @@ async function listMessagesForUserInSnapshot(
   }
   return Object.freeze({
     messages: Object.freeze(visibleMessages),
-    ...(projection.bodyTextByteBudget === undefined
+    ...(projection.bodyByteBudget === undefined
       ? {}
       : {
-          bodyTextByteBudget: projection.bodyTextByteBudget,
-          bodyTextJsonBytes: projection.bodyTextJsonBytes!,
-          bodyTextWithheldRows: projection.bodyTextWithheldRows!,
-          bodyTextWithinByteBudget: projection.bodyTextWithinByteBudget!,
+          bodyByteBudget: projection.bodyByteBudget,
+          bodyJsonBytes: projection.bodyJsonBytes!,
+          bodyWithheldRows: projection.bodyWithheldRows!,
+          bodyWithinByteBudget: projection.bodyWithinByteBudget!,
         }),
     ...(hasMore && page.length
       ? backward
@@ -2311,10 +2297,10 @@ async function listMessagesForUserInSnapshot(
 }
 
 type ProjectedMessagePage = Readonly<{
-  bodyTextByteBudget?: number
-  bodyTextJsonBytes?: number
-  bodyTextWithheldRows?: number
-  bodyTextWithinByteBudget?: boolean
+  bodyByteBudget?: number
+  bodyJsonBytes?: number
+  bodyWithheldRows?: number
+  bodyWithinByteBudget?: boolean
   messages: MessageSummary[]
 }>
 
@@ -2327,8 +2313,8 @@ async function projectMessageRowsForUser(
   page: readonly MessageRow[],
   now?: string,
   authorizationRecordLimit?: number,
-  bodyTextByteBudget?: number,
-  includeMentionsInBodyTextBudget = true
+  bodyByteBudget?: number,
+  includeMentionsInBodyBudget = true
 ): Promise<ProjectedMessagePage> {
   const ancestryVisibleRows = await filterVisibleMessageRows(database, page)
   const visibleRows =
@@ -2352,14 +2338,14 @@ async function projectMessageRowsForUser(
   const summaries = visibleRows.map((row) =>
     messageSummaryFrom(row, reads.get(row.id) ?? { mentions: [], artifactIds: [] })
   )
-  if (bodyTextByteBudget === undefined) return { messages: summaries }
+  if (bodyByteBudget === undefined) return { messages: summaries }
 
   const rowsWithAccountedMentions = new Set(
     visibleRows
       .filter((row) => row.deletedAt !== null || !row.bodyContentRefId)
       .map((row) => row.id)
   )
-  const mentionJsonBytes = includeMentionsInBodyTextBudget
+  const mentionJsonBytes = includeMentionsInBodyBudget
     ? summaries.reduce(
         (total, message) =>
           rowsWithAccountedMentions.has(message.id)
@@ -2368,26 +2354,28 @@ async function projectMessageRowsForUser(
         0
       )
     : 0
-  const remainingBodyTextBytes = Math.max(0, bodyTextByteBudget - mentionJsonBytes)
-  const bodyTextRows = visibleRows.filter((row) => !row.deletedAt && !row.bodyContentRefId)
-  const bodyTextProjection = bodyTextRows.length
+  const remainingBodyBytes = Math.max(0, bodyByteBudget - mentionJsonBytes)
+  // Every visible, undeleted message that is not a content ref or a status holds a sealed body.
+  const sealedRows = visibleRows.filter(
+    (row) => !row.deletedAt && !row.bodyContentRefId && !row.bodyStatus
+  )
+  // A sealed body's values never contain a space, so dropping the spaces Postgres prints between
+  // keys and values measures the same compact JSON the document encodes.
+  const sealedBytes = sql`octet_length(replace(${messages.bodySealed}::text, ' ', ''))`
+  const bodyProjection = sealedRows.length
     ? sql`
-        sum(
-          octet_length(to_json(coalesce(${messages.bodyText}, ''))::text)
-        ) over (
+        sum(${sealedBytes}) over (
           order by ${messages.sequence}
           rows between unbounded preceding and current row
         )
       `
     : undefined
-  const projectedBodyTextRows = bodyTextProjection
+  const projectedSealedRows = bodyProjection
     ? await database
         .select({
-          bodyText: sql<
-            string | null
-          >`case when ${bodyTextProjection} <= ${remainingBodyTextBytes} then ${messages.bodyText} else null end`,
+          bodySealed: sql<SealedMessageBody | null>`case when ${bodyProjection} <= ${remainingBodyBytes} then ${messages.bodySealed} else null end`,
           id: messages.id,
-          withinByteBudget: sql<boolean>`${bodyTextProjection} <= ${remainingBodyTextBytes}`,
+          withinByteBudget: sql<boolean>`${bodyProjection} <= ${remainingBodyBytes}`,
         })
         .from(messages)
         .where(
@@ -2395,31 +2383,33 @@ async function projectMessageRowsForUser(
             eq(messages.workspaceId, workspaceId),
             inArray(
               messages.id,
-              bodyTextRows.map((row) => row.id)
+              sealedRows.map((row) => row.id)
             )
           )
         )
         .orderBy(asc(messages.sequence))
     : []
-  const bodyTextWithheldRows = projectedBodyTextRows.filter((row) => !row.withinByteBudget).length
-  const bodyTextJsonBytes = projectedBodyTextRows.reduce(
+  const bodyWithheldRows = projectedSealedRows.filter((row) => !row.withinByteBudget).length
+  const bodyJsonBytes = projectedSealedRows.reduce(
     (total, row) =>
-      row.withinByteBudget ? total + portableJsonUtf8ByteLength(row.bodyText ?? '') : total,
+      row.withinByteBudget && row.bodySealed
+        ? total + portableJsonUtf8ByteLength(row.bodySealed)
+        : total,
     0
   )
-  const bodyTextByMessageId = new Map(projectedBodyTextRows.map((row) => [row.id, row.bodyText]))
+  const sealedByMessageId = new Map(projectedSealedRows.map((row) => [row.id, row.bodySealed]))
   const messagesWithBoundedBodies = visibleRows.map((row) => {
-    const bodyText = bodyTextByMessageId.get(row.id)
+    const bodySealed = sealedByMessageId.get(row.id)
     return messageSummaryFrom(
-      bodyText ? { ...row, bodyText } : row,
+      bodySealed ? { ...row, bodySealed } : row,
       reads.get(row.id) ?? { mentions: [], artifactIds: [] }
     )
   })
   return {
-    bodyTextByteBudget: remainingBodyTextBytes,
-    bodyTextJsonBytes,
-    bodyTextWithheldRows,
-    bodyTextWithinByteBudget: bodyTextWithheldRows === 0,
+    bodyByteBudget: remainingBodyBytes,
+    bodyJsonBytes,
+    bodyWithheldRows,
+    bodyWithinByteBudget: bodyWithheldRows === 0,
     messages: messagesWithBoundedBodies,
   }
 }
@@ -2448,7 +2438,7 @@ export function readMessagesForUserIds(
   })
 }
 
-/** Reprove an export batch without transferring message text before current visibility checks. */
+/** Reprove an export batch without transferring message bodies before current visibility checks. */
 export function readMessagesForUserIdsForPortableExport(
   database: Database,
   workspaceId: string,
@@ -2457,12 +2447,12 @@ export function readMessagesForUserIdsForPortableExport(
   ids: readonly string[],
   options: Readonly<{
     authorizationRecordLimit?: number
-    bodyTextByteBudget: number
+    bodyByteBudget: number
   }>
 ): Promise<PortableExportMessageProofPage> {
   assertMessageProofBatch(ids)
-  if (!Number.isSafeInteger(options.bodyTextByteBudget) || options.bodyTextByteBudget < 0)
-    throw new RangeError('portable export message text budget must be a non-negative safe integer')
+  if (!Number.isSafeInteger(options.bodyByteBudget) || options.bodyByteBudget < 0)
+    throw new RangeError('portable export message body budget must be a non-negative safe integer')
   return inReadSnapshot(database, async (snapshot) => {
     const page = await readMessageIdsForUserInSnapshot(
       snapshot,
@@ -2470,20 +2460,20 @@ export function readMessagesForUserIdsForPortableExport(
       channelId,
       principal,
       ids,
-      { ...options, includeMentionsInBodyTextBudget: false }
+      { ...options, includeMentionsInBodyBudget: false }
     )
     if (
-      page.bodyTextByteBudget === undefined ||
-      page.bodyTextJsonBytes === undefined ||
-      page.bodyTextWithinByteBudget === undefined ||
-      page.bodyTextWithheldRows === undefined
+      page.bodyByteBudget === undefined ||
+      page.bodyJsonBytes === undefined ||
+      page.bodyWithinByteBudget === undefined ||
+      page.bodyWithheldRows === undefined
     )
       throw new Error('portable export message proof projection was not applied')
     return {
-      bodyTextByteBudget: page.bodyTextByteBudget,
-      bodyTextJsonBytes: page.bodyTextJsonBytes,
-      bodyTextWithinByteBudget: page.bodyTextWithinByteBudget,
-      bodyTextWithheldRows: page.bodyTextWithheldRows,
+      bodyByteBudget: page.bodyByteBudget,
+      bodyJsonBytes: page.bodyJsonBytes,
+      bodyWithinByteBudget: page.bodyWithinByteBudget,
+      bodyWithheldRows: page.bodyWithheldRows,
       messages: page.messages,
     }
   })
@@ -2502,8 +2492,8 @@ async function readMessageIdsForUserInSnapshot(
   ids: readonly string[],
   options: Readonly<{
     authorizationRecordLimit?: number
-    bodyTextByteBudget?: number
-    includeMentionsInBodyTextBudget?: boolean
+    bodyByteBudget?: number
+    includeMentionsInBodyBudget?: boolean
   }>
 ): Promise<ProjectedMessagePage> {
   await requireMembership(snapshot, workspaceId, principal)
@@ -2518,13 +2508,13 @@ async function readMessageIdsForUserInSnapshot(
     options.authorizationRecordLimit
   )
   if (!ids.length)
-    return options.bodyTextByteBudget === undefined
+    return options.bodyByteBudget === undefined
       ? { messages: [] }
       : {
-          bodyTextByteBudget: options.bodyTextByteBudget,
-          bodyTextJsonBytes: 0,
-          bodyTextWithheldRows: 0,
-          bodyTextWithinByteBudget: true,
+          bodyByteBudget: options.bodyByteBudget,
+          bodyJsonBytes: 0,
+          bodyWithheldRows: 0,
+          bodyWithinByteBudget: true,
           messages: [],
         }
   const condition = and(
@@ -2533,7 +2523,7 @@ async function readMessageIdsForUserInSnapshot(
     inArray(messages.id, [...ids])
   )
   const rows: MessageRow[] =
-    options.bodyTextByteBudget === undefined
+    options.bodyByteBudget === undefined
       ? await snapshot
           .select()
           .from(messages)
@@ -2543,7 +2533,7 @@ async function readMessageIdsForUserInSnapshot(
       : await snapshot
           .select({
             ...getTableColumns(messages),
-            bodyText: sql<string | null>`null`,
+            bodySealed: sql<SealedMessageBody | null>`null`,
           })
           .from(messages)
           .where(condition)
@@ -2557,8 +2547,8 @@ async function readMessageIdsForUserInSnapshot(
     rows,
     undefined,
     options.authorizationRecordLimit,
-    options.bodyTextByteBudget,
-    options.includeMentionsInBodyTextBudget
+    options.bodyByteBudget,
+    options.includeMentionsInBodyBudget
   )
 }
 
@@ -2694,7 +2684,6 @@ export async function editMessage(
   input: Readonly<{
     bodyContentRefId?: string | null
     bodySealed?: SealedMessageBody | null
-    bodyText?: string | null
   }>,
   expectedVersion: number
 ) {
@@ -2718,11 +2707,7 @@ export async function editMessage(
     if (message.deletedAt) throw new Error('Message unavailable')
     if (message.version !== expectedVersion) throw new Error('Message version conflict')
     if (
-      [
-        Boolean(input.bodyText?.trim()),
-        Boolean(input.bodyContentRefId),
-        Boolean(input.bodySealed),
-      ].filter(Boolean).length !== 1 ||
+      Boolean(input.bodyContentRefId) === Boolean(input.bodySealed) ||
       // An edit is sealed as a body for the message it changes.
       (input.bodySealed &&
         (!isSealedMessageBody(input.bodySealed) ||
@@ -2735,7 +2720,6 @@ export async function editMessage(
       .set({
         bodyContentRefId: input.bodyContentRefId ?? null,
         bodySealed: input.bodySealed ?? null,
-        bodyText: input.bodyText?.trim() || null,
         editedAt: new Date(),
         updatedAt: new Date(),
         version: message.version + 1,
@@ -2790,9 +2774,11 @@ export async function deleteMessage(
     const now = new Date()
     const [deleted] = await transaction
       .update(messages)
+      // A deleted message keeps no body, sealed or not.
       .set({
         bodyContentRefId: null,
-        bodyText: null,
+        bodySealed: null,
+        bodyStatus: null,
         deletedAt: now,
         updatedAt: now,
         version: message.version + 1,

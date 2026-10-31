@@ -1,7 +1,7 @@
 import './lead-payer-journey-harness.css'
 import { AgentHqApiClient, type ApiLeadTurnStatus } from '@adea-ai/api-client'
 import { AgentHqQueryProvider } from '@adea-ai/data'
-import type { AgentSummary, ChannelSummary, MessageSummary } from '@adea-ai/types'
+import type { AgentSummary, ChannelSummary, OpenedMessage } from '@adea-ai/types'
 import { createComponent, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -61,7 +61,8 @@ function makeClient(
   const letter = owner === 'old' ? 'a' : 'c'
   let latestTurn: ApiLeadTurnStatus | undefined
   const client = new AgentHqApiClient({ baseUrl: '/api', fetchImpl: async () => Response.json({}) })
-  const historyMessage: MessageSummary = {
+  // The client's methods are stood in for, so messages arrive as it hands them on: opened.
+  const historyMessage: OpenedMessage = {
     artifactIds: [],
     bodyText: 'Existing history',
     channelId,
@@ -125,7 +126,7 @@ function makeClient(
     counters.messageClients.push(owner)
     touch()
     const createdAt = new Date().toISOString()
-    const message: MessageSummary = {
+    const message: OpenedMessage = {
       artifactIds: [],
       bodyText: input.bodyText ?? '',
       channelId,

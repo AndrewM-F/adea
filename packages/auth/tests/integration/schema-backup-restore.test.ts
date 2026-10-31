@@ -1443,12 +1443,15 @@ describe.skipIf(!databaseUrl)('schema backup and restore (PostgreSQL, synthetic 
                      'restore-proof-channel-' || $4::text)
            ), inserted_message AS (
              INSERT INTO ${applicationSchema}.messages
-               (id, workspace_id, channel_id, sender_kind, sender_user_id, body_text,
+               (id, workspace_id, channel_id, sender_kind, sender_user_id, body_sealed,
                 idempotency_key, create_payload_hash)
-             VALUES ($5::uuid, $3::uuid, $4::uuid, 'user', $6::uuid, 'Restore proof message',
-                     'restore-proof-message-' || $5::text, 'restore-proof-hash-' || $5::text),
-                    ($7::uuid, $3::uuid, $4::uuid, 'user', $6::uuid, 'Restore proof second message',
-                     'restore-proof-message-' || $7::text, 'restore-proof-hash-' || $7::text)
+             SELECT id, $3::uuid, $4::uuid, 'user', $6::uuid,
+                    jsonb_build_object('workspaceId', 'cp-workspace', 'messageId', id::text,
+                      'field', 'body', 'ckv', 1, 'nonce', 'AAAAAAAAAAAAAAAA',
+                      'ciphertext', ciphertext),
+                    'restore-proof-message-' || id::text, 'restore-proof-hash-' || id::text
+             FROM (VALUES ($5::uuid, 'UmVzdG9yZSBwcm9vZiBtZXNzYWdl'),
+                          ($7::uuid, 'UmVzdG9yZSBwcm9vZiBzZWNvbmQgbWVzc2FnZQ')) AS sealed (id, ciphertext)
            ), inserted_intent AS (
              INSERT INTO ${applicationSchema}.lead_turn_intents (
                id, workspace_id, channel_id, message_id, actor_user_id, agent_id,

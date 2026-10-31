@@ -39,7 +39,7 @@ import {
   type UserPrincipalRef,
 } from '@adea-ai/db'
 
-import { sealedBody, textOf } from '../fixtures/sealed-body'
+import { sealedBody, sealedMessage, textOf } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -437,7 +437,7 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
     f: Awaited<ReturnType<typeof fixture>>,
     channelId: string,
     as: UserPrincipalRef,
-    bodyText: string
+    text: string
   ) {
     return call(
       messagesRoute,
@@ -447,7 +447,7 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
         workspaceId: f.workspace.id,
         channelId,
       },
-      { as, idempotencyKey: randomUUID(), body: sealedBody(bodyText) }
+      { as, idempotencyKey: randomUUID(), body: sealedBody(text) }
     )
   }
 
@@ -468,17 +468,17 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
     )
     expect(response.status).toBe(200)
     const page = (await response.json()) as {
-      messages: { bodyText?: string | null; bodySealed?: { ciphertext: string } | null }[]
+      messages: { bodySealed?: { ciphertext: string } | null }[]
     }
     return page.messages.map(textOf)
   }
 
-  async function countMessages(channelId: string, bodyText: string): Promise<number> {
+  async function countMessages(channelId: string, text: string): Promise<number> {
     const rows = await connection.db
-      .select({ bodyText: messages.bodyText, bodySealed: messages.bodySealed })
+      .select({ bodySealed: messages.bodySealed })
       .from(messages)
       .where(eq(messages.channelId, channelId))
-    return rows.filter((row) => textOf(row) === bodyText).length
+    return rows.filter((row) => textOf(row) === text).length
   }
 
   function joinMember(
@@ -617,7 +617,7 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
     const { channelId, response } = await createGroup(f)
     const created = (await response.json()) as { channel: { version: number } }
     const held = await createMessage(connection.db, f.workspace.id, channelId, f.owner, {
-      bodyText: 'held pre-join',
+      ...sealedMessage('held pre-join'),
       idempotencyKey: randomUUID(),
       sender: f.owner,
     })

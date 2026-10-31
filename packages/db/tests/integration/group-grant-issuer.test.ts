@@ -29,6 +29,7 @@ import {
   createWorkspaceWithOwner,
   removeWorkspaceMembership,
 } from '../../src/workspaces'
+import { sealedBody, textOf } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 // Real recent instants: messages are stamped with the wall clock, so grants must already be in effect.
@@ -96,16 +97,16 @@ describe.skipIf(!connectionUrl)('server-side group grant issuance', () => {
     return { agent, source, sourceOwner }
   }
 
-  const say = (f: Fixture, channelId: string, bodyText: string) =>
+  const say = (f: Fixture, channelId: string, text: string) =>
     createMessage(connection.db, f.workspace.id, channelId, f.owner, {
-      bodyText,
+      ...sealedBody(text),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
   const seenBy = async (f: Fixture, channelId: string, reader: UserPrincipalRef) =>
     (
       await listGroupChannelMessagesForUser(connection.db, f.workspace.id, channelId, reader, {})
-    ).messages.map(({ bodyText }) => bodyText)
+    ).messages.map(textOf)
   const revoke = (f: Fixture, channelId: string, userId: string, revokedAt = NOW) =>
     revokeGroupGrant(connection.db, f.workspace.id, channelId, f.owner, {
       grantId: audienceGrantIdFor(userId),

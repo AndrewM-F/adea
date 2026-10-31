@@ -33,7 +33,8 @@ test('every body is sealed here for the message id it names, and sealed messages
   expect(sent[0]!.bodySealed).toEqual(sealed(sent[0]!.messageId as string, 'canary prompt'))
   expect(posted.message.bodyText).toBe('canary prompt')
   const page = await client.listMessages('one', 'channel')
-  expect(page.messages.map((message) => message.bodyText)).toEqual(['canary answer', 'plain'])
+  // Text a server sends alongside is never shown: only what this device opened is a body.
+  expect(page.messages.map((message) => message.bodyText)).toEqual(['canary answer', undefined])
   // An ordinary message is sealed as a body, and so is an edit, for the message it changes.
   await client.createMessage('one', 'channel', { idempotencyKey: 'k2', bodyText: 'hello' })
   expect(sent[1]).not.toHaveProperty('bodyText')

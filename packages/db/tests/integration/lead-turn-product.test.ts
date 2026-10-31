@@ -22,6 +22,7 @@ import {
   groupCreationCandidatesFromGrants,
   revokeGroupGrant,
 } from '../../src/group-channels'
+import { ciphertextOf, sealedBody, sealedPrompt } from '../fixtures/sealed-body'
 
 const databaseUrl = process.env.DATABASE_URL
 describe.skipIf(!databaseUrl)('trusted current lead product reader', () => {
@@ -62,7 +63,7 @@ describe.skipIf(!databaseUrl)('trusted current lead product reader', () => {
       { title: 'Product reader', idempotencyKey: crypto.randomUUID() }
     )
     const admitted = await createLeadTurn(connection.db, workspace.id, topic.id, owner.principal, {
-      bodyText: 'Canonical private question',
+      ...sealedBody('Canonical private question', 'prompt'),
       ...(requestedModelSelections ? { requestedModelSelections } : {}),
       idempotencyKey: crypto.randomUUID(),
     })
@@ -112,7 +113,7 @@ describe.skipIf(!databaseUrl)('trusted current lead product reader', () => {
       profileId: f.lead.profile.id,
       profileVersion: f.lead.profile.version,
       profileRevision: f.lead.profile.revision,
-      prompt: 'Canonical private question',
+      sealedPrompt: { ciphertext: ciphertextOf('Canonical private question') },
     })
     expect(current).not.toHaveProperty('selectionRef')
     expect(current).not.toHaveProperty('profileContentDigest')
@@ -200,7 +201,7 @@ describe.skipIf(!databaseUrl)('trusted current lead product reader', () => {
         channelId,
         f.owner.principal,
         {
-          bodyText: 'Foreign lead context',
+          ...sealedBody('Foreign lead context', 'prompt'),
           idempotencyKey: crypto.randomUUID(),
         }
       )
@@ -282,7 +283,11 @@ describe.skipIf(!databaseUrl)('trusted current lead product reader', () => {
     const f = await fixture()
     await connection.db
       .update(messages)
-      .set({ version: 2, editedAt: new Date(), bodyText: 'Changed question' })
+      .set({
+        version: 2,
+        editedAt: new Date(),
+        bodySealed: sealedPrompt('Changed question', f.admitted.message.id).bodySealed,
+      })
       .where(eq(messages.id, f.admitted.message.id))
     await expect(f.read()).rejects.toThrow('unavailable')
   })

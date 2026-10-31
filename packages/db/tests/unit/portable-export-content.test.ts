@@ -17,6 +17,7 @@ import {
   portableContentDigest,
   type ReadInputs,
 } from '../../src/portable-export-content'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const ids = {
   agent: '00000000-0000-4000-8000-00000000a001',
@@ -80,9 +81,12 @@ function inputs(overrides: Partial<ReadInputs> = {}): ReadInputs {
     dependencyRows: [],
     memberRows: [],
     messages: [
-      message({ bodyText: 'Plain text', id: ids.message, sequence: 1 }),
       message({
-        bodyText: undefined,
+        bodySealed: sealedBody('Plain text', 'body', ids.message).bodySealed,
+        id: ids.message,
+        sequence: 1,
+      }),
+      message({
         deleted: true,
         deletedAt: iso,
         id: ids.messageDeleted,
@@ -94,11 +98,10 @@ function inputs(overrides: Partial<ReadInputs> = {}): ReadInputs {
         sender: { kind: 'system', systemId: binding },
         sequence: 3,
         threadRootMessageId: ids.message,
-        bodyText: 'System reply body',
+        bodySealed: sealedBody('System reply body', 'body', ids.messageReply).bodySealed,
       }),
       message({
         bodyContentRefId: ids.contentRefHidden,
-        bodyText: undefined,
         id: ids.messageHiddenRef,
         sequence: 4,
       }),
@@ -107,7 +110,7 @@ function inputs(overrides: Partial<ReadInputs> = {}): ReadInputs {
         id: ids.messageOtherChannel,
         sequence: 5,
         threadRootMessageId: ids.message,
-        bodyText: 'Cross-channel reply',
+        bodySealed: sealedBody('Cross-channel reply', 'body', ids.messageOtherChannel).bodySealed,
       }),
     ],
     projectRows: [
@@ -266,10 +269,15 @@ describe('portable export mapping', () => {
       version: 1,
       workspaceId: ids.workspace,
     }
-    const root = { ...base, bodyText: 'Root', id: ids.messageReply, sequence: 1 }
+    const root = {
+      ...base,
+      bodySealed: sealedBody('Root', 'body', ids.messageReply).bodySealed,
+      id: ids.messageReply,
+      sequence: 1,
+    }
     const reply = {
       ...base,
-      bodyText: 'Reply',
+      bodySealed: sealedBody('Reply', 'body', ids.message).bodySealed,
       id: ids.message,
       replyToMessageId: ids.messageReply,
       sequence: 2,
@@ -430,10 +438,10 @@ describe('portable export mapping', () => {
 
   test('keeps a valid near-boundary export and refuses the next oversized accumulation', () => {
     const sourceMessage = inputs().messages[0]!
-    const bodyText = 'x'.repeat(100_000)
+    const bodySealed = { ...sealedBody('').bodySealed, ciphertext: 'x'.repeat(100_000) }
     const messages = Array.from({ length: 83 }, (_, index) => ({
       ...sourceMessage,
-      bodyText,
+      bodySealed,
       id: `00000000-0000-4000-8000-${(2000 + index).toString(16).padStart(12, '0')}`,
       sequence: index + 1,
     }))
@@ -451,7 +459,7 @@ describe('portable export mapping', () => {
             ...messages,
             {
               ...sourceMessage,
-              bodyText,
+              bodySealed,
               id: '00000000-0000-4000-8000-000000000999',
               sequence: messages.length + 1,
             },
@@ -474,6 +482,18 @@ describe('portable export mapping', () => {
         exportedBy: { role: 'member', userId: ids.user },
       })
     ).toThrow(PortableExportError)
+  })
+
+  test('a message with no sealed body is refused rather than exported in plaintext', () => {
+    const { bodySealed: _, ...unsealed } = inputs().messages[0]!
+    expect(() =>
+      mapPortableContent(inputs({ messages: [unsealed] as unknown as ReadInputs['messages'] }))
+    ).toThrow(
+      expect.objectContaining({
+        code: 'invalid_content',
+        message: 'a message carries no sealed body',
+      })
+    )
   })
 })
 

@@ -24,6 +24,7 @@ import {
 import { createTemporaryUserSession } from '../../src/identity'
 import * as schema from '../../src/schema'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -121,7 +122,11 @@ async function groupLeadAdmission(
     poster,
     poster,
     {
-      lead: { bodyText: 'run it', idempotencyKey: crypto.randomUUID(), mentions: [] },
+      lead: {
+        ...sealedBody('run it', 'prompt'),
+        idempotencyKey: crypto.randomUUID(),
+        mentions: [],
+      },
       mode: 'lead',
     },
     { now: NOW }

@@ -58,6 +58,7 @@ import {
   reopenWorkspace,
   updateWorkspace,
 } from '../../src/workspaces'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -599,12 +600,12 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
       taskId: task.id,
     })
     const message = await createMessage(connection.db, workspace.id, secretChannel!.id, owner, {
-      bodyText: 'Zephyr launch notes',
+      ...sealedBody('Zephyr launch notes'),
       idempotencyKey: 'zephyr-message',
       sender: owner,
     })
     await createMessage(connection.db, workspace.id, openChannel!.id, owner, {
-      bodyText: 'Zephyr mentioned in the open',
+      ...sealedBody('Zephyr mentioned in the open'),
       idempotencyKey: 'open-message',
       sender: owner,
     })
@@ -655,7 +656,7 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
     ).rejects.toThrow('Channel unavailable')
     await expect(
       createMessage(connection.db, workspace.id, secretChannel!.id, outsider, {
-        bodyText: 'let me in',
+        ...sealedBody('let me in'),
         idempotencyKey: 'outsider-message',
         sender: outsider,
       })
@@ -734,7 +735,7 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
     ).toEqual([{ role: 'viewer', userId: viewer.userId }])
     await expect(
       createMessage(connection.db, workspace.id, secretChannel!.id, viewer, {
-        bodyText: 'viewer post',
+        ...sealedBody('viewer post'),
         idempotencyKey: 'viewer-message',
         sender: viewer,
       })
@@ -745,7 +746,7 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
         workspace.id,
         message.id,
         viewer,
-        { bodyText: 'edited' },
+        { bodySealed: sealedBody('edited', 'body', message.id).bodySealed },
         message.version
       )
     ).rejects.toThrow('Project read-only')
@@ -779,7 +780,7 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
       userId: viewer.userId,
     })
     await createMessage(connection.db, workspace.id, secretChannel!.id, viewer, {
-      bodyText: 'editor post',
+      ...sealedBody('editor post'),
       idempotencyKey: 'editor-message',
       sender: viewer,
     })

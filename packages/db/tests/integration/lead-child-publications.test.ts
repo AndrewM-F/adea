@@ -1,7 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { and, eq, ne, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { ensureWorkspaceLead } from '../../src/agents'
 import {
   publishLeadChildTerminal,
@@ -24,6 +22,7 @@ import {
   workspaces,
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody, textOf } from '../fixtures/sealed-body'
 
 const databaseUrl = process.env.DATABASE_URL
 // DDL belongs to the table owner: the application role has no CREATE on schema app.
@@ -76,7 +75,7 @@ describe.skipIf(!databaseUrl)('Adea child terminal publication receipt', () => {
       { title: 'Child terminal receipt', idempotencyKey: crypto.randomUUID() }
     )
     const admitted = await createLeadTurn(connection.db, workspace.id, topic.id, owner.principal, {
-      bodyText: 'Start one child',
+      ...sealedBody('Start one child', 'prompt'),
       idempotencyKey: crypto.randomUUID(),
     })
     const [canonicalWorkspace] = await connection.db
@@ -166,7 +165,6 @@ describe.skipIf(!databaseUrl)('Adea child terminal publication receipt', () => {
       .where(eq(messages.channelId, f.topic.id))
     expect(timeline).toHaveLength(2)
     expect(timeline.find((message) => message.id === first)).toMatchObject({
-      bodyText: null,
       bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'completed' },
       senderAgentId: f.lead.id,
       executionRef: f.binding.executionId,
@@ -244,7 +242,6 @@ describe.skipIf(!databaseUrl)('Adea child terminal publication receipt', () => {
     const messageId = await f.publish({ ...completed, sealedConclusion: sealed })
     expect(await f.publish({ ...completed, sealedConclusion: sealed })).toBe(messageId)
     const [message] = await connection.db.select().from(messages).where(eq(messages.id, messageId))
-    expect(message?.bodyText).toBeNull()
     expect(message?.bodySealed).toEqual(sealed)
     expect(message?.bodyStatus).toBeNull()
     // The publication stays bound to the outcome it first recorded.
@@ -309,7 +306,7 @@ describe.skipIf(!databaseUrl)('Adea child terminal publication receipt', () => {
           .from(messages)
           .where(eq(messages.channelId, f.topic.id))
         expect(timeline).toHaveLength(1)
-        expect(timeline[0]!.bodyText).toBe('Start one child')
+        expect(textOf(timeline[0]!)).toBe('Start one child')
         expect(
           (
             await connection.db
@@ -399,48 +396,11 @@ describe.skipIf(!databaseUrl)('Adea child terminal publication receipt', () => {
       .from(messages)
       .where(eq(messages.channelId, f.topic.id))
     expect(rows.find((row) => row.id === failed)).toMatchObject({
-      bodyText: null,
       bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'failed' },
     })
     expect(rows.find((row) => row.id === cancelled)).toMatchObject({
-      bodyText: null,
       bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'cancelled' },
     })
     expect(JSON.stringify(rows)).not.toContain('CHILD_RUNTIME_FAILED')
-  })
-
-  test('migration 0070 turns stored child status lines into statuses and leaves other text', async () => {
-    const f = await fixture()
-    const published = await f.publish({ ...completed, state: 'cancelled', resultRef: undefined })
-    // Rows written before 0070 held the status as text.
-    await tableOwner.db
-      .update(messages)
-      .set({ bodyText: 'Child researcher was cancelled.', bodyStatus: null })
-      .where(eq(messages.id, published))
-    // The same line on a message no child publication wrote stays text.
-    await tableOwner.db
-      .update(messages)
-      .set({ bodyText: 'Child researcher completed.' })
-      .where(and(eq(messages.channelId, f.topic.id), ne(messages.id, published)))
-    const backfill = readFileSync(
-      join(import.meta.dir, '../../drizzle/0070_message_body_status.sql'),
-      'utf8'
-    )
-      .split('--> statement-breakpoint')
-      .map((statement) => statement.trim())
-      .find((statement) => statement.startsWith('UPDATE'))!
-    await tableOwner.db.execute(sql.raw(backfill))
-    const rows = await connection.db
-      .select()
-      .from(messages)
-      .where(eq(messages.channelId, f.topic.id))
-    expect(rows.find((row) => row.id === published)).toMatchObject({
-      bodyText: null,
-      bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'cancelled' },
-    })
-    expect(rows.find((row) => row.id !== published)).toMatchObject({
-      bodyText: 'Child researcher completed.',
-      bodyStatus: null,
-    })
   })
 })

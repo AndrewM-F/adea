@@ -51,6 +51,7 @@ import {
   portableWorkspaceExportResponse,
 } from '../../src/server/portable-workspace-request'
 import type { WorkspacePrincipalResolution } from '../../src/server/workspace-principal'
+import { ciphertextOf, sealedMessage, textOf } from '../fixtures/sealed-body'
 
 const sourceUrl = process.env.DATABASE_URL
 const provisioningUrl = process.env.MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL
@@ -172,12 +173,12 @@ describe.skipIf(!sourceUrl || !provisioningUrl)(
         sender: owner.principal,
       })
       await createMessage(source.db, sourceWorkspaceId, channel.id, owner.principal, {
-        bodyText: `Restored through the API ${run}`,
+        ...sealedMessage(`Restored through the API ${run}`),
         idempotencyKey: `api-text-${run}`,
         sender: owner.principal,
       })
       await createMessage(source.db, sourceWorkspaceId, channel.id, owner.principal, {
-        bodyText: canary.deletedText,
+        ...sealedMessage(canary.deletedText),
         idempotencyKey: `api-deleted-${run}`,
         sender: owner.principal,
       })
@@ -320,10 +321,8 @@ describe.skipIf(!sourceUrl || !provisioningUrl)(
         .select()
         .from(messages)
         .where(eq(messages.workspaceId, sourceWorkspaceId))
-      expect(JSON.stringify(stored)).not.toContain(canary.deletedText)
-      expect(stored.map((row) => row.bodyText).filter(Boolean)).toContain(
-        `Restored through the API ${run}`
-      )
+      expect(JSON.stringify(stored)).not.toContain(ciphertextOf(canary.deletedText))
+      expect(stored.map(textOf).filter(Boolean)).toContain(`Restored through the API ${run}`)
 
       const serializedBundle = JSON.stringify(bundle)
       for (const secret of [

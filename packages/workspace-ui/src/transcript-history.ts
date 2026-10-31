@@ -1,4 +1,4 @@
-import type { MessageSummary } from '@adea-ai/types'
+import type { OpenedMessage } from '@adea-ai/types'
 
 /**
  * The loaded window of one conversation: messages ascending by sequence, and
@@ -6,21 +6,21 @@ import type { MessageSummary } from '@adea-ai/types'
  * history exists.
  */
 export type TranscriptHistory = Readonly<{
-  messages: readonly MessageSummary[]
+  messages: readonly OpenedMessage[]
   olderBefore?: number
 }>
 
 /** A backward page: ascending messages, `nextBeforeSequence` while older ones exist. */
 export type TranscriptPage = Readonly<{
-  messages: readonly MessageSummary[]
+  messages: readonly OpenedMessage[]
   nextBeforeSequence?: number
 }>
 
 /** Merges by message id (the incoming copy wins), ascending by sequence. */
 export function mergeMessages(
-  current: readonly MessageSummary[],
-  incoming: readonly MessageSummary[]
-): readonly MessageSummary[] {
+  current: readonly OpenedMessage[],
+  incoming: readonly OpenedMessage[]
+): readonly OpenedMessage[] {
   const merged = new Map(current.map((message) => [message.id, message]))
   for (const message of incoming) merged.set(message.id, message)
   return [...merged.values()].toSorted((left, right) => left.sequence - right.sequence)

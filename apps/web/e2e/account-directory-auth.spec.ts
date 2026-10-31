@@ -30,6 +30,7 @@ import {
   workspaceMemberships,
   workspaces,
 } from '../../../packages/db/src/schema'
+import { sealedMessage } from '../test/fixtures/sealed-body'
 
 // ---------------------------------------------------------------------------
 // Coverage class: actual-authentication browser coverage.
@@ -244,8 +245,9 @@ test.describe('account directory routes behind real sign-in', () => {
     channelId: string,
     sender: Principal
   ): Promise<void> {
+    // Adea stores a chat body only sealed, as the sender's session wrote it.
     await createMessage(connection.db, workspaceId, channelId, sender, {
-      bodyText: 'browser fixture',
+      ...sealedMessage('browser fixture'),
       idempotencyKey: crypto.randomUUID(),
       sender,
     })

@@ -29,6 +29,7 @@ import {
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 import { sealedAnswer } from '../fixtures/sealed-answer'
+import { sealedBody } from '../fixtures/sealed-body'
 
 /** Returns the constraint name a rejected write violated, so tests can assert the exact rule. */
 async function violatedConstraint(write: Promise<unknown>) {
@@ -78,7 +79,7 @@ describe.skipIf(!databaseUrl)('lead-turn rollback fence and readers', () => {
     )
     const turnKey = crypto.randomUUID()
     const admitted = await createLeadTurn(connection.db, workspace.id, topic.id, owner.principal, {
-      bodyText: 'Canonical question',
+      ...sealedBody('Canonical question', 'prompt'),
       idempotencyKey: turnKey,
     })
     const execution = crockford()
@@ -461,7 +462,7 @@ describe.skipIf(!databaseUrl)('lead-turn rollback fence and readers', () => {
     const { owner, workspace, lead, topic, topicKey, admitted, turnKey, pin } = f
     await fenceLeadTurnForRollback(connection.db, workspace.id, pin.intentId, ownerFence(f))
     const retry = await createLeadTurn(connection.db, workspace.id, topic.id, owner.principal, {
-      bodyText: 'Canonical question',
+      ...sealedBody('Canonical question', 'prompt', admitted.message.id),
       idempotencyKey: turnKey,
     })
     expect(retry.message.id).toBe(admitted.message.id)
@@ -568,7 +569,7 @@ describe.skipIf(!databaseUrl)('lead-turn rollback fence and readers', () => {
     ).rejects.toThrow('unavailable')
     await expect(
       createLeadTurn(connection.db, workspace.id, topic.id, owner.principal, {
-        bodyText: 'After archive',
+        ...sealedBody('After archive', 'prompt'),
         idempotencyKey: crypto.randomUUID(),
       })
     ).rejects.toThrow('unavailable')

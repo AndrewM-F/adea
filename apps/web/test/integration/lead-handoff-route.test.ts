@@ -16,7 +16,7 @@ import {
 } from '../../src/server/temporary-session.ts'
 import { withRequestScope } from '../../src/server/request-scope.ts'
 import { postChannelMessage } from '../../src/server/channel-message-post.ts'
-import { sealedBody } from '../fixtures/sealed-body'
+import { sealedBody, sealedMessage } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -175,7 +175,7 @@ describe.skipIf(!connectionUrl)('direct-POST handoff fence', () => {
     const f = await fixture()
     const response = await call(f.workspace.id, f.topic.id, `Temporary ${f.rawCredential}`, {
       leadTurn: true,
-      bodyText: 'Requesting lead coordination.',
+      ...sealedMessage('Requesting lead coordination.', 'prompt'),
     })
     expect(response.status).toBe(400)
     expect(
@@ -291,7 +291,7 @@ describe.skipIf(!connectionUrl)('direct-POST handoff fence', () => {
         f.topic.id,
         f.session.principal,
         {
-          bodyText: 'Hand off to lead.',
+          ...sealedMessage('Hand off to lead.', 'prompt'),
           idempotencyKey: crypto.randomUUID(),
           handoffTarget: {
             runtimeSessionId: `session-${crypto.randomUUID()}`,

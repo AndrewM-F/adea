@@ -36,7 +36,7 @@ import {
   type UserPrincipalRef,
 } from '@adea-ai/db'
 
-import { sealedBody } from '../fixtures/sealed-body'
+import { sealedBody, sealedMessage } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -160,14 +160,14 @@ describe.skipIf(!connectionUrl)('addressed group turns: product routes', () => {
       now: NOW,
       title: 'Group',
     })
-    const post = (sender: UserPrincipalRef, bodyText: string) =>
+    const post = (sender: UserPrincipalRef, text: string) =>
       postGroupChannelMessage(
         connection.db,
         workspace.id,
         channelId,
         sender,
         sender,
-        { message: { bodyText, idempotencyKey: randomUUID() }, mode: 'direct' },
+        { message: { ...sealedMessage(text), idempotencyKey: randomUUID() }, mode: 'direct' },
         { now: NOW }
       )
     const trigger = await post(owner, 'please answer')
@@ -447,7 +447,10 @@ describe.skipIf(!connectionUrl)('addressed group turns: product routes', () => {
       f.channelId,
       f.owner,
       { agentId: f.helper.id, kind: 'agent' },
-      { message: { bodyText: 'helper muses', idempotencyKey: randomUUID() }, mode: 'direct' },
+      {
+        message: { ...sealedMessage('helper muses'), idempotencyKey: randomUUID() },
+        mode: 'direct',
+      },
       { now: NOW }
     )
     expect(await claims(f)).toHaveLength(0)

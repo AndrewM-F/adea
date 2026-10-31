@@ -1,7 +1,7 @@
-import type { MessageSummary } from '@adea-ai/types'
+import type { OpenedMessage } from '@adea-ai/types'
 import type { QueryClient } from '@tanstack/solid-query'
 
-export type OpenedMessageMatch = Readonly<{ message: MessageSummary; snippet: string }>
+export type OpenedMessageMatch = Readonly<{ message: OpenedMessage; snippet: string }>
 
 function snippet(value: string, index: number, length: number) {
   const start = Math.max(0, index - 60)
@@ -16,10 +16,10 @@ function* cachedMessages(queryClient: QueryClient, workspaceId: string) {
     if (!data || typeof data !== 'object') continue
     // Message pages: ['workspaces', id, 'channels', channelId, 'messages', 'list', ...].
     if (key[2] === 'channels' && key[4] === 'messages' && key[5] === 'list')
-      yield* (data as { messages?: readonly MessageSummary[] }).messages ?? []
+      yield* (data as { messages?: readonly OpenedMessage[] }).messages ?? []
     // One message: ['workspaces', id, 'messages', 'detail', messageId].
     else if (key[2] === 'messages' && key[3] === 'detail') {
-      const message = (data as { message?: MessageSummary }).message
+      const message = (data as { message?: OpenedMessage }).message
       if (message) yield message
     }
   }
@@ -39,7 +39,7 @@ export function searchOpenedMessages(
   const term = query.trim().toLocaleLowerCase()
   if (term.length < 2) return []
   // The same message can sit in several cached pages; only its newest version counts.
-  const latest = new Map<string, MessageSummary>()
+  const latest = new Map<string, OpenedMessage>()
   for (const message of cachedMessages(queryClient, workspaceId)) {
     if (message.workspaceId !== workspaceId) continue
     if ((latest.get(message.id)?.version ?? -1) < message.version) latest.set(message.id, message)

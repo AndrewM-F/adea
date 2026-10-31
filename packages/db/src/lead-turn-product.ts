@@ -36,9 +36,8 @@ export type CurrentLeadTurnProduct = Readonly<{
   profileId: string
   profileVersion: string
   profileRevision: number
-  /** Exactly one of the two: a prompt Adea can read, or one sealed for the user's machine. */
-  prompt?: string
-  sealedPrompt?: SealedMessageBody
+  /** The prompt, sealed for the user's machine; Adea cannot read it. */
+  sealedPrompt: SealedMessageBody
   requestedModelSelections?: RequestedRoleModelSelections
   rollbackFence: LeadTurnRollbackFenceEmission | null
   dispatchPermitted: boolean
@@ -88,6 +87,7 @@ export async function withCurrentLeadTurnProduct<T>(
           .from(agents)
           .where(eq(agents.id, intent.agentId))
           .limit(1)
+        const sealedPrompt = leadSealedPrompt(message)
         if (
           !agent ||
           mappedWorkspaceId !== controlPlaneWorkspaceId ||
@@ -99,7 +99,7 @@ export async function withCurrentLeadTurnProduct<T>(
           message.executionRef ||
           message.externalSessionRef ||
           message.bodyContentRefId ||
-          !leadPromptBody(message) ||
+          !sealedPrompt ||
           intent.audience.length > 256 ||
           intent.audience.some((ref) => typeof ref !== 'string' || ref.length > 256) ||
           intent.profileId.length > 256 ||
@@ -126,7 +126,7 @@ export async function withCurrentLeadTurnProduct<T>(
             profileId: intent.profileId,
             profileVersion: intent.profileVersion,
             profileRevision: intent.profileRevision,
-            ...leadPromptBody(message)!,
+            sealedPrompt,
             ...(intent.requestedModelSelections === null
               ? {}
               : {
@@ -158,22 +158,16 @@ export function readCurrentLeadTurnProduct(
 }
 
 /**
- * The prompt of a lead message: its text, or its body sealed for the message's own prompt field.
- * Undefined for any other body.
+ * The prompt of a lead message: its body sealed for the message's own prompt field. Undefined for
+ * any other body.
  */
-export function leadPromptBody(
-  message: Readonly<{ id: string; bodyText: string | null; bodySealed: SealedMessageBody | null }>
-): Readonly<{ prompt: string } | { sealedPrompt: SealedMessageBody }> | undefined {
-  if (message.bodySealed !== null)
-    return message.bodyText === null &&
-      isSealedMessageBody(message.bodySealed) &&
-      message.bodySealed.messageId === message.id &&
-      message.bodySealed.field === 'prompt'
-      ? { sealedPrompt: message.bodySealed }
-      : undefined
-  return typeof message.bodyText === 'string' &&
-    message.bodyText.trim() &&
-    message.bodyText.length <= 1_000_000
-    ? { prompt: message.bodyText }
+export function leadSealedPrompt(
+  message: Readonly<{ id: string; bodySealed: SealedMessageBody | null }>
+): SealedMessageBody | undefined {
+  return message.bodySealed !== null &&
+    isSealedMessageBody(message.bodySealed) &&
+    message.bodySealed.messageId === message.id &&
+    message.bodySealed.field === 'prompt'
+    ? message.bodySealed
     : undefined
 }

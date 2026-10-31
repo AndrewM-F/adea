@@ -239,7 +239,6 @@ export {
   PROOF_CHALLENGE_LIFETIME_MS,
   pruneRuntimeNodeCredentials,
   readRuntimeNode,
-  readRuntimeNodeOwner,
   readRuntimeNodeServiceTrust,
   recordRuntimeNodeProof,
   registerRuntimeNode,
@@ -254,21 +253,6 @@ export {
   type RuntimeNodeKindValue,
   type RuntimeNodeView,
 } from './runtime-nodes'
-export {
-  completeContentMigration,
-  CONTENT_MIGRATION_PAGE_BYTES,
-  CONTENT_MIGRATION_PAGE_LIMIT,
-  ContentMigrationSealError,
-  countUnsealedMessageBodies,
-  listUnsealedMessageBodies,
-  readContentMigrationState,
-  sealUnsealedMessageBodies,
-  type ContentMigrationBatch,
-  type ContentMigrationState,
-  type MessageBodySealEntry,
-  type UnsealedMessageBody,
-  type UnsealedMessageBodyPage,
-} from './content-migration'
 export {
   countWorkspaceEvents,
   latestWorkspaceEvents,

@@ -45,6 +45,7 @@ import {
   createAddressingQueue,
   type AddressingIntent,
 } from '../../../../packages/workspace-ui/src/addressed-turn-model'
+import { sealedMessage } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -155,14 +156,14 @@ describe.skipIf(!connectionUrl)('addressed turns: client convergence', () => {
       now: NOW,
       title: 'Group',
     })
-    const post = (sender: UserPrincipalRef, bodyText: string) =>
+    const post = (sender: UserPrincipalRef, text: string) =>
       postGroupChannelMessage(
         connection.db,
         workspace.id,
         channelId,
         sender,
         sender,
-        { message: { bodyText, idempotencyKey: randomUUID() }, mode: 'direct' },
+        { message: { ...sealedMessage(text), idempotencyKey: randomUUID() }, mode: 'direct' },
         { now: NOW }
       )
     return { channelId, helper, lead, member, owner, post, workspace }

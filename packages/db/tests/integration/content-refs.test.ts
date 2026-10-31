@@ -130,7 +130,7 @@ describe.skipIf(!connectionUrl)('cloud-safe ContentRef metadata', () => {
       idempotencyKey: 'private-message',
       sender: owner.principal,
     })
-    expect(message).not.toHaveProperty('bodyText')
+    expect(message).not.toHaveProperty('bodySealed')
     const postgresShaped = await connection.db.transaction(async (transaction) => ({
       contentRefs: await transaction
         .select()

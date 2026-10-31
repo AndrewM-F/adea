@@ -28,6 +28,7 @@ import {
   workspaces,
 } from '../../src/schema'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody } from '../fixtures/sealed-body'
 
 // The group history predicates used to spread a reader's groups into per-group `= $n` terms, which
 // cost 22 to 37 bound parameters per group on the account summary and inbox and stopped working
@@ -143,7 +144,7 @@ describe.skipIf(!connectionUrl)('group history predicates against the OR-chain o
       let previous: { id: string } | undefined
       for (let message = 0; message < 9; message++) {
         const sent = (await createMessage(db, workspaceId, channel.id, owner, {
-          bodyText: `parity ${index}/${message}`,
+          ...sealedBody(`parity ${index}/${message}`),
           idempotencyKey: crypto.randomUUID(),
           sender: owner,
           // A thread under the second message, and replies that quote the previous message.

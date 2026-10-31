@@ -12,6 +12,7 @@ import {
 } from '../../src/group-channels'
 import { withCurrentSourceLeadTurnProduct } from '../../src/lead-source-product'
 import { agents, groupAudienceGrants, workspaceMemberships, workspaces } from '../../src/schema'
+import { ciphertextOf, sealedBody } from '../fixtures/sealed-body'
 
 const databaseUrl = process.env.DATABASE_URL
 describe.skipIf(!databaseUrl)('canonical foreign source product', () => {
@@ -77,7 +78,7 @@ describe.skipIf(!databaseUrl)('canonical foreign source product', () => {
       }),
     })
     const admitted = await createLeadTurn(connection.db, host.id, channelId, actor.principal, {
-      bodyText: 'One explicit human source turn',
+      ...sealedBody('One explicit human source turn', 'prompt'),
       idempotencyKey: crypto.randomUUID(),
     })
     const read = (workspaceId = source.controlPlaneWorkspaceId) =>
@@ -102,7 +103,7 @@ describe.skipIf(!databaseUrl)('canonical foreign source product', () => {
       enlistmentGrantId: f.grantId,
       enlistmentRevision: 1,
       profileId: f.lead.profile.id,
-      prompt: 'One explicit human source turn',
+      sealedPrompt: { ciphertext: ciphertextOf('One explicit human source turn') },
     })
     expect(await f.read(f.host.controlPlaneWorkspaceId)).toBeUndefined()
   })

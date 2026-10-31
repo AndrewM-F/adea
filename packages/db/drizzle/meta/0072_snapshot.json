@@ -8658,43 +8658,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "app.workspace_content_migrations": {
-      "name": "workspace_content_migrations",
-      "schema": "app",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "migrated_at": {
-          "name": "migrated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "workspace_content_migrations_workspace_id_workspaces_id_fk": {
-          "name": "workspace_content_migrations_workspace_id_workspaces_id_fk",
-          "tableFrom": "workspace_content_migrations",
-          "tableTo": "workspaces",
-          "schemaTo": "app",
-          "columnsFrom": ["workspace_id"],
-          "columnsTo": ["id"],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "app.workspace_deletions": {
       "name": "workspace_deletions",
       "schema": "app",

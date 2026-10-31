@@ -1,4 +1,4 @@
-import type { AgentSummary, ArtifactSummary, MessageSummary, TaskSummary } from '@adea-ai/types'
+import type { AgentSummary, ArtifactSummary, OpenedMessage, TaskSummary } from '@adea-ai/types'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { settledData, useCreateMessageMutation, useMessageListQuery } from '@adea-ai/data'
 import { ThreadPanel as SharedThreadPanel } from '@adea-ai/ui/components/conversation'
@@ -24,7 +24,7 @@ export function ThreadPanel(props: {
   onMarkRead: (lastReadSequence: number) => Promise<void>
   onMarkUnread: () => Promise<void>
   privateContent?: PrivateContentResolver
-  root: MessageSummary
+  root: OpenedMessage
   searchTargetMessageId: string | null
   tasks: readonly TaskSummary[]
   transcription?: TranscriptionProvider
@@ -40,7 +40,7 @@ export function ThreadPanel(props: {
   const [panel, setPanel] = createSignal<HTMLElement>()
   // Replies committed locally while the mutation's invalidation refetches the
   // thread page — deduplicated by id once the authoritative list catches up.
-  const [committedReplies, setCommittedReplies] = createSignal<readonly MessageSummary[]>([])
+  const [committedReplies, setCommittedReplies] = createSignal<readonly OpenedMessage[]>([])
 
   createEffect(() => {
     void props.root.id

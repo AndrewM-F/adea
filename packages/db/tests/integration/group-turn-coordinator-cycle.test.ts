@@ -27,6 +27,7 @@ import { createTemporaryUserSession } from '../../src/identity'
 import * as schema from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 import { sealedAnswer } from '../fixtures/sealed-answer'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 const ISSUED = '2026-10-01T00:00:00.000Z'
@@ -548,7 +549,7 @@ describe.skipIf(!connectionUrl)('coordinator application-cycle reproduction', ()
         owner,
         owner,
         {
-          message: { bodyText: 'please answer', idempotencyKey: crypto.randomUUID() },
+          message: { ...sealedBody('please answer'), idempotencyKey: crypto.randomUUID() },
           mode: 'direct',
         },
         { now: NOW }
@@ -999,7 +1000,7 @@ describe.skipIf(!connectionUrl)('coordinator application-cycle reproduction', ()
             f.owner,
             f.owner,
             {
-              message: { bodyText: `race ${round}`, idempotencyKey: crypto.randomUUID() },
+              message: { ...sealedBody(`race ${round}`), idempotencyKey: crypto.randomUUID() },
               mode: 'direct',
             },
             { now: NOW }
@@ -1232,7 +1233,7 @@ describe.skipIf(!connectionUrl)('coordinator application-cycle reproduction', ()
         f.owner,
         f.owner,
         {
-          message: { bodyText: 'first human update', idempotencyKey: crypto.randomUUID() },
+          message: { ...sealedBody('first human update'), idempotencyKey: crypto.randomUUID() },
           mode: 'direct',
         },
         { now: NOW }
@@ -1257,7 +1258,7 @@ describe.skipIf(!connectionUrl)('coordinator application-cycle reproduction', ()
       f.owner,
       f.owner,
       {
-        message: { bodyText: 'second human update', idempotencyKey: crypto.randomUUID() },
+        message: { ...sealedBody('second human update'), idempotencyKey: crypto.randomUUID() },
         mode: 'direct',
       },
       { now: NOW }
@@ -1280,7 +1281,7 @@ describe.skipIf(!connectionUrl)('coordinator application-cycle reproduction', ()
           f.owner,
           f.owner,
           {
-            message: { bodyText: 'rolled back update', idempotencyKey: crypto.randomUUID() },
+            message: { ...sealedBody('rolled back update'), idempotencyKey: crypto.randomUUID() },
             mode: 'direct',
           },
           { now: NOW }

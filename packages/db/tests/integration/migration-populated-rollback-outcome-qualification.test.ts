@@ -71,6 +71,7 @@ import {
   migrationsFolderBefore,
   type RehearsalResources,
 } from '../fixtures/cutover-rehearsal'
+import { migrateResealingLegacyBodies } from '../fixtures/legacy-body-reseal'
 import {
   assertScratchDatabaseName,
   assertServerIdentity,
@@ -918,8 +919,9 @@ async function executeScenario() {
   )
   connection = await connect()
 
-  // The cutover: the remaining journal entries, applied unchanged.
-  await migrate(connection.db, { migrationsFolder: DRIZZLE_DIR, ...MIGRATION_OPTIONS })
+  // The cutover: the remaining journal entries, applied unchanged, with the legacy bodies resealed
+  // before the plaintext column is dropped.
+  await migrateResealingLegacyBodies(connection.db, MIGRATION_OPTIONS)
   const cutoverLedger = await readLedger(connection)
   const cutoverIntents = await connection.db.execute<IntentProjection>(INTENT_PROJECTION)
   const cutoverFence = await connection.db.execute<FenceProjection>(FENCE_PROJECTION)
@@ -1081,8 +1083,9 @@ async function executeScenario() {
   // The preflight accepts the restored target as well: the recovery is forward-only.
   const restoredPreflight = await preflightOutcome(connection)
 
-  // The forward-only recovery: the current chain is applied to the restored populated database.
-  await migrate(connection.db, { migrationsFolder: DRIZZLE_DIR, ...MIGRATION_OPTIONS })
+  // The forward-only recovery: the current chain is applied to the restored populated database,
+  // whose legacy bodies are resealed again because the restore brought their plaintext back.
+  await migrateResealingLegacyBodies(connection.db, MIGRATION_OPTIONS)
   const recoveredLedger = await readLedger(connection)
   const recoveredIntents = await connection.db.execute<IntentProjection>(INTENT_PROJECTION)
   const recoveredFence = await connection.db.execute<FenceProjection>(FENCE_PROJECTION)

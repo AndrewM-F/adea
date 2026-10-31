@@ -89,7 +89,7 @@ export function sourceLeadProductSnapshot(product: CurrentSourceLeadTurnProduct,
     throw new Error('LEAD_SOURCE_PRODUCT_UNAVAILABLE')
   return {
     authority,
-    prompt: product.prompt,
+    sealedPrompt: product.sealedPrompt,
     expiresAt: new Date(expiresAt).toISOString(),
     ...(product.requestedModelSelections
       ? { requestedModelSelections: product.requestedModelSelections }

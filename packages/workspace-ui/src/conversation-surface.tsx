@@ -2,7 +2,7 @@ import type {
   AgentSummary,
   ArtifactSummary,
   ChannelSummary,
-  MessageSummary,
+  OpenedMessage,
   TaskSummary,
 } from '@adea-ai/types'
 import type { AgentHqApiClient, ApiLeadTurnStatus } from '@adea-ai/api-client'
@@ -91,7 +91,7 @@ const transcriptCache = new Map<
   {
     workspaceId: string
     audienceEpoch: number
-    messages: readonly MessageSummary[]
+    messages: readonly OpenedMessage[]
     olderBefore?: number
     readingPosition: ConversationReadingPosition
     rowSizes: RowSizes
@@ -103,7 +103,7 @@ function rememberTranscript(
   workspaceId: string,
   audienceEpoch: number,
   channelId: string,
-  messages: readonly MessageSummary[],
+  messages: readonly OpenedMessage[],
   olderBefore: number | undefined,
   readingPosition: ConversationReadingPosition,
   rowSizes: RowSizes
@@ -210,7 +210,7 @@ export function ConversationSurface(props: {
   )
   const [requestedChoices, setRequestedChoices] = createSignal<LeadRequestedChoices>({})
   const [groupAddressWarning, setGroupAddressWarning] = createSignal(false)
-  const [optimisticMessage, setOptimisticMessage] = createSignal<MessageSummary | null>(null)
+  const [optimisticMessage, setOptimisticMessage] = createSignal<OpenedMessage | null>(null)
   let modelRequests:
     | ReturnType<typeof import('./lead-model-request').createLeadModelRequestResolver>
     | undefined
@@ -241,7 +241,7 @@ export function ConversationSurface(props: {
   const [addressing, setAddressing] = createSignal<GroupAddressing>()
   const isActiveGroup = () =>
     props.channel?.kind === 'group' && props.channel.lifecycleState === 'active'
-  const [messages, setMessages] = createSignal<readonly MessageSummary[]>([])
+  const [messages, setMessages] = createSignal<readonly OpenedMessage[]>([])
   // The cursor of the page before the oldest loaded message, while older history exists.
   const [olderBefore, setOlderBefore] = createSignal<number | undefined>()
   const [loadingOlder, setLoadingOlder] = createSignal(false)

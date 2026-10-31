@@ -31,7 +31,7 @@ import type {
   ConversationParticipantRef,
   ContentRefSummary,
   MessageBodyStatus,
-  MessageSummary,
+  OpenedMessage,
   PrincipalRef,
   ProjectMemberRole,
   ProjectMemberSummary,
@@ -249,7 +249,7 @@ import type {
 } from './lead-turns'
 
 export type ApiMessageResponse = Readonly<{
-  message: MessageSummary
+  message: OpenedMessage
   groupAddressRequest?: ApiGroupAddressRequest
   /** Canonical persistence is not runtime admission or execution. */
   leadTurn?: Readonly<{
@@ -270,7 +270,7 @@ export type ApiGroupAddressRequest = Readonly<{
   )[]
 }>
 export type ApiMessagePage = Readonly<{
-  messages: readonly MessageSummary[]
+  messages: readonly OpenedMessage[]
   /** More messages follow; read them with `afterSequence`. */
   nextAfterSequence?: number
   /** Older messages exist (backward pages only); read them with `beforeSequence`. */
@@ -1238,13 +1238,14 @@ export class AgentHqApiClient {
 
   /**
    * A message as it is displayed: a recorded status in words, and a sealed body opened when this
-   * session holds its key.
+   * session holds its key. Text the server sends alongside is never shown: a body is only what
+   * this device opened.
    */
-  private async opened(workspaceId: string, message: MessageSummary): Promise<MessageSummary> {
-    if (message.bodyStatus && message.bodyText === undefined)
-      return { ...message, bodyText: statusText(message.bodyStatus) }
+  private async opened(workspaceId: string, served: OpenedMessage): Promise<OpenedMessage> {
+    const { bodyText: _served, ...message } = served
+    if (message.bodyStatus) return { ...message, bodyText: statusText(message.bodyStatus) }
     const content = this.machineContent.get(workspaceId)
-    if (!message.bodySealed || message.bodyText !== undefined || !content) return message
+    if (!message.bodySealed || !content) return message
     try {
       return { ...message, bodyText: await content.open(message.bodySealed) }
     } catch {

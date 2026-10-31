@@ -493,6 +493,39 @@ async function mockEmptyAccountDirectory(page: Page) {
   )
 }
 
+type Approval = Awaited<ReturnType<typeof approveBrowser>>
+const approvals = new WeakMap<Page, Promise<Approval>>()
+
+/**
+ * The page as a browser the workspace's main machine approved, once per page, so the one content
+ * key it holds opens every body the mocks serve and seals every body it sends.
+ */
+function approvedBrowser(page: Page): Promise<Approval> {
+  let approval = approvals.get(page)
+  if (!approval) {
+    approval = approveBrowser(page, {
+      workspaceId: workspace.id,
+      userId: user.userId,
+      bootstrap: {
+        activeWorkspace: workspace,
+        principal: { temporary: true, userId: user.userId },
+        workspaces: [workspace],
+      },
+    })
+    approvals.set(page, approval)
+  }
+  return approval
+}
+
+/** A fixture message as Adea serves it: the text its author wrote, sealed for this message. */
+async function served<T extends { id: string; bodyText?: string }>(
+  page: Page,
+  { bodyText, ...message }: T
+) {
+  if (bodyText === undefined) return message
+  return { ...message, bodySealed: await (await approvedBrowser(page)).seal(message.id, bodyText) }
+}
+
 async function mockWorkspace(page: Page, empty = false) {
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('adea:e2e-initialized')) {
@@ -623,13 +656,19 @@ async function mockWorkspace(page: Page, empty = false) {
                 id: `message-${channelId}`,
               },
             ]
+      const listed = threadRoot ? [reply] : channelMessages
       return route.fulfill({
         contentType: 'application/json',
-        json: { messages: threadRoot ? [reply] : channelMessages, nextAfterSequence: null },
+        json: {
+          messages: await Promise.all(listed.map((message) => served(page, message))),
+          nextAfterSequence: null,
+        },
       })
     }
     return route.fulfill({ contentType: 'application/json', json: {} })
   })
+  // Messages are served sealed, so the browser holds the key that opens them.
+  await approvedBrowser(page)
 }
 
 async function mockConnectedWorkspace(page: Page) {
@@ -785,15 +824,7 @@ async function captureMessageSubmissions(
   const submissions: Record<string, unknown>[] = []
   let attempt = 0
   // Adea takes only sealed bodies, so the browser sends as one its main machine approved.
-  const approval = await approveBrowser(page, {
-    workspaceId: workspace.id,
-    userId: user.userId,
-    bootstrap: {
-      activeWorkspace: workspace,
-      principal: { temporary: true, userId: user.userId },
-      workspaces: [workspace],
-    },
-  })
+  const approval = await approvedBrowser(page)
   await page.route('**/api/v1/workspaces/workspace-e2e/channels/*/messages', async (route) => {
     const request = route.request()
     if (request.method() !== 'POST') return route.fallback()
@@ -802,7 +833,7 @@ async function captureMessageSubmissions(
     const body = request.postDataJSON() as Record<string, unknown>
     const channelId = decodeURIComponent(new URL(request.url()).pathname.split('/').at(-2) ?? '')
     // Recorded as the person wrote it: the sealed body opened with the workspace content key.
-    const { bodySealed, messageId: _messageId, ...fields } = body
+    const { bodySealed, messageId, ...fields } = body
     submissions.push({
       ...fields,
       ...(bodySealed
@@ -820,11 +851,14 @@ async function captureMessageSubmissions(
       })
     }
 
+    // As the server answers: the message under the id the sender sealed it for, still sealed.
+    const { bodyText: _root, ...root } = messages[0]!
     const message = {
-      ...messages[0],
-      ...body,
+      ...root,
+      ...fields,
+      bodySealed,
       channelId,
-      id: `message-composer-${attempt}`,
+      id: messageId,
       sender: user,
       sequence: 20 + attempt,
     }
@@ -1757,7 +1791,10 @@ test('restores a channel reading position without rearming transcript follow', a
     }))
     return route.fulfill({
       contentType: 'application/json',
-      json: { messages: history, nextAfterSequence: null },
+      json: {
+        messages: await Promise.all(history.map((message) => served(page, message))),
+        nextAfterSequence: null,
+      },
     })
   })
 

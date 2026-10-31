@@ -39,6 +39,7 @@ import {
 } from '../../src/schema'
 import { createTask } from '../../src/tasks'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
+import { ciphertextOf, sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -112,7 +113,7 @@ describe.skipIf(!connectionUrl)('canonical conversations', () => {
       } as never)
     const created = await post({ id, bodySealed: seal(id, 'body', 'c2VhbGVk') })
     expect(created).toMatchObject({ id, bodySealed: seal(id, 'body', 'c2VhbGVk') })
-    expect(created.bodyText).toBeUndefined()
+    expect(created).not.toHaveProperty('bodyText')
     // A sender cannot claim a machine's answer, nor seal for an id it did not choose.
     await expect(
       post({ id: crypto.randomUUID(), bodySealed: seal(id, 'body', 'eA') })
@@ -142,7 +143,8 @@ describe.skipIf(!connectionUrl)('canonical conversations', () => {
       )
     ).rejects.toThrow('Message body invalid')
     const [row] = await connection.db.select().from(messages).where(eq(messages.id, id))
-    expect(row).toMatchObject({ bodyText: null, bodyContentRefId: null })
+    expect(row).toMatchObject({ bodyContentRefId: null, bodySealed: seal(id, 'body', 'ZWRpdGVk') })
+    expect(row).not.toHaveProperty('bodyText')
     expect(project.id).toBeDefined()
     await cleanup(workspace.id, [owner.principal.userId])
   })
@@ -311,7 +313,7 @@ describe.skipIf(!connectionUrl)('canonical conversations', () => {
     expect(first.participants).toContainEqual({ kind: 'user', userId: owner.principal.userId })
     expect(first.participants).toContainEqual({ kind: 'agent', agentId: agent.id })
     const message = await createMessage(connection.db, workspace.id, first.id, owner.principal, {
-      bodyText: 'Architecture only',
+      ...sealedBody('Architecture only'),
       idempotencyKey: 'first-message',
       sender: owner.principal,
     })
@@ -513,7 +515,7 @@ describe.skipIf(!connectionUrl)('canonical conversations', () => {
     })
     const root = await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
       artifactIds: [artifact.id],
-      bodyText: 'Canonical history',
+      ...sealedBody('Canonical history'),
       idempotencyKey: 'root-message',
       mentions: [{ kind: 'user', userId: owner.principal.userId }],
       sender: owner.principal,
@@ -521,7 +523,7 @@ describe.skipIf(!connectionUrl)('canonical conversations', () => {
     })
     const retried = await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
       artifactIds: [...root.artifactIds],
-      bodyText: 'Canonical history',
+      ...sealedBody('Canonical history', 'body', root.id),
       idempotencyKey: 'root-message',
       mentions: [{ kind: 'user', userId: owner.principal.userId }],
       sender: owner.principal,
@@ -547,7 +549,7 @@ describe.skipIf(!connectionUrl)('canonical conversations', () => {
       sender: { kind: 'system', systemId: 'agent-hq' },
       threadRootMessageId: root.id,
     })
-    expect(reply).not.toHaveProperty('bodyText')
+    expect(reply).not.toHaveProperty('bodySealed')
     expect(reply).toMatchObject({ replyToMessageId: root.id, threadRootMessageId: root.id })
     const page = await listMessagesForUser(
       connection.db,
@@ -575,16 +577,26 @@ describe.skipIf(!connectionUrl)('canonical conversations', () => {
       workspace.id,
       root.id,
       owner.principal,
-      { bodyText: 'Edited canonical history' },
+      { bodySealed: sealedBody('Edited canonical history', 'body', root.id).bodySealed },
       1
     )
-    expect(edited).toMatchObject({ bodyText: 'Edited canonical history', version: 2 })
+    expect(edited).toMatchObject({
+      bodySealed: { ciphertext: ciphertextOf('Edited canonical history') },
+      version: 2,
+    })
     await expect(
-      editMessage(connection.db, workspace.id, root.id, owner.principal, { bodyText: 'Stale' }, 1)
+      editMessage(
+        connection.db,
+        workspace.id,
+        root.id,
+        owner.principal,
+        { bodySealed: sealedBody('Stale', 'body', root.id).bodySealed },
+        1
+      )
     ).rejects.toThrow('Message version conflict')
     const deleted = await deleteMessage(connection.db, workspace.id, root.id, owner.principal, 2)
     expect(deleted).toMatchObject({ deleted: true, version: 3 })
-    expect(deleted).not.toHaveProperty('bodyText')
+    expect(deleted).not.toHaveProperty('bodySealed')
     await cleanup(workspace.id, [owner.principal.userId, outsider.principal.userId])
   })
 
@@ -598,7 +610,7 @@ describe.skipIf(!connectionUrl)('canonical conversations', () => {
     for (let index = 0; index < 5; index++)
       posted.push(
         await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
-          bodyText: `Message ${index}`,
+          ...sealedBody(`Message ${index}`),
           idempotencyKey: `tail-message-${index}`,
           sender: owner.principal,
         })

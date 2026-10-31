@@ -10,6 +10,7 @@ import {
   type DatabaseConnection,
 } from '@adea-ai/db'
 import { createLeadTurnProduct } from '../../src/server/lead-turn-product.ts'
+import { sealedMessage } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 const adapterFor = (receipt: unknown) => ({
@@ -83,7 +84,7 @@ describe.skipIf(!connectionUrl)('connected observed-target attach', () => {
       f.topic.id,
       f.owner.principal,
       {
-        bodyText: 'Requesting lead coordination.',
+        ...sealedMessage('Requesting lead coordination.', 'prompt'),
         idempotencyKey: crypto.randomUUID(),
         handoffTarget: {
           runtimeSessionId: sessionId,
@@ -137,7 +138,7 @@ describe.skipIf(!connectionUrl)('connected observed-target attach', () => {
       f.topic.id,
       f.owner.principal,
       {
-        bodyText: 'Requesting lead coordination.',
+        ...sealedMessage('Requesting lead coordination.', 'prompt'),
         idempotencyKey: crypto.randomUUID(),
         handoffTarget: {
           runtimeSessionId: sessionId,

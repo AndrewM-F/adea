@@ -73,6 +73,8 @@ import {
   settleAndDispose,
   view,
 } from '../fixtures/cutover-rehearsal'
+import { migrateResealingLegacyBodies } from '../fixtures/legacy-body-reseal'
+import { sealedBody, textOf } from '../fixtures/sealed-body'
 import {
   captureGroupAudienceParticipants,
   legacyBackfillProfile,
@@ -796,7 +798,7 @@ async function probeStaleAudience(
   const append = {
     create: await settle(() =>
       createMessage(db, workspaceId, channelId, stale, {
-        bodyText: 'stale append through the legacy writer',
+        ...sealedBody('stale append through the legacy writer'),
         idempotencyKey: `stale-create-${crypto.randomUUID()}`,
         sender: { kind: 'user', userId: stale.userId },
       })
@@ -804,7 +806,7 @@ async function probeStaleAudience(
     post: await settle(() =>
       postGroupChannelMessage(db, workspaceId, channelId, stale, stale, {
         message: {
-          bodyText: 'stale canonical post',
+          ...sealedBody('stale canonical post'),
           idempotencyKey: `stale-post-${crypto.randomUUID()}`,
         },
         mode: 'direct',
@@ -904,7 +906,7 @@ async function probeArchivedGroupWrites(connection: DatabaseConnection, fixture:
   const writes = {
     create: await settle(() =>
       createMessage(db, workspaceId, channelId, owner, {
-        bodyText: 'archived append through the legacy writer',
+        ...sealedBody('archived append through the legacy writer'),
         idempotencyKey: `archived-create-${crypto.randomUUID()}`,
         sender: { kind: 'user', userId: owner.userId },
       })
@@ -912,7 +914,7 @@ async function probeArchivedGroupWrites(connection: DatabaseConnection, fixture:
     post: await settle(() =>
       postGroupChannelMessage(db, workspaceId, channelId, owner, owner, {
         message: {
-          bodyText: 'archived canonical post',
+          ...sealedBody('archived canonical post'),
           idempotencyKey: `archived-post-${crypto.randomUUID()}`,
         },
         mode: 'direct',
@@ -977,8 +979,9 @@ async function executeScenario() {
     requestedDomains: COMPARED_FAMILIES,
   })
 
-  // Cutover: the remaining journal entry, applied unchanged.
-  await migrate(connection.db, { migrationsFolder: DRIZZLE_DIR })
+  // Cutover: the remaining journal entries, applied unchanged, with the legacy bodies resealed
+  // before the plaintext column is dropped.
+  await migrateResealingLegacyBodies(connection.db)
   const cutover = {
     applied: await journalCount(connection),
     grantsTablePresent: await tablePresent(connection, 'app.artifact_reference_grants'),
@@ -1628,7 +1631,7 @@ describe.skipIf(!provisioningUrl && !inCi)('migration cutover rehearsal (#1222)'
     ).toEqual([fixture.owner.userId, fixture.member.userId].toSorted())
     const listed = control.messages.value.messages
     expect(
-      listed.map((entry) => [entry.sequence, entry.bodyText, entry.sender.userId, entry.deleted])
+      listed.map((entry) => [entry.sequence, textOf(entry), entry.sender.userId, entry.deleted])
     ).toEqual([
       [1, 'rehearsal-shared-body-1', fixture.owner.userId, false],
       [2, 'rehearsal-shared-body-2', fixture.owner.userId, false],
@@ -1636,8 +1639,8 @@ describe.skipIf(!provisioningUrl && !inCi)('migration cutover rehearsal (#1222)'
     ])
     expect(listed.every((entry) => entry.channelId === fixture.sharedChannelId)).toBe(true)
     expect(listed[2]?.id).toBe(fixture.memberMessageId)
+    expect(textOf(control.message.value)).toBe('rehearsal-shared-body-3')
     expect(control.message.value).toMatchObject({
-      bodyText: 'rehearsal-shared-body-3',
       channelId: fixture.sharedChannelId,
       id: fixture.memberMessageId,
       sequence: 3,

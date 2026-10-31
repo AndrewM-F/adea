@@ -17,6 +17,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import type { SealedMessageBody } from '@adea-ai/types'
 import {
   validatePortableWorkspaceExport,
   type PortableWorkspaceExport,
@@ -39,6 +40,7 @@ import {
   workspaces,
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody, textOf } from '../fixtures/sealed-body'
 
 const sourceUrl = process.env.DATABASE_URL
 const provisioningUrl = process.env.MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL
@@ -118,26 +120,26 @@ describe('restore keeps conversation order and thread links', () => {
     // gives the root the lower value. The reply's foreign keys point at the root, which exists.
     const insertMessage = (
       values: Partial<typeof messages.$inferInsert> & {
-        bodyText: string
+        bodySealed: SealedMessageBody
         id: string
         idempotencyKey: string
       }
     ) =>
       source.db.insert(messages).values({
         channelId,
-        createPayloadHash: createHash('sha256').update(String(values.bodyText)).digest('hex'),
+        createPayloadHash: createHash('sha256').update(values.bodySealed.ciphertext).digest('hex'),
         senderKind: 'user',
         senderUserId: owner.principal.userId,
         workspaceId,
         ...values,
       })
     await insertMessage({
-      bodyText: 'Root message',
+      bodySealed: sealedBody('Root message', 'body', rootId).bodySealed,
       id: rootId,
       idempotencyKey: `order-root-${run}`,
     })
     await insertMessage({
-      bodyText: 'Reply message',
+      bodySealed: sealedBody('Reply message', 'body', replyId).bodySealed,
       id: replyId,
       idempotencyKey: `order-reply-${run}`,
       replyToMessageId: rootId,
@@ -206,10 +208,7 @@ describe('restore keeps conversation order and thread links', () => {
     )
     expect(sourceRead.messages.map((message) => message.id)).toEqual([rootId, replyId])
     expect(restoredRead.messages.map((message) => message.id)).toEqual([rootId, replyId])
-    expect(restoredRead.messages.map((message) => message.bodyText)).toEqual([
-      'Root message',
-      'Reply message',
-    ])
+    expect(restoredRead.messages.map(textOf)).toEqual(['Root message', 'Reply message'])
     // The identifiers sort the other way, so an identifier order would read the reply first.
     expect(restoredRead.messages.map((message) => message.id).toSorted()).toEqual([replyId, rootId])
   }, 120_000)

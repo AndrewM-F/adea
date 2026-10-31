@@ -65,6 +65,7 @@ import { and, eq } from 'drizzle-orm'
 
 import { portableWorkspaceExportResponse } from '../../src/server/portable-workspace-request'
 import type { WorkspacePrincipalResolution } from '../../src/server/workspace-principal'
+import { ciphertextOf, sealedMessage } from '../fixtures/sealed-body'
 
 type Session = Awaited<ReturnType<typeof createTemporaryUserSession>>
 type Participants = Awaited<ReturnType<typeof getChannelForUser>>['participants']
@@ -201,6 +202,9 @@ function channelMessages(bundle: PortableWorkspaceExport, channelId: string) {
   return bundle.content.messages.filter((message) => message.channelId === channelId)
 }
 
+/** The seal of a marker's first message: a body travels sealed, so this is how the marker shows. */
+const sealedMarker = (marker: string) => ciphertextOf(`${marker} message 0`)
+
 async function seedMessages(
   workspaceId: string,
   channelId: string,
@@ -211,7 +215,7 @@ async function seedMessages(
   for (let index = 0; index < MESSAGES; index += 1) {
     if (index < FIRST_PAGE) {
       await createMessage(connection.db, workspaceId, channelId, owner.principal, {
-        bodyText: `${marker} message ${index}`,
+        ...sealedMessage(`${marker} message ${index}`),
         idempotencyKey: `${marker}-${index}`,
         sender: owner.principal,
       })
@@ -267,7 +271,7 @@ async function projectChannel(workspaceId: string, owner: Session, name: string)
     marker,
     projectId: project.id,
     refId,
-    secrets: [marker, channel.id, project.id, refId],
+    secrets: [marker, sealedMarker(marker), channel.id, project.id, refId],
   }
 }
 
@@ -545,14 +549,22 @@ beforeAll(async () => {
       channelId: group.id,
       marker: groupMarker,
       refId: groupRef,
-      secrets: [groupMarker, group.id, groupRef],
+      secrets: [groupMarker, sealedMarker(groupMarker), group.id, groupRef],
     },
     members: {
       channelId: membersChannel.id,
       marker: membersMarker,
       projectId: members.id,
       refId: membersRef,
-      secrets: [membersMarker, membersChannel.id, members.id, membersRef, task.id, taskRefId],
+      secrets: [
+        membersMarker,
+        sealedMarker(membersMarker),
+        membersChannel.id,
+        members.id,
+        membersRef,
+        task.id,
+        taskRefId,
+      ],
       taskId: task.id,
       taskRefId,
     },
@@ -561,7 +573,7 @@ beforeAll(async () => {
       marker: openMarker,
       projectId: open.id,
       refId: openRef,
-      secrets: [openMarker, openChannel.id, open.id, openRef],
+      secrets: [openMarker, sealedMarker(openMarker), openChannel.id, open.id, openRef],
     },
     owner,
     workspaceId,
@@ -741,7 +753,9 @@ describe('revocation matrix: controls and hidden references', () => {
         )
       )
       expect(channelMessages(bundle, world.members.channelId)).toHaveLength(MESSAGES)
-      for (const secret of world.members.secrets) expect(text).toContain(secret)
+      // The marker itself travels only sealed; every other secret, its seal included, is served.
+      for (const secret of world.members.secrets.filter((value) => value !== world.members.marker))
+        expect(text).toContain(secret)
     },
     SCENARIO_TIMEOUT
   )

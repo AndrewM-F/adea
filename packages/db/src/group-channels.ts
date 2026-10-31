@@ -392,7 +392,6 @@ export type GroupChannelDirectPostInput = Readonly<{
   id?: string
   artifactIds?: readonly string[]
   bodyContentRefId?: string
-  bodyText?: string
   bodySealed?: SealedMessageBody
   executionRef?: string
   externalSessionRef?: string
@@ -409,7 +408,6 @@ export type GroupChannelLeadPostInput = Readonly<{
   id?: string
   artifactIds?: readonly string[]
   bodyContentRefId?: string
-  bodyText?: string
   bodySealed?: SealedMessageBody
   idempotencyKey: string
   mentions?: readonly ConversationParticipantRef[]

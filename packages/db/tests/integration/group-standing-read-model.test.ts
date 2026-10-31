@@ -26,6 +26,7 @@ import { resolveProjectAccessScope } from '../../src/project-access'
 import { createProject } from '../../src/projects'
 import { groupAdmissions, projects, workspaceMemberships } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody } from '../fixtures/sealed-body'
 
 // #1178 effective group standing: a read-only projection of one group's roster.
 //
@@ -295,7 +296,7 @@ describe.skipIf(!connectionUrl)('effective group standing read model (#1178)', (
       f.owner,
       f.owner,
       {
-        message: { bodyText: 'the secret earlier body', idempotencyKey: crypto.randomUUID() },
+        message: { ...sealedBody('the secret earlier body'), idempotencyKey: crypto.randomUUID() },
         mode: 'direct',
       }
     )
@@ -503,7 +504,7 @@ describe.skipIf(!connectionUrl)('effective group standing read model (#1178)', (
     const post = await settle(() =>
       postGroupChannelMessage(db(), f.workspace.id, group.channelId, f.owner, f.owner, {
         message: {
-          bodyText: 'a post into the archived group',
+          ...sealedBody('a post into the archived group'),
           idempotencyKey: crypto.randomUUID(),
         },
         mode: 'direct',

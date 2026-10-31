@@ -45,6 +45,7 @@ import {
   portableWorkspaceExportResponse,
 } from '../../src/server/portable-workspace-request'
 import type { WorkspacePrincipalResolution } from '../../src/server/workspace-principal'
+import { ciphertextOf, sealedMessage } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 if (!connectionUrl)
@@ -138,7 +139,7 @@ describe('portable workspace routes', () => {
       channel.version
     )
     await createMessage(db, workspace.id, channel.id, owner.principal, {
-      bodyText: visibleText,
+      ...sealedMessage(visibleText),
       idempotencyKey: `route-message-${name}-${run}`,
       sender: owner.principal,
     })
@@ -160,7 +161,7 @@ describe('portable workspace routes', () => {
     expect(granted.headers.get('content-disposition')).toContain('.portable.json')
     const document = (await granted.json()) as PortableWorkspaceExport
     expect(validatePortableWorkspaceExport(document).ok).toBe(true)
-    expect(JSON.stringify(document)).toContain(visibleText)
+    expect(JSON.stringify(document)).toContain(ciphertextOf(visibleText))
 
     const unknown = await portableWorkspaceExportResponse(
       new Request('http://localhost/api/v1/workspaces/x/portable-export'),
@@ -188,7 +189,7 @@ describe('portable workspace routes', () => {
       fixture.workspaceId
     )
     expect(revoked.status).toBe(404)
-    expect(await revoked.text()).not.toContain(visibleText)
+    expect(await revoked.text()).not.toContain(ciphertextOf(visibleText))
   })
 
   test('the export refuses a malformed workspace id before any read', async () => {
@@ -214,7 +215,7 @@ describe('portable workspace routes', () => {
         fixture.channel.id,
         fixture.owner.principal,
         {
-          bodyText: text,
+          ...sealedMessage(text),
           idempotencyKey: `bound-${run}-${index}`,
           sender: fixture.owner.principal,
         }
@@ -379,7 +380,8 @@ describe('portable workspace routes', () => {
 
   test('the export emits a valid bundle just below the byte bound', async () => {
     const fixture = await seed('near-bound')
-    const text = 'x'.repeat(100_000)
+    // The fixture seal is the text's base64url, so each ciphertext is 100,000 characters.
+    const text = 'x'.repeat(75_000)
     for (let index = 0; index < 82; index += 1)
       await createMessage(
         connection.db,
@@ -387,7 +389,7 @@ describe('portable workspace routes', () => {
         fixture.channel.id,
         fixture.owner.principal,
         {
-          bodyText: text,
+          ...sealedMessage(text),
           idempotencyKey: `near-bound-${run}-${index}`,
           sender: fixture.owner.principal,
         }
@@ -525,8 +527,9 @@ describe('portable workspace routes', () => {
     expect(JSON.stringify(issues)).not.toContain('nope')
 
     const tampered = structuredClone(bundle) as PortableWorkspaceExport
-    const text = tampered.content.messages.find((message) => message.body.kind === 'text')
-    ;(text!.body as { text: string }).text = 'Edited in transit'
+    const sealed = tampered.content.messages.find((message) => message.body.kind === 'sealed')
+    ;(sealed!.body as { sealed: { ciphertext: string } }).sealed.ciphertext =
+      ciphertextOf('Edited in transit')
     const mismatch = await portableImportResponse(
       jsonRequest(url, tampered),
       connection.db,
@@ -631,7 +634,7 @@ describe('portable workspace routes', () => {
       fixture.workspaceId
     )
     expect(before.status).toBe(200)
-    expect(await before.text()).toContain(visibleText)
+    expect(await before.text()).toContain(ciphertextOf(visibleText))
 
     const current = await getChannelForUser(
       db,
@@ -655,7 +658,7 @@ describe('portable workspace routes', () => {
     )
     expect(after.status).toBe(200)
     const text = await after.text()
-    expect(text).not.toContain(visibleText)
+    expect(text).not.toContain(ciphertextOf(visibleText))
     expect(text).not.toContain(fixture.channel.id)
   })
 })

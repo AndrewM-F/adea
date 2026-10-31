@@ -393,7 +393,6 @@ export async function importPortableWorkspace(
           const body = message.body
           return {
             bodyContentRefId: body.kind === 'content_ref' ? body.contentRefId : null,
-            bodyText: body.kind === 'text' ? body.text : null,
             // A sealed body travels as its ciphertext, bound to the workspace that sealed it.
             bodySealed: body.kind === 'sealed' ? body.sealed : null,
             bodyStatus: body.kind === 'status' ? body.status : null,

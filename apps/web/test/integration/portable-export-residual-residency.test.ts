@@ -56,6 +56,7 @@ import {
   portableWorkspaceExportResponse,
 } from '../../src/server/portable-workspace-request'
 import type { WorkspacePrincipalResolution } from '../../src/server/workspace-principal'
+import { ciphertextOf, sealedMessage } from '../fixtures/sealed-body'
 
 const sourceUrl = process.env.DATABASE_URL
 const provisioningUrl = process.env.MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL
@@ -291,8 +292,12 @@ function expectNoStoreWrites(before: StoreSnapshot, after: StoreSnapshot) {
   expect(changedStores(before, after)).toEqual([])
 }
 
+/** Fails when any value appears, in plaintext or sealed as a message body the way the fixture seals it. */
 function assertAbsent(text: string, values: readonly string[]) {
-  for (const value of values) expect(text).not.toContain(value)
+  for (const value of values) {
+    expect(text).not.toContain(value)
+    expect(text).not.toContain(ciphertextOf(value))
+  }
 }
 
 /** Restore a bundle through the production import helper and return its raw response. */
@@ -759,7 +764,7 @@ describe('residual portable export and residency acceptance', () => {
       groupId,
       owner.principal,
       {
-        bodyText: plaintext.group,
+        ...sealedMessage(plaintext.group),
         idempotencyKey: `residual-group-1-${run}`,
         sender: owner.principal,
       }
@@ -770,7 +775,7 @@ describe('residual portable export and residency acceptance', () => {
       groupId,
       owner.principal,
       {
-        bodyText: `${plaintext.group}-reply`,
+        ...sealedMessage(`${plaintext.group}-reply`),
         idempotencyKey: `residual-group-2-${run}`,
         replyToMessageId: first.id,
         sender: owner.principal,
@@ -782,7 +787,7 @@ describe('residual portable export and residency acceptance', () => {
       groupId,
       owner.principal,
       {
-        bodyText: `${plaintext.group}-thread`,
+        ...sealedMessage(`${plaintext.group}-thread`),
         idempotencyKey: `residual-group-3-${run}`,
         mentions: [{ kind: 'user', userId: member.principal.userId }],
         sender: owner.principal,
@@ -815,7 +820,7 @@ describe('residual portable export and residency acceptance', () => {
       }
     )
     await agentHq.createMessage(connection.db, workspaceId, visibleChannel.id, owner.principal, {
-      bodyText: plaintext.workspace,
+      ...sealedMessage(plaintext.workspace),
       idempotencyKey: `residual-visible-1-${run}`,
       sender: owner.principal,
     })
@@ -842,7 +847,7 @@ describe('residual portable export and residency acceptance', () => {
       JSON.stringify({ actorUserId: owner.principal.userId, runId: `residual-run-${run}` })
     ).toString('base64url')}`
     await agentHq.createMessage(connection.db, workspaceId, visibleChannel.id, owner.principal, {
-      bodyText: `${plaintext.workspace}-system`,
+      ...sealedMessage(`${plaintext.workspace}-system`),
       idempotencyKey: `residual-visible-5-${run}`,
       sender: { kind: 'system', systemId: systemSender },
     })
@@ -854,7 +859,7 @@ describe('residual portable export and residency acceptance', () => {
       visibleChannel.id,
       owner.principal,
       {
-        bodyText: `${plaintext.workspace}-tombstone`,
+        ...sealedMessage(`${plaintext.workspace}-tombstone`),
         idempotencyKey: `residual-visible-tombstone-${run}`,
         sender: owner.principal,
       }
@@ -865,7 +870,7 @@ describe('residual portable export and residency acceptance', () => {
       .where(eq(agentHq.messages.id, tombstone.id))
     await agentHq.createMessage(connection.db, workspaceId, membersChannel.id, owner.principal, {
       artifactIds: [artifactId, harnessArtifactId],
-      bodyText: plaintext.members,
+      ...sealedMessage(plaintext.members),
       idempotencyKey: `residual-members-1-${run}`,
       sender: owner.principal,
     })
@@ -1236,12 +1241,12 @@ describe('residual portable export and residency acceptance', () => {
           contentRefId: row.bodyContentRefId,
           kind: 'content_ref',
         })
-      else expect(exported!.body).toEqual({ kind: 'text', text: row.bodyText ?? '' })
+      else expect(exported!.body).toEqual({ kind: 'sealed', sealed: row.bodySealed })
     }
-    // A tombstone carries no body text, so the removed text does not travel with it.
+    // A tombstone carries no body, so the seal its row still holds does not travel with it.
     const tombstone = sourceMessages.find((row) => row.deletedAt !== null)
-    expect(tombstone).toBeDefined()
-    assertAbsent(JSON.stringify(ownerBundle), [tombstone!.bodyText ?? ''])
+    expect(tombstone?.bodySealed?.ciphertext).toBe(ciphertextOf(`${plaintext.workspace}-tombstone`))
+    assertAbsent(JSON.stringify(ownerBundle), [tombstone!.bodySealed!.ciphertext])
     // Nothing is invented: the document names exactly the source's messages.
     expect([...messagesById.keys()].toSorted()).toEqual(
       sourceMessages.map((row) => row.id).toSorted()
@@ -1423,11 +1428,11 @@ describe('residual portable export and residency acceptance', () => {
     const memberText = JSON.stringify(memberBundle)
     const outsiderText = JSON.stringify(outsiderBundle)
     for (const text of [ownerText, memberText]) {
-      expect(text).toContain(plaintext.group)
-      expect(text).toContain(plaintext.members)
-      expect(text).toContain(plaintext.workspace)
+      expect(text).toContain(ciphertextOf(plaintext.group))
+      expect(text).toContain(ciphertextOf(plaintext.members))
+      expect(text).toContain(ciphertextOf(plaintext.workspace))
     }
-    expect(outsiderText).toContain(plaintext.workspace)
+    expect(outsiderText).toContain(ciphertextOf(plaintext.workspace))
     assertAbsent(outsiderText, [plaintext.group, plaintext.members, groupId, membersProjectId])
     expect(outsiderBundle.content.channels.map((channel) => channel.channelId)).not.toContain(
       groupId
@@ -1454,7 +1459,7 @@ describe('residual portable export and residency acceptance', () => {
     expect(after.bundle!.content.channels.map((channel) => channel.channelId)).not.toContain(
       groupId
     )
-    expect(after.text).toContain(plaintext.members)
+    expect(after.text).toContain(ciphertextOf(plaintext.members))
   })
 
   test('a removed membership is refused with the same body as an unknown workspace', async () => {
@@ -1717,8 +1722,12 @@ describe('residual portable export and residency acceptance', () => {
     }
 
     const tampered = mutableCopy(ownerBundle)
-    const target = tampered.content.messages.find((message) => message.body.kind === 'text')
-    target!.body = { kind: 'text', text: `TAMPERED-${run}` }
+    const target = tampered.content.messages.find((message) => message.body.kind === 'sealed')
+    const sealed = target!.body.sealed as { ciphertext: string }
+    target!.body = {
+      kind: 'sealed',
+      sealed: { ...sealed, ciphertext: ciphertextOf(`TAMPERED-${run}`) },
+    }
     const mismatch = await refuse(destination, tampered, 422)
     expect((JSON.parse(mismatch.text) as { error: string }).error).toBe('digest_mismatch')
     assertAbsent(mismatch.text, [`TAMPERED-${run}`])
@@ -1912,8 +1921,12 @@ describe('residual portable export and residency acceptance', () => {
         // A secret in a field of its own, and a secret inside an ordinary message body.
         expect(() => assertNoSecrets(JSON.stringify({ ...bundle, leak: secret }))).toThrow()
         const embedded = mutableCopy(bundle)
-        const target = embedded.content.messages.find((message) => message.body.kind === 'text')
-        target!.body = { kind: 'text', text: `${String(target!.body.text)} ${secret}` }
+        const target = embedded.content.messages.find((message) => message.body.kind === 'sealed')
+        const sealed = target!.body.sealed as { ciphertext: string }
+        target!.body = {
+          kind: 'sealed',
+          sealed: { ...sealed, ciphertext: `${sealed.ciphertext}${secret}` },
+        }
         expect(() => assertNoSecrets(JSON.stringify(embedded))).toThrow()
       }
     }
@@ -1924,10 +1937,10 @@ describe('residual portable export and residency acceptance', () => {
     const outsiderTarget = await ensureOutsiderDestination()
     const outsiderDump = JSON.stringify(await dumpStores(outsiderTarget.db, workspaceId))
     assertAbsent(outsiderDump, [plaintext.group, plaintext.members])
-    expect(outsiderDump).toContain(plaintext.workspace)
+    expect(outsiderDump).toContain(ciphertextOf(plaintext.workspace))
     const ownerDump = JSON.stringify(await dumpStores(ownerTarget.db, workspaceId))
-    expect(ownerDump).toContain(plaintext.group)
-    expect(ownerDump).toContain(plaintext.members)
+    expect(ownerDump).toContain(ciphertextOf(plaintext.group))
+    expect(ownerDump).toContain(ciphertextOf(plaintext.members))
     const outsiderMemberships = await outsiderTarget.db
       .select()
       .from(agentHq.workspaceMemberships)

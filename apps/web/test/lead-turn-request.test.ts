@@ -7,7 +7,7 @@ const prompt = sealedBody('Question', 'prompt')
 describe('explicit lead-turn admission request', () => {
   test('history requests retain their direct-session and execution references', () => {
     expect(
-      parseLeadTurnMode({ bodyText: 'User message', externalSessionRef: 'canonical-session' })
+      parseLeadTurnMode({ ...sealedBody('User message'), externalSessionRef: 'canonical-session' })
     ).toBe('history')
     expect(parseLeadTurnMode({ executionRef: 'historical-execution' })).toBe('history')
   })
@@ -15,7 +15,7 @@ describe('explicit lead-turn admission request', () => {
     const requestedModelSelections = {
       lead: { selectionRef: `msel_${'a'.repeat(32)}`, selectionRevision: 1 },
     }
-    expect(parseLeadTurnMode({ bodyText: 'Question', requestedModelSelections })).toBeNull()
+    expect(parseLeadTurnMode({ ...prompt, requestedModelSelections })).toBeNull()
     expect(parseLeadTurnMode({ leadTurn: true, ...prompt, requestedModelSelections })).toBe('lead')
   })
   test('only true opts in and only canonical message content is accepted', () => {

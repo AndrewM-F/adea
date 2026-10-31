@@ -23,6 +23,7 @@ import {
   workspaceMemberships,
   workspaces,
 } from '../../../packages/db/src/schema'
+import { sealedMessage } from '../test/fixtures/sealed-body'
 
 // ---------------------------------------------------------------------------
 // Coverage class: modal-close accessibility state. The task sheet is a modal
@@ -160,8 +161,9 @@ test.describe('the task board stays in the accessibility tree across sheet close
     bodyText: string,
     taskId?: string
   ): Promise<void> {
+    // Adea stores a chat body only sealed, as the sender's session wrote it.
     await createMessage(connection.db, workspaceId, channelId, sender, {
-      bodyText,
+      ...sealedMessage(bodyText),
       idempotencyKey: crypto.randomUUID(),
       sender,
       ...(taskId ? { taskId } : {}),

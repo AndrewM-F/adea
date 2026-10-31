@@ -77,6 +77,7 @@ import {
   type DatabaseConnection,
   type UserPrincipalRef,
 } from '@adea-ai/db'
+import { ciphertextOf, sealedMessage } from '../fixtures/sealed-body'
 
 mock.module('@tanstack/solid-router', () => ({
   createFileRoute: () => (options: unknown) => options,
@@ -218,8 +219,12 @@ async function wire(response: Response): Promise<{ body: string; raw: string; st
   return { body, raw: rawOf(response.status, response.headers, body), status: response.status }
 }
 
+/** Fails when any value appears, in plaintext or sealed as a message body the way the fixture seals it. */
 function assertAbsent(text: string, values: readonly string[]) {
-  for (const value of values) expect(text).not.toContain(value)
+  for (const value of values) {
+    expect(text).not.toContain(value)
+    expect(text).not.toContain(ciphertextOf(value))
+  }
 }
 
 function authHeaders(person: Pick<Person, 'credential' | 'sessionId'> | null, extra = {}) {
@@ -519,7 +524,7 @@ describe('authenticated portable export and import request path', () => {
       schemaVersion: 1,
     })
     await createMessage(db, workspaceId, groupId, owner.principal, {
-      bodyText: canary.privateText,
+      ...sealedMessage(canary.privateText),
       executionRef: canary.executionRef,
       externalSessionRef: canary.externalSession,
       idempotencyKey: `authpath-group-text-${run}`,
@@ -547,7 +552,7 @@ describe('authenticated portable export and import request path', () => {
       }
     )
     await createMessage(db, workspaceId, projectChannel.id, owner.principal, {
-      bodyText: canary.membersText,
+      ...sealedMessage(canary.membersText),
       idempotencyKey: `authpath-project-text-${run}`,
       sender: owner.principal,
     })
@@ -568,7 +573,7 @@ describe('authenticated portable export and import request path', () => {
       (await getChannelForUser(db, workspaceId, wide.id, owner.principal)).version
     )
     await createMessage(db, workspaceId, wide.id, owner.principal, {
-      bodyText: canary.publicText,
+      ...sealedMessage(canary.publicText),
       idempotencyKey: `authpath-wide-text-${run}`,
       sender: owner.principal,
     })
@@ -802,9 +807,9 @@ describe('authenticated portable export and import request path', () => {
         expect(result.raw.toLowerCase()).not.toContain('set-cookie')
       }
       for (const result of [bundles.owner, bundles.member]) {
-        expect(result.body).toContain(canary.privateText)
-        expect(result.body).toContain(canary.membersText)
-        expect(result.body).toContain(canary.publicText)
+        expect(result.body).toContain(ciphertextOf(canary.privateText))
+        expect(result.body).toContain(ciphertextOf(canary.membersText))
+        expect(result.body).toContain(ciphertextOf(canary.publicText))
       }
       for (const result of [bundles.owner, bundles.member]) {
         expect(result.bundle.content.projects.map((project) => project.name)).toContain(projectName)
@@ -813,7 +818,7 @@ describe('authenticated portable export and import request path', () => {
       // The outsider is a workspace member but holds neither the group audience nor a project seat:
       // the group, the members-only project and that project's channel are all absent, by text and
       // by record, while the workspace-wide channel is present.
-      expect(bundles.outsider.body).toContain(canary.publicText)
+      expect(bundles.outsider.body).toContain(ciphertextOf(canary.publicText))
       assertAbsent(bundles.outsider.raw, [
         canary.privateText,
         canary.membersText,
@@ -897,12 +902,12 @@ describe('authenticated portable export and import request path', () => {
       )
       // A participant reads from the point they were admitted, so a text sent after admission is theirs.
       await createMessage(source.db, workspaceId, groupId, owner.principal, {
-        bodyText: canary.afterAdmissionText,
+        ...sealedMessage(canary.afterAdmissionText),
         idempotencyKey: `authpath-group-after-${run}`,
         sender: owner.principal,
       })
       const before = await exportAs(revokedParticipant)
-      expect(before.body).toContain(canary.afterAdmissionText)
+      expect(before.body).toContain(ciphertextOf(canary.afterAdmissionText))
 
       await setChannelParticipants(
         source.db,
@@ -989,13 +994,18 @@ describe('authenticated portable export and import request path', () => {
       expect(exists.status).toBe(409)
       expect(JSON.parse(exists.body)).toEqual({ error: 'target_exists' })
 
-      // A text edited after export no longer matches the digest it carries.
+      // A seal edited after export no longer matches the digest it carries.
       const tampered = structuredClone(bundle)
       const victim = tampered.content.messages.find(
-        (message) => message.body.kind === 'text' && message.body.text === canary.publicText
+        (message) =>
+          message.body.kind === 'sealed' &&
+          message.body.sealed.ciphertext === ciphertextOf(canary.publicText)
       )
-      expect(victim).toBeDefined()
-      victim!.body = { kind: 'text', text: canary.tamperedText }
+      if (victim?.body.kind !== 'sealed') throw new Error('the bundle carries no public seal')
+      victim.body = {
+        kind: 'sealed',
+        sealed: { ...victim.body.sealed, ciphertext: ciphertextOf(canary.tamperedText) },
+      }
       const mismatch = await wire(await importCall(owner, JSON.stringify(tampered)))
       expect(mismatch.status).toBe(422)
       expect(JSON.parse(mismatch.body).error).toBe('digest_mismatch')
@@ -1154,7 +1164,7 @@ describe('authenticated portable export and import request path', () => {
 
       const dump = await tableDump(destination.connection.db)
       assertAbsent(dump, [...sourceSecrets(), canary.privateText, canary.membersText])
-      expect(dump).toContain(canary.publicText)
+      expect(dump).toContain(ciphertextOf(canary.publicText))
       expect(
         await destination.connection.db.select().from(channels).where(eq(channels.id, groupId))
       ).toEqual([])

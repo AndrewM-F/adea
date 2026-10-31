@@ -49,12 +49,12 @@ import { createWorkspaceWithOwner } from '../../src/workspaces'
 import { migrationSnapshotFamilies } from '@adea-ai/types'
 import {
   CUTOVER_TAG,
-  DRIZZLE_DIR,
   disposeRehearsal,
   isProductDenial,
   migrationsFolderBefore,
   type RehearsalResources,
 } from '../fixtures/cutover-rehearsal'
+import { migrateResealingLegacyBodies } from '../fixtures/legacy-body-reseal'
 import {
   assertScratchDatabaseName,
   assertServerIdentity,
@@ -428,8 +428,9 @@ async function executeScenario(): Promise<Scenario> {
     versionId: 'pre-0046',
   })
 
-  // The cutover: the remaining journal entries, applied unchanged.
-  await migrate(connection.db, { migrationsFolder: DRIZZLE_DIR })
+  // The cutover: the remaining journal entries, applied unchanged, with the legacy bodies resealed
+  // before the plaintext column is dropped.
+  await migrateResealingLegacyBodies(connection.db)
   const after = await captureMigrationSnapshot(connection.db, {
     identity: identity('after'),
     requestedDomains: COMPARED_FAMILIES,

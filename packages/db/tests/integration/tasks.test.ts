@@ -39,6 +39,7 @@ import {
   workspaces,
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 const command = (idempotencyKey: string, expectedVersion?: number) => ({
@@ -383,7 +384,7 @@ describe.skipIf(!connectionUrl)('durable product Tasks', () => {
       command('reopen-conversation', task.version)
     )
     await createMessage(connection.db, workspace.id, otherChannel.id, owner.principal, {
-      bodyText: 'Unrelated comment',
+      ...sealedBody('Unrelated comment'),
       idempotencyKey: 'reopen-unrelated-message',
       sender: owner.principal,
     })
@@ -391,7 +392,7 @@ describe.skipIf(!connectionUrl)('durable product Tasks', () => {
       (await getTaskForUser(connection.db, workspace.id, task.id, owner.principal))?.lifecycleState
     ).toBe('in_review')
     await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
-      bodyText: 'Needs another change',
+      ...sealedBody('Needs another change'),
       idempotencyKey: 'reopen-linked-message',
       sender: owner.principal,
     })
@@ -550,7 +551,7 @@ describe.skipIf(!connectionUrl)('durable product Tasks', () => {
       title: 'Task conversation',
     })
     const message = await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
-      bodyText: 'Task context',
+      ...sealedBody('Task context'),
       idempotencyKey: 'task-conversation-message',
       sender: owner.principal,
       taskId: task.id,

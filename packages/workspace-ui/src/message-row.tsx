@@ -1,4 +1,4 @@
-import type { AgentSummary, ArtifactSummary, MessageSummary, TaskSummary } from '@adea-ai/types'
+import type { AgentSummary, ArtifactSummary, OpenedMessage, TaskSummary } from '@adea-ai/types'
 import {
   ConversationAvatar,
   MessageBody as SharedMessageBody,
@@ -25,7 +25,7 @@ import type { RowSizeMemory } from './row-size-memory'
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' })
 
-function senderLabel(message: MessageSummary, agents: ReadonlyMap<string, AgentSummary>) {
+function senderLabel(message: OpenedMessage, agents: ReadonlyMap<string, AgentSummary>) {
   if (message.sender.kind === 'user') return 'You'
   if (message.sender.kind === 'system') return 'Adea'
   const agentId = message.sender.agentId
@@ -50,7 +50,7 @@ function samePrivateContentIdentity(left: PrivateContentIdentity, right: Private
 }
 
 function PrivateMessageBody(props: {
-  message: MessageSummary
+  message: OpenedMessage
   privateContent?: PrivateContentResolver
 }) {
   const [resolution, setResolution] = createSignal<PrivateContentResolution>()
@@ -147,7 +147,7 @@ function ArtifactAttachments(props: {
  * fenced code as a CodeBlock that copies the source exactly; any other body
  * (a private content reference, a sealed body) is `PrivateMessageBody`'s.
  */
-function RowBody(props: { message: MessageSummary; privateContent?: PrivateContentResolver }) {
+function RowBody(props: { message: OpenedMessage; privateContent?: PrivateContentResolver }) {
   return (
     <Show
       when={props.message.bodyText}
@@ -165,7 +165,7 @@ export function MessageRow(props: {
   agents: ReadonlyMap<string, AgentSummary>
   artifacts: ReadonlyMap<string, ArtifactSummary>
   highlighted?: boolean
-  message: MessageSummary
+  message: OpenedMessage
   onDelete?: () => void
   onEdit?: () => void
   onOpenTask?: (taskId: string) => void

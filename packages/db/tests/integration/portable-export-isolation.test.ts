@@ -35,6 +35,7 @@ import {
   tasks,
   workspaceMemberships,
 } from '../../src/schema'
+import { ciphertextOf, sealedBody } from '../fixtures/sealed-body'
 
 const url = process.env.DATABASE_URL
 describe.skipIf(!url)('portable export isolation and canonical final proof', () => {
@@ -107,7 +108,7 @@ describe.skipIf(!url)('portable export isolation and canonical final proof', () 
           channelId,
           senderKind: 'user' as const,
           senderUserId: owner.userId,
-          bodyText: `Note ${index}`,
+          ...sealedBody(`Note ${index}`),
           createPayloadHash: 'a'.repeat(64),
           idempotencyKey: randomUUID(),
         }))
@@ -156,7 +157,7 @@ describe.skipIf(!url)('portable export isolation and canonical final proof', () 
       .returning()
     await database
       .update(messages)
-      .set({ bodyText: null, bodyContentRefId: ref!.id })
+      .set({ bodySealed: null, bodyContentRefId: ref!.id })
       .where(eq(messages.id, f.rows[0]!.id))
     queries.length = 0
     const orchestrationIsolation: string[] = []
@@ -319,7 +320,7 @@ describe.skipIf(!url)('portable export isolation and canonical final proof', () 
             if (step.name === 'final')
               await control.db
                 .update(messages)
-                .set({ bodyText: 'Changed', version: 2 })
+                .set({ bodySealed: { ciphertext: ciphertextOf('Changed') }, version: 2 })
                 .where(eq(messages.id, f.rows[0]!.id))
           },
         },
@@ -330,10 +331,10 @@ describe.skipIf(!url)('portable export isolation and canonical final proof', () 
   test('an oversized body written before final proof is withheld before worker transfer', async () => {
     const f = await fixture(1)
     const proofPages: {
-      bodyTextByteBudget: number
-      bodyTextJsonBytes: number
+      bodyByteBudget: number
+      bodyJsonBytes: number
       messageCount: number
-      withheldBodyTextRows: number
+      withheldBodyRows: number
     }[] = []
     await expect(
       exportPortableWorkspace(database, {
@@ -344,7 +345,14 @@ describe.skipIf(!url)('portable export isolation and canonical final proof', () 
             if (step.name === 'final')
               await control.db
                 .update(messages)
-                .set({ bodyText: 'x'.repeat(PORTABLE_WORKSPACE_EXPORT_MAX_BYTES + 1), version: 2 })
+                .set({
+                  bodySealed: sealedBody(
+                    'x'.repeat(PORTABLE_WORKSPACE_EXPORT_MAX_BYTES + 1),
+                    'body',
+                    f.rows[0]!.id
+                  ).bodySealed,
+                  version: 2,
+                })
                 .where(eq(messages.id, f.rows[0]!.id))
           },
           afterMessageProofPage: (page) => proofPages.push(page),
@@ -353,10 +361,10 @@ describe.skipIf(!url)('portable export isolation and canonical final proof', () 
     ).rejects.toMatchObject({ code: 'denied' })
     expect(proofPages).toEqual([
       {
-        bodyTextByteBudget: portableJsonUtf8ByteLength('Note 0'),
-        bodyTextJsonBytes: 0,
+        bodyByteBudget: portableJsonUtf8ByteLength(f.rows[0]!.bodySealed),
+        bodyJsonBytes: 0,
         messageCount: 1,
-        withheldBodyTextRows: 1,
+        withheldBodyRows: 1,
       },
     ])
   }, 30_000)
@@ -383,10 +391,10 @@ describe.skipIf(!url)('portable export isolation and canonical final proof', () 
       revokedAt: null,
     })
     const proofPages: {
-      bodyTextByteBudget: number
-      bodyTextJsonBytes: number
+      bodyByteBudget: number
+      bodyJsonBytes: number
       messageCount: number
-      withheldBodyTextRows: number
+      withheldBodyRows: number
     }[] = []
     await expect(
       exportPortableWorkspace(database, {
@@ -406,10 +414,10 @@ describe.skipIf(!url)('portable export isolation and canonical final proof', () 
     ).rejects.toMatchObject({ code: 'denied' })
     expect(proofPages).toEqual([
       {
-        bodyTextByteBudget: 3 * portableJsonUtf8ByteLength('Note 0'),
-        bodyTextJsonBytes: portableJsonUtf8ByteLength('Note 2'),
+        bodyByteBudget: 3 * portableJsonUtf8ByteLength(f.rows[0]!.bodySealed),
+        bodyJsonBytes: portableJsonUtf8ByteLength(f.rows[2]!.bodySealed),
         messageCount: 1,
-        withheldBodyTextRows: 0,
+        withheldBodyRows: 0,
       },
     ])
   }, 30_000)
@@ -626,7 +634,7 @@ describe.skipIf(!url)('portable export isolation and canonical final proof', () 
       .returning()
     await database
       .update(messages)
-      .set({ bodyText: null, bodyContentRefId: ref!.id })
+      .set({ bodySealed: null, bodyContentRefId: ref!.id })
       .where(eq(messages.id, f.rows[0]!.id))
     const before = await exportPortableWorkspace(database, {
       workspaceId: f.workspace.id,

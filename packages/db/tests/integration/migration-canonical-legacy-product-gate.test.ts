@@ -50,6 +50,8 @@ import {
 } from '../fixtures/legacy-audience-quarantine'
 import { seedLegacyAudience, type LegacyAudienceSeed } from '../fixtures/legacy-audience-seed'
 import { DRIZZLE_DIR, migrationsFolderBefore } from '../fixtures/cutover-rehearsal'
+import { migrateResealingLegacyBodies } from '../fixtures/legacy-body-reseal'
+import { sealedBody, textOf } from '../fixtures/sealed-body'
 
 // #1222 quarantine, proved at the product boundaries a stale legacy roster row can reach.
 //
@@ -317,7 +319,7 @@ describe.skipIf(!provisioned)(
           sql`select current_setting('TimeZone') as time_zone`
         )
         expect(migrationTimeZone?.time_zone).toBe('Pacific/Auckland')
-        await migrate(upgrade.migration.db, { migrationsFolder: DRIZZLE_DIR })
+        await migrateResealingLegacyBodies(upgrade.migration.db)
         const [restoredTimeZone] = await rowsOf(
           upgrade.migration.db,
           sql`select current_setting('TimeZone') as time_zone`
@@ -341,7 +343,10 @@ describe.skipIf(!provisioned)(
         seed.activeGroupId,
         seed.owner,
         seed.owner,
-        { message: { bodyText: 'legacy hello', idempotencyKey: 'legacy-hello' }, mode: 'direct' }
+        {
+          message: { ...sealedBody('legacy hello'), idempotencyKey: 'legacy-hello' },
+          mode: 'direct',
+        }
       )
       ownerMessageId = legacy.id
       await postGroupChannelMessage(
@@ -350,7 +355,10 @@ describe.skipIf(!provisioned)(
         seed.activeGroupId,
         seed.member,
         seed.member,
-        { message: { bodyText: 'clean member note', idempotencyKey: 'clean-note' }, mode: 'direct' }
+        {
+          message: { ...sealedBody('clean member note'), idempotencyKey: 'clean-note' },
+          mode: 'direct',
+        }
       )
       await reinviteUser(upgrade.migration.db, seed)
       await restoreQuarantinedAdmissionsForAuthorityProbe(upgrade, seed)
@@ -549,7 +557,7 @@ describe.skipIf(!provisioned)(
       expect(
         await settle(() =>
           createRuntimeResultMessage(db(), ws(), active(), seed.owner, {
-            bodyText: 'wrong-workspace agent bypass',
+            bodySealed: sealedBody('wrong-workspace agent bypass', 'answer').bodySealed,
             executionRef: `exec-${crypto.randomUUID()}`,
             externalSessionRef: `session-${crypto.randomUUID()}`,
             idempotencyKey: `agent-bypass-${crypto.randomUUID()}`,
@@ -679,7 +687,7 @@ describe.skipIf(!provisioned)(
           denied: 'Channel unavailable',
         })
         const ownerPage = await listMessagesForUser(db(), ws(), active(), seed.owner)
-        expect(ownerPage.messages.map((message) => message.bodyText)).toContain('legacy hello')
+        expect(ownerPage.messages.map(textOf)).toContain('legacy hello')
       })
 
       test('the account inbox and the read state omit the stale group', async () => {
@@ -725,7 +733,7 @@ describe.skipIf(!provisioned)(
         const before = await writeFootprint(db(), ws(), active())
         const attempt = await settle(() =>
           createMessage(db(), ws(), active(), stale(), {
-            bodyText: 'stale append through the legacy writer',
+            ...sealedBody('stale append through the legacy writer'),
             idempotencyKey: `stale-create-${crypto.randomUUID()}`,
             sender: { kind: 'user', userId: stale().userId },
           })
@@ -744,7 +752,16 @@ describe.skipIf(!provisioned)(
         const id = String(message[0]?.id)
         const version = Number(message[0]?.version)
         expect(
-          await settle(() => editMessage(db(), ws(), id, stale(), { bodyText: 'changed' }, version))
+          await settle(() =>
+            editMessage(
+              db(),
+              ws(),
+              id,
+              stale(),
+              { bodySealed: sealedBody('changed', 'body', id).bodySealed },
+              version
+            )
+          )
         ).toEqual({ denied: 'Channel unavailable' })
         expect(await settle(() => deleteMessage(db(), ws(), id, stale(), version))).toEqual({
           denied: 'Channel unavailable',
@@ -758,7 +775,7 @@ describe.skipIf(!provisioned)(
         expect(
           await settle(() =>
             createMessage(db(), ws(), active(), stale(), {
-              bodyText: 'generic append bypass',
+              ...sealedBody('generic append bypass'),
               idempotencyKey: 'quarantined-generic-append',
               sender: stale(),
             })
@@ -787,7 +804,7 @@ describe.skipIf(!provisioned)(
         const attempt = await settle(() =>
           postGroupChannelMessage(db(), ws(), active(), stale(), stale(), {
             message: {
-              bodyText: 'stale canonical post',
+              ...sealedBody('stale canonical post'),
               idempotencyKey: `stale-post-${crypto.randomUUID()}`,
             },
             mode: 'direct',
@@ -826,13 +843,13 @@ describe.skipIf(!provisioned)(
           seed.member,
           {
             message: {
-              bodyText: 'member after the quarantine',
+              ...sealedBody('member after the quarantine'),
               idempotencyKey: `member-${crypto.randomUUID()}`,
             },
             mode: 'direct',
           }
         )
-        expect(posted.bodyText).toBe('member after the quarantine')
+        expect(textOf(posted)).toBe('member after the quarantine')
       })
     })
 

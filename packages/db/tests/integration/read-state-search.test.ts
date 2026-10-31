@@ -37,6 +37,7 @@ import {
 } from '../../src/schema'
 import { createTask } from '../../src/tasks'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -93,13 +94,13 @@ describe.skipIf(!connectionUrl)('read state and workspace search', () => {
       title: 'Aurora response',
     })
     const root = await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
-      bodyText: 'Aurora launch checklist and telemetry notes',
+      ...sealedBody('Aurora launch checklist and telemetry notes'),
       idempotencyKey: 'search-root',
       sender: owner.principal,
       taskId: task.id,
     })
     const reply = await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
-      bodyText: 'Thread-only aurora follow-up',
+      ...sealedBody('Thread-only aurora follow-up'),
       idempotencyKey: 'search-thread',
       replyToMessageId: root.id,
       sender: owner.principal,
@@ -322,12 +323,12 @@ describe.skipIf(!connectionUrl)('read state and workspace search', () => {
         { idempotencyKey: crypto.randomUUID(), title: 'Read frontier topic' }
       )
       const root = await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
-        bodyText: 'frontier root',
+        ...sealedBody('frontier root'),
         idempotencyKey: crypto.randomUUID(),
         sender: owner.principal,
       })
       const reply = await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
-        bodyText: 'frontier reply',
+        ...sealedBody('frontier reply'),
         idempotencyKey: crypto.randomUUID(),
         replyToMessageId: root.id,
         sender: owner.principal,
@@ -459,13 +460,13 @@ describe.skipIf(!connectionUrl)('read state and workspace search', () => {
       // a wrong per-thread frontier is visible rather than coincidentally right.
       for (let thread = 0; thread < 2; thread += 1) {
         const root = await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
-          bodyText: `root ${index}/${thread}`,
+          ...sealedBody(`root ${index}/${thread}`),
           idempotencyKey: `batch-root-${index}-${thread}-${crypto.randomUUID()}`,
           sender: owner.principal,
         })
         rootIds.push(root.id)
         await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
-          bodyText: `reply ${index}/${thread}`,
+          ...sealedBody(`reply ${index}/${thread}`),
           idempotencyKey: `batch-reply-${index}-${thread}-${crypto.randomUUID()}`,
           replyToMessageId: root.id,
           sender: owner.principal,

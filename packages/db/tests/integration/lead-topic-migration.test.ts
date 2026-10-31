@@ -21,6 +21,8 @@ describe.skipIf(!connectionUrl)('lead/topic additive migration', () => {
       await client`alter table ${namespace}.channels drop column create_payload_hash`
       await client`create unique index channels_active_direct_agent_unique on ${namespace}.channels (workspace_id,agent_id) where kind='direct_agent' and lifecycle_state='active'`
       await client`create temporary table messages (like app.messages including defaults including identity)`
+      // Messages of this era still held plaintext bodies; 0070 later drops the column.
+      await client`alter table ${namespace}.messages add column body_text text`
       await client`create temporary table channel_participants (like app.channel_participants including defaults)`
       await client`create temporary table channel_read_states (like app.channel_read_states including defaults)`
       await client`insert into ${namespace}.agents (id,workspace_id,name,profile_id,profile_version) values (${agentId},${workspaceId},'Custom legacy Agent','legacy-profile','1')`

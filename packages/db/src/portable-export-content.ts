@@ -60,6 +60,13 @@ export class PortableExportError extends Error {
   }
 }
 
+/** A message's sealed body. A message without one has nothing Adea may export, so it refuses. */
+function sealedBody(message: MessageSummary) {
+  if (!message.bodySealed)
+    throw new PortableExportError('invalid_content', 'a message carries no sealed body')
+  return message.bodySealed
+}
+
 type PortableExportEnvelope = Readonly<{
   exportedAt: Date
   exportedBy: PortableWorkspaceExport['exportedBy']
@@ -371,11 +378,9 @@ export function mapPortableContent(
         ? { kind: 'deleted' }
         : message.bodyContentRefId
           ? { contentRefId: message.bodyContentRefId, kind: 'content_ref' }
-          : message.bodySealed
-            ? { kind: 'sealed', sealed: message.bodySealed }
-            : message.bodyStatus
-              ? { kind: 'status', status: message.bodyStatus }
-              : { kind: 'text', text: message.bodyText ?? '' }
+          : message.bodyStatus
+            ? { kind: 'status', status: message.bodyStatus }
+            : { kind: 'sealed', sealed: sealedBody(message) }
       const sender: PortableMessage['sender'] =
         message.sender.kind === 'user'
           ? { kind: 'user', userId: message.sender.userId }

@@ -84,6 +84,7 @@ import {
   portableWorkspaceExportResponse,
 } from '../../src/server/portable-workspace-request'
 import type { WorkspacePrincipalResolution } from '../../src/server/workspace-principal'
+import { ciphertextOf, sealedMessage, textOf } from '../fixtures/sealed-body'
 
 type Session = Awaited<ReturnType<typeof createTemporaryUserSession>>
 
@@ -168,8 +169,12 @@ async function withFetchOnlyFence<T>(
   }
 }
 
+/** Fails when any value appears, in plaintext or sealed as a message body the way the fixture seals it. */
 function assertAbsent(text: string, values: readonly string[]) {
-  for (const value of values) expect(text).not.toContain(value)
+  for (const value of values) {
+    expect(text).not.toContain(value)
+    expect(text).not.toContain(ciphertextOf(value))
+  }
 }
 
 describe('end-to-end authorized export and import residency', () => {
@@ -318,7 +323,7 @@ describe('end-to-end authorized export and import residency', () => {
     // A private message that carries native execution and session references.
     ownerText = canary.privateText
     await createMessage(connection.db, workspaceId, groupId, owner.principal, {
-      bodyText: ownerText,
+      ...sealedMessage(ownerText),
       executionRef: canary.executionRef,
       externalSessionRef: canary.externalSession,
       idempotencyKey: `residency-group-text-${run}`,
@@ -344,7 +349,7 @@ describe('end-to-end authorized export and import residency', () => {
       { idempotencyKey: `residency-project-channel-${run}`, title: 'Residency project lane' }
     )
     await createMessage(connection.db, workspaceId, projectChannel.id, owner.principal, {
-      bodyText: canary.membersText,
+      ...sealedMessage(canary.membersText),
       idempotencyKey: `residency-project-text-${run}`,
       sender: owner.principal,
     })
@@ -472,8 +477,8 @@ describe('end-to-end authorized export and import residency', () => {
   test('every requester receives a valid bundle, and the owner receives the whole source view', async () => {
     const owned = await exportAs(owner.principal)
     expect(validatePortableWorkspaceExport(owned.bundle).ok).toBe(true)
-    expect(owned.text).toContain(canary.privateText)
-    expect(owned.text).toContain(canary.membersText)
+    expect(owned.text).toContain(ciphertextOf(canary.privateText))
+    expect(owned.text).toContain(ciphertextOf(canary.membersText))
     expect(owned.text).toContain(groupId)
     expect(owned.text).toContain(projectId)
     expect(owned.text).toContain(taskId)
@@ -482,8 +487,8 @@ describe('end-to-end authorized export and import residency', () => {
   test('source-owned audience: a participant and a listed viewer receive their records, and an outsider receives neither', async () => {
     const participant = await exportAs(member.principal)
     expect(validatePortableWorkspaceExport(participant.bundle).ok).toBe(true)
-    expect(participant.text).toContain(canary.privateText)
-    expect(participant.text).toContain(canary.membersText)
+    expect(participant.text).toContain(ciphertextOf(canary.privateText))
+    expect(participant.text).toContain(ciphertextOf(canary.membersText))
 
     const outsidePart = await exportAs(outsider.principal)
     expect(validatePortableWorkspaceExport(outsidePart.bundle).ok).toBe(true)
@@ -571,7 +576,7 @@ describe('end-to-end authorized export and import residency', () => {
       groupId,
       owner.principal
     )
-    expect(ownerRead.messages.map((message) => message.bodyText)).toContain(canary.privateText)
+    expect(ownerRead.messages.map(textOf)).toContain(canary.privateText)
     const projectRead = await listChannelsForUser(destination.db, workspaceId, owner.principal)
     expect(projectRead.length).toBeGreaterThan(0)
     // The member and the outsider hold no membership in the destination, so the restore grants them nothing.
@@ -654,9 +659,12 @@ describe('end-to-end authorized export and import residency', () => {
     assertAbsent(await unknownResponse.text(), [canary.unknownClass])
 
     const tampered = structuredClone(ownerBundle)
-    const textIndex = tampered.content.messages.findIndex((message) => message.body.kind === 'text')
-    const target = tampered.content.messages[textIndex]!
-    target.body = { kind: 'text', text: `TAMPERED-${run}` }
+    const target = tampered.content.messages.find((message) => message.body.kind === 'sealed')!
+    if (target.body.kind !== 'sealed') throw new Error('the owner bundle carries no sealed body')
+    target.body = {
+      kind: 'sealed',
+      sealed: { ...target.body.sealed, ciphertext: ciphertextOf(`TAMPERED-${run}`) },
+    }
     const mismatch = await portableImportResponse(
       importRequest(tampered),
       destination.db,

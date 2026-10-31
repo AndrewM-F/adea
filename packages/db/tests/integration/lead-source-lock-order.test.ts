@@ -17,6 +17,7 @@ import {
 } from '../../src/group-channels'
 import { withCurrentSourceLeadTurnProduct } from '../../src/lead-source-product'
 import { workspaceMemberships, workspaces } from '../../src/schema'
+import { sealedBody } from '../fixtures/sealed-body'
 
 function barrier() {
   let release!: () => void
@@ -102,7 +103,7 @@ describe.skipIf(!databaseUrl)('source lock-order qualification (disposable fixtu
         host.workspace.id,
         channelId,
         actor.principal,
-        { bodyText: 'Lock qualification only', idempotencyKey: crypto.randomUUID() }
+        { ...sealedBody('Lock qualification only', 'prompt'), idempotencyKey: crypto.randomUUID() }
       )
       groups.push({
         host: host.workspace,

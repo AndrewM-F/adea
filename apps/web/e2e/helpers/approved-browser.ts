@@ -9,6 +9,7 @@ import {
   generateContentKey,
   importContentKey,
   openContent,
+  sealContent,
   wrapContentKey,
 } from '@adea-ai/runtime-gateway-protocol/content-key'
 
@@ -26,9 +27,9 @@ type SealedBody = Readonly<{
  * a primary device, a keyring that primary signed, and the workspace content key wrapped to the
  * session. The app then seals every body it sends, as it does after a real approval.
  *
- * Call it after the workspace's own mocks, since the routes it adds must answer first, and before
- * the test opens the app: it stores the session on a blank page of the app's origin. `open` reads
- * a body the app sealed.
+ * Call it after the workspace's own mocks, since the routes it adds must answer first. It stores
+ * the session on a blank page of the app's origin, then returns to a page already open. `open`
+ * reads a body the app sealed, and `seal` makes a body as Adea serves it, one this browser opens.
  */
 export async function approveBrowser(
   page: Page,
@@ -43,6 +44,7 @@ export async function approveBrowser(
   const key = await importContentKey(contentKey.ckv, contentKey.raw)
   const approvedAt = new Date(Date.now() - 60_000).toISOString()
 
+  const opened = page.url()
   // The session's signing key is made in the page, non-extractable, as the app makes its own.
   await page.route('**/__e2e-relay-session', (route) =>
     route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>relay</title>' })
@@ -178,11 +180,21 @@ export async function approveBrowser(
       },
     })
   )
+  if (opened !== 'about:blank') await page.goto(opened)
   return {
     /** The text of a body the app sealed with the workspace content key. */
     open(sealed: SealedBody): Promise<string> {
       const { ckv, nonce, ciphertext, ...binding } = sealed
       return openContent(key, binding, { ckv, nonce, ciphertext })
+    },
+    /** A body sealed with the workspace content key for the message it belongs to. */
+    async seal(
+      messageId: string,
+      text: string,
+      field: 'body' | 'prompt' = 'body'
+    ): Promise<SealedBody> {
+      const binding = { workspaceId: cpWorkspaceId, messageId, field }
+      return { ...binding, ...(await sealContent(key, binding, text)) }
     },
   }
 }

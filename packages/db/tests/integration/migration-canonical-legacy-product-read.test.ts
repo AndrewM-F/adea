@@ -35,6 +35,8 @@ import { agents, channelParticipants, workspaceMemberships } from '../../src/sch
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 import { applyMigrationTail, canonicalChainFolders } from '../fixtures/canonical-chain'
 import { DRIZZLE_DIR, migrationsFolderBefore } from '../fixtures/cutover-rehearsal'
+import { migrateResealingLegacyBodies } from '../fixtures/legacy-body-reseal'
+import { sealedBody } from '../fixtures/sealed-body'
 import {
   canonicalUrl,
   createCanonicalDatabase,
@@ -116,7 +118,7 @@ function groupPost(
   text: string
 ) {
   return postGroupChannelMessage(database, workspaceId, channelId, principal, principal, {
-    message: { bodyText: text, idempotencyKey: `post-${crypto.randomUUID()}` },
+    message: { ...sealedBody(text), idempotencyKey: `post-${crypto.randomUUID()}` },
     mode: 'direct',
   })
 }
@@ -193,6 +195,23 @@ async function installSealedMessageBody(db: AgentHqDatabase): Promise<void> {
 }
 
 async function removeSealedMessageBody(db: AgentHqDatabase): Promise<void> {
+  // Before 0068 a body was plaintext, so the fixture's sealed posts go back to the text they carry.
+  await rowsOf(
+    db,
+    sql`update app.messages
+      set body_text = convert_from(
+        decode(
+          rpad(
+            translate(body_sealed->>'ciphertext', '-_', '+/'),
+            (length(body_sealed->>'ciphertext') + 3) / 4 * 4,
+            '='
+          ),
+          'base64'
+        ),
+        'UTF8'
+      )
+      where body_sealed is not null`
+  )
   await rowsOf(
     db,
     sql`alter table app.messages
@@ -306,7 +325,7 @@ async function snapshotUpgrade(upgrade: Fixture, seed: LegacyAudienceSeed): Prom
     removedAgentPublish: await settle(() =>
       rolledBack(db, (tx) =>
         createRuntimeResultMessage(tx, ws, active, seed.member, {
-          bodyText: 'mismatched agent publication',
+          bodySealed: sealedBody('mismatched agent publication', 'answer').bodySealed,
           executionRef: `exec-${crypto.randomUUID()}`,
           externalSessionRef: `session-${crypto.randomUUID()}`,
           idempotencyKey: `agent-probe-${crypto.randomUUID()}`,
@@ -622,7 +641,7 @@ describe.skipIf(!provisioned)(
         await rowsOf(fixture.migration.db, sql`drop table app.legacy_audience_quarantine`)
         await removeAddressedTurnGrantBinding(fixture.migration.db)
         await removeSealedMessageBody(fixture.migration.db)
-        await migrate(fixture.migration.db, { migrationsFolder: DRIZZLE_DIR })
+        await migrateResealingLegacyBodies(fixture.migration.db)
         const withdrawals = await rowsOf(
           db,
           sql`select withdrawn_admissions, withdrawn_audience_grants

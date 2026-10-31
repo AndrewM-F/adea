@@ -62,6 +62,8 @@ describe.skipIf(!connectionUrl)('lead identity additive migrations', () => {
       await client.unsafe(`alter table agents drop column if exists is_workspace_lead`)
       await client.unsafe(`alter table agents drop column if exists revision`)
       await client.unsafe(`alter table channels drop column if exists create_payload_hash`)
+      // Messages of this era still held plaintext bodies; 0070 later drops the column.
+      await client.unsafe(`alter table messages add column body_text text`)
       await client.unsafe(
         `create unique index channels_active_direct_agent_unique on channels (workspace_id, agent_id) where kind = 'direct_agent' and lifecycle_state = 'active'`
       )

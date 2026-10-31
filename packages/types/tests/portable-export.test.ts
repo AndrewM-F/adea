@@ -116,7 +116,17 @@ function fixture(): PortableWorkspaceExport {
       ],
       messages: [
         {
-          body: { kind: 'text', text: 'Plan the export.' },
+          body: {
+            kind: 'sealed',
+            sealed: {
+              workspaceId: 'cp-workspace',
+              messageId,
+              field: 'body',
+              ckv: 1,
+              nonce: 'AAAAAAAAAAAAAAAA',
+              ciphertext: 'UGxhbiB0aGUgZXhwb3J0Lg',
+            },
+          },
           channelId,
           channelOrder: 1,
           createdAt: at,
@@ -433,6 +443,17 @@ describe('portable workspace export contract', () => {
     bodyOnDeleted.content.messages[2]!.deletedAt = null
     expect(issuesOf(deletedWithBody).some((issue) => issue.code === 'invariant')).toBe(true)
     expect(issuesOf(bodyOnDeleted).some((issue) => issue.code === 'invariant')).toBe(true)
+  })
+
+  test('refuses a plaintext body, which a portable document never carries', () => {
+    const plaintext = clone(fixture())
+    ;(plaintext.content.messages[0] as Record<string, unknown>).body = {
+      kind: 'text',
+      text: 'Plan the export.',
+    }
+    expect(issuesOf(plaintext)).toContainEqual(
+      expect.objectContaining({ path: 'document.content.messages[0].body.kind' })
+    )
   })
 
   test('carries a sealed body as its ciphertext and binding, and refuses a malformed seal', () => {

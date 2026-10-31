@@ -324,19 +324,18 @@ export type PortableMessageSender =
   | Readonly<{ kind: 'system'; systemId: string }>
 
 /**
- * A message body. `text` is product-database plaintext, as it is stored in the
- * source. `sealed` is a body sealed under the source's content key, carried as
- * ciphertext with its binding; the document never holds a key that opens it.
- * `status` is a status the product recorded, such as a child's terminal state.
- * `content_ref` names a body that lives in the local authority and is never in
- * the document. `deleted` is a tombstone and carries no body at all.
+ * A message body. `sealed` is a body sealed under the source's content key,
+ * carried as ciphertext with its binding; the document never holds a key that
+ * opens it. `status` is a status the product recorded, such as a child's
+ * terminal state. `content_ref` names a body that lives in the local authority
+ * and is never in the document. `deleted` is a tombstone and carries no body at
+ * all. There is no plaintext body, so a document that carries one is refused.
  */
 export type PortableMessageBody =
   | Readonly<{ kind: 'content_ref'; contentRefId: string }>
   | Readonly<{ kind: 'deleted' }>
   | Readonly<{ kind: 'sealed'; sealed: SealedMessageBody }>
   | Readonly<{ kind: 'status'; status: MessageBodyStatus }>
-  | Readonly<{ kind: 'text'; text: string }>
 
 /**
  * A message. `channelOrder` is its 1-based position in its channel, in conversation order (the
@@ -555,14 +554,6 @@ const messageBodySpec = {
           role: { kind: 'text', max: 256, nonEmpty: true },
           state: { kind: 'enum', values: ['completed', 'failed', 'cancelled'] },
         },
-      },
-    },
-    text: {
-      kind: { kind: 'literal', value: 'text' },
-      text: {
-        kind: 'text',
-        max: PORTABLE_WORKSPACE_EXPORT_MAX_MESSAGE_TEXT_LENGTH,
-        nonEmpty: true,
       },
     },
   },

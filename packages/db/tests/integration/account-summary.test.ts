@@ -36,6 +36,7 @@ import {
   archiveWorkspace,
   createWorkspaceWithOwner,
 } from '../../src/workspaces'
+import { retryId, sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -119,9 +120,10 @@ describe.skipIf(!connectionUrl)('account workspace summaries', () => {
     sender: UserPrincipalRef,
     extra: Partial<Parameters<typeof createMessage>[4]> = {}
   ) {
+    const idempotencyKey = extra.idempotencyKey ?? crypto.randomUUID()
     return createMessage(connection.db, workspaceId, channelId, sender, {
-      bodyText: 'summary fixture',
-      idempotencyKey: crypto.randomUUID(),
+      ...sealedBody('summary fixture', 'body', retryId(channelId, idempotencyKey)),
+      idempotencyKey,
       sender,
       ...extra,
     })

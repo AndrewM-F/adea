@@ -162,7 +162,6 @@ export const messages = appSchema.table(
     senderUserId: uuid('sender_user_id').references(() => users.id, { onDelete: 'restrict' }),
     senderAgentId: uuid('sender_agent_id').references(() => agents.id, { onDelete: 'restrict' }),
     senderSystemId: text('sender_system_id'),
-    bodyText: text('body_text'),
     /**
      * A body sealed under the workspace content key, with the binding it opens under. Adea stores
      * it and never holds a key that opens it.
@@ -200,7 +199,7 @@ export const messages = appSchema.table(
     ),
     check(
       'messages_body_available_or_deleted',
-      sql`${table.deletedAt} is not null or ${table.bodyText} is not null or ${table.bodyContentRefId} is not null or ${table.bodySealed} is not null or ${table.bodyStatus} is not null`
+      sql`${table.deletedAt} is not null or ${table.bodyContentRefId} is not null or ${table.bodySealed} is not null or ${table.bodyStatus} is not null`
     ),
     index('messages_channel_order_idx').on(table.channelId, table.sequence),
     index('messages_workspace_thread_idx').on(
@@ -210,10 +209,6 @@ export const messages = appSchema.table(
       table.sequence
     ),
     index('messages_task_idx').on(table.workspaceId, table.taskId),
-    // The bodies the primary device still has to seal, in the order it pages them.
-    index('messages_unsealed_body_idx')
-      .on(table.workspaceId, table.sequence)
-      .where(sql`${table.bodyText} is not null and ${table.bodySealed} is null`),
   ]
 )
 

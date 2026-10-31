@@ -1,5 +1,6 @@
 import { createApiClient } from '@adea-ai/api-client'
 import { AlertTriangle, X } from 'lucide-solid'
+import { useQueryClient } from '@tanstack/solid-query'
 import {
   createEffect,
   createSignal,
@@ -136,9 +137,11 @@ export function ConventionalWorkspaceShell(props: {
   const sessionIdentity = () => settledData(controller.bootstrap)?.principal.userId
 
   createEffect(on(sessionIdentity, () => setSessionNoticeDismissed(false), { defer: true }))
+  const queryClient = useQueryClient()
 
   // Once this browser's relay is approved, the workspace's model connections come from its main
-  // machine, which holds the provider keys.
+  // machine, which holds the provider keys. Messages listed before the content key arrived are read
+  // again, so their sealed bodies open.
   createEffect(
     on([() => controller.workspaceId, sessionIdentity], ([workspaceId, userId]) => {
       if (!workspaceId || !userId) return
@@ -150,7 +153,14 @@ export function ConventionalWorkspaceShell(props: {
             (await controller.client.listWorkspaceMembers(workspaceId)).members,
             userId
           ),
-      }).catch(() => undefined)
+      })
+        .then((connected) => {
+          if (connected)
+            void queryClient.invalidateQueries({
+              queryKey: ['workspaces', workspaceId, 'channels'],
+            })
+        })
+        .catch(() => undefined)
     })
   )
 

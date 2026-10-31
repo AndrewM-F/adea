@@ -15,6 +15,7 @@ import {
   workspaces,
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const databaseUrl = process.env.DATABASE_URL
 
@@ -57,7 +58,7 @@ describe.skipIf(!databaseUrl)(
         topic.id,
         owner.principal,
         {
-          bodyText: 'Canonical question',
+          ...sealedBody('Canonical question', 'prompt'),
           idempotencyKey: crypto.randomUUID(),
         }
       )

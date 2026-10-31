@@ -9,6 +9,7 @@ import {
   listRecentLeadTurnsForChannel,
 } from '../../src/lead-turns'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedPrompt } from '../fixtures/sealed-body'
 
 // The Agent view's threads panel lists the turns each conversation started, newest first.
 const databaseUrl = process.env.DATABASE_URL
@@ -41,13 +42,13 @@ describe.skipIf(!databaseUrl)('recent lead turns in a channel', () => {
       { title: 'Recent', idempotencyKey: crypto.randomUUID() }
     )
     const intents: string[] = []
-    for (const bodyText of ['first', 'second', 'third']) {
+    for (const text of ['first', 'second', 'third']) {
       const admitted = await createLeadTurn(
         connection.db,
         workspace.id,
         topic.id,
         owner.principal,
-        { bodyText, idempotencyKey: crypto.randomUUID() }
+        { ...sealedPrompt(text), idempotencyKey: crypto.randomUUID() }
       )
       intents.push(admitted.leadTurn.intentId)
     }

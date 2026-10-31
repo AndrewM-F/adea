@@ -17,6 +17,7 @@ import { createTemporaryUserSession } from '../../src/identity'
 import { createLeadTurn, getLatestLeadTurnForChannel } from '../../src/lead-turns'
 import { readLeadTurnRuntime } from '../../src/lead-turn-runtime'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { ciphertextOf, sealedBody } from '../fixtures/sealed-body'
 
 // Control Plane #931, acceptance 5: persona, drafts and independent native sessions stay
 // usable while lead setup is blocked. A Control Plane readiness refusal stores nothing on the
@@ -57,7 +58,7 @@ describe.skipIf(!databaseUrl)(
         topic.id,
         owner.principal,
         {
-          bodyText: 'Saved question for a blocked lead',
+          ...sealedBody('Saved question for a blocked lead', 'prompt'),
           idempotencyKey: crypto.randomUUID(),
         }
       )
@@ -93,7 +94,9 @@ describe.skipIf(!databaseUrl)(
         messageId: f.admitted.message.id,
       })
       expect(state.messages.map((message) => message.id)).toEqual([f.admitted.message.id])
-      expect(state.messages[0]).toMatchObject({ bodyText: 'Saved question for a blocked lead' })
+      expect(state.messages[0]).toMatchObject({
+        bodySealed: { ciphertext: ciphertextOf('Saved question for a blocked lead') },
+      })
       expect(state.runtime ?? {}).not.toHaveProperty('selectionRef')
       expect(state.runtime ?? {}).not.toHaveProperty('runtimeSessionId')
     })
@@ -165,7 +168,7 @@ describe.skipIf(!databaseUrl)(
         f.topic.id,
         f.owner.principal,
         {
-          bodyText: 'Ask again with the customized lead',
+          ...sealedBody('Ask again with the customized lead', 'prompt'),
           idempotencyKey: crypto.randomUUID(),
         }
       )
@@ -200,7 +203,7 @@ describe.skipIf(!databaseUrl)(
         direct.id,
         f.owner.principal,
         {
-          bodyText: 'Work directly while the lead is blocked',
+          ...sealedBody('Work directly while the lead is blocked'),
           idempotencyKey: crypto.randomUUID(),
           sender: f.owner.principal,
         }

@@ -22,6 +22,7 @@ import {
   workspaceMemberships,
   workspaces,
 } from '../../../packages/db/src/schema'
+import { sealedMessage } from '../test/fixtures/sealed-body'
 
 // ---------------------------------------------------------------------------
 // Coverage class: deterministic fault injection into the real workspace
@@ -126,8 +127,9 @@ test.describe('the task board survives a transient workspace refetch failure', (
     bodyText: string,
     taskId?: string
   ): Promise<void> {
+    // Adea stores a chat body only sealed, as the sender's session wrote it.
     await createMessage(connection.db, workspaceId, channelId, sender, {
-      bodyText,
+      ...sealedMessage(bodyText),
       idempotencyKey: crypto.randomUUID(),
       sender,
       ...(taskId ? { taskId } : {}),
@@ -161,7 +163,7 @@ test.describe('the task board survives a transient workspace refetch failure', (
     )
 
     await openSignedInApp(page)
-    const row = page.getByRole('button', { name: /Board Resilience Lane/ })
+    const row = page.getByRole('button', { name: 'Board Resilience Lane', exact: true })
     await expect(row).toBeVisible()
     await row.click()
     const composer = page.getByRole('textbox', { name: 'Message' }).first()

@@ -6,7 +6,6 @@ export {
   workspaceInvitations,
   workspaceDeletions,
   workspaceMemberships,
-  workspaceContentMigrations,
   workspaceRole,
   workspaces,
 } from './workspaces'

@@ -1,7 +1,7 @@
 import '../../src/start/globals.css'
 import { AgentHqApiClient, ApiClientError, type ApiAddressedTurn } from '@adea-ai/api-client'
 import { AgentHqQueryProvider } from '@adea-ai/data'
-import type { AgentSummary, ChannelSummary, MessageSummary } from '@adea-ai/types'
+import type { AgentSummary, ChannelSummary, OpenedMessage } from '@adea-ai/types'
 import { createComponent, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { ConversationSurface } from '../../../../packages/workspace-ui/src/conversation-surface'
@@ -79,7 +79,7 @@ const json = (body: unknown, status = 200) =>
   Response.json(body, { headers: { 'cache-control': 'private, no-store' }, status })
 
 function build() {
-  const messages: MessageSummary[] = []
+  const messages: OpenedMessage[] = []
   const turns: ApiAddressedTurn[] = []
   const addressRequests = new Map<
     string,
@@ -100,10 +100,10 @@ function build() {
   let readerRevoked = false
   let addressGate: { promise: Promise<void>; release: () => void } | undefined
   const stamp = () => new Date(Date.now() + tick++).toISOString()
-  const message = (sender: MessageSummary['sender'], bodyText: string): MessageSummary => {
+  const message = (sender: OpenedMessage['sender'], bodyText: string): OpenedMessage => {
     sequence += 1
     const createdAt = stamp()
-    const created: MessageSummary = {
+    const created: OpenedMessage = {
       artifactIds: [],
       bodyText,
       channelId,
@@ -269,10 +269,11 @@ function build() {
       outcomes: [{ agentId: ariaId, status: 'pending', turnId: retained.id }],
     })
   }
+  // The stand-in answers as the client does: each body already opened on this device.
   client.listMessages = async () => ({ messages: [...messages] })
   // The message route's own rule: a repeated Idempotency-Key with the same payload answers the stored
   // message, and with a different payload is refused.
-  const stored = new Map<string, { fingerprint: string; message: MessageSummary }>()
+  const stored = new Map<string, { fingerprint: string; message: OpenedMessage }>()
   client.createMessage = async (_workspace, _channel, input) => {
     const sent = input.groupAddressRequest?.agentIds ?? []
     calls.mentions.push(sent)

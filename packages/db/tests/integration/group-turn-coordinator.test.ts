@@ -33,6 +33,7 @@ import {
 import { createTemporaryUserSession } from '../../src/identity'
 import * as schema from '../../src/schema'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
+import { retryId, sealedBody, sealedPrompt, textOf } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 const ISSUED = '2026-10-01T00:00:00.000Z'
@@ -123,7 +124,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
       owner,
       owner,
       {
-        message: { bodyText: 'please answer', idempotencyKey: crypto.randomUUID() },
+        message: { ...sealedBody('please answer'), idempotencyKey: crypto.randomUUID() },
         mode: 'direct',
       },
       { now: NOW }
@@ -190,7 +191,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
       )
       expect(first.status).toBe('claimed')
       const response = await createMessage(connection.db, f.workspace.id, f.channelId, f.owner, {
-        bodyText: 'echo answers',
+        ...sealedBody('echo answers'),
         idempotencyKey: crypto.randomUUID(),
         sender: { agentId: f.agent.id, kind: 'agent' },
       })
@@ -350,7 +351,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
       f.owner,
       { agentId: f.agent.id, kind: 'agent' },
       {
-        message: { bodyText: 'echo muses', idempotencyKey: crypto.randomUUID() },
+        message: { ...sealedBody('echo muses'), idempotencyKey: crypto.randomUUID() },
         mode: 'direct',
       },
       { now: NOW }
@@ -417,7 +418,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
       f.owner,
       f.owner,
       {
-        message: { bodyText: 'unrelated', idempotencyKey: crypto.randomUUID() },
+        message: { ...sealedBody('unrelated'), idempotencyKey: crypto.randomUUID() },
         mode: 'direct',
       },
       { now: NOW }
@@ -444,7 +445,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
       f.owner,
       { agentId: f.agent.id, kind: 'agent' },
       {
-        message: { bodyText: 'echo muses', idempotencyKey: crypto.randomUUID() },
+        message: { ...sealedBody('echo muses'), idempotencyKey: crypto.randomUUID() },
         mode: 'direct',
       },
       { now: NOW }
@@ -557,7 +558,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
     )
     expect(done.status).toBe('claimed')
     const response = await createMessage(connection.db, f.workspace.id, f.channelId, f.owner, {
-      bodyText: 'answered',
+      ...sealedBody('answered'),
       idempotencyKey: crypto.randomUUID(),
       sender: { agentId: f.agent.id, kind: 'agent' },
     })
@@ -621,7 +622,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
     ).rejects.toMatchObject({ name: 'AddressedTurnError', reason: 'turn_response_unbound' })
     // A human-authored message is not the claimed Agent's response.
     const humanNote = await createMessage(connection.db, f.workspace.id, f.channelId, f.owner, {
-      bodyText: 'owner note',
+      ...sealedBody('owner note'),
       idempotencyKey: crypto.randomUUID(),
       sender: f.owner,
     })
@@ -638,7 +639,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
     // A recorder without effective participation cannot publish.
     const stranger = await user('stranger')
     const response = await createMessage(connection.db, f.workspace.id, f.channelId, f.owner, {
-      bodyText: 'echo answers',
+      ...sealedBody('echo answers'),
       idempotencyKey: crypto.randomUUID(),
       sender: { agentId: f.agent.id, kind: 'agent' },
     })
@@ -702,7 +703,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
       owner,
       owner,
       {
-        message: { bodyText: 'please answer', idempotencyKey: crypto.randomUUID() },
+        message: { ...sealedBody('please answer'), idempotencyKey: crypto.randomUUID() },
         mode: 'direct',
       },
       { now: NOW }
@@ -732,11 +733,11 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
     expect(intentRow?.agentId).toBe(lead.id)
     expect(intentRow?.id).toBe(dispatched.intent.leadTurn.intentId)
     const [triggerRow] = await connection.db
-      .select({ bodyText: schema.messages.bodyText })
+      .select({ bodySealed: schema.messages.bodySealed })
       .from(schema.messages)
       .where(eq(schema.messages.id, trigger.id))
       .limit(1)
-    expect(triggerRow?.bodyText).toBe('please answer')
+    expect(textOf(triggerRow)).toBe('please answer')
     // Dispatch mints no human message: the count is unchanged.
     const messagesAfter = await connection.db
       .select({ id: schema.messages.id })
@@ -900,7 +901,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
       owner,
       owner,
       {
-        message: { bodyText: 'answer please', idempotencyKey: crypto.randomUUID() },
+        message: { ...sealedBody('answer please'), idempotencyKey: crypto.randomUUID() },
         mode: 'direct',
       },
       { now: NOW }
@@ -1051,7 +1052,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
     ).rejects.toMatchObject({ name: 'AddressedTurnError', reason: 'turn_cancel_unauthorized' })
     // A responded turn already has its response: cancellation is refused.
     const response = await createMessage(connection.db, f.workspace.id, f.channelId, f.owner, {
-      bodyText: 'echo answers',
+      ...sealedBody('echo answers'),
       idempotencyKey: crypto.randomUUID(),
       sender: { agentId: f.agent.id, kind: 'agent' },
     })
@@ -1178,7 +1179,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
     expect(intents).toHaveLength(0)
     // A late agent answer finds no live turn: convergent, unrecorded.
     const late = await createMessage(connection.db, f.workspace.id, f.channelId, f.owner, {
-      bodyText: 'too late',
+      ...sealedBody('too late'),
       idempotencyKey: crypto.randomUUID(),
       sender: { agentId: f.agent.id, kind: 'agent' },
     })
@@ -1213,7 +1214,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
       f.owner,
       f.owner,
       {
-        message: { bodyText: 'actually, never mind', idempotencyKey: crypto.randomUUID() },
+        message: { ...sealedBody('actually, never mind'), idempotencyKey: crypto.randomUUID() },
         mode: 'direct',
       },
       { now: NOW }
@@ -1230,7 +1231,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
     const again = await claimAddressedTurn(connection.db, f.workspace.id, f.owner, input)
     expect(again.status).toBe('duplicate')
     const response = await createMessage(connection.db, f.workspace.id, f.channelId, f.owner, {
-      bodyText: 'echo answers',
+      ...sealedBody('echo answers'),
       idempotencyKey: crypto.randomUUID(),
       sender: { agentId: f.agent.id, kind: 'agent' },
     })
@@ -1263,7 +1264,10 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
         f.channelId,
         f.owner,
         f.owner,
-        { message: { bodyText: 'hold on', idempotencyKey: key }, mode: 'direct' },
+        {
+          message: { ...sealedBody('hold on', 'body', retryId(key)), idempotencyKey: key },
+          mode: 'direct',
+        },
         { now: NOW }
       )
     const claim = () =>
@@ -1347,7 +1351,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
       channelId,
       owner,
       owner,
-      { message: { bodyText: 'ask', idempotencyKey: crypto.randomUUID() }, mode: 'direct' },
+      { message: { ...sealedBody('ask'), idempotencyKey: crypto.randomUUID() }, mode: 'direct' },
       { now: NOW }
     )
     const postLead = (key: string) =>
@@ -1357,7 +1361,10 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
         channelId,
         owner,
         owner,
-        { lead: { bodyText: 'lead it', idempotencyKey: key, mentions: [] }, mode: 'lead' },
+        {
+          lead: { ...sealedPrompt('lead it', retryId(key)), idempotencyKey: key, mentions: [] },
+          mode: 'lead',
+        },
         { now: NOW }
       )
     const claim = (revision: number) =>
@@ -1437,7 +1444,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
       owner,
       owner,
       {
-        message: { bodyText: 'please answer', idempotencyKey: crypto.randomUUID() },
+        message: { ...sealedBody('please answer'), idempotencyKey: crypto.randomUUID() },
         mode: 'direct',
       },
       { now: NOW }
@@ -1544,7 +1551,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
       f.owner,
       f.owner,
       {
-        message: { bodyText: 'newer human input', idempotencyKey: crypto.randomUUID() },
+        message: { ...sealedBody('newer human input'), idempotencyKey: crypto.randomUUID() },
         mode: 'direct',
       },
       { now: NOW }
@@ -1618,7 +1625,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
         f.owner,
         f.owner,
         {
-          message: { bodyText: 'newer human input', idempotencyKey: crypto.randomUUID() },
+          message: { ...sealedBody('newer human input'), idempotencyKey: crypto.randomUUID() },
           mode: 'direct',
         },
         { now: NOW }
@@ -1669,7 +1676,7 @@ describe.skipIf(!connectionUrl)('durable addressed agent turns', () => {
             f.owner,
             {
               message: {
-                bodyText: `race ${round}`,
+                ...sealedBody(`race ${round}`),
                 idempotencyKey: crypto.randomUUID(),
               },
               mode: 'direct',

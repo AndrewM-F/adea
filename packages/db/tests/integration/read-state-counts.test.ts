@@ -38,6 +38,7 @@ import {
   workspaces,
 } from '../../src/schema'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 const READ_STATE_GATE_TIMEOUT_MS = 5_000
@@ -246,7 +247,7 @@ describe.skipIf(!connectionUrl)('read state unread counts', () => {
     extra: Partial<Parameters<typeof createMessage>[4]> = {}
   ) {
     return createMessage(connection.db, workspaceId, channelId, sender, {
-      bodyText: 'read counts fixture',
+      ...sealedBody('read counts fixture'),
       idempotencyKey: crypto.randomUUID(),
       sender,
       ...extra,
@@ -656,7 +657,7 @@ describe.skipIf(!connectionUrl)('read state unread counts', () => {
       await waitForReadStateUpsert(gate.entered, staleWrite)
 
       const second = await createMessage(secondConnection.db, workspaceId, channelId, owner, {
-        bodyText: 'newer channel frontier',
+        ...sealedBody('newer channel frontier'),
         idempotencyKey: crypto.randomUUID(),
         sender: owner,
       })
@@ -734,7 +735,7 @@ describe.skipIf(!connectionUrl)('read state unread counts', () => {
       await waitForReadStateUpsert(gate.entered, staleWrite)
 
       const secondReply = await createMessage(secondConnection.db, workspaceId, channelId, owner, {
-        bodyText: 'newer thread frontier',
+        ...sealedBody('newer thread frontier'),
         idempotencyKey: crypto.randomUUID(),
         replyToMessageId: root.id,
         sender: owner,

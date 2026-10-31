@@ -36,6 +36,7 @@ import { createTask } from '../../src/tasks'
 import { createWorkspaceInvitation } from '../../src/workspace-invitations'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 import { migrationSnapshotFamilies } from '@adea-ai/types'
+import { sealedBody } from '../fixtures/sealed-body'
 
 // Capture proofs against a disposable PostgreSQL instance dedicated to this
 // run: scripts/test-integration.mjs provisions a throwaway postgres container
@@ -166,7 +167,7 @@ async function buildFixture(connection: DatabaseConnection) {
     title: 'Capture channel',
   })
   const message = await createMessage(connection.db, workspace.id, channel.id, owner.principal, {
-    bodyText: 'capture-private-message-body',
+    ...sealedBody('capture-private-message-body'),
     idempotencyKey: `capture-message-${suffix}`,
     sender: owner.principal,
   })

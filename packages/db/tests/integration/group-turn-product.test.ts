@@ -31,6 +31,7 @@ import {
 import * as schema from '../../src/schema'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
 import { sealedAnswer } from '../fixtures/sealed-answer'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 const ISSUED = '2026-10-01T00:00:00.000Z'
@@ -130,14 +131,14 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       now: NOW,
       title: 'Group',
     })
-    const post = (sender: UserPrincipalRef, bodyText: string) =>
+    const post = (sender: UserPrincipalRef, text: string) =>
       postGroupChannelMessage(
         connection.db,
         workspace.id,
         channelId,
         sender,
         sender,
-        { message: { bodyText, idempotencyKey: crypto.randomUUID() }, mode: 'direct' },
+        { message: { ...sealedBody(text), idempotencyKey: crypto.randomUUID() }, mode: 'direct' },
         { now: NOW }
       )
     const trigger = await post(owner, 'please answer')
@@ -191,7 +192,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       const missingAgent = crypto.randomUUID()
       const request = {
         message: {
-          bodyText: 'Please review',
+          ...sealedBody('Please review'),
           idempotencyKey: crypto.randomUUID(),
           groupAddressRequest: {
             schemaVersion: 'group-address/v1' as const,
@@ -323,7 +324,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
             {
               mode: 'direct',
               message: {
-                bodyText: 'atomic',
+                ...sealedBody('atomic'),
                 idempotencyKey: crypto.randomUUID(),
                 groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
               },
@@ -529,7 +530,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       {
         mode: 'direct',
         message: {
-          bodyText: 'review',
+          ...sealedBody('review'),
           idempotencyKey: crypto.randomUUID(),
           groupAddressRequest: {
             schemaVersion: 'group-address/v1',
@@ -584,7 +585,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       {
         mode: 'direct',
         message: {
-          bodyText: 'review',
+          ...sealedBody('review'),
           idempotencyKey: crypto.randomUUID(),
           groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
         },
@@ -639,7 +640,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       {
         mode: 'direct',
         message: {
-          bodyText: 'review',
+          ...sealedBody('review'),
           idempotencyKey: crypto.randomUUID(),
           groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
         },
@@ -693,7 +694,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
           {
             mode: 'direct',
             message: {
-              bodyText: 'expiry',
+              ...sealedBody('expiry'),
               idempotencyKey,
               groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
             },
@@ -738,7 +739,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       {
         mode: 'direct',
         message: {
-          bodyText: 'expiry',
+          ...sealedBody('expiry'),
           idempotencyKey: crypto.randomUUID(),
           groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
         },
@@ -770,7 +771,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
       {
         mode: 'direct',
         message: {
-          bodyText: 'review',
+          ...sealedBody('review'),
           idempotencyKey: crypto.randomUUID(),
           groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
         },
@@ -869,7 +870,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
         {
           mode: 'direct',
           message: {
-            bodyText: 'please review',
+            ...sealedBody('please review'),
             idempotencyKey: crypto.randomUUID(),
             groupAddressRequest: { schemaVersion: 'group-address/v1', agentIds: [f.lead.id] },
           },
@@ -957,7 +958,7 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
         f.owner,
         { agentId: f.helper.id, kind: 'agent' },
         {
-          message: { bodyText: 'helper muses', idempotencyKey: crypto.randomUUID() },
+          message: { ...sealedBody('helper muses'), idempotencyKey: crypto.randomUUID() },
           mode: 'direct',
         },
         { now: NOW }

@@ -59,7 +59,8 @@ const run = randomBytes(6).toString('hex')
 const future = () => new Date(Date.now() + 60 * 60 * 1000)
 
 // Each canary names one value that must never leave the source (sealed plaintext, the content
-// key, session credentials) or one that must reach exactly its audience (the private plaintext).
+// key, session credentials). Every chat body is sealed; the private body's ciphertext must reach
+// exactly its audience.
 const contentKey = randomBytes(32)
 const canary = {
   contentKey: contentKey.toString('base64url'),
@@ -80,6 +81,9 @@ const secrets = [
   canary.contentKeyHex,
   canary.sealedPlaintext,
   canary.sealedPrivatePlaintext,
+  canary.privateText,
+  canary.publicText,
+  canary.replyText,
   canary.ownerCredential,
   canary.participantCredential,
   canary.outsiderCredential,
@@ -107,6 +111,12 @@ function seal(
     nonce: nonce.toString('base64url'),
     workspaceId: binding.workspaceId,
   }
+}
+
+/** A chat body as the session sends it, sealed for its message in this workspace. */
+function sealedText(text: string, workspaceId: string) {
+  const id = randomUUID()
+  return { id, bodySealed: seal(text, { field: 'body', messageId: id, workspaceId }) }
 }
 
 function scratchNameFor() {
@@ -157,6 +167,9 @@ describe('portable export and restore with sealed message bodies', () => {
   let laneId = ''
   let privateGroupId = ''
   let sealedPromptId = ''
+  let publicSeal: ReturnType<typeof sealedText>
+  let replySeal: ReturnType<typeof sealedText>
+  let privateSeal: ReturnType<typeof sealedText>
   let sealedPrivateId = ''
   let replyId = ''
   let owner: Awaited<ReturnType<typeof createTemporaryUserSession>>
@@ -212,8 +225,9 @@ describe('portable export and restore with sealed message bodies', () => {
         member: { userId: member.principal.userId },
         workspaceId,
       })
+    publicSeal = sealedText(canary.publicText, workspaceId)
     await createMessage(source.db, workspaceId, laneId, owner.principal, {
-      bodyText: canary.publicText,
+      ...publicSeal,
       idempotencyKey: `sealed-public-${run}`,
       sender: { kind: 'user', userId: owner.principal.userId },
     })
@@ -229,10 +243,11 @@ describe('portable export and restore with sealed message bodies', () => {
       idempotencyKey: `sealed-prompt-${run}`,
       sender: { kind: 'user', userId: owner.principal.userId },
     })
+    replySeal = sealedText(canary.replyText, workspaceId)
     const [reply] = await source.db
       .insert(messages)
       .values({
-        bodyText: canary.replyText,
+        ...replySeal,
         channelId: laneId,
         createPayloadHash: 'a'.repeat(64),
         idempotencyKey: `sealed-reply-${run}`,
@@ -264,8 +279,9 @@ describe('portable export and restore with sealed message bodies', () => {
         member: { userId: member.principal.userId },
         workspaceId,
       })
+    privateSeal = sealedText(canary.privateText, workspaceId)
     await source.db.insert(messages).values({
-      bodyText: canary.privateText,
+      ...privateSeal,
       channelId: privateGroupId,
       createPayloadHash: 'b'.repeat(64),
       idempotencyKey: `sealed-private-text-${run}`,
@@ -348,14 +364,14 @@ describe('portable export and restore with sealed message bodies', () => {
       expect(verdict.ok).toBe(true)
       expect(portableContentDigest(bundle.content)).toBe(bundle.contentDigest.value)
     }
-    const texts = ownerBundle.content.messages.flatMap((message) =>
-      message.body.kind === 'text' ? [message.body.text] : []
+    const ciphertexts = ownerBundle.content.messages.flatMap((message) =>
+      message.body.kind === 'sealed' ? [message.body.sealed.ciphertext] : []
     )
-    expect(texts).toContain(canary.publicText)
-    expect(texts).toContain(canary.replyText)
-    expect(texts).toContain(canary.privateText)
+    expect(ciphertexts).toContain(publicSeal.bodySealed.ciphertext)
+    expect(ciphertexts).toContain(replySeal.bodySealed.ciphertext)
+    expect(ciphertexts).toContain(privateSeal.bodySealed.ciphertext)
     // No message leaves with an empty body standing in for a sealed one.
-    expect(texts.every((text) => text.length > 0)).toBe(true)
+    expect(ciphertexts.every((ciphertext) => ciphertext.length > 0)).toBe(true)
   })
 
   test('a sealed body exports as its ciphertext and binding, byte-identical, with its links kept', () => {
@@ -369,7 +385,7 @@ describe('portable export and restore with sealed message bodies', () => {
     expect(onWire?.kind === 'sealed' && onWire.sealed.ciphertext).toBe(sealedPrompt.ciphertext)
     expect(onWire?.kind === 'sealed' && onWire.sealed.nonce).toBe(sealedPrompt.nonce)
     const reply = ownerBundle.content.messages.find(({ messageId }) => messageId === replyId)
-    expect(reply?.body).toEqual({ kind: 'text', text: canary.replyText })
+    expect(reply?.body).toEqual({ kind: 'sealed', sealed: replySeal.bodySealed })
     expect(reply?.replyToMessageId).toBe(sealedPromptId)
     expect(reply?.threadRootMessageId).toBe(sealedPromptId)
   })
@@ -383,12 +399,12 @@ describe('portable export and restore with sealed message bodies', () => {
 
   test('the private audience reaches its members only: a member outside it receives neither the group, its text nor its sealed message', () => {
     for (const bundle of [ownerBundle, participantBundle]) {
-      expect(JSON.stringify(bundle)).toContain(canary.privateText)
+      expect(JSON.stringify(bundle)).toContain(privateSeal.bodySealed.ciphertext)
       expect(bundle.content.channels.map(({ channelId }) => channelId)).toContain(privateGroupId)
     }
     const outsiderText = JSON.stringify(outsiderBundle)
-    expect(outsiderText).toContain(canary.publicText)
-    expect(outsiderText).not.toContain(canary.privateText)
+    expect(outsiderText).toContain(publicSeal.bodySealed.ciphertext)
+    expect(outsiderText).not.toContain(privateSeal.bodySealed.ciphertext)
     expect(outsiderText).not.toContain(privateGroupId)
     expect(outsiderText).not.toContain(sealedPrivateId)
     // The private sealed message is outside this reader's audience, so its envelope is too.
@@ -438,18 +454,16 @@ describe('portable export and restore with sealed message bodies', () => {
 
   test('the restored sealed bodies are the source ciphertext, unchanged, and still serve to their audience', async () => {
     const rows = await destination!.db
-      .select({ bodySealed: messages.bodySealed, bodyText: messages.bodyText, id: messages.id })
+      .select({ bodySealed: messages.bodySealed, id: messages.id })
       .from(messages)
       .where(eq(messages.workspaceId, workspaceId))
     const byId = new Map(rows.map((row) => [row.id, row]))
     expect(byId.get(sealedPromptId)).toEqual({
       bodySealed: sealedPrompt,
-      bodyText: null,
       id: sealedPromptId,
     })
     expect(byId.get(sealedPrivateId)).toEqual({
       bodySealed: sealedPrivate,
-      bodyText: null,
       id: sealedPrivateId,
     })
     const served = await listMessagesForUser(destination!.db, workspaceId, laneId, owner.principal)
@@ -462,7 +476,7 @@ describe('portable export and restore with sealed message bodies', () => {
     const dump = await dumpAppSchema(destination!)
     for (const value of secrets) expect(dump).not.toContain(value)
     // The private text reached the destination only because the owner, its member, restored it.
-    expect(dump).toContain(canary.privateText)
+    expect(dump).toContain(privateSeal.bodySealed.ciphertext)
     const memberships = await destination!.db
       .select({ role: workspaceMemberships.role, userId: workspaceMemberships.userId })
       .from(workspaceMemberships)

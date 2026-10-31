@@ -512,6 +512,13 @@
       "when": 1793454318915,
       "tag": "0072_device_lead_profile_pin",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1793460000000,
+      "tag": "0073_drop_message_body_text",
+      "breakpoints": true
     }
   ]
 }

@@ -32,6 +32,7 @@ import {
 } from '../../src/schema'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
 import * as schema from '../../src/schema'
+import { sealedBody, textOf } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 const run = randomBytes(6).toString('hex')
@@ -318,11 +319,11 @@ describe.skipIf(!connectionUrl)('portable export bounds channel materialization'
     return task!.id
   }
 
-  async function insertBoundMessage(bodyText: string, idempotencyKey: string): Promise<string> {
+  async function insertBoundMessage(text: string, idempotencyKey: string): Promise<string> {
     const [message] = await db
       .insert(messages)
       .values({
-        bodyText,
+        ...sealedBody(text),
         channelId: visibleControlChannelId,
         createPayloadHash: 'b'.repeat(64),
         idempotencyKey,
@@ -688,24 +689,31 @@ describe.skipIf(!connectionUrl)('portable export bounds channel materialization'
     }
   }, 180_000)
 
-  test('message bodies at the exact and near byte boundary are complete; one over-budget row is refused', async () => {
+  test('sealed message bodies at the exact and near byte boundary are complete; one over-budget row is refused', async () => {
     const messageId = await insertBoundMessage('boundary seed', 'portable-body-bound-' + run)
+    // A seal whose compact JSON is exactly `bytes` long, so the bound is measured as the document
+    // encodes it.
+    const sealOfSize = (bytes: number) => {
+      const { bodySealed } = sealedBody('', 'body', messageId)
+      const overhead = portableJsonUtf8ByteLength(bodySealed)
+      return { ...bodySealed, ciphertext: 'x'.repeat(bytes - overhead) }
+    }
     try {
-      const initialPages: { bodyTextByteBudget: number }[] = []
+      const initialPages: { bodyByteBudget: number }[] = []
       await exportPortableWorkspace(db, {
         hooks: { afterMessagePage: (page) => initialPages.push(page) },
         principal: { kind: 'user', userId: ownerUserId! },
         workspaceId: workspaceId!,
       })
-      const bodyTextByteBudget = initialPages[0]!.bodyTextByteBudget
+      const bodyByteBudget = initialPages[0]!.bodyByteBudget
 
       for (const offset of [-1, 0]) {
-        const bodyText = 'x'.repeat(bodyTextByteBudget + offset - 2)
-        await db.update(messages).set({ bodyText }).where(eq(messages.id, messageId))
+        const bodySealed = sealOfSize(bodyByteBudget + offset)
+        await db.update(messages).set({ bodySealed }).where(eq(messages.id, messageId))
         const projections: {
-          bodyTextByteBudget: number
-          bodyTextJsonBytes: number
-          withheldBodyTextRows: number
+          bodyByteBudget: number
+          bodyJsonBytes: number
+          withheldBodyRows: number
         }[] = []
         const outcome = await exportPortableWorkspace(db, {
           hooks: { afterMessagePage: (page) => projections.push(page) },
@@ -718,18 +726,20 @@ describe.skipIf(!connectionUrl)('portable export bounds channel materialization'
 
         expect(outcome).toBe('too_large')
         expect(projections).toHaveLength(1)
-        expect(projections[0]!.bodyTextByteBudget).toBe(bodyTextByteBudget)
-        expect(projections[0]!.bodyTextJsonBytes).toBe(portableJsonUtf8ByteLength(bodyText))
-        expect(projections[0]!.bodyTextJsonBytes).toBe(bodyTextByteBudget + offset)
-        expect(projections[0]!.withheldBodyTextRows).toBe(0)
+        expect(projections[0]!.bodyByteBudget).toBe(bodyByteBudget)
+        expect(projections[0]!.bodyJsonBytes).toBe(portableJsonUtf8ByteLength(bodySealed))
+        expect(projections[0]!.bodyJsonBytes).toBe(bodyByteBudget + offset)
+        expect(projections[0]!.withheldBodyRows).toBe(0)
       }
 
-      const oversizedBody = 'x'.repeat(bodyTextByteBudget - 1)
-      await db.update(messages).set({ bodyText: oversizedBody }).where(eq(messages.id, messageId))
+      await db
+        .update(messages)
+        .set({ bodySealed: sealOfSize(bodyByteBudget + 1) })
+        .where(eq(messages.id, messageId))
       const projections: {
-        bodyTextByteBudget: number
-        bodyTextJsonBytes: number
-        withheldBodyTextRows: number
+        bodyByteBudget: number
+        bodyJsonBytes: number
+        withheldBodyRows: number
       }[] = []
       const outcome = await exportPortableWorkspace(db, {
         hooks: { afterMessagePage: (page) => projections.push(page) },
@@ -742,20 +752,19 @@ describe.skipIf(!connectionUrl)('portable export bounds channel materialization'
 
       expect(outcome).toBe('too_large')
       expect(projections).toHaveLength(1)
-      expect(projections[0]!.withheldBodyTextRows).toBe(1)
-      expect(projections[0]!.bodyTextJsonBytes).toBe(0)
+      expect(projections[0]!.withheldBodyRows).toBe(1)
+      expect(projections[0]!.bodyJsonBytes).toBe(0)
     } finally {
       await db.delete(messages).where(eq(messages.id, messageId))
     }
   }, 180_000)
 
-  test('message bodies preserve multibyte UTF-8 text without truncation', async () => {
-    const bodyText = 'Message body ' + '漢字🧪🚀'.repeat(1_024)
-    const messageId = await insertBoundMessage(bodyText, 'portable-body-utf8-' + run)
+  test('a sealed message body exports as its exact seal, measured as the document encodes it', async () => {
+    const messageId = await insertBoundMessage('Message body', 'portable-body-sealed-' + run)
     const pageProjections: {
-      bodyTextByteBudget: number
-      bodyTextJsonBytes: number
-      withheldBodyTextRows: number
+      bodyByteBudget: number
+      bodyJsonBytes: number
+      withheldBodyRows: number
     }[] = []
     try {
       const document = await exportPortableWorkspace(db, {
@@ -766,11 +775,16 @@ describe.skipIf(!connectionUrl)('portable export bounds channel materialization'
       const exportedMessage = document.content.messages.find(
         (message) => message.messageId === messageId
       )
+      const [stored] = await db
+        .select({ bodySealed: messages.bodySealed })
+        .from(messages)
+        .where(eq(messages.id, messageId))
 
-      expect(exportedMessage?.body).toEqual({ kind: 'text', text: bodyText })
+      expect(exportedMessage?.body).toEqual({ kind: 'sealed', sealed: stored!.bodySealed! })
+      expect(textOf({ bodySealed: stored!.bodySealed })).toBe('Message body')
       expect(pageProjections).toHaveLength(1)
-      expect(pageProjections[0]!.bodyTextJsonBytes).toBe(portableJsonUtf8ByteLength(bodyText))
-      expect(pageProjections[0]!.withheldBodyTextRows).toBe(0)
+      expect(pageProjections[0]!.bodyJsonBytes).toBe(portableJsonUtf8ByteLength(stored!.bodySealed))
+      expect(pageProjections[0]!.withheldBodyRows).toBe(0)
     } finally {
       await db.delete(messages).where(eq(messages.id, messageId))
     }

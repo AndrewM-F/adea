@@ -45,6 +45,7 @@ import { eq } from 'drizzle-orm'
 
 import { portableWorkspaceExportResponse } from '../../src/server/portable-workspace-request'
 import type { WorkspacePrincipalResolution } from '../../src/server/workspace-principal'
+import { sealedMessage, textOf } from '../fixtures/sealed-body'
 
 type Session = Awaited<ReturnType<typeof createTemporaryUserSession>>
 
@@ -92,7 +93,11 @@ async function servedBodies(response: Response, channelId: string): Promise<stri
   const bundle = (await response.json()) as PortableWorkspaceExport
   return bundle.content.messages
     .filter((message) => message.channelId === channelId)
-    .map((message) => (message.body.kind === 'text' ? message.body.text : message.body.kind))
+    .map((message) =>
+      message.body.kind === 'sealed'
+        ? textOf({ bodySealed: message.body.sealed })
+        : message.body.kind
+    )
 }
 
 describe('mid-export revocation through the export API', () => {
@@ -151,7 +156,7 @@ describe('mid-export revocation through the export API', () => {
   ) {
     for (let index = 0; index < MESSAGES; index += 1)
       await createMessage(connection.db, workspaceId, channelId, owner.principal, {
-        bodyText: `${marker} message ${index}`,
+        ...sealedMessage(`${marker} message ${index}`),
         idempotencyKey: `${marker}-${index}`,
         sender: owner.principal,
       })

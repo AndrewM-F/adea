@@ -56,6 +56,7 @@ import {
   createWorkspaceWithOwner,
   removeWorkspaceMembership,
 } from '../../src/workspaces'
+import { ciphertextOf, sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -284,12 +285,12 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
           .returning()
       )[0]!
     const m1 = await message({
-      bodyText: canary.publicText,
+      ...sealedBody(canary.publicText),
       channelId: general.id,
       idempotencyKey: 'm1',
     })
     const m2 = await message({
-      bodyText: 'Agent reply',
+      ...sealedBody('Agent reply'),
       channelId: general.id,
       idempotencyKey: 'm2',
       replyToMessageId: m1.id,
@@ -299,7 +300,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       threadRootMessageId: m1.id,
     })
     const m3 = await message({
-      bodyText: 'Member note',
+      ...sealedBody('Member note'),
       channelId: general.id,
       idempotencyKey: 'm3',
       senderUserId: member.principal.userId,
@@ -311,7 +312,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       workspaceId,
     })
     await message({
-      bodyText: canary.deletedText,
+      ...sealedBody(canary.deletedText),
       channelId: general.id,
       deletedAt: new Date(),
       idempotencyKey: 'm4',
@@ -352,25 +353,23 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       channelId: general.id,
       idempotencyKey: 'm5',
       bodyContentRefId: crMessage!.id,
-      bodyText: null,
     })
     await message({
       channelId: general.id,
       idempotencyKey: 'm6',
       bodyContentRefId: crDeleted!.id,
-      bodyText: null,
     })
     await message({
-      bodyText: canary.privateText,
+      ...sealedBody(canary.privateText),
       channelId: privateGroup.id,
       idempotencyKey: 'p1',
     })
     const b1 = await message({
-      bodyText: canary.membersText,
+      ...sealedBody(canary.membersText),
       channelId: membersLane.id,
       idempotencyKey: 'b1',
     })
-    await message({ bodyText: 'Direct message', channelId: direct.id, idempotencyKey: 'd1' })
+    await message({ ...sealedBody('Direct message'), channelId: direct.id, idempotencyKey: 'd1' })
 
     const [tA] = await db
       .insert(tasks)
@@ -559,8 +558,8 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       [fixture.owner.principal.userId, fixture.member.principal.userId].toSorted()
     )
     const serialized = JSON.stringify(document)
-    expect(serialized).not.toContain(canary.privateText)
-    expect(serialized).not.toContain(canary.membersText)
+    expect(serialized).not.toContain(ciphertextOf(canary.privateText))
+    expect(serialized).not.toContain(ciphertextOf(canary.membersText))
     expect(serialized).not.toContain(canary.hiddenTask)
     expect(serialized).not.toContain(fixture.outsider.principal.userId)
     expect(serialized).not.toContain(fixture.projectB.id)
@@ -679,7 +678,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     )
     const serialized = JSON.stringify(document)
     expect(serialized).not.toContain(fixture.channels.privateGroup.id)
-    expect(serialized).not.toContain(canary.privateText)
+    expect(serialized).not.toContain(ciphertextOf(canary.privateText))
   })
 
   test('denies an outsider, and a removed member loses access until re-added', async () => {
@@ -742,7 +741,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     expect(joined.content.channels.map((channel) => channel.channelId)).toContain(
       fixture.channels.privateGroup.id
     )
-    expect(JSON.stringify(joined)).toContain(canary.privateText)
+    expect(JSON.stringify(joined)).toContain(ciphertextOf(canary.privateText))
 
     await withdrawGroupUser(db, {
       channelId: fixture.channels.privateGroup.id,
@@ -755,7 +754,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     expect(removed.content.channels.map((channel) => channel.channelId)).not.toContain(
       fixture.channels.privateGroup.id
     )
-    expect(JSON.stringify(removed)).not.toContain(canary.privateText)
+    expect(JSON.stringify(removed)).not.toContain(ciphertextOf(canary.privateText))
   })
 
   test('a group member who joined after earlier history never receives it, and the founder does', async () => {
@@ -773,7 +772,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     })
     const afterJoin = 'Said after the member joined'
     await db.insert(messages).values({
-      bodyText: afterJoin,
+      ...sealedBody(afterJoin),
       channelId: groupId,
       createPayloadHash: 'c'.repeat(64),
       idempotencyKey: `after-join-${run}`,
@@ -790,12 +789,12 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       principal: fixture.member.principal,
       workspaceId: fixture.workspaceId,
     })
-    expect(JSON.stringify(founder)).toContain(canary.privateText)
-    expect(JSON.stringify(founder)).toContain(afterJoin)
+    expect(JSON.stringify(founder)).toContain(ciphertextOf(canary.privateText))
+    expect(JSON.stringify(founder)).toContain(ciphertextOf(afterJoin))
     // The channel is theirs, but the history before their join point stays unshared.
     expect(joiner.content.channels.map((channel) => channel.channelId)).toContain(groupId)
-    expect(JSON.stringify(joiner)).toContain(afterJoin)
-    expect(JSON.stringify(joiner)).not.toContain(canary.privateText)
+    expect(JSON.stringify(joiner)).toContain(ciphertextOf(afterJoin))
+    expect(JSON.stringify(joiner)).not.toContain(ciphertextOf(canary.privateText))
     // The export is exactly what the product reader serves that member.
     const served = await listMessagesForUser(
       db,
@@ -840,7 +839,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       workspaceId: fixture.workspaceId,
     })
     expect(after.content.channels.map((channel) => channel.channelId)).not.toContain(groupId)
-    expect(JSON.stringify(after)).not.toContain(canary.privateText)
+    expect(JSON.stringify(after)).not.toContain(ciphertextOf(canary.privateText))
   })
 
   test('a group whose authorization records exceed the export bound is refused as too large', async () => {
@@ -969,7 +968,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       canary.artifactLocator,
       canary.provenance,
       canary.executionRef,
-      canary.deletedText,
+      ciphertextOf(canary.deletedText),
       'NONCECANARY000AA',
       fixture.artifact.id,
       fixture.outsider.principal.userId,
@@ -1092,7 +1091,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       .select()
       .from(messages)
       .where(eq(messages.workspaceId, fixture.workspaceId))
-    expect(stored.some((row) => row.bodyText?.includes(canary.deletedText))).toBe(false)
+    expect(JSON.stringify(stored)).not.toContain(ciphertextOf(canary.deletedText))
 
     // A second import of the same bundle is refused: the workspace now exists.
     const again = await importPortableWorkspace(db, { bundle, importer: importer.principal }).catch(
@@ -1224,11 +1223,29 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     const importer = { kind: 'user' as const, userId: fixture.outsider.principal.userId }
 
     const tampered = structuredClone(bundle) as PortableWorkspaceExport
-    const textMessage = tampered.content.messages.find((message) => message.body.kind === 'text')
-    expect(textMessage).toBeDefined()
-    ;(textMessage!.body as { text: string }).text = 'Edited after export'
+    const sealedMessage = tampered.content.messages.find(
+      (message) => message.body.kind === 'sealed'
+    )
+    expect(sealedMessage).toBeDefined()
+    ;(sealedMessage!.body as { sealed: { ciphertext: string } }).sealed.ciphertext =
+      ciphertextOf('Edited after export')
     expect(await importOutcome(importPortableWorkspace(db, { bundle: tampered, importer }))).toBe(
       'digest_mismatch'
+    )
+
+    // A plaintext body is refused even under a matching digest: a portable body is sealed.
+    const plaintext = structuredClone(bundle) as PortableWorkspaceExport
+    const opened = plaintext.content.messages.find((message) => message.body.kind === 'sealed')!
+    ;(opened as { body: unknown }).body = { kind: 'text', text: 'Opened before export' }
+    const resealed = {
+      ...plaintext,
+      contentDigest: {
+        algorithm: 'sha256' as const,
+        value: portableContentDigest(plaintext.content),
+      },
+    }
+    expect(await importOutcome(importPortableWorkspace(db, { bundle: resealed, importer }))).toBe(
+      'invalid_document'
     )
 
     const renamed = structuredClone(bundle) as PortableWorkspaceExport
@@ -1341,7 +1358,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     expect(withGrant.content.projects.map((project) => project.projectId)).toContain(
       fixture.projectB.id
     )
-    expect(JSON.stringify(withGrant)).toContain(canary.membersText)
+    expect(JSON.stringify(withGrant)).toContain(ciphertextOf(canary.membersText))
 
     await db.delete(projectMembers).where(eq(projectMembers.id, granted[0]!.id))
     const withoutGrant = await exportPortableWorkspace(db, {
@@ -1351,7 +1368,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     expect(withoutGrant.content.projects.map((project) => project.projectId)).not.toContain(
       fixture.projectB.id
     )
-    expect(JSON.stringify(withoutGrant)).not.toContain(canary.membersText)
+    expect(JSON.stringify(withoutGrant)).not.toContain(ciphertextOf(canary.membersText))
   })
 
   test('an archived project leaves the export with its channel, tasks and messages', async () => {
@@ -1377,7 +1394,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     const archivedText = `ARCHIVED-PROJECT-CANARY-${run}`
     const taskTitle = `ARCHIVED-TASK-CANARY-${run}`
     await createMessage(db, workspace.id, channel.id, owner.principal, {
-      bodyText: archivedText,
+      ...sealedBody(archivedText),
       idempotencyKey: `portable-archive-message-${run}`,
       sender: owner.principal,
     })
@@ -1394,7 +1411,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       workspaceId: workspace.id,
     })
     expect(before.content.projects.map((row) => row.projectId)).toContain(project.id)
-    expect(JSON.stringify(before)).toContain(archivedText)
+    expect(JSON.stringify(before)).toContain(ciphertextOf(archivedText))
 
     await archiveProject(db, workspace.id, project.id, owner.principal)
     const after = await exportPortableWorkspace(db, {
@@ -1406,7 +1423,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     const serialized = JSON.stringify(after)
     expect(serialized).not.toContain(project.id)
     expect(serialized).not.toContain(channel.id)
-    expect(serialized).not.toContain(archivedText)
+    expect(serialized).not.toContain(ciphertextOf(archivedText))
     expect(serialized).not.toContain(taskTitle)
     expect(after.exclusions.map((exclusion) => exclusion.class)).toContain('archived_projects')
   })
@@ -1448,7 +1465,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     const fixture = await seed('binding')
     const binding = `runtime-binding:v1:${run}:${randomBytes(16).toString('base64url')}`
     await db.insert(messages).values({
-      bodyText: 'System sender body text',
+      ...sealedBody('System sender body text'),
       channelId: fixture.channels.general.id,
       createPayloadHash: 'b'.repeat(64),
       executionRef: `exec:${binding}`,
@@ -1475,7 +1492,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       const serialized = JSON.stringify(document)
       expect(serialized).not.toContain(binding)
       expect(serialized).not.toContain(run + ':')
-      expect(serialized).toContain('System sender body text')
+      expect(serialized).toContain(ciphertextOf('System sender body text'))
     }
   })
 

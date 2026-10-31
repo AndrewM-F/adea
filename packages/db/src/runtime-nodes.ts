@@ -682,20 +682,6 @@ export async function listRuntimeNodesForUser(
   return rows.map((row) => runtimeNodeView(row, keysByNode.get(row.id) ?? [], now))
 }
 
-/** The member who paired the node, or null for a node not in this workspace. */
-export async function readRuntimeNodeOwner(
-  database: AgentHqDatabase | AgentHqTransaction,
-  workspaceId: string,
-  runtimeNodeId: string
-): Promise<string | null> {
-  const [row] = await database
-    .select({ ownerUserId: runtimeNodes.ownerUserId })
-    .from(runtimeNodes)
-    .where(and(eq(runtimeNodes.workspaceId, workspaceId), eq(runtimeNodes.id, runtimeNodeId)))
-    .limit(1)
-  return row?.ownerUserId ?? null
-}
-
 /**
  * The eligibility gate every remote-command or relay path must pass: the node
  * exists in this workspace, is paired (not revoked), and carries a verified

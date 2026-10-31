@@ -16,6 +16,7 @@ import {
   withCurrentLeadInputComponentAccess,
   type LeadInputComponent,
 } from '../../src/lead-input-provenance'
+import { sealedPrompt } from '../fixtures/sealed-body'
 
 const url = process.env.DATABASE_URL
 describe.skipIf(!url)('canonical message input provenance', () => {
@@ -48,8 +49,9 @@ describe.skipIf(!url)('canonical message input provenance', () => {
       { title: 'Source', idempotencyKey: crypto.randomUUID() }
     )
     const prompt = 'Exact UTF-8 🐙\n"quoted" input'
+    const sealed = sealedPrompt(prompt)
     const admitted = await createLeadTurn(connection.db, workspace.id, topic.id, actor.principal, {
-      bodyText: prompt,
+      ...sealed,
       ...(requestedModelSelections ? { requestedModelSelections } : {}),
       idempotencyKey: crypto.randomUUID(),
     })
@@ -64,15 +66,21 @@ describe.skipIf(!url)('canonical message input provenance', () => {
       withCurrentLeadInputComponentAccess(connection.db, expected, userId, async (value) =>
         serializeLeadInputComponent(value)
       )
-    return { actor, workspace, lead, topic, prompt, component, access }
+    return { actor, workspace, lead, topic, prompt, seal: sealed.bodySealed, component, access }
   }
-  test('binds exact canonical rows and raw UTF-8 digest, distinct from JSON-string hashing', async () => {
+  test('binds exact canonical rows and the digest of the canonical seal, never the prompt', async () => {
     const f = await fixture()
+    // Adea cannot read a sealed prompt, so the component attests the seal in canonical key order.
+    const canonicalSeal = JSON.stringify(
+      Object.fromEntries(
+        Object.entries(f.seal).toSorted(([left], [right]) => left.localeCompare(right))
+      )
+    )
     expect(f.component.source.contentDigest).toBe(
-      `sha256:${createHash('sha256').update(f.prompt, 'utf8').digest('hex')}`
+      `sha256:${createHash('sha256').update(canonicalSeal, 'utf8').digest('hex')}`
     )
     expect(f.component.source.contentDigest).not.toBe(
-      `sha256:${createHash('sha256').update(JSON.stringify(f.prompt)).digest('hex')}`
+      `sha256:${createHash('sha256').update(f.prompt, 'utf8').digest('hex')}`
     )
     expect(f.component.source.revision).toBe(1)
     expect(f.component.completeness).toBe('message_component_only')
@@ -93,7 +101,7 @@ describe.skipIf(!url)('canonical message input provenance', () => {
       async (pair) => pair
     )
     expect(evidence).toBeDefined()
-    expect(evidence!.product.prompt).toBe(f.prompt)
+    expect(evidence!.product.sealedPrompt).toEqual(f.seal)
     expect(evidence!.product.actorUserId).toBe(f.actor.principal.userId)
     expect(evidence!.product.audience).toContain(`user:${f.actor.principal.userId}`)
     expect(evidence!.product.requestedModelSelections).toEqual(selections)
@@ -135,7 +143,7 @@ describe.skipIf(!url)('canonical message input provenance', () => {
       ])
       const [{ pid }] = await writer.client<{ pid: number }[]>`select pg_backend_pid() as pid`
       changing =
-        writer.client`update app.messages set body_text = 'Changed after disclosure', version = 2, edited_at = now() where id = ${f.component.audienceReference.messageId}`.then(
+        writer.client`update app.messages set body_sealed = jsonb_set(body_sealed, '{ciphertext}', '"Q2hhbmdlZA"'), version = 2, edited_at = now() where id = ${f.component.audienceReference.messageId}`.then(
           (rows) => rows
         )
       let blocked = false
@@ -153,7 +161,7 @@ describe.skipIf(!url)('canonical message input provenance', () => {
       expect(blocked).toBe(true)
       release()
       const pair = await reading
-      expect(pair!.product.prompt).toBe(f.prompt)
+      expect(pair!.product.sealedPrompt).toEqual(f.seal)
       expect(pair!.component).toEqual(f.component)
       await changing
       await expect(

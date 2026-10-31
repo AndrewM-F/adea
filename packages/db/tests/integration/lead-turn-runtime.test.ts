@@ -23,6 +23,7 @@ import {
 } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 import { sealedAnswer } from '../fixtures/sealed-answer'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const databaseUrl = process.env.DATABASE_URL
 describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', () => {
@@ -50,7 +51,7 @@ describe.skipIf(!databaseUrl)('trusted lead runtime observation/publication', ()
       { title: 'Publication', idempotencyKey: crypto.randomUUID() }
     )
     const admitted = await createLeadTurn(connection.db, workspace.id, topic.id, owner.principal, {
-      bodyText: 'Canonical question',
+      ...sealedBody('Canonical question', 'prompt'),
       idempotencyKey: crypto.randomUUID(),
     })
     const execution = crypto

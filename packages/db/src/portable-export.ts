@@ -115,17 +115,17 @@ export type PortableExportHooks = Readonly<{
   ) => void | Promise<void>
   afterMessagePage?: (
     page: Readonly<{
-      bodyTextByteBudget: number
-      bodyTextJsonBytes: number
-      withheldBodyTextRows: number
+      bodyByteBudget: number
+      bodyJsonBytes: number
+      withheldBodyRows: number
     }>
   ) => void | Promise<void>
   afterMessageProofPage?: (
     page: Readonly<{
-      bodyTextByteBudget: number
-      bodyTextJsonBytes: number
+      bodyByteBudget: number
+      bodyJsonBytes: number
       messageCount: number
-      withheldBodyTextRows: number
+      withheldBodyRows: number
     }>
   ) => void | Promise<void>
   afterTaskPage?: (
@@ -286,7 +286,7 @@ async function readVisibleMessages(
         {
           afterSequence,
           authorizationRecordLimit: PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS,
-          bodyTextByteBudget: Math.max(0, PORTABLE_WORKSPACE_EXPORT_MAX_BYTES - budget.bytes),
+          bodyByteBudget: Math.max(0, PORTABLE_WORKSPACE_EXPORT_MAX_BYTES - budget.bytes),
           limit: MESSAGE_PAGE,
         }
       ).catch(async (error: unknown) => {
@@ -299,24 +299,21 @@ async function readVisibleMessages(
         throw error
       })
       await hooks?.afterMessagePage?.({
-        bodyTextByteBudget: page.bodyTextByteBudget,
-        bodyTextJsonBytes: page.bodyTextJsonBytes,
-        withheldBodyTextRows: page.bodyTextWithheldRows,
+        bodyByteBudget: page.bodyByteBudget,
+        bodyJsonBytes: page.bodyJsonBytes,
+        withheldBodyRows: page.bodyWithheldRows,
       })
-      if (!page.bodyTextWithinByteBudget)
+      if (!page.bodyWithinByteBudget)
         throw new PortableExportError('too_large', 'portable export exceeds the byte bound')
       for (const message of page.messages) {
-        // Text bodies and mentions are guaranteed to remain in every exported
-        // text/deleted message. Their encoded JSON is a lower bound for the final
+        // Sealed and status bodies and mentions are guaranteed to remain in every
+        // exported sealed/status/deleted message. Their encoded JSON is a lower bound for the final
         // document, so crossing the cap proves it cannot fit and lets us refuse
         // before reading another page. Content-ref messages may be withheld, so
         // they are counted later after their visibility is known.
         if (message.deleted || !message.bodyContentRefId) {
           if (!message.deleted)
-            accountExportLowerBound(
-              budget,
-              message.bodySealed ?? message.bodyStatus ?? message.bodyText ?? ''
-            )
+            accountExportLowerBound(budget, message.bodySealed ?? message.bodyStatus ?? '')
           accountExportLowerBound(budget, message.mentions.map(toPortableParticipant))
         }
       }
@@ -705,7 +702,6 @@ async function readCompleteInputs(
   const messageSummaries: MessageSummary[] = messageRows.map((row) => ({
     artifactIds: [],
     ...(!row.deletedAt && row.bodyContentRefId ? { bodyContentRefId: row.bodyContentRefId } : {}),
-    ...(!row.deletedAt && row.bodyText ? { bodyText: row.bodyText } : {}),
     ...(!row.deletedAt && row.bodySealed ? { bodySealed: row.bodySealed } : {}),
     ...(!row.deletedAt && row.bodyStatus ? { bodyStatus: row.bodyStatus } : {}),
     channelId: row.channelId,
@@ -1144,11 +1140,9 @@ async function proveRetainedRecords(
   }
   const byChannel = groupBy(retainedMessages, (message) => message.channelId)
   const provedMessages = new Set<string>()
-  let remainingMessageBodyTextBytes = retainedMessages.reduce(
+  let remainingMessageBodyBytes = retainedMessages.reduce(
     (total, message) =>
-      message.deleted || message.bodyContentRefId
-        ? total
-        : total + portableJsonUtf8ByteLength(message.bodyText ?? ''),
+      message.bodySealed ? total + portableJsonUtf8ByteLength(message.bodySealed) : total,
     0
   )
   for (const [channelId, messages] of byChannel) {
@@ -1162,17 +1156,17 @@ async function proveRetainedRecords(
         expected.map((message) => message.id),
         {
           authorizationRecordLimit: PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS,
-          bodyTextByteBudget: remainingMessageBodyTextBytes,
+          bodyByteBudget: remainingMessageBodyBytes,
         }
       ).catch(rethrowOverflowAsTooLarge)
       await hooks?.afterMessageProofPage?.({
-        bodyTextByteBudget: page.bodyTextByteBudget,
-        bodyTextJsonBytes: page.bodyTextJsonBytes,
+        bodyByteBudget: page.bodyByteBudget,
+        bodyJsonBytes: page.bodyJsonBytes,
         messageCount: page.messages.length,
-        withheldBodyTextRows: page.bodyTextWithheldRows,
+        withheldBodyRows: page.bodyWithheldRows,
       })
-      if (!page.bodyTextWithinByteBudget) denyRetainedExport()
-      remainingMessageBodyTextBytes -= page.bodyTextJsonBytes
+      if (!page.bodyWithinByteBudget) denyRetainedExport()
+      remainingMessageBodyBytes -= page.bodyJsonBytes
       const current = page.messages
       const byId = new Map(current.map((message) => [message.id, message]))
       for (const message of expected) {

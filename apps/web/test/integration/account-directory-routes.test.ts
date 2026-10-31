@@ -77,6 +77,7 @@ import type {
   AccountAgentLookup,
   AccountConversationLookup,
 } from '../../src/server/account-directory-request'
+import { sealedMessage } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -195,7 +196,7 @@ describe('account directory and inbox routes', () => {
 
   function post(workspaceId: string, channelId: string, sender: UserPrincipalRef) {
     return createMessage(connection.db, workspaceId, channelId, sender, {
-      bodyText: 'route fixture',
+      ...sealedMessage('route fixture'),
       idempotencyKey: crypto.randomUUID(),
       sender,
     })

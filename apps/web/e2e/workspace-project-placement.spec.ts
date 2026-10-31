@@ -440,7 +440,7 @@ test.describe('workspace and project placement over real routes', () => {
     )
     expect(admitted.status).toBe(201)
     const read = await fetchFromPage<{
-      messages: { bodyText?: string; bodySealed?: { ciphertext: string } | null }[]
+      messages: { bodySealed?: { ciphertext: string } | null }[]
     }>(home.page, `/api/v1/workspaces/${home.workspaceId}/channels/${channelId}/messages`)
     expect(read.status).toBe(200)
     expect(read.body.messages.map(textOf)).toContain('home line')

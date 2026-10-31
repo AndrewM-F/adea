@@ -142,19 +142,6 @@ export async function publishContentKeyWraps(
   return 'published'
 }
 
-/**
- * The version this primary device seals with now. The state records a version only once Adea
- * kept its wraps, so every approved session can open what it seals. Undefined until then.
- */
-export function currentPrimaryContentKey(
-  identity: Pick<PiDeviceIdentity, 'contentKeySeed'>,
-  workspaceId: string,
-  statePath: string
-): Readonly<{ ckv: number; raw: Uint8Array }> | undefined {
-  const state = readState(statePath)
-  return state ? primaryContentKey(identity, workspaceId, state.ckv) : undefined
-}
-
 /** The content-key state file beside the keyring; it holds versions and key ids, no secret. */
 export function contentKeyStatePath(keyringPath: string): string {
   return `${keyringPath}.content-keys.json`

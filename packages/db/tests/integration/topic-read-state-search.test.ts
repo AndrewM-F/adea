@@ -24,6 +24,7 @@ import {
 } from '../../src/schema'
 import { searchWorkspaceForUser } from '../../src/search'
 import { addWorkspaceMembership, createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody, textOf } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -80,7 +81,7 @@ describe.skipIf(!connectionUrl)('distinct topic search and read-state acceptance
         channel.id,
         index === 3 ? member : owner,
         {
-          bodyText: `topicsearchcanary root ${index}`,
+          ...sealedBody(`topicsearchcanary root ${index}`),
           idempotencyKey: 'root',
           sender: index === 3 ? member : owner,
         }
@@ -91,7 +92,7 @@ describe.skipIf(!connectionUrl)('distinct topic search and read-state acceptance
         channel.id,
         index === 3 ? member : owner,
         {
-          bodyText: `topicsearchcanary reply ${index}`,
+          ...sealedBody(`topicsearchcanary reply ${index}`),
           idempotencyKey: 'reply',
           sender: index === 3 ? member : owner,
           threadRootMessageId: root.id,
@@ -173,7 +174,7 @@ describe.skipIf(!connectionUrl)('distinct topic search and read-state acceptance
     expect(archivedMessages.map(({ id }) => id).toSorted()).toEqual(
       [roots[0]!.id, replies[0]!.id].toSorted()
     )
-    expect(archivedMessages.map(({ bodyText }) => bodyText).toSorted()).toEqual(
+    expect(archivedMessages.map(textOf).toSorted()).toEqual(
       ['topicsearchcanary root 0', 'topicsearchcanary reply 0'].toSorted()
     )
     expect(
@@ -237,7 +238,7 @@ describe.skipIf(!connectionUrl)('distinct topic search and read-state acceptance
     ).toEqual([roots[2]!.id, replies[2]!.id])
     expect(
       (await listMessagesForUser(connection.db, workspace.id, legacy.id, owner)).messages.map(
-        ({ bodyText }) => bodyText
+        textOf
       )
     ).toEqual(['topicsearchcanary root 2', 'topicsearchcanary reply 2'])
   })

@@ -12,6 +12,7 @@ import {
   getLatestLeadTurnForTarget,
   type DatabaseConnection,
 } from '@adea-ai/db'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -76,7 +77,7 @@ describe.skipIf(!connectionUrl)('handoff attempt semantics', () => {
       channelId,
       principal,
       {
-        bodyText: 'Hand off to lead.',
+        ...sealedBody('Hand off to lead.', 'prompt'),
         idempotencyKey: crypto.randomUUID(),
         handoffTarget: target,
       },

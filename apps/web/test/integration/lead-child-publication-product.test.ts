@@ -18,6 +18,7 @@ import {
 } from '@adea-ai/db'
 import { createLeadTurnProduct } from '../../src/server/lead-turn-product'
 import type { LeadRuntimeAdapter } from '../../src/server/lead-turn-runtime'
+import { sealedMessage } from '../fixtures/sealed-body'
 
 const url = process.env.DATABASE_URL
 const opaque = (prefix: string, digit: string) => `${prefix}_${digit.repeat(26)}`
@@ -57,7 +58,7 @@ describe.skipIf(!url)('connected child terminal to canonical timeline', () => {
       { title: 'Child timeline', idempotencyKey: crypto.randomUUID() }
     )
     const admitted = await createLeadTurn(connection.db, workspace.id, topic.id, owner.principal, {
-      bodyText: 'Start child',
+      ...sealedMessage('Start child', 'prompt'),
       idempotencyKey: crypto.randomUUID(),
     })
     const [canonicalWorkspace] = await connection.db
@@ -195,7 +196,6 @@ describe.skipIf(!url)('connected child terminal to canonical timeline', () => {
       .where(eq(messages.id, receipts[0]!.messageId))
     expect(emitted).toHaveLength(1)
     expect(emitted[0]).toMatchObject({
-      bodyText: null,
       bodyStatus: { kind: 'lead_child', role: 'researcher', state: 'completed' },
     })
   })

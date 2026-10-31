@@ -46,6 +46,7 @@ import {
   mintControlPlaneIdentifier,
   markWorkspaceControlPlaneUsed,
 } from '../../src/control-plane-identifiers'
+import { sealedBody } from '../fixtures/sealed-body'
 
 async function deletionFixtures(connection: DatabaseConnection, owner: UserPrincipalRef) {
   await ensureBootstrapWorkspaces(connection.db, owner)
@@ -199,7 +200,7 @@ describe.skipIf(!process.env.DATABASE_URL)('permanent workspace deletion', () =>
       channelId: channel!.id,
       senderKind: 'user',
       senderUserId: owner.principal.userId,
-      bodyText: 'Reply',
+      ...sealedBody('Reply'),
       threadRootMessageId: message!.id,
       replyToMessageId: message!.id,
       idempotencyKey: crypto.randomUUID(),

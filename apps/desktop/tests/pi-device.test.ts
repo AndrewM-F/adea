@@ -915,43 +915,6 @@ describe('Pi device manager', () => {
     plain.instance.stop()
   })
 
-  test('seals stored text after the keyring is published, and stops sealing on sign-out', async () => {
-    const store = createInMemoryVaultKeyStore()
-    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
-    const migrations: Array<{ statePath: string; signal: AbortSignal | undefined }> = []
-    let published: 'published' | 'refused' = 'refused'
-    const { instance, state } = manager({
-      credentialStore: store,
-      start: {
-        host: () => ({ stop: () => undefined, ready: () => true, recheck: () => undefined }),
-        relay: () => ({ stop: () => undefined }),
-        keyring: async () => published,
-        contentMigration: async (input) => {
-          migrations.push({ statePath: input.contentKeyStatePath, signal: input.signal })
-          return 'incomplete'
-        },
-      },
-    })
-    // A keyring Adea refused publishes no content key, so nothing is sealed.
-    expect(await instance.reconcile()).toBe('running')
-    await Bun.sleep(0)
-    expect(migrations).toEqual([])
-    state.session = undefined
-    expect(await instance.reconcile()).toBe('idle')
-    published = 'published'
-    state.session = session
-    expect(await instance.reconcile()).toBe('running')
-    await Bun.sleep(0)
-    expect(migrations).toHaveLength(1)
-    expect(
-      migrations[0]!.statePath.endsWith(`${CP_WORKSPACE}.keyring.json.content-keys.json`)
-    ).toBe(true)
-    expect(migrations[0]!.signal?.aborted).toBe(false)
-    state.session = undefined
-    expect(await instance.reconcile()).toBe('idle')
-    expect(migrations[0]!.signal?.aborted).toBe(true)
-  })
-
   test('pins the primary device at first pairing and refuses a different one later', async () => {
     const store = createInMemoryVaultKeyStore()
     store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)

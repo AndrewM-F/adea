@@ -21,6 +21,7 @@ import {
 } from '../../src/schema'
 import { leadTurnIntents } from '../../src/schema/lead-turns'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
+import { sealedBody, sealedPrompt } from '../fixtures/sealed-body'
 
 const faultAtIntent = (transaction: AgentHqTransaction): AgentHqTransaction =>
   new Proxy(transaction, {
@@ -66,7 +67,7 @@ describe.skipIf(!connectionUrl)('canonical lead-turn intent', () => {
         idempotencyKey: crypto.randomUUID(),
       }
     )
-    const input = { bodyText: 'Canonical user content', idempotencyKey: crypto.randomUUID() }
+    const input = { ...sealedPrompt('Canonical user content'), idempotencyKey: crypto.randomUUID() }
     const admit = () =>
       createLeadTurn(connection.db, workspace.id, topic.id, owner.principal, input)
     return { owner, workspace, lead, topic, input, admit }
@@ -157,6 +158,7 @@ describe.skipIf(!connectionUrl)('canonical lead-turn intent', () => {
       f.owner.principal,
       {
         ...f.input,
+        ...sealedPrompt('Canonical user content'),
         idempotencyKey: crypto.randomUUID(),
         requestedModelSelections: { lead, child },
       }
@@ -168,6 +170,7 @@ describe.skipIf(!connectionUrl)('canonical lead-turn intent', () => {
       f.owner.principal,
       {
         ...f.input,
+        ...sealedPrompt('Canonical user content'),
         idempotencyKey: crypto.randomUUID(),
         requestedModelSelections: { child },
       }
@@ -209,7 +212,7 @@ describe.skipIf(!connectionUrl)('canonical lead-turn intent', () => {
       profileRevision: f.lead.profile.revision,
       channelVersion: f.topic.version,
     })
-    expect(JSON.stringify(rows)).not.toContain(f.input.bodyText)
+    expect(JSON.stringify(rows)).not.toContain(f.input.bodySealed.ciphertext)
     expect(
       (
         await connection.db
@@ -221,7 +224,7 @@ describe.skipIf(!connectionUrl)('canonical lead-turn intent', () => {
     await expect(
       createLeadTurn(connection.db, f.workspace.id, f.topic.id, f.owner.principal, {
         ...f.input,
-        bodyText: 'Changed',
+        ...sealedPrompt('Changed', f.input.id),
       })
     ).rejects.toThrow('idempotency conflict')
     await expect(
@@ -290,13 +293,15 @@ describe.skipIf(!connectionUrl)('canonical lead-turn intent', () => {
       f.workspace.id,
       other.id,
       f.owner.principal,
-      f.input
+      // The same request in another topic is another message, sealed for its own id.
+      { ...f.input, ...sealedPrompt('Canonical user content') }
     )
     expect(second.message.id).not.toBe(first.message.id)
     expect(second.leadTurn.dispatchKey).not.toBe(first.leadTurn.dispatchKey)
     const plainKey = crypto.randomUUID()
     const plain = await createMessage(connection.db, f.workspace.id, other.id, f.owner.principal, {
       ...f.input,
+      ...sealedBody('Canonical user content'),
       idempotencyKey: plainKey,
       sender: f.owner.principal,
       externalSessionRef: 'existing-session',
