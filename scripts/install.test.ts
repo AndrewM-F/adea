@@ -17,7 +17,7 @@ let digest: string
 let server: Server
 let origin: string
 let releases: Record<string, unknown>[] = []
-let latest = 'v2026.10.28'
+let latest = 'v0.111.0'
 let pretty = true
 const requests: string[] = []
 
@@ -116,55 +116,50 @@ function install(env: Record<string, string>, machine = 'x86_64') {
 
 describe.skipIf(process.platform === 'win32')('install.sh', () => {
   test('installs the Latest release after checking its digest', async () => {
-    releases = [release('v2026.10.29'), release('v2026.10.28')]
-    latest = 'v2026.10.28'
+    releases = [release('v0.112.0'), release('v0.111.0')]
+    latest = 'v0.111.0'
     for (const format of [true, false]) {
       pretty = format
       const { code, output } = await install({})
       expect(code, output).toBe(0)
-      expect(output).toContain('Installed Adea v2026.10.28')
-      expect(requests).toContain(`/download/v2026.10.28/Adea-v2026.10.28-${build}`)
+      expect(output).toContain('Installed Adea v0.111.0')
+      expect(requests).toContain(`/download/v0.111.0/Adea-v0.111.0-${build}`)
       // The installer ran from the extracted archive, which is removed afterwards.
       expect(readFileSync(marker, 'utf8')).toStartWith(join(root, 'adea-install-'))
     }
     pretty = true
   })
 
-  test('daily follows the newest calendar tag, skipping dev builds and source versions', async () => {
-    releases = [
-      release('v0.108.0'),
-      release('v2026.10.29-dev.812'),
-      release('v2026.10.29'),
-      release('v2026.10.28'),
-    ]
+  test('daily follows the newest version tag, skipping dev builds', async () => {
+    releases = [release('v0.113.0-dev.3'), release('v0.112.0'), release('v0.111.0')]
     const { code, output } = await install({ ADEA_CHANNEL: 'daily' })
     expect(code, output).toBe(0)
-    expect(output).toContain('Installed Adea v2026.10.29')
+    expect(output).toContain('Installed Adea v0.112.0')
   })
 
   test('an exact version accepts the tag with or without its v', async () => {
-    releases = [release('v2026.10.29'), release('v2026.10.28')]
-    for (const version of ['v2026.10.28', '2026.10.28']) {
+    releases = [release('v0.112.0'), release('v0.111.0')]
+    for (const version of ['v0.111.0', '0.111.0']) {
       const { code, output } = await install({ ADEA_VERSION: version })
       expect(code, output).toBe(0)
-      expect(output).toContain('Installed Adea v2026.10.28')
+      expect(output).toContain('Installed Adea v0.111.0')
     }
-    const missing = await install({ ADEA_VERSION: 'v2025.01.01' })
+    const missing = await install({ ADEA_VERSION: 'v0.0.1' })
     expect(missing.code).toBe(1)
-    expect(missing.output).toContain('there is no Adea release v2025.01.01')
+    expect(missing.output).toContain('there is no Adea release v0.0.1')
   })
 
   test('refuses a download whose digest does not match', async () => {
-    releases = [release('v2026.10.28', `sha256:${'0'.repeat(64)}`)]
-    latest = 'v2026.10.28'
+    releases = [release('v0.111.0', `sha256:${'0'.repeat(64)}`)]
+    latest = 'v0.111.0'
     const { code, output } = await install({})
     expect(code).toBe(1)
-    expect(output).toContain(`checksum mismatch for Adea-v2026.10.28-${build}`)
+    expect(output).toContain(`checksum mismatch for Adea-v0.111.0-${build}`)
     expect(() => readFileSync(marker)).toThrow()
   })
 
   test('refuses a release without a published digest', async () => {
-    releases = [{ ...release('v2026.10.28'), assets: [{ name: `Adea-v2026.10.28-${build}` }] }]
+    releases = [{ ...release('v0.111.0'), assets: [{ name: `Adea-v0.111.0-${build}` }] }]
     const { code, output } = await install({})
     expect(code).toBe(1)
     expect(output).toContain(`has no ${build} build with a published checksum`)
@@ -187,7 +182,7 @@ describe('install.ps1', () => {
     expect(source).toContain('$build = "windows-x64-Setup.zip"')
     expect(source).toContain('$asset = "Adea-$tag-$build"')
     expect(source).toContain('.installer\\Adea-Setup.tar.zst')
-    expect(source).toContain("'^v\\d{4}\\.\\d+\\.\\d+$'")
+    expect(source).toContain("'^v\\d+\\.\\d+\\.\\d+$'")
     expect(source).toContain('Get-FileHash -Algorithm SHA256')
   })
 

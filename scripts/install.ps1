@@ -6,7 +6,7 @@
 #
 # Environment:
 #   ADEA_CHANNEL            release to follow: stable or daily (default: stable)
-#   ADEA_VERSION            exact release, such as v2026.10.28 (overrides ADEA_CHANNEL)
+#   ADEA_VERSION            exact release, such as v0.112.0 (overrides ADEA_CHANNEL)
 #   ADEA_RELEASE_API_URL    GitHub API for the repository (default: api.github.com)
 #   ADEA_RELEASE_BASE_URL   mirror for releases/download (default: GitHub)
 #
@@ -127,10 +127,9 @@ if ($version) {
     # The promoter marks only a qualified all-platform daily as Latest.
     "stable" { $release = Get-Release "$apiUrl/releases/latest" "could not find the latest Stable release" }
     "daily" {
-      # Dailies carry plain calendar tags; per-commit builds carry -dev.N tags,
-      # and source versions such as v0.108.0 are not app releases.
+      # Dailies carry plain version tags; per-commit builds carry -dev.N tags.
       $releases = Invoke-RestMethod -Uri "$apiUrl/releases?per_page=50" -Headers $headers
-      $release = $releases | Where-Object { -not $_.draft -and $_.tag_name -match '^v\d{4}\.\d+\.\d+$' } | Select-Object -First 1
+      $release = $releases | Where-Object { -not $_.draft -and $_.tag_name -match '^v\d+\.\d+\.\d+$' } | Select-Object -First 1
       if (-not $release) { Fail "could not find a Daily release; set ADEA_VERSION" }
     }
     default { Fail "ADEA_CHANNEL must be stable or daily" }

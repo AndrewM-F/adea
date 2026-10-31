@@ -3,7 +3,8 @@
   "appId": "dev.adea.desktop",
   "soakHours": 96,
   "versionSource": {
-    "kind": "calendar"
+    "kind": "source-manifest",
+    "path": "apps/desktop/package.json"
   },
   "releaseWorkflows": {
     "control": ".github/workflows/desktop-release-control.yml",

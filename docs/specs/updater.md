@@ -34,20 +34,25 @@ without a restart. The selector lives in the Version & updates dialog;
 `desktop_update_channel` reads the channel and `desktop_update_channel_save`
 validates and persists it.
 
-| Channel (UI)     | Release channel | Releases                               | Descriptor               |
-| ---------------- | --------------- | -------------------------------------- | ------------------------ |
-| Stable (default) | stable          | the promoted daily, GitHub Latest      | `stable-<platform>.json` |
-| Pre-release      | daily           | `vYYYY.M.D` calendar prereleases       | `daily-<platform>.json`  |
-| Dev              | dev             | `vYYYY.M.D-dev.N`, one per main commit | `dev-<platform>.json`    |
+| Channel (UI)     | Release channel | Releases                                | Descriptor               |
+| ---------------- | --------------- | --------------------------------------- | ------------------------ |
+| Stable (default) | stable          | the promoted daily, GitHub Latest       | `stable-<platform>.json` |
+| Pre-release      | daily           | `v<version>` Release Please releases    | `daily-<platform>.json`  |
+| Dev              | dev             | `v<version>-dev.N`, one per main commit | `dev-<platform>.json`    |
 
 `<platform>` is `macos-arm64`, `windows-x64` or `linux-x64`; any other host
 reports updates as `unavailable`. Stable discovery reads
 `https://api.github.com/repos/adea-ai/adea/releases/latest`; the opt-in channels
 list releases. The descriptor itself is downloaded from that release's
 `releases/download/<tag>/` path. The shell polls from the shell process, never
-the webview. The running version is the packaged app's version (the calendar
-release version stamped at build time), with an `ADEA_APP_VERSION` override for
+the webview. The running version is the packaged app's version (the release
+version stamped at build time), with an `ADEA_APP_VERSION` override for
 local runs.
+
+Releases before `v0.112.0` used dated versions (`v2026.10.30`, `v2026.10.31-dev.1524`).
+Those sort above every `0.x` version, so an installed dated build never offers the
+switch; reinstall once from adea.dev or `install.sh`/`install.ps1`, and updates flow
+normally from there. There is no bridge in the updater.
 
 ## Trust chain
 

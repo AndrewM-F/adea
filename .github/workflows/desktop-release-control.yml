@@ -4,10 +4,12 @@ name: Desktop release control
 # this file as `releaseWorkflows.control`; the framework CLIs accept cuts only
 # from it):
 #
-# - every main push cuts a dev release (vYYYY.M.D-dev.N);
-# - the 12:23 UTC schedule cuts the day's daily release (vYYYY.M.D) and then
-#   promotes the newest qualified daily once 96 hours have passed since the
-#   last stable, so stable moves about every four days.
+# - every main push cuts a dev release (v<version>-dev.N, N restarting at 1 for
+#   each Release Please version);
+# - each scheduled run builds the newest Release Please release (v<version>) as
+#   the daily and then promotes the newest qualified daily once 96 hours have
+#   passed since the last stable, so stable moves about every four days. The
+#   cron is the daily cadence and can be any interval.
 #
 # Each cut dispatches desktop-release-assets.yml, which builds, qualifies,
 # signs and publishes that tag's installers and update archives.
@@ -35,7 +37,7 @@ concurrency:
 
 jobs:
   release:
-    uses: adea-ai/app-framework/.github/workflows/desktop-release-control.yml@4d3803a32e878d8b891a05a339356c0e05465106 # v0.21.9
+    uses: adea-ai/app-framework/.github/workflows/desktop-release-control.yml@3feca9c9f9ba9b2d583a8d7e6bba4224dc9c45c0 # v0.22.0
     permissions:
       contents: write
       actions: write

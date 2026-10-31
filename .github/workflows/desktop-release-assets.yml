@@ -27,9 +27,8 @@ concurrency:
 jobs:
   assets:
     name: Desktop assets
-    uses: adea-ai/app-framework/.github/workflows/desktop-release-assets.yml@4d3803a32e878d8b891a05a339356c0e05465106 # v0.21.9
-    # The framework workflow's finalize job needs actions: write; a caller that
-    # grants less fails at startup even though Adea never finalizes.
+    uses: adea-ai/app-framework/.github/workflows/desktop-release-assets.yml@3feca9c9f9ba9b2d583a8d7e6bba4224dc9c45c0 # v0.22.0
+    # The finalize job dispatches desktop-release-finalize.yml for a daily.
     permissions:
       contents: write
       actions: write
@@ -37,6 +36,7 @@ jobs:
       tag: ${{ inputs.tag }}
       app-directory: apps/desktop
       renderer: cef
+      finalize-workflow: desktop-release-finalize.yml
       bun-version: 1.4.4
       node-version: 24.21.0
       # The CEF bundle and disk image need room on the macOS image, and the

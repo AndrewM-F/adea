@@ -7,7 +7,7 @@
 #
 # Environment:
 #   ADEA_CHANNEL            release to follow: stable or daily (default: stable)
-#   ADEA_VERSION            exact release, such as v2026.10.28 (overrides ADEA_CHANNEL)
+#   ADEA_VERSION            exact release, such as v0.112.0 (overrides ADEA_CHANNEL)
 #   ADEA_INSTALL_DIR        macOS only: where Adea.app goes
 #                           (default: /Applications, or ~/Applications if it is not writable)
 #   ADEA_NO_LAUNCH          macOS only: set to 1 to skip opening Adea after installing
@@ -154,8 +154,8 @@ trap 'printf "\n" >&2; exit 143' TERM
 
 # One key per line, whether or not the API pretty-prints its JSON.
 json_lines() { tr ',{}[' '\n\n\n\n' < "$1"; }
-# Calendar tags such as v2026.10.28; source versions such as v0.108.0 are not app releases.
-plain_tag='v[0-9][0-9][0-9][0-9]\.[0-9][0-9]*\.[0-9][0-9]*'
+# Release tags such as v0.112.0; per-commit builds add a -dev.N suffix.
+plain_tag='v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*'
 
 channel="${ADEA_CHANNEL:-stable}"
 version="${ADEA_VERSION:-}"
@@ -173,7 +173,7 @@ else
       fetch "${api_url}/releases/latest" "$release" application/vnd.github+json || fail "could not find the latest Stable release"
       ;;
     daily)
-      # Dailies carry plain calendar tags; per-commit builds carry -dev.N tags.
+      # Dailies carry plain version tags; per-commit builds carry -dev.N tags.
       index="${staging}/releases.json"
       fetch "${api_url}/releases?per_page=50" "$index" application/vnd.github+json || fail "could not list Adea releases"
       version="$(json_lines "$index" | sed -n "s/^ *\"tag_name\": *\"\(${plain_tag}\)\" *\$/\1/p" | head -n 1)"

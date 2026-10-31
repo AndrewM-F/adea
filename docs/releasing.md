@@ -8,28 +8,33 @@ publication is deferred so source version updates cannot bypass platform qualifi
 ## Desktop release lane
 
 The desktop app releases through the shared app-framework release workflows,
-called from three files in this repository and pinned to one framework commit:
+called from four files in this repository and pinned to one framework commit:
 
 - `.github/workflows/desktop-release-control.yml` cuts and promotes. Every push to
-  main cuts a dev prerelease `vYYYY.M.D-dev.N` (N is the main first-parent commit
-  count); the 12:23 UTC schedule cuts the day's daily prerelease `vYYYY.M.D` and
-  then promotes the newest qualified daily once 96 hours have passed since the
-  last stable, so stable moves about every four days. This is the schedule every
+  main cuts a dev prerelease `v<version>-dev.N`, where `<version>` is the current
+  Release Please version and N counts from 1 for each version (`v0.112.0-dev.15`
+  is followed by `v0.113.0-dev.1`). Each scheduled run (12:23 UTC today; the cron
+  is the cadence and can be any interval) builds the newest Release Please release
+  `v<version>` as the daily prerelease and then promotes the newest qualified
+  daily once 96 hours have passed since the last stable, so stable moves about
+  every four days. This is the schedule every
   framework app shares; the framework workflow plans it. A manual dispatch picks
   one operation (`dev`, `daily` or `stable`). While the `CI_BILLING_PAUSED`
   repository variable is `true`, the push and schedule cuts are skipped; a
   dispatch still runs. `STABLE_PROMOTION_HELD=true` holds promotion.
 - `.github/workflows/desktop-release-assets.yml` (dispatched by each cut, run
   name `framework-release-assets:<tag>`) builds, qualifies, signs and publishes
-  one tag's assets for macOS ARM64, Windows x64 and Linux x64.
+  one tag's assets for macOS ARM64, Windows x64 and Linux x64. For a daily it
+  then dispatches `.github/workflows/desktop-release-finalize.yml`, which turns
+  the qualified Release Please draft into a published prerelease.
 - `apps/desktop/release-config.json` names both workflows, the app identity, the
-  calendar version source, the 96-hour soak, the asset names, the signed channel
+  version source (`apps/desktop/package.json`), the 96-hour soak, the asset names, the signed channel
   descriptors and the trust root (`releaseSigningKeys`).
 
-Release Please keeps maintaining the lockstep source package versions and the
-canonical root CHANGELOG.md (`release.yml` is unchanged); the desktop lane does
-not depend on it. The calendar release version is stamped into the build
-(`ADEA_APP_RELEASE_VERSION`), not into source.
+Release Please maintains the lockstep source package versions and the canonical
+root CHANGELOG.md (`release.yml`), and its draft release `v<version>` is what the
+schedule builds as the daily. The tag's version is stamped into the build
+(`ADEA_APP_RELEASE_VERSION`).
 
 Promotion takes the batch of qualified dailies published since the last stable;
 once its oldest member has soaked for 96 hours, the newest qualified member is
@@ -37,7 +42,8 @@ marked stable and GitHub Latest. Setting the `STABLE_PROMOTION_HELD` repository
 variable to `true` holds promotion. There is no soak bypass.
 
 Updates follow the channel the user picked in the app; see
-[the updater spec](specs/updater.md).
+[the updater spec](specs/updater.md). Installs of the old dated builds need one
+reinstall to reach `v0.112.0` or later.
 
 ## Assets
 
@@ -88,7 +94,7 @@ store distribution remains a separate lane requiring its own provisioning.
 `scripts/install.sh` (macOS and Linux) and `scripts/install.ps1` (Windows) are
 served by adea.dev as `curl -fsSL https://adea.dev/install.sh | sh` and
 `irm https://adea.dev/install.ps1 | iex`. They resolve the Latest release
-(`ADEA_CHANNEL=daily` takes the newest calendar tag, `ADEA_VERSION` an exact
+(`ADEA_CHANNEL=daily` takes the newest version tag, `ADEA_VERSION` an exact
 one), download the same native installer as the download page, check it against
 the SHA-256 `digest` GitHub records for that release asset and then run it: the
 DMG's `Adea.app` is copied to `/Applications` (or `~/Applications`) and opened,

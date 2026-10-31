@@ -16,7 +16,10 @@ test('parses under the framework schema and names the app the shell builds', () 
   expect(() => parseReleaseConfig(releaseConfig)).not.toThrow()
   expect(releaseConfig.appName).toBe(shellConfig.app.name)
   expect(releaseConfig.appId).toBe(shellConfig.app.identifier)
-  expect(releaseConfig.versionSource).toEqual({ kind: 'calendar' })
+  expect(releaseConfig.versionSource).toEqual({
+    kind: 'source-manifest',
+    path: 'apps/desktop/package.json',
+  })
 })
 
 test('builds the CEF renderer the release workflow qualifies on every platform', () => {
