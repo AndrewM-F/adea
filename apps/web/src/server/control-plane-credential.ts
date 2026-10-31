@@ -234,7 +234,7 @@ let cachedKey: Readonly<{ source: string; key: Promise<CryptoKey> }> | undefined
  */
 export function importSigningKey(source: string): Promise<CryptoKey> {
   if (cachedKey?.source === source) return cachedKey.key
-  const key = importSigningMaterial(source, false)
+  const key = importSigningMaterial(source)
   // A failed import is not cached, so a corrected secret takes effect.
   key.catch(() => {
     if (cachedKey?.key === key) cachedKey = undefined
@@ -243,13 +243,13 @@ export function importSigningKey(source: string): Promise<CryptoKey> {
   return key
 }
 
-async function importSigningMaterial(source: string, extractable: boolean): Promise<CryptoKey> {
+async function importSigningMaterial(source: string): Promise<CryptoKey> {
   const text = source.trim()
   if (text.startsWith('{')) {
     const jwk = JSON.parse(text) as JsonWebKey
     if (jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519' || typeof jwk.d !== 'string')
       throw new Error('unsupported key')
-    return crypto.subtle.importKey('jwk', jwk, { name: 'Ed25519' }, extractable, ['sign'])
+    return crypto.subtle.importKey('jwk', jwk, { name: 'Ed25519' }, false, ['sign'])
   }
   // Secrets pasted through dashboards or .dev.vars sometimes carry escaped
   // newlines; the PEM body is base64 either way.
@@ -259,31 +259,7 @@ async function importSigningMaterial(source: string, extractable: boolean): Prom
   const der = Uint8Array.from(atob(match[1].replaceAll(/\s+/gu, '')), (character) =>
     character.charCodeAt(0)
   )
-  return crypto.subtle.importKey('pkcs8', der, { name: 'Ed25519' }, extractable, ['sign'])
-}
-
-/** The public half of the Control Plane service signing key, which a paired machine's Pi host
- *  trusts for the calls Adea sends it. Null when this deployment does not sign. */
-export type ControlPlaneServiceTrust = Readonly<{
-  issuer: string
-  keyId: string
-  publicKey: string
-}>
-
-export async function controlPlaneServiceTrust(
-  environment: Environment = process.env
-): Promise<ControlPlaneServiceTrust | null> {
-  const signingKey = environment.CONTROL_PLANE_SIGNING_KEY?.trim()
-  const keyId = environment.CONTROL_PLANE_SIGNING_KEY_ID?.trim() ?? ''
-  const issuer = environment.CONTROL_PLANE_SIGNING_ISSUER?.trim() ?? ''
-  if (!signingKey || !KEY_ID_PATTERN.test(keyId) || !isIssuer(issuer, environment)) return null
-  try {
-    const key = await importSigningMaterial(signingKey, true)
-    const { x } = await crypto.subtle.exportKey('jwk', key)
-    return x ? Object.freeze({ issuer, keyId, publicKey: x }) : null
-  } catch {
-    return null
-  }
+  return crypto.subtle.importKey('pkcs8', der, { name: 'Ed25519' }, false, ['sign'])
 }
 
 function base64UrlJson(value: unknown): string {

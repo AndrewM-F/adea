@@ -147,11 +147,6 @@ const session = {
   sessionId: 'session-1',
   expiresAt: '2099-01-01T00:00:00.000Z',
 }
-const trust = {
-  issuer: 'https://octy.ink/control-plane',
-  keyId: 'adea-signer',
-  publicKey: 'A'.repeat(43),
-}
 const relayPrimary = {
   principalId: 'user:user-1',
   primaryDeviceId: NODE_REF,
@@ -195,7 +190,6 @@ function pairingCloud(
           ? {
               controlPlaneWorkspaceId: CP_WORKSPACE,
               assertionIssuer: ISSUER,
-              serviceTrust: trust,
               relay: relayPrimary,
             }
           : overrides.piHost,
@@ -226,7 +220,6 @@ describe('Pi device pairing', () => {
       assertionIssuer: ISSUER,
       keyId: KEY_ID,
       controlPlaneWorkspaceId: CP_WORKSPACE,
-      serviceTrust: trust,
       relay: relayPrimary,
     })
     expect(cloud.calls.map((call) => call.url)).toEqual([
@@ -271,18 +264,7 @@ describe('Pi device pairing', () => {
     expect(
       await code(
         pairingCloud({
-          piHost: {
-            controlPlaneWorkspaceId: CP_WORKSPACE,
-            assertionIssuer: ISSUER,
-            serviceTrust: null,
-          },
-        })
-      )
-    ).toBe('unconfigured')
-    expect(
-      await code(
-        pairingCloud({
-          piHost: { controlPlaneWorkspaceId: null, assertionIssuer: ISSUER, serviceTrust: trust },
+          piHost: { controlPlaneWorkspaceId: null, assertionIssuer: ISSUER },
         })
       )
     ).toBe('malformed')
@@ -295,23 +277,13 @@ describe('Pi device pairing', () => {
       expect(
         await code(
           pairingCloud({
-            piHost: { controlPlaneWorkspaceId: CP_WORKSPACE, assertionIssuer, serviceTrust: trust },
+            piHost: { controlPlaneWorkspaceId: CP_WORKSPACE, assertionIssuer },
           })
         )
       ).toBe('malformed')
     expect(await code(pairingCloud({ node: { controlPlaneRuntimeNodeRefId: 'rnr_bad' } }))).toBe(
       'malformed'
     )
-    expect(
-      await code(
-        pairingCloud({
-          piHost: {
-            controlPlaneWorkspaceId: CP_WORKSPACE,
-            serviceTrust: { ...trust, issuer: 'http://octy.ink' },
-          },
-        })
-      )
-    ).toBe('malformed')
     for (const broken of [
       null,
       { ...relayPrimary, principalId: 'svc_agent-hq' },
@@ -324,7 +296,6 @@ describe('Pi device pairing', () => {
             piHost: {
               controlPlaneWorkspaceId: CP_WORKSPACE,
               assertionIssuer: ISSUER,
-              serviceTrust: trust,
               relay: broken,
             },
           })
@@ -339,7 +310,6 @@ const pairing: PiDevicePairing = {
   assertionIssuer: ISSUER,
   keyId: KEY_ID,
   controlPlaneWorkspaceId: CP_WORKSPACE,
-  serviceTrust: trust,
   relay: relayPrimary,
 }
 
@@ -564,7 +534,6 @@ describe('Pi device host', () => {
     const env = piHostEnvironment({
       dataDir: '/data/pi',
       port: 3210,
-      cloudOrigin: 'https://octy.ink',
       pairing,
       localServicePublicKey: identity.localServicePublicKey,
       inherited: {
@@ -580,20 +549,17 @@ describe('Pi device host', () => {
       PI_HOST_SECRETS_STDIN: '1',
       CONTROL_PLANE_BIND_HOST: '127.0.0.1',
       LOCAL_CONTROL_PLANE_PORT: '3210',
-      PI_HOST_ADEA_ORIGIN: 'https://octy.ink',
-      PI_HOST_ADEA_PRINCIPAL_ID: 'svc_agent-hq',
-      PI_HOST_ASSERTION_ISSUER: ISSUER,
-      PI_HOST_ASSERTION_KEY_ID: KEY_ID,
       PI_HOST_CHILD_WORKSPACE_ID: CP_WORKSPACE,
       PI_HOST_SPEND_CAP_USD: '25',
       PI_HOST_SPEND_ALERT_USD: '10',
-      CONTROL_PLANE_SERVICE_AUTH_ISSUER: trust.issuer,
+      CONTROL_PLANE_SERVICE_AUTH_ISSUER: ISSUER,
       PI_HOST_RELAY_WORKSPACE_ID: CP_WORKSPACE,
     })
+    // Only this machine's own key signs calls its Pi host takes directly; Adea relays nothing.
     expect(JSON.parse(env.CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS!)).toEqual([
-      { keyId: trust.keyId, publicKey: trust.publicKey },
       { keyId: 'pi-device-local-v1', publicKey: identity.localServicePublicKey },
     ])
+    for (const name of Object.keys(env)) expect(name).not.toMatch(/^PI_HOST_(ADEA|ASSERTION)_/)
     const text = JSON.stringify(env)
     for (const secret of [
       identity.hostSecret,
@@ -607,7 +573,6 @@ describe('Pi device host', () => {
     const secrets = JSON.parse(piHostSecrets(identity, pairing)) as Record<string, string>
     expect(Object.keys(secrets).toSorted()).toEqual([
       'CONTROL_PLANE_SECRET_ENCRYPTION_KEY',
-      'PI_HOST_ASSERTION_PRIVATE_KEY',
       'PI_HOST_RELAY_CONTENT_KEY_SEED',
       'PI_HOST_RELAY_DEVICE_ID',
       'PI_HOST_RELAY_ENCRYPTION_PRIVATE_KEY',
@@ -635,7 +600,6 @@ describe('Pi device host', () => {
       bundle: { path: bundle, sha256 },
       dataDir: join(directory, 'data'),
       port: 3210,
-      cloudOrigin: 'https://octy.ink',
       pairing,
       identity,
       runtime: '/Applications/Adea.app/bun',
@@ -734,7 +698,6 @@ describe('Pi device manager', () => {
           piHost: {
             controlPlaneWorkspaceId: CP_WORKSPACE,
             assertionIssuer: ISSUER,
-            serviceTrust: trust,
             relay: presentedRelay,
           },
         })

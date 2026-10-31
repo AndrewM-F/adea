@@ -155,7 +155,6 @@ export function createPiDeviceManager(
       bundle: options.bundle,
       dataDir: piHostDataDir(options.dataDir, pairing.controlPlaneWorkspaceId),
       port,
-      cloudOrigin: options.cloudOrigin,
       pairing,
       identity,
     })

@@ -10,7 +10,6 @@ import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { buildComponentEnv } from '../supervision/process-adapter'
-import { PI_DEVICE_PRINCIPAL_ID } from './assertion'
 import type { PiDeviceIdentity } from './identity'
 import { PI_DEVICE_LOCAL_KEY_ID } from './local-credentials'
 import type { PiDevicePairing } from './pairing'
@@ -36,7 +35,6 @@ export function piHostEnvironment(
   input: Readonly<{
     dataDir: string
     port: number
-    cloudOrigin: string
     pairing: PiDevicePairing
     localServicePublicKey: string
     inherited?: Record<string, string | undefined>
@@ -50,17 +48,13 @@ export function piHostEnvironment(
     CONTROL_PLANE_DATA_DIR: input.dataDir,
     CONTROL_PLANE_BIND_HOST: '127.0.0.1',
     LOCAL_CONTROL_PLANE_PORT: String(input.port),
-    PI_HOST_ADEA_ORIGIN: input.cloudOrigin,
-    PI_HOST_ADEA_PRINCIPAL_ID: PI_DEVICE_PRINCIPAL_ID,
-    PI_HOST_ASSERTION_ISSUER: pairing.assertionIssuer,
-    PI_HOST_ASSERTION_KEY_ID: pairing.keyId,
     PI_HOST_CHILD_WORKSPACE_ID: pairing.controlPlaneWorkspaceId,
     PI_HOST_SPEND_CAP_USD,
     PI_HOST_SPEND_ALERT_USD,
-    CONTROL_PLANE_SERVICE_AUTH_ISSUER: pairing.serviceTrust.issuer,
-    // Adea's key for the calls it relays, and this machine's own for the keys entered here.
+    // Only this machine signs the calls its Pi host takes directly: the keys entered here. Every
+    // other caller reaches it through the end-to-end relay.
+    CONTROL_PLANE_SERVICE_AUTH_ISSUER: pairing.assertionIssuer,
     CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS: JSON.stringify([
-      { keyId: pairing.serviceTrust.keyId, publicKey: pairing.serviceTrust.publicKey },
       { keyId: PI_DEVICE_LOCAL_KEY_ID, publicKey: input.localServicePublicKey },
     ]),
     CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS: '[]',
@@ -75,7 +69,6 @@ export function piHostEnvironment(
  */
 export function piHostSecrets(identity: PiDeviceIdentity, pairing: PiDevicePairing): string {
   return JSON.stringify({
-    PI_HOST_ASSERTION_PRIVATE_KEY: identity.signingKey.export({ type: 'pkcs8', format: 'pem' }),
     CONTROL_PLANE_SECRET_ENCRYPTION_KEY: identity.hostSecret,
     PI_HOST_RELAY_DEVICE_ID: pairing.runtimeNodeRefId,
     PI_HOST_RELAY_PRINCIPAL_ID: pairing.relay.principalId,
@@ -109,7 +102,6 @@ export function startPiHost(
     bundle: PiHostBundle
     dataDir: string
     port: number
-    cloudOrigin: string
     pairing: PiDevicePairing
     identity: PiDeviceIdentity
     runtime?: string

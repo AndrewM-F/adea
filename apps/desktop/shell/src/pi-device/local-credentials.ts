@@ -222,7 +222,7 @@ function hostClient(host: PiDeviceLocalHost, context: LocalCredentialContext) {
     const { token } = signPiDeviceAssertion({
       audience: CONTROL_PLANE_AUDIENCE,
       keyId: PI_DEVICE_LOCAL_KEY_ID,
-      issuer: host.pairing.serviceTrust.issuer,
+      issuer: host.pairing.assertionIssuer,
       controlPlaneWorkspaceId: workspaceId,
       signingKey: host.identity.localServiceKey,
       scopes: [scope],

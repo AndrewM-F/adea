@@ -17,7 +17,6 @@ const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
 const HELD = 'crd_01JABCDEF0123456789ABCDEFG'
 const ELSEWHERE = 'crd_01JABCDEF0123456789ABCDEFH'
 const SECRET = 'sk-test-0123456789abcdef'
-const TRUST_ISSUER = 'https://octy.ink'
 const session = { sessionId: 'dss_1', credential: 'desktop-credential-1' }
 const identity = derivePiDeviceIdentity(Buffer.alloc(32, 9))
 const pairing: PiDevicePairing = {
@@ -26,7 +25,6 @@ const pairing: PiDevicePairing = {
   assertionIssuer: 'https://runtime-nodes.adea.invalid/rnr_01JABCDEF0123456789ABCDEFG',
   keyId: '7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d',
   controlPlaneWorkspaceId: CP_WORKSPACE,
-  serviceTrust: { issuer: TRUST_ISSUER, keyId: 'adea-1', publicKey: 'A'.repeat(43) },
 }
 const local: PiDeviceLocalHost = {
   workspaceId: WORKSPACE,
@@ -166,7 +164,7 @@ describe('Pi device keys stay on the machine', () => {
     expect(parsed.header.kid).toBe(PI_DEVICE_LOCAL_KEY_ID)
     expect(parsed.claims).toMatchObject({
       audience: 'control-plane',
-      issuer: TRUST_ISSUER,
+      issuer: pairing.assertionIssuer,
       keyId: PI_DEVICE_LOCAL_KEY_ID,
       principalId: 'svc_agent-hq',
       scopes: ['credential:write'],

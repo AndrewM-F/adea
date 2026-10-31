@@ -14,7 +14,6 @@ const KIND = 'local_device'
 const WORKSPACE = /^wsp_[0-9A-HJKMNP-TV-Z]{26}$/
 const RUNTIME_NODE_REF = /^rnr_[0-9A-HJKMNP-TV-Z]{26}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
-const KEY_ID = /^[A-Za-z0-9._:-]{1,128}$/
 const RAW_KEY = /^[A-Za-z0-9_-]{43}$/
 const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
 
@@ -26,8 +25,6 @@ export type PiDevicePairing = Readonly<{
   /** The runtime node key id of the signing key: the `kid` of every assertion this node signs. */
   keyId: string
   controlPlaneWorkspaceId: string
-  /** The key Adea signs the Control Plane calls it relays to this machine with. */
-  serviceTrust: Readonly<{ issuer: string; keyId: string; publicKey: string }>
   /**
    * The end-to-end relay: the principal this machine acts for, and the workspace's primary device,
    * whose key signs the sender keyring. The machine pins that key the first time (relay-pin.ts).
@@ -36,7 +33,7 @@ export type PiDevicePairing = Readonly<{
 }>
 
 export class PiDevicePairingError extends Error {
-  constructor(readonly code: 'unreachable' | 'refused' | 'revoked' | 'unconfigured' | 'malformed') {
+  constructor(readonly code: 'unreachable' | 'refused' | 'revoked' | 'malformed') {
     super(`PI_DEVICE_PAIRING_${code.toUpperCase()}`)
   }
 }
@@ -129,7 +126,6 @@ function readPairing(body: Record<string, unknown>, signingPublicKey: string): P
     | {
         controlPlaneWorkspaceId?: unknown
         assertionIssuer?: unknown
-        serviceTrust?: { issuer?: unknown; keyId?: unknown; publicKey?: unknown } | null
         relay?: {
           principalId?: unknown
           primaryDeviceId?: unknown
@@ -158,17 +154,6 @@ function readPairing(body: Record<string, unknown>, signingPublicKey: string): P
     !namesNode(piHost.assertionIssuer, node.controlPlaneRuntimeNodeRefId)
   )
     throw new PiDevicePairingError('malformed')
-  const trust = piHost.serviceTrust
-  if (!trust) throw new PiDevicePairingError('unconfigured')
-  if (
-    typeof trust.issuer !== 'string' ||
-    !secureOrLoopback(trust.issuer) ||
-    typeof trust.keyId !== 'string' ||
-    !KEY_ID.test(trust.keyId) ||
-    typeof trust.publicKey !== 'string' ||
-    !RAW_KEY.test(trust.publicKey)
-  )
-    throw new PiDevicePairingError('malformed')
   const relay = piHost.relay
   if (
     typeof relay?.principalId !== 'string' ||
@@ -185,30 +170,12 @@ function readPairing(body: Record<string, unknown>, signingPublicKey: string): P
     assertionIssuer: piHost.assertionIssuer as string,
     keyId: key.keyId,
     controlPlaneWorkspaceId: piHost.controlPlaneWorkspaceId,
-    serviceTrust: Object.freeze({
-      issuer: trust.issuer,
-      keyId: trust.keyId,
-      publicKey: trust.publicKey,
-    }),
     relay: Object.freeze({
       principalId: relay.principalId,
       primaryDeviceId: relay.primaryDeviceId,
       primarySigningPublicKey: relay.primarySigningPublicKey,
     }),
   })
-}
-
-/** Adea's signer is named by an https URL; only a local development cloud uses loopback http. */
-function secureOrLoopback(value: string): boolean {
-  try {
-    const url = new URL(value)
-    return (
-      url.protocol === 'https:' ||
-      (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
-    )
-  } catch {
-    return false
-  }
 }
 
 /** The node issuer is an https URL whose path is exactly this node's ref. */

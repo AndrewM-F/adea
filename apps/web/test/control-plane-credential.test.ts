@@ -6,7 +6,6 @@ import {
   MAX_CREDENTIAL_LIFETIME_SECONDS,
   controlPlaneCredential,
   controlPlaneCredentialMode,
-  controlPlaneServiceTrust,
   mintControlPlaneServiceJwt,
 } from '../src/server/control-plane-credential'
 
@@ -301,20 +300,4 @@ test('mutating credentials reserve external ownership before issuance; refused r
       NOW
     )
   ).rejects.toThrow('workspace cleanup pending')
-})
-
-test('publishes the public half of the signing key a paired Pi host trusts, never the private key', async () => {
-  const pair = await keyPair()
-  for (const key of [pair.pem, pair.jwk, pair.pem.replaceAll('\n', '\\n')]) {
-    const trust = await controlPlaneServiceTrust(signingEnvironment(key))
-    expect(trust).toEqual({ issuer: ISSUER, keyId: KEY_ID, publicKey: pair.publicX })
-    expect(JSON.stringify(trust)).not.toContain('"d"')
-  }
-  for (const environment of [
-    {},
-    signingEnvironment(pair.pem, { CONTROL_PLANE_SIGNING_KEY_ID: '' }),
-    signingEnvironment(pair.pem, { CONTROL_PLANE_SIGNING_ISSUER: 'ftp://adea.example' }),
-    signingEnvironment('-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----'),
-  ])
-    expect(await controlPlaneServiceTrust(environment)).toBeNull()
 })
