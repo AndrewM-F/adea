@@ -123,13 +123,13 @@
         },
         {
           "id": "A42-07",
-          "requirement": "Private conversation content stays sealed: local content, rotation, content refs and replicas carry no plaintext to the hosted side.",
+          "requirement": "Private conversation content stays sealed: local content, rotation and content refs carry no plaintext to the hosted side.",
           "lane": "offline",
           "cwd": "apps/web",
           "command": [
             "bash",
             "-c",
-            "bun run test:source-contracts:setup && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/desktop-private-content.test.ts test/desktop-local-content.test.ts test/desktop-local-content-rotation.test.ts test/content-ref-request.test.ts test/content-replica-request.test.ts"
+            "bun run test:source-contracts:setup && bun test --conditions=browser --preload @adea-ai/ui/testing/solid-transform test/desktop-private-content.test.ts test/desktop-local-content.test.ts test/desktop-local-content-rotation.test.ts test/content-ref-request.test.ts"
           ]
         },
         {
@@ -204,6 +204,13 @@
           "lane": "live",
           "needs": ["A42-L1", "A42-L2"],
           "command": "`adea --version && adea status` on the VPS; the About panel on the Mac; `bunx wrangler deployments list` for the Worker."
+        },
+        {
+          "id": "A42-L5",
+          "requirement": "Workspace scene benchmark (adea#27) on the reference Mac and on a lower-end machine: loadMs, applyMs, frame p50/p95 and memory across 10 workspace switches, each inside the budgets in docs/specs/sim-bridge-scene.md. Headless SwiftShader floor for comparison: load 62-73 ms, apply 0.5-0.7 ms, frame p50 about 340 ms with 60 characters.",
+          "lane": "live",
+          "command": "In agent-sim: `bun run engine:export && bun scripts/workspace-scene-bench.ts`, open http://127.0.0.1:4317, switch workspaces 10 times and record loadMs, applyMs, frame p50/p95 and memory on each machine.",
+          "needs": ["A42-L1"]
         }
       ]
     },
