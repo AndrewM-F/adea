@@ -296,16 +296,23 @@ function argument(args, name) {
   return index === -1 ? undefined : args[index + 1]
 }
 
-function main(args) {
-  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+/** The command line, over a repository root and the two output streams. */
+export function main(
+  args,
+  {
+    root = resolve(dirname(fileURLToPath(import.meta.url)), '..'),
+    stdout = process.stdout,
+    stderr = process.stderr,
+  } = {}
+) {
   const command = args[0]
   const map = loadMap(root, argument(args, '--map'))
   const problems = checkMap(map, root)
   if (command === 'check' || problems.length > 0) {
-    for (const problem of problems) process.stderr.write(`map: ${problem}\n`)
+    for (const problem of problems) stderr.write(`map: ${problem}\n`)
     if (problems.length > 0) return 1
     const rows = map.gates.flatMap((gate) => gate.rows)
-    process.stdout.write(
+    stdout.write(
       `final-certification-gates: ${map.gates.length} gates, ${rows.filter((row) => row.lane === 'offline').length} offline rows, ${rows.filter((row) => row.lane === 'live').length} live-only rows\n`
     )
     return 0
@@ -314,7 +321,7 @@ function main(args) {
   if (command === 'live') {
     for (const entry of selectGates(map, gate)) {
       for (const row of entry.rows.filter((candidate) => candidate.lane === 'live')) {
-        process.stdout.write(
+        stdout.write(
           `${entry.issue} ${row.id}: ${row.requirement}\n  needs: ${row.needs.join('; ')}\n  run:   ${row.command}\n\n`
         )
       }
@@ -325,18 +332,18 @@ function main(args) {
     const out = argument(args, '--out')
     const receipt = runOffline({ root, map, gate, logs: argument(args, '--logs') })
     for (const row of receipt.rows) {
-      process.stdout.write(
+      stdout.write(
         `${row.gate.padEnd(18)} ${row.id.padEnd(10)} ${row.status}${row.durationMs === undefined ? '' : ` (${Math.round(row.durationMs / 1000)}s)`}\n`
       )
     }
-    process.stdout.write(
+    stdout.write(
       `live-only rows: ${receipt.live.length} (bun scripts/final-certification-gates.mjs live)\n`
     )
-    process.stdout.write(`counts: ${JSON.stringify(receipt.counts)}\n`)
+    stdout.write(`counts: ${JSON.stringify(receipt.counts)}\n`)
     if (out !== undefined) writeFileSync(out, `${JSON.stringify(receipt, null, 2)}\n`)
     return receipt.offlinePassed ? 0 : 1
   }
-  process.stderr.write(
+  stderr.write(
     'usage: final-certification-gates.mjs check | run [--gate <issue>] [--out <file>] [--logs <dir>] | live [--gate <issue>]\n'
   )
   return 2

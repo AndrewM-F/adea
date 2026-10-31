@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { MAP_SCHEMA, checkMap, loadMap, runOffline } from './final-certification-gates.mjs'
+import { MAP_SCHEMA, checkMap, loadMap, main, runOffline } from './final-certification-gates.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
@@ -212,5 +212,84 @@ describe('offline run', () => {
       ]),
     })
     expect(receipt.offlinePassed).toBe(false)
+  })
+})
+
+function capture() {
+  const text = { stdout: '', stderr: '' }
+  return {
+    text,
+    io: {
+      stdout: { write: (chunk: string) => (text.stdout += chunk) },
+      stderr: { write: (chunk: string) => (text.stderr += chunk) },
+    },
+  }
+}
+function withMap(map: unknown, run: (directory: string) => void) {
+  const directory = mkdtempSync(join(tmpdir(), 'final-gates-cli-'))
+  try {
+    writeFileSync(join(directory, 'map.json'), JSON.stringify(map))
+    run(directory)
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+describe('command line', () => {
+  test('check counts the repository map and live prints every live row with its command', () => {
+    const checked = capture()
+    expect(main(['check'], { root, ...checked.io })).toBe(0)
+    expect(checked.text.stdout).toMatch(/^final-certification-gates: 4 gates, \d+ offline rows/)
+
+    const live = capture()
+    expect(main(['live', '--gate', '42'], { root, ...live.io })).toBe(0)
+    expect(live.text.stdout).toContain('adea#42 A42-L5:')
+    expect(live.text.stdout).toContain('bun scripts/workspace-scene-bench.ts')
+    expect(live.text.stdout).not.toContain('adea#130')
+    expect(() => main(['live', '--gate', '999'], { root, ...capture().io })).toThrow(
+      'unknown gate 999'
+    )
+  })
+
+  test('an invalid map is refused for every command, and an unknown command prints usage', () => {
+    withMap(tinyMap([{ id: 'X1-L1', requirement: 'r', lane: 'live', command: 'x' }]), (dir) => {
+      const refused = capture()
+      expect(main(['run', '--map', 'map.json'], { root: dir, ...refused.io })).toBe(1)
+      expect(refused.text.stderr).toContain('live row must list what it needs')
+    })
+    const usage = capture()
+    expect(main(['nope'], { root, ...usage.io })).toBe(2)
+    expect(usage.text.stderr).toContain('usage:')
+  })
+
+  test('run prints each row, writes the receipt and fails on a missing prerequisite', () => {
+    const map = tinyMap([
+      { id: 'X1-01', requirement: 'r', lane: 'offline', command: ['true'] },
+      {
+        id: 'X1-02',
+        requirement: 'r',
+        lane: 'offline',
+        command: ['true', 'cross-repo'],
+        requires: ['control-plane-checkout'],
+      },
+      { id: 'X1-L1', requirement: 'r', lane: 'live', needs: ['a Mac'], command: 'do it' },
+    ])
+    const previous = process.env.CONTROL_PLANE_DIR
+    delete process.env.CONTROL_PLANE_DIR
+    try {
+      withMap(map, (dir) => {
+        const ran = capture()
+        const out = join(dir, 'receipt.json')
+        expect(main(['run', '--map', 'map.json', '--out', out], { root: dir, ...ran.io })).toBe(1)
+        expect(ran.text.stdout).toContain('X1-01      passed')
+        expect(ran.text.stdout).toContain('X1-02      unavailable')
+        expect(ran.text.stdout).toContain('live-only rows: 1')
+        const receipt = JSON.parse(readFileSync(out, 'utf8'))
+        expect(receipt.counts).toEqual({ passed: 1, unavailable: 1, 'live-only': 1 })
+        expect(receipt.offlinePassed).toBe(false)
+      })
+    } finally {
+      if (previous !== undefined) process.env.CONTROL_PLANE_DIR = previous
+    }
   })
 })
