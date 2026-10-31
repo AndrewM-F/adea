@@ -6,7 +6,11 @@ export function callControlPlaneOperation(
   client: ControlPlaneClient,
   path: string,
   body: Record<string, unknown>
-): Promise<{ data: unknown; requestId: string; correlation: { traceId: string } }> {
+): Promise<{
+  data: unknown
+  requestId: string
+  correlation: { traceId: string }
+}> {
   switch (path) {
     case ControlApiOperations.listRuntimeConnections.path:
       return client.listRuntimeConnections(
@@ -60,6 +64,34 @@ export function callControlPlaneOperation(
       )
     case ControlApiOperations.listCredentials.path:
       return client.listCredentials(ControlApiOperations.listCredentials.requestSchema.parse(body))
+    case ControlApiOperations.uploadDeviceSyncObject.path:
+      return client.uploadDeviceSyncObject(
+        ControlApiOperations.uploadDeviceSyncObject.requestSchema.parse(body)
+      )
+    case ControlApiOperations.commitDeviceSyncObject.path:
+      return client.commitDeviceSyncObject(
+        ControlApiOperations.commitDeviceSyncObject.requestSchema.parse(body)
+      )
+    case ControlApiOperations.downloadDeviceSyncObjects.path:
+      return client.downloadDeviceSyncObjects(
+        ControlApiOperations.downloadDeviceSyncObjects.requestSchema.parse(body)
+      )
+    case ControlApiOperations.releaseDeviceSyncObjects.path:
+      return client.releaseDeviceSyncObjects(
+        ControlApiOperations.releaseDeviceSyncObjects.requestSchema.parse(body)
+      )
+    case ControlApiOperations.appendDeviceSyncLog.path:
+      return client.appendDeviceSyncLog(
+        ControlApiOperations.appendDeviceSyncLog.requestSchema.parse(body)
+      )
+    case ControlApiOperations.readDeviceSyncLog.path:
+      return client.readDeviceSyncLog(
+        ControlApiOperations.readDeviceSyncLog.requestSchema.parse(body)
+      )
+    case ControlApiOperations.readDeviceSyncUsage.path:
+      return client.readDeviceSyncUsage(
+        ControlApiOperations.readDeviceSyncUsage.requestSchema.parse(body)
+      )
     default:
       throw new Error('Unsupported Control Plane operation')
   }

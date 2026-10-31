@@ -65,7 +65,7 @@ export function desktopWorkspacePreflight(request: Request, trustedOrigins: read
     status: 204,
     headers: {
       'access-control-allow-headers':
-        'Authorization, Content-Type, Idempotency-Key, X-Adea-Client, X-Adea-Desktop-Session, X-Adea-Temporary-Session',
+        'Adea-Sync-Signature, Authorization, Content-Type, Idempotency-Key, X-Adea-Client, X-Adea-Desktop-Session, X-Adea-Temporary-Session',
       'access-control-allow-methods': 'GET, POST, OPTIONS',
       'access-control-allow-origin': origin,
       'access-control-max-age': '600',

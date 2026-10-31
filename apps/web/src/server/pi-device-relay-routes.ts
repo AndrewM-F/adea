@@ -42,7 +42,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const REQUEST_ID = /^[0-9a-f]{32}$/
 const USER_PRINCIPAL = /^user:[A-Za-z0-9_-]{1,128}$/
 
-type RelayRouteDependencies = Readonly<{ namespace?: RelayNamespace | undefined }>
+export type RelayRouteDependencies = Readonly<{ namespace?: RelayNamespace | undefined }>
 
 /** The routing fields of a sealed envelope or keyring. Nothing else in it is read. */
 function routingFields(text: string): Readonly<Record<string, unknown>> | null {
@@ -202,7 +202,7 @@ function parsed(body: string): unknown {
   }
 }
 
-type RelayAccess = Readonly<{
+export type RelayAccess = Readonly<{
   resolution: NonNullable<Awaited<ReturnType<typeof resolveWorkspacePrincipal>>>
   namespace: RelayNamespace
   /** The Control Plane workspace the relay object serves. */
@@ -216,7 +216,7 @@ type RelayAccess = Readonly<{
  * `runtime.invoke`; reading the keyring, asking for approval and fetching one's own content key
  * wraps need only `workspace.read`, so every member can be approved to read sealed history.
  */
-async function relayAccess(
+export async function relayAccess(
   request: Request,
   workspaceId: string,
   dependencies: RelayRouteDependencies,

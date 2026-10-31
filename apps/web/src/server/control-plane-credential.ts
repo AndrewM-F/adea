@@ -34,6 +34,8 @@ export type ControlPlaneServiceScope =
   | 'catalog:read'
   | 'credential:read'
   | 'credential:write'
+  | 'device-sync:read'
+  | 'device-sync:write'
   | 'execution:accept'
   | 'execution:read'
   | 'execution:cancel'
