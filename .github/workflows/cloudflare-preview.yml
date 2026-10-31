@@ -142,7 +142,7 @@ jobs:
     if: >-
       github.event.pull_request.draft == false &&
       needs.availability.outputs.state == 'configured'
-    uses: 0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@v1.53.1
+    uses: 0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@add7c743e46191e3f5a8f329e63c697b24260d92
     permissions:
       contents: read
       deployments: write

@@ -1,8 +1,7 @@
 // Cache correctness and reuse qualification for adea-ai/adea#1565.
 //
-// The cache *inventory* (which consumers exist, which keys they use) is not restated here: it is held by the
-// fleet's cache acceptance gap map and by `docs/evidence/vp-local-cache-lane-e-2026-10-20.md`, and this file
-// relates to both instead of repeating them.
+// The current cache inventory and hosted qualification contract are documented in
+// `docs/vite-plus-proof.md`; workflow configuration is the authoritative hosted key definition.
 //
 // What this file qualifies is the correctness and reuse behaviour those inventories describe:
 //

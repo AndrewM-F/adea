@@ -157,7 +157,7 @@ of the retired signer. Check that the envelope workspace matches the signed
 workspace and that the route requires the intended scopes. A successful deployment
 alone is not authentication acceptance.
 
-Follow [the production credential cutover checklist](production-credential-cutover.md)
+Follow [the production credential rotation checklist](production-credential-rotation.md)
 for database/session/email coordination and evidence. Revoke an individual
 credential through `CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS`; revoke a
 signer by removing its public key. Never remove an unrelated key or erase the

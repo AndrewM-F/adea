@@ -139,7 +139,7 @@ also writes a `.wrangler/deploy/config.json` redirect. The legacy
    `bindings.secret()` declarations retain them on subsequent cf deployments.
    Public origins, provider, signer key ID and issuer are text bindings, mirrored
    in `wrangler.jsonc`. Never put credential values in either configuration.
-   Follow the [production cutover checklist](../../docs/production-credential-cutover.md)
+   Follow the [production rotation checklist](../../docs/production-credential-rotation.md)
    and [signer runbook](../../docs/control-plane-credentials.md).
    `ADEA_ALLOWED_EMAILS`, when configured, restricts sign-in/workspace access and
    disables guest sessions. Unset or empty retains the default behavior.
@@ -255,7 +255,7 @@ configuration changes rather than suppressing its warnings.
 
 The account Secrets Store is shared with R2, vault and Turnstile records.
 Moving this Worker's bindings does not authorize deleting the entire store.
-The [cutover checklist](../../docs/production-credential-cutover.md) defines the
+The [rotation checklist](../../docs/production-credential-rotation.md) defines the
 required inventory, tests and credential retirement evidence.
 
 ## Deliberate gaps / follow-ups

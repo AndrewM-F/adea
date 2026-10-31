@@ -19,14 +19,10 @@ const scope = [
   'scripts/vite-plus-proof.mjs',
   'scripts/orch-graph.mjs',
   '.github/workflows/task-cache-qualification.yml',
-  '.github/workflows/vite-plus-proof.yml',
 ]
 
-/** The two workflows the cache lane runs in GitHub Actions. */
-const cacheWorkflows = [
-  '.github/workflows/task-cache-qualification.yml',
-  '.github/workflows/vite-plus-proof.yml',
-]
+/** The production cache qualification workflow. */
+const cacheWorkflows = ['.github/workflows/task-cache-qualification.yml']
 
 const manifest = JSON.parse(read('package.json')) as {
   dependencies?: Record<string, string>

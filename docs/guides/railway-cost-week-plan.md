@@ -96,7 +96,7 @@ establish recovery or current deployment failure." The counters were provided by
 coordinator; they were not independently read for this plan.
 
 **Deployment windows on 2026-10-17.** Source:
-`docs/evidence/toolchain-cache-campaign-2026-10-17.json` (commit `5c20ff27f`, 2026-10-17,
+[Archived toolchain/cache campaign](https://github.com/adea-ai/adea/blob/f5bd41add3710b6986bfa53d9fbca5d20f61327e/docs/evidence/toolchain-cache-campaign-2026-10-17.json) (original commit `5c20ff27f`, 2026-10-17,
 #1454), fields `cloudflare` and `currentCheckpoint.cloudflare`.
 
 | Window (UTC)                 | Minutes | Requests | Success | Failed                | Raw CPU                        | Subrequests  | Hyperdrive groups |

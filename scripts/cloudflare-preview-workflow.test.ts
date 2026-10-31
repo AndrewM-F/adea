@@ -13,11 +13,19 @@ const workflow = Bun.YAML.parse(workflowText) as {
   jobs: Record<string, any>
 }
 
+const runtimeRef = (
+  Bun.YAML.parse(readFileSync(join(root, '.github/code-foundry.yml'), 'utf8')) as {
+    runtime_ref: string
+  }
+).runtime_ref
+const productionWorkflow = Bun.YAML.parse(
+  readFileSync(join(root, '.github/workflows/cloudflare-production.yml'), 'utf8')
+) as { jobs: { production: { uses: string } } }
+
 const REFUSAL =
   'Preview deployment blocked: no isolated preview resources are configured. Select dedicated preview resources.'
 
-// Mirrors the build-env name guard in the immutable Code Foundry v1.53.1
-// cloudflare-deploy workflow. That release added AUTH_HYPERDRIVE_ID.
+// Mirrors the build-env name guard in the pinned shared deployment workflow.
 const CODE_FOUNDRY_BUILD_ENV_NAME =
   /^ADEA_PREVIEW_(?:HYPERDRIVE_ID|SECRETS_STORE_ID|DATABASE_URL_SECRET|AUTH_(?:BASE_URL_SECRET|COOKIE_SECRET_NAME|HYPERDRIVE_ID|TRUSTED_ORIGINS_SECRET))$/
 
@@ -74,6 +82,13 @@ function fixture(stub: string | null): string {
 const guardStep = () => step('unavailable', 'Assert the preview build is refused').run as string
 
 describe('cloudflare-preview.yml outcomes', () => {
+  test('both deployment callers use the same immutable runtime as validation', () => {
+    expect(runtimeRef).toMatch(/^[a-f0-9]{40}$/)
+    expect(productionWorkflow.jobs.production.uses).toBe(
+      `0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@${runtimeRef}`
+    )
+  })
+
   test('has exactly the availability, unavailable and preview jobs', () => {
     expect(Object.keys(workflow.jobs).toSorted()).toEqual([
       'availability',
@@ -104,7 +119,7 @@ describe('cloudflare-preview.yml outcomes', () => {
   test('the preview job passes only the validated selection to the shared build workflow', () => {
     const preview = workflow.jobs.preview
     expect(preview.uses).toBe(
-      '0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@v1.53.1'
+      `0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@${runtimeRef}`
     )
     expect(preview.with).toMatchObject({
       mode: 'preview',

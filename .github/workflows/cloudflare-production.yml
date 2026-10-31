@@ -12,7 +12,7 @@ permissions:
 jobs:
   production:
     name: Cloudflare Production / adea-web
-    uses: 0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@v1.49.0
+    uses: 0xPlayerOne/code-foundry/.github/workflows/cloudflare-deploy.yml@add7c743e46191e3f5a8f329e63c697b24260d92
     with:
       mode: production
       deploy-tool: cf

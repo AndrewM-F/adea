@@ -1,8 +1,7 @@
 // The hosted Actions cache keys as executable properties (adea-ai/adea#1565).
 //
-// `docs/evidence/cache-reuse-qualification-2026-10-21.md` §5 records that the hosted keys are workflow
-// strings, that reuse on the hosted lane comes from a prefix restore, and that no in-repository test covered
-// what a prefix restore may and may not reach. This file renders the lane's own key templates, read from
+// Hosted keys are workflow strings, and reuse comes from a prefix restore.
+// This file renders the current lane's own key templates, read from
 // the workflow file, and runs them through a model of the documented cache lookup: an exact key match
 // first, then, for each restore key in order, the most recently created entry whose key starts with that
 // restore key.
@@ -29,6 +28,8 @@ const root = resolve(import.meta.dir, '..')
 const workflow = readFileSync(join(root, '.github/workflows/task-cache-qualification.yml'), 'utf8')
 const foundryConfig = readFileSync(join(root, '.github/code-foundry.yml'), 'utf8')
 const rootPackage = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
+  engines: { node: string }
+  packageManager: string
   devDependencies?: Record<string, string>
   dependencies?: Record<string, string>
 }
@@ -213,7 +214,7 @@ describe('the qualification lane’s own key under a prefix restore', () => {
 /**
  * How the pinned Code Foundry setup action names its Vite+ namespace and restore keys, restated from
  * `.github/actions/setup/action.yml` at the pinned Code Foundry release commit `add7c743e46191e3f5a8f329e63c697b24260d92` (v1.53.10).
- * The Vite+ cache contract step is byte-identical to v1.49.0. The validation readers use this contract.
+ * The validation readers use the shared Vite+ cache contract tested below.
  */
 const FOUNDRY_READER = {
   pinnedRef: 'add7c743e46191e3f5a8f329e63c697b24260d92',
@@ -235,9 +236,9 @@ const FOUNDRY_READER = {
 const publish = (context: Context) => render(stepKey(READERS_STEP), context)
 
 describe('the entry the validation readers receive', () => {
-  const node = 'v24.21.0'
-  const bun = '1.4.4'
-  const vitePlus = '1.3.0'
+  const node = `v${rootPackage.engines.node}`
+  const bun = rootPackage.packageManager.replace(/^bun@/, '')
+  const vitePlus = rootPackage.devDependencies?.['vite-plus'] ?? ''
   const namespace = FOUNDRY_READER.namespace('Linux', 'X64', node, bun, vitePlus)
 
   test('the lane publishes its qualified bytes inside the reader namespace', () => {
@@ -262,8 +263,8 @@ describe('the entry the validation readers receive', () => {
       FOUNDRY_READER.namespace('macOS', 'X64', node, bun, vitePlus),
       FOUNDRY_READER.namespace('Linux', 'ARM64', node, bun, vitePlus),
       FOUNDRY_READER.namespace('Linux', 'X64', 'v22.22.0', bun, vitePlus),
-      FOUNDRY_READER.namespace('Linux', 'X64', node, '1.4.3', vitePlus),
-      FOUNDRY_READER.namespace('Linux', 'X64', node, bun, '1.2.0'),
+      FOUNDRY_READER.namespace('Linux', 'X64', node, `${bun}-incompatible`, vitePlus),
+      FOUNDRY_READER.namespace('Linux', 'X64', node, bun, `${vitePlus}-incompatible`),
     ]
     for (const other of others) {
       const keys = FOUNDRY_READER.restoreKeys(other, 'Validation', 'test', baseContext.hash)

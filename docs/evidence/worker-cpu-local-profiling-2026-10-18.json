@@ -3,7 +3,7 @@
   "date": "2026-10-18",
   "complete": false,
   "ownerTask": "01a14ab7-c695-73ef-85de-c0b79d0c20f5",
-  "baselineEvidence": "toolchain-cache-campaign-2026-10-17.json",
+  "baselineEvidence": "https://github.com/adea-ai/adea/blob/f5bd41add3710b6986bfa53d9fbca5d20f61327e/docs/evidence/toolchain-cache-campaign-2026-10-17.json",
   "referenceCheckoutHead": "232a4a8750f8ce0c699323d84ac88974ca5ef08e",
   "repairBase": "3db98b2b5b96190776f28bb99b4f4366ec5abf00",
   "deployedVersion": "5d47969b-876f-49d3-ad88-d23e848dd1f6",
