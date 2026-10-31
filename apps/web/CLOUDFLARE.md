@@ -171,7 +171,7 @@ send through another provider.
   `public/_headers` sets immutable caching for hashed build output and a
   day-long cache with stale-while-revalidate for scene manifests.
 - Every dynamic response the Worker produces is `Cache-Control: private,
-no-store` with `X-Robots-Tag: noindex, nofollow, noarchive`
+  no-store` with `X-Robots-Tag: noindex, nofollow, noarchive`
   (`src/start/http-policy.mjs`).
 
 ## Scene manifests and the hosted Agent Sim

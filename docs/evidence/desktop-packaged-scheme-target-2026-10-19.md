@@ -150,7 +150,7 @@ Two different things must not be conflated:
   with `security add-generic-password` against service
   `com.adea.desktop.dev-runtime`, account `master-key-v1`. That invocation
   **timed out** (10 s) and the lane reported `the OS credential store refused:
-the OS credential store did not answer in time`.
+  the OS credential store did not answer in time`.
 
 So the accurate statement is: no credential-store write was **confirmed** to
 have completed, and no application was installed — while an OS credential-store

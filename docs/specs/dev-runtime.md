@@ -199,7 +199,13 @@ type WorktreeState =
 
 type StepState = 'not_started' | 'running' | 'completed' | 'failed' | 'cancelled'
 type RuntimeSessionState =
-  'preparing' | 'ready' | 'active' | 'disconnected' | 'completed' | 'failed' | 'cancelled'
+  | 'preparing'
+  | 'ready'
+  | 'active'
+  | 'disconnected'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
 type HarnessRunState =
   | 'resolving'
   | 'starting'
@@ -222,7 +228,13 @@ type BrowserLaneState =
   | 'crashed'
   | 'recovering'
 type DeviceSessionState =
-  'discovering' | 'available' | 'starting' | 'attached' | 'suspended' | 'stopping' | 'stopped'
+  | 'discovering'
+  | 'available'
+  | 'starting'
+  | 'attached'
+  | 'suspended'
+  | 'stopping'
+  | 'stopped'
 type CleanupJobState =
   | 'draft'
   | 'preflighted'
@@ -4748,7 +4760,7 @@ through one module (`projects/clone-policy.ts`):
   separate input-validation code) before anything touches disk. Credentials
   come from a vault reference, never the URL.
 - **Argv.** `git -c protocol.allow=never -c protocol.<scheme>.allow=always
-clone … -- <url> <target>` through the bounded argv-only runner, so git
+  clone … -- <url> <target>` through the bounded argv-only runner, so git
   itself refuses any other transport and the URL can never be read as an
   option.
 - **Nothing prompts.** Every network git child of either mode (and, for a
@@ -5104,7 +5116,7 @@ credentialed operation against the ACTIVE scope's document only:
    harness's own sign-in) and the resolution is recorded as
    `connection: 'device_default'`.
 2. A binding resolves its reference through the vault (`audience:
-'runtime_driver'`). A binding that cannot be used — revoked, expired,
+   'runtime_driver'`). A binding that cannot be used — revoked, expired,
    missing, unreadable, or a profile whose provider host the family no longer
    accepts — fails closed with `auth_required`; it never falls back to the
    device default.
@@ -6038,7 +6050,7 @@ names no workspace and another workspace's entries are never read:
   and never cuts an entry.
 - **Overflow.** When entries are left out the run is created with a typed
   diagnostic, `HarnessRun.diagnostics: [{ code: 'memory_truncated',
-includedEntries, omittedEntries, limitBytes }]`, which the launch reply and
+  includedEntries, omittedEntries, limitBytes }]`, which the launch reply and
   run history (`dev.harness.runs`) carry, and the run's stream gains one host
   `capability.degraded` fact with the same counts (dedupe key
   `host:memory:<runId>`). Overflow is never silent.
@@ -6690,7 +6702,7 @@ facts it owns — the provider trusts no engine, harness, or caller claim:
    forged record refuses. The consent request carries only the owner
    approval's `reference` — never the scope, action, or validity window —
    and the gate resolves that reference inside the `authorize computer-use
-input` action and scope against the shared durable owner-approval ledger.
+   input` action and scope against the shared durable owner-approval ledger.
    A reference no owner prompt ever issued has no issuance record to consume
    and refuses, so a caller — including any authenticated channel holding
    `dev.computeruse.control` — cannot mint input authority for itself. The
@@ -8169,7 +8181,11 @@ affordances, announcements, honest degradation).
 
 ```ts
 type DataClassification =
-  'public' | 'workspace_metadata' | 'workspace_private' | 'credential' | 'restricted_local'
+  | 'public'
+  | 'workspace_metadata'
+  | 'workspace_private'
+  | 'credential'
+  | 'restricted_local'
 ```
 
 | Data                                                | Minimum class                   | Client/event policy                            |
@@ -8609,8 +8625,8 @@ can distinguish intentional spec evolution from drift:
 
 - **2026-10-06 — remote-only projects (ADR 0011, PR 15).** `dev.project.clone`
   gains a mode: its body becomes `{ projectId, mode?: 'checkout' | 'managed',
-remote: RedactedRemoteInput, credentialRefId?, destinationBookmarkId?,
-defaultBaseRef?: string(1..256) }`. `checkout` (the default) is #1061's
+  remote: RedactedRemoteInput, credentialRefId?, destinationBookmarkId?,
+  defaultBaseRef?: string(1..256) }`. `checkout` (the default) is #1061's
   authorized-destination working copy, unchanged for existing callers except
   that `destinationBookmarkId` is now required by the mode rather than the
   grammar; `managed` places a bare clone under the owner-only app-data
@@ -8973,7 +8989,7 @@ defaultBaseRef?: string(1..256) }`. `checkout` (the default) is #1061's
   are `stale_version`). The commit re-proves the worktree generation and the
   index fingerprint (`stale_generation`/`stale_version`), then applies the
   stored patch offline via fixed argv (`git apply --cached [--reverse]
---whitespace=nowarn`) with the patch on stdin; application failure is typed
+  --whitespace=nowarn`) with the patch on stdin; application failure is typed
   `invalid_state`, commits are single-use and reply with the re-read
   `GitStatus`. The source-control pane grows per-hunk stage/unstage buttons on
   its diff view (client-side splitting is the tested pure `splitFileHunks`

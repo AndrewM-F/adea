@@ -805,7 +805,7 @@ descriptor closed; the first launch's failures were discarded entirely.
   closed is counted too — that failure used to be invisible.
 - **One log file per launch** (`installed-app-<n>.log`). The second launch no
   longer truncates the first launch's evidence with a second `openSync(…,
-'w')`.
+  'w')`.
 - **A failure now decides a row.** `assessLogCompleteness` turns the
   aggregate count into the row `the-run-log-recorded-everything`: `pass` only
   when no write failed in any launch, and `fail` otherwise — so a run whose

@@ -62,7 +62,7 @@ manifest's own gap text are what the repository can support.
   test file changed pin→base, so the pinned receipt describes a tree that no longer exists;
   `pending` = no repository evidence mapped.
 - **Class:** `source-only` for every `carried`/`stale` row († `source-only
-(disposable-integration)` for A09), `unavailable` for every `pending` row. No id is
+  (disposable-integration)` for A09), `unavailable` for every `pending` row. No id is
   `packaged` or `deployed`.
 - **Disposition** was read **without `--run`**, so `passed`/`failed` are `0` by construction,
   no journey ran (`journeys: []`) and lexical discovery did not run (`discovered: []` on every
@@ -71,8 +71,8 @@ manifest's own gap text are what the repository can support.
   (`REQ-150`, `REQ-151`, `REQ-155`) carry a readiness criterion whose method kind is
   `unavailable` or `not-claimed`.
 - **Evidence** cites T-codes. Every envelope is `{schema: "adea.evidence.execution.v1", repository:
-"adea", sourceSha: "e8b75daa5cc996a4c0d84489a3885535c3045a2f", executedAtHead:
-"e8b75daa5cc996a4c0d84489a3885535c3045a2f", exitCode: 0, status: "passed"}`, committed by
+  "adea", sourceSha: "e8b75daa5cc996a4c0d84489a3885535c3045a2f", executedAtHead:
+  "e8b75daa5cc996a4c0d84489a3885535c3045a2f", exitCode: 0, status: "passed"}`, committed by
   [#1236](https://github.com/adea-ai/adea/pull/1236) and unchanged since; each receipt records its
   own JUnit counts, sha256 and citing ids. **None of the 27 exists at the pin, and none was produced
   at the base.** Receipts live in `docs/plans/m18-evidence-runs/` (committed by

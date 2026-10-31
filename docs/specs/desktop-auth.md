@@ -123,7 +123,7 @@ session is refused `unauthenticated`.
 
 - **Verification.** The shell calls the cloud's `GET /api/workspaces` with the
   same desktop lane headers as `desktop_identity_bind` (`Authorization:
-Desktop …` plus `X-Adea-Desktop-Session`, or `Authorization: Temporary …`).
+  Desktop …` plus `X-Adea-Desktop-Session`, or `Authorization: Temporary …`).
   The listing is authoritative: the workspace must appear in it, otherwise the
   call is refused `unauthorized` (403). A cloud refusal of the credential
   (`unauthenticated`, malformed listing) also forgets that credential's cached
@@ -141,8 +141,8 @@ Desktop …` plus `X-Adea-Desktop-Session`, or `Authorization: Temporary …`).
   refused `workspace_unavailable` (503, retryable). Offline switching is
   therefore limited to workspaces this credential already verified.
 - **Scope.** On success the active scope becomes `{ accountId: local
-accountId, workspaceId: <cloud workspace id>, runtimeNodeId: local
-runtimeNodeId }` with `identityKind()` `device`, persisted at
+  accountId, workspaceId: <cloud workspace id>, runtimeNodeId: local
+  runtimeNodeId }` with `identityKind()` `device`, persisted at
   `dev-runtime/identity/device-scope.json`. While the admitting membership is
   expired or forgotten the selection keeps its scope (so the composed host and
   the gate agree) but every Dev command fails `workspace_unavailable` until a

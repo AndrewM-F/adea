@@ -76,7 +76,7 @@ local database is not used for receipts.
   passing.
 - `{ kind: "execution-reference", repository, path, sha256 }`: one JSON envelope
   `{ schema: "adea.evidence.execution.v1", repository, sourceSha, executedAtHead, file, command,
-exitCode, status, ids[], summary, junit }`. The envelope binds the repository, the revision,
+  exitCode, status, ids[], summary, junit }`. The envelope binds the repository, the revision,
   and the file inside the hashed bytes, so a receipt copied from another repository or revision
   fails the binding check. `repository` must equal the reference's repository. `sourceSha` and
   `executedAtHead` must equal the pinned SHA. `status` must be `passed` and `exitCode` 0. `junit`
@@ -84,7 +84,7 @@ exitCode, status, ids[], summary, junit }`. The envelope binds the repository, t
   counts only if it passes in every execution-reference for that repository and file.
 - `{ kind: "candidate-reference", path, sha256 }`: one JSON envelope
   `{ schema: "adea.evidence.candidate.v1", candidateId, channel, contractVersion, repository,
-file, sources, ids[], exitCode, status, summary, junit }`. `sources` must equal the pinned SHA
+  file, sources, ids[], exitCode, status, summary, junit }`. `sources` must equal the pinned SHA
   for every repository the id references, including the repositories of its `sourceReferences`.
   `repository` must be one of those repositories, and the envelope's JUnit must show every
   testcase passing. A candidate covers only the criterion tests it ran: same repository, same

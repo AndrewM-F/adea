@@ -88,7 +88,7 @@ What the transfer changed in `packages/types/src/execution-location.ts`:
   sticky retry and an authorized reroute both keep the attempt's pin.
 - **A provenance on every decision.** `ExecutionLocationDecision` now carries
   `provenance: 'default_local' | 'explicit_selection' | 'sticky_retry' |
-'authorized_reroute'`.
+  'authorized_reroute'`.
 - **Connection-level blocked states.** `ExecutionLocationBlocker` grew from 8
   to 16 values, adding `connection_unavailable`, `connection_stale`,
   `provider_auth_required`, `provider_auth_expired`, `transport_unavailable`,
@@ -476,7 +476,7 @@ touched by this increment:
 - **Run 1** — `packages/db/tests/integration/portable-export-channel-bounds.test.ts`,
   "mid-export project grants cannot expand channel or participant reads past
   the snapshot": `duplicate key value violates unique constraint
-"channels_pkey"` on the channel id `ffffffff-ffff-4fff-8fff-ffffffffffff`.
+  "channels_pkey"` on the channel id `ffffffff-ffff-4fff-8fff-ffffffffffff`.
   That file inserts a **fixed** primary key and never removes it, so it cannot
   be executed twice against one database; the row was left by the earlier
   interrupted run. Proven by running the file against a fresh database:

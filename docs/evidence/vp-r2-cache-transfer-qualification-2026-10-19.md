@@ -173,7 +173,7 @@ envelope handed  -> "the envelope was written by another client or toolchain"
 - an archive that was changed under the transport is refused by its digest on
   the target (`the stored envelope failed its integrity checks`);
 - an envelope of an unknown version is refused (`the stored envelope was
-refused`);
+  refused`);
 - an entry that is larger than the bound is refused by the source and nothing is
   published;
 - the object keys of a transferred entry carry the shared domain's digests and

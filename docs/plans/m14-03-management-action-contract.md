@@ -122,7 +122,7 @@ not fork the gateway, authorization or audit paths.
 ROOT authorized this slice. The timestamp authority is fully replaced:
 
 - `packages/db/src/schema/projects.ts`: additive `version integer DEFAULT 1
-NOT NULL` with `CHECK (version > 0)`, matching the workspaces/channels
+  NOT NULL` with `CHECK (version > 0)`, matching the workspaces/channels
   convention.
 - `packages/types/src/index.ts`: `ProjectSummary.version: number`.
 - `packages/db/src/project-summary.ts`: the one canonical `projectSummary(row)`
@@ -168,7 +168,7 @@ field:
 - `docs/specs/dev-runtime-operations.json` and the regenerated
   `packages/types/src/dev-runtime-registry.ts` declare
   `policyExpiresAt?: timestamp`; `scripts/generate-dev-runtime-contract.mjs
---check` passes.
+  --check` passes.
 - `apps/desktop/shell/src/dev-runtime/resources/policy.ts` reads the
   dedicated field, validates it with `cleanupPolicyExpiry` against the live
   clock, and stores the trusted record under the established `expiresAt`
@@ -181,7 +181,7 @@ field:
   is accepted and stored as `expiresAt`; a well-formed non-future value
   refuses `invalid_state`; a malformed value is refused by the request
   decoder; a forged body `expiresAt` still fails with `authority field is
-forbidden in body`; the parked-facts expiry regression now creates its
+  forbidden in body`; the parked-facts expiry regression now creates its
   policy through the surface. The stored malformed-record fail-closed
   regression stays, and `packages/types/tests/dev-runtime.test.ts` pins the
   request decoder contract.

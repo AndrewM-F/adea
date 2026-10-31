@@ -110,7 +110,7 @@ These integration details are load-bearing and easy to regress:
 
 - **Hydration needs both halves.** `src/start/client.tsx` calls
   `hydrateStart()` (router state) and then `hydrate(() => <StartClient
-router={router} />, document)`; the root document renders
+  router={router} />, document)`; the root document renders
   `<HydrationScript />` from `solid-js/web` in its head. Without the first the
   app never mounts, without the second Solid cannot hydrate.
 - **Queries suspend on pending `data` reads.** `@tanstack/solid-query` backs

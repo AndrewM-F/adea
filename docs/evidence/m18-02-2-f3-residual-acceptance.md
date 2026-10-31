@@ -1074,7 +1074,7 @@ round touches product source, claims a product defect, or closes an issue.
   canaries but not the invitation's raw token or stored digest, which only the restored dumps
   checked. One scan helper now covers bundles and dumps alike, asserts the token and the digest are
   nonempty and distinct first, and a new test (`a bundle that leaks any secret, including the
-invitation token or its digest, fails the scan`) leaks each secret into each bundle, twice, and
+  invitation token or its digest, fails the scan`) leaks each secret into each bundle, twice, and
   requires the scan to fail on all of them.
 - _Channel-bounds seed lifetime._ Described under [The seed
   lifetime](#the-seed-lifetime): an advisory lock for the whole seed, removal of only the rows the

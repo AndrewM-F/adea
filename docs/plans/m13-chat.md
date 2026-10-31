@@ -63,7 +63,7 @@ Standing owner directives; a slice PR that crosses these lines is wrong:
   never fabricates semantic state a tier cannot prove.
 - **Lifecycle maps onto the existing session state machine**
   (`idle → starting → working ↔ awaiting_input/awaiting_approval →
-completed|failed|cancelled|disconnected|unknown`, plus independent
+  completed|failed|cancelled|disconnected|unknown`, plus independent
   `stale`). Chat's affordances (send, stop, approve, answer, resume, archive)
   are the existing command surface — `dev.session.*`, `dev.harness.*` — not
   new chat commands.

@@ -108,13 +108,17 @@ export async function connectMachine(input: {
     onAdea()
     return true
   }
-  const [call, { createRelayModelConnections }, { createRelayLeadClient }, { createRelayLeadTurn }] =
-    await Promise.all([
-      primaryMachineCall({ ...input, session, keyring: approval.keyring }).catch(() => null),
-      import('@adea-ai/api-client/relay-model-connections'),
-      import('@adea-ai/api-client/relay-lead'),
-      import('@adea-ai/api-client/relay-lead-turn'),
-    ])
+  const [
+    call,
+    { createRelayModelConnections },
+    { createRelayLeadClient },
+    { createRelayLeadTurn },
+  ] = await Promise.all([
+    primaryMachineCall({ ...input, session, keyring: approval.keyring }).catch(() => null),
+    import('@adea-ai/api-client/relay-model-connections'),
+    import('@adea-ai/api-client/relay-lead'),
+    import('@adea-ai/api-client/relay-lead-turn'),
+  ])
   if (!call) {
     onAdea()
     return true

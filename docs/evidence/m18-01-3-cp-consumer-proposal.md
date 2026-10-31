@@ -133,7 +133,13 @@ export type LeadProductReadResult =
   | { readonly kind: 'fenced'; readonly facts: LeadIntentFenceFactsV2 }
 
 export type LeadOperation =
-  'prepare' | 'dispatch' | 'resume' | 'publish' | 'status' | 'progress' | 'cancel'
+  | 'prepare'
+  | 'dispatch'
+  | 'resume'
+  | 'publish'
+  | 'status'
+  | 'progress'
+  | 'cancel'
 
 /** Retained at the admission-time read. Compared, never trusted from the current body alone. */
 export type RetainedFencePins = Readonly<{

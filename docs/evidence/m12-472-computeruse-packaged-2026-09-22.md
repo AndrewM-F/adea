@@ -139,7 +139,7 @@ Two layers:
   window — observed refusal: "the accessibility grant behind this consent
   moved".
 - Deterministic pins (injected clock, `apps/desktop/tests/
-dev-runtime-computeruse.test.ts`): takeover and kill-switch refusals land
+  dev-runtime-computeruse.test.ts`): takeover and kill-switch refusals land
   at the very next admitted frame with ZERO clock advance owed; a TCC flip to
   denied refuses the first frame after the 10 000 ms freshness window and
   every frame after it; past the 60-second consent TTL even a restored grant
