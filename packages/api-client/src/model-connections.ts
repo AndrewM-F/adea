@@ -3,13 +3,9 @@ export type ApiModelAuthKind = 'api_key' | 'provider_subscription' | 'local_runt
 export type ApiModelFundingSource = 'byo_api' | 'external_subscription' | 'hq_managed'
 export type ApiModelExecutionTarget = Readonly<{
   location: 'local_device' | 'remote_host' | 'agent_hq_cloud'
-  harness: 'pi' | 'pi_durable' | 'cloudflare_agents' | 'acp'
+  harness: 'pi' | 'pi_durable' | 'acp'
   harnessVersion: string
-  providerBinding:
-    | 'pi_model_runtime'
-    | 'pi_durable_models'
-    | 'cloudflare_binding'
-    | 'native_harness'
+  providerBinding: 'pi_model_runtime' | 'pi_durable_models' | 'native_harness'
 }>
 export type ApiModelChoice = Readonly<{ connectionRef: string; providerModel: string }>
 export type ApiModelReadiness = Readonly<{

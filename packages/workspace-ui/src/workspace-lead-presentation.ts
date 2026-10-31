@@ -28,7 +28,6 @@ const LOCATIONS: Readonly<Record<string, string>> = {
 const HARNESSES: Readonly<Record<string, string>> = {
   pi: 'Pi',
   pi_durable: 'Pi durable',
-  cloudflare_agents: 'Cloudflare agents',
   acp: 'ACP',
 }
 
