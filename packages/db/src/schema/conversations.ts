@@ -210,6 +210,10 @@ export const messages = appSchema.table(
       table.sequence
     ),
     index('messages_task_idx').on(table.workspaceId, table.taskId),
+    // The bodies the primary device still has to seal, in the order it pages them.
+    index('messages_unsealed_body_idx')
+      .on(table.workspaceId, table.sequence)
+      .where(sql`${table.bodyText} is not null and ${table.bodySealed} is null`),
   ]
 )
 

@@ -106,6 +106,17 @@ export const workspaceMemberships = appSchema.table(
   ]
 )
 
+/**
+ * Workspaces whose primary device sealed every message body stored as text: from then on the
+ * workspace holds no readable body and the migration routes are closed. A row is never removed.
+ */
+export const workspaceContentMigrations = appSchema.table('workspace_content_migrations', {
+  workspaceId: uuid('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  migratedAt: timestamp('migrated_at', { mode: 'date', withTimezone: true }).defaultNow().notNull(),
+})
+
 /** Minimal permanent-deletion receipt: no workspace content, names or secrets. */
 export const workspaceDeletions = appSchema.table(
   'workspace_deletions',

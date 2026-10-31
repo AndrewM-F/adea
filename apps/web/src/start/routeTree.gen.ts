@@ -52,6 +52,7 @@ import { Route as ApiV1WorkspacesWorkspaceIdArtifactGrantsRouteImport } from './
 import { Route as ApiV1WorkspacesWorkspaceIdArtifactReferencesRouteImport } from './routes/api/v1/workspaces/$workspaceId/artifact-references'
 import { Route as ApiV1WorkspacesWorkspaceIdArtifactsRouteImport } from './routes/api/v1/workspaces/$workspaceId/artifacts'
 import { Route as ApiV1WorkspacesWorkspaceIdChannelsRouteImport } from './routes/api/v1/workspaces/$workspaceId/channels'
+import { Route as ApiV1WorkspacesWorkspaceIdContentMigrationRouteImport } from './routes/api/v1/workspaces/$workspaceId/content-migration'
 import { Route as ApiV1WorkspacesWorkspaceIdContentRefsRouteImport } from './routes/api/v1/workspaces/$workspaceId/content-refs'
 import { Route as ApiV1WorkspacesWorkspaceIdEventsRouteImport } from './routes/api/v1/workspaces/$workspaceId/events'
 import { Route as ApiV1WorkspacesWorkspaceIdInvitationsRouteImport } from './routes/api/v1/workspaces/$workspaceId/invitations'
@@ -357,6 +358,12 @@ const ApiV1WorkspacesWorkspaceIdChannelsRoute =
   ApiV1WorkspacesWorkspaceIdChannelsRouteImport.update({
     id: '/api/v1/workspaces/$workspaceId/channels',
     path: '/api/v1/workspaces/$workspaceId/channels',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const ApiV1WorkspacesWorkspaceIdContentMigrationRoute =
+  ApiV1WorkspacesWorkspaceIdContentMigrationRouteImport.update({
+    id: '/api/v1/workspaces/$workspaceId/content-migration',
+    path: '/api/v1/workspaces/$workspaceId/content-migration',
     getParentRoute: () => rootRouteImport,
   } as any)
 const ApiV1WorkspacesWorkspaceIdContentRefsRoute =
@@ -848,6 +855,7 @@ export interface FileRoutesByFullPath {
   '/api/v1/workspaces/$workspaceId/artifact-references': typeof ApiV1WorkspacesWorkspaceIdArtifactReferencesRoute
   '/api/v1/workspaces/$workspaceId/artifacts': typeof ApiV1WorkspacesWorkspaceIdArtifactsRoute
   '/api/v1/workspaces/$workspaceId/channels': typeof ApiV1WorkspacesWorkspaceIdChannelsRouteWithChildren
+  '/api/v1/workspaces/$workspaceId/content-migration': typeof ApiV1WorkspacesWorkspaceIdContentMigrationRoute
   '/api/v1/workspaces/$workspaceId/content-refs': typeof ApiV1WorkspacesWorkspaceIdContentRefsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/events': typeof ApiV1WorkspacesWorkspaceIdEventsRoute
   '/api/v1/workspaces/$workspaceId/invitations': typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
@@ -965,6 +973,7 @@ export interface FileRoutesByTo {
   '/api/v1/workspaces/$workspaceId/artifact-references': typeof ApiV1WorkspacesWorkspaceIdArtifactReferencesRoute
   '/api/v1/workspaces/$workspaceId/artifacts': typeof ApiV1WorkspacesWorkspaceIdArtifactsRoute
   '/api/v1/workspaces/$workspaceId/channels': typeof ApiV1WorkspacesWorkspaceIdChannelsRouteWithChildren
+  '/api/v1/workspaces/$workspaceId/content-migration': typeof ApiV1WorkspacesWorkspaceIdContentMigrationRoute
   '/api/v1/workspaces/$workspaceId/content-refs': typeof ApiV1WorkspacesWorkspaceIdContentRefsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/events': typeof ApiV1WorkspacesWorkspaceIdEventsRoute
   '/api/v1/workspaces/$workspaceId/invitations': typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
@@ -1083,6 +1092,7 @@ export interface FileRoutesById {
   '/api/v1/workspaces/$workspaceId/artifact-references': typeof ApiV1WorkspacesWorkspaceIdArtifactReferencesRoute
   '/api/v1/workspaces/$workspaceId/artifacts': typeof ApiV1WorkspacesWorkspaceIdArtifactsRoute
   '/api/v1/workspaces/$workspaceId/channels': typeof ApiV1WorkspacesWorkspaceIdChannelsRouteWithChildren
+  '/api/v1/workspaces/$workspaceId/content-migration': typeof ApiV1WorkspacesWorkspaceIdContentMigrationRoute
   '/api/v1/workspaces/$workspaceId/content-refs': typeof ApiV1WorkspacesWorkspaceIdContentRefsRouteWithChildren
   '/api/v1/workspaces/$workspaceId/events': typeof ApiV1WorkspacesWorkspaceIdEventsRoute
   '/api/v1/workspaces/$workspaceId/invitations': typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
@@ -1202,6 +1212,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/artifact-references'
     | '/api/v1/workspaces/$workspaceId/artifacts'
     | '/api/v1/workspaces/$workspaceId/channels'
+    | '/api/v1/workspaces/$workspaceId/content-migration'
     | '/api/v1/workspaces/$workspaceId/content-refs'
     | '/api/v1/workspaces/$workspaceId/events'
     | '/api/v1/workspaces/$workspaceId/invitations'
@@ -1319,6 +1330,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/artifact-references'
     | '/api/v1/workspaces/$workspaceId/artifacts'
     | '/api/v1/workspaces/$workspaceId/channels'
+    | '/api/v1/workspaces/$workspaceId/content-migration'
     | '/api/v1/workspaces/$workspaceId/content-refs'
     | '/api/v1/workspaces/$workspaceId/events'
     | '/api/v1/workspaces/$workspaceId/invitations'
@@ -1436,6 +1448,7 @@ export interface FileRouteTypes {
     | '/api/v1/workspaces/$workspaceId/artifact-references'
     | '/api/v1/workspaces/$workspaceId/artifacts'
     | '/api/v1/workspaces/$workspaceId/channels'
+    | '/api/v1/workspaces/$workspaceId/content-migration'
     | '/api/v1/workspaces/$workspaceId/content-refs'
     | '/api/v1/workspaces/$workspaceId/events'
     | '/api/v1/workspaces/$workspaceId/invitations'
@@ -1543,6 +1556,7 @@ export interface RootRouteChildren {
   ApiV1WorkspacesWorkspaceIdArtifactReferencesRoute: typeof ApiV1WorkspacesWorkspaceIdArtifactReferencesRoute
   ApiV1WorkspacesWorkspaceIdArtifactsRoute: typeof ApiV1WorkspacesWorkspaceIdArtifactsRoute
   ApiV1WorkspacesWorkspaceIdChannelsRoute: typeof ApiV1WorkspacesWorkspaceIdChannelsRouteWithChildren
+  ApiV1WorkspacesWorkspaceIdContentMigrationRoute: typeof ApiV1WorkspacesWorkspaceIdContentMigrationRoute
   ApiV1WorkspacesWorkspaceIdContentRefsRoute: typeof ApiV1WorkspacesWorkspaceIdContentRefsRouteWithChildren
   ApiV1WorkspacesWorkspaceIdEventsRoute: typeof ApiV1WorkspacesWorkspaceIdEventsRoute
   ApiV1WorkspacesWorkspaceIdInvitationsRoute: typeof ApiV1WorkspacesWorkspaceIdInvitationsRouteWithChildren
@@ -1873,6 +1887,13 @@ declare module '@tanstack/solid-router' {
       path: '/api/v1/workspaces/$workspaceId/channels'
       fullPath: '/api/v1/workspaces/$workspaceId/channels'
       preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdChannelsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/v1/workspaces/$workspaceId/content-migration': {
+      id: '/api/v1/workspaces/$workspaceId/content-migration'
+      path: '/api/v1/workspaces/$workspaceId/content-migration'
+      fullPath: '/api/v1/workspaces/$workspaceId/content-migration'
+      preLoaderRoute: typeof ApiV1WorkspacesWorkspaceIdContentMigrationRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/v1/workspaces/$workspaceId/content-refs': {
@@ -2839,6 +2860,8 @@ const rootRouteChildren: RootRouteChildren = {
     ApiV1WorkspacesWorkspaceIdArtifactsRoute,
   ApiV1WorkspacesWorkspaceIdChannelsRoute:
     ApiV1WorkspacesWorkspaceIdChannelsRouteWithChildren,
+  ApiV1WorkspacesWorkspaceIdContentMigrationRoute:
+    ApiV1WorkspacesWorkspaceIdContentMigrationRoute,
   ApiV1WorkspacesWorkspaceIdContentRefsRoute:
     ApiV1WorkspacesWorkspaceIdContentRefsRouteWithChildren,
   ApiV1WorkspacesWorkspaceIdEventsRoute: ApiV1WorkspacesWorkspaceIdEventsRoute,

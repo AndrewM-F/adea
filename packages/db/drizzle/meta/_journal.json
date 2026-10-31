@@ -498,6 +498,13 @@
       "when": 1793440000000,
       "tag": "0070_message_body_status",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "7",
+      "when": 1793450000000,
+      "tag": "0071_content_migration",
+      "breakpoints": true
     }
   ]
 }

@@ -7,6 +7,7 @@
  * and the machine returns sealed results. Adea reads only routing fields, keeps no copy of a frame,
  * and neither side logs a frame's body.
  */
+import type { SealedMessageBody } from './index'
 
 /** Audience of the machine's connect assertion, signed with its runtime node signing key. */
 export const PI_DEVICE_RELAY_AUDIENCE = 'adea-pi-relay'
@@ -329,4 +330,83 @@ export function parsePiRelayContentKeyWraps(
 /** Whether a value names a sender key, as a recipient of content-key wraps. */
 export function isPiRelaySenderKeyId(value: unknown): value is string {
   return typeof value === 'string' && SENDER_KEY_ID.test(value)
+}
+
+/**
+ * The content migration: the primary device pages the message bodies Adea still stores as text,
+ * seals each for its own message, and hands the seals back. Only the primary device may call this
+ * path, and it signs each request (`piRelayPrimaryRequestSigningInput`) with the signing key every
+ * machine pinned for it. Once no text body is left, the path answers 410 for good.
+ */
+export function piRelayContentMigrationPath(workspaceId: string): string {
+  return `/api/v1/workspaces/${workspaceId}/content-migration`
+}
+
+/** The headers that carry a primary device's request signature. */
+export const PI_RELAY_PRIMARY_REQUEST_HEADERS = Object.freeze({
+  device: 'x-adea-primary-device',
+  timestamp: 'x-adea-primary-timestamp',
+  nonce: 'x-adea-primary-nonce',
+  signature: 'x-adea-primary-signature',
+})
+
+/** How far a signed request's time may be from Adea's, either way. */
+export const PI_RELAY_PRIMARY_REQUEST_SKEW_MS = 60_000
+
+/** One body still stored as text, as the primary device receives it to seal. */
+export type PiRelayUnsealedBody = Readonly<{
+  id: string
+  channelId: string
+  sequence: number
+  /** Sent back with the seal, which replaces only this version of the text. */
+  version: number
+  bodyText: string
+  createdAt: string
+}>
+
+export type PiRelayUnsealedBodyPage = Readonly<{
+  bodies: readonly PiRelayUnsealedBody[]
+  /** Passed back as `after` for the next page; null when this page reached the end. */
+  nextAfterSequence: number | null
+}>
+
+/** What the primary device posts: each body's seal, with the version it was made from. */
+export type PiRelaySealedBodyBatch = Readonly<{
+  seals: readonly Readonly<{ version: number; sealed: SealedMessageBody }>[]
+}>
+
+export type PiRelaySealedBodyBatchResult = Readonly<{ sealed: number; migrated: boolean }>
+
+const PRIMARY_REQUEST_CONTEXT = 'adea-primary-device-request-v1'
+
+/**
+ * What the primary device signs for one request: the method, the path with its query (which
+ * names the workspace), the device, the time, a fresh nonce and the body's SHA-256, so Adea can
+ * tell the request came from that device unchanged and was not moved to another workspace.
+ */
+export async function piRelayPrimaryRequestSigningInput(
+  input: Readonly<{
+    method: string
+    pathWithQuery: string
+    deviceId: string
+    timestamp: string
+    nonce: string
+    body: string
+  }>
+): Promise<Uint8Array<ArrayBuffer>> {
+  const digest = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input.body))
+  )
+  const hex = Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  return new TextEncoder().encode(
+    [
+      PRIMARY_REQUEST_CONTEXT,
+      input.method.toUpperCase(),
+      input.pathWithQuery,
+      input.deviceId,
+      input.timestamp,
+      input.nonce,
+      hex,
+    ].join('\n')
+  )
 }

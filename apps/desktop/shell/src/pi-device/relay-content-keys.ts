@@ -35,6 +35,13 @@ type ContentKeyState = Readonly<{
 
 export type ContentKeyPublication = 'published' | 'unchanged' | 'refused'
 
+/** A new content key version, announced once its state is saved and Adea kept its wraps. */
+export type ContentKeyRotation = Readonly<{
+  ckv: number
+  previousCkv: number | null
+  revokedKeyIds: readonly string[]
+}>
+
 /** One version of this device's content key for a workspace. */
 export function primaryContentKey(
   identity: Pick<PiDeviceIdentity, 'contentKeySeed'>,
@@ -54,7 +61,8 @@ export function primaryContentKey(
 /**
  * Wraps every content key version a recipient has not received yet, rotating first when a key was
  * revoked or the current version is 30 days old, and publishes the new wraps through Adea. The
- * state is saved only after Adea kept them, so a failed publication is retried in full.
+ * state is saved only after Adea kept them, so a failed publication is retried in full, and
+ * `onRotated` hears of a new version only then.
  */
 export async function publishContentKeyWraps(
   input: Readonly<{
@@ -67,6 +75,7 @@ export async function publishContentKeyWraps(
     statePath: string
     now?: () => Date
     fetchImpl?: typeof fetch
+    onRotated?: (rotation: ContentKeyRotation) => void | Promise<void>
   }>
 ): Promise<ContentKeyPublication> {
   const now = input.now?.() ?? new Date()
@@ -106,8 +115,17 @@ export async function publishContentKeyWraps(
     wrapped[recipient.senderKeyId] = versions
   }
   const next = { ...state, wrapped }
+  const saved = async () => {
+    writeState(input.statePath, next)
+    if (rotate)
+      await input.onRotated?.({
+        ckv: state.ckv,
+        previousCkv: stored?.ckv ?? null,
+        revokedKeyIds: state.revokedKeyIds,
+      })
+  }
   if (wraps.length === 0) {
-    if (rotate) writeState(input.statePath, next)
+    if (rotate) await saved()
     return 'unchanged'
   }
   let response: Response
@@ -120,8 +138,21 @@ export async function publishContentKeyWraps(
     return 'refused'
   }
   if (!response.ok) return 'refused'
-  writeState(input.statePath, next)
+  await saved()
   return 'published'
+}
+
+/**
+ * The version this primary device seals with now. The state records a version only once Adea
+ * kept its wraps, so every approved session can open what it seals. Undefined until then.
+ */
+export function currentPrimaryContentKey(
+  identity: Pick<PiDeviceIdentity, 'contentKeySeed'>,
+  workspaceId: string,
+  statePath: string
+): Readonly<{ ckv: number; raw: Uint8Array }> | undefined {
+  const state = readState(statePath)
+  return state ? primaryContentKey(identity, workspaceId, state.ckv) : undefined
 }
 
 /** The content-key state file beside the keyring; it holds versions and key ids, no secret. */

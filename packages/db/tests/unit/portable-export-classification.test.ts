@@ -73,6 +73,9 @@ const excluded: Readonly<Record<string, string>> = {
   task_mutations: 'derived_and_personal_state',
   temporary_user_sessions: 'credentials',
   thread_read_states: 'derived_and_personal_state',
+  // Whether the workspace's text bodies were all sealed describes this installation's rows only;
+  // a restore writes its own bodies and is migrated afresh.
+  workspace_content_migrations: 'derived_and_personal_state',
   workspace_deletions: 'soft_deleted_records',
   workspace_event_dispatches: 'derived_and_personal_state',
   workspace_event_sequences: 'derived_and_personal_state',

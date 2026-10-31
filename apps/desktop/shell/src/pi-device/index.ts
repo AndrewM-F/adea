@@ -14,6 +14,7 @@ import { join } from 'node:path'
 
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
 import type { VaultKeyStore } from '../dev-runtime/vault'
+import { migratePrimaryContent } from './content-migration'
 import {
   startPiHost,
   piHostDataDir,
@@ -27,6 +28,7 @@ import type { PiDeviceLocalHost } from './local-credentials'
 import { pairPiDevice, PiDevicePairingError } from './pairing'
 import piHostPin from './pi-host-pin.json'
 import { startPiDeviceRelay } from './relay-client'
+import { contentKeyStatePath } from './relay-content-keys'
 import {
   answerRelaySessionApprovals,
   publishPrimaryRelayKeyring,
@@ -109,6 +111,7 @@ export function createPiDeviceManager(
       keyring?: typeof publishPrimaryRelayKeyring
       approvals?: typeof answerRelaySessionApprovals
       departures?: typeof revokeDepartedMembers
+      contentMigration?: typeof migratePrimaryContent
     }>
   }>
 ): {
@@ -123,6 +126,7 @@ export function createPiDeviceManager(
   const publishKeyring = options.start?.keyring ?? publishPrimaryRelayKeyring
   const answerApprovals = options.start?.approvals ?? answerRelaySessionApprovals
   const revokeDepartures = options.start?.departures ?? revokeDepartedMembers
+  const migrateContent = options.start?.contentMigration ?? migratePrimaryContent
   let running:
     | {
         key: string
@@ -235,8 +239,21 @@ export function createPiDeviceManager(
       fetchImpl: options.fetchImpl,
     }
     // The primary device keeps the workspace's sender keyring published; a failure is retried on
-    // the next reconcile and never stops this machine's own host.
-    void publishKeyring(keyringInput).catch(() => 'refused')
+    // the next reconcile and never stops this machine's own host. With its content key published,
+    // it then seals the bodies Adea still stores as text.
+    const migration = new AbortController()
+    void publishKeyring(keyringInput)
+      .catch(() => 'refused' as const)
+      .then((published) =>
+        published === 'published' || published === 'kept'
+          ? migrateContent({
+              ...keyringInput,
+              contentKeyStatePath: contentKeyStatePath(keyringInput.statePath),
+              signal: migration.signal,
+            })
+          : undefined
+      )
+      .catch(() => 'refused')
     // It also answers members' sessions asking for the workspace's keys, one prompt at a time.
     const confirm = options.confirmRelaySession
     let answering = false
@@ -280,6 +297,7 @@ export function createPiDeviceManager(
       host,
       state: hostState,
       stop() {
+        migration.abort()
         if (approvals) clearInterval(approvals)
         if (departures) clearInterval(departures)
         relay.stop()

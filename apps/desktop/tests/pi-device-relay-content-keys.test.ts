@@ -83,6 +83,7 @@ describe('primary device content keys', () => {
         await world()
       const target = cloud()
       let at = start
+      const rotations: unknown[] = []
       const run = async (
         current: Awaited<ReturnType<typeof keyring>>,
         fetchImpl = target.fetchImpl
@@ -97,6 +98,9 @@ describe('primary device content keys', () => {
           statePath: join(directory, 'state.json'),
           now: () => new Date(at),
           fetchImpl,
+          onRotated: (rotation) => {
+            rotations.push(rotation)
+          },
         })
 
       expect(await run(await keyring(1, [session(browser, browserKey)]))).toBe('published')
@@ -147,7 +151,13 @@ describe('primary device content keys', () => {
         session(phone, phoneKey, { revokedAt: '2026-10-31T00:05:00.000Z' }),
       ])
       expect(await run(latest, refused.fetchImpl)).toBe('refused')
+      // A refused publication announces nothing; each kept version is announced once.
+      expect(rotations).toEqual([
+        { ckv: 1, previousCkv: null, revokedKeyIds: [] },
+        { ckv: 2, previousCkv: 1, revokedKeyIds: [phone.keyId] },
+      ])
       expect(await run(latest)).toBe('published')
+      expect(rotations.at(-1)).toEqual({ ckv: 3, previousCkv: 2, revokedKeyIds: [phone.keyId] })
       expect(target.published[3]!.wraps.map((wrap) => [wrap.recipientKeyId, wrap.ckv])).toEqual([
         [browser.keyId, 3],
       ])
