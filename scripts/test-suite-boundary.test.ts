@@ -302,7 +302,7 @@ describe('test suite boundaries', () => {
     expect(main!.args).toContain('apps/web/e2e/workspace-archive-settings.spec.ts')
   })
 
-  test('keeps the Home readiness and lead readiness specs (#1214, #1211) in the normal E2E shard', () => {
+  test('keeps the Home readiness, lead readiness and same-session specs (#1214, #1211, #1173) in the normal E2E shard', () => {
     const runner = readFileSync(resolve(root, 'scripts/e2e-playwright.mjs'), 'utf8').replace(
       "import { spawnSync } from 'node:child_process'",
       ''
@@ -325,6 +325,7 @@ describe('test suite boundaries', () => {
       'apps/web/e2e/home-readiness-real.spec.ts',
       'apps/web/e2e/workspace-lead-entry.spec.ts',
       'apps/web/e2e/lead-readiness-machine.spec.ts',
+      'apps/web/e2e/agent-dev-same-session.spec.ts',
     ]) {
       expect(main!.args.filter((arg) => arg === spec)).toHaveLength(1)
       expect(existsSync(resolve(root, spec))).toBeTrue()

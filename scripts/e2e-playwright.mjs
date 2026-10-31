@@ -98,6 +98,10 @@ const specs = [
   // real Provider keys and Agent models sections over the production relay client and a fake
   // machine and provider. No database.
   'apps/web/e2e/lead-readiness-machine.spec.ts',
+  // One RuntimeSession across Agent view and Dev view (#1173): the real Threads sidebar opens a lead
+  // turn's session in the real Dev session chat; its terminal toggle keeps it; reads start nothing.
+  // In-page fakes only. No database.
+  'apps/web/e2e/agent-dev-same-session.spec.ts',
   // Real-backend deep link (#1267, receipt 1725): a `?workspace=` link selects its
   // target and a revisit by the same ID selects it again. No route mocks.
   'apps/web/e2e/workspace-deeplink-real.spec.ts',
@@ -139,6 +143,7 @@ if (!Number.isInteger(index) || index < 1 || (total > 1 && index > total)) {
 // data; weights affect placement only, never which specs execute.
 const measuredSeconds = {
   'account-directory-auth.spec.ts': 21,
+  'agent-dev-same-session.spec.ts': 20,
   'agent-edit-revision.spec.ts': 24,
   'agent-topics.spec.ts': 5,
   'app-library-folder-picker-mount.spec.ts': 13,
