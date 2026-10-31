@@ -1,9 +1,10 @@
 import { Check, ExternalLink } from 'lucide-solid'
-import { createSignal, Match, onMount, Switch } from 'solid-js'
+import { createSignal, Match, onMount, Show, Switch } from 'solid-js'
 
 import { parseDesktopCallbackFragment } from '../lib/desktop-auth-navigation'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
+import { Input } from '@adea-ai/ui/components/ui/input'
 import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 
 type CompletionStatus = 'opening' | 'opened' | 'invalid' | 'early_access'
@@ -11,6 +12,21 @@ type CompletionStatus = 'opening' | 'opened' | 'invalid' | 'early_access'
 export function DesktopAuthComplete() {
   let callbackUrl: string | null = null
   const [status, setStatus] = createSignal<CompletionStatus>('opening')
+  // The return link, shown for `adea login` on a machine without a desktop (docs/specs/adea-cli.md).
+  // It is useless without the verifier held by the terminal that started the sign-in.
+  const [returnLink, setReturnLink] = createSignal<string | null>(null)
+  const [copied, setCopied] = createSignal(false)
+
+  async function copyReturnLink() {
+    const link = returnLink()
+    if (!link) return
+    try {
+      await navigator.clipboard.writeText(link)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
 
   function openDesktopApp() {
     if (!callbackUrl) return
@@ -42,6 +58,7 @@ export function DesktopAuthComplete() {
       setStatus('invalid')
       return
     }
+    setReturnLink(callbackUrl)
     openDesktopApp()
   })
 
@@ -93,6 +110,26 @@ export function DesktopAuthComplete() {
           Open Adea
           <ExternalLink aria-hidden="true" />
         </Button>
+        <Show when={returnLink()}>
+          {(link) => (
+            <section class="mt-6 text-left" data-cli-return-link aria-label="Command line sign-in">
+              <p class="auth-introduction">
+                <strong>Signing in from the adea command line?</strong> Copy this return link and
+                paste it into the terminal where you ran <code>adea login</code>. Only paste it into
+                a terminal you started yourself, and never share it.
+              </p>
+              <Input
+                readOnly
+                aria-label="Return link"
+                value={link()}
+                onFocus={(event) => event.currentTarget.select()}
+              />
+              <Button variant="outline" type="button" onClick={() => void copyReturnLink()}>
+                {copied() ? 'Copied' : 'Copy return link'}
+              </Button>
+            </section>
+          )}
+        </Show>
       </Match>
     </Switch>
   )

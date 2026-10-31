@@ -34,3 +34,19 @@ test('the early-access handoff link keeps its external-link icon inline at text 
   expect(layout.iconLeft).toBeGreaterThanOrEqual(layout.labelRight - 1)
   expect(Math.abs(layout.iconCenterY - layout.labelCenterY)).toBeLessThanOrEqual(2)
 })
+
+// `adea login` on a machine without a desktop finishes by pasting the return link
+// (docs/specs/adea-cli.md); the page shows exactly the validated callback.
+test('a valid handoff shows the return link for command line sign-in', async ({ page }) => {
+  const callback = `adea://auth/callback?code=${'c'.repeat(16)}&nonce=${'n'.repeat(22)}&state=${'s'.repeat(22)}`
+  await page.goto(`/auth/desktop/complete#callback=${encodeURIComponent(callback)}`)
+  const field = page.getByRole('textbox', { name: 'Return link' })
+  await expect(field).toHaveValue(callback)
+  await expect(page.getByRole('button', { name: 'Copy return link' })).toBeVisible()
+})
+
+test('an invalid handoff shows no return link', async ({ page }) => {
+  await page.goto(`/auth/desktop/complete#callback=${encodeURIComponent('https://evil.example/')}`)
+  await expect(page.getByText('Return link expired')).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Return link' })).toHaveCount(0)
+})

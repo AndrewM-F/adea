@@ -225,6 +225,11 @@ single-instance handoff in `main.rs`.
 > itself is declared in `electrobun.config.ts` and registered at install time by
 > the packaging lane.
 
+The completion page also shows the validated return link in a read-only field, for `adea login`
+on a machine without a desktop, which finishes the same handoff by pasting it (see
+[the `adea` CLI](./adea-cli.md)). The link carries only the one-time code; it is useless without
+the verifier held by the process that started the attempt.
+
 The client half generates the state, nonce, and S256 PKCE verifier, then
 exchanges the one-time code through the same-origin handler. The custom callback
 never carries an access, refresh, provider-session, or application-session

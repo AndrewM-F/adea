@@ -1,0 +1,140 @@
+# Spec: the `adea` CLI
+
+The `adea` command runs Adea on a machine without a desktop session: a server, a VM, a cloud dev
+box or a spare Mac. It runs that machine's durable Pi agent headless and pairs the machine with
+the person's Adea account. Web and mobile then drive it as remote controls through the end-to-end
+encrypted relay, exactly as they drive a desktop machine. Tracking issue: #1721 (M27).
+
+Read this page before touching `apps/desktop/shell/src/cli/**`, the return-link panel in
+`apps/web/src/components/desktop-auth-complete.tsx`, or the CLI's packaging.
+
+**Changelog discipline:** a change to the behaviour described here lands in the same commit as the
+update to this page (see `.github/CONTRIBUTING.md`).
+
+## What it reuses
+
+The CLI is a second composition of the desktop shell's own modules, not a second implementation.
+It lives at `apps/desktop/shell/src/cli/` and imports:
+
+| Concern                                    | Module                                                                  |
+| ------------------------------------------ | ----------------------------------------------------------------------- |
+| Pairing, Pi host, relay, keyring approvals | `pi-device/index.ts` (`createPiDeviceManager`, `resolvePiHostBundle`)   |
+| Pinned pi-host bundle and its launch       | `pi-device/host.ts` (through the manager), `pi-device/pi-host-pin.json` |
+| PKCE sign-in and the session broker        | `@adea-ai/auth/desktop`                                                 |
+| Workspace membership                       | `dev-runtime/channel/identity.ts` (`createCloudIdentityVerifier`)       |
+| macOS keychain                             | `dev-runtime/vault.ts` (`createSystemVaultKeyStore`)                    |
+| Cloud origin and the build target record   | `apps/desktop/scripts/cloud-config.mjs`                                 |
+
+The Pi host itself is the Control Plane's `apps/local-control-plane` pi-host bundle, pinned by
+digest. The CLI never edits or forks it.
+
+## Command surface
+
+| Command                                    | Does                                                                          |
+| ------------------------------------------ | ----------------------------------------------------------------------------- |
+| `adea login`                               | Sign in by pasting the return link (see below).                               |
+| `adea logout`                              | Ends the session with the cloud and forgets it locally.                       |
+| `adea workspace list`                      | Lists the workspaces the account belongs to (`GET /api/workspaces`).          |
+| `adea workspace use <id>`                  | Chooses the workspace this machine serves, only if the listing includes it.   |
+| `adea serve [--port <n>] [--name <label>]` | Runs this machine's Pi agent until SIGINT or SIGTERM.                         |
+| `adea status [--json]`                     | Sign-in, workspace, serve state, waiting sessions, headless-unavailable list. |
+| `adea sessions`                            | Lists relay sessions waiting for this machine's approval.                     |
+| `adea sessions approve\|deny <code>`       | Answers one waiting session by its exact code.                                |
+| `adea --version`                           | The release version (the desktop package version).                            |
+
+`--secret-store keychain|file` (or `ADEA_SECRET_STORE`) applies to every command. State lives in
+`ADEA_DATA_DIR`, otherwise `~/.local/share/adea-cli` (or `$XDG_DATA_HOME/adea-cli`) on Linux,
+`~/Library/Application Support/Adea CLI` on macOS and `%LOCALAPPDATA%\Adea CLI` on Windows. It is
+separate from the desktop app's data directory.
+
+From a checkout, run it with `bun run --cwd apps/desktop cli -- <command>`.
+
+Not built yet (later M27 slices): `adea service install|uninstall`, `adea update`, the
+per-platform release artifact and `install.sh` / `install.ps1` support.
+
+## Sign-in without a desktop
+
+`adea login` runs the desktop PKCE handoff ([desktop authentication](./desktop-auth.md)) with one
+difference: the return link is pasted instead of delivered by the OS.
+
+1. The CLI makes the attempt (state, nonce, S256 verifier) in memory and prints the
+   `/api/auth/desktop/authorize` URL.
+2. The person opens it in any browser and signs in. `/auth/desktop/complete` validates the
+   callback fragment, tries the `adea://` handoff as usual, and also shows the validated
+   `adea://auth/callback?code=…&nonce=…&state=…` link in a read-only field with a copy button. The
+   panel warns to paste it only into a terminal the person started.
+3. The pasted link goes through `consumeDesktopAuthorizationCallback`, the same check the desktop
+   runs (exact target, no credentials, state and nonce match, single use, five-minute expiry).
+4. The code is exchanged at `/api/auth/desktop/exchange` with the verifier only this process holds,
+   presenting the desktop lane's headers (`Origin: http://127.0.0.1:4789`,
+   `X-Adea-Client: desktop`). A copied link is useless to anyone without that verifier.
+
+The resulting desktop session is stored in the CLI's secret store (service `com.adea.cli`, account
+`desktop-user-session`) through the shared codecs. `adea serve` refreshes it every 12 hours; an
+offline or refused refresh keeps the current session until it expires, after which the machine
+reads as signed out and stops serving.
+
+## Secret storage
+
+The machine's Pi device seed, its relay primary pins and the session all go through the desktop's
+`VaultKeyStore` contract. The operator chooses the store; the CLI never moves between stores on its
+own.
+
+- `keychain` (default): macOS uses the desktop's `security` adapter. Linux uses the Secret Service
+  through `secret-tool` (libsecret). A lookup that exits 1 with empty output is the only "absent"
+  answer; a missing binary, no D-Bus session or any other failure fails closed. Other platforms
+  have no keychain backend yet.
+- `file`: one file per secret under `<data dir>/secrets`, named by the SHA-256 of the slot, holding
+  base64, written atomically (temp file, fsync, rename). The directory must be mode 0700 and every
+  file mode 0600, owned by the current user and not a symlink. Anything else is refused, never read
+  and never repaired. This protects against other local users, not against root or anyone who can
+  read the owner's files; use it where no credential store exists.
+
+When the chosen store cannot answer, the command stops with a fixed message that names
+`--secret-store file`. An explicit choice is remembered in `cli/config.json`, so a later service
+unit uses the same store.
+
+## Bind policy and remote access
+
+- `adea serve` opens no listener of its own. The Pi host binds `127.0.0.1` only
+  (`CONTROL_PLANE_BIND_HOST`, set by `piHostEnvironment`), on port 3210 unless `--port` says
+  otherwise. Nothing binds beyond loopback, and no flag widens it.
+- The desktop shell's loopback trust (launch bootstrap, `/__adea/*` channel) is not served at all,
+  so no loopback-only trust can reach a non-loopback origin.
+- Browsers and phones reach the machine only through the relay. Pairing is the existing
+  `local_device` runtime node registration (`pi-device/pairing.ts`); it is visible in Settings ›
+  Connections and revocable there. A revoked node stays revoked: pairing reports
+  `pairing_revoked` and the machine serves nothing.
+- A relay session can send commands only after the workspace's primary device approves its key.
+  When this machine is the primary device, the request is written to `cli/relay-approvals.json`
+  and announced on stderr with both codes. `adea sessions approve <code>` approves it only while it
+  is waiting; no answer within two minutes declines it, and the browser can ask again.
+
+## Headless-unavailable features
+
+The browser pane, computer use, native notifications, window focus and the native updater have no
+headless equivalent. `adea status` lists them as unavailable; nothing in the CLI calls them.
+
+## Serve lifecycle
+
+`adea serve` writes `cli/serve-status.json` (pid, status, workspace, host port) on every status
+change and refuses to start while another live serve owns the data directory. It reconciles every
+30 seconds, so sign-in, workspace changes and pairing retries take effect without a restart. The
+statuses are the Pi device's own (`idle`, `running`, `no_bundle`, `insecure_cloud`,
+`credential_store_unavailable`, `relay_primary_changed`, `pairing_*`) plus `starting` and
+`stopped`.
+
+A repo run has no pinned Pi host bundle and reports `no_bundle` unless `ADEA_PI_HOST_BUNDLE` and
+`ADEA_PI_HOST_BUNDLE_SHA256` name one. A packaged install keeps the bundle at
+`pi-host/pi-host.js` and the build target record (`adea-desktop-target.json`) beside the entry;
+only a `release` record makes it a release build, which ignores the bundle override.
+
+## Pinned by
+
+- `apps/desktop/tests/cli.test.ts`: file store permissions and refusals, Secret Service
+  classification, no fallback between stores, the pasted-link checks and the desktop lane headers,
+  session refresh through outages, operator approval and its timeout, `adea serve` composing the
+  Pi device (`idle`, `no_bundle`, `insecure_cloud`, status file), workspace membership, and the
+  command parser.
+- `apps/web/e2e/desktop-auth-complete.spec.ts`: the completion page shows the return link only for
+  a validated callback.

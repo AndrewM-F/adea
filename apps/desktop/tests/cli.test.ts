@@ -1,0 +1,512 @@
+// The `adea` CLI (docs/specs/adea-cli.md): the secret stores and their refusals, sign-in by pasted
+// return link, workspace choice, operator approval of relay sessions, and `adea serve` composing
+// the desktop's own Pi device without a window.
+import { afterEach, describe, expect, test } from 'bun:test'
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
+import { CLI_VERSION, parseArguments, runCli, type CliIo } from '../shell/src/cli/main'
+import {
+  CliSecretStoreError,
+  createFileSecretStore,
+  createSecretToolStore,
+  openCliSecretStore,
+  parseSecretStoreKind,
+  type SecretToolRun,
+} from '../shell/src/cli/secret-store'
+import { createOperatorApproval, serveStatusLine, startServe } from '../shell/src/cli/serve'
+import {
+  CLI_SHELL_ORIGIN,
+  beginCliSignIn,
+  createCliSessionBroker,
+  liveCliSession,
+  refreshCliSession,
+  saveCliSession,
+} from '../shell/src/cli/sign-in'
+import {
+  cliDataDir,
+  decideRelaySession,
+  readCliConfig,
+  readRelayApprovals,
+  readServeStatus,
+  writeCliConfig,
+  writeRelayApprovals,
+} from '../shell/src/cli/state'
+
+const directories: string[] = []
+function scratch(): string {
+  const directory = mkdtempSync(join(tmpdir(), 'adea-cli-'))
+  directories.push(directory)
+  return directory
+}
+afterEach(() => {
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
+})
+
+const WORKSPACE = '0b4f3f5e-2f1a-4c39-8d2e-7a6b5c4d3e2f'
+const SESSION = Object.freeze({
+  credential: 'c'.repeat(43),
+  sessionId: '6f1c2d3e-4b5a-4c6d-8e7f-9a0b1c2d3e4f',
+  expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+})
+
+describe('file secret store', () => {
+  test('round-trips owner-only secrets and never names the slot in the file name', () => {
+    const directory = join(scratch(), 'secrets')
+    const store = createFileSecretStore(directory)
+    expect(store.get('svc', 'acct')).toBeUndefined()
+    store.set('svc', 'acct', Buffer.from('seed-bytes'))
+    expect(store.get('svc', 'acct')?.toString()).toBe('seed-bytes')
+    expect(lstatSync(directory).mode & 0o777).toBe(0o700)
+    const [file] = readdirSync(directory)
+    expect(file).toMatch(/^[0-9a-f]{64}\.secret$/)
+    expect(lstatSync(join(directory, file!)).mode & 0o777).toBe(0o600)
+    store.delete('svc', 'acct')
+    expect(store.get('svc', 'acct')).toBeUndefined()
+  })
+
+  test('refuses a secret readable by others instead of reading or repairing it', () => {
+    const directory = join(scratch(), 'secrets')
+    const store = createFileSecretStore(directory)
+    store.set('svc', 'acct', Buffer.from('x'))
+    const [file] = readdirSync(directory)
+    chmodSync(join(directory, file!), 0o644)
+    expect(() => store.get('svc', 'acct')).toThrow(CliSecretStoreError)
+    expect(lstatSync(join(directory, file!)).mode & 0o777).toBe(0o644)
+  })
+
+  test('refuses a group-readable or symlinked directory', () => {
+    const root = scratch()
+    const open = join(root, 'open')
+    mkdirSync(open, { mode: 0o755 })
+    chmodSync(open, 0o755)
+    expect(() => createFileSecretStore(open).set('svc', 'acct', Buffer.from('x'))).toThrow(
+      /mode 700/
+    )
+    const real = join(root, 'real')
+    mkdirSync(real, { mode: 0o700 })
+    const link = join(root, 'link')
+    symlinkSync(real, link)
+    expect(() => createFileSecretStore(link).get('svc', 'acct')).toThrow(CliSecretStoreError)
+  })
+})
+
+describe('Secret Service store', () => {
+  const runner =
+    (result: SecretToolRun, calls: Array<{ args: string[]; input?: string }> = []) =>
+    (args: string[], input?: string) => {
+      calls.push({ args, input })
+      return result
+    }
+
+  test('reads exit 1 with no output as absent, and stores base64 over stdin', () => {
+    const calls: Array<{ args: string[]; input?: string }> = []
+    expect(
+      createSecretToolStore(runner({ status: 1, stdout: '', stderr: '' }, calls)).get('s', 'a')
+    ).toBeUndefined()
+    createSecretToolStore(runner({ status: 0, stdout: '', stderr: '' }, calls)).set(
+      's',
+      'a',
+      Buffer.from('k')
+    )
+    expect(calls[1]!.args).toEqual(['store', '--label=Adea s', 'service', 's', 'account', 'a'])
+    expect(calls[1]!.input).toBe(Buffer.from('k').toString('base64'))
+    expect(
+      createSecretToolStore(runner({ status: 0, stdout: 'aw==\n', stderr: '' }))
+        .get('s', 'a')
+        ?.toString()
+    ).toBe('k')
+  })
+
+  test('fails closed on a missing binary or an unreachable service', () => {
+    expect(() =>
+      createSecretToolStore(runner({ status: null, stdout: '', stderr: '', missing: true })).get(
+        's',
+        'a'
+      )
+    ).toThrow(/--secret-store file/)
+    expect(() =>
+      createSecretToolStore(
+        runner({ status: 1, stdout: '', stderr: 'Cannot autolaunch D-Bus' })
+      ).get('s', 'a')
+    ).toThrow(CliSecretStoreError)
+  })
+
+  test('the keychain choice never falls back to the file store', () => {
+    const dataDir = scratch()
+    expect(() =>
+      openCliSecretStore({
+        kind: 'keychain',
+        dataDir,
+        platform: 'linux',
+        secretTool: () => ({ status: null, stdout: '', stderr: '', missing: true }),
+      })
+    ).toThrow(/choose --secret-store file/)
+    expect(() => readdirSync(join(dataDir, 'secrets'))).toThrow()
+    expect(() => openCliSecretStore({ kind: 'keychain', dataDir, platform: 'win32' })).toThrow(
+      CliSecretStoreError
+    )
+    expect(parseSecretStoreKind(undefined)).toBeUndefined()
+    expect(() => parseSecretStoreKind('plaintext')).toThrow(/unknown secret store/)
+  })
+})
+
+describe('CLI state', () => {
+  test('keeps its data apart from the desktop app on each platform', () => {
+    expect(cliDataDir({}, 'linux', '/home/a')).toBe('/home/a/.local/share/adea-cli')
+    expect(cliDataDir({ XDG_DATA_HOME: '/x' }, 'linux', '/home/a')).toBe('/x/adea-cli')
+    expect(cliDataDir({}, 'darwin', '/Users/a')).toBe(
+      '/Users/a/Library/Application Support/Adea CLI'
+    )
+    expect(cliDataDir({ ADEA_DATA_DIR: '/d' }, 'darwin', '/Users/a')).toBe('/d')
+  })
+
+  test('decides only a session that is waiting now, by its exact code', () => {
+    const dataDir = scratch()
+    expect(decideRelaySession(dataDir, 'AAAA-BBBB', 'approve')).toBe(false)
+    writeRelayApprovals(dataDir, {
+      pending: [
+        {
+          label: 'Browser',
+          sessionFingerprint: 'AAAA-BBBB',
+          deviceFingerprint: 'CCCC',
+          requestedAt: 'now',
+        },
+      ],
+      decisions: { 'ZZZZ-ZZZZ': 'approve' },
+    })
+    // A decision for a code that is not pending is dropped on read.
+    expect(readRelayApprovals(dataDir).decisions).toEqual({})
+    expect(decideRelaySession(dataDir, 'AAAA-BBBB', 'deny')).toBe(true)
+    expect(readRelayApprovals(dataDir).decisions).toEqual({ 'AAAA-BBBB': 'deny' })
+  })
+})
+
+describe('sign-in by pasted return link', () => {
+  const exchanged = (calls: Request[]) =>
+    (async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(new Request(input, init))
+      return Response.json(SESSION)
+    }) as typeof fetch
+
+  test('checks the link against the attempt, exchanges it on the desktop lane and keeps the session', async () => {
+    const store = createInMemoryVaultKeyStore()
+    const calls: Request[] = []
+    const signIn = await beginCliSignIn({
+      cloudOrigin: 'https://adea.example',
+      store,
+      broker: createCliSessionBroker('https://adea.example', exchanged(calls)),
+    })
+    const url = new URL(signIn.authorizeUrl)
+    expect(url.pathname).toBe('/api/auth/desktop/authorize')
+    expect(url.searchParams.get('redirect_uri')).toBe('adea://auth/callback')
+    await signIn.complete(
+      `  adea://auth/callback?code=one-time-code&nonce=${signIn.attempt.nonce}&state=${signIn.attempt.state}\n`
+    )
+    expect(calls[0]!.url).toBe('https://adea.example/api/auth/desktop/exchange')
+    expect(calls[0]!.headers.get('origin')).toBe(CLI_SHELL_ORIGIN)
+    expect(calls[0]!.headers.get('x-adea-client')).toBe('desktop')
+    const body = (await calls[0]!.json()) as Record<string, unknown>
+    expect(body.codeVerifier).toBe(signIn.attempt.codeVerifier)
+    expect(liveCliSession(store)).toEqual(SESSION)
+  })
+
+  test('refuses a link made for another attempt and a link carrying a credential', async () => {
+    const store = createInMemoryVaultKeyStore()
+    const calls: Request[] = []
+    const signIn = await beginCliSignIn({
+      cloudOrigin: 'https://adea.example',
+      store,
+      broker: createCliSessionBroker('https://adea.example', exchanged(calls)),
+    })
+    await expect(
+      signIn.complete(
+        `adea://auth/callback?code=one-time-code&nonce=${signIn.attempt.nonce}&state=${'s'.repeat(43)}`
+      )
+    ).rejects.toThrow(/state mismatch/)
+    await expect(
+      signIn.complete(`adea://auth/callback?code=x&nonce=n&state=s&access_token=t`)
+    ).rejects.toThrow()
+    expect(calls).toHaveLength(0)
+    expect(liveCliSession(store)).toBeUndefined()
+  })
+
+  test('an expired session reads as signed out; refresh keeps it through an outage', async () => {
+    const store = createInMemoryVaultKeyStore()
+    saveCliSession(store, { ...SESSION, expiresAt: new Date(Date.now() - 1).toISOString() })
+    expect(liveCliSession(store)).toBeUndefined()
+    saveCliSession(store, SESSION)
+    const offline = createCliSessionBroker('https://adea.example', (async () => {
+      throw new TypeError('fetch failed')
+    }) as unknown as typeof fetch)
+    expect(
+      await refreshCliSession({ cloudOrigin: 'https://adea.example', store, broker: offline })
+    ).toBe('offline')
+    const refused = createCliSessionBroker(
+      'https://adea.example',
+      (async () => new Response(null, { status: 401 })) as unknown as typeof fetch
+    )
+    expect(
+      await refreshCliSession({ cloudOrigin: 'https://adea.example', store, broker: refused })
+    ).toBe('refused')
+    expect(liveCliSession(store)).toEqual(SESSION)
+  })
+})
+
+describe('operator approval of relay sessions', () => {
+  const prompt = {
+    label: 'Chrome on laptop',
+    sessionFingerprint: 'ABCD-EFGH',
+    deviceFingerprint: 'IJKL-MNOP',
+    requestedAt: '2026-10-31T00:00:00.000Z',
+  }
+
+  test('waits for adea sessions approve, then forgets the request', async () => {
+    const dataDir = scratch()
+    const lines: string[] = []
+    const confirm = createOperatorApproval({
+      dataDir,
+      log: (line) => lines.push(line),
+      sleep: async () => {
+        decideRelaySession(dataDir, 'ABCD-EFGH', 'approve')
+      },
+    })
+    expect(await confirm(prompt)).toBe(true)
+    expect(lines[0]).toContain('adea sessions approve ABCD-EFGH')
+    expect(lines[0]).toContain('IJKL-MNOP')
+    expect(readRelayApprovals(dataDir)).toEqual({ pending: [], decisions: {} })
+  })
+
+  test('declines when nobody answers in time, and on deny', async () => {
+    const dataDir = scratch()
+    let clock = 0
+    const unanswered = createOperatorApproval({
+      dataDir,
+      log: () => {},
+      waitMs: 3_000,
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms
+      },
+    })
+    expect(await unanswered(prompt)).toBe(false)
+    expect(readRelayApprovals(dataDir).pending).toEqual([])
+    const denied = createOperatorApproval({
+      dataDir,
+      log: () => {},
+      sleep: async () => {
+        decideRelaySession(dataDir, 'ABCD-EFGH', 'deny')
+      },
+    })
+    expect(await denied(prompt)).toBe(false)
+  })
+})
+
+describe('adea serve', () => {
+  test('composes the desktop Pi device: idle until signed in with a workspace', async () => {
+    const dataDir = scratch()
+    const store = createInMemoryVaultKeyStore()
+    const handle = startServe({
+      dataDir,
+      cloudOrigin: 'https://adea.example',
+      store,
+      bundle: undefined,
+      softwareVersion: CLI_VERSION,
+      log: () => {},
+    })
+    try {
+      expect(await handle.reconcile()).toBe('idle')
+      saveCliSession(store, SESSION)
+      writeCliConfig(dataDir, { workspaceId: WORKSPACE })
+      // No verified Pi host bundle in a repo run: it says so and starts nothing.
+      expect(await handle.reconcile()).toBe('no_bundle')
+      const status = readServeStatus(dataDir)
+      expect(status).toMatchObject({
+        pid: process.pid,
+        status: 'no_bundle',
+        workspaceId: WORKSPACE,
+      })
+    } finally {
+      handle.stop()
+    }
+    expect(readServeStatus(dataDir)?.status).toBe('stopped')
+  })
+
+  test('refuses a cloud that is not https before pairing', async () => {
+    const dataDir = scratch()
+    const store = createInMemoryVaultKeyStore()
+    saveCliSession(store, SESSION)
+    writeCliConfig(dataDir, { workspaceId: WORKSPACE })
+    const handle = startServe({
+      dataDir,
+      cloudOrigin: 'http://localhost:3000',
+      store,
+      bundle: undefined,
+      softwareVersion: CLI_VERSION,
+      log: () => {},
+    })
+    try {
+      expect(await handle.reconcile()).toBe('insecure_cloud')
+    } finally {
+      handle.stop()
+    }
+  })
+
+  test('says what the operator can do for each status', () => {
+    expect(serveStatusLine('pairing_revoked')).toContain('revoked')
+    expect(serveStatusLine('pairing_unreachable')).toContain('retrying')
+    expect(serveStatusLine('idle')).toContain('adea login')
+  })
+})
+
+describe('adea commands', () => {
+  function io(
+    dataDir: string,
+    overrides: Partial<CliIo> = {}
+  ): CliIo & { stdout: string[]; stderr: string[] } {
+    const stdout: string[] = []
+    const stderr: string[] = []
+    const store = createInMemoryVaultKeyStore()
+    return {
+      stdout,
+      stderr,
+      out: (line) => stdout.push(line),
+      err: (line) => stderr.push(line),
+      readLine: async () => null,
+      environment: { ADEA_DATA_DIR: dataDir, ADEA_CLOUD_ORIGIN: 'http://localhost:3000' },
+      entryDir: scratch(),
+      openStore: () => store,
+      ...overrides,
+    }
+  }
+
+  test('parses flags and reports usage errors', async () => {
+    expect(parseArguments(['serve', '--port', '4000', '--name=box']).flags.get('name')).toBe('box')
+    expect(() => parseArguments(['serve', '--port'])).toThrow(/needs a value/)
+    const terminal = io(scratch())
+    expect(await runCli(['--version'], terminal)).toBe(0)
+    expect(terminal.stdout).toEqual([CLI_VERSION])
+    expect(await runCli(['launch'], terminal)).toBe(2)
+    expect(terminal.stderr[0]).toContain('unknown command')
+  })
+
+  test('login prints the authorize URL and keeps the session from the pasted link', async () => {
+    const dataDir = scratch()
+    let printed = ''
+    const terminal = io(dataDir, {
+      fetchImpl: (async () => Response.json(SESSION)) as unknown as typeof fetch,
+    })
+    const withLink: CliIo = {
+      ...terminal,
+      out: (line) => {
+        terminal.out(line)
+        if (line.includes('/api/auth/desktop/authorize')) printed = line.trim()
+      },
+      readLine: async () => {
+        const url = new URL(printed)
+        return `adea://auth/callback?code=one-time-code&nonce=${url.searchParams.get('nonce')}&state=${url.searchParams.get('state')}`
+      },
+    }
+    expect(await runCli(['login'], withLink)).toBe(0)
+    expect(printed.startsWith('http://localhost:3000/api/auth/desktop/authorize?')).toBe(true)
+    expect(terminal.stdout.join('\n')).toContain('adea workspace use')
+  })
+
+  test('workspace use requires membership the cloud lists', async () => {
+    const dataDir = scratch()
+    const calls: Request[] = []
+    const terminal = io(dataDir, {
+      fetchImpl: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push(new Request(input, init))
+        return Response.json([{ id: WORKSPACE }])
+      }) as unknown as typeof fetch,
+    })
+    expect(await runCli(['workspace', 'list'], terminal)).toBe(1)
+    expect(terminal.stderr).toContain('not signed in: run adea login')
+    saveCliSession(terminal.openStore!('keychain', dataDir), SESSION)
+    expect(
+      await runCli(['workspace', 'use', '11111111-2222-4333-8444-555555555555'], terminal)
+    ).toBe(1)
+    expect(readCliConfig(dataDir).workspaceId).toBeUndefined()
+    expect(await runCli(['workspace', 'use', WORKSPACE], terminal)).toBe(0)
+    expect(readCliConfig(dataDir).workspaceId).toBe(WORKSPACE)
+    expect(calls[0]!.headers.get('authorization')).toBe(`Desktop ${SESSION.credential}`)
+    expect(calls[0]!.headers.get('origin')).toBe(CLI_SHELL_ORIGIN)
+  })
+
+  test('remembers an explicit secret store choice and reports headless-unavailable features', async () => {
+    const dataDir = scratch()
+    const terminal = io(dataDir)
+    expect(await runCli(['status', '--json', '--secret-store', 'file'], terminal)).toBe(0)
+    const status = JSON.parse(terminal.stdout[0]!) as Record<string, unknown>
+    expect(status.secretStore).toBe('file')
+    expect(status.unavailable).toContain('computer use')
+    expect(status.serve).toBe('not running')
+    expect(readCliConfig(dataDir).secretStore).toBe('file')
+    expect(JSON.parse(readFileSync(join(dataDir, 'cli', 'config.json'), 'utf8'))).toEqual({
+      secretStore: 'file',
+    })
+  })
+
+  test('sessions approve answers only a waiting request', async () => {
+    const dataDir = scratch()
+    const terminal = io(dataDir)
+    expect(await runCli(['sessions', 'approve', 'ABCD-EFGH'], terminal)).toBe(1)
+    writeRelayApprovals(dataDir, {
+      pending: [
+        {
+          label: 'Phone',
+          sessionFingerprint: 'ABCD-EFGH',
+          deviceFingerprint: 'X',
+          requestedAt: 't',
+        },
+      ],
+      decisions: {},
+    })
+    expect(await runCli(['sessions'], terminal)).toBe(0)
+    expect(terminal.stdout.at(-1)).toContain('"Phone"')
+    expect(await runCli(['sessions', 'approve', 'ABCD-EFGH'], terminal)).toBe(0)
+    expect(readRelayApprovals(dataDir).decisions).toEqual({ 'ABCD-EFGH': 'approve' })
+  })
+
+  test('serve hands the composed options to the Pi device and stops on signal', async () => {
+    const dataDir = scratch()
+    let seen: Parameters<typeof startServe>[0] | undefined
+    let stopped = false
+    const terminal = io(dataDir, {
+      serve: (options) => {
+        seen = options
+        return {
+          reconcile: async () => 'idle',
+          refreshSession: async () => 'signed_out',
+          stop: () => {},
+        }
+      },
+      waitForStop: async () => {
+        stopped = true
+      },
+    })
+    expect(await runCli(['serve', '--port', '4100', '--name', 'build-box'], terminal)).toBe(0)
+    expect(stopped).toBe(true)
+    expect(seen).toMatchObject({
+      dataDir,
+      cloudOrigin: 'http://localhost:3000',
+      port: 4100,
+      displayName: 'build-box',
+      softwareVersion: CLI_VERSION,
+      bundle: undefined,
+    })
+    expect(await runCli(['serve', '--port', '80'], terminal)).toBe(2)
+  })
+})

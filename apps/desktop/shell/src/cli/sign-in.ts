@@ -1,0 +1,142 @@
+// Sign-in without a desktop: the same PKCE handoff the desktop app uses
+// (docs/specs/desktop-auth.md), finished by pasting the return link instead of the OS handing an
+// `adea://` URL to the app.
+//
+// The CLI makes the attempt (state, nonce, S256 verifier) and prints the authorize URL. The person
+// opens it in any browser, signs in, and the completion page shows the `adea://auth/callback` link
+// with the one-time code. Pasted back here, the link is checked against the attempt exactly as the
+// desktop checks it, and the code is exchanged with the verifier only this process holds, so a
+// copied link is useless anywhere else. The desktop session is kept in the CLI's secret store.
+import {
+  consumeDesktopAuthorizationCallback,
+  createDesktopAuthorizationAttempt,
+  createDesktopAuthorizationUrl,
+  createDesktopHttpSessionBroker,
+  decodeDesktopSession,
+  encodeDesktopSession,
+  type DesktopAuthorizationAttempt,
+  type DesktopSession,
+  type DesktopSessionBroker,
+} from '@adea-ai/auth/desktop'
+
+import type { VaultKeyStore } from '../dev-runtime/vault'
+
+/** The origin the cloud's desktop lane trusts; the CLI presents it exactly as the desktop shell does. */
+export const CLI_SHELL_ORIGIN = 'http://127.0.0.1:4789'
+
+export const CLI_SECRET_SERVICE = 'com.adea.cli'
+export const CLI_SESSION_ACCOUNT = 'desktop-user-session'
+
+export function loadCliSession(store: VaultKeyStore): DesktopSession | undefined {
+  const raw = store.get(CLI_SECRET_SERVICE, CLI_SESSION_ACCOUNT)
+  if (!raw) return undefined
+  try {
+    return decodeDesktopSession(JSON.parse(raw.toString('utf8'))) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The stored session while it is unexpired; an expired one reads as signed out. */
+export function liveCliSession(
+  store: VaultKeyStore,
+  now: number = Date.now()
+): DesktopSession | undefined {
+  const session = loadCliSession(store)
+  return session && Date.parse(session.expiresAt) > now ? session : undefined
+}
+
+export function saveCliSession(store: VaultKeyStore, session: DesktopSession): void {
+  const encoded = Buffer.from(encodeDesktopSession(session))
+  store.set(CLI_SECRET_SERVICE, CLI_SESSION_ACCOUNT, encoded)
+  if (!store.get(CLI_SECRET_SERVICE, CLI_SESSION_ACCOUNT)?.equals(encoded))
+    throw new Error('the secret store did not keep the session')
+}
+
+export function clearCliSession(store: VaultKeyStore): void {
+  store.delete(CLI_SECRET_SERVICE, CLI_SESSION_ACCOUNT)
+}
+
+/**
+ * The desktop session broker, presenting the desktop lane's headers. A browser adds `Origin`
+ * itself; a terminal process has to say it.
+ */
+export function createCliSessionBroker(
+  cloudOrigin: string,
+  fetchImpl: typeof fetch = fetch
+): DesktopSessionBroker {
+  const withDesktopLane = ((input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers)
+    headers.set('origin', CLI_SHELL_ORIGIN)
+    headers.set('x-adea-client', 'desktop')
+    return fetchImpl(input, { ...init, headers })
+  }) as typeof fetch
+  return createDesktopHttpSessionBroker({ cloudOrigin, fetch: withDesktopLane })
+}
+
+export type CliSignIn = Readonly<{
+  attempt: DesktopAuthorizationAttempt
+  authorizeUrl: string
+  /** Checks the pasted return link against the attempt, exchanges it and keeps the session. */
+  complete(pastedLink: string): Promise<DesktopSession>
+}>
+
+export async function beginCliSignIn(
+  input: Readonly<{
+    cloudOrigin: string
+    store: VaultKeyStore
+    broker?: DesktopSessionBroker
+    now?: () => number
+  }>
+): Promise<CliSignIn> {
+  const attempt = await createDesktopAuthorizationAttempt()
+  const broker = input.broker ?? createCliSessionBroker(input.cloudOrigin)
+  return {
+    attempt,
+    authorizeUrl: createDesktopAuthorizationUrl(input.cloudOrigin, attempt),
+    async complete(pastedLink) {
+      const exchange = consumeDesktopAuthorizationCallback(
+        attempt,
+        pastedLink.trim(),
+        input.now?.() ?? Date.now()
+      )
+      const session = await broker.exchange(exchange)
+      saveCliSession(input.store, session)
+      return session
+    },
+  }
+}
+
+/** Ends the session with the cloud, then forgets it here whatever the cloud answered. */
+export async function signOutCli(
+  input: Readonly<{ cloudOrigin: string; store: VaultKeyStore; broker?: DesktopSessionBroker }>
+): Promise<'signed_out' | 'not_signed_in'> {
+  const session = loadCliSession(input.store)
+  if (!session) return 'not_signed_in'
+  try {
+    await (input.broker ?? createCliSessionBroker(input.cloudOrigin)).logout(session)
+  } catch {
+    // The local copy goes regardless; an unreachable cloud expires the session on its own.
+  }
+  clearCliSession(input.store)
+  return 'signed_out'
+}
+
+/**
+ * Refreshes the stored session, which also rotates it. A network failure keeps the current
+ * session; a refusal keeps it too until it expires, so a cloud hiccup never signs the host out.
+ */
+export async function refreshCliSession(
+  input: Readonly<{ cloudOrigin: string; store: VaultKeyStore; broker?: DesktopSessionBroker }>
+): Promise<'refreshed' | 'offline' | 'refused' | 'signed_out'> {
+  const session = loadCliSession(input.store)
+  if (!session) return 'signed_out'
+  let next: DesktopSession
+  try {
+    next = await (input.broker ?? createCliSessionBroker(input.cloudOrigin)).refresh(session)
+  } catch (error) {
+    return error instanceof TypeError ? 'offline' : 'refused'
+  }
+  saveCliSession(input.store, next)
+  return 'refreshed'
+}

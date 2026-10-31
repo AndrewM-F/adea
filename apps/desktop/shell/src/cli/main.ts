@@ -1,0 +1,403 @@
+// `adea`: Adea for headless and remote machines (docs/specs/adea-cli.md).
+//
+// It runs this machine's durable Pi agent without a desktop session, using the desktop app's own
+// pi-device, vault and auth code, and pairs the machine with the person's Adea account. Web and
+// mobile drive it through the end-to-end encrypted relay; nothing here listens beyond loopback.
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import desktopPackage from '../../../package.json'
+import {
+  DESKTOP_TARGET_FILE,
+  parseDesktopTarget,
+  resolveCloudOrigin,
+  resolveShellCloudOrigin,
+} from '../../../scripts/cloud-config.mjs'
+import { createCloudIdentityVerifier } from '../dev-runtime/channel/identity'
+import type { VaultKeyStore } from '../dev-runtime/vault'
+import { resolvePiHostBundle, PI_HOST_DEFAULT_PORT } from '../pi-device'
+import {
+  CliSecretStoreError,
+  openCliSecretStore,
+  parseSecretStoreKind,
+  type CliSecretStoreKind,
+} from './secret-store'
+import { startServe, type ServeHandle } from './serve'
+import {
+  beginCliSignIn,
+  CLI_SHELL_ORIGIN,
+  createCliSessionBroker,
+  liveCliSession,
+  signOutCli,
+} from './sign-in'
+import {
+  cliDataDir,
+  decideRelaySession,
+  processAlive,
+  readCliConfig,
+  readRelayApprovals,
+  readServeStatus,
+  writeCliConfig,
+} from './state'
+
+export const CLI_VERSION = desktopPackage.version
+
+/** Desktop features a headless host does not have. They report unavailable; nothing fails. */
+export const HEADLESS_UNAVAILABLE_FEATURES = [
+  'browser pane',
+  'computer use',
+  'native notifications',
+  'window focus',
+  'native updater',
+] as const
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+export const USAGE = `adea ${CLI_VERSION}: run Adea on a headless or remote machine
+
+Usage:
+  adea login                  sign in by pasting the return link from a browser
+  adea logout                 sign out of this machine
+  adea workspace list         list the workspaces this account belongs to
+  adea workspace use <id>     serve this workspace from this machine
+  adea serve [--port <n>] [--name <label>]
+                              run this machine's Pi agent until stopped
+  adea status [--json]        show sign-in, workspace and serve state
+  adea sessions               list browser or phone sessions waiting for approval
+  adea sessions approve <code> | deny <code>
+  adea --version
+
+Options:
+  --secret-store keychain|file   where secrets are kept (default: keychain, remembered once chosen)
+
+Environment:
+  ADEA_DATA_DIR          state directory (default: per-user data directory)
+  ADEA_SECRET_STORE      same as --secret-store
+  ADEA_CLOUD_ORIGIN      the Adea cloud origin
+`
+
+export type CliIo = Readonly<{
+  out: (line: string) => void
+  err: (line: string) => void
+  readLine: (question: string) => Promise<string | null>
+  environment: Record<string, string | undefined>
+  /** Where the running entry lives; a packaged install keeps its target record and bundle here. */
+  entryDir: string
+  /** Seams for tests. */
+  openStore?: (kind: CliSecretStoreKind, dataDir: string) => VaultKeyStore
+  fetchImpl?: typeof fetch
+  serve?: typeof startServe
+  waitForStop?: (handle: ServeHandle) => Promise<void>
+}>
+
+type Parsed = { positionals: string[]; flags: Map<string, string | true> }
+
+const VALUE_FLAGS = new Set(['secret-store', 'port', 'name'])
+
+export function parseArguments(argv: readonly string[]): Parsed {
+  const positionals: string[] = []
+  const flags = new Map<string, string | true>()
+  for (let index = 0; index < argv.length; index += 1) {
+    const argument = argv[index]!
+    if (argument === '-v') flags.set('version', true)
+    else if (argument === '-h') flags.set('help', true)
+    else if (argument.startsWith('--')) {
+      const [name, inline] = argument.slice(2).split(/=(.*)/s, 2) as [string, string | undefined]
+      if (VALUE_FLAGS.has(name)) {
+        const value = inline ?? argv[index + 1]
+        if (value === undefined || (inline === undefined && value.startsWith('--')))
+          throw new UsageError(`--${name} needs a value`)
+        if (inline === undefined) index += 1
+        flags.set(name, value)
+      } else flags.set(name, true)
+    } else positionals.push(argument)
+  }
+  return { positionals, flags }
+}
+
+class UsageError extends Error {}
+
+/**
+ * The cloud origin: a packaged install's recorded target (which `ADEA_CLOUD_ORIGIN` may only
+ * restate), or for a repo run the development rule (loopback unless hosted is allowed).
+ */
+export function resolveCliCloudOrigin(
+  entryDir: string,
+  environment: Record<string, string | undefined>
+): { cloudOrigin: string; release: boolean } {
+  const targetPath = join(entryDir, DESKTOP_TARGET_FILE)
+  if (existsSync(targetPath)) {
+    const target = parseDesktopTarget(readFileSync(targetPath, 'utf8'))
+    return {
+      cloudOrigin: resolveShellCloudOrigin(target, {
+        explicit: environment.ADEA_CLOUD_ORIGIN || undefined,
+        allowHosted: environment.ADEA_ALLOW_HOSTED_CLOUD,
+      }),
+      release: target.mode === 'release',
+    }
+  }
+  return {
+    cloudOrigin: resolveCloudOrigin({
+      explicit: environment.ADEA_CLOUD_ORIGIN || undefined,
+      release: false,
+      allowHosted: environment.ADEA_ALLOW_HOSTED_CLOUD,
+    }),
+    release: false,
+  }
+}
+
+function waitForSignal(handle: ServeHandle): Promise<void> {
+  return new Promise((resolve) => {
+    const stop = () => {
+      handle.stop()
+      resolve()
+    }
+    process.once('SIGINT', stop)
+    process.once('SIGTERM', stop)
+  })
+}
+
+export async function runCli(argv: readonly string[], io: CliIo): Promise<number> {
+  let parsed: Parsed
+  try {
+    parsed = parseArguments(argv)
+  } catch (error) {
+    io.err((error as Error).message)
+    io.err(USAGE)
+    return 2
+  }
+  const { positionals, flags } = parsed
+  const [command, ...rest] = positionals
+  if (flags.has('version') || command === 'version') {
+    io.out(CLI_VERSION)
+    return 0
+  }
+  if (flags.has('help') || command === undefined || command === 'help') {
+    io.out(USAGE)
+    return command === undefined && !flags.has('help') ? 2 : 0
+  }
+
+  const dataDir = cliDataDir(io.environment)
+  const config = readCliConfig(dataDir)
+  try {
+    const flagStore = flags.get('secret-store')
+    const chosen =
+      parseSecretStoreKind(typeof flagStore === 'string' ? flagStore : undefined) ??
+      parseSecretStoreKind(io.environment.ADEA_SECRET_STORE)
+    const storeKind: CliSecretStoreKind = chosen ?? config.secretStore ?? 'keychain'
+    const openStore = () => {
+      const store = (io.openStore ?? ((kind, dir) => openCliSecretStore({ kind, dataDir: dir })))(
+        storeKind,
+        dataDir
+      )
+      // The operator's explicit choice is remembered so a service unit uses the same store.
+      if (chosen && chosen !== config.secretStore)
+        writeCliConfig(dataDir, { ...readCliConfig(dataDir), secretStore: chosen })
+      return store
+    }
+    const origin = () => resolveCliCloudOrigin(io.entryDir, io.environment)
+
+    switch (command) {
+      case 'login': {
+        const store = openStore()
+        const { cloudOrigin } = origin()
+        const signIn = await beginCliSignIn({
+          cloudOrigin,
+          store,
+          broker: createCliSessionBroker(cloudOrigin, io.fetchImpl),
+        })
+        io.out('Open this link in a browser on any device and sign in:')
+        io.out('')
+        io.out(`  ${signIn.authorizeUrl}`)
+        io.out('')
+        io.out('When the page shows the return link, copy it and paste it here.')
+        const pasted = await io.readLine('Return link: ')
+        if (!pasted) {
+          io.err('sign-in cancelled')
+          return 1
+        }
+        try {
+          await signIn.complete(pasted)
+        } catch (error) {
+          io.err(`sign-in failed: ${(error as Error).message}`)
+          return 1
+        }
+        io.out(`Signed in. Store: ${storeKind}.`)
+        if (!readCliConfig(dataDir).workspaceId)
+          io.out('Next: adea workspace list, then adea workspace use <id>.')
+        return 0
+      }
+      case 'logout': {
+        const { cloudOrigin } = origin()
+        const result = await signOutCli({
+          cloudOrigin,
+          store: openStore(),
+          broker: createCliSessionBroker(cloudOrigin, io.fetchImpl),
+        })
+        io.out(result === 'signed_out' ? 'Signed out.' : 'Not signed in.')
+        return 0
+      }
+      case 'workspace': {
+        const [action, id] = rest
+        if (action !== 'list' && action !== 'use')
+          throw new UsageError('adea workspace list|use <id>')
+        if (action === 'use' && (!id || !UUID.test(id)))
+          throw new UsageError('adea workspace use <id> needs a workspace id')
+        const store = openStore()
+        const session = liveCliSession(store)
+        if (!session) {
+          io.err('not signed in: run adea login')
+          return 1
+        }
+        const verifier = createCloudIdentityVerifier({
+          cloudOrigin: origin().cloudOrigin,
+          shellOrigin: CLI_SHELL_ORIGIN,
+          fetchImpl: io.fetchImpl,
+        })
+        let workspaces: readonly string[]
+        try {
+          workspaces = await verifier.verifySession({ session })
+        } catch (error) {
+          io.err(`could not list workspaces: ${(error as Error).message}`)
+          return 1
+        }
+        if (action === 'list') {
+          const current = readCliConfig(dataDir).workspaceId
+          for (const workspace of workspaces)
+            io.out(`${workspace === current ? '*' : ' '} ${workspace}`)
+          if (workspaces.length === 0) io.out('This account belongs to no workspace yet.')
+          return 0
+        }
+        if (!workspaces.includes(id!)) {
+          io.err('this account is not a member of that workspace')
+          return 1
+        }
+        writeCliConfig(dataDir, { ...readCliConfig(dataDir), workspaceId: id })
+        io.out(`This machine will serve workspace ${id}. Start it with adea serve.`)
+        return 0
+      }
+      case 'serve': {
+        const store = openStore()
+        const { cloudOrigin, release } = origin()
+        const portFlag = flags.get('port')
+        const port = typeof portFlag === 'string' ? Number(portFlag) : PI_HOST_DEFAULT_PORT
+        if (!Number.isInteger(port) || port < 1024 || port > 65_535)
+          throw new UsageError('--port must be a port from 1024 to 65535')
+        const running = readServeStatus(dataDir)
+        if (
+          running &&
+          running.status !== 'stopped' &&
+          processAlive(running.pid) &&
+          running.pid !== process.pid
+        ) {
+          io.err(`adea serve is already running (pid ${running.pid})`)
+          return 1
+        }
+        const packagedBundle = join(io.entryDir, 'pi-host', 'pi-host.js')
+        const handle = (io.serve ?? startServe)({
+          dataDir,
+          cloudOrigin,
+          store,
+          bundle: resolvePiHostBundle(
+            io.environment,
+            existsSync(packagedBundle) ? packagedBundle : undefined,
+            release
+          ),
+          softwareVersion: CLI_VERSION,
+          port,
+          displayName:
+            typeof flags.get('name') === 'string' ? (flags.get('name') as string) : undefined,
+          log: (line) => io.err(`adea: ${line}`),
+          fetchImpl: io.fetchImpl,
+        })
+        await (io.waitForStop ?? waitForSignal)(handle)
+        return 0
+      }
+      case 'status': {
+        const current = readCliConfig(dataDir)
+        let signedIn: string
+        try {
+          const session = liveCliSession(openStore())
+          signedIn = session ? `yes (until ${session.expiresAt})` : 'no'
+        } catch (error) {
+          signedIn = `unknown (${(error as Error).message})`
+        }
+        const serve = readServeStatus(dataDir)
+        const serving =
+          serve && serve.status !== 'stopped' && processAlive(serve.pid)
+            ? `${serve.status} (pid ${serve.pid}, Pi host on 127.0.0.1:${serve.hostPort})`
+            : 'not running'
+        const pending = readRelayApprovals(dataDir).pending.length
+        if (flags.has('json')) {
+          io.out(
+            JSON.stringify({
+              version: CLI_VERSION,
+              dataDir,
+              secretStore: storeKind,
+              signedIn,
+              workspaceId: current.workspaceId ?? null,
+              serve: serving,
+              pendingSessions: pending,
+              unavailable: HEADLESS_UNAVAILABLE_FEATURES,
+            })
+          )
+          return 0
+        }
+        io.out(`adea ${CLI_VERSION}`)
+        io.out(`data directory:  ${dataDir}`)
+        io.out(`secret store:    ${storeKind}`)
+        io.out(`signed in:       ${signedIn}`)
+        io.out(`workspace:       ${current.workspaceId ?? 'none (adea workspace use <id>)'}`)
+        io.out(`serve:           ${serving}`)
+        io.out(`waiting sessions: ${pending}`)
+        io.out(`unavailable here: ${HEADLESS_UNAVAILABLE_FEATURES.join(', ')}`)
+        return 0
+      }
+      case 'sessions': {
+        const [action, code] = rest
+        if (action === undefined) {
+          const { pending } = readRelayApprovals(dataDir)
+          if (pending.length === 0) io.out('No session is waiting for approval.')
+          for (const entry of pending)
+            io.out(
+              `${entry.sessionFingerprint}  "${entry.label}"  (this machine shows ${entry.deviceFingerprint}, asked ${entry.requestedAt})`
+            )
+          return 0
+        }
+        if ((action !== 'approve' && action !== 'deny') || !code)
+          throw new UsageError('adea sessions approve|deny <code>')
+        if (!decideRelaySession(dataDir, code, action)) {
+          io.err('no waiting session has that code')
+          return 1
+        }
+        io.out(action === 'approve' ? 'Approved.' : 'Denied.')
+        return 0
+      }
+      default:
+        throw new UsageError(`unknown command "${command}"`)
+    }
+  } catch (error) {
+    if (error instanceof UsageError) {
+      io.err(error.message)
+      io.err(USAGE)
+      return 2
+    }
+    if (error instanceof CliSecretStoreError) {
+      io.err(error.message)
+      return 1
+    }
+    io.err((error as Error).message)
+    return 1
+  }
+}
+
+if (import.meta.main) {
+  const code = await runCli(process.argv.slice(2), {
+    out: (line) => console.log(line),
+    err: (line) => console.error(line),
+    readLine: async (question) => prompt(question),
+    environment: process.env,
+    entryDir: import.meta.dir,
+  })
+  process.exit(code)
+}

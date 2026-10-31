@@ -8,6 +8,7 @@
     "shell:client:build": "bun scripts/client.mjs",
     "shell:build": "bun scripts/shell.mjs build",
     "shell:dev": "bun scripts/shell.mjs dev",
+    "cli": "bun shell/src/cli/main.ts",
     "lint": "oxlint",
     "test": "bun test tests",
     "typecheck": "bun check -p shell/tsconfig.json",
