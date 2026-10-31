@@ -20,3 +20,15 @@ export function isDeviceLeadProfilePin(
     pin.profileVersion === DEVICE_LEAD_PROFILE_PIN.profileVersion
   )
 }
+
+/**
+ * A lead turn refused because the lead's pin is not the built-in device pin: the machine cannot run
+ * that profile. Refused before any request reaches the machine; never falls back to another profile.
+ */
+export const LEAD_PROFILE_NOT_ON_DEVICE = 'lead_profile_not_on_device'
+
+/** The Pi host's own refusals for a profile it cannot serve, read as the same state. */
+export const DEVICE_LEAD_PROFILE_REFUSAL_CODES: readonly string[] = Object.freeze([
+  'PI_HOST_PROFILE_NOT_PUBLISHED',
+  'PI_PRODUCTION_PROFILE_UNAVAILABLE',
+])

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { DEVICE_LEAD_PROFILE_PIN, LEAD_PROFILE_NOT_ON_DEVICE } from '@adea-ai/types'
 import type { ApiLeadTurnStatus } from '../../src/lead-turns'
 import { RelayLeadError } from '../../src/relay-lead'
 import { createRelayLeadTurn } from '../../src/relay-lead-turn'
@@ -15,11 +16,13 @@ const base: ApiLeadTurnStatus = {
   availability: 'available',
 }
 
-function adea() {
+function adea(
+  pin: Readonly<{ profileId: string; profileVersion: string }> = DEVICE_LEAD_PROFILE_PIN
+) {
   const recorded: { path: string; answers: unknown }[] = []
   const request = async <T>(path: string, init: RequestInit): Promise<T> => {
     if (path.endsWith('/relay-intent'))
-      return { intent: { intentId, workspaceId: 'wsp' }, admittedAt } as T
+      return { intent: { intentId, workspaceId: 'wsp', ...pin }, admittedAt } as T
     recorded.push({ path, answers: JSON.parse(String(init.body)).answers })
     return { leadTurn: base } as T
   }
@@ -175,4 +178,85 @@ test('finished children are delivered with the page and one publication per publ
       },
     },
   ])
+})
+
+const prepared = {
+  ...base,
+  executionId: 'exe',
+  attemptId: 'att',
+  selectionRef: 'msel',
+  selectionRevision: 1,
+  preparationRef: 'prep',
+}
+
+test('a lead pinned to a profile the machine cannot run is refused before any machine call', async () => {
+  for (const pin of [
+    { profileId: 'prf_hosted', profileVersion: DEVICE_LEAD_PROFILE_PIN.profileVersion },
+    { profileId: DEVICE_LEAD_PROFILE_PIN.profileId, profileVersion: 'pfv_other' },
+  ]) {
+    const server = adea(pin)
+    const asked: string[] = []
+    const ask = (name: string) => async () => {
+      asked.push(name)
+      return { data: {}, answer: answer(name) }
+    }
+    const turn = createRelayLeadTurn({
+      request: server.request,
+      workspaceId,
+      lead: {
+        deliverIntent: ask('intent'),
+        prepare: ask('prepare'),
+        funding: ask('funding'),
+        dispatch: ask('dispatch'),
+      } as never,
+    })
+    for (const step of [() => turn.prepare(intentId), () => turn.start(intentId, prepared)]) {
+      const error = await step().catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(RelayLeadError)
+      expect((error as RelayLeadError).code).toBe(LEAD_PROFILE_NOT_ON_DEVICE)
+    }
+    expect(asked).toEqual([])
+    expect(server.recorded).toEqual([])
+  }
+})
+
+test("the Pi host's profile refusals are recorded, then read as the lead-profile state", async () => {
+  for (const code of ['PI_HOST_PROFILE_NOT_PUBLISHED', 'PI_PRODUCTION_PROFILE_UNAVAILABLE']) {
+    const server = adea()
+    const refuse = (operation: string) => async () => {
+      throw new RelayLeadError(code, 409, answer(operation))
+    }
+    const turn = createRelayLeadTurn({
+      request: server.request,
+      workspaceId,
+      lead: {
+        deliverIntent: async () => {},
+        prepare: refuse('pi-durable.lead.prepare'),
+        funding: async () => ({ data: {}, answer: answer('model-selection.funding.get') }),
+        dispatch: refuse('pi-durable.lead.dispatch'),
+      } as never,
+    })
+    await expect(turn.prepare(intentId)).rejects.toThrow(LEAD_PROFILE_NOT_ON_DEVICE)
+    await expect(turn.start(intentId, prepared)).rejects.toThrow(LEAD_PROFILE_NOT_ON_DEVICE)
+    // Adea still records the machine's own signed refusal.
+    expect(server.recorded.map(({ path, answers }) => [path.split('/').pop(), answers])).toEqual([
+      ['prepare', [answer('pi-durable.lead.prepare')]],
+      ['dispatch', [answer('model-selection.funding.get'), answer('pi-durable.lead.dispatch')]],
+    ])
+  }
+})
+
+test('any other machine refusal keeps its own code', async () => {
+  const server = adea()
+  const turn = createRelayLeadTurn({
+    request: server.request,
+    workspaceId,
+    lead: {
+      deliverIntent: async () => {},
+      prepare: async () => {
+        throw new RelayLeadError('MODEL_BUDGET_EXHAUSTED', 409, answer('pi-durable.lead.prepare'))
+      },
+    } as never,
+  })
+  expect(await turn.prepare(intentId)).toEqual({ leadTurn: base })
 })

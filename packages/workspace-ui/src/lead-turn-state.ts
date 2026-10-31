@@ -8,7 +8,9 @@ import type {
   ApiModelFundingView,
   ApiModelFundingBinding,
 } from '@adea-ai/api-client/model-connections'
+import { LEAD_PROFILE_NOT_ON_DEVICE } from '@adea-ai/types'
 import { projectModelFunding, type ProjectedModelFunding } from './lead-model-state'
+import { LEAD_PROFILE_NOT_ON_DEVICE_DETAIL } from './workspace-lead-setup'
 
 export type LeadTurnScope = Readonly<{
   workspaceId: string
@@ -56,6 +58,10 @@ const empty = (): LeadTurnView => ({
 /** A refusal is reported by the check that made it; a new admission result replaces it. */
 const refusalOf = (turn: ApiLeadTurnStatus) =>
   turn.reasonCode === 'MODEL_NOT_READY' ? (turn.readinessReason ?? 'READINESS_UNAVAILABLE') : null
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null
+/** The machine can't run the lead's pinned profile (see relay-lead-turn's pin check). */
+const notOnDevice = (error: unknown) => isRecord(error) && error.code === LEAD_PROFILE_NOT_ON_DEVICE
 const cancellable = new Set(['starting', 'running', 'awaiting_input', 'cancelling'])
 const terminal = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
 
@@ -150,10 +156,14 @@ export function createLeadTurnViewController(options: {
     refusalOf(turn) ?? (turn.state === 'blocked' && !turn.dispatchId ? view.lastRefusal : null)
   const accept = (turn: ApiLeadTurnStatus) =>
     update({ turn, funding: null, lastRefusal: refusalOf(turn) })
-  const fail = () =>
+  const fail = (error?: unknown) =>
     update({
       funding: null,
-      notice: 'Lead status is unavailable. Your saved message and draft are preserved.',
+      notice:
+        // The machine can't run the lead's profile: nothing ran, so say why, not "unavailable".
+        notOnDevice(error)
+          ? `${LEAD_PROFILE_NOT_ON_DEVICE_DETAIL} Your saved message and draft are preserved.`
+          : 'Lead status is unavailable. Your saved message and draft are preserved.',
     })
 
   async function refresh() {
@@ -232,6 +242,8 @@ export function createLeadTurnViewController(options: {
       return
     const scope = capture()
     update({ busy: true, funding: null, notice: null })
+    // A profile the machine can't run changes nothing there; a refresh would only hide why.
+    let refused = false
     try {
       const result = await options.port.prepare(scope, turn.intentId)
       if (!current(scope)) return
@@ -240,12 +252,13 @@ export function createLeadTurnViewController(options: {
         return
       }
       accept(result.leadTurn)
-    } catch {
-      if (current(scope)) fail()
+    } catch (error) {
+      refused = notOnDevice(error)
+      if (current(scope)) fail(error)
     } finally {
       if (current(scope)) update({ busy: false })
     }
-    if (current(scope)) await refresh()
+    if (current(scope) && !refused) await refresh()
   }
 
   async function start(confirmedFunding: ApiModelFundingView) {
@@ -307,8 +320,8 @@ export function createLeadTurnViewController(options: {
         return
       }
       accept(started.leadTurn)
-    } catch {
-      if (current(scope)) fail()
+    } catch (error) {
+      if (current(scope)) fail(error)
     } finally {
       if (current(scope)) update({ busy: false })
     }

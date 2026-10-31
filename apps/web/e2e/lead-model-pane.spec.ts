@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 
 import {
   LEAD_MODEL_PANE_HARNESS_PATH,
@@ -34,7 +35,11 @@ const lead = {
   lifecycleState: 'active',
   name: 'Workspace lead',
   presentationMetadata: {},
-  profile: { id: 'lead-profile', state: 'available', version: '2' },
+  profile: {
+    id: DEVICE_LEAD_PROFILE_PIN.profileId,
+    state: 'available',
+    version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+  },
   projectId: null,
   revision: 0,
   roleSummary: 'Coordinates work in this workspace',

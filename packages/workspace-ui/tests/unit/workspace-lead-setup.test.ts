@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { AgentSummary } from '@adea-ai/types'
+import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary } from '@adea-ai/types'
 import type {
   ApiModelConnectionsResponse,
   ApiWorkspaceModelDefaults,
@@ -12,7 +12,11 @@ const lead = {
   id: 'lead-1',
   isWorkspaceLead: true,
   lifecycleState: 'active',
-  profile: { id: 'lead-profile', state: 'available', version: '2' },
+  profile: {
+    id: DEVICE_LEAD_PROFILE_PIN.profileId,
+    state: 'available',
+    version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+  },
   name: 'Workspace lead',
   presentationMetadata: {},
   createdAt: '2026-10-01T00:00:00.000Z',
@@ -97,6 +101,24 @@ describe('lead-specific setup projection', () => {
         defaults,
       }).state
     ).toBe('profile_unavailable')
+  })
+
+  test("a lead pinned to a profile the machine can't run says so, even with a ready model", () => {
+    for (const profile of [
+      { ...lead.profile, id: 'lead-profile' },
+      { ...lead.profile, version: 'pfv_other' },
+    ])
+      expect(
+        projectWorkspaceLeadSetup({
+          lead: { ...lead, profile } as AgentSummary,
+          connections: inventory(true),
+          defaults,
+        })
+      ).toEqual({
+        state: 'profile_not_on_device',
+        detail:
+          "This machine can't run this agent's profile. Choose the built-in Octy profile in Customize.",
+      })
   })
 
   test('funding fails closed: no lead default, unavailable inventory, or a non-ready model', () => {

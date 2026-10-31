@@ -9,7 +9,11 @@ const activeLead = {
   id: 'lead-1',
   isWorkspaceLead: true,
   lifecycleState: 'active',
-  profile: { id: 'lead-profile', state: 'available', version: '2' },
+  profile: {
+    id: DEVICE_LEAD_PROFILE_PIN.profileId,
+    state: 'available',
+    version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+  },
   name: 'Workspace lead',
   presentationMetadata: {},
   createdAt: '2026-10-01T00:00:00.000Z',

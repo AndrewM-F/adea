@@ -1,4 +1,4 @@
-import type { AgentSummary } from '@adea-ai/types'
+import { isDeviceLeadProfilePin, type AgentSummary } from '@adea-ai/types'
 import type { ApiWorkspaceModelDefaults } from '@adea-ai/api-client/model-connections'
 import { projectRoleModel, type SelectableModel } from './lead-model-state'
 
@@ -12,6 +12,10 @@ import { projectRoleModel, type SelectableModel } from './lead-model-state'
  * setup_ready is a UI projection only: execution still requires CP prepare and
  * funding evidence.
  */
+/** What a lead whose profile no machine can run reads as; the remedy is the built-in Octy pin. */
+export const LEAD_PROFILE_NOT_ON_DEVICE_DETAIL =
+  "This machine can't run this agent's profile. Choose the built-in Octy profile in Customize."
+
 export type WorkspaceLeadSetup =
   | Readonly<{ state: 'auth_required'; detail: string }>
   | Readonly<{ state: 'unavailable'; detail: string }>
@@ -20,6 +24,7 @@ export type WorkspaceLeadSetup =
   | Readonly<{ state: 'provisioning_failed'; detail: string }>
   | Readonly<{ state: 'inactive'; detail: string }>
   | Readonly<{ state: 'profile_unavailable'; detail: string }>
+  | Readonly<{ state: 'profile_not_on_device'; detail: string }>
   | Readonly<{ state: 'funding_blocked'; detail: string }>
   | Readonly<{ state: 'setup_ready'; detail: string; model: SelectableModel }>
 
@@ -57,6 +62,9 @@ export function projectWorkspaceLeadSetup(input: {
       state: 'profile_unavailable',
       detail: 'Choose an approved profile for the workspace lead in Customize.',
     }
+  // Leads run on the member's own machine, which serves only the built-in Octy pin.
+  if (!isDeviceLeadProfilePin({ profileId: lead.profile.id, profileVersion: lead.profile.version }))
+    return { state: 'profile_not_on_device', detail: LEAD_PROFILE_NOT_ON_DEVICE_DETAIL }
   const model = projectRoleModel(input.connections, input.defaults, 'lead')
   if (!model)
     return {

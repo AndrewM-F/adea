@@ -47,7 +47,7 @@ type Hold = 'leadPost'
 type MountOptions = {
   /** A non-member: the lead routes refuse the workspace. */
   nonMember?: boolean
-  /** The Work lead already exists with a customized hosted profile. */
+  /** The Work lead already exists on the device profile. */
   availableLead?: boolean
 }
 type LeadState = {
@@ -67,8 +67,8 @@ type LeadState = {
   hold(kind: Hold): () => void
 }
 
-/** A provisioned lead carries the built-in device profile; a customized one a hosted pin. */
-function leadFor(workspaceId: string, customized: boolean): Lead {
+/** A provisioned lead carries the built-in device profile, the one a machine can run. */
+function leadFor(workspaceId: string): Lead {
   return {
     createdAt: timestamp,
     id: `agent-lead-${workspaceId}`,
@@ -76,13 +76,11 @@ function leadFor(workspaceId: string, customized: boolean): Lead {
     lifecycleState: 'active',
     name: 'Workspace lead',
     presentationMetadata: {},
-    profile: customized
-      ? { id: 'lead-profile', state: 'available', version: '2' }
-      : {
-          id: DEVICE_LEAD_PROFILE_PIN.profileId,
-          state: 'available',
-          version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
-        },
+    profile: {
+      id: DEVICE_LEAD_PROFILE_PIN.profileId,
+      state: 'available',
+      version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+    },
     projectId: null,
     revision: 0,
     roleSummary: 'Coordinates work in this workspace',
@@ -94,11 +92,11 @@ function leadFor(workspaceId: string, customized: boolean): Lead {
 async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadState> {
   const holds: Partial<Record<Hold, Promise<void>>> = {}
   const state: LeadState = {
-    lead: options.availableLead ? leadFor(workspace.id, true) : null,
+    lead: options.availableLead ? leadFor(workspace.id) : null,
     postsFail: 0,
     posts: 0,
     gets: 0,
-    home: { lead: leadFor(homeWorkspace.id, true), posts: 0, gets: 0 },
+    home: { lead: leadFor(homeWorkspace.id), posts: 0, gets: 0 },
     modelConnectionRequests: [],
     profileSaves: 0,
     profileSaveAgentId: null,
@@ -173,7 +171,7 @@ async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadS
           return route.fulfill({ contentType: 'application/json', json: { lead: state.home.lead } })
         }
         state.home.posts += 1
-        state.home.lead ??= leadFor(homeWorkspace.id, false)
+        state.home.lead ??= leadFor(homeWorkspace.id)
         return route.fulfill({ contentType: 'application/json', json: { lead: state.home.lead } })
       }
       if (method === 'GET') {
@@ -202,7 +200,7 @@ async function mountShell(page: Page, options: MountOptions = {}): Promise<LeadS
           json: { code: 'workspace_unavailable', message: 'Workspace unavailable' },
         })
       }
-      state.lead ??= leadFor(workspace.id, false)
+      state.lead ??= leadFor(workspace.id)
       return route.fulfill({ contentType: 'application/json', json: { lead: state.lead } })
     }
     if (method !== 'GET') return route.fulfill({ contentType: 'application/json', json: {} })
@@ -418,12 +416,12 @@ test('an auto-provisioned lead reaches Customize, and its profile save updates t
   await form.getByLabel('Profile version ID').fill('pfv_lead_v1')
   await form.getByRole('button', { name: 'Save changes' }).click()
 
-  // The roster refetch and the status both settle on the saved profile.
+  // The roster refetch and the status both settle on the saved profile, which no machine runs.
   await expect.poll(() => state.profileSaves).toBe(1)
   expect(state.profileSaveAgentId).toBe(state.lead?.id)
   await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'funding_blocked',
+    'profile_not_on_device',
     { timeout: 30_000 }
   )
   await expect(page.getByText('prf_lead_approved').first()).toBeVisible()

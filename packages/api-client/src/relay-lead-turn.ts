@@ -8,6 +8,11 @@ import type {
   ApiLeadTurnStatus,
 } from './lead-turns.js'
 import {
+  DEVICE_LEAD_PROFILE_REFUSAL_CODES,
+  isDeviceLeadProfilePin,
+  LEAD_PROFILE_NOT_ON_DEVICE,
+} from '@adea-ai/types'
+import {
   RelayLeadError,
   type createRelayLeadClient,
   type RelayLeadAnswer,
@@ -20,19 +25,33 @@ const CHILD_PUBLICATION_PAGE = { limit: 256 } as const
 /** Each published child takes one answer, beside the page, within Adea's limit of 16. */
 const MAX_PUBLISHED_CHILDREN = 15
 
-/** Runs sealed calls in order, stopping at a refusal, and keeps every signed answer. */
-async function answered(calls: readonly (() => Promise<{ answer: RelayLeadAnswer }>)[]) {
+type SealedCalls = readonly (() => Promise<{ answer: RelayLeadAnswer }>)[]
+
+/**
+ * Runs sealed calls in order, stopping at a refusal, and keeps every signed answer with the
+ * refusal's code.
+ */
+async function settled(calls: SealedCalls) {
   const answers: RelayLeadAnswer[] = []
+  let refusal: string | undefined
   for (const call of calls) {
     try {
       answers.push((await call()).answer)
     } catch (error) {
       if (!(error instanceof RelayLeadError) || !error.answer) throw error
       answers.push(error.answer)
+      refusal = error.code
       break
     }
   }
-  return answers
+  return { answers, refusal }
+}
+
+const answered = async (calls: SealedCalls) => (await settled(calls)).answers
+
+/** The lead's pin is not the one profile a machine runs, so nothing is sent to it. */
+function onDevice(intent: Pick<RelayLeadIntent, 'profileId' | 'profileVersion'>) {
+  if (!isDeviceLeadProfilePin(intent)) throw new RelayLeadError(LEAD_PROFILE_NOT_ON_DEVICE, 0)
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -74,6 +93,18 @@ export function createRelayLeadTurn(options: {
     })
   }
 
+  /**
+   * Records the machine's answers on Adea; a refusal for a profile the machine cannot serve then
+   * reads as the lead-profile state instead of a generic failure.
+   */
+  async function recordProfileRefusal(intentId: string, step: string, calls: SealedCalls) {
+    const { answers, refusal } = await settled(calls)
+    const recorded = await record(intentId, step, answers)
+    if (refusal !== undefined && DEVICE_LEAD_PROFILE_REFUSAL_CODES.includes(refusal))
+      throw new RelayLeadError(LEAD_PROFILE_NOT_ON_DEVICE, 0)
+    return recorded
+  }
+
   return {
     /** Hands the machine the member's admitted intent, then prepares the turn on it. */
     async prepare(intentId: string): Promise<ApiLeadTurnResponse> {
@@ -81,12 +112,11 @@ export function createRelayLeadTurn(options: {
         intent: RelayLeadIntent
         admittedAt: string
       }>(`${turn(intentId)}/relay-intent`, { method: 'GET' })
+      onDevice(intent)
       await options.lead.deliverIntent(intent)
-      return record(
-        intentId,
-        'prepare',
-        await answered([() => options.lead.prepare(intentId, admittedAt)])
-      )
+      return recordProfileRefusal(intentId, 'prepare', [
+        () => options.lead.prepare(intentId, admittedAt),
+      ])
     },
 
     /** Confirms the prepared funding on the machine and starts the turn. */
@@ -99,25 +129,22 @@ export function createRelayLeadTurn(options: {
         !prepared.preparationRef
       )
         throw new RelayLeadError('RELAY_LEAD_NOT_PREPARED', 0)
-      const { admittedAt } = await options.request<{ admittedAt: string }>(
-        `${turn(intentId)}/relay-intent`,
-        { method: 'GET' }
-      )
+      const { intent, admittedAt } = await options.request<{
+        intent: RelayLeadIntent
+        admittedAt: string
+      }>(`${turn(intentId)}/relay-intent`, { method: 'GET' })
+      onDevice(intent)
       const preparationRef = prepared.preparationRef
-      return record(
-        intentId,
-        'dispatch',
-        await answered([
-          () =>
-            options.lead.funding({
-              executionId: prepared.executionId!,
-              attemptId: prepared.attemptId!,
-              selectionRef: prepared.selectionRef!,
-              selectionRevision: prepared.selectionRevision!,
-            }),
-          () => options.lead.dispatch(intentId, preparationRef, admittedAt),
-        ])
-      )
+      return recordProfileRefusal(intentId, 'dispatch', [
+        () =>
+          options.lead.funding({
+            executionId: prepared.executionId!,
+            attemptId: prepared.attemptId!,
+            selectionRef: prepared.selectionRef!,
+            selectionRevision: prepared.selectionRevision!,
+          }),
+        () => options.lead.dispatch(intentId, preparationRef, admittedAt),
+      ])
     },
 
     /** Reads the turn's state on the machine; a completed answer is relayed for publication. */

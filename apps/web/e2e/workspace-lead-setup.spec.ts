@@ -44,6 +44,21 @@ test('returning entry provisions the structural lead once, and re-entry does not
   expect(errors).toEqual([])
 })
 
+test("a lead pinned to a profile the machine can't run says so and never writes", async ({
+  page,
+}) => {
+  const errors = await mount(page)
+  await page.evaluate(() => window.leadHarness.select('ws-g'))
+  await expect(leadState(page)).toHaveAttribute('data-state', 'profile_not_on_device', {
+    timeout: 30_000,
+  })
+  await expect(leadState(page)).toContainText(
+    "This machine can't run this agent's profile. Choose the built-in Octy profile in Customize."
+  )
+  expect(await page.evaluate(() => window.leadHarness.report().writes)).toEqual([])
+  expect(errors).toEqual([])
+})
+
 test('direct session startup stays independent of lead funding that is blocked', async ({
   page,
 }) => {

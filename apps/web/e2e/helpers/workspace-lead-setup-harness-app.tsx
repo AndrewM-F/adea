@@ -66,7 +66,10 @@ const readyDefaults = {
 const unavailableDefaults = { availability: 'unavailable', canManage: true, defaults: null }
 const memberDefaults = { availability: 'unavailable', canManage: false, defaults: null }
 
-function activeLead(workspaceId: string): Record<string, unknown> {
+function activeLead(
+  workspaceId: string,
+  profile: Readonly<{ profileId: string; profileVersion: string }> = DEVICE_LEAD_PROFILE_PIN
+): Record<string, unknown> {
   return {
     id: `lead-${workspaceId}`,
     isWorkspaceLead: true,
@@ -76,7 +79,7 @@ function activeLead(workspaceId: string): Record<string, unknown> {
     createdAt: '2026-10-01T00:00:00.000Z',
     updatedAt: '2026-10-01T00:00:00.000Z',
     workspaceId,
-    profile: { id: 'lead-profile', state: 'available', version: '2' },
+    profile: { id: profile.profileId, state: 'available', version: profile.profileVersion },
   }
 }
 
@@ -124,6 +127,13 @@ const workspaces: Record<string, Fixture> = {
     failWrites: 0,
     inventory: memberInventory,
     defaults: memberDefaults,
+  },
+  // Lead on a hosted pin the machine can't run: it says so even with a ready model.
+  'ws-g': {
+    lead: activeLead('ws-g', { profileId: 'lead-profile', profileVersion: '2' }),
+    failWrites: 0,
+    inventory: readyInventory,
+    defaults: readyDefaults,
   },
 }
 
