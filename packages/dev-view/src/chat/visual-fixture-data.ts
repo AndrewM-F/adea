@@ -42,7 +42,7 @@ const event = fixtureEvent
 /** A command's output long enough to need its own bounded, scrollable block. */
 const FIXTURE_TEST_OUTPUT = [
   '$ bun test packages/db',
-  'bun test v1.4.2',
+  'bun test',
   '',
   'tests/migrations.test.ts:',
   '(pass) applies every migration twice [412.31ms]',

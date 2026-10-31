@@ -440,7 +440,7 @@ const checks: GitHubCheck[] = [
 ]
 
 const log =
-  '2026-10-03T11:20:00.0000000Z ##[group]Run bun test packages/providers\n2026-10-03T11:20:01.0000000Z bun test v1.4.2\n' +
+  '2026-10-03T11:20:00.0000000Z ##[group]Run bun test packages/providers\n2026-10-03T11:20:01.0000000Z bun test\n' +
   Array.from({ length: 40 }, (_, index) => `2026-10-03T11:20:02.0000000Z ✓ case ${index + 1}`).join(
     '\n'
   ) +

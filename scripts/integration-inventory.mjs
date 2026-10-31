@@ -63,7 +63,7 @@ export const INTEGRATION_CYCLE_WEIGHTS = Object.freeze({
 
 // Bun 1.4 discovers test files named *.test.*, *_test.*, *.spec.*, or *_spec.*
 // with a js, jsx, ts, tsx, mjs, cjs, mts, or cts extension, and skips helpers
-// such as fixtures. Verified against Bun 1.4.0.
+// such as fixtures.
 const testFilePattern = /[._](?:test|spec)\.[cm]?[jt]sx?$/u
 
 const shardPattern = /^([1-9]\d*)\/([1-9]\d*)$/u

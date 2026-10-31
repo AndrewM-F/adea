@@ -2,13 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-// The toolchain this repository runs on is named in four places: the package manifest, the mise tools, the
-// workflows that install it, and the repository instructions that tell an agent which runtime to use. They
-// drifted apart before: the manifest and every workflow pinned Bun 1.4.3 while the instructions still said
-// 1.4.0, and the Actions cache key named a Vite+ version that nothing kept in step with the dependency.
-//
-// These checks read the committed configuration only. They do not install, resolve or execute anything, and
-// they fail on a difference rather than on a version being newer or older.
+// Compare the manifest, mise tools, workflow installs and repository instructions.
+// Runtime versions come from the manifest, not copied historical examples.
+// These checks read committed configuration without installing or resolving tools.
 
 const root = resolve(import.meta.dirname, '..')
 const read = (path: string) => readFileSync(join(root, path), 'utf8')

@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
+const BUN_TEST_HEADER = `bun test v${Bun.version}`
+
 import {
   SELF_HOSTED_AUTH_LIFECYCLE_TEST,
   assertLoopbackAuthDatabaseUrl,
@@ -13,7 +15,7 @@ const loopbackUrl =
 /** A run that reports what the real Bun runner reports for a passing suite. */
 function passingOutput(): string {
   return [
-    'bun test v1.4.3',
+    BUN_TEST_HEADER,
     '(pass) migrates an isolated schema, persists signup/session, and revokes the session [412.00ms]',
     ' 1 pass',
     ' 0 fail',
@@ -25,7 +27,7 @@ function passingOutput(): string {
 /** The output the real Bun runner reports when the suite skipped itself. */
 function skippedOutput(): string {
   return [
-    'bun test v1.4.3',
+    BUN_TEST_HEADER,
     ' 0 pass',
     ' 3 skip',
     ' 0 fail',
@@ -82,7 +84,11 @@ describe('the self-hosted auth lifecycle qualification', () => {
   test('a run that reported no passing case is refused', () => {
     expect(() =>
       proveSelfHostedAuthLifecycle(
-        () => ({ status: 0, stdout: 'bun test v1.4.3\n 0 pass\n 0 fail\n 0 skip\n', stderr: '' }),
+        () => ({
+          status: 0,
+          stdout: `${BUN_TEST_HEADER}\n 0 pass\n 0 fail\n 0 skip\n`,
+          stderr: '',
+        }),
         { databaseUrl: loopbackUrl }
       )
     ).toThrow('a skipped run is not a proof')
@@ -94,7 +100,7 @@ describe('the self-hosted auth lifecycle qualification', () => {
         () => ({
           status: 1,
           stdout: [
-            'bun test v1.4.3',
+            BUN_TEST_HEADER,
             '(pass) a passing neighbour [1.00ms]',
             '(fail) migrates an isolated schema, persists signup/session, and revokes the session [3.00ms]',
             'error: expect(received).toBe(expected)',
@@ -109,7 +115,7 @@ describe('the self-hosted auth lifecycle qualification', () => {
         () => ({
           status: 1,
           stdout: [
-            'bun test v1.4.3',
+            BUN_TEST_HEADER,
             '(pass) a passing neighbour [1.00ms]',
             '(fail) migrates an isolated schema, persists signup/session, and revokes the session [3.00ms]',
           ].join('\n'),
@@ -147,7 +153,7 @@ describe('the self-hosted auth lifecycle qualification', () => {
       proveSelfHostedAuthLifecycle(
         () => ({
           status: 1,
-          stdout: ['bun test v1.4.3', 'a plain line', 'another plain line'].join('\n'),
+          stdout: [BUN_TEST_HEADER, 'a plain line', 'another plain line'].join('\n'),
           stderr: '',
         }),
         { databaseUrl: loopbackUrl }

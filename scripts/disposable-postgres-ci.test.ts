@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test'
+
+const BUN_TEST_HEADER = `bun test v${Bun.version}`
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -415,7 +417,7 @@ describe('the disposable PostgreSQL proof', () => {
         suite: BACKUP_RESTORE_TEST,
         status: 1,
         stderr: [
-          'bun test v1.4.2',
+          BUN_TEST_HEADER,
           '(pass) loopback target guard > refuses a remote host [0.23ms]',
           '(fail) schema backup and restore > the restored rows differ',
           'error: expect(received).toEqual(expected)',
@@ -457,7 +459,7 @@ describe('the disposable PostgreSQL proof', () => {
 
   test('the failure evidence keeps the failing lines and redacts every secret', () => {
     const output = [
-      'bun test v1.4.2',
+      BUN_TEST_HEADER,
       '(pass) a passing test [0.1ms]',
       '(fail) the failing test',
       'error: could not connect to postgresql://postgres:hunter2@127.0.0.1/app',

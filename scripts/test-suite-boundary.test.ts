@@ -24,7 +24,7 @@ describe('test suite boundaries', () => {
     const runner = readFileSync(resolve(root, 'scripts/test-integration.mjs'), 'utf8')
     const routeFlow = runner.slice(runner.indexOf('if (plan.routeFiles.length > 0)'))
     const routeRun = routeFlow.slice(0, routeFlow.indexOf('environment\n      )'))
-    // Route modules reach `.tsx`; Bun 1.4.3 links those as dev JSX that solid-js cannot export, so the
+    // Route modules reach `.tsx`; Bun's default JSX transform links those as dev JSX that solid-js cannot export, so the
     // run needs the same CLI preload as the package `test` scripts (the root bunfig line is guard-pinned).
     expect(routeRun).toContain("'--preload',")
     expect(routeRun).toContain("'@adea-ai/ui/testing/solid-transform'")

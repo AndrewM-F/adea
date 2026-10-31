@@ -37,7 +37,7 @@ const repoRoot = resolve(import.meta.dir, '..')
 const coldManifest = 'a'.repeat(64)
 
 const miss =
-  "$ ORCH_TOOLCHAIN=linux-x64.node22.bun1.4.0-abc env -u FORCE_COLOR bun run --cwd packages/types build ○ cache miss: env 'ORCH_TOOLCHAIN' changed, executing"
+  "$ ORCH_TOOLCHAIN=fixture-toolchain env -u FORCE_COLOR bun run --cwd packages/types build ○ cache miss: env 'ORCH_TOOLCHAIN' changed, executing"
 
 // Every fixture is built from the graph, so a graph that gains or loses a task
 // moves the fixtures with it and no expectation is ever a number written down.
@@ -49,7 +49,7 @@ describe('parseVpOutput', () => {
     const result = parseVpOutput(`${miss}\n\n---\nvp run: 14/15 cache hit (93%), 17/17 successful`)
     expect(result.hits).toBe(14)
     expect(result.total).toBe(15)
-    expect(result.toolchain).toBe('linux-x64.node22.bun1.4.0-abc')
+    expect(result.toolchain).toBe('fixture-toolchain')
     expect(result.missed).toEqual([
       { command: 'bun run --cwd packages/types build', reason: "env 'ORCH_TOOLCHAIN' changed" },
     ])

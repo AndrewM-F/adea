@@ -1,3 +1,4 @@
+import { PINNED_BUN, PINNED_NODE } from './vp-r2-cache-transfer-fixtures.mjs'
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
@@ -71,12 +72,14 @@ describe('the machines of the qualification', () => {
       platform: 'linux',
       arch: 'x64',
       libc: 'glibc2.39',
-      node: '24.21.0',
-      bun: '1.4.3',
+      node: PINNED_NODE,
+      bun: PINNED_BUN,
       nodeSha: 'aa'.repeat(32),
       bunSha: 'bb'.repeat(32),
     })
-    expect(id).toBe('linux-x64.glibc2.39.node24.21.0-aaaaaaaaaaaa.bun1.4.3-bbbbbbbbbbbb')
+    expect(id).toBe(
+      `linux-x64.glibc2.39.node${PINNED_NODE}-aaaaaaaaaaaa.bun${PINNED_BUN}-bbbbbbbbbbbb`
+    )
     expect(id).not.toContain('/')
     expect(TOOLCHAINS.darwin.startsWith('darwin-arm64.')).toBe(true)
     expect(TOOLCHAINS.linux.startsWith('linux-x64.')).toBe(true)

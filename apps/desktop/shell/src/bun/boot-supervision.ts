@@ -46,16 +46,10 @@ export const SIDECAR_COMPONENT_ID = 'dev-runtime-sidecar'
  * Bounded readiness window for the sidecar's endpoint file; a deadline poll,
  * never a fixed attempt count sized for an idle machine.
  *
- * Sized from measurement (issue #1039 acceptance: "bounded but sufficient for
- * a cold first boot on a loaded host"): the packaged sidecar's publish is
- * process start + a unix bind + one owner-only file write. The startup
- * measurement lane (`apps/desktop/scripts/measure-sidecar-startup.mjs`,
- * darwin-arm64, Bun 1.4.0) puts a cold bundled-entry publish at a ~23ms
- * median, so the 20s window carries ~three orders of magnitude of headroom
- * for a loaded host (page cache misses, first-launch Gatekeeper work) while
- * still bounding how long an unadoptable boot blocks the lane's availability
- * verdict. The window is a bound, not the wait mechanism: the spawn happens
- * after composition, so the wait covers publish latency only.
+ * Allow cold startup and a loaded host while bounding how long an unadoptable
+ * boot blocks availability. The window is a deadline, not a fixed sleep:
+ * spawning happens after composition, so this wait covers endpoint publication.
+ * Requalify latency with the startup measurement lane when changing the bound.
  */
 export const SIDECAR_READY_TIMEOUT_MS = 20_000
 const SIDECAR_POLL_STEP_MS = 100

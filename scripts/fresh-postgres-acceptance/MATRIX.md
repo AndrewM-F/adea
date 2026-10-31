@@ -61,9 +61,8 @@ enter that lane. No CI/workflow applicability is changed. The always-runnable po
 tests cover the fail-closed entry and environment gates, including a synthetic gate
 that refuses a pass receipt for an incomplete or skipped memory run.
 
-Result: 2 passed, 0 failed under Bun 1.4.3, with no source override. The expected
-invalid-password warning contained no credentials. These are complete synthetic
-journeys, not end-to-end browser/native/deployment or PostgreSQL receipts.
+These are synthetic journeys, not end-to-end browser/native/deployment or
+PostgreSQL receipts. Run them on the candidate toolchain and record fresh results.
 Verification replay is deliberately not asserted single-use: Better Auth 1.6.23
 accepts already-verified mailbox replay. Desktop grant lifetime is separate from
 browser provider-session lifetime.
