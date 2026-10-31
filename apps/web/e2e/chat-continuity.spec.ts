@@ -17,6 +17,7 @@ import {
   workspaceMemberships,
   workspaces,
 } from '../../../packages/db/src/schema'
+import { sealedBody, textOf } from '../test/fixtures/sealed-body'
 
 // ---------------------------------------------------------------------------
 // Coverage class: chat continuity over the real app server (the lane's Vite
@@ -46,7 +47,13 @@ const databaseUrl =
 type Principal = { kind: 'user'; userId: string }
 type PostedMessage = { id: string; sequence: number; bodyText?: string }
 type MessagePage = {
-  messages: { id: string; sequence: number; bodyText?: string; replyToMessageId?: string }[]
+  messages: {
+    id: string
+    sequence: number
+    bodyText?: string
+    bodySealed?: { ciphertext: string } | null
+    replyToMessageId?: string
+  }[]
   nextAfterSequence?: number
 }
 
@@ -119,10 +126,15 @@ async function postMessage(
   channelId: string,
   body: Record<string, unknown>
 ): Promise<PostedMessage> {
+  // Adea takes chat bodies only sealed; the fixture seals the text as a session would.
+  const { bodyText, ...rest } = body
   const response = await fetchFromPage<{ message: PostedMessage }>(
     page,
     `/api/v1/workspaces/${workspaceId}/channels/${channelId}/messages`,
-    { method: 'POST', body }
+    {
+      method: 'POST',
+      body: typeof bodyText === 'string' ? { ...rest, ...sealedBody(bodyText) } : rest,
+    }
   )
   expect(response.status).toBe(201)
   return response.body.message
@@ -134,10 +146,14 @@ async function readMessages(
   channelId: string,
   query = ''
 ): Promise<{ status: number; body: MessagePage }> {
-  return fetchFromPage<MessagePage>(
+  const response = await fetchFromPage<MessagePage>(
     page,
     `/api/v1/workspaces/${workspaceId}/channels/${channelId}/messages${query}`
   )
+  // Bodies come back sealed; the reader opens them, here with the fixture's seal.
+  if (response.status === 200)
+    for (const message of response.body.messages) message.bodyText = textOf(message)
+  return response
 }
 
 test.describe('chat continuity over real routes', () => {
@@ -410,7 +426,7 @@ test.describe('chat continuity over real routes', () => {
                   'idempotency-key': keys[index]!,
                   'x-request-id': crypto.randomUUID(),
                 },
-                body: JSON.stringify({ bodyText: bodies[index] }),
+                body: JSON.stringify(bodies[index]),
               })
               if (response.status !== 201) throw new Error(`phase post failed: ${response.status}`)
               const payload = (await response.json()) as { message: { id: string } }
@@ -443,7 +459,7 @@ test.describe('chat continuity over real routes', () => {
         },
         {
           stream: target,
-          bodies: texts,
+          bodies: texts.map((text) => sealedBody(text)),
           post: `/api/v1/workspaces/${workspaceId}/channels/${channelId}/messages`,
           keys: texts.map(() => crypto.randomUUID()),
           want,

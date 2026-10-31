@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { AgentHqApiClient } from '../../src'
+import { machineContent } from '../fixtures/machine-content'
 
 describe('conversation API client', () => {
   test('starts distinct topics with caller retry keys while default opening stays separate', async () => {
@@ -49,6 +50,7 @@ describe('conversation API client', () => {
         return Response.json({ channel: { id: 'channel-1' }, message: { id: 'message-1' } })
       },
     })
+    client.useMachineContent('workspace/1', machineContent)
     await client.createGroupChannel('workspace/1', {
       idempotencyKey: 'group-1',
       title: 'Group',

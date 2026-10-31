@@ -1,0 +1,188 @@
+import type { Page } from '@playwright/test'
+import {
+  generateRelayEncryptionKeyPair,
+  generateRelaySigningKeyPair,
+  relaySigningKeyId,
+  signAuthorizedSenderKeyring,
+} from '@adea-ai/runtime-gateway-protocol/device-relay'
+import {
+  generateContentKey,
+  importContentKey,
+  openContent,
+  wrapContentKey,
+} from '@adea-ai/runtime-gateway-protocol/content-key'
+
+type SealedBody = Readonly<{
+  workspaceId: string
+  messageId: string
+  field: string
+  ckv: number
+  nonce: string
+  ciphertext: string
+}>
+
+/**
+ * Makes the page a browser its workspace's main machine already approved: a session key pinned to
+ * a primary device, a keyring that primary signed, and the workspace content key wrapped to the
+ * session. The app then seals every body it sends, as it does after a real approval.
+ *
+ * Call it after the workspace's own mocks, since the routes it adds must answer first, and before
+ * the test opens the app: it stores the session on a blank page of the app's origin. `open` reads
+ * a body the app sealed.
+ */
+export async function approveBrowser(
+  page: Page,
+  input: Readonly<{ workspaceId: string; userId: string; bootstrap: Record<string, unknown> }>
+) {
+  const cpWorkspaceId = `cp-${input.workspaceId}`
+  const primaryDeviceId = 'primary-machine'
+  const primary = await generateRelaySigningKeyPair('device')
+  const primaryEncryption = await generateRelayEncryptionKeyPair()
+  const sessionEncryption = await generateRelayEncryptionKeyPair()
+  const contentKey = await generateContentKey(1)
+  const key = await importContentKey(contentKey.ckv, contentKey.raw)
+  const approvedAt = new Date(Date.now() - 60_000).toISOString()
+
+  // The session's signing key is made in the page, non-extractable, as the app makes its own.
+  await page.route('**/__e2e-relay-session', (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>relay</title>' })
+  )
+  await page.goto('/__e2e-relay-session')
+  const signingPublicKey = await page.evaluate(async () => {
+    const pair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, false, [
+      'sign',
+      'verify',
+    ])) as CryptoKeyPair
+    ;(window as unknown as { relaySigningKey: CryptoKey }).relaySigningKey = pair.privateKey
+    const raw = new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey))
+    return btoa(String.fromCharCode(...raw))
+      .replaceAll('+', '-')
+      .replaceAll('/', '_')
+      .replace(/=+$/, '')
+  })
+  const keyId = await relaySigningKeyId('session', signingPublicKey)
+  const keyring = await signAuthorizedSenderKeyring(
+    {
+      keyringVersion: 1,
+      workspaceId: cpWorkspaceId,
+      revision: 1,
+      issuedAt: approvedAt,
+      primaryDeviceId,
+      primarySigningKeyId: primary.keyId,
+      entries: [
+        {
+          senderKeyId: primary.keyId,
+          kind: 'device',
+          principalId: input.userId,
+          deviceId: primaryDeviceId,
+          signingPublicKey: primary.publicKey,
+          encryptionKeyId: primaryEncryption.keyId,
+          encryptionPublicKey: primaryEncryption.publicKey,
+          approvedAt,
+        },
+        {
+          senderKeyId: keyId,
+          kind: 'session',
+          principalId: input.userId,
+          signingPublicKey,
+          encryptionKeyId: sessionEncryption.keyId,
+          encryptionPublicKey: sessionEncryption.publicKey,
+          approvedAt,
+        },
+      ],
+    },
+    primary
+  )
+  const wrap = await wrapContentKey({
+    contentKey,
+    keyring,
+    recipientKeyId: keyId,
+    primary,
+    now: new Date(),
+  })
+  await page.evaluate(
+    async ({ workspaceId, record }) => {
+      const privateKey = (window as unknown as { relaySigningKey: CryptoKey }).relaySigningKey
+      const database = await new Promise<IDBDatabase>((resolve, reject) => {
+        const opening = indexedDB.open('adea-relay-session', 1)
+        opening.addEventListener('upgradeneeded', () =>
+          opening.result.createObjectStore('sessions')
+        )
+        opening.addEventListener('success', () => resolve(opening.result))
+        opening.addEventListener('error', () => reject(opening.error))
+      })
+      await new Promise<void>((resolve, reject) => {
+        const request = database
+          .transaction('sessions', 'readwrite')
+          .objectStore('sessions')
+          .put({ ...record, key: { ...record.key, privateKey } }, workspaceId)
+        request.addEventListener('success', () => resolve())
+        request.addEventListener('error', () => reject(request.error))
+      })
+      database.close()
+    },
+    {
+      workspaceId: input.workspaceId,
+      record: {
+        key: { keyId, publicKey: signingPublicKey },
+        encryption: sessionEncryption,
+        primary: {
+          workspaceId: cpWorkspaceId,
+          primaryDeviceId,
+          keyId: primary.keyId,
+          publicKey: primary.publicKey,
+          revision: 1,
+        },
+      },
+    }
+  )
+
+  // The app connects the machine once it knows who is signed in.
+  await page.route('**/api/workspaces/bootstrap', (route) =>
+    route.fulfill({ contentType: 'application/json', json: input.bootstrap })
+  )
+  const workspace = `**/api/v1/workspaces/${input.workspaceId}`
+  await page.route(`${workspace}/relay/keyring`, (route) =>
+    route.fulfill({ contentType: 'application/json', json: { keyring } })
+  )
+  await page.route(`${workspace}/relay/content-keys/*`, (route) =>
+    route.fulfill({ contentType: 'application/json', json: { wraps: [wrap] } })
+  )
+  // Connecting asks whether this member may manage the workspace's connections.
+  await page.route(`${workspace}/members`, (route) =>
+    route.request().method() === 'GET'
+      ? route.fulfill({
+          contentType: 'application/json',
+          json: { members: [{ userId: input.userId, displayName: 'Owner', role: 'owner' }] },
+        })
+      : route.fallback()
+  )
+  await page.route(`${workspace}/runtime-nodes`, (route) =>
+    route.fulfill({
+      contentType: 'application/json',
+      json: {
+        nodes: [
+          {
+            id: 'runtime-node-primary',
+            controlPlaneRuntimeNodeRefId: primaryDeviceId,
+            kind: 'local_device',
+            displayName: 'Main machine',
+            health: 'healthy',
+            pairingState: 'paired',
+            lastProofAt: approvedAt,
+            lastSeenAt: approvedAt,
+            platform: 'darwin',
+            softwareVersion: '1.0.0',
+          },
+        ],
+      },
+    })
+  )
+  return {
+    /** The text of a body the app sealed with the workspace content key. */
+    open(sealed: SealedBody): Promise<string> {
+      const { ckv, nonce, ciphertext, ...binding } = sealed
+      return openContent(key, binding, { ckv, nonce, ciphertext })
+    },
+  }
+}

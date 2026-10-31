@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { request as httpsRequest } from 'node:https'
 import { setTimeout as delay } from 'node:timers/promises'
+
+/**
+ * A chat body sealed as a session sends it. Adea takes no plain text and stores the seal unopened,
+ * so the fixture's ciphertext is the text's bytes.
+ */
+function sealedBody(text) {
+  const messageId = randomUUID()
+  return {
+    messageId,
+    bodySealed: {
+      workspaceId: 'cp-workspace',
+      messageId,
+      field: 'body',
+      ckv: 1,
+      nonce: 'AAAAAAAAAAAAAAAA',
+      ciphertext: Buffer.from(text).toString('base64url'),
+    },
+  }
+}
 
 /** Exercise real guest APIs; only this run's loopback TLS certificate is trusted. */
 export async function disconnectStream({ baseURL, certificate, active, label, beforeDisconnect }) {
@@ -122,7 +142,7 @@ export async function disconnectStream({ baseURL, certificate, active, label, be
       if (active) {
         const message = await request(
           `/api/v1/workspaces/${workspaceId}/channels/${channelId}/messages`,
-          { bodyText: `Synthetic disconnect message ${index}` }
+          sealedBody(`Synthetic disconnect message ${index}`)
         )
         assert([200, 201].includes(message.status))
         const messageId = message.body?.message?.id

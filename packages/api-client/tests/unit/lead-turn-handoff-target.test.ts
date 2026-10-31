@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { AgentHqApiClient } from '../../src'
+import { machineContent, sealed } from '../fixtures/machine-content'
 
 const target = {
   runtimeSessionId: 'target-session-a',
@@ -16,14 +17,20 @@ test('handoff admission sends the structured target beside the prose body', asyn
       return Response.json({ message: { id: 'message-id' }, leadTurn: { intentId: 'intent' } })
     },
   })
+  client.useMachineContent('workspace', machineContent)
   await client.createMessage('workspace', 'topic', {
     bodyText: 'Requesting lead coordination for direct session target-session-a.',
     handoffTarget: target,
     idempotencyKey: 'request-key',
     leadTurn: true,
   })
-  expect(await request!.json()).toEqual({
-    bodyText: 'Requesting lead coordination for direct session target-session-a.',
+  const sent = await request!.json()
+  expect(sent).toEqual({
+    messageId: sent.messageId,
+    bodySealed: sealed(
+      sent.messageId,
+      'Requesting lead coordination for direct session target-session-a.'
+    ),
     handoffTarget: target,
     leadTurn: true,
   })

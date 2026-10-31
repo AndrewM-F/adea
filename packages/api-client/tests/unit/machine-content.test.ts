@@ -1,21 +1,6 @@
 import { expect, test } from 'bun:test'
-import { AgentHqApiClient } from '../../src/index'
-
-const sealed = (messageId: string, text: string, field: 'body' | 'prompt' = 'prompt') => ({
-  workspaceId: 'wsp',
-  messageId,
-  field,
-  ckv: 1,
-  nonce: 'n'.repeat(16),
-  ciphertext: Buffer.from(text).toString('base64url'),
-})
-
-const content = {
-  seal: async (messageId: string, field: 'body' | 'prompt', text: string) =>
-    sealed(messageId, text, field),
-  open: async (body: { ciphertext: string }) =>
-    Buffer.from(body.ciphertext, 'base64url').toString(),
-} as unknown as Parameters<AgentHqApiClient['useMachineContent']>[1]
+import { AgentHqApiClient, MachineNotConnectedError } from '../../src/index'
+import { machineContent as content, sealed } from '../fixtures/machine-content'
 
 test('every body is sealed here for the message id it names, and sealed messages open here', async () => {
   const sent: Record<string, unknown>[] = []
@@ -56,13 +41,41 @@ test('every body is sealed here for the message id it names, and sealed messages
   const edited = await client.editMessage('one', 'm1', { bodyText: 'hello again' }, 1)
   expect(sent[2]).toEqual({ bodySealed: sealed('m1', 'hello again', 'body') })
   expect(edited.message.bodyText).toBe('hello again')
-  // A workspace this session holds no content key for sends what it has.
-  await client.createMessage('two', 'channel', {
-    idempotencyKey: 'k3',
-    leadTurn: true,
-    bodyText: 'hi',
+  // A workspace this session holds no content key for sends nothing: Adea takes no plain text.
+  await expect(
+    client.createMessage('two', 'channel', { idempotencyKey: 'k3', leadTurn: true, bodyText: 'hi' })
+  ).rejects.toBeInstanceOf(MachineNotConnectedError)
+  await expect(client.editMessage('two', 'm1', { bodyText: 'hi' }, 1)).rejects.toBeInstanceOf(
+    MachineNotConnectedError
+  )
+  expect(sent).toHaveLength(3)
+})
+
+test('a retried send after a lost ack carries the first seal, and an acknowledged key seals afresh', async () => {
+  const sent: Record<string, unknown>[] = []
+  let dropAck = true
+  const client = new AgentHqApiClient({
+    baseUrl: 'https://adea.test/api',
+    fetchImpl: async (_input, init) => {
+      const body = JSON.parse(String(init?.body))
+      sent.push(body)
+      if (dropAck) {
+        dropAck = false
+        throw new TypeError('network connection lost')
+      }
+      return Response.json({ message: { id: body.messageId, bodySealed: body.bodySealed } })
+    },
   })
-  expect(sent[3]!.bodyText).toBe('hi')
+  client.useMachineContent('one', content)
+  const send = () => client.createMessage('one', 'channel', { idempotencyKey: 'k', bodyText: 'hi' })
+  await expect(send()).rejects.toThrow()
+  await send()
+  expect(sent[1]).toEqual(sent[0])
+  // Changed text under the same key is a new seal, and so is any send after the ack.
+  await client.createMessage('one', 'channel', { idempotencyKey: 'k', bodyText: 'hi there' })
+  await send()
+  expect(sent[2]!.messageId).not.toBe(sent[0]!.messageId)
+  expect(sent[3]!.messageId).not.toBe(sent[0]!.messageId)
 })
 
 const childStatus = (state: string) => ({ kind: 'lead_child', role: 'researcher', state })

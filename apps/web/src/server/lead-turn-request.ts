@@ -7,7 +7,6 @@ export function parseLeadTurnMode(body: Record<string, unknown>): 'lead' | 'hist
     'leadTurn',
     'artifactIds',
     'bodyContentRefId',
-    'bodyText',
     'bodySealed',
     'handoffTarget',
     'mentions',

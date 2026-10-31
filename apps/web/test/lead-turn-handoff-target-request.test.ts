@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { parseLeadTurnMode } from '../src/server/lead-turn-request'
+import { sealedBody } from './fixtures/sealed-body'
 
 const target = {
   runtimeSessionId: 'target-session-a',
@@ -7,11 +8,11 @@ const target = {
   expectedGeneration: 3,
 }
 
+const prompt = sealedBody('Requesting.', 'prompt')
+
 describe('lead-turn structured handoff target request', () => {
   test('a well-formed target is accepted as a lead admission', () => {
-    expect(
-      parseLeadTurnMode({ leadTurn: true, bodyText: 'Requesting.', handoffTarget: target })
-    ).toBe('lead')
+    expect(parseLeadTurnMode({ leadTurn: true, ...prompt, handoffTarget: target })).toBe('lead')
   })
 
   test('malformed targets are rejected, never partially admitted', () => {
@@ -30,18 +31,16 @@ describe('lead-turn structured handoff target request', () => {
       // fails closed in the shared database parser (proved against real
       // Postgres in lead-turn-handoff-target.test.ts), which the route
       // maps to a 400 before anything is retained.
-      expect(parseLeadTurnMode({ leadTurn: true, bodyText: 'Requesting.', handoffTarget })).toBe(
-        'lead'
-      )
+      expect(parseLeadTurnMode({ leadTurn: true, ...prompt, handoffTarget })).toBe('lead')
     }
   })
 
-  test('prose never carries the target: body text stays unstructured', () => {
+  test('a plain-text prompt is not a lead admission: prompts arrive sealed', () => {
     expect(
       parseLeadTurnMode({
         leadTurn: true,
         bodyText: 'Requesting lead coordination for direct session target-session-a.',
       })
-    ).toBe('lead')
+    ).toBeNull()
   })
 })

@@ -22,6 +22,20 @@ async function unscripted(): Promise<never> {
   throw new Error('Not scripted')
 }
 
+/** A content key that seals a body as its own bytes; Adea's scripted routes never open it. */
+const scriptedContent = {
+  seal: async (messageId: string, field: 'body' | 'prompt', text: string) => ({
+    workspaceId: 'cp-fixture',
+    messageId,
+    field,
+    ckv: 1,
+    nonce: 'AAAAAAAAAAAAAAAA',
+    ciphertext: btoa(text).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, ''),
+  }),
+  open: async (body: { ciphertext: string }) =>
+    atob(body.ciphertext.replaceAll('-', '+').replaceAll('_', '/')),
+} as unknown as Parameters<AgentHqApiClient['useMachineContent']>[1]
+
 // Mounted behavior uses a scripted machine for model metadata and scripted HTTP for messages; CP
 // and funding are not qualified here.
 function Harness() {
@@ -69,6 +83,7 @@ function Harness() {
     },
   })
   // Model connections live on the workspace's machine; the fixture scripts what it answers.
+  client.useMachineContent('fixture', scriptedContent)
   client.useMachineModelConnections('fixture', {
     listModelConnections: async () => ({
       availability: 'available',

@@ -90,18 +90,17 @@ async function patch(request: Request, { params }: Context) {
   } catch {
     return workspaceInvalidRequestResponse(request)
   }
-  const hasBodyText = typeof body?.bodyText === 'string' && Boolean(body.bodyText.trim())
   const hasBodyRef = isConversationUuid(body?.bodyContentRefId)
-  // An edit seals the new body for the message it changes.
+  // An edit seals the new body for the message it changes; plain text is refused, never stored.
   const hasBodySealed = body?.bodySealed !== undefined
   if (
     !expectedVersion ||
-    [hasBodyText, hasBodyRef, hasBodySealed].filter(Boolean).length !== 1 ||
+    body?.bodyText !== undefined ||
+    [hasBodyRef, hasBodySealed].filter(Boolean).length !== 1 ||
     (hasBodySealed &&
       (!isSealedMessageBody(body.bodySealed) ||
         body.bodySealed.field !== 'body' ||
-        body.bodySealed.messageId !== messageId)) ||
-    (hasBodyText && (body.bodyText as string).length > 100_000)
+        body.bodySealed.messageId !== messageId))
   )
     return workspaceInvalidRequestResponse(request)
   try {
@@ -113,7 +112,6 @@ async function patch(request: Request, { params }: Context) {
         resolution.principal,
         {
           ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
-          ...(hasBodyText ? { bodyText: body.bodyText as string } : {}),
           ...(hasBodySealed ? { bodySealed: body.bodySealed as SealedMessageBody } : {}),
         },
         expectedVersion

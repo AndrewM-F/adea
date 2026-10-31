@@ -53,7 +53,6 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
   } catch {
     return workspaceInvalidRequestResponse(request)
   }
-  const hasBodyText = typeof body?.bodyText === 'string' && Boolean(body.bodyText.trim())
   const leadTurnMode = body && !Array.isArray(body) ? parseLeadTurnMode(body) : null
   let handoffTarget
   try {
@@ -87,6 +86,8 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
     return workspaceInvalidRequestResponse(request)
   if (!hasBodySealed && body?.messageId !== undefined)
     return workspaceInvalidRequestResponse(request)
+  // Adea stores chat bodies only sealed; plain text is refused, never stored.
+  if (body?.bodyText !== undefined) return workspaceInvalidRequestResponse(request)
   const mentions = Array.isArray(body?.mentions)
     ? body.mentions.map(parseConversationParticipant)
     : []
@@ -116,8 +117,7 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
     leadTurnMode === null ||
     !idempotencyKey ||
     idempotencyKey.length > 128 ||
-    [hasBodyText, hasBodyRef, hasBodySealed].filter(Boolean).length !== 1 ||
-    (hasBodyText && (body.bodyText as string).length > 100_000) ||
+    [hasBodyRef, hasBodySealed].filter(Boolean).length !== 1 ||
     (body.mentions !== undefined &&
       (!Array.isArray(body.mentions) ||
         body.mentions.length > 64 ||
@@ -161,7 +161,6 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
                 ? { artifactIds: body.artifactIds as string[] }
                 : {}),
               ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
-              ...(hasBodyText ? { bodyText: body.bodyText as string } : {}),
               ...(hasBodySealed
                 ? { id: body.messageId as string, bodySealed: body.bodySealed as SealedMessageBody }
                 : {}),
@@ -188,7 +187,6 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
               ? { artifactIds: body.artifactIds as string[] }
               : {}),
             ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
-            ...(hasBodyText ? { bodyText: body.bodyText as string } : {}),
             ...(hasBodySealed
               ? { id: body.messageId as string, bodySealed: body.bodySealed as SealedMessageBody }
               : {}),
@@ -237,7 +235,6 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
         {
           ...(Array.isArray(body.artifactIds) ? { artifactIds: body.artifactIds as string[] } : {}),
           ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
-          ...(hasBodyText ? { bodyText: body.bodyText as string } : {}),
           ...(hasBodySealed
             ? { id: body.messageId as string, bodySealed: body.bodySealed as SealedMessageBody }
             : {}),
@@ -259,7 +256,6 @@ export async function postChannelMessage(request: Request, params: ChannelMessag
         {
           ...(Array.isArray(body.artifactIds) ? { artifactIds: body.artifactIds as string[] } : {}),
           ...(hasBodyRef ? { bodyContentRefId: body.bodyContentRefId as string } : {}),
-          ...(hasBodyText ? { bodyText: body.bodyText as string } : {}),
           ...(hasBodySealed
             ? { id: body.messageId as string, bodySealed: body.bodySealed as SealedMessageBody }
             : {}),

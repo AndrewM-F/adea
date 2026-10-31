@@ -19,6 +19,7 @@ import {
   tokensAsHex,
 } from '@adea-ai/ui/lib/themes'
 import { verifyRegistryArtifacts } from '../../../packages/workspace-ui/src/marketplace-catalog'
+import { approveBrowser } from './helpers/approved-browser'
 
 const timestamp = '2026-08-30T12:00:00.000Z'
 const workspace = {
@@ -770,6 +771,16 @@ async function captureMessageSubmissions(
 ): Promise<Record<string, unknown>[]> {
   const submissions: Record<string, unknown>[] = []
   let attempt = 0
+  // Adea takes only sealed bodies, so the browser sends as one its main machine approved.
+  const approval = await approveBrowser(page, {
+    workspaceId: workspace.id,
+    userId: user.userId,
+    bootstrap: {
+      activeWorkspace: workspace,
+      principal: { temporary: true, userId: user.userId },
+      workspaces: [workspace],
+    },
+  })
   await page.route('**/api/v1/workspaces/workspace-e2e/channels/*/messages', async (route) => {
     const request = route.request()
     if (request.method() !== 'POST') return route.fallback()
@@ -777,8 +788,14 @@ async function captureMessageSubmissions(
     attempt += 1
     const body = request.postDataJSON() as Record<string, unknown>
     const channelId = decodeURIComponent(new URL(request.url()).pathname.split('/').at(-2) ?? '')
+    // Recorded as the person wrote it: the sealed body opened with the workspace content key.
+    const { bodySealed, messageId: _messageId, ...fields } = body
     submissions.push({
-      ...body,
+      ...fields,
+      ...(bodySealed
+        ? { bodyText: await approval.open(bodySealed as Parameters<typeof approval.open>[0]) }
+        : {}),
+      sealed: bodySealed !== undefined && body.bodyText === undefined,
       channelId,
       idempotencyKey: request.headers()['idempotency-key'],
     })
@@ -939,6 +956,7 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
   expect(submissions[0]).toMatchObject({
     artifactIds: ['artifact-brief'],
     bodyText: 'Ask @Research Agent \nwith attached notes',
+    sealed: true,
     channelId: 'channel-product',
     mentions: [{ agentId: 'agent-research', kind: 'agent' }],
   })

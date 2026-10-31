@@ -16,6 +16,7 @@ import {
 } from '../../src/server/temporary-session.ts'
 import { withRequestScope } from '../../src/server/request-scope.ts'
 import { postChannelMessage } from '../../src/server/channel-message-post.ts'
+import { sealedBody } from '../fixtures/sealed-body'
 
 const connectionUrl = process.env.DATABASE_URL
 
@@ -100,7 +101,7 @@ describe.skipIf(!connectionUrl)('direct-POST handoff fence', () => {
     const f = await fixture()
     const response = await call(f.workspace.id, f.topic.id, `Temporary ${f.rawCredential}`, {
       leadTurn: true,
-      bodyText: 'Hand off to lead.',
+      ...sealedBody('Hand off to lead.', 'prompt'),
       handoffTarget: targetFor(f.task.id),
     })
     expect(response.status).toBe(400)
@@ -116,7 +117,7 @@ describe.skipIf(!connectionUrl)('direct-POST handoff fence', () => {
     const f = await fixture()
     const response = await call(f.workspace.id, f.topic.id, 'Desktop forged-credential', {
       leadTurn: true,
-      bodyText: 'Hand off to lead.',
+      ...sealedBody('Hand off to lead.', 'prompt'),
       handoffTarget: targetFor(f.task.id),
     })
     expect(response.status).toBe(401)
@@ -137,7 +138,7 @@ describe.skipIf(!connectionUrl)('direct-POST handoff fence', () => {
     })
     const response = await call(f.workspace.id, f.topic.id, `Temporary ${staleRaw}`, {
       leadTurn: true,
-      bodyText: 'Hand off to lead.',
+      ...sealedBody('Hand off to lead.', 'prompt'),
       handoffTarget: targetFor(f.task.id),
     })
     expect(response.status).toBe(401)
@@ -147,7 +148,7 @@ describe.skipIf(!connectionUrl)('direct-POST handoff fence', () => {
     const f = await fixture()
     const response = await call(f.workspace.id, f.topic.id, `Temporary ${f.rawCredential}`, {
       leadTurn: true,
-      bodyText: 'Requesting lead coordination.',
+      ...sealedBody('Requesting lead coordination.', 'prompt'),
     })
     expect(response.status).toBe(201)
     const payload = (await response.json()) as { leadTurn?: { intentId?: string } }
@@ -156,31 +157,39 @@ describe.skipIf(!connectionUrl)('direct-POST handoff fence', () => {
 
   test('a sealed Octy prompt admits a lead turn for the message id it was sealed for', async () => {
     const f = await fixture()
-    const messageId = crypto.randomUUID()
+    const prompt = sealedBody('Requesting lead coordination.', 'prompt')
     const response = await call(f.workspace.id, f.topic.id, `Temporary ${f.rawCredential}`, {
       leadTurn: true,
-      messageId,
-      bodySealed: {
-        workspaceId: 'cp-workspace',
-        messageId,
-        field: 'prompt',
-        ckv: 1,
-        nonce: 'AAAAAAAAAAAAAAAA',
-        ciphertext: 'c2VhbGVk',
-      },
+      ...prompt,
     })
     expect(response.status).toBe(201)
     const payload = (await response.json()) as {
       message?: { id?: string }
       leadTurn?: { intentId?: string }
     }
-    expect(payload.message?.id).toBe(messageId)
+    expect(payload.message?.id).toBe(prompt.messageId)
     expect(typeof payload.leadTurn?.intentId).toBe('string')
+  })
+
+  test('a plain-text prompt is refused and retains nothing', async () => {
+    const f = await fixture()
+    const response = await call(f.workspace.id, f.topic.id, `Temporary ${f.rawCredential}`, {
+      leadTurn: true,
+      bodyText: 'Requesting lead coordination.',
+    })
+    expect(response.status).toBe(400)
+    expect(
+      await getLatestLeadTurnForChannel(connection.db, f.workspace.id, f.topic.id, {
+        kind: 'user',
+        userId: f.session.principal.userId,
+      })
+    ).toBeNull()
   })
 
   test('a repeated admission with the same key returns the same receipt', async () => {
     const f = await fixture()
     const key = crypto.randomUUID()
+    const prompt = sealedBody('Requesting lead coordination.', 'prompt')
     const once = await withRequestScope(() =>
       postChannelMessage(
         new Request(
@@ -192,7 +201,7 @@ describe.skipIf(!connectionUrl)('direct-POST handoff fence', () => {
               'content-type': 'application/json',
               'idempotency-key': key,
             },
-            body: JSON.stringify({ leadTurn: true, bodyText: 'Requesting lead coordination.' }),
+            body: JSON.stringify({ leadTurn: true, ...prompt }),
           }
         ),
         { workspaceId: f.workspace.id, channelId: f.topic.id }
@@ -209,7 +218,7 @@ describe.skipIf(!connectionUrl)('direct-POST handoff fence', () => {
               'content-type': 'application/json',
               'idempotency-key': key,
             },
-            body: JSON.stringify({ leadTurn: true, bodyText: 'Requesting lead coordination.' }),
+            body: JSON.stringify({ leadTurn: true, ...prompt }),
           }
         ),
         { workspaceId: f.workspace.id, channelId: f.topic.id }
@@ -250,7 +259,7 @@ describe.skipIf(!connectionUrl)('direct-POST handoff fence', () => {
     // other workspace's channel must fail even with a wellformed body.
     const response = await call(otherWorkspace.id, otherTopic.id, `Temporary ${f.rawCredential}`, {
       leadTurn: true,
-      bodyText: 'Requesting lead coordination.',
+      ...sealedBody('Requesting lead coordination.', 'prompt'),
     })
     expect(response.status).not.toBe(201)
   })

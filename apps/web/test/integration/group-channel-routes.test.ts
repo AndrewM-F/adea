@@ -39,6 +39,8 @@ import {
   type UserPrincipalRef,
 } from '@adea-ai/db'
 
+import { sealedBody, textOf } from '../fixtures/sealed-body'
+
 const connectionUrl = process.env.DATABASE_URL
 
 if (!connectionUrl) {
@@ -445,7 +447,7 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
         workspaceId: f.workspace.id,
         channelId,
       },
-      { as, idempotencyKey: randomUUID(), body: { bodyText } }
+      { as, idempotencyKey: randomUUID(), body: sealedBody(bodyText) }
     )
   }
 
@@ -465,16 +467,18 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
       { as }
     )
     expect(response.status).toBe(200)
-    const page = (await response.json()) as { messages: { bodyText?: string | null }[] }
-    return page.messages.map((message) => message.bodyText ?? '')
+    const page = (await response.json()) as {
+      messages: { bodyText?: string | null; bodySealed?: { ciphertext: string } | null }[]
+    }
+    return page.messages.map(textOf)
   }
 
   async function countMessages(channelId: string, bodyText: string): Promise<number> {
     const rows = await connection.db
-      .select({ bodyText: messages.bodyText })
+      .select({ bodyText: messages.bodyText, bodySealed: messages.bodySealed })
       .from(messages)
       .where(eq(messages.channelId, channelId))
-    return rows.filter((row) => row.bodyText === bodyText).length
+    return rows.filter((row) => textOf(row) === bodyText).length
   }
 
   function joinMember(

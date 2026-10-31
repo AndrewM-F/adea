@@ -740,7 +740,8 @@ function groupGrantRejections(value: unknown): readonly ApiGroupGrantRejection[]
 
 /**
  * The workspace's machine is not connected to this session: its relay is not approved yet, or no
- * main machine serves the workspace. Lead turns and model connections run only there.
+ * main machine serves the workspace. Lead turns and model connections run only there, and a chat
+ * body is written only sealed under the content key the machine shares.
  */
 export class MachineNotConnectedError extends Error {
   readonly code = 'MACHINE_NOT_CONNECTED'
@@ -752,6 +753,10 @@ export class MachineNotConnectedError extends Error {
 
 type RelayLeadTurn = ReturnType<typeof createRelayLeadTurn>
 type RelayContent = ReturnType<typeof createRelayContent>
+type SealedSend = Readonly<{
+  messageId: string
+  bodySealed: Awaited<ReturnType<RelayContent['seal']>>
+}>
 const SETTLED_LEAD_STATES = new Set(['completed', 'failed', 'cancelled', 'timed_out'])
 
 /** Whether a turn still has news on its machine: running, or completed but not yet published. */
@@ -762,6 +767,9 @@ function machineObserves(turn: ApiLeadTurnStatus) {
     !SETTLED_LEAD_STATES.has(turn.state) || (turn.state === 'completed' && !turn.publishedMessageId)
   )
 }
+
+/** Unacknowledged sends whose seal a retry reuses; the oldest is forgotten first. */
+const MAX_PENDING_SEALS = 256
 
 export class AgentHqApiClient {
   /** Optional hosted Sim configuration. This uses the same identity as workspace REST calls. */
@@ -790,6 +798,15 @@ export class AgentHqApiClient {
   private readonly machineModels = new Map<string, AgentHqModelConnectionsClient>()
   private readonly machineLeadTurns = new Map<string, RelayLeadTurn>()
   private readonly machineContent = new Map<string, RelayContent>()
+  /**
+   * The seal of each unacknowledged send, by its idempotency key. A retry after a lost ack sends
+   * the same message id and ciphertext, so Adea converges on the first write instead of refusing
+   * a fresh nonce under a key it already stored.
+   */
+  private readonly pendingSeals = new Map<
+    string,
+    Readonly<{ text: string; sealed: Promise<SealedSend> }>
+  >()
 
   constructor(options: ApiClientOptions = {}) {
     this.baseUrl = options.baseUrl ?? '/api'
@@ -1930,30 +1947,51 @@ export class AgentHqApiClient {
     input: ApiMessageCreateInput
   ): Promise<ApiMessageResponse> {
     const { idempotencyKey, ...body } = input
-    const content = this.machineContent.get(workspaceId)
-    // A body is sealed here, for a message id chosen here, whenever this session holds the
-    // workspace content key; Adea stores it unopened. An Octy prompt reaches the machine sealed.
+    // A body is sealed here, for a message id chosen here, under the workspace content key; Adea
+    // stores it unopened and refuses plain text. An Octy prompt reaches the machine sealed.
     let sent: Record<string, unknown> = body
-    if (content && body.bodyText !== undefined) {
+    const sealKey = `${workspaceId}\u0000${channelId}\u0000${idempotencyKey}`
+    if (body.bodyText !== undefined) {
+      const content = this.machineContent.get(workspaceId)
+      if (!content) throw new MachineNotConnectedError()
       const { bodyText, ...rest } = body
-      const messageId = crypto.randomUUID()
-      sent = {
-        ...rest,
-        messageId,
-        bodySealed: await content.seal(messageId, body.leadTurn ? 'prompt' : 'body', bodyText),
-      }
+      const field = body.leadTurn ? 'prompt' : 'body'
+      sent = { ...rest, ...(await this.sealOnce(content, sealKey, field, bodyText)) }
     }
-    return this.openedResponse(
-      workspaceId,
-      await this.request<ApiMessageResponse>(
-        `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages`,
-        {
-          body: JSON.stringify(sent),
-          headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
-          method: 'POST',
-        }
-      )
+    const response = await this.request<ApiMessageResponse>(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages`,
+      {
+        body: JSON.stringify(sent),
+        headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+        method: 'POST',
+      }
     )
+    this.pendingSeals.delete(sealKey)
+    return this.openedResponse(workspaceId, response)
+  }
+
+  /** One seal per idempotency key and text until Adea acknowledges the send. */
+  private sealOnce(
+    content: RelayContent,
+    key: string,
+    field: 'body' | 'prompt',
+    text: string
+  ): Promise<SealedSend> {
+    const pending = this.pendingSeals.get(key)
+    if (pending && pending.text === `${field}:${text}`) return pending.sealed
+    const messageId = crypto.randomUUID()
+    const sealed = content.seal(messageId, field, text).then((bodySealed) => ({
+      messageId,
+      bodySealed,
+    }))
+    // A failed seal is not reused; the next attempt seals again.
+    sealed.catch(() => this.pendingSeals.delete(key))
+    this.pendingSeals.delete(key)
+    this.pendingSeals.set(key, { text: `${field}:${text}`, sealed })
+    if (this.pendingSeals.size > MAX_PENDING_SEALS) {
+      this.pendingSeals.delete(this.pendingSeals.keys().next().value as string)
+    }
+    return sealed
   }
 
   /** The sender's retained explicit group-address request; no execution authority is implied. */
@@ -2127,12 +2165,13 @@ export class AgentHqApiClient {
     input: Readonly<{ bodyContentRefId?: string | null; bodyText?: string | null }>,
     expectedVersion: number
   ): Promise<ApiMessageResponse> {
-    const content = this.machineContent.get(workspaceId)
     // An edited body is sealed for the message it changes, like a new one.
-    const sent =
-      content && input.bodyText
-        ? { bodySealed: await content.seal(messageId, 'body', input.bodyText) }
-        : input
+    let sent: Record<string, unknown> = input
+    if (input.bodyText) {
+      const content = this.machineContent.get(workspaceId)
+      if (!content) throw new MachineNotConnectedError()
+      sent = { bodySealed: await content.seal(messageId, 'body', input.bodyText) }
+    }
     return this.openedResponse(
       workspaceId,
       await this.request<ApiMessageResponse>(

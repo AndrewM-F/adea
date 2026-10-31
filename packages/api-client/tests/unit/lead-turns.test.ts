@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { AgentHqApiClient } from '../../src'
+import { machineContent, sealed } from '../fixtures/machine-content'
 
 test('explicit lead-turn message retains its blocked receipt and retry key', async () => {
   let request: Request | undefined
@@ -18,6 +19,7 @@ test('explicit lead-turn message retains its blocked receipt and retry key', asy
       return Response.json({ message: { id: 'message-id' }, leadTurn })
     },
   })
+  client.useMachineContent('workspace', machineContent)
   const response = await client.createMessage('workspace', 'topic', {
     bodyText: 'Canonical body',
     idempotencyKey: 'stable-request',
@@ -28,8 +30,10 @@ test('explicit lead-turn message retains its blocked receipt and retry key', asy
     },
   })
   expect(request!.headers.get('idempotency-key')).toBe('stable-request')
-  expect(await request!.json()).toEqual({
-    bodyText: 'Canonical body',
+  const sent = await request!.json()
+  expect(sent).toEqual({
+    messageId: sent.messageId,
+    bodySealed: sealed(sent.messageId, 'Canonical body'),
     leadTurn: true,
     requestedModelSelections: {
       lead: { selectionRef: `msel_${'a'.repeat(32)}`, selectionRevision: 1 },

@@ -21,6 +21,7 @@ import {
   workspaces,
 } from '../../../packages/db/src/schema'
 import { addWorkspaceMembership } from '../../../packages/db/src/workspaces'
+import { sealedBody, textOf } from '../test/fixtures/sealed-body'
 
 // ---------------------------------------------------------------------------
 // Coverage class: workspace/project placement over the real app server (the
@@ -325,7 +326,7 @@ test.describe('workspace and project placement over real routes', () => {
     const posted = await fetchFromPage<{ message: { id: string } }>(
       owner.page,
       `/api/v1/workspaces/${owner.workspaceId}/channels/${channelId}/messages`,
-      { method: 'POST', body: { bodyText: 'secret line', taskId: task.body.task.id } }
+      { method: 'POST', body: { ...sealedBody('secret line'), taskId: task.body.task.id } }
     )
     expect(posted.status).toBe(201)
     const ownerRead = await fetchFromPage<{ messages?: { id?: string }[] }>(
@@ -430,21 +431,20 @@ test.describe('workspace and project placement over real routes', () => {
       away.page,
       `/api/v1/workspaces/${home.workspaceId}/channels/${channelId}/messages`,
       [channelId, 'forged line'],
-      { method: 'POST', body: { bodyText: 'forged line' } }
+      { method: 'POST', body: sealedBody('forged line') }
     )
     const admitted = await fetchFromPage<{ message: { id: string } }>(
       home.page,
       `/api/v1/workspaces/${home.workspaceId}/channels/${channelId}/messages`,
-      { method: 'POST', body: { bodyText: 'home line' } }
+      { method: 'POST', body: sealedBody('home line') }
     )
     expect(admitted.status).toBe(201)
-    const read = await fetchFromPage<{ messages: { bodyText?: string }[] }>(
-      home.page,
-      `/api/v1/workspaces/${home.workspaceId}/channels/${channelId}/messages`
-    )
+    const read = await fetchFromPage<{
+      messages: { bodyText?: string; bodySealed?: { ciphertext: string } | null }[]
+    }>(home.page, `/api/v1/workspaces/${home.workspaceId}/channels/${channelId}/messages`)
     expect(read.status).toBe(200)
-    expect(read.body.messages.map((message) => message.bodyText)).toContain('home line')
-    expect(read.body.messages.map((message) => message.bodyText)).not.toContain('forged line')
+    expect(read.body.messages.map(textOf)).toContain('home line')
+    expect(read.body.messages.map(textOf)).not.toContain('forged line')
     await home.page.context().close()
     await away.page.context().close()
   })

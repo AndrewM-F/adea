@@ -36,6 +36,8 @@ import {
   type UserPrincipalRef,
 } from '@adea-ai/db'
 
+import { sealedBody } from '../fixtures/sealed-body'
+
 const connectionUrl = process.env.DATABASE_URL
 
 if (!connectionUrl) {
@@ -274,7 +276,7 @@ describe.skipIf(!connectionUrl)('addressed group turns: product routes', () => {
     const { withRequestScope } = await import('../../src/server/request-scope')
     const key = randomUUID()
     const body = {
-      bodyText: 'Please review',
+      ...sealedBody('Please review'),
       groupAddressRequest: {
         schemaVersion: 'group-address/v1',
         agentIds: [f.lead.id, f.helper.id],
