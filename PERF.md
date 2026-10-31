@@ -39,6 +39,25 @@ regression or a win.
 | Terminal input drain poll                                 | flat 100Hz while any input was queued (~50 wake-ups per keystroke burst against a full window, doing nothing) → **backoff to 10Hz when stalled, immediate on the credit frame**                      | **kept** (M12 audit)                                                 | The one wake signal no inbound frame reports is the LOCAL socket buffer draining, so a fallback poll still has to exist. A `data` frame does report credit, so the common case now wakes on that frame instead of the next tick. The fallback only backs off when a tick makes no progress, and resets on any drain or reconnect. Worst case adds 90ms of latency in a fully-stalled queue; the common path is unchanged. Guarded by a test that stalls the window, then frees it with a data frame. |
 | Chat transcript re-render (M13)                           | `ChatView` re-read its own accumulator on a 100ms interval for as long as the surface was mounted — a timer that ran while nothing streamed, and still rendered a tick stale                         | **kept** (M13 audit)                                                 | The stream already delivers every accepted frame through `onFrame`. `openTranscript` now returns `subscribe(listener)` and the view renders from that, so there is no timer at all when idle. Guarded by `chat-conversation-model.test.ts` (per-frame delivery, unsubscribe, release on close).                                                                                                                                                                                                      |
 
+## Virtual view scene budget (2026-10-31, #27)
+
+Measured on the cloud Linux runner (Bun 1.4.4), not the reference Mac. The workload is a large
+workspace: 60 agents, 200 conversations, 6 recent turns each and 3 child jobs per live turn
+(2,061 scene entities). `packages/app-core/test/scene-performance.test.ts` enforces the budgets;
+they sit roughly 10x above these measurements so they catch a complexity regression, not noise.
+
+| Path                                                          | Measured                                   | Budget            |
+| ------------------------------------------------------------- | ------------------------------------------ | ----------------- |
+| Clean load: snapshot → graph → layout                         | 7.4–22ms (5 runs)                          | < 250ms           |
+| First registry apply (2,061 handles, no renderer)             | 10ms                                       | —                 |
+| One status change: rebuild, diff, layout, apply               | 17ms, ≤ 4 updates                          | < 120ms, 0 create |
+| Live handles after 10 workspace switches, then clear          | equal to graph, 0                          | bounded, 0        |
+| Virtual route JS (`check-client.mjs`, adds the workspace map) | 41,249 → 71,675 raw / 15,420 → 26,906 gzip | 118,784 / 39,900  |
+
+The map draws at most 6 turn markers per conversation and counts the rest, so a busy conversation
+never grows the DOM. Frame time, memory and asset load time of the hosted Agent Sim engine are not
+measured here: that engine is private and is measured with its own pack.
+
 ## Rules
 
 - New perf claims need a same-method before/after measurement (this skill's
