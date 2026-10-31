@@ -6,8 +6,8 @@
 // capture proofs use), migrates from the repository's migrations, and drops again
 // afterwards. Nothing here touches a production role or credential.
 //
-// The destination is clean: no workspace, no membership, no session, no invitation,
-// no replica and no artifact. Its only identities are the users the bundle names,
+// The destination is clean: no workspace, no membership, no session, no invitation
+// and no artifact. Its only identities are the users the bundle names,
 // provisioned here the way a destination's identity system would provision them,
 // since a bundle never creates identities.
 
@@ -32,7 +32,6 @@ import {
   artifacts,
   channels,
   contentRefs,
-  contentReplicas,
   messages,
   temporaryUserSessions,
   users,
@@ -60,7 +59,6 @@ const sealedBody = {
   ciphertext: 'c2VhbGVkLXJlc3RvcmU',
 }
 const canary = {
-  ciphertext: `CIPHERTEXT-CANARY-${run}`,
   deletedText: `DELETED-CANARY-${run}`,
   inviteEmail: `invitee-${run}@example.test`,
   locator: `ARTIFACT-LOCATOR-${run}`,
@@ -100,7 +98,6 @@ describe.skipIf(!sourceUrl || !provisioningUrl)('clean destination restore', () 
       .where(eq(messages.workspaceId, workspaceId))
     await db.delete(messages).where(eq(messages.workspaceId, workspaceId))
     await db.delete(channels).where(eq(channels.workspaceId, workspaceId))
-    await db.delete(contentReplicas).where(eq(contentReplicas.workspaceId, workspaceId))
     await db.delete(artifacts).where(eq(artifacts.workspaceId, workspaceId))
     await db.delete(contentRefs).where(eq(contentRefs.workspaceId, workspaceId))
     await db.delete(workspaceInvitations).where(eq(workspaceInvitations.workspaceId, workspaceId))
@@ -156,17 +153,6 @@ describe.skipIf(!sourceUrl || !provisioningUrl)('clean destination restore', () 
       bodySealed: sealedBody,
       idempotencyKey: `restore-sealed-${run}`,
       sender: owner.principal,
-    })
-    await source.db.insert(contentReplicas).values({
-      availability: 'available',
-      ciphertext: `${canary.ciphertext}AA`,
-      contentRefId: crMessage!.id,
-      digestSha256: 'b'.repeat(64),
-      nonce: 'NONCECANARY000AA',
-      replicaKind: 'self_hosted_authority',
-      revision: 1,
-      schemaVersion: 1,
-      workspaceId: sourceWorkspaceId,
     })
     await source.db.insert(artifacts).values({
       checksumSha256: 'c'.repeat(64),
@@ -255,7 +241,7 @@ describe.skipIf(!sourceUrl || !provisioningUrl)('clean destination restore', () 
     expect(portableContentDigest(normalized)).toBe(bundle.contentDigest.value)
   }, 120_000)
 
-  test('the clean destination gains no credential, replica, artifact or invitation, and keeps residency', async () => {
+  test('the clean destination gains no credential, artifact or invitation, and keeps residency', async () => {
     const memberships = await destination.db
       .select()
       .from(workspaceMemberships)
@@ -271,12 +257,6 @@ describe.skipIf(!sourceUrl || !provisioningUrl)('clean destination restore', () 
     expect(refs.map((ref) => ref.synchronizationPolicy)).toEqual(['local_only'])
     expect(refs.map((ref) => ref.availability)).toEqual(['missing'])
 
-    expect(
-      await destination.db
-        .select()
-        .from(contentReplicas)
-        .where(eq(contentReplicas.workspaceId, sourceWorkspaceId))
-    ).toEqual([])
     expect(
       await destination.db
         .select()
@@ -298,7 +278,6 @@ describe.skipIf(!sourceUrl || !provisioningUrl)('clean destination restore', () 
     // A sealed body restores as the same ciphertext and binding; no key travels with it.
     expect(stored.map((row) => row.bodySealed).filter(Boolean)).toEqual([sealedBody])
     expect(JSON.stringify(stored)).not.toContain(canary.deletedText)
-    expect(JSON.stringify(bundle)).not.toContain(canary.ciphertext)
     expect(JSON.stringify(bundle)).not.toContain(canary.locator)
     expect(JSON.stringify(bundle)).not.toContain(canary.sessionDigest)
     expect(JSON.stringify(bundle)).not.toContain(canary.tokenDigest)

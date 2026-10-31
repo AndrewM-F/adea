@@ -384,8 +384,7 @@ live deletion request.
 - `apps/web/test/integration/runtime-node-connections.test.ts` — the real route,
   temporary-session authorization, SDK fetch boundary, typed API client and data
   query; covers pagination, cancellation, sanitized failures, offline node reads
-  alongside authorized encrypted replica history, audience denial and local-only
-  content unavailability.
+  alongside authorized ContentRef history and audience denial.
 - `packages/api-client/tests/unit/control-plane.test.ts` — encoded node discovery
   requests alongside the catalog and credential API contracts.
 - `packages/types/tests/runtime-node-retention-receipt.test.ts` and

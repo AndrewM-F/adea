@@ -47,7 +47,6 @@ import {
   channelParticipants,
   channels,
   contentRefs,
-  contentReplicas,
   createArtifact,
   createContentRef,
   createDatabase,
@@ -69,7 +68,6 @@ import {
   setChannelParticipants,
   setProjectMember,
   setProjectVisibility,
-  upsertContentReplica,
   users,
   workspaceInvitations,
   workspaceMemberships,
@@ -105,7 +103,6 @@ const { PORTABLE_API_MAX_BYTES } = await import('../../src/server/portable-works
 
 const run = randomBytes(6).toString('hex')
 const TRUSTED_ORIGIN = 'http://127.0.0.1:4789'
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
 const credentialDigest = (value: string) => createHash('sha256').update(value).digest('base64url')
 
 const projectName = `Authpath project ${run}`
@@ -323,7 +320,6 @@ describe('authenticated portable export and import request path', () => {
   let outsider: Person
   let stranger: Person
   let groupId: string
-  let replicaCiphertext: string
   let inviteToken: string
   const destinations: Destination[] = []
 
@@ -342,7 +338,6 @@ describe('authenticated portable export and import request path', () => {
     canary.externalSession,
     canary.inviteEmail,
     inviteToken,
-    replicaCiphertext,
     ...secretsOf(...people()),
   ]
 
@@ -451,7 +446,6 @@ describe('authenticated portable export and import request path', () => {
     await db.delete(channelParticipants).where(eq(channelParticipants.workspaceId, id))
     await db.delete(channels).where(eq(channels.workspaceId, id))
     await db.delete(artifacts).where(eq(artifacts.workspaceId, id))
-    await db.delete(contentReplicas).where(eq(contentReplicas.workspaceId, id))
     await db.delete(contentRefs).where(eq(contentRefs.workspaceId, id))
     await db.delete(projectMembers).where(eq(projectMembers.workspaceId, id))
     await db.delete(projects).where(eq(projects.workspaceId, id))
@@ -479,7 +473,7 @@ describe('authenticated portable export and import request path', () => {
     await addWorkspaceMembership(db, workspaceId, outsider.principal, 'member')
 
     // A participants-only group (owner, member) with a private text, a native-reference message and a
-    // local-authority body that has a cloud replica row.
+    // local-authority body held by reference.
     const group = await createGroupChannel(db, workspaceId, owner.principal, {
       idempotencyKey: `authpath-group-${run}`,
       title: 'Authpath group',
@@ -512,16 +506,6 @@ describe('authenticated portable export and import request path', () => {
       bodyContentRefId: bodyRef,
       idempotencyKey: `authpath-group-body-${run}`,
       sender: owner.principal,
-    })
-    replicaCiphertext = randomBytes(48).toString('base64url')
-    await upsertContentReplica(db, workspaceId, bodyRef, owner.principal, {
-      availability: 'available',
-      ciphertext: replicaCiphertext,
-      digestSha256: sha256(replicaCiphertext),
-      nonce: randomBytes(12).toString('base64url'),
-      replicaKind: 'self_hosted_authority',
-      revision: 1,
-      schemaVersion: 1,
     })
     await createMessage(db, workspaceId, groupId, owner.principal, {
       ...sealedMessage(canary.privateText),
@@ -1112,7 +1096,6 @@ describe('authenticated portable export and import request path', () => {
       const dump = await tableDump(destination.connection.db)
       assertAbsent(dump, sourceSecrets())
       const rows = destination.connection.db
-      expect(await rows.select().from(contentReplicas)).toEqual([])
       expect(await rows.select().from(artifacts)).toEqual([])
       expect(await rows.select().from(workspaceInvitations)).toEqual([])
       expect(
@@ -1121,7 +1104,7 @@ describe('authenticated portable export and import request path', () => {
       expect((await rows.select().from(desktopSessions)).map((row) => row.userId)).toEqual([
         owner.principal.userId,
       ])
-      // Restored refs carry metadata only: the body is not here and no replica row backs it.
+      // Restored refs carry metadata only: the body is not here.
       const refs = await rows.select().from(contentRefs)
       expect(refs.length).toBeGreaterThan(0)
       for (const ref of refs) expect(ref.availability).toBe('missing')
@@ -1209,7 +1192,6 @@ describe('authenticated portable export and import request path', () => {
         canary.externalSession,
         canary.inviteEmail,
         inviteToken,
-        replicaCiphertext,
         ...secretsOf(...everyPerson),
       ]
       for (const entry of wireLog) {

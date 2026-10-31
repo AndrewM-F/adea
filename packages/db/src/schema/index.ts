@@ -50,7 +50,6 @@ export {
   contentSynchronizationPolicy,
   contentType,
 } from './content-refs'
-export { contentReplicaAvailability, contentReplicaKind, contentReplicas } from './content-replicas'
 export {
   taskDependencies,
   taskExecutionAttemptChange,

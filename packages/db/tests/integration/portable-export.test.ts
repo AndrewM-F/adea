@@ -33,7 +33,6 @@ import {
   channelParticipants,
   channels,
   contentRefs,
-  contentReplicas,
   groupAdmissions,
   groupAudienceGrants,
   groupSharingGrants,
@@ -66,7 +65,6 @@ const connectionUrl = process.env.DATABASE_URL
 const run = randomBytes(6).toString('hex')
 const canary = {
   artifactLocator: `ARTIFACT-LOCATOR-CANARY-${run}`,
-  ciphertext: `CIPHERTEXTCANARY${run.padEnd(8, '0').slice(0, 8)}`,
   deletedText: `DELETED-CANARY-${run}`,
   executionRef: `EXECUTION-CANARY-${run}`,
   hiddenTask: `HIDDEN-TASK-CANARY-${run}`,
@@ -124,7 +122,6 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     await db.delete(taskDependencies).where(eq(taskDependencies.workspaceId, workspaceId))
     await db.delete(tasks).where(eq(tasks.workspaceId, workspaceId))
     await db.delete(artifacts).where(eq(artifacts.workspaceId, workspaceId))
-    await db.delete(contentReplicas).where(eq(contentReplicas.workspaceId, workspaceId))
     await db.delete(contentRefs).where(eq(contentRefs.workspaceId, workspaceId))
     await db.delete(projectMembers).where(eq(projectMembers.workspaceId, workspaceId))
     await db.delete(projects).where(eq(projects.workspaceId, workspaceId))
@@ -138,8 +135,8 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
    * A workspace with every family in it: a members-only project the member is
    * not listed on, a participants-only channel and a direct channel, an archived
    * channel, a content ref with a body in the local authority, a deleted body, a
-   * task objective held by reference, a cloud replica with ciphertext, an
-   * artifact with a locator, and an invitation with a token and an email.
+   * task objective held by reference, an artifact with a locator, and an
+   * invitation with a token and an email.
    */
   async function seed(name: string) {
     const owner = await createTemporaryUserSession(db, {
@@ -439,17 +436,6 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       workspaceId,
     })
 
-    await db.insert(contentReplicas).values({
-      availability: 'available',
-      ciphertext: canary.ciphertext.padEnd(24, 'A').slice(0, 24),
-      contentRefId: crMessage!.id,
-      digestSha256: 'e'.repeat(64),
-      nonce: 'NONCECANARY000AA',
-      replicaKind: 'self_hosted_authority',
-      revision: 1,
-      schemaVersion: 1,
-      workspaceId,
-    })
     const [artifact] = await db
       .insert(artifacts)
       .values({
@@ -964,12 +950,10 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     const forbidden = [
       canary.sessionDigest,
       canary.inviteEmail,
-      canary.ciphertext,
       canary.artifactLocator,
       canary.provenance,
       canary.executionRef,
       ciphertextOf(canary.deletedText),
-      'NONCECANARY000AA',
       fixture.artifact.id,
       fixture.outsider.principal.userId,
     ]
@@ -1072,12 +1056,6 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     expect(refs.filter((ref) => ref.availability === 'deleted').every((ref) => ref.deletedAt)).toBe(
       true
     )
-    expect(
-      await db
-        .select()
-        .from(contentReplicas)
-        .where(eq(contentReplicas.workspaceId, fixture.workspaceId))
-    ).toEqual([])
     expect(
       await db.select().from(artifacts).where(eq(artifacts.workspaceId, fixture.workspaceId))
     ).toEqual([])

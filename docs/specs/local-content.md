@@ -244,15 +244,15 @@ for a fresh empty queue. The precise bounded queue, replay, Stop and delivery se
 in [Dev Runtime](./dev-runtime.md#authorized-queued-follow-ups-1393). This is
 transitional device-key storage, not the OS-keyring/SQLite local-content target.
 
-## Cloud replica boundary
+## Cloud boundary
 
-When a workspace enables `agent_hq_e2ee_sync`, the local authority may publish
-an encrypted physical revision through the cloud `ContentReplica` contract
-([content-replicas.md](./content-replicas.md)). The local store remains the
-plaintext authority and keeps its master key private; cloud persistence holds
-only ciphertext, nonce, digest, and bounded revision metadata. Local-only
-content continues to report an explicit unavailable state when its authority is
-offline.
+The cloud holds `ContentRef` metadata only: identity, digest, policies and
+bounded revision metadata, never a body. The local store remains the plaintext
+authority and keeps its master key private. There is no cloud replica store:
+the legacy `content_replicas` table and its route were removed unused (#1868),
+so publishing `agent_hq_e2ee_sync` revisions to the cloud needs a new,
+separately reviewed contract. Local-only content continues to report an
+explicit unavailable state when its authority is offline.
 
 ## Who may call it
 

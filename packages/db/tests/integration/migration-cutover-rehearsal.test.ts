@@ -16,7 +16,6 @@ import {
 } from '../../src/artifact-reference-grants'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import { createContentRef } from '../../src/content-refs'
-import { upsertContentReplica } from '../../src/content-replicas'
 import { accountConversationInbox } from '../../src/account-inbox'
 import { accountWorkspaceSummaries } from '../../src/account-summary'
 import {
@@ -171,7 +170,6 @@ type Fixture = {
   audienceWorkspaceId: string
   artifactId: string
   contentRefId: string
-  replicaId: string
   contentDigest: string
   taskId: string
   owner: Principal
@@ -384,16 +382,6 @@ async function seedLegacyFixture(connection: DatabaseConnection): Promise<Fixtur
     synchronizationPolicy: 'agent_hq_e2ee_sync',
     taskId,
   })
-  const replica = await upsertContentReplica(connection.db, workspaceId, contentRef.id, owner, {
-    availability: 'available',
-    ciphertext: Buffer.from('rehearsal encrypted replica payload').toString('base64url'),
-    digestSha256: contentDigest,
-    keyEpochId: crypto.randomUUID(),
-    nonce: 'R'.repeat(16),
-    replicaKind: 'agent_hq_e2ee_sync',
-    revision: 1,
-    schemaVersion: 1,
-  })
 
   // A message-linked ref: the link from the member's message to its encrypted body.
   const messageContentRef = await createContentRef(connection.db, workspaceId, member, {
@@ -436,7 +424,6 @@ async function seedLegacyFixture(connection: DatabaseConnection): Promise<Fixtur
     audienceWorkspaceId: audience.id,
     artifactId: artifact.id,
     contentRefId: contentRef.id,
-    replicaId: replica.contentReplica.id,
     contentDigest,
     taskId,
     owner,
@@ -563,7 +550,7 @@ function assertHistoricalEvidence(document: MigrationSnapshotDocument, fixture: 
     (rows ?? []).filter((row) => row.workspaceId === fixture.workspaceId)
   const sections = document.sections
 
-  // Content: the task-linked ref and the message-linked ref, and the one replica.
+  // Content: the task-linked ref and the message-linked ref.
   const refs = inWorkspace(sections.contentRefs?.records).toSorted((left, right) =>
     left.contentRefId.localeCompare(right.contentRefId)
   )
@@ -593,20 +580,6 @@ function assertHistoricalEvidence(document: MigrationSnapshotDocument, fixture: 
       },
     ].toSorted((left, right) => left.contentRefId.localeCompare(right.contentRefId))
   )
-  expect(inWorkspace(sections.contentReplicas?.records)).toEqual([
-    {
-      availability: 'available',
-      contentRefId: fixture.contentRefId,
-      deleted: false,
-      digestSha256: fixture.contentDigest,
-      family: 'contentReplicas',
-      replicaId: fixture.replicaId,
-      replicaKind: 'agent_hq_e2ee_sync',
-      revision: 1,
-      schemaVersion: 1,
-      workspaceId: fixture.workspaceId,
-    },
-  ])
 
   // Channels and their rosters: both legacy groups, with every legacy participant row still on record.
   expect(
@@ -1372,10 +1345,6 @@ describe.skipIf(!provisioningUrl && !inCi)('migration cutover rehearsal (#1222)'
     assertHistoricalEvidence(again.document, fixture)
     expect(after.document.sections.contentRefs).toEqual(before.document.sections.contentRefs)
     expect(again.document.sections.contentRefs).toEqual(after.document.sections.contentRefs)
-    expect(after.document.sections.contentReplicas).toEqual(
-      before.document.sections.contentReplicas
-    )
-    expect(again.document.sections.contentReplicas).toEqual(after.document.sections.contentReplicas)
     expect(repeat.applied).toBe(journalLength)
     expect(repeat.artifactRows).toBe(1)
     expect(repeatComparison.findings.map((finding) => finding.family).toSorted()).toEqual(

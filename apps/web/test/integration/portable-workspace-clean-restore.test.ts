@@ -21,7 +21,6 @@ import {
   channelParticipants,
   channels,
   contentRefs,
-  contentReplicas,
   createDatabase,
   createGroupChannel,
   createMessage,
@@ -58,7 +57,6 @@ const provisioningUrl = process.env.MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL
 const run = randomBytes(6).toString('hex')
 const future = () => new Date(Date.now() + 60 * 60 * 1000)
 const canary = {
-  ciphertext: `CIPHERTEXT-CANARY-${run}`,
   deletedText: `DELETED-CANARY-${run}`,
   inviteEmail: `invitee-${run}@example.test`,
   locator: `ARTIFACT-LOCATOR-${run}`,
@@ -109,7 +107,6 @@ describe.skipIf(!sourceUrl || !provisioningUrl)(
       await db.delete(messages).where(eq(messages.workspaceId, workspaceId))
       await db.delete(channelParticipants).where(eq(channelParticipants.workspaceId, workspaceId))
       await db.delete(channels).where(eq(channels.workspaceId, workspaceId))
-      await db.delete(contentReplicas).where(eq(contentReplicas.workspaceId, workspaceId))
       await db.delete(artifacts).where(eq(artifacts.workspaceId, workspaceId))
       await db.delete(contentRefs).where(eq(contentRefs.workspaceId, workspaceId))
       await db.delete(workspaceInvitations).where(eq(workspaceInvitations.workspaceId, workspaceId))
@@ -186,17 +183,6 @@ describe.skipIf(!sourceUrl || !provisioningUrl)(
         .update(messages)
         .set({ deletedAt: new Date() })
         .where(eq(messages.idempotencyKey, `api-deleted-${run}`))
-      await source.db.insert(contentReplicas).values({
-        availability: 'available',
-        ciphertext: `${canary.ciphertext}AA`,
-        contentRefId: contentRef!.id,
-        digestSha256: 'b'.repeat(64),
-        nonce: 'NONCECANARY000AA',
-        replicaKind: 'self_hosted_authority',
-        revision: 1,
-        schemaVersion: 1,
-        workspaceId: sourceWorkspaceId,
-      })
       await source.db.insert(artifacts).values({
         checksumSha256: 'c'.repeat(64),
         createPayloadHash: '0'.repeat(64),
@@ -283,7 +269,7 @@ describe.skipIf(!sourceUrl || !provisioningUrl)(
       expect(portableContentDigest(reproduced!)).toBe(bundle.contentDigest.value)
     }, 120_000)
 
-    test('the clean destination gains no credential, replica, artifact or invitation, and keeps residency', async () => {
+    test('the clean destination gains no credential, artifact or invitation, and keeps residency', async () => {
       const db = destination!.db
       const memberships = await db
         .select()
@@ -300,12 +286,6 @@ describe.skipIf(!sourceUrl || !provisioningUrl)(
       expect(refs.map((ref) => ref.synchronizationPolicy)).toEqual(['local_only'])
       expect(refs.map((ref) => ref.availability)).toEqual(['missing'])
 
-      expect(
-        await db
-          .select()
-          .from(contentReplicas)
-          .where(eq(contentReplicas.workspaceId, sourceWorkspaceId))
-      ).toEqual([])
       expect(
         await db.select().from(artifacts).where(eq(artifacts.workspaceId, sourceWorkspaceId))
       ).toEqual([])
@@ -326,7 +306,6 @@ describe.skipIf(!sourceUrl || !provisioningUrl)(
 
       const serializedBundle = JSON.stringify(bundle)
       for (const secret of [
-        canary.ciphertext,
         canary.locator,
         canary.sessionDigest,
         canary.tokenDigest,

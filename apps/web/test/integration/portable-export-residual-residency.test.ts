@@ -73,20 +73,16 @@ const now = () => new Date().toISOString()
 /**
  * The canaries. `plaintext` is private conversation content that only an authorized reader may
  * receive. `secret` is material that must never leave in any form: a session credential digest, an
- * invitation token, a replica ciphertext, an artifact locator, a runtime reference, a grant id.
+ * invitation token, an artifact locator, a runtime reference, a grant id.
  */
 const canary = {
   artifactGrantId: `ARTIFACT-GRANT-${run}`,
   artifactLocator: `ARTIFACT-LOCATOR-${run}`,
   artifactProvenance: `ARTIFACT-PROVENANCE-${run}`,
-  // A replica's ciphertext is canonical base64url of at least 16 bytes and its nonce is exactly
-  // 16 base64url characters, so both canaries carry the run marker inside that shape.
-  ciphertext: Buffer.from(`REPLICA-CIPHERTEXT-${run}`).toString('base64url'),
   executionRef: `EXECUTION-REF-${run}`,
   externalHarness: `EXTERNAL-HARNESS-${run}`,
   externalHarnessId: `external-harness-id-${run}`,
   inviteEmail: `invitee-${run}@example.test`,
-  nonce: Buffer.from(`NONCE-${run}`).toString('base64url').slice(0, 16),
   sessionDigest: `SESSION-DIGEST-${run}`,
 }
 const plaintext = {
@@ -99,12 +95,10 @@ const secretCanaries = [
   canary.artifactGrantId,
   canary.artifactLocator,
   canary.artifactProvenance,
-  canary.ciphertext,
   canary.executionRef,
   canary.externalHarness,
   canary.externalHarnessId,
   canary.inviteEmail,
-  canary.nonce,
   canary.sessionDigest,
 ]
 /** The invitation's raw token is never stored; its digest is, and both must not travel. */
@@ -696,21 +690,6 @@ describe('residual portable export and residency acceptance', () => {
     availableContentRefId = await makeRef('message_body', 'local_only', 'available')
     unknownContentRefId = await makeRef('message_body', 'local_only', 'missing')
     hiddenObjectiveContentRefId = await makeRef('task_objective', 'local_only', 'offline')
-    await agentHq.upsertContentReplica(
-      connection.db,
-      workspaceId,
-      syncContentRefId,
-      owner.principal,
-      {
-        availability: 'available',
-        ciphertext: canary.ciphertext,
-        digestSha256: 'b'.repeat(64),
-        nonce: canary.nonce,
-        replicaKind: 'self_hosted_authority',
-        revision: 1,
-        schemaVersion: 1,
-      }
-    )
 
     // An artifact with an object-store locator and provenance, and a second one held by an
     // external harness. Both are linked from one message; only the object-store artifact is
@@ -1004,9 +983,6 @@ describe('residual portable export and residency acceptance', () => {
         .where(eq(agentHq.taskDependencies.workspaceId, workspaceId))
       await db.delete(agentHq.tasks).where(eq(agentHq.tasks.workspaceId, workspaceId))
       await db.delete(agentHq.artifacts).where(eq(agentHq.artifacts.workspaceId, workspaceId))
-      await db
-        .delete(agentHq.contentReplicas)
-        .where(eq(agentHq.contentReplicas.workspaceId, workspaceId))
       await db.delete(agentHq.contentRefs).where(eq(agentHq.contentRefs.workspaceId, workspaceId))
       await db
         .delete(agentHq.groupAdmissions)
@@ -1875,10 +1851,6 @@ describe('residual portable export and residency acceptance', () => {
         .select()
         .from(agentHq.workspaceInvitations)
         .where(eq(agentHq.workspaceInvitations.workspaceId, workspaceId)),
-      replicas: await connection.db
-        .select()
-        .from(agentHq.contentReplicas)
-        .where(eq(agentHq.contentReplicas.workspaceId, workspaceId)),
       sessions: await connection.db.select().from(agentHq.temporaryUserSessions),
     })
     for (const secret of [
@@ -1888,8 +1860,6 @@ describe('residual portable export and residency acceptance', () => {
       canary.externalHarness,
       canary.externalHarnessId,
       canary.artifactGrantId,
-      canary.ciphertext,
-      canary.nonce,
       canary.inviteEmail,
       canary.sessionDigest,
       inviteTokenDigest,

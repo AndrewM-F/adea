@@ -32,7 +32,6 @@ const excluded: Readonly<Record<string, string>> = {
   auth_identities: 'credentials',
   authorization_audit_records: 'derived_and_personal_state',
   channel_read_states: 'derived_and_personal_state',
-  content_replicas: 'e2e_ciphertext_replicas',
   desktop_authorization_codes: 'credentials',
   desktop_sessions: 'credentials',
   event_inbox: 'derived_and_personal_state',

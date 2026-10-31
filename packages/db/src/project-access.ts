@@ -222,7 +222,7 @@ export async function isMembersProjectEditorForConversation(
 /**
  * Whether a content ref belongs to a project the user can see. A ref follows
  * its task, or its message's channel; an unattached ref belongs to no project.
- * Encrypted replicas and metadata of a hidden project's content stay hidden too.
+ * Metadata of a hidden project's content stays hidden too.
  */
 export async function isContentRefVisible(
   database: Database,

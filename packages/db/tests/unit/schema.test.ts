@@ -16,7 +16,6 @@ import {
   channelParticipants,
   channels,
   contentRefs,
-  contentReplicas,
   desktopAuthorizationCodes,
   eventInbox,
   messageArtifactReferences,
@@ -126,29 +125,6 @@ describe('persistence schema', () => {
     expect(config.checks.some(({ name }) => name === 'content_refs_digest_sha256')).toBe(true)
     expect(config.checks.some(({ name }) => name === 'content_refs_deletion_consistent')).toBe(true)
     expect(config.indexes).toHaveLength(3)
-  })
-
-  test('stores ContentReplica ciphertext with physical identity constraints', () => {
-    const config = getTableConfig(contentReplicas)
-    const columns = config.columns.map(({ name }) => name)
-
-    expect(columns).toContain('content_ref_id')
-    expect(columns).toContain('ciphertext')
-    expect(columns).toContain('nonce')
-    expect(columns).not.toContain('plaintext')
-    expect(config.checks.some(({ name }) => name === 'content_replicas_digest_sha256')).toBe(true)
-    expect(config.checks.some(({ name }) => name === 'content_replicas_nonce_base64url')).toBe(true)
-    expect(config.checks.some(({ name }) => name === 'content_replicas_ciphertext_size')).toBe(true)
-    expect(config.checks.some(({ name }) => name === 'content_replicas_ciphertext_canonical')).toBe(
-      true
-    )
-    expect(
-      config.checks.some(({ name }) => name === 'content_replicas_kind_epoch_consistent')
-    ).toBe(true)
-    expect(config.checks.some(({ name }) => name === 'content_replicas_deletion_consistent')).toBe(
-      true
-    )
-    expect(config.indexes).toHaveLength(4)
   })
 
   test('keeps artifact-reference grant identity complete, positive and tenancy scoped (#1180)', () => {
@@ -513,14 +489,6 @@ describe('persistence schema', () => {
   test('keeps physical content in its owning workspace and detaches optional project associations', () => {
     const { projectMembers } = schemaIndex
     expectReferences(contentRefs, [[[contentRefs.workspaceId], [workspaces.id], 'cascade']])
-    expectReferences(contentReplicas, [
-      [[contentReplicas.workspaceId], [workspaces.id], 'cascade'],
-      [
-        [contentReplicas.workspaceId, contentReplicas.contentRefId],
-        [contentRefs.workspaceId, contentRefs.id],
-        'cascade',
-      ],
-    ])
     expectReferences(artifacts, [
       [[artifacts.workspaceId], [workspaces.id], 'cascade'],
       [[artifacts.taskId], [tasks.id], 'set null'],

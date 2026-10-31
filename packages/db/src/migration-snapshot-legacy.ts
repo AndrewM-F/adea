@@ -1,6 +1,6 @@
 // Read-only capture of an explicitly versioned historical schema (#1222).
 //
-// The canonical capture (`captureMigrationSnapshot`, #1248) reads the 19 families registered here
+// The canonical capture (`captureMigrationSnapshot`, #1248) reads the 18 families registered here
 // correctly on a database that stops before 0046; the populated parity proof is in
 // migration-cutover-rehearsal.test.ts. What the canonical capture does not do is say which schema it
 // read, or refuse a schema it was not written for. This module adds exactly that, around the
@@ -103,7 +103,6 @@ const PRE_0046_CAPTURED: readonly MigrationSnapshotFamily[] = [
   'channelParticipants',
   'channels',
   'contentRefs',
-  'contentReplicas',
   'events',
   'executionAttempts',
   'identityBindings',
@@ -163,17 +162,6 @@ export const LEGACY_MIGRATION_SNAPSHOT_VERSIONS: Readonly<Record<string, LegacyS
           'message_id',
           'revision',
           'task_id',
-          'workspace_id',
-        ],
-        content_replicas: [
-          'availability',
-          'content_ref_id',
-          'deleted_at',
-          'digest_sha256',
-          'id',
-          'replica_kind',
-          'revision',
-          'schema_version',
           'workspace_id',
         ],
         lead_turn_runtime: [

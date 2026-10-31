@@ -48,7 +48,7 @@ location, or artifact content.
 
 ## Message content visibility
 
-Message-bound ContentRef reads, replica listing, and replica writes hold shared locks
+Message-bound ContentRef reads hold shared locks
 on the current channel and participant row through their visibility decision. Roster
 replacement takes the channel lock before deleting or inserting participant rows,
 keeping these operations in channel-then-roster order.

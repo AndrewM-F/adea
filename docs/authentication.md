@@ -230,8 +230,8 @@ project members plus the workspace's owners and admins). Project members carry `
   them. Only workspace members can be listed on a project, and leaving the workspace drops the
   rows.
 - Enforcement lives in the `@adea-ai/db` query layer (`project-access.ts`): every list, get and
-  search function for projects, channels, messages, tasks, artifacts, content refs and their
-  encrypted replicas, and read state resolves the caller's access scope and filters hidden projects
+  search function for projects, channels, messages, tasks, artifacts, content refs and read
+  state resolves the caller's access scope and filters hidden projects
   in SQL. A hidden project answers exactly like a missing one. A task belongs to the project in its
   `project_id`; an artifact or content ref follows its task or its message's channel.
 - Agents stay workspace-level: an agent assigned to a hidden project is still listed, with that

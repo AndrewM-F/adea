@@ -22,7 +22,7 @@
 // plaintext in both source and destination. Content refs come back as metadata:
 // their bodies are absent, so availability is `missing` (or `deleted`) and the
 // storage and synchronization policies are restored exactly, never upgraded.
-// Artifacts, replicas and runtime bindings are never written.
+// Artifacts and runtime bindings are never written.
 
 import { createHash } from 'node:crypto'
 

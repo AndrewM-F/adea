@@ -117,12 +117,12 @@ function visibilityGrew(before: string, after: string): boolean {
 // `stableIdOf`, which define the match rather than describe it. A captured
 // field missing from its family's entry would let drift report `identical`,
 // so the families added by #1219 compare every non-identity captured field:
-// artifactReferenceGrants, contentReplicas, leadTurnRuntime, nativeSessions
-// and runtimeNodes, and so do the group families (#1222):
-// groupAdmissions, groupAudienceGrants, groupEnlistmentGrants and groupSharingGrants. The new
-// quarantine family also compares every security and provenance field, including source and
-// withdrawal digests. Bindings are links (a change is a remap), digests are content/profile/version
-// facts (drift), attributes are the row's own state.
+// artifactReferenceGrants, leadTurnRuntime, nativeSessions and runtimeNodes,
+// and so do the group families (#1222): groupAdmissions, groupAudienceGrants,
+// groupEnlistmentGrants and groupSharingGrants. The new quarantine family also
+// compares every security and provenance field, including source and withdrawal
+// digests. Bindings are links (a change is a remap), digests are
+// content/profile/version facts (drift), attributes are the row's own state.
 const FAMILY_COMPARISONS: Readonly<Record<MigrationSnapshotFamily, FamilyComparison>> = {
   agents: {
     attributes: [{ field: 'lifecycleState' }],
@@ -285,11 +285,6 @@ const FAMILY_COMPARISONS: Readonly<Record<MigrationSnapshotFamily, FamilyCompari
     attributes: [{ field: 'expiresAt' }, { field: 'revokedAt' }],
     binding: ['artifactId', 'audienceWorkspaceId', 'sourceWorkspaceId', 'version'],
     digests: ['checksumSha256', 'revision'],
-  },
-  contentReplicas: {
-    attributes: [{ field: 'availability' }, { field: 'deleted' }],
-    binding: ['contentRefId', 'replicaKind', 'workspaceId'],
-    digests: ['digestSha256', 'revision', 'schemaVersion'],
   },
   leadTurnRuntime: {
     // `runtimeSessionId` and `publishedMessageId` are links to the runtime
@@ -481,8 +476,6 @@ function stableIdOf(record: MigrationSnapshotRecord): string {
       return record.workspaceId
     case 'artifactReferenceGrants':
       return record.grantId
-    case 'contentReplicas':
-      return record.replicaId
     case 'leadTurnRuntime':
       return record.intentId
     case 'legacyAudienceQuarantine':
@@ -904,7 +897,8 @@ function requireMatchingIdentity(
   // An older document is refused by name before any other identity check: its record contract cannot
   // prove quarantine's durable negative authority. Comparing v2 as if the new family were empty could
   // report changed admission protection as identical. Format 2 also changed artifact revocation and
-  // group grant instants, so all older versions require recapture.
+  // group grant instants, and format 4 removed the contentReplicas family, so all older versions
+  // require recapture.
   for (const [label, identity] of [
     ['before', before.identity],
     ['after', after.identity],
@@ -913,7 +907,7 @@ function requireMatchingIdentity(
     if (typeof version === 'number' && Number.isInteger(version) && version >= 1) {
       if (version < MIGRATION_SNAPSHOT_FORMAT_VERSION) {
         throw new MigrationSnapshotIdentityError(
-          `Snapshot format incompatible on the ${label} document: format version ${version} predates version ${MIGRATION_SNAPSHOT_FORMAT_VERSION} (quarantine provenance is not represented); recapture it before comparing`
+          `Snapshot format incompatible on the ${label} document: format version ${version} predates version ${MIGRATION_SNAPSHOT_FORMAT_VERSION} (its record families differ); recapture it before comparing`
         )
       }
       if (version > MIGRATION_SNAPSHOT_FORMAT_VERSION) {

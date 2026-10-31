@@ -79,7 +79,6 @@ import {
   channels,
   channelReadStates,
   contentRefs,
-  contentReplicas,
   groupAdmissions,
   groupAudienceGrants,
   groupEnlistmentGrants,
@@ -682,8 +681,6 @@ function stableIdOf(record: MigrationSnapshotRecord): string {
       return record.workspaceId
     case 'artifactReferenceGrants':
       return record.grantId
-    case 'contentReplicas':
-      return record.replicaId
     case 'leadTurnRuntime':
       return record.intentId
     case 'legacyAudienceQuarantine':
@@ -1423,38 +1420,6 @@ async function captureFamilySectionByName(
           revokedAt: row.revokedAt,
           revision: row.revision,
           scope: row.scope as MigrationGroupSharingScope,
-          workspaceId: row.workspaceId,
-        }),
-      })
-    case 'contentReplicas':
-      return captureFamilySection(transaction, bound, {
-        fetchPage: (offset, rowsBound) =>
-          transaction
-            .select({
-              availability: contentReplicas.availability,
-              contentRefId: contentReplicas.contentRefId,
-              deletedAt: contentReplicas.deletedAt,
-              digestSha256: contentReplicas.digestSha256,
-              id: contentReplicas.id,
-              replicaKind: contentReplicas.replicaKind,
-              revision: contentReplicas.revision,
-              schemaVersion: contentReplicas.schemaVersion,
-              workspaceId: contentReplicas.workspaceId,
-            })
-            .from(contentReplicas)
-            .orderBy(asc(contentReplicas.id))
-            .limit(rowsBound)
-            .offset(offset),
-        toRecord: (row) => ({
-          availability: row.availability,
-          contentRefId: row.contentRefId,
-          deleted: row.deletedAt !== null,
-          digestSha256: row.digestSha256,
-          family: 'contentReplicas',
-          replicaId: row.id,
-          replicaKind: row.replicaKind,
-          revision: row.revision,
-          schemaVersion: row.schemaVersion,
           workspaceId: row.workspaceId,
         }),
       })

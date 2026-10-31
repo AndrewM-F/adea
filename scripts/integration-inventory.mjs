@@ -32,7 +32,6 @@ export const INTEGRATION_CYCLE_WEIGHTS = Object.freeze({
   'packages/db/tests/integration/artifact-reference-policy.test.ts': 384,
   'packages/db/tests/integration/artifacts.test.ts': 205,
   'packages/db/tests/integration/content-refs.test.ts': 112,
-  'packages/db/tests/integration/content-replicas.test.ts': 140,
   'packages/db/tests/integration/control-plane-identifiers.test.ts': 125,
   'packages/db/tests/integration/conversations.test.ts': 769,
   'packages/db/tests/integration/desktop-auth.test.ts': 14,

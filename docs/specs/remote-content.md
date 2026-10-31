@@ -3,7 +3,7 @@
 The versioned, transient encryption envelope for sensitive remote execution
 command and result payloads. This page is the contract for
 `packages/remote-content/**` and is intentionally separate from durable
-`ContentReplica` synchronization and local private-content storage.
+content synchronization and local private-content storage.
 
 **Changelog discipline:** a change to the behaviour described here lands in the
 same commit as the update to this page (see `.github/CONTRIBUTING.md`).

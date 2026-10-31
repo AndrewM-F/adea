@@ -783,11 +783,6 @@ const familyProjectionCases = [
     { grantId: 'grant-1', principalId: 'user-1', scope: 'messages' },
   ],
   [
-    'contentReplicas',
-    'content_replicas',
-    { replicaId: 'id-1', contentRefId: 'ref-1', deleted: false },
-  ],
-  [
     'leadTurnRuntime',
     'lead_turn_runtime',
     { intentId: 'intent-1', cancelRequested: false, runtimeSessionId: 'session-1' },
@@ -976,7 +971,7 @@ describe('snapshot projections through recording database rows', () => {
     expect(result.document.sections.workspaces).toMatchObject({ truncated: true, limit: 1 })
     expect(result.document.sections.workspaces!.records).toHaveLength(1)
     expect(result.document.identity).toEqual({
-      formatVersion: 3,
+      formatVersion: 4,
       rehearsalId: IDENTITY.rehearsalId,
       snapshotId: IDENTITY.snapshotId,
       source: IDENTITY.source,

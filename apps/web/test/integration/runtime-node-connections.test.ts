@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, mock, test } from 'bun:test'
 import { QueryClient } from '@tanstack/solid-query'
 import { AgentHqApiClient } from '@adea-ai/api-client'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   addWorkspaceMembership,
   createDatabase,
@@ -17,7 +17,6 @@ import {
   createWorkspaceWithOwner,
   controlPlaneScopeIds,
   registerRuntimeNode,
-  upsertContentReplica,
   type DatabaseConnection,
   type UserPrincipalRef,
 } from '@adea-ai/db'
@@ -61,8 +60,8 @@ const connectionRoute =
   '../../src/start/routes/api/v1/workspaces/$workspaceId/runtime-nodes/$runtimeNodeId/connections'
 const messagesRoute =
   '../../src/start/routes/api/v1/workspaces/$workspaceId/channels/$channelId/messages'
-const replicasRoute =
-  '../../src/start/routes/api/v1/workspaces/$workspaceId/content-refs/$contentId/replicas'
+const contentRefRoute =
+  '../../src/start/routes/api/v1/workspaces/$workspaceId/content-refs/$contentId'
 const privateCanary = 'RUNTIME_DISCOVERY_PRIVATE_METADATA_CANARY'
 const invalidDiagnostic = '/private/native/diagnostic message with spaces'
 
@@ -177,10 +176,10 @@ async function dispatchApplicationRequest(input: RequestInfo | URL, init?: Reque
       workspaceId: decodeURIComponent(match[1]!),
       channelId: decodeURIComponent(match[2]!),
     }
-  } else if (url.pathname.endsWith('/replicas')) {
-    route = replicasRoute
-    const match = url.pathname.match(/\/workspaces\/([^/]+)\/content-refs\/([^/]+)\/replicas$/u)
-    if (!match) throw new Error(`Unrecognized ContentReplica route ${url.pathname}`)
+  } else if (/\/content-refs\/[^/]+$/u.test(url.pathname)) {
+    route = contentRefRoute
+    const match = url.pathname.match(/\/workspaces\/([^/]+)\/content-refs\/([^/]+)$/u)
+    if (!match) throw new Error(`Unrecognized ContentRef route ${url.pathname}`)
     params = {
       workspaceId: decodeURIComponent(match[1]!),
       contentId: decodeURIComponent(match[2]!),
@@ -203,7 +202,6 @@ describe('runtime connections: route to Control Plane to typed client and data q
   let channelId = ''
   let synchronizedContentRefId = ''
   let localOnlyContentRefId = ''
-  let synchronizedCiphertext = ''
   let owner: UserPrincipalRef
   let ownerCredential = ''
   let outsiderCredential = ''
@@ -296,7 +294,6 @@ describe('runtime connections: route to Control Plane to typed client and data q
     const synchronizedDigest = createHash('sha256')
       .update('synchronized private conversation text')
       .digest('hex')
-    synchronizedCiphertext = randomBytes(48).toString('base64url')
     await createContentRef(runtime.db, workspaceId, owner, {
       availability: 'available',
       contentType: 'message_body',
@@ -312,15 +309,6 @@ describe('runtime connections: route to Control Plane to typed client and data q
       bodyContentRefId: synchronizedContentRefId,
       idempotencyKey: `runtime-discovery-message-${suffix}`,
       sender: owner,
-    })
-    await upsertContentReplica(runtime.db, workspaceId, synchronizedContentRefId, owner, {
-      availability: 'available',
-      ciphertext: synchronizedCiphertext,
-      digestSha256: synchronizedDigest,
-      nonce: randomBytes(12).toString('base64url'),
-      replicaKind: 'self_hosted_authority',
-      revision: 1,
-      schemaVersion: 1,
     })
     expect(synchronizedMessage.bodyContentRefId).toBe(synchronizedContentRefId)
 
@@ -463,7 +451,7 @@ describe('runtime connections: route to Control Plane to typed client and data q
     // Load the real handlers only after the router adapter and runtime DB URL are in place.
     await routeFor(connectionRoute)
     await routeFor(messagesRoute)
-    await routeFor(replicasRoute)
+    await routeFor(contentRefRoute)
     // Keep the outsider alive for an authorization-denial request.
     expect(outsider.principal.userId).not.toBe(owner.userId)
   }, 300_000)
@@ -603,30 +591,22 @@ describe('runtime connections: route to Control Plane to typed client and data q
     })
 
     // Both a local device and the self-hosted execution host report offline,
-    // but the synchronized conversation still
-    // points to an authorized encrypted replica on the cloud read boundary.
+    // but the synchronized conversation still points to its authorized
+    // ContentRef on the cloud read boundary, as metadata only.
     const history = await cache.fetchQuery(historyOptions)
     expect(history.messages).toContainEqual(
       expect.objectContaining({ bodyContentRefId: synchronizedContentRefId })
     )
-    const replicas = await client.listContentReplicas(workspaceId, synchronizedContentRefId)
-    const transcriptReplica = replicas.contentReplicas[0]
-    expect(replicas.contentReplicas).toHaveLength(1)
-    expect(transcriptReplica).toMatchObject({
+    const transcriptRef = await client.getContentRef(workspaceId, synchronizedContentRefId)
+    expect(transcriptRef.contentRef).toMatchObject({
       availability: 'available',
-      contentRefId: synchronizedContentRefId,
-      ciphertext: synchronizedCiphertext,
       digestSha256: createHash('sha256')
         .update('synchronized private conversation text')
         .digest('hex'),
-      replicaKind: 'self_hosted_authority',
+      id: synchronizedContentRefId,
+      synchronizationPolicy: 'agent_hq_e2ee_sync',
     })
-    expect(JSON.stringify(replicas)).not.toContain('synchronized private conversation text')
-    await expect(
-      client.listContentReplicas(workspaceId, localOnlyContentRefId)
-    ).rejects.toMatchObject({
-      status: 404,
-    })
+    expect(JSON.stringify(transcriptRef)).not.toContain('synchronized private conversation text')
 
     const serialized = JSON.stringify({ firstPage, secondPage, local, remoteOffline })
     expect(serialized).not.toContain(privateCanary)
@@ -635,7 +615,7 @@ describe('runtime connections: route to Control Plane to typed client and data q
     expect(serialized).not.toContain(remoteNode.keys[0]!.publicKey)
     expect(cache.getQueryData(historyOptions.queryKey)).toEqual(history)
     expect(JSON.stringify(history)).toContain(synchronizedContentRefId)
-    expect(JSON.stringify(replicas)).not.toContain(privateCanary)
+    expect(JSON.stringify(transcriptRef)).not.toContain(privateCanary)
     expect(upstreamRequests[0]?.body.workspaceId).toBe(controlPlaneWorkspaceId)
   })
 
@@ -659,7 +639,7 @@ describe('runtime connections: route to Control Plane to typed client and data q
       fetchImpl: async (input, init) => dispatchApplicationRequest(input, init),
     })
     await expect(
-      readerClient.listContentReplicas(workspaceId, synchronizedContentRefId)
+      readerClient.getContentRef(workspaceId, synchronizedContentRefId)
     ).rejects.toMatchObject({ status: 404 })
   })
 

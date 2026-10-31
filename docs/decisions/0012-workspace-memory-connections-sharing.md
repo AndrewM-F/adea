@@ -23,13 +23,14 @@ every member of a workspace sees every project.
 
 - A **memory entry** is a short plain-text note (at most 2,000 characters)
   owned by one workspace: `{ id, workspaceId, text, source, createdAt,
-  updatedAt, revision }`, where `source` is `user` or `agent`.
+updatedAt, revision }`, where `source` is `user` or `agent`.
 - Entry text is **restricted local content** under ADR 0003: it is stored
   encrypted in the desktop local content store with a new content type,
   `memory_entry`, whose associated data already binds the workspace id, so an
   entry cannot be replayed into another workspace. With `agent_hq_e2ee_sync`
-  enabled, entries replicate as ciphertext through the existing content
-  replica contract; the cloud never holds plaintext.
+  enabled, entries replicate as ciphertext through a cloud content-sync
+  contract (the legacy `content_replicas` table was removed unused in #1868,
+  so that contract is still to come); the cloud never holds plaintext.
 - **Injection.** When a harness session launches in a workspace, the launch
   transaction compiles that workspace's entries, newest first, into one bounded
   memory preamble (at most 16 KiB; overflow is reported, never silently
@@ -56,7 +57,7 @@ stay in the vault of the Pi host on the workspace's machine.
   - **Git hosting**: a Dev `CredentialRef` (GitHub or GitLab) used for clone,
     fetch, push and pull-request operations in that workspace's projects.
   - **Harness account**: a harness account profile, `{ id, harnessId, label,
-    credentialRefId }`, selecting which account or API key a harness uses
+credentialRefId }`, selecting which account or API key a harness uses
     when it launches in that workspace.
 - Secrets stay in the existing credential vault; a binding stores ids only.
 - Bindings are **device-local** and live in the workspace's Dev scope

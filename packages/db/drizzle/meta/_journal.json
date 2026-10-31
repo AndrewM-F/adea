@@ -526,6 +526,13 @@
       "when": 1793470470407,
       "tag": "0074_lead_turn_machine",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1793471896984,
+      "tag": "0075_drop_content_replicas",
+      "breakpoints": true
     }
   ]
 }

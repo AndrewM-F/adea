@@ -221,19 +221,6 @@ function validRecord(family: (typeof migrationSnapshotFamilies)[number]): Migrat
         scope: 'earlier_history',
         workspaceId: 'wsp-1',
       }
-    case 'contentReplicas':
-      return {
-        availability: 'available',
-        contentRefId: 'cref-1',
-        deleted: false,
-        digestSha256: 'b'.repeat(64),
-        family: 'contentReplicas',
-        replicaId: 'rep-1',
-        replicaKind: 'cloud_safe',
-        revision: 1,
-        schemaVersion: 1,
-        workspaceId: 'wsp-1',
-      }
     case 'leadTurnRuntime':
       return {
         attemptId: 'att-1',
@@ -338,13 +325,13 @@ function isSorted(values: readonly string[]): boolean {
 }
 
 describe('migration snapshot contract constants', () => {
-  test('the snapshot format version records quarantine provenance', () => {
-    expect(MIGRATION_SNAPSHOT_FORMAT_VERSION).toBe(3)
+  test('the snapshot format version drops the content-replica family', () => {
+    expect(MIGRATION_SNAPSHOT_FORMAT_VERSION).toBe(4)
     expect(Number.isInteger(MIGRATION_SNAPSHOT_FORMAT_VERSION)).toBe(true)
   })
 
   test('every record family a migration must inventory is present, sorted and unique', () => {
-    expect(migrationSnapshotFamilies.length).toBe(26)
+    expect(migrationSnapshotFamilies.length).toBe(25)
     expect(isSorted([...migrationSnapshotFamilies])).toBe(true)
     expect(new Set(migrationSnapshotFamilies).size).toBe(migrationSnapshotFamilies.length)
     for (const family of [
@@ -353,7 +340,6 @@ describe('migration snapshot contract constants', () => {
       'channelParticipants',
       'channels',
       'contentRefs',
-      'contentReplicas',
       'events',
       'executionAttempts',
       'groupAdmissions',

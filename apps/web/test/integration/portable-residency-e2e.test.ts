@@ -1,12 +1,12 @@
 // End-to-end authorized export and import residency proof (M18.02.2, #1226).
 //
 // The source is built only through existing product APIs: a workspace, a participants-only group, a
-// members-only project with a task, content refs and their cloud replica row, artifacts that carry
-// object-store, external-harness and native execution references, native session references on a
-// message, a workspace invitation and a temporary session. Every bundle is produced by the GET handler.
+// members-only project with a task, content refs, artifacts that carry object-store, external-harness
+// and native execution references, native session references on a message, a workspace invitation and
+// a temporary session. Every bundle is produced by the GET handler.
 // The owner's bundle is restored by the POST handler into a clean scratch database created on the
 // provisioning instance, as portable-workspace-clean-restore does. Nothing here transplants a native
-// checkpoint, and the replica row is written by upsertContentReplica rather than by invented storage.
+// checkpoint.
 //
 // What it proves:
 //   - source-owned audience filtering: each requester's bundle carries only what that requester may read.
@@ -27,7 +27,7 @@
 // MIGRATION_SNAPSHOT_CAPTURE_DATABASE_URL is missing.
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 
 import {
   PORTABLE_EXTERNAL_DOMAIN_CLASSES,
@@ -43,7 +43,6 @@ import {
   channelParticipants,
   channels,
   contentRefs,
-  contentReplicas,
   createArtifact,
   createContentRef,
   createDatabase,
@@ -72,7 +71,6 @@ import {
   taskExecutionAttempts,
   tasks,
   temporaryUserSessions,
-  upsertContentReplica,
   users,
   workspaceInvitations,
   workspaceMemberships,
@@ -97,7 +95,6 @@ if (!sourceUrl || !provisioningUrl)
 
 const run = randomBytes(6).toString('hex')
 const future = () => new Date(Date.now() + 60 * 60 * 1000)
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
 const portableRouteFetchAttempts = { export: -1, import: -1 }
 
 const canary = {
@@ -191,8 +188,6 @@ describe('end-to-end authorized export and import residency', () => {
   let taskId: string
   let groupBodyRef: string
   let taskObjectiveRef: string
-  let replicaCiphertext: string
-  let replicaNonce: string
   let inviteToken: string
   let ownerText: string
   let ownerBundle: PortableWorkspaceExport
@@ -249,7 +244,6 @@ describe('end-to-end authorized export and import residency', () => {
     await db.delete(taskDependencies).where(eq(taskDependencies.workspaceId, id))
     await db.delete(tasks).where(eq(tasks.workspaceId, id))
     await db.delete(artifacts).where(eq(artifacts.workspaceId, id))
-    await db.delete(contentReplicas).where(eq(contentReplicas.workspaceId, id))
     await db.delete(contentRefs).where(eq(contentRefs.workspaceId, id))
     await db.delete(projectMembers).where(eq(projectMembers.workspaceId, id))
     await db.delete(projects).where(eq(projects.workspaceId, id))
@@ -301,24 +295,12 @@ describe('end-to-end authorized export and import residency', () => {
       ],
       (await getChannelForUser(connection.db, workspaceId, groupId, owner.principal)).version
     )
-    // A message whose body lives in the local authority, with a cloud replica row for that body.
-    // Replica rows are accepted only for refs under the E2E synchronization policy (#193 boundary).
+    // A message whose body lives in the local authority and is held here by reference only.
     groupBodyRef = await createRef('message_body', 'agent_hq_e2ee_sync')
     await createMessage(connection.db, workspaceId, groupId, owner.principal, {
       bodyContentRefId: groupBodyRef,
       idempotencyKey: `residency-group-body-${run}`,
       sender: owner.principal,
-    })
-    replicaCiphertext = randomBytes(48).toString('base64url')
-    replicaNonce = randomBytes(12).toString('base64url')
-    await upsertContentReplica(connection.db, workspaceId, groupBodyRef, owner.principal, {
-      availability: 'available',
-      ciphertext: replicaCiphertext,
-      digestSha256: sha256(replicaCiphertext),
-      nonce: replicaNonce,
-      replicaKind: 'self_hosted_authority',
-      revision: 1,
-      schemaVersion: 1,
     })
     // A private message that carries native execution and session references.
     ownerText = canary.privateText
@@ -514,8 +496,6 @@ describe('end-to-end authorized export and import residency', () => {
       canary.sessionDigest,
       inviteToken,
       digestInvitationToken(inviteToken),
-      replicaCiphertext,
-      replicaNonce,
     ]
     for (const principal of [owner.principal, member.principal, outsider.principal]) {
       assertAbsent((await exportAs(principal)).text, forbidden)
@@ -528,10 +508,6 @@ describe('end-to-end authorized export and import residency', () => {
         .select()
         .from(artifacts)
         .where(eq(artifacts.workspaceId, workspaceId)),
-      contentReplicas: await connection.db
-        .select()
-        .from(contentReplicas)
-        .where(eq(contentReplicas.workspaceId, workspaceId)),
       invitations: await connection.db
         .select()
         .from(workspaceInvitations)
@@ -551,7 +527,6 @@ describe('end-to-end authorized export and import residency', () => {
       canary.inviteEmail,
       canary.sessionDigest,
       digestInvitationToken(inviteToken),
-      replicaCiphertext,
     ]) {
       expect(source).toContain(value)
     }
@@ -591,7 +566,6 @@ describe('end-to-end authorized export and import residency', () => {
   test('no credential, ciphertext, locator or native reference reaches the destination database', async () => {
     const dump = JSON.stringify({
       artifacts: await destination.db.select().from(artifacts),
-      contentReplicas: await destination.db.select().from(contentReplicas),
       contentRefs: await destination.db.select().from(contentRefs),
       invitations: await destination.db.select().from(workspaceInvitations),
       messages: await destination.db.select().from(messages),
@@ -607,11 +581,8 @@ describe('end-to-end authorized export and import residency', () => {
       canary.sessionDigest,
       inviteToken,
       digestInvitationToken(inviteToken),
-      replicaCiphertext,
-      replicaNonce,
     ])
     expect(await destination.db.select().from(artifacts)).toEqual([])
-    expect(await destination.db.select().from(contentReplicas)).toEqual([])
     expect(await destination.db.select().from(workspaceInvitations)).toEqual([])
     expect(await destination.db.select().from(temporaryUserSessions)).toEqual([])
   }, 120_000)

@@ -5,7 +5,6 @@ import { accountConversationInbox } from '../../src/account-inbox'
 import { accountWorkspaceSummaries } from '../../src/account-summary'
 import { createDatabase, type AgentHqDatabase, type DatabaseConnection } from '../../src/connection'
 import { createContentRef, getContentRefForUser } from '../../src/content-refs'
-import { listContentReplicasForUser, upsertContentReplica } from '../../src/content-replicas'
 import { classifyWorkspaceEventsForUser } from '../../src/event-visibility'
 import {
   createGroupChannel,
@@ -238,34 +237,9 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
       synchronizationPolicy: 'agent_hq_e2ee_sync',
     })
     await post(f, { bodyContentRefId: contentRefId })
-    const replicaInput = {
-      availability: 'available' as const,
-      ciphertext: 'AAAAAAAAAAAAAAAAAAAAAA',
-      digestSha256: 'e'.repeat(64),
-      keyEpochId: crypto.randomUUID(),
-      nonce: 'AAAAAAAAAAAAAAAA',
-      replicaKind: 'agent_hq_e2ee_sync' as const,
-      revision: 1,
-      schemaVersion: 1,
-    }
-    await upsertContentReplica(
-      connection.db,
-      f.workspace.id,
-      contentRefId,
-      f.recipient.principal,
-      replicaInput
-    )
     expect(
       await getContentRefForUser(connection.db, f.workspace.id, contentRefId, f.recipient.principal)
     ).not.toBeNull()
-    expect(
-      await listContentReplicasForUser(
-        connection.db,
-        f.workspace.id,
-        contentRefId,
-        f.recipient.principal
-      )
-    ).toHaveLength(1)
     expect(
       (
         await classifyWorkspaceEventsForUser(
@@ -293,15 +267,6 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
     expect(
       await getContentRefForUser(connection.db, f.workspace.id, contentRefId, f.recipient.principal)
     ).toBeNull()
-    await expect(
-      listContentReplicasForUser(connection.db, f.workspace.id, contentRefId, f.recipient.principal)
-    ).rejects.toThrow('Content replica unavailable')
-    await expect(
-      upsertContentReplica(connection.db, f.workspace.id, contentRefId, f.recipient.principal, {
-        ...replicaInput,
-        revision: 2,
-      })
-    ).rejects.toThrow('Content replica unavailable')
     expect(
       (
         await classifyWorkspaceEventsForUser(
@@ -361,22 +326,6 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
       bodyContentRefId: encryptedRefId,
       replyToMessageId: anchor.id,
     })
-    const replica = await upsertContentReplica(
-      connection.db,
-      f.workspace.id,
-      encryptedRefId,
-      f.recipient.principal,
-      {
-        availability: 'available',
-        ciphertext: 'AAAAAAAAAAAAAAAAAAAAAA',
-        digestSha256: 'f'.repeat(64),
-        keyEpochId: crypto.randomUUID(),
-        nonce: 'AAAAAAAAAAAAAAAA',
-        replicaKind: 'agent_hq_e2ee_sync',
-        revision: 1,
-        schemaVersion: 1,
-      }
-    )
     async function breakAncestry() {
       await connection.db
         .update(messages)
@@ -391,7 +340,6 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
       encryptedBareReply,
       encryptedRefId,
       f,
-      replica,
       rootedAtBareB,
       visibleRoot,
     }
@@ -419,7 +367,7 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
     ).toEqual([])
   }, 30_000)
 
-  test('broken ancestry hides bare replies from encrypted refs, replicas, message reads and history', async () => {
+  test('broken ancestry hides bare replies from encrypted refs, message reads and history', async () => {
     const {
       anchor,
       bareB,
@@ -428,7 +376,6 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
       encryptedBareReply,
       encryptedRefId,
       f,
-      replica,
       rootedAtBareB,
     } = await bareReplyAncestryFixture()
     expect(
@@ -439,14 +386,6 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
         f.recipient.principal
       )
     ).not.toBeNull()
-    expect(
-      await listContentReplicasForUser(
-        connection.db,
-        f.workspace.id,
-        encryptedRefId,
-        f.recipient.principal
-      )
-    ).toHaveLength(1)
 
     await breakAncestry()
     expect(
@@ -457,14 +396,6 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
         f.recipient.principal
       )
     ).toBeNull()
-    await expect(
-      listContentReplicasForUser(
-        connection.db,
-        f.workspace.id,
-        encryptedRefId,
-        f.recipient.principal
-      )
-    ).rejects.toThrow('Content replica unavailable')
     const hidden = [anchor.id, bareB.id, bareC.id, rootedAtBareB.id, encryptedBareReply.id]
     for (const messageId of hidden)
       await expect(
@@ -488,7 +419,6 @@ describe.skipIf(!url)('message reference ancestry visibility', () => {
     await expect(
       getMessageForUser(connection.db, f.workspace.id, bareC.id, f.recipient.principal)
     ).rejects.toThrow('Message unavailable')
-    expect(replica.outcome).toBe('created')
   }, 30_000)
 
   test('events withhold bare replies once their ancestry breaks', async () => {

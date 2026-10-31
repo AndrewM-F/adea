@@ -26,12 +26,7 @@ import {
 } from '../../src/migration-snapshot-capture'
 import { compareMigrationSnapshots } from '../../src/migration-snapshot-comparator'
 import { NativeSessionInventoryError } from '../../src/native-session-inventory'
-import {
-  artifactReferenceGrants,
-  contentRefs,
-  contentReplicas,
-  runtimeNodes,
-} from '../../src/schema'
+import { artifactReferenceGrants, runtimeNodes } from '../../src/schema'
 import { createWorkspaceWithOwner } from '../../src/workspaces'
 
 /**
@@ -158,43 +153,6 @@ async function seedRuntimeNode(workspaceId: string, ownerUserId: string) {
   return node
 }
 
-async function seedReplica(workspaceId: string) {
-  // Unpadded base64url with canonical tail bits; the sealed bytes never
-  // travel in a snapshot.
-  const nonce = crypto.randomUUID().replaceAll('-', '').slice(0, 16)
-  const ciphertext = 'A'.repeat(24)
-  const [contentRef] = await database()
-    .insert(contentRefs)
-    .values({
-      availability: 'available',
-      contentType: 'private_field',
-      digestSha256: CHECKSUM,
-      keyVersion: 1,
-      schemaVersion: 1,
-      sensitivity: 'sensitive',
-      storagePolicy: 'local_authority',
-      synchronizationPolicy: 'agent_hq_e2ee_sync',
-      workspaceId,
-    })
-    .returning()
-  const [replica] = await database()
-    .insert(contentReplicas)
-    .values({
-      availability: 'available',
-      ciphertext,
-      contentRefId: contentRef.id,
-      digestSha256: CHECKSUM,
-      keyEpochId: crypto.randomUUID(),
-      nonce,
-      replicaKind: 'agent_hq_e2ee_sync',
-      revision: 1,
-      schemaVersion: 1,
-      workspaceId,
-    })
-    .returning()
-  return { ciphertext, nonce, replica }
-}
-
 function attempt(attemptNo: number, runtimeNodeId: string): MigrationSnapshotRecord {
   return {
     attempt: attemptNo,
@@ -277,13 +235,11 @@ describe.skipIf(!provisioningUrl)('migration snapshot capture domains', () => {
   test('inventories the added families from owned rows; unsupported and absent domains stay explicit', async () => {
     const { artifact, destination, grantId, owner, source } = await seedGrant()
     const node = await seedRuntimeNode(source.id, owner.userId)
-    const { ciphertext, nonce, replica } = await seedReplica(source.id)
 
     const result = await captureMigrationSnapshot(database(), {
       identity: identity('snapshot-domains'),
       requestedDomains: [
         'artifactReferenceGrants',
-        'contentReplicas',
         'leadTurnRuntime',
         'nativeSessions',
         'runtimeNodes',
@@ -313,24 +269,6 @@ describe.skipIf(!provisioningUrl)('migration snapshot capture domains', () => {
       softwareVersion: '1.0.0',
       workspaceId: source.id,
     })
-    expect(result.document.sections.contentReplicas?.records).toContainEqual({
-      availability: 'available',
-      contentRefId: replica.contentRefId,
-      deleted: false,
-      digestSha256: CHECKSUM,
-      family: 'contentReplicas',
-      replicaId: replica.id,
-      replicaKind: 'agent_hq_e2ee_sync',
-      revision: 1,
-      schemaVersion: 1,
-      workspaceId: source.id,
-    })
-    // Retained replicas travel as metadata only: the sealed bytes and nonce
-    // are never part of the snapshot document.
-    const serialized = JSON.stringify(result.document)
-    expect(serialized).not.toContain(ciphertext)
-    expect(serialized).not.toContain(nonce)
-
     // Supported durable families are present even when the owned database has
     // no rows for them; native sessions are not owned here and stay unknown.
     expect(result.document.sections.leadTurnRuntime?.records).toEqual([])
@@ -391,7 +329,7 @@ describe.skipIf(!provisioningUrl)('migration snapshot capture domains', () => {
     // Exact source/profile/time provenance: identity carries exactly the
     // pinned profile version, rehearsal/source and snapshot id.
     expect(first.document.identity).toEqual({
-      formatVersion: 3,
+      formatVersion: 4,
       rehearsalId: 'rehearsal-domains',
       snapshotId: 'snapshot-repeat',
       source: 'integration',
@@ -407,8 +345,7 @@ describe.skipIf(!provisioningUrl)('migration snapshot capture domains', () => {
       name: 'Snapshot domains third audience',
       owner: thirdOwner,
     })
-    const { replica } = await seedReplica(source.id)
-    const domains = ['artifactReferenceGrants', 'contentReplicas'] as const
+    const domains = ['artifactReferenceGrants'] as const
     const before = await captureMigrationSnapshot(database(), {
       identity: identity('snapshot-mutations'),
       requestedDomains: [...domains],
@@ -563,28 +500,6 @@ describe.skipIf(!provisioningUrl)('migration snapshot capture domains', () => {
         stableId: grantId,
       })
     )
-
-    // Retained replicas drift by digest the same way.
-    await database()
-      .update(contentReplicas)
-      .set({ digestSha256: OTHER_CHECKSUM })
-      .where(eq(contentReplicas.id, replica.id))
-    const replicaAfter = await captureMigrationSnapshot(database(), {
-      identity: identity('snapshot-mutations'),
-      requestedDomains: [...domains],
-    })
-    const replicaComparison = compareMigrationSnapshots({
-      after: replicaAfter.document,
-      before: before.document,
-    })
-    expect(replicaComparison.findings).toContainEqual(
-      expect.objectContaining({
-        detail: expect.objectContaining({ field: 'digestSha256' }),
-        family: 'contentReplicas',
-        findingClass: 'digest_drift',
-        stableId: replica.id,
-      })
-    )
   })
 
   test('captures the persisted grant expiry verbatim and detects expiry-only authorization drift', async () => {
@@ -685,7 +600,7 @@ describe.skipIf(!provisioningUrl)('migration snapshot capture domains', () => {
 
   test('the pinned contract still reports active-attempt ownership conflicts and lost read state', async () => {
     const base = {
-      formatVersion: 3 as const,
+      formatVersion: 4 as const,
       rehearsalId: 'rehearsal-domains',
       snapshotId: 'snapshot-contract',
       source: 'integration',

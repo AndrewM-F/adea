@@ -1086,20 +1086,6 @@ describe('migration snapshot comparator', () => {
       groupAudienceGrants: section([audienceGrant()]),
       groupEnlistmentGrants: section([enlistmentGrant()]),
       groupSharingGrants: section([sharingGrant()]),
-      contentReplicas: section([
-        {
-          availability: 'available',
-          contentRefId: 'ref-1',
-          deleted: false,
-          digestSha256: 'b'.repeat(64),
-          family: 'contentReplicas',
-          replicaId: 'rep-1',
-          replicaKind: 'cloud_safe',
-          revision: 1,
-          schemaVersion: 1,
-          workspaceId: 'wsp-1',
-        },
-      ]),
       leadTurnRuntime: section([
         {
           attemptId: 'att-1',
@@ -1420,7 +1406,7 @@ describe('migration snapshot comparator', () => {
     const before = doc(sections, 'snapshot-before')
     for (const drift of [
       { rehearsalId: 'rehearsal-other' },
-      { formatVersion: 4 },
+      { formatVersion: 5 },
       { source: 'other-system' },
     ]) {
       const after = doc(sections)
@@ -1450,15 +1436,15 @@ describe('migration snapshot comparator', () => {
       [legacy, legacy],
     ] as const) {
       expect(() => compareMigrationSnapshots({ before, after })).toThrow(
-        /format incompatible.*version 2 predates version 3/
+        /format incompatible.*version 2 predates version 4/
       )
     }
     const future = Object.freeze({
-      identity: Object.freeze({ ...current.identity, formatVersion: 4 }),
+      identity: Object.freeze({ ...current.identity, formatVersion: 5 }),
       sections: current.sections,
     }) satisfies MigrationSnapshotDocument
     expect(() => compareMigrationSnapshots({ before: current, after: future })).toThrow(
-      /newer than the supported version 3/
+      /newer than the supported version 4/
     )
   })
 

@@ -34,7 +34,6 @@ import {
   channels,
   messages,
   contentRefs,
-  contentReplicas,
   artifacts,
   runtimeNodes,
   runtimeNodeKeys,
@@ -214,17 +213,6 @@ describe.skipIf(!process.env.DATABASE_URL)('permanent workspace deletion', () =>
       decision: 'allowed',
       reason: 'permission_granted',
     })
-    await connection.db.insert(contentReplicas).values({
-      workspaceId,
-      contentRefId: content!.id,
-      replicaKind: 'local_authority',
-      revision: 1,
-      digestSha256: 'a'.repeat(64),
-      schemaVersion: 1,
-      nonce: 'A'.repeat(16),
-      ciphertext: 'A'.repeat(24),
-      availability: 'available',
-    })
     await connection.db.insert(artifacts).values({
       workspaceId,
       taskId: task!.id,
@@ -275,7 +263,6 @@ describe.skipIf(!process.env.DATABASE_URL)('permanent workspace deletion', () =>
       channels,
       messages,
       contentRefs,
-      contentReplicas,
       artifacts,
       runtimeNodes,
       workspaceMemberships,

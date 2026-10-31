@@ -40,8 +40,11 @@
  * Version 3 adds the complete durable legacy-audience quarantine provenance family. A v1 or v2
  * document cannot prove that negative authority and is refused with a typed incompatibility error;
  * it must be recaptured before its comparison can establish equivalence.
+ * Version 4 removes the `contentReplicas` family with the legacy content-replica table (#1868). A v3
+ * document may carry that section, which this contract no longer defines, so it is refused as
+ * incompatible and recaptured rather than read as malformed.
  */
-export const MIGRATION_SNAPSHOT_FORMAT_VERSION = 3
+export const MIGRATION_SNAPSHOT_FORMAT_VERSION = 4
 
 /**
  * Maximum length of any single identifier field, in characters. Identifier
@@ -101,7 +104,6 @@ export const migrationSnapshotFamilies = [
   'channelParticipants',
   'channels',
   'contentRefs',
-  'contentReplicas',
   'events',
   'executionAttempts',
   'groupAdmissions',
@@ -459,20 +461,6 @@ export type GroupSharingGrantSnapshotRecord = Readonly<{
   workspaceId: string
 }>
 
-/** A retained content replica's metadata; ciphertext and nonce never travel. */
-export type ContentReplicaSnapshotRecord = Readonly<{
-  family: 'contentReplicas'
-  availability: string
-  contentRefId: string
-  deleted: boolean
-  digestSha256: string
-  replicaId: string
-  replicaKind: string
-  revision: number
-  schemaVersion: number
-  workspaceId: string
-}>
-
 /**
  * The durable dispatch binding for one lead turn: the mapping from an intent
  * to its execution/attempt and the canonical runtime session it owns.
@@ -572,7 +560,6 @@ export type MigrationSnapshotRecord =
   | ChannelParticipantSnapshotRecord
   | ChannelSnapshotRecord
   | ContentRefSnapshotRecord
-  | ContentReplicaSnapshotRecord
   | EventSnapshotRecord
   | ExecutionAttemptSnapshotRecord
   | GroupAdmissionSnapshotRecord
@@ -1203,24 +1190,6 @@ export function migrationSnapshotRecordIssue(
         check('expiresAt', isNullableTimestamp(record.expiresAt)),
         check('revokedAt', isNullableTimestamp(record.revokedAt)),
         check('revision', isNonNegativeSafeInteger(record.revision) && record.revision > 0),
-      ])
-    case 'contentReplicas':
-      return firstIssue([
-        identifierField('replicaId', record.replicaId),
-        identifierField('workspaceId', record.workspaceId),
-        identifierField('contentRefId', record.contentRefId),
-        check(
-          'replicaKind',
-          typeof record.replicaKind === 'string' && record.replicaKind.length > 0
-        ),
-        check(
-          'availability',
-          typeof record.availability === 'string' && record.availability.length > 0
-        ),
-        check('digestSha256', isDigest(record.digestSha256)),
-        check('revision', isNonNegativeSafeInteger(record.revision)),
-        check('schemaVersion', isNonNegativeSafeInteger(record.schemaVersion)),
-        check('deleted', isBoolean(record.deleted)),
       ])
     case 'leadTurnRuntime':
       return firstIssue([

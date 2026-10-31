@@ -37,7 +37,7 @@ types: `project.visibility_changed`, `project.members_changed` (aggregate `proje
 
 `workspace_events` is append-only product state. Clients synchronize from it and
 recall it after a disconnect; no transport is a source of truth, and no client
-state is authoritative. Channel/Message rows plus ContentRef/ContentReplica
+state is authoritative. Channel/Message rows plus ContentRef
 state remain the canonical conversation history — the event log says _what
 changed_, never the body of a conversation.
 
@@ -236,7 +236,7 @@ replay, exactly as the publication itself is. The replies stay stored; they are 
 current authorization permits, and their watermark is never reset.
 A `replyToMessageId` is independently checked even when no thread root is present. A message that
 references a publication or thread the reader can no longer see is withheld. Direct ContentRef reads
-and encrypted replica reads apply the same current message visibility, so knowing the ContentRef id
+apply the same current message visibility, so knowing the ContentRef id
 does not preserve access after the publication grant is revoked.
 A job publication message also requires current publication authorization for the subscriber: the
 same gates history and delivery apply (the artifact grant, the original actor's source authority, the
@@ -355,7 +355,7 @@ cross-workspace status").
 
 - **Route.** `GET /api/v1/account/summary` resolves the caller with
   `resolveWorkspacePrincipal` and answers `{ workspaces: [{ workspaceId,
-  unreadChannels, mentions }] }` with `cache-control: private, no-store`. No
+unreadChannels, mentions }] }` with `cache-control: private, no-store`. No
   workspace permission is checked: `accountWorkspaceSummaries` starts from the
   caller's own memberships, so a workspace they do not belong to never
   appears, and archived (soft-deleted) workspaces are left out. Rows follow the

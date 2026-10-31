@@ -5,7 +5,6 @@ import { and, eq, sql } from 'drizzle-orm'
 
 import { createArtifact } from '../../src/artifacts'
 import { createContentRef, getContentRefForUser } from '../../src/content-refs'
-import { listContentReplicasForUser } from '../../src/content-replicas'
 import { createDatabase, type DatabaseConnection } from '../../src/connection'
 import {
   createMessage,
@@ -633,9 +632,6 @@ describe.skipIf(!connectionUrl)('workspace sharing', () => {
     expect(
       await getContentRefForUser(connection.db, workspace.id, privateContentId, outsider)
     ).toBeNull()
-    await expect(
-      listContentReplicasForUser(connection.db, workspace.id, privateContentId, outsider)
-    ).rejects.toThrow('Content replica unavailable')
 
     // The outsider sees nothing of the members-only project.
     expect(
