@@ -100,6 +100,8 @@ import { createCredentialVault, type CredentialVault } from './vault'
 import { registerConnectionsRuntime, type ConnectionsRuntime } from './connections/register'
 import { isHarnessAccountFamily } from './connections/store'
 import { createGitRemoteEnvResolver } from './connections/transport-env'
+import { createPiSessionResolver } from './pi-sessions/resolver'
+import type { PiDeviceLocalHost } from '../pi-device/local-credentials'
 
 type DevProviderKind = 'provider' | 'typed_unavailable'
 
@@ -164,6 +166,8 @@ export type CreateDevRuntimeHostInput = {
   scope: { accountId: string; workspaceId: string; runtimeNodeId: string } | undefined
   identity: DesktopIdentityAuthority
   readRemoteChild?: Parameters<typeof registerProjectSessionRuntime>[0]['readRemoteChild']
+  /** This machine's running Pi host, whose sessions Dev reads (read-only) for its own workspace. */
+  piHost?: () => PiDeviceLocalHost | undefined
   /** Required: durable single-use owner-approval authority (M10 #34). */
   approvalVerifier: OwnerApprovalVerifier
   audit?: AuthorityAudit
@@ -404,6 +408,10 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // registry that composes below (the project register comes first, and the
   // hook must not delay or fail the command that just bound the project).
   let repos: ReturnType<typeof registerRepoRuntime> | undefined
+  const piSessions =
+    input.scope && input.piHost
+      ? createPiSessionResolver({ scope: input.scope, host: input.piHost })
+      : undefined
   const projectSession = input.scope
     ? registerProjectSessionRuntime({
         assertSessionInputAvailable: (id) => harness?.checkpoints.assertInputAvailable(id),
@@ -411,6 +419,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         dataDir: input.dataDir,
         scope: input.scope,
         ...(input.readRemoteChild ? { readRemoteChild: input.readRemoteChild } : {}),
+        ...(piSessions ? { piSessions } : {}),
         assertRemoteScopeCurrent: () => input.identity.assertCommandScope(input.scope!),
         ...(input.publish ? { publish: input.publish } : {}),
         validateSessionCreation: (body) => {
@@ -558,6 +567,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
         dataDir: input.dataDir,
         scope: input.scope,
         resolveSession: (runtimeSessionId) => projectSession?.getSession(runtimeSessionId),
+        ...(piSessions ? { piSessions } : {}),
         persistSession: (session, restoreId) => projectSession?.upsertSession(session, restoreId),
         getSessionRestoreCommit: (restoreId) =>
           projectSession?.getCheckpointRestoreCommit(restoreId),

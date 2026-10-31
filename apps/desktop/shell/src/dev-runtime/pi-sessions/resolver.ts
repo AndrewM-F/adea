@@ -1,0 +1,359 @@
+// Resolves this machine's Pi sessions, a lead turn (`pi-lead:<dispatchId>`) or a child job
+// (`ses_…`), from the Pi host's own read API, so Dev can show them read-only. Nothing is copied
+// into the project-session record: every call asks the Pi host again.
+//
+// The host is reached on loopback with a short-lived service assertion signed by this machine's
+// local key (the provider-key path does the same), scoped to `execution:read` and to the one
+// Control Plane workspace the node is paired to. Only the host serving the Dev scope's own
+// workspace is ever asked, so another workspace's sessions are never read.
+//
+// Routes and contracts are runtime-sdk `PiDurableLeadHttpContract.sessions` (operation
+// `pi-durable.lead.sessions`) and `.sessionEvents` (`pi-durable.lead.session-events`). Replies
+// are checked here against those contracts; anything else is refused, never coerced.
+import { randomBytes } from 'node:crypto'
+
+import type {
+  PiRuntimeSession,
+  RuntimeEvent,
+  RuntimeEventHistoryPage,
+  Scope,
+} from '../../../../../../packages/types/src/dev-runtime'
+import {
+  decodeRuntimeEventHistoryPage,
+  decodeRuntimeSession,
+  isPiRuntimeSessionId,
+} from '../../../../../../packages/types/src/dev-runtime'
+import { signPiDeviceAssertion } from '../../pi-device/assertion'
+import { PI_DEVICE_LOCAL_KEY_ID, type PiDeviceLocalHost } from '../../pi-device/local-credentials'
+import { DevAuthorityError } from '../authority'
+
+const SESSIONS_PATH = '/v3/pi-durable/lead-dispatches/sessions'
+const SESSION_EVENTS_PATH = '/v3/pi-durable/lead-dispatches/session-events'
+const CONTRACT_VERSION = Object.freeze({ major: 3, minor: 1 })
+const CREDENTIAL_LIFETIME_MS = 60_000
+const HOST_TIMEOUT_MS = 10_000
+/** `PI_DURABLE_LEAD_EVENTS_MAX_PAGE`. */
+const EVENTS_PAGE_MAX = 256
+/** At most this many host pages are read for one history page (65,536 events). */
+const EVENTS_PAGES_MAX = 256
+const HISTORY_LIMIT_MAX = 500
+/** The history page decoder's bound is 224 KiB; the page is trimmed from its oldest end. */
+const HISTORY_BYTES_MAX = 220 * 1024
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const OPAQUE = (prefix: string) => new RegExp(`^${prefix}_[0-9A-HJKMNP-TV-Z]{26}$`)
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const DISPATCH = /^dispatch_[a-f0-9]{32}$/
+const SEQ = /^[1-9]\d*$/
+
+/** `RuntimeExecutionStateSchema` onto the Dev session lifecycle. */
+const LIFECYCLE: Readonly<Record<string, PiRuntimeSession['lifecycle']>> = {
+  starting: 'preparing',
+  running: 'active',
+  awaiting_input: 'active',
+  cancelling: 'active',
+  completed: 'completed',
+  failed: 'failed',
+  timed_out: 'failed',
+  cancelled: 'cancelled',
+  unknown: 'disconnected',
+}
+
+type PiSessionHistoryRead = Readonly<{
+  beforeSequence?: string
+  cursor?: string
+  limit?: number
+}>
+
+export type PiSessionResolver = Readonly<{
+  /** The session when this workspace's Pi host has it; undefined for any other id. */
+  get(runtimeSessionId: string): Promise<PiRuntimeSession | undefined>
+  /** The newest events before `beforeSequence` (or `cursor`), as a Dev history page. */
+  history(runtimeSessionId: string, read: PiSessionHistoryRead): Promise<RuntimeEventHistoryPage>
+}>
+
+export function createPiSessionResolver(input: {
+  scope: Scope
+  host: () => PiDeviceLocalHost | undefined
+  fetchImpl?: typeof fetch
+  now?: () => number
+}): PiSessionResolver {
+  const doFetch = input.fetchImpl ?? fetch
+  const now = () => input.now?.() ?? Date.now()
+
+  const currentHost = (): PiDeviceLocalHost => {
+    const host = input.host()
+    if (!host || host.workspaceId !== input.scope.workspaceId || !host.ready())
+      throw new DevAuthorityError('unavailable', "this workspace's Pi host is not running")
+    return host
+  }
+
+  const read = async (path: string, operation: string, parameters: Record<string, unknown>) => {
+    const host = currentHost()
+    const at = now()
+    const workspaceId = host.pairing.controlPlaneWorkspaceId
+    const body = {
+      caller: { servicePrincipalId: 'svc_agent-hq' },
+      contractVersion: CONTRACT_VERSION,
+      correlation: { traceId: opaqueId('trc', at) },
+      operation,
+      parameters,
+      requestId: opaqueId('req', at),
+      requestedAt: new Date(at).toISOString(),
+      workspaceId,
+    }
+    const { token } = signPiDeviceAssertion({
+      audience: 'control-plane',
+      keyId: PI_DEVICE_LOCAL_KEY_ID,
+      issuer: host.pairing.assertionIssuer,
+      controlPlaneWorkspaceId: workspaceId,
+      signingKey: host.identity.localServiceKey,
+      scopes: ['execution:read'],
+      now: at,
+      lifetimeMs: CREDENTIAL_LIFETIME_MS,
+    })
+    let response: Response
+    try {
+      response = await doFetch(new URL(path, host.hostOrigin), {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          'x-correlation-id': body.correlation.traceId,
+        },
+        body: JSON.stringify(body),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(HOST_TIMEOUT_MS),
+      })
+    } catch {
+      host.recheck()
+      throw new DevAuthorityError('unavailable', 'the Pi host did not answer')
+    }
+    if (response.status >= 500) host.recheck()
+    const envelope: unknown = await response.json().catch(() => null)
+    if (!isRecord(envelope) || envelope.requestId !== body.requestId)
+      throw new DevAuthorityError('unavailable', 'the Pi host answered out of contract')
+    if (!response.ok) {
+      const code = isRecord(envelope.error) ? envelope.error.code : undefined
+      if (response.status === 404 || code === 'PI_LEAD_MISSING')
+        throw new DevAuthorityError('not_found', 'Pi session not found')
+      throw new DevAuthorityError('unavailable', 'the Pi host refused the session read')
+    }
+    if (!isRecord(envelope.data))
+      throw new DevAuthorityError('unavailable', 'the Pi host answered out of contract')
+    return envelope.data
+  }
+
+  const get = async (runtimeSessionId: string): Promise<PiRuntimeSession | undefined> => {
+    if (!isPiRuntimeSessionId(runtimeSessionId)) return undefined
+    const data = await read(SESSIONS_PATH, 'pi-durable.lead.sessions', {
+      runtimeSessionId,
+      limit: 1,
+    })
+    const sessions = data.sessions
+    if (!Array.isArray(sessions) || sessions.length > 1 || data.next !== undefined)
+      throw new DevAuthorityError('unavailable', 'the Pi host answered out of contract')
+    if (sessions.length === 0) return undefined
+    return project(sessions[0], runtimeSessionId, input.scope)
+  }
+
+  const history = async (
+    runtimeSessionId: string,
+    request: PiSessionHistoryRead
+  ): Promise<RuntimeEventHistoryPage> => {
+    const session = await get(runtimeSessionId)
+    if (!session) throw new DevAuthorityError('not_found', 'Pi session not found')
+    const limit = request.limit ?? HISTORY_LIMIT_MAX
+    const boundary = request.cursor ?? request.beforeSequence
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > HISTORY_LIMIT_MAX ||
+      (boundary !== undefined && !SEQ.test(boundary))
+    )
+      throw new DevAuthorityError('invalid_state', 'history window is invalid')
+    const before = boundary === undefined ? undefined : Number(boundary)
+    if (before !== undefined && !Number.isSafeInteger(before))
+      throw new DevAuthorityError('invalid_state', 'history window is invalid')
+    // The host pages forward from the start; the newest `limit` events before the boundary are kept.
+    let window: RuntimeEvent[] = []
+    let afterSeq = 0
+    for (let page = 0; ; page += 1) {
+      if (page >= EVENTS_PAGES_MAX)
+        throw new DevAuthorityError('limit_exceeded', 'Pi session transcript is too long to page')
+      if (before !== undefined && afterSeq + 1 >= before) break
+      const data = await read(SESSION_EVENTS_PATH, 'pi-durable.lead.session-events', {
+        runtimeSessionId,
+        afterSeq,
+        waitMs: 0,
+        limit: EVENTS_PAGE_MAX,
+      })
+      const events = eventsOf(data, runtimeSessionId, afterSeq)
+      if (events.length === 0) break
+      for (const event of events)
+        if (before === undefined || Number(event.seq) < before) window.push(event)
+      if (window.length > limit) window = window.slice(window.length - limit)
+      afterSeq += events.length
+    }
+    const last = afterSeq
+    const beforeSequence = String(before === undefined ? last + 1 : Math.min(before, last + 1))
+    if (last === 0)
+      return decodePage({
+        runtimeSessionId,
+        generation: 1,
+        beforeSequence,
+        retainedFromSequence: null,
+        retainedThroughSequence: null,
+        historyStart: 'unavailable',
+        items: [],
+      })
+    while (window.length > 1 && utf8Bytes(JSON.stringify(window)) > HISTORY_BYTES_MAX)
+      window = window.slice(1)
+    const first = window[0]?.seq
+    return decodePage({
+      runtimeSessionId,
+      generation: 1,
+      beforeSequence,
+      retainedFromSequence: '1',
+      retainedThroughSequence: String(last),
+      historyStart: 'generation_start',
+      items: window,
+      ...(first !== undefined && first !== '1' ? { nextCursor: first } : {}),
+    })
+  }
+
+  return Object.freeze({ get, history })
+}
+
+/** One `PiDurableSessionSchema` item as a Dev session in this scope. */
+function project(value: unknown, runtimeSessionId: string, scope: Scope): PiRuntimeSession {
+  const refuse = () => {
+    throw new DevAuthorityError('unavailable', 'the Pi host answered out of contract')
+  }
+  if (!isRecord(value)) return refuse()
+  const keys = Object.keys(value)
+  const allowed = [
+    'runtimeSessionId',
+    'role',
+    'dispatchId',
+    'intentId',
+    'delegationId',
+    'executionId',
+    'attemptId',
+    'state',
+    'startedAt',
+    'updatedAt',
+  ]
+  if (keys.some((key) => !allowed.includes(key))) refuse()
+  const { role, dispatchId, intentId, delegationId, executionId, attemptId, state } = value
+  const lifecycle = typeof state === 'string' ? LIFECYCLE[state] : undefined
+  if (
+    value.runtimeSessionId !== runtimeSessionId ||
+    (role !== 'lead' && role !== 'child') ||
+    typeof dispatchId !== 'string' ||
+    !DISPATCH.test(dispatchId) ||
+    typeof intentId !== 'string' ||
+    !UUID.test(intentId) ||
+    typeof executionId !== 'string' ||
+    !OPAQUE('exe').test(executionId) ||
+    typeof attemptId !== 'string' ||
+    !OPAQUE('att').test(attemptId) ||
+    (delegationId !== undefined &&
+      (typeof delegationId !== 'string' || !OPAQUE('dlg').test(delegationId))) ||
+    !lifecycle ||
+    !isInstant(value.startedAt) ||
+    !isInstant(value.updatedAt)
+  )
+    return refuse()
+  const session: PiRuntimeSession = {
+    kind: 'pi_durable',
+    id: runtimeSessionId,
+    scope: { ...scope },
+    lifecycle,
+    archived: false,
+    projection: 'pi_journal',
+    generation: 1,
+    version: 1,
+    pi: {
+      role,
+      dispatchId,
+      intentId,
+      ...(typeof delegationId === 'string' ? { delegationId } : {}),
+      executionId,
+      attemptId,
+      startedAt: value.startedAt as string,
+      updatedAt: value.updatedAt as string,
+    },
+  }
+  try {
+    decodeRuntimeSession(session)
+  } catch {
+    return refuse()
+  }
+  return session
+}
+
+/** One `PiDurableSessionEventsResponseSchema` page: contiguous seqs of this session after `afterSeq`. */
+function eventsOf(
+  data: Record<string, unknown>,
+  runtimeSessionId: string,
+  afterSeq: number
+): RuntimeEvent[] {
+  const events = data.events
+  if (
+    data.contractVersion !== 1 ||
+    data.runtimeSessionId !== runtimeSessionId ||
+    typeof data.complete !== 'boolean' ||
+    !Array.isArray(events) ||
+    events.length > EVENTS_PAGE_MAX ||
+    data.nextSeq !== afterSeq + events.length
+  )
+    throw new DevAuthorityError('unavailable', 'the Pi host answered out of contract')
+  return events.map((event, index) => {
+    if (
+      !isRecord(event) ||
+      event.runtimeSessionId !== runtimeSessionId ||
+      event.generation !== 1 ||
+      event.seq !== String(afterSeq + index + 1)
+    )
+      throw new DevAuthorityError('unavailable', 'the Pi host answered out of contract')
+    // A private body is never a transcript projection: it is withheld to its envelope.
+    return (
+      event.classification === 'credential' || event.classification === 'restricted_local'
+        ? { ...event, payload: {} }
+        : event
+    ) as RuntimeEvent
+  })
+}
+
+function decodePage(page: RuntimeEventHistoryPage): RuntimeEventHistoryPage {
+  try {
+    return decodeRuntimeEventHistoryPage(page)
+  } catch {
+    throw new DevAuthorityError('unavailable', 'the Pi session transcript is out of contract')
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isInstant(value: unknown): value is string {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value))
+}
+
+function utf8Bytes(text: string): number {
+  return new TextEncoder().encode(text).byteLength
+}
+
+/** `<prefix>_<ULID>` in the Control Plane identifier grammar. */
+function opaqueId(prefix: string, at: number): string {
+  let time = Math.max(0, Math.floor(at))
+  let timePart = ''
+  for (let index = 0; index < 10; index += 1) {
+    timePart = CROCKFORD[time % 32] + timePart
+    time = Math.floor(time / 32)
+  }
+  let randomPart = ''
+  for (const byte of randomBytes(16)) randomPart += CROCKFORD[byte & 31]
+  return `${prefix}_${timePart}${randomPart}`
+}

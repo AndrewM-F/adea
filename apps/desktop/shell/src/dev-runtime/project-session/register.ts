@@ -19,7 +19,9 @@ import type {
 import {
   decodeRuntimeSession,
   devOperationDecoders,
+  isPiRuntimeSessionId,
 } from '../../../../../../packages/types/src/dev-runtime'
+import type { PiSessionResolver } from '../pi-sessions/resolver'
 import type { ChannelAuthority, DevCommandHandler } from '../channel/authority'
 import { DevAuthorityError } from '../authority'
 import { createDurableSqliteStore } from '../host-store'
@@ -462,6 +464,8 @@ export function registerProjectSessionRuntime(input: {
   }) => Promise<{ workspaceId: string; remote: RemoteRuntimeSession['remote'] }>
   /** Rechecks the active host identity after each network await. */
   assertRemoteScopeCurrent?: () => void
+  /** This workspace's Pi sessions, resolved from the Pi host on each read; never stored here. */
+  piSessions?: PiSessionResolver
   /** Shell event bus; session changes publish so Chat and Dev share them. */
   publish?: (event: string, payload: unknown) => void
   /** Fail-closed creation hook: the composition proves the worktree exists
@@ -634,10 +638,18 @@ export function registerProjectSessionRuntime(input: {
   }
 
   const findSession = (id: string): LocalRuntimeSession => {
+    if (isPiRuntimeSessionId(id))
+      throw devError('capability_unavailable', 'Pi sessions are read-only here')
     const session = record.sessions.find((entry) => entry.id === id)
     if (!session || session.kind === 'control_plane_remote')
       throw new DevAuthorityError('not_found', `local runtime session ${id} is unknown`)
     return session
+  }
+
+  const requirePiSessions = (): PiSessionResolver => {
+    if (!input.piSessions)
+      throw new DevAuthorityError('unavailable', 'Pi sessions are not available on this host')
+    return input.piSessions
   }
 
   function publishSession(session: AnyRuntimeSession, kind: string): void {
@@ -1156,6 +1168,15 @@ export function registerProjectSessionRuntime(input: {
       ) {
         throw new DevAuthorityError('invalid_state', 'session list pagination is invalid')
       }
+      // A Pi session belongs to the workspace, not a project: it is listed only when named.
+      if (body.runtimeSessionId !== undefined && isPiRuntimeSessionId(body.runtimeSessionId)) {
+        if (body.projectId !== undefined || body.worktreeId !== undefined || body.archived === true)
+          return page([])
+        if (body.cursor !== undefined && body.cursor >= body.runtimeSessionId) return page([])
+        return requirePiSessions()
+          .get(body.runtimeSessionId)
+          .then((session) => page(session ? [session] : []))
+      }
       const matching = record.sessions
         .filter((entry): entry is LocalRuntimeSession => entry.kind !== 'control_plane_remote')
         .filter(
@@ -1175,7 +1196,15 @@ export function registerProjectSessionRuntime(input: {
     },
     'dev.session.get': (command) => {
       requireScope(command, input.scope)
-      return findSession((command.body as { runtimeSessionId: string }).runtimeSessionId)
+      const runtimeSessionId = (command.body as { runtimeSessionId: string }).runtimeSessionId
+      if (isPiRuntimeSessionId(runtimeSessionId))
+        return requirePiSessions()
+          .get(runtimeSessionId)
+          .then((session) => {
+            if (!session) throw new DevAuthorityError('not_found', 'Pi session not found')
+            return session
+          })
+      return findSession(runtimeSessionId)
     },
     'dev.session.archive': (command) => {
       requireScope(command, input.scope)
@@ -1237,6 +1266,8 @@ export function registerProjectSessionRuntime(input: {
     'dev.session.transferInput': (command) => {
       requireScope(command, input.scope)
       const body = devOperationDecoders['dev.session.transferInput'].request(command.body)
+      if (isPiRuntimeSessionId(body.runtimeSessionId as string))
+        throw devError('capability_unavailable', 'Pi sessions do not accept local input')
       const session = record.sessions.find(
         (entry) => entry.id === (body.runtimeSessionId as string)
       )

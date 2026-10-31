@@ -580,6 +580,8 @@ function composeHost(scope = identity.currentScope()): {
             }
           },
         }),
+        // Pi lead and child sessions, read-only, from this workspace's own Pi host.
+        piHost: () => piDevice.localHost(),
         approvalVerifier,
         memory: memoryStore,
         runtimeRoot: join(DATA_DIR, 'dev-runtime', 'runtime'),

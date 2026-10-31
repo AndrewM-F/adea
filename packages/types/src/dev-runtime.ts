@@ -980,6 +980,38 @@ export type RemoteRuntimeSession = Readonly<{
 export type RuntimeSession = LocalRuntimeSession
 export type AnyRuntimeSession = LocalRuntimeSession | RemoteRuntimeSession
 
+/**
+ * A Pi lead turn (`pi-lead:<dispatchId>`) or child job (`ses_…`) run by this machine's Pi host.
+ * It belongs to the workspace, not a project, and is read-only: the host resolves it from the
+ * Pi host's session read on every call and never stores it.
+ */
+export type PiRuntimeSession = Readonly<{
+  kind: 'pi_durable'
+  id: string
+  scope: Scope
+  lifecycle: LocalRuntimeSession['lifecycle']
+  archived: false
+  projection: 'pi_journal'
+  generation: 1
+  version: 1
+  pi: Readonly<{
+    role: 'lead' | 'child'
+    dispatchId: string
+    intentId: string
+    delegationId?: string
+    executionId: string
+    attemptId: string
+    startedAt: string
+    updatedAt: string
+  }>
+}>
+
+/** The Pi host's session id grammar (runtime-sdk `PiDurableSessionIdSchema`). */
+export const PI_RUNTIME_SESSION_ID_PATTERN =
+  /^(?:pi-lead:dispatch_[a-f0-9]{32}|ses_[0-9A-HJKMNP-TV-Z]{26})$/
+
+export const isPiRuntimeSessionId = (id: string): boolean => PI_RUNTIME_SESSION_ID_PATTERN.test(id)
+
 export type Project = Readonly<{
   id: string
   scope: Scope
@@ -4521,8 +4553,62 @@ export function decodeProjectScanPage(value: unknown): ProjectScanPage {
   return value as ProjectScanPage
 }
 
-export function decodeRuntimeSession(value: unknown, path = 'runtimeSession'): AnyRuntimeSession {
+function decodePiRuntimeSession(item: Record<string, unknown>, path: string): PiRuntimeSession {
+  exactKeys(
+    item,
+    ['kind', 'id', 'scope', 'lifecycle', 'archived', 'projection', 'generation', 'version', 'pi'],
+    [],
+    path
+  )
+  const id = stringValue(item.id, `${path}.id`, 1, 256)
+  if (!PI_RUNTIME_SESSION_ID_PATTERN.test(id)) fail(`${path}.id`, 'invalid Pi session id')
+  decodeScope(item.scope, `${path}.scope`)
+  literal(
+    item.lifecycle,
+    ['preparing', 'ready', 'active', 'disconnected', 'completed', 'failed', 'cancelled'],
+    `${path}.lifecycle`
+  )
+  if (item.archived !== false) fail(`${path}.archived`, 'expected false')
+  literal(item.projection, ['pi_journal'], `${path}.projection`)
+  if (item.generation !== 1) fail(`${path}.generation`, 'expected 1')
+  if (item.version !== 1) fail(`${path}.version`, 'expected 1')
+  const pi = record(item.pi, `${path}.pi`)
+  exactKeys(
+    pi,
+    ['role', 'dispatchId', 'intentId', 'executionId', 'attemptId', 'startedAt', 'updatedAt'],
+    ['delegationId'],
+    `${path}.pi`
+  )
+  literal(pi.role, ['lead', 'child'], `${path}.pi.role`)
+  if (!/^dispatch_[a-f0-9]{32}$/.test(stringValue(pi.dispatchId, `${path}.pi.dispatchId`)))
+    fail(`${path}.pi.dispatchId`, 'invalid dispatch id')
+  if (!uuidPattern.test(stringValue(pi.intentId, `${path}.pi.intentId`)))
+    fail(`${path}.pi.intentId`, 'expected lowercase UUID')
+  for (const [key, prefix] of [
+    ['executionId', 'exe'],
+    ['attemptId', 'att'],
+    ...(pi.delegationId === undefined ? [] : [['delegationId', 'dlg'] as const]),
+  ] as const)
+    if (
+      !new RegExp(`^${prefix}_[0-9A-HJKMNP-TV-Z]{26}$`).test(
+        stringValue(pi[key], `${path}.pi.${key}`)
+      )
+    )
+      fail(`${path}.pi.${key}`, 'invalid control-plane identity')
+  timestamp(pi.startedAt, `${path}.pi.startedAt`)
+  timestamp(pi.updatedAt, `${path}.pi.updatedAt`)
+  const lead = id === `pi-lead:${pi.dispatchId as string}`
+  if ((pi.role === 'lead') !== lead || (pi.role === 'lead') !== (pi.delegationId === undefined))
+    fail(`${path}.pi`, 'a lead session is its dispatch; a child session names its delegation')
+  return item as PiRuntimeSession
+}
+
+export function decodeRuntimeSession(
+  value: unknown,
+  path = 'runtimeSession'
+): AnyRuntimeSession | PiRuntimeSession {
   const item = record(value, path)
+  if (item.kind === 'pi_durable') return decodePiRuntimeSession(item, path)
   if (item.kind === 'control_plane_remote') {
     exactKeys(
       item,

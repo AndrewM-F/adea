@@ -1347,7 +1347,7 @@
     "dev.session.list": {
       "capabilities": ["dev.session.read"],
       "resource": null,
-      "body": "{ projectId?: string; worktreeId?: string; archived?: boolean; cursor?: string; limit?: integer(1..500) }",
+      "body": "{ runtimeSessionId?: string(1..256); projectId?: string; worktreeId?: string; archived?: boolean; cursor?: string; limit?: integer(1..500) }",
       "reply": "Page<RuntimeSession>"
     },
     "dev.session.restoreCheckpoint": {

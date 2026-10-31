@@ -1521,7 +1521,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.session.list': {
-    body: '{ projectId?: string; worktreeId?: string; archived?: boolean; cursor?: string; limit?: integer(1..500) }',
+    body: '{ runtimeSessionId?: string(1..256); projectId?: string; worktreeId?: string; archived?: boolean; cursor?: string; limit?: integer(1..500) }',
     capabilities: ['dev.session.read'],
     reply: 'Page<RuntimeSession>',
     resource: null,

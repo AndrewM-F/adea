@@ -246,7 +246,8 @@ describe('signed native session inventory with the SQLite register', () => {
         { limit: 1.5 },
         { limit: '2' },
         { cursor: 1 },
-        { runtimeSessionId: session.id },
+        { runtimeSessionId: '' },
+        { runtimeSessionId: 'x'.repeat(257) },
       ]) {
         expectRefused(
           await world.authority.execute(signedList(identity, body), { trusted: true }),

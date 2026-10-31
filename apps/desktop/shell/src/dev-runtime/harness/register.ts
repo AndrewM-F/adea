@@ -47,10 +47,16 @@ import type {
   ManagedPiStatus,
   MemoryProposalReceipt,
   RuntimeEvent,
+  RuntimeEventHistoryPage,
   RuntimeSession,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
-import { devOperationDecoders, encodeCbor } from '../../../../../../packages/types/src/dev-runtime'
+import {
+  devOperationDecoders,
+  encodeCbor,
+  isPiRuntimeSessionId,
+} from '../../../../../../packages/types/src/dev-runtime'
+import type { PiSessionResolver } from '../pi-sessions/resolver'
 import {
   createAcpLane,
   type AcpLane,
@@ -87,6 +93,8 @@ export type HarnessRuntimeInput = {
   dataDir: string
   /** Canonical RuntimeSession resolution (project/session projection). */
   resolveSession: (runtimeSessionId: string) => RuntimeSession | undefined
+  /** This workspace's Pi sessions: read-only, history only, resolved from the Pi host. */
+  piSessions?: PiSessionResolver
   /** Persists canonical session mutations so both views observe them. */
   persistSession: (session: RuntimeSession, checkpointRestoreId?: string) => void
   getSessionRestoreCommit?: Parameters<
@@ -347,6 +355,9 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   }
 
   function resolveSessionOrThrow(runtimeSessionId: string): RuntimeSession {
+    // A Pi session is read through dev.session.history only; nothing here acts on it.
+    if (isPiRuntimeSessionId(runtimeSessionId))
+      throw devError('capability_unavailable', 'Pi sessions are read-only here')
     const session = input.resolveSession(runtimeSessionId)
     if (!session) throw devError('not_found', 'runtime session not found')
     if (!sameScope(session.scope, input.scope)) {
@@ -378,6 +389,33 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     if (session.generation !== (body.expectedGeneration as number)) {
       throw devError('stale_generation', 'runtime session generation conflict')
     }
+  }
+
+  /** A Pi session's transcript from the Pi host, bound to its id at generation 1 like any other. */
+  async function readPiSessionHistory(
+    command: DevCommand,
+    body: Readonly<Record<string, unknown>>
+  ): Promise<RuntimeEventHistoryPage> {
+    if (!input.piSessions)
+      throw devError('capability_unavailable', 'Pi sessions are not available on this host', true)
+    const runtimeSessionId = body.runtimeSessionId as string
+    const resource = command.resource
+    if (
+      !resource ||
+      resource.kind !== 'runtime_session' ||
+      resource.id !== runtimeSessionId ||
+      resource.generation !== 1
+    )
+      throw devError('identity_mismatch', 'resource binding does not name this Pi session')
+    if (body.expectedGeneration !== 1)
+      throw devError('stale_generation', 'runtime session generation conflict')
+    return input.piSessions.history(runtimeSessionId, {
+      ...(body.beforeSequence !== undefined
+        ? { beforeSequence: body.beforeSequence as string }
+        : {}),
+      ...(body.cursor !== undefined ? { cursor: body.cursor as string } : {}),
+      ...(body.limit !== undefined ? { limit: body.limit as number } : {}),
+    })
   }
 
   function requireLaunchableSession(session: RuntimeSession): void {
@@ -1771,6 +1809,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     'dev.session.history': (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.session.history'].request(command.body)
+      if (isPiRuntimeSessionId(body.runtimeSessionId as string))
+        return readPiSessionHistory(command, body)
       const session = resolveSessionOrThrow(body.runtimeSessionId as string)
       requireSessionResource(command, session)
       requireGeneration(command, session)
