@@ -106,6 +106,7 @@
       "name": "@adea-ai/app-core",
       "version": "0.112.0",
       "dependencies": {
+        "@adea-ai/api-client": "workspace:*",
         "@adea-ai/types": "workspace:*",
       },
     },

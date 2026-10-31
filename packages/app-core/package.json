@@ -15,6 +15,11 @@
       "types": "./dist/workspace-scene.d.ts",
       "development": "./src/workspace-scene.ts",
       "import": "./dist/workspace-scene.js"
+    },
+    "./scene-graph": {
+      "types": "./dist/scene-graph/index.d.ts",
+      "development": "./src/scene-graph/index.ts",
+      "import": "./dist/scene-graph/index.js"
     }
   },
   "scripts": {
@@ -25,6 +30,7 @@
     "typecheck": "bun check -p tsconfig.json"
   },
   "dependencies": {
+    "@adea-ai/api-client": "workspace:*",
     "@adea-ai/types": "workspace:*"
   }
 }
