@@ -16,6 +16,7 @@ import {
   ELECTROBUN_SOURCE_COMMIT,
   ELECTROBUN_VERSION,
   ZIG_VERSION,
+  ZIG_WINDOWS_TARGET,
   assertWindowsX64GuiExecutable,
   buildPatchedWindowsInstaller,
   downloadPinnedZig,
@@ -375,6 +376,16 @@ describe('Windows Electrobun extractor source build', () => {
     expect(fake.commands[testIndex]!.env?.ELECTROBUN_WINDOWS_SHORTCUT_TEST_HELPER).toBe(
       helperArgs[helperArgs.indexOf('-o') + 1]
     )
+    // Every Windows binary targets a baseline CPU, never the build runner's own.
+    expect(helperArgs).toEqual(
+      expect.arrayContaining(['-target', 'x86_64-windows-gnu', '-mcpu=x86_64_v2'])
+    )
+    const zigBuilds = fake.commands.filter(
+      ({ command, args }) => command.endsWith('zig.exe') && args[0] === 'build'
+    )
+    expect(zigBuilds).toHaveLength(2)
+    for (const { args } of zigBuilds)
+      expect(args).toEqual(expect.arrayContaining(ZIG_WINDOWS_TARGET))
     expect(
       fake.commands.some(({ command, args }) => command === 'bun' && args.includes('--env=stable'))
     ).toBe(true)

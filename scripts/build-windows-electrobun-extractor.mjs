@@ -25,6 +25,11 @@ export const ELECTROBUN_SOURCE_COMMIT = 'd06abc9edf0b4e55116129cabbfe17bf89e1179
 // The Zig release Electrobun 2.0.5 builds with (its src/shared/build-dependencies.ts),
 // with the archive's SHA-256 and size from ziglang.org's download index.
 export const ZIG_VERSION = '0.17.0'
+// Zig builds for the build runner's own CPU unless told otherwise, and some hosted
+// Windows runners have AVX-512 while others do not. A native build then dies with
+// STATUS_ILLEGAL_INSTRUCTION (exit 29) on the qualifying runner, so every Windows
+// binary targets a fixed baseline instead.
+export const ZIG_WINDOWS_TARGET = ['-Dtarget=x86_64-windows-gnu', '-Dcpu=x86_64_v2']
 const ZIG_WINDOWS_X64_URL = 'https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip'
 const ZIG_WINDOWS_X64_SHA256 = 'b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428'
 const ZIG_WINDOWS_X64_SIZE = 100_268_137
@@ -285,6 +290,9 @@ export async function buildPatchedWindowsInstaller({
       zig,
       [
         'cc',
+        '-target',
+        'x86_64-windows-gnu',
+        '-mcpu=x86_64_v2',
         '-O2',
         '-municode',
         '-DELECTROBUN_WINDOWS_SHORTCUT_TESTING=1',
@@ -300,12 +308,15 @@ export async function buildPatchedWindowsInstaller({
     if (!existsSync(shortcutTestHelper))
       throw new Error('Windows shortcut test helper was not built')
     startStage('shortcut-tests')
-    runCommand(zig, ['build', 'test', '-Doptimize=ReleaseFast'], {
+    runCommand(zig, ['build', 'test', '-Doptimize=ReleaseFast', ...ZIG_WINDOWS_TARGET], {
       cwd: extractorRoot,
       env: { ...zigEnv, ELECTROBUN_WINDOWS_SHORTCUT_TEST_HELPER: shortcutTestHelper },
     })
     startStage('extractor-build')
-    runCommand(zig, ['build', '-Doptimize=ReleaseFast'], { cwd: extractorRoot, env: zigEnv })
+    runCommand(zig, ['build', '-Doptimize=ReleaseFast', ...ZIG_WINDOWS_TARGET], {
+      cwd: extractorRoot,
+      env: zigEnv,
+    })
     const builtExtractor = join(extractorRoot, 'zig-out', 'bin', 'extractor.exe')
     assertWindowsX64GuiExecutable(readFileSync(builtExtractor))
 
