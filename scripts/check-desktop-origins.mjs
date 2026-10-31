@@ -36,6 +36,7 @@ const SKIP_DIRECTORIES = new Set([
   'node_modules',
   'dist',
   'dist-desktop',
+  'dist-cli',
   '.hutch',
   'build',
   'artifacts',

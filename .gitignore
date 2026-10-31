@@ -32,6 +32,7 @@ target/
 
 # Build and test output
 dist/
+dist-cli/
 build/
 out/
 coverage/

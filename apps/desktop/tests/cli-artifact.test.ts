@@ -1,0 +1,112 @@
+// The `adea` CLI artifact (apps/desktop/scripts/cli.mjs): its layout, its manifest, and that the
+// installed launcher runs the bundled CLI on the bundled runtime, from any working directory and
+// through a symlink on PATH.
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { buildCliArtifact, cliArtifactName, cliLauncher } from '../scripts/cli.mjs'
+
+const scratch = mkdtempSync(join(tmpdir(), 'adea-cli-artifact-'))
+let root = ''
+
+/** Stands in for the pinned download: the artifact carries whatever the stage step kept. */
+async function stageFakePiHost({ directory }: { directory: string }) {
+  mkdirSync(directory, { recursive: true })
+  const path = join(directory, 'pi-host.js')
+  writeFileSync(path, 'console.log("pi-host")\n')
+  return path
+}
+
+beforeAll(async () => {
+  root = await buildCliArtifact({
+    outDir: join(scratch, 'out'),
+    env: { PATH: process.env.PATH, HOME: process.env.HOME },
+    stagePiHost: stageFakePiHost,
+  })
+}, 120_000)
+
+afterAll(() => rmSync(scratch, { recursive: true, force: true }))
+
+function run(launcher: string, args: string[], cwd = tmpdir()) {
+  return spawnSync(launcher, args, {
+    cwd,
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH ?? '', ADEA_DATA_DIR: join(scratch, 'data') },
+  })
+}
+
+describe('adea CLI artifact', () => {
+  test('is named for its version and platform, and never for an unsupported one', () => {
+    expect(cliArtifactName('1.2.3', 'linux', 'arm64')).toBe('adea-1.2.3-linux-arm64')
+    expect(cliArtifactName('1.2.3', 'darwin', 'arm64')).toBe('adea-1.2.3-macos-arm64')
+    expect(cliArtifactName('1.2.3', 'win32', 'x64')).toBe('adea-1.2.3-windows-x64')
+    expect(() => cliArtifactName('1.2.3', 'aix', 'ppc64')).toThrow(/no artifact/)
+    expect(cliLauncher('win32')).toContain('lib\\bun.exe')
+  })
+
+  test('carries the runtime, the CLI, the Pi host, the target record and a manifest of all of them', () => {
+    const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8')) as {
+      name: string
+      target: { mode: string; cloudOrigin: string }
+      files: Record<string, { sha256: string; bytes: number }>
+    }
+    expect(manifest.name).toBe('adea')
+    // A development build targets loopback and says so.
+    expect(manifest.target).toEqual({ mode: 'local', cloudOrigin: 'http://localhost:3000' })
+    expect(Object.keys(manifest.files).toSorted()).toEqual(
+      [
+        'bin/adea',
+        'lib/adea-desktop-target.json',
+        'lib/adea.js',
+        'lib/bun',
+        'lib/pi-host/pi-host.js',
+      ].toSorted()
+    )
+    for (const [path, entry] of Object.entries(manifest.files))
+      expect(
+        createHash('sha256')
+          .update(readFileSync(join(root, path)))
+          .digest('hex')
+      ).toBe(entry.sha256)
+    expect(lstatSync(join(root, 'bin', 'adea')).mode & 0o111).not.toBe(0)
+  })
+
+  test('runs from any directory and through a symlink on PATH', () => {
+    const version = JSON.parse(
+      readFileSync(join(import.meta.dir, '..', 'package.json'), 'utf8')
+    ).version
+    const direct = run(join(root, 'bin', 'adea'), ['--version'])
+    expect(direct.status).toBe(0)
+    expect(direct.stdout.trim()).toBe(version)
+    const linkDir = join(scratch, 'path-bin')
+    mkdirSync(linkDir, { recursive: true })
+    symlinkSync(join(root, 'bin', 'adea'), join(linkDir, 'adea'))
+    const linked = run(join(linkDir, 'adea'), ['status', '--json', '--secret-store', 'file'])
+    expect(linked.status).toBe(0)
+    const status = JSON.parse(linked.stdout) as Record<string, unknown>
+    expect(status.secretStore).toBe('file')
+    expect(status.unavailable).toContain('native updater')
+  })
+
+  test('a release build refuses to ship without the pinned Pi host', async () => {
+    await expect(
+      buildCliArtifact({
+        outDir: join(scratch, 'release'),
+        env: { PATH: process.env.PATH, ADEA_DESKTOP_RELEASE_BUILD: 'true' },
+        stagePiHost: async () => undefined,
+      })
+    ).rejects.toThrow(/pinned pi-host bundle/)
+  }, 120_000)
+})

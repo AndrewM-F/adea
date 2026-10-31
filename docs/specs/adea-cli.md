@@ -51,8 +51,8 @@ separate from the desktop app's data directory.
 
 From a checkout, run it with `bun run --cwd apps/desktop cli -- <command>`.
 
-Not built yet (later M27 slices): `adea update`, the per-platform release artifact and
-`install.sh` / `install.ps1` support.
+Not built yet (later M27 slices): `adea update`, the release matrix and installed-artifact
+qualification jobs that publish the artifact, and `install.sh` / `install.ps1` support.
 
 ## Sign-in without a desktop
 
@@ -153,6 +153,28 @@ A repo run has no pinned Pi host bundle and reports `no_bundle` unless `ADEA_PI_
 `pi-host/pi-host.js` and the build target record (`adea-desktop-target.json`) beside the entry;
 only a `release` record makes it a release build, which ignores the bundle override.
 
+## Artifact
+
+`bun run --cwd apps/desktop cli:build [out dir]` (`apps/desktop/scripts/cli.mjs`) builds the CLI for
+the platform it runs on, into `apps/desktop/dist-cli/` by default:
+
+```
+adea-<version>-<macos|linux|windows>-<arch>/
+  bin/adea (bin/adea.cmd)        runs lib/adea.js on lib/bun; follows a symlink on PATH
+  lib/bun (bun.exe)              the build host's pinned Bun, which the Pi host also runs on
+  lib/adea.js                    the CLI, bundled for Bun
+  lib/pi-host/pi-host.js         the digest-pinned pi-host bundle (stage-shell.mjs)
+  lib/adea-desktop-target.json   the build target record
+  manifest.json                  sha256 and size of every file
+```
+
+It has the packaged desktop's runtime layout without CEF. The Pi host runs on `process.execPath`,
+which is the bundled Bun, as it does in the desktop app. The target record uses the desktop's
+rules: `ADEA_DESKTOP_RELEASE_BUILD=true` makes a `release` build on the canonical origin, and
+anything else is `local` (loopback) or an explicitly allowed `hosted-dev`. A release build stops
+before bundling if the pi-host pin is empty. The release matrix builds one artifact per platform
+on that platform's own runner.
+
 ## Pinned by
 
 - `apps/desktop/tests/cli.test.ts`: file store permissions and refusals, Secret Service
@@ -161,5 +183,8 @@ only a `release` record makes it a release build, which ignores the bundle overr
   Pi device (`idle`, `no_bundle`, `insecure_cloud`, status file), workspace membership, the command parser, and the service units
   (systemd, launchd and Task Scheduler), their install and uninstall, and the store check before
   install.
+- `apps/desktop/tests/cli-artifact.test.ts`: artifact layout and manifest digests, the launcher
+  run directly and through a symlink, the local target record, and the release refusal without a
+  Pi host.
 - `apps/web/e2e/desktop-auth-complete.spec.ts`: the completion page shows the return link only for
   a validated callback.

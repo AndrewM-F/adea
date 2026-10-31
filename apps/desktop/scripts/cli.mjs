@@ -1,0 +1,150 @@
+// Builds the `adea` CLI artifact for the platform it runs on (docs/specs/adea-cli.md, "Artifact").
+//
+// The artifact is the desktop's own runtime shape without CEF: the pinned Bun runtime, the CLI
+// bundled for Bun, the digest-pinned pi-host bundle and the build target record, laid out as
+//
+//   adea-<version>-<os>-<arch>/
+//     bin/adea (bin/adea.cmd on Windows)   runs lib/adea.js on lib/bun
+//     lib/bun (bun.exe)                     the runtime the Pi host also runs on
+//     lib/adea.js                           the CLI
+//     lib/pi-host/pi-host.js                the pinned pi-host bundle (absent while unpinned)
+//     lib/adea-desktop-target.json          release | local | hosted-dev, and the cloud origin
+//     manifest.json                         sha256 of every file above
+//
+// The CLI resolves the bundle and target next to lib/adea.js, and runs the Pi host on its own
+// runtime (process.execPath), exactly as the packaged desktop app does. The release matrix builds
+// one artifact per platform natively, so the runtime is the build host's pinned Bun.
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { DESKTOP_TARGET_FILE, desktopBuildTarget, serializeDesktopTarget } from './cloud-config.mjs'
+import { shellRoot, stagePiHostBundle } from './stage-shell.mjs'
+
+const desktopRoot = dirname(dirname(fileURLToPath(import.meta.url)))
+
+const PLATFORM_NAMES = { darwin: 'macos', linux: 'linux', win32: 'windows' }
+
+function digestOf(path) {
+  return createHash('sha256').update(readFileSync(path)).digest('hex')
+}
+
+function filesUnder(root) {
+  const files = []
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    const path = join(root, entry.name)
+    if (entry.isDirectory()) files.push(...filesUnder(path))
+    else files.push(path)
+  }
+  return files.toSorted()
+}
+
+/** The artifact's directory name for one version and platform. */
+export function cliArtifactName(version, platform = process.platform, arch = process.arch) {
+  const os = PLATFORM_NAMES[platform]
+  if (!os) throw new Error(`The adea CLI has no artifact for ${platform}`)
+  return `adea-${version}-${os}-${arch}`
+}
+
+/** The launcher: runs the bundled CLI on the bundled runtime, passing every argument through. */
+export function cliLauncher(platform = process.platform) {
+  if (platform === 'win32')
+    return '@echo off\r\n"%~dp0..\\lib\\bun.exe" "%~dp0..\\lib\\adea.js" %*\r\n'
+  return [
+    '#!/bin/sh',
+    'set -eu',
+    'self="$0"',
+    // Resolve a symlinked launcher (an install puts bin/adea on PATH through a link).
+    'while [ -L "$self" ]; do',
+    '  link="$(readlink "$self")"',
+    '  case "$link" in /*) self="$link" ;; *) self="$(dirname "$self")/$link" ;; esac',
+    'done',
+    'lib="$(cd "$(dirname "$self")/../lib" && pwd)"',
+    'exec "$lib/bun" "$lib/adea.js" "$@"',
+    '',
+  ].join('\n')
+}
+
+/**
+ * Builds the artifact into `outDir` and returns its directory. A release build requires the pinned
+ * pi-host bundle; a development build without a pin carries none and serves `no_bundle`.
+ */
+export async function buildCliArtifact({
+  outDir = join(desktopRoot, 'dist-cli'),
+  env = process.env,
+  runtime = process.execPath,
+  platform = process.platform,
+  arch = process.arch,
+  stagePiHost = stagePiHostBundle,
+} = {}) {
+  const version = JSON.parse(readFileSync(join(desktopRoot, 'package.json'), 'utf8')).version
+  const release = env.ADEA_DESKTOP_RELEASE_BUILD === 'true'
+  const target = desktopBuildTarget({
+    explicit: env.ADEA_CLOUD_ORIGIN || undefined,
+    release,
+    allowHosted: env.ADEA_ALLOW_HOSTED_CLOUD,
+  })
+  const root = join(outDir, cliArtifactName(version, platform, arch))
+  rmSync(root, { recursive: true, force: true })
+  const lib = join(root, 'lib')
+  mkdirSync(join(root, 'bin'), { recursive: true })
+  mkdirSync(lib, { recursive: true })
+
+  // A release never ships without its Pi host, so the pin is settled before anything is built.
+  const piHost = await stagePiHost({ directory: join(lib, 'pi-host') })
+  if (release && !piHost)
+    throw new Error('A release adea CLI needs the pinned pi-host bundle; the pin is empty')
+
+  const bundled = spawnSync(
+    runtime,
+    [
+      'build',
+      join(shellRoot, 'src', 'cli', 'main.ts'),
+      '--target=bun',
+      '--minify',
+      '--outfile',
+      join(lib, 'adea.js'),
+    ],
+    { cwd: desktopRoot, stdio: 'inherit', env }
+  )
+  if (bundled.status !== 0) throw new Error('The adea CLI bundle failed')
+
+  const runtimeName = platform === 'win32' ? 'bun.exe' : 'bun'
+  copyFileSync(runtime, join(lib, runtimeName))
+  chmodSync(join(lib, runtimeName), 0o755)
+
+  writeFileSync(join(lib, DESKTOP_TARGET_FILE), serializeDesktopTarget(target))
+
+  const launcher = join(root, 'bin', platform === 'win32' ? 'adea.cmd' : 'adea')
+  writeFileSync(launcher, cliLauncher(platform))
+  chmodSync(launcher, 0o755)
+
+  const files = Object.fromEntries(
+    filesUnder(root).map((path) => [
+      relative(root, path).split('\\').join('/'),
+      { sha256: digestOf(path), bytes: statSync(path).size },
+    ])
+  )
+  writeFileSync(
+    join(root, 'manifest.json'),
+    `${JSON.stringify({ name: 'adea', version, platform, arch, target, files }, null, 2)}\n`
+  )
+  return root
+}
+
+if (import.meta.main) {
+  const outDir = process.argv[2]
+  const root = await buildCliArtifact(outDir ? { outDir } : {})
+  console.log(root)
+}
