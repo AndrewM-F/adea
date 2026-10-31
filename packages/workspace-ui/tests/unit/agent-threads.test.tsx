@@ -301,3 +301,66 @@ test('the answer is sent once while it is sending', async () => {
   expect(submit.disabled).toBe(true)
   expect(calls).toBe(1)
 })
+
+test('Threads leads with the machine that runs Octy and records a new choice', async () => {
+  const { publishMachineSelection, chosenMachine } = await import('../../src/machine-selection')
+  const desk = {
+    runtimeNodeId: 'n1',
+    deviceId: `rnr_${'1'.repeat(26)}`,
+    name: 'Desk',
+    primary: true,
+    state: 'online',
+    lastSeenAt: null,
+  } as const
+  const laptop = {
+    ...desk,
+    runtimeNodeId: 'n2',
+    deviceId: `rnr_${'2'.repeat(26)}`,
+    name: 'Laptop',
+    primary: false,
+    state: 'offline',
+  } as const
+  publishMachineSelection('w-machines', {
+    machines: [desk, laptop],
+    choice: { machine: laptop, reason: 'chosen' } as never,
+  })
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={{ getChannelLeadTurns: async () => ({ leadTurns: [] }) } as never}
+        workspaceId="w-machines"
+        channelId="c"
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  const machine = document.querySelector('[aria-label="Machine"]')!
+  expect(machine.querySelector('[aria-label="Machine that runs Octy"]')!.textContent).toContain(
+    'Laptop · offline'
+  )
+  // The composer carries the offline line, so Threads does not repeat it.
+  expect(machine.querySelector('[role="status"]')).toBeNull()
+  expect(chosenMachine('w-machines')).toBeNull()
+})
+
+test('a workspace with no machine list shows no picker', async () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={{ getChannelLeadTurns: async () => ({ leadTurns: [] }) } as never}
+        workspaceId="w-none"
+        channelId="c"
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  expect(document.querySelector('[aria-label="Machine"]')).toBeNull()
+})

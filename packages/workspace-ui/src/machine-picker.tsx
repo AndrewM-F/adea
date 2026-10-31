@@ -43,6 +43,8 @@ export function MachinePicker(props: {
   /** The person picked a machine; the primary device is passed as null, the default. */
   onChoose: (deviceId: string | null) => void
   disabled?: boolean
+  /** Whether the chosen machine's state shows under the picker; off where the composer shows it. */
+  notice?: boolean
   now?: Date
 }) {
   const options = (): MachineOption[] =>
@@ -79,7 +81,9 @@ export function MachinePicker(props: {
         </SelectTrigger>
         <SelectContent />
       </Select>
-      <MachineStatusNotice choice={props.choice} />
+      <Show when={props.notice !== false}>
+        <MachineStatusNotice choice={props.choice} />
+      </Show>
     </div>
   )
 }

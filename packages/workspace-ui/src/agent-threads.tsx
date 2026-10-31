@@ -14,6 +14,8 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'so
 
 import { ApprovalPending, ApprovalRequests, type ApprovalRequest } from './approval-requests'
 import { LeadChildJobs } from './lead-child-jobs'
+import { MachinePicker } from './machine-picker'
+import { chooseMachine, machineSelection } from './machine-selection'
 import { useLeadTurnEvents } from './lead-turn-events'
 import { LeadTurnTranscript } from './lead-turn-transcript'
 import { leadTurnCanCancel } from './lead-turn-state'
@@ -178,6 +180,26 @@ export function AgentThreads(props: {
         </ActionButton>
       </header>
       <div class="workspace-threads__body">
+        <Show
+          when={(() => {
+            const workspaceId = props.workspaceId
+            const selection = workspaceId ? machineSelection(workspaceId) : undefined
+            return workspaceId && selection?.machines.length
+              ? { workspaceId, selection }
+              : undefined
+          })()}
+        >
+          {(current) => (
+            <section aria-label="Machine">
+              <MachinePicker
+                machines={current().selection.machines}
+                choice={current().selection.choice}
+                notice={false}
+                onChoose={(deviceId) => chooseMachine(current().workspaceId, deviceId)}
+              />
+            </section>
+          )}
+        </Show>
         <Show
           when={(() => {
             const state = props.access?.state

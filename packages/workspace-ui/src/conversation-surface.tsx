@@ -51,6 +51,8 @@ import { MessageRow } from './message-row'
 import { sameShownMessage, withOlderPage, withTailPage } from './transcript-history'
 import { createRowSizeMemory, type RowSizes } from './row-size-memory'
 import { ThreadPanel } from './thread-panel'
+import { MachineStatusNotice } from './machine-picker'
+import { machineSelection } from './machine-selection'
 import { WorkspaceEmpty, WorkspaceError, WorkspaceSkeleton } from './workspace-states'
 
 const LeadTurnControls = lazy(() =>
@@ -658,6 +660,7 @@ export function ConversationSurface(props: {
                 </Alert>
               </Show>
               <Show when={isWorkspaceLeadConversation(channel(), directAgent())}>
+                <MachineStatusNotice choice={machineSelection(props.workspaceId)?.choice ?? null} />
                 <Show when={props.client} keyed>
                   {(client) => (
                     <LeadTurnControls
