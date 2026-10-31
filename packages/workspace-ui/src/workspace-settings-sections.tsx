@@ -7,6 +7,7 @@ import {
   Link2,
   LockKeyhole,
   Mic,
+  RefreshCw,
   Settings2,
   ShieldCheck,
   UserRound,
@@ -29,6 +30,7 @@ const sectionIcons = {
   agents: Bot,
   'input-notifications': Mic,
   'privacy-data': EyeOff,
+  'device-sync': RefreshCw,
   integrations: Link2,
   permissions: ShieldCheck,
   workspaces: Boxes,
@@ -46,6 +48,8 @@ const sectionDescriptions: Record<
   'input-notifications': 'Desktop dictation and bounded notification preferences.',
   'privacy-data':
     'Understand what this device can access without exposing cryptographic internals.',
+  'device-sync':
+    'Keep your files reachable from your other devices, the web and your phone, even when this computer is off.',
   integrations: 'Control Plane-owned descriptors, not a second plugin system.',
   permissions: 'macOS capabilities this app is granted, with the system panes that control them.',
   workspaces: 'Pick the workspace you are working in, add another, or open one to customize it.',

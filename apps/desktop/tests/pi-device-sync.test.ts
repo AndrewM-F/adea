@@ -39,7 +39,10 @@ import {
   type SyncHlc,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
-import { createDeviceSync } from '../../../packages/api-client/src/device-sync'
+import {
+  createDeviceSync,
+  DeviceSyncRequestError,
+} from '../../../packages/api-client/src/device-sync'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 import { primaryContentKey } from '../shell/src/pi-device/relay-content-keys'
@@ -352,6 +355,80 @@ describe('desktop synced folder', () => {
     await w.a.sync()
     await w.b.sync()
     expect(w.server.log.length).toBe(entries)
+  })
+
+  test('status reports the last round, when it ended, and the conflict copies kept', async () => {
+    const w = await world()
+    expect(w.b.engine.status()).toEqual({ state: 'starting', conflicts: 0 })
+    w.a.write('x.txt', 'base')
+    await w.a.sync()
+    await w.b.sync()
+    expect(w.b.engine.status()).toMatchObject({ state: 'synced', conflicts: 0 })
+    expect(Date.parse(w.b.engine.status().lastSyncedAt ?? '')).toBeGreaterThan(0)
+    w.a.write('x.txt', 'edit by A')
+    w.b.write('x.txt', 'edit by B, a little longer')
+    await w.a.sync()
+    await w.b.sync()
+    expect(w.b.engine.status()).toMatchObject({ state: 'synced', conflicts: 1 })
+    w.a.engine.stop()
+    expect(w.a.engine.status().state).toBe('stopped')
+  })
+
+  test('status tells offline and a full quota apart from other failures, and reads usage', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-sync-status-'))
+    let made = 0
+    const engine = (client: Record<string, unknown>) => {
+      made += 1
+      const root = join(directory, `root-${made}`)
+      const instance = createPiSyncEngine({
+        root,
+        statePath: join(directory, `state-${made}.json`),
+        keyId: 'key_status',
+        watch: false,
+        log: () => undefined,
+        client: () =>
+          ({
+            clock: () => undefined,
+            pull: async () => ({ entries: [], rejected: [], cursor: 0, waitingForKey: false }),
+            putObject: async () => {
+              throw new DeviceSyncRequestError('SYNC_QUOTA_EXCEEDED', 413)
+            },
+            deleteItem: async () => ({ entryId: 'unused' }),
+            getObject: async () => new Uint8Array(),
+            release: async () => undefined,
+            usage: async () => ({ usedBytes: 10, quotaBytes: 10 }),
+            ...client,
+          }) as never,
+      })
+      return { instance, root }
+    }
+    try {
+      const offline = engine({
+        pull: async () => {
+          throw new TypeError('fetch failed')
+        },
+      }).instance
+      expect(await offline.syncOnce()).toEqual({ status: 'failed', code: 'SYNC_OFFLINE' })
+      expect(offline.status().state).toBe('offline')
+
+      // A put refused for quota is logged per file; the round still reads as storage full.
+      const full = engine({})
+      mkdirSync(full.root, { recursive: true })
+      writeFileSync(join(full.root, 'big.txt'), 'too much')
+      await full.instance.syncOnce()
+      expect(full.instance.status().state).toBe('storage_full')
+      expect(await full.instance.usage()).toEqual({ usedBytes: 10, quotaBytes: 10 })
+
+      const broken = engine({
+        pull: async () => {
+          throw new DeviceSyncRequestError('SYNC_UNAVAILABLE', 503)
+        },
+      }).instance
+      await broken.syncOnce()
+      expect(broken.status().state).toBe('failed')
+    } finally {
+      rmSync(directory, { force: true, recursive: true })
+    }
   })
 
   test('refuses remote paths that leave the folder, pass through a link, or name a drive', async () => {

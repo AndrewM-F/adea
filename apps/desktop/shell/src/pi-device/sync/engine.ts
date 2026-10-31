@@ -43,6 +43,7 @@ import {
   type SyncedItem,
   type SyncHead,
 } from './state'
+import type { PiSyncPhase, PiSyncStatus, PiSyncUsage } from './surface'
 
 export const PI_SYNC_INTERVAL_MS = 60_000
 export const PI_SYNC_DEBOUNCE_MS = 2_000
@@ -52,7 +53,8 @@ export const PI_SYNC_HISTORY_MS = 30 * 24 * 60 * 60_000
 export type PiSyncClient = Pick<
   ReturnType<typeof createDeviceSync>,
   'clock' | 'putObject' | 'deleteItem' | 'pull' | 'getObject' | 'release'
->
+> &
+  Partial<Pick<ReturnType<typeof createDeviceSync>, 'usage'>>
 
 export type PiSyncResult = Readonly<{
   status: 'synced' | 'waiting_for_key' | 'failed' | 'stopped'
@@ -85,7 +87,15 @@ type Resolution = {
 
 export function createPiSyncEngine(options: PiSyncEngineOptions) {
   const now = options.now ?? (() => new Date())
-  const log = options.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
+  const sink = options.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
+  // The codes this round logged, so a refusal caught per file (a full quota) still shows in status.
+  const roundCodes = new Set<string>()
+  const log = (code: string) => {
+    roundCodes.add(code)
+    sink(code)
+  }
+  let outcome: PiSyncPhase = 'starting'
+  let lastSyncedAt: string | undefined
   let root: string | undefined
   let state: PiSyncState | undefined
   let client: PiSyncClient | undefined
@@ -454,6 +464,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   }
 
   async function round(): Promise<PiSyncResult> {
+    roundCodes.clear()
     try {
       const { root: folder, state: current, client: sync } = prepare()
       if (await pullRound(current, folder, sync, true)) {
@@ -470,9 +481,22 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       await release(current, sync)
       return { status: 'synced' }
     } catch (error) {
-      const code = codeOf(error)
+      const code = isOffline(error) ? 'SYNC_OFFLINE' : codeOf(error)
       log(code)
       return { status: 'failed', code }
+    }
+  }
+
+  /** What a finished round means for the person. */
+  function settle(result: PiSyncResult) {
+    if (result.status === 'stopped') outcome = 'stopped'
+    else if (result.status === 'waiting_for_key') outcome = 'waiting_for_key'
+    else if (result.code === 'SYNC_OFFLINE') outcome = 'offline'
+    else if (roundCodes.has('SYNC_QUOTA_EXCEEDED')) outcome = 'storage_full'
+    else if (result.status === 'failed') outcome = 'failed'
+    else {
+      outcome = 'synced'
+      lastSyncedAt = now().toISOString()
     }
   }
 
@@ -488,6 +512,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       for (;;) {
         again = false
         result = await round()
+        settle(result)
         if (!again || stopped) break
       }
       running = undefined
@@ -538,7 +563,36 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       watcher = undefined
     },
     syncOnce,
+    status(): PiSyncStatus {
+      const conflicts = Object.values(state?.items ?? {}).reduce(
+        (total, item) => total + (item.copies?.length ?? 0),
+        0
+      )
+      return {
+        state: stopped ? 'stopped' : running ? 'syncing' : outcome,
+        conflicts,
+        ...(lastSyncedAt ? { lastSyncedAt } : {}),
+      }
+    },
+    /** The workspace's stored bytes and quota, when the client can ask. */
+    async usage(): Promise<PiSyncUsage | undefined> {
+      const { client: sync } = prepare()
+      return sync.usage ? sync.usage() : undefined
+    },
   }
+}
+
+/** A request that never reached Adea: a fetch-level TypeError, or a socket failure Bun names. */
+function isOffline(error: unknown): boolean {
+  if (error instanceof DeviceSyncRequestError) return false
+  if (error instanceof TypeError && /fetch|network/i.test(error.message)) return true
+  const code = (error as { code?: unknown } | null)?.code
+  return (
+    typeof code === 'string' &&
+    /^(?:ConnectionRefused|ConnectionClosed|FailedToOpenSocket|ECONNREFUSED|ECONNRESET|ENOTFOUND|ENETUNREACH|EAI_AGAIN|ETIMEDOUT)$/.test(
+      code
+    )
+  )
 }
 
 const headIds = (item: SyncedItem) => item.heads.map((head) => head.entryId)

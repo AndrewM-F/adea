@@ -7,6 +7,7 @@ import {
   settingsSectionForWorkspaceSection,
   settingsSectionGroups,
   settingsSectionHash,
+  settingsSectionLabels,
   settingsSections,
   workspaceScopedSettingsSections,
   workspaceSettingsSectionLabels,
@@ -33,6 +34,7 @@ describe('Adea settings sections', () => {
       'agents',
       'input-notifications',
       'privacy-data',
+      'device-sync',
       'integrations',
       'permissions',
     ])
@@ -50,6 +52,14 @@ describe('Adea settings sections', () => {
   test('the framework Appearance section sits after Account in the Account group', () => {
     expect(appearanceSettingsPlacement).toEqual({ position: 1, group: 'Account' })
     expect(settingsSectionGroups.account).toBe('Account')
+  })
+
+  test('Device sync sits in Data & access, after Privacy & data', () => {
+    expect(settingsSectionGroups['device-sync']).toBe('Data & access')
+    expect(settingsSectionLabels['device-sync']).toBe('Device sync')
+    expect(settingsSections.indexOf('device-sync')).toBe(
+      settingsSections.indexOf('privacy-data') + 1
+    )
   })
 
   test('groups the sections in their listed order', () => {

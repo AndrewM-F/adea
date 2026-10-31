@@ -147,6 +147,34 @@ test('a rejected microphone permission check stays recoverable and retries', asy
   expect(errors).toEqual([])
 })
 
+test('Device sync on the web is a read-only note that sync runs in the desktop app', async ({
+  page,
+}) => {
+  const errors = await openSettingsHarness(page)
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  const tab = dialog.getByRole('tab', { name: 'Device sync', exact: true })
+  await tab.click()
+  await expectTabControlsPanel(page, tab, 'Device sync')
+  const panel = settingsPanel(page, 'Device sync')
+  await expect(panel).toContainText('Device sync runs in the Adea desktop app.')
+  await expect(panel).toContainText('Adea stores only encrypted copies.')
+  await expect(panel.getByRole('switch')).toHaveCount(0)
+  await expect(panel.getByRole('button')).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('Device sync without a reachable desktop shell says its status is unavailable', async ({
+  page,
+}) => {
+  const errors = await openSettingsHarness(page, undefined, false, false, true)
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('tab', { name: 'Device sync', exact: true }).click()
+  await expect(settingsPanel(page, 'Device sync')).toContainText(
+    "Sync status isn't available right now."
+  )
+  expect(errors).toEqual([])
+})
+
 test('a permission result from a closed dialog cannot change the reopened dialog', async ({
   page,
 }) => {

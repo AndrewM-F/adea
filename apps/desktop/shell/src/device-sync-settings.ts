@@ -1,0 +1,196 @@
+// Settings › Device sync, the shell side (adea-ai/adea#1867). The person's choice (sync on or off,
+// and which folder) is kept in `desktop-state/device-sync.json`, off by default. The Pi device
+// manager reads it on every reconcile, so toggling or moving the folder starts, stops or moves the
+// sync engine without restarting the host or the relay.
+//
+// The renderer never names a path: it asks the shell to pick a folder (native open panel), show
+// the folder, or sync now, and the shell acts on the folder it holds. Status carries no file name
+// or content, only the folder the person chose (home shortened to `~`), the engine's state, a
+// conflict count and the workspace's storage use.
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { isAbsolute, join, sep } from 'node:path'
+
+import {
+  defaultPiSyncRoot,
+  type PiDeviceSyncHandle,
+  type PiSyncUsage,
+} from './pi-device/sync/surface'
+
+export type DeviceSyncSetting = Readonly<{ enabled: boolean; root?: string }>
+
+/** What `device_sync_status` answers; mirrors `DeviceSyncStatus` in workspace-ui's platform. */
+export type DeviceSyncStatusReply = Readonly<{
+  enabled: boolean
+  folder: string
+  state:
+    | 'off'
+    | 'unavailable'
+    | 'starting'
+    | 'syncing'
+    | 'synced'
+    | 'waiting_for_key'
+    | 'storage_full'
+    | 'offline'
+    | 'failed'
+  lastSyncedAt?: string
+  conflicts: number
+  usage?: PiSyncUsage
+}>
+
+/** How long a storage reading is reused: it is a signed network call, and the panel polls. */
+export const DEVICE_SYNC_USAGE_TTL_MS = 60_000
+
+const FILE = 'device-sync.json'
+
+/** The persisted choice; anything unreadable or malformed reads as off with the default folder. */
+export function readDeviceSyncSetting(stateDir: string): DeviceSyncSetting {
+  try {
+    const value = JSON.parse(readFileSync(join(stateDir, FILE), 'utf8')) as Record<string, unknown>
+    const root = value?.root
+    return {
+      enabled: value?.enabled === true,
+      ...(typeof root === 'string' && isAbsolute(root) ? { root } : {}),
+    }
+  } catch {
+    return { enabled: false }
+  }
+}
+
+function writeDeviceSyncSetting(stateDir: string, setting: DeviceSyncSetting): void {
+  mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  const path = join(stateDir, FILE)
+  const temporary = `${path}.${process.pid}.tmp`
+  writeFileSync(temporary, JSON.stringify(setting), { mode: 0o600 })
+  renameSync(temporary, path)
+}
+
+/** The folder as the panel shows it: under the home folder, `~/…`. */
+export function displaySyncFolder(root: string, home = homedir()): string {
+  if (root === home) return '~'
+  return root.startsWith(home + sep)
+    ? `~/${root
+        .slice(home.length + 1)
+        .split(sep)
+        .join('/')}`
+    : root
+}
+
+/** Opens a folder in Finder (or the system file manager); never a file, never a URL. */
+export function revealFolderInFileManager(path: string): Promise<void> {
+  const command =
+    process.platform === 'darwin'
+      ? ['open', path]
+      : process.platform === 'linux'
+        ? ['xdg-open', path]
+        : ['explorer', path]
+  try {
+    const proc = Bun.spawnSync(command, {
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' },
+      stdout: 'ignore',
+      stderr: 'ignore',
+      timeout: 10_000,
+    })
+    return proc.exitCode === 0
+      ? Promise.resolve()
+      : Promise.reject(new Error('device_sync_reveal_failed'))
+  } catch {
+    return Promise.reject(new Error('device_sync_reveal_failed'))
+  }
+}
+
+export function createDeviceSyncSettings(
+  options: Readonly<{
+    stateDir: string
+    /** The synced folder when the person has not picked one. */
+    defaultRoot?: string
+    /** The running engine and its folder, while one runs (pi-device manager). */
+    running: () => Readonly<{ root: string; handle: PiDeviceSyncHandle }> | undefined
+    /** Brings the engine in line with the saved choice (the pi-device manager's reconcile). */
+    reconcile: () => Promise<unknown>
+    /** The native folder picker; absent, `device_sync_choose_folder` is refused. */
+    pickFolder?: (request: Readonly<{ startingFolder?: string }>) => Promise<readonly string[]>
+    reveal?: (path: string) => Promise<void>
+    now?: () => number
+    home?: string
+  }>
+) {
+  const now = options.now ?? Date.now
+  const defaultRoot = options.defaultRoot ?? defaultPiSyncRoot(options.home)
+  let usage: { at: number; root: string; value: PiSyncUsage } | undefined
+
+  const setting = () => readDeviceSyncSetting(options.stateDir)
+  const root = () => setting().root ?? defaultRoot
+
+  /** The folder the engine should sync, or none while sync is off. */
+  function target(): Readonly<{ root: string }> | undefined {
+    const current = setting()
+    return current.enabled ? { root: current.root ?? defaultRoot } : undefined
+  }
+
+  async function readUsage(
+    running: Readonly<{ root: string; handle: PiDeviceSyncHandle }>
+  ): Promise<PiSyncUsage | undefined> {
+    if (usage && usage.root === running.root && now() - usage.at < DEVICE_SYNC_USAGE_TTL_MS)
+      return usage.value
+    try {
+      const value = await running.handle.usage?.()
+      if (value) usage = { at: now(), root: running.root, value }
+    } catch {
+      // A failed reading keeps the last one; the state already says why sync is not working.
+    }
+    return usage?.value
+  }
+
+  async function status(): Promise<DeviceSyncStatusReply> {
+    const current = setting()
+    const folder = displaySyncFolder(current.root ?? defaultRoot, options.home)
+    if (!current.enabled) return { enabled: false, folder, state: 'off', conflicts: 0 }
+    const running = options.running()
+    if (!running) return { enabled: true, folder, state: 'unavailable', conflicts: 0 }
+    const engine = running.handle.status?.() ?? { state: 'starting' as const, conflicts: 0 }
+    const used = await readUsage(running)
+    return {
+      enabled: true,
+      folder,
+      state: engine.state === 'stopped' ? 'unavailable' : engine.state,
+      conflicts: engine.conflicts,
+      ...(engine.lastSyncedAt ? { lastSyncedAt: engine.lastSyncedAt } : {}),
+      ...(used ? { usage: used } : {}),
+    }
+  }
+
+  async function save(next: DeviceSyncSetting): Promise<DeviceSyncStatusReply> {
+    writeDeviceSyncSetting(options.stateDir, next)
+    await options.reconcile()
+    return status()
+  }
+
+  const handlers: Record<string, (args?: Record<string, unknown>) => unknown> = {
+    device_sync_status: () => status(),
+    device_sync_set_enabled: (args) => {
+      if (typeof args?.enabled !== 'boolean')
+        return Promise.reject(new Error('invalid device sync setting'))
+      return save({ ...setting(), enabled: args.enabled })
+    },
+    // The shell opens the picker and keeps the path; the renderer only learns the new status.
+    device_sync_choose_folder: async () => {
+      if (!options.pickFolder) throw new Error('folder_picker_unavailable')
+      const [picked] = await options.pickFolder({ startingFolder: root() })
+      if (typeof picked !== 'string' || !isAbsolute(picked)) return status()
+      return save({ ...setting(), root: picked })
+    },
+    device_sync_reveal: () => {
+      const folder = root()
+      mkdirSync(folder, { recursive: true })
+      return (options.reveal ?? revealFolderInFileManager)(folder).then(() => null)
+    },
+    device_sync_now: async () => {
+      const running = options.running()
+      if (setting().enabled && running?.handle.syncNow) await running.handle.syncNow()
+      return status()
+    },
+  }
+
+  return { target, status, handlers }
+}

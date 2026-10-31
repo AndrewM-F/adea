@@ -900,6 +900,36 @@ describe('Pi device manager', () => {
     expect(stopped).toEqual(['sync', 'relay', 'host'])
   })
 
+  test('a sync setting read on each reconcile starts, moves and stops sync without the host', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    let target: { root: string } | undefined
+    const { instance, started, stopped } = manager({
+      credentialStore: store,
+      deviceSync: () => target,
+    })
+    expect(await instance.reconcile()).toBe('running')
+    expect(started).toEqual(['host:true', 'relay:http://127.0.0.1:3210', 'keyring:true'])
+    expect(instance.deviceSync()).toBeUndefined()
+    target = { root: '/Users/me/Adea/Synced' }
+    await instance.reconcile()
+    expect(started.slice(3)).toEqual(['sync:/Users/me/Adea/Synced:true'])
+    expect(instance.deviceSync()?.root).toBe('/Users/me/Adea/Synced')
+    // The same folder keeps the running engine.
+    await instance.reconcile()
+    expect(started).toHaveLength(4)
+    target = { root: '/Users/me/Shared' }
+    await instance.reconcile()
+    expect(started.slice(4)).toEqual(['sync:/Users/me/Shared:true'])
+    expect(stopped).toEqual(['sync'])
+    target = undefined
+    await instance.reconcile()
+    expect(stopped).toEqual(['sync', 'sync'])
+    expect(instance.deviceSync()).toBeUndefined()
+    // Neither the host nor the relay restarted.
+    expect(started.filter((entry) => entry.startsWith('host'))).toHaveLength(1)
+  })
+
   test('reports the host starting until it is ready, and not ready when /ready refuses', async () => {
     const store = createInMemoryVaultKeyStore()
     store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)

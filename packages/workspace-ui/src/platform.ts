@@ -397,6 +397,11 @@ export type WorkspacePlatformServices = Readonly<{
   /** Workspace connections; omitted where no Dev Runtime exists (web). */
   connections?: WorkspaceConnectionsService
   devRuntime?: DevRuntimeService
+  /**
+   * Desktop-only encrypted sync of this device's synced folder; omitted on the
+   * web, which has no local folder and shows a note instead.
+   */
+  deviceSync?: DeviceSyncService
   /** Local-only read-only inventory diagnostics; omitted when no desktop source exists. */
   nativeSessionInventoryDiagnostics?: NativeSessionInventoryDiagnosticService
   /** Desktop-only workspace memory; omitted on the web. */
@@ -410,6 +415,51 @@ export type WorkspacePlatformServices = Readonly<{
   /** The desktop update channel; omitted on surfaces with no update service
    * (the web app updates by refresh, not by channel). */
   updates?: UpdatesService
+}>
+
+/**
+ * Where this device's sync stands, as the desktop shell reports it. `off` is
+ * the person's choice; `unavailable` means sync is on but cannot run yet
+ * (signed out, or no workspace set up on this device). The rest are the sync
+ * engine's last outcome.
+ */
+export type DeviceSyncState =
+  | 'off'
+  | 'unavailable'
+  | 'starting'
+  | 'syncing'
+  | 'synced'
+  | 'waiting_for_key'
+  | 'storage_full'
+  | 'offline'
+  | 'failed'
+
+export type DeviceSyncStatus = Readonly<{
+  enabled: boolean
+  /** The synced folder for display, with the home folder shortened to `~`. */
+  folder: string
+  state: DeviceSyncState
+  /** ISO time of the last round that finished in step with the other devices. */
+  lastSyncedAt?: string
+  /** Files kept beside each other because two devices changed them at once. */
+  conflicts: number
+  /** Encrypted storage used by the workspace, when the shell could read it. */
+  usage?: Readonly<{ usedBytes: number; quotaBytes: number }>
+}>
+
+/**
+ * The desktop shell's sync controls. The shell owns the folder path: the
+ * renderer only asks it to pick, show or sync the folder, never names one.
+ */
+export type DeviceSyncService = Readonly<{
+  status(): Promise<DeviceSyncStatus>
+  setEnabled(enabled: boolean): Promise<DeviceSyncStatus>
+  /** Opens the native folder picker; resolves the status after the pick (unchanged on cancel). */
+  chooseFolder?(): Promise<DeviceSyncStatus>
+  /** Shows the synced folder in Finder (or the system file manager). */
+  revealFolder?(): Promise<void>
+  /** Runs a sync round now. */
+  syncNow?(): Promise<DeviceSyncStatus>
 }>
 
 /** Asks the desktop shell to show an app icon colourway in the Dock. */

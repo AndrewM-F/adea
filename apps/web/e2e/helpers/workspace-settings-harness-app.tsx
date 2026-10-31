@@ -18,7 +18,10 @@ import { AgentHqQueryProvider } from '@adea-ai/data/provider'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
 import type { TranscriptionProvider, WorkspacePreferences } from '@adea-ai/workspace-ui/platform'
-import { createDesktopSettingsProvider } from '../../src/lib/desktop-platform-services'
+import {
+  createDesktopSettingsProvider,
+  desktopDeviceSyncService,
+} from '../../src/lib/desktop-platform-services'
 import { localContentAuthority } from '../../src/lib/desktop-local-content'
 import { desktopMacPermissionsService } from '../../src/lib/desktop-permissions'
 import { PluginsDialog } from '@adea-ai/workspace-ui/plugins-dialog'
@@ -358,7 +361,9 @@ function Harness() {
       : { onUpdateWorkspace: updateWorkspace }),
     permissionsService: missingDesktopBridge ? desktopMacPermissionsService : undefined,
     services: {
-      ...(missingDesktopBridge ? { privateContent: localContentAuthority } : {}),
+      ...(missingDesktopBridge
+        ? { privateContent: localContentAuthority, deviceSync: desktopDeviceSyncService }
+        : {}),
       ...(document
         .querySelector('#harness-root')
         ?.matches('[data-microphone-retry], [data-microphone-delayed]')

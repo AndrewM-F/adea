@@ -137,6 +137,26 @@ function memoryCommand<T>(run: () => T): T {
   }
 }
 
+const DEVICE_SYNC_COMMANDS = [
+  'device_sync_status',
+  'device_sync_set_enabled',
+  'device_sync_choose_folder',
+  'device_sync_reveal',
+  'device_sync_now',
+] as const
+
+/** The Device sync commands: the injected ones, or refusals where this shell has none. */
+function deviceSyncHandlers(
+  injected: Readonly<Record<string, (args?: Record<string, unknown>) => unknown>> | undefined
+): Record<string, (args?: Record<string, unknown>) => unknown> {
+  return Object.fromEntries(
+    DEVICE_SYNC_COMMANDS.map((command) => [
+      command,
+      injected?.[command] ?? (() => Promise.reject(new Error('device_sync_unavailable'))),
+    ])
+  )
+}
+
 export function createCommandSurface(
   dataDir: string,
   options?: {
@@ -195,6 +215,13 @@ export function createCommandSurface(
     relayApprovals?: Readonly<{
       list(): readonly RelayApprovalPrompt[]
       answer(requestId: string, approved: boolean): boolean
+    }>
+    /**
+     * Settings › Device sync (`device_sync_*`, device-sync-settings.ts). Absent, every
+     * `device_sync_*` command refuses with `device_sync_unavailable`.
+     */
+    deviceSync?: Readonly<{
+      handlers: Readonly<Record<string, (args?: Record<string, unknown>) => unknown>>
     }>
   }
 ) {
@@ -578,6 +605,7 @@ export function createCommandSurface(
     },
     // App metadata for the client's version surface.
     adea_app_version: () => APP_VERSION,
+    ...deviceSyncHandlers(options?.deviceSync?.handlers),
   }
 
   return function invoke(

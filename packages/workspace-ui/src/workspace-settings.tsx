@@ -10,6 +10,7 @@ import { Bell, EyeOff } from 'lucide-solid'
 import { createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from 'solid-js'
 
 import { CapabilityList } from './capability-card'
+import { DeviceSyncSettings } from './device-sync-settings'
 import { keyedRows } from './keyed-rows'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
 import {
@@ -459,6 +460,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             Private bodies are never sent to cloud search, logs, telemetry, or WorkspaceEvents.
           </AlertDescription>
         </Alert>
+      </Show>
+      <Show when={props.section === 'device-sync'}>
+        <DeviceSyncSettings service={props.services?.deviceSync} />
       </Show>
       <Show when={props.section === 'integrations'}>
         <Show

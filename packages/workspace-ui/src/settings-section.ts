@@ -16,6 +16,7 @@ export const settingsSections = [
   'agents',
   'input-notifications',
   'privacy-data',
+  'device-sync',
   'integrations',
   'permissions',
 ] as const
@@ -49,6 +50,7 @@ export const settingsSectionGroups: Readonly<Record<SettingsSection, string>> = 
   agents: 'Workflows',
   'input-notifications': 'Workflows',
   'privacy-data': 'Data & access',
+  'device-sync': 'Data & access',
   integrations: 'Data & access',
   permissions: 'Data & access',
 }
@@ -59,6 +61,7 @@ export const settingsSectionLabels: Readonly<Record<SettingsSection, string>> = 
   'input-notifications': 'Input & notifications',
   integrations: 'Integrations & capabilities',
   'privacy-data': 'Privacy & data',
+  'device-sync': 'Device sync',
   permissions: 'Permissions',
   workspaces: 'Your workspaces',
   'workspace-general': 'General',

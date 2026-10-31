@@ -1,0 +1,45 @@
+// What the shell reads about the synced folder without loading the sync engine (whose protocol
+// module the shell loads only once a folder is configured): where the folder lives by default and
+// the shape of the engine's status.
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+/** Where the synced folder lives unless the person picks another. */
+export function defaultPiSyncRoot(home = homedir()): string {
+  return join(home, 'Adea', 'Synced')
+}
+
+/**
+ * Where a running engine stands: `starting` until its first round ends, `syncing` during a round,
+ * then the last round's outcome. `storage_full` and `offline` are failures the person can act on.
+ */
+export type PiSyncPhase =
+  | 'starting'
+  | 'syncing'
+  | 'synced'
+  | 'waiting_for_key'
+  | 'storage_full'
+  | 'offline'
+  | 'failed'
+  | 'stopped'
+
+export type PiSyncStatus = Readonly<{
+  state: PiSyncPhase
+  /** When a round last finished in step with the log. */
+  lastSyncedAt?: string
+  /** Other devices' versions kept beside a file because both changed it at once. */
+  conflicts: number
+}>
+
+export type PiSyncUsage = Readonly<{ usedBytes: number; quotaBytes: number }>
+
+/** A started synced folder, as the Pi device manager and Settings hold it. */
+export type PiDeviceSyncHandle = Readonly<{
+  stop(): void
+  /** Where the engine stands; `starting` until it exists. */
+  status?(): PiSyncStatus
+  /** The workspace's encrypted storage and quota; undefined until the engine exists. */
+  usage?(): Promise<PiSyncUsage | undefined>
+  /** Runs a round now. */
+  syncNow?(): Promise<PiSyncStatus>
+}>

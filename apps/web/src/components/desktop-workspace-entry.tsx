@@ -30,6 +30,7 @@ import { desktopRelayApprovals } from '../lib/desktop-relay-approvals'
 import {
   desktopAppIconService,
   desktopCapabilityProvider,
+  desktopDeviceSyncService,
   desktopSettingsProvider,
   registerDesktopWindowSurfaceMirror,
 } from '../lib/desktop-platform-services'
@@ -537,6 +538,7 @@ function DesktopWorkspace(props: {
     client: props.client,
     connections,
     devRuntime,
+    deviceSync: desktopDeviceSyncService,
     nativeSessionInventoryDiagnostics: nativeSessionInventoryDiagnostics(),
     memory: desktopMemoryService,
     privateContent: localContentAuthority,

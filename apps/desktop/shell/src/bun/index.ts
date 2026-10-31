@@ -89,6 +89,7 @@ import {
 } from './boot-supervision'
 import { devSidecarPlan, packagedSidecarPlan, type ShellSidecarPlan } from './boot-sidecar-plan'
 import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
+import { createDeviceSyncSettings } from '../device-sync-settings'
 import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
 
@@ -326,6 +327,23 @@ const updates = await createDesktopUpdater({
 })
 // Members' sessions waiting for this machine's approval; the app window lists and answers them.
 const relayApprovals = createRelayApprovalQueue()
+// The native open panel: directory-only, single selection.
+const pickFolder = (request: Readonly<{ startingFolder?: string }>) =>
+  Utils.openFileDialog({
+    startingFolder: request.startingFolder ?? '~',
+    canChooseFiles: false,
+    canChooseDirectory: true,
+    allowsMultipleSelection: false,
+  })
+// Settings › Device sync: the persisted choice (off by default) that the Pi device manager reads
+// on every reconcile; `piDevice` is declared below and only reached once a command or reconcile
+// runs.
+const deviceSyncSettings = createDeviceSyncSettings({
+  stateDir: join(DATA_DIR, 'desktop-state'),
+  running: () => piDevice.deviceSync(),
+  reconcile: () => piDevice.reconcile(),
+  pickFolder,
+})
 const baseInvoke = createCommandSurface(DATA_DIR, {
   appVersion: APP_VERSION,
   relayApprovals,
@@ -342,13 +360,8 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   // selection, default start folder. The picked path is only a suggestion —
   // the Dev Runtime still proves it through `dev.project.authorizeRoot`.
   setAppIcon: applyAppIcon,
-  pickFolder: (request) =>
-    Utils.openFileDialog({
-      startingFolder: request.startingFolder ?? '~',
-      canChooseFiles: false,
-      canChooseDirectory: true,
-      allowsMultipleSelection: false,
-    }),
+  pickFolder,
+  deviceSync: deviceSyncSettings,
 })
 // The M10 channel authority binds the trusted window and gates every command.
 // Scope admission runs before capability checks and provider dispatch: a
@@ -846,6 +859,8 @@ const piDevice = createPiDeviceManager({
   // A member's browser or phone session asks for this workspace's keys. Approving adds its key to
   // the keyring this machine signs, so the person compares both fingerprints in the app.
   confirmRelaySession: (prompt) => relayApprovals.confirm(prompt),
+  // The encrypted synced folder, while the person has it on in Settings › Device sync.
+  deviceSync: () => deviceSyncSettings.target(),
 })
 process.on('exit', () => piDevice.stop())
 void piDevice.reconcile()
