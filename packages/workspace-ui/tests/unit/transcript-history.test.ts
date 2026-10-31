@@ -1,7 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import type { MessageSummary } from '@adea-ai/types'
 
-import { mergeMessages, withOlderPage, withTailPage } from '../../src/transcript-history'
+import {
+  mergeMessages,
+  sameShownMessage,
+  withOlderPage,
+  withTailPage,
+} from '../../src/transcript-history'
 
 const message = (sequence: number, version = 1): MessageSummary => ({
   artifactIds: [],
@@ -73,4 +78,11 @@ describe('transcript history', () => {
     expect(sequences(history.messages)).toEqual([20, 21, 22])
     expect(history.olderBefore).toBe(20)
   })
+})
+
+test('a row shows a body that opened after the page that listed it', () => {
+  const listed = { ...message(1), bodyText: undefined }
+  expect(sameShownMessage(listed, { ...listed })).toBe(true)
+  expect(sameShownMessage(listed, message(1))).toBe(false)
+  expect(sameShownMessage(message(1), message(1, 2))).toBe(false)
 })

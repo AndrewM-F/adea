@@ -16,6 +16,18 @@ export type TranscriptPage = Readonly<{
   nextBeforeSequence?: number
 }>
 
+/**
+ * Whether a row can keep showing its earlier copy of a message. A sealed body opens on this device
+ * after the page that listed it, so the opened text counts as well as the server's version.
+ */
+export function sameShownMessage(previous: OpenedMessage, next: OpenedMessage): boolean {
+  return (
+    previous.version === next.version &&
+    previous.updatedAt === next.updatedAt &&
+    previous.bodyText === next.bodyText
+  )
+}
+
 /** Merges by message id (the incoming copy wins), ascending by sequence. */
 export function mergeMessages(
   current: readonly OpenedMessage[],

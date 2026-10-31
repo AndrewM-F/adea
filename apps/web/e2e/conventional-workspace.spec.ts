@@ -5063,10 +5063,16 @@ const threadsToggle = (page: Page) =>
 
 async function openDirectConversation(
   page: Page,
-  options: { theme?: 'light' | 'dark'; width?: number } = {}
+  options: { theme?: 'light' | 'dark'; width?: number; lateKey?: boolean } = {}
 ) {
   const theme = options.theme ?? 'light'
   await mockWorkspace(page)
+  // The keyring answers late, so the first page is listed before this browser holds the key.
+  if (options.lateKey)
+    await page.route('**/api/v1/workspaces/*/relay/keyring', async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 2500))
+      await route.fallback()
+    })
   // Runs after the helper's own init script, so the stored mode is this theme.
   await page.addInitScript((selected: string) => {
     localStorage.setItem('appearance', JSON.stringify({ version: 2, mode: selected }))
@@ -5103,6 +5109,10 @@ const regionMotion = (region: Locator) =>
   })
 
 test.describe('an open direct conversation in Agent view', () => {
+  test('a body listed before the content key arrived opens once it does', async ({ page }) => {
+    await openDirectConversation(page, { lateKey: true })
+  })
+
   for (const theme of ['light', 'dark'] as const) {
     test(`no serious accessibility violations with the conversation open (${theme})`, async ({
       page,

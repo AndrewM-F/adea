@@ -6,6 +6,7 @@ import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { MailOpen } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 
+import { sameShownMessage } from './transcript-history'
 import { keyedRows } from './keyed-rows'
 import { MessageComposer, type ComposerSubmission } from './message-composer'
 import { MessageRow } from './message-row'
@@ -106,7 +107,7 @@ export function ThreadPanel(props: {
   const replyRows = keyedRows(
     replyList,
     (message) => message.id,
-    (previous, next) => previous.version === next.version && previous.updatedAt === next.updatedAt
+    sameShownMessage
   )
 
   const submit = async (submission: ComposerSubmission) => {

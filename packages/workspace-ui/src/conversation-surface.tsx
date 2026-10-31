@@ -48,7 +48,7 @@ import {
   type ComposerSubmissionOutcome,
 } from './message-composer'
 import { MessageRow } from './message-row'
-import { withOlderPage, withTailPage } from './transcript-history'
+import { sameShownMessage, withOlderPage, withTailPage } from './transcript-history'
 import { createRowSizeMemory, type RowSizes } from './row-size-memory'
 import { ThreadPanel } from './thread-panel'
 import { WorkspaceEmpty, WorkspaceError, WorkspaceSkeleton } from './workspace-states'
@@ -631,8 +631,7 @@ export function ConversationSurface(props: {
     (entry) => entry.message.id,
     (previous, next) =>
       previous.showDayDivider === next.showDayDivider &&
-      previous.message.version === next.message.version &&
-      previous.message.updatedAt === next.message.updatedAt
+      sameShownMessage(previous.message, next.message)
   )
 
   return (
