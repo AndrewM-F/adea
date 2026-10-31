@@ -494,7 +494,7 @@ describe('the built-Worker desktop auth job wires the qualification into CI', ()
     const bun = stepNamed(worker, 'Install Bun')
     expect(bun.with?.['bun-version']).toBe('1.4.4')
     const node = stepNamed(worker, 'Install the repository Node runtime')
-    expect(node.with?.['node-version']).toBe('24.21.0')
+    expect(node.with?.['node-version']).toBe('24.22.2')
     expect(stepNamed(worker, 'Install dependencies').run).toBe('bun install --frozen-lockfile')
     expect(stepNamed(worker, 'Build the workspace packages the web build imports').run).toBe(
       'bun run build:web-deps'

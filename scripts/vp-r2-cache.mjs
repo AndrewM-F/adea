@@ -9,7 +9,7 @@
 //
 // ## What travels
 //
-// The unit is a cache *entry*, not the Vite+ task-cache SQLite database. The pinned client (1.3.0) has no export or
+// The unit is a cache *entry*, not the Vite+ task-cache SQLite database. The pinned client (1.4.0) has no export or
 // import command (`vp cache` has one subcommand, `clean`), and its `node_modules/.vite/task-cache` holds a `cache.db`
 // plus one output archive per entry. That database is the client's own private format and is not treated as portable
 // here. What does travel is the client-facing triple the client itself already exchanges with a remote cache: the

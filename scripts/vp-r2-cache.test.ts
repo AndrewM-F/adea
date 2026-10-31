@@ -65,29 +65,29 @@ describe('the trust domain', () => {
   test('names a namespace and a compatibility context', () => {
     const domain = trustDomain({
       namespace: 'adea-ai/adea',
-      client: '1.3.0',
+      client: '1.4.0',
       toolchain: 'orch-v1.48.1',
     })
     expect(domain.namespace).toBe('adea-ai/adea')
-    expect(domain.client).toBe('1.3.0')
+    expect(domain.client).toBe('1.4.0')
     expect(domain.toolchain).toBe('orch-v1.48.1')
     expect(domain.id).toMatch(/^[0-9a-f]{64}$/)
     expect(
-      trustDomain({ namespace: 'adea-ai/adea', client: '1.3.0', toolchain: 'orch-v1.48.1' }).id
+      trustDomain({ namespace: 'adea-ai/adea', client: '1.4.0', toolchain: 'orch-v1.48.1' }).id
     ).toBe(domain.id)
   })
 
   test('refuses a namespace, a version or a toolchain that are not plain names', () => {
-    expect(() => trustDomain({ namespace: '', client: '1.3.0', toolchain: 't' })).toThrow(
+    expect(() => trustDomain({ namespace: '', client: '1.4.0', toolchain: 't' })).toThrow(
       TransportRefused
     )
-    expect(() => trustDomain({ namespace: 'a b', client: '1.3.0', toolchain: 't' })).toThrow(
+    expect(() => trustDomain({ namespace: 'a b', client: '1.4.0', toolchain: 't' })).toThrow(
       TransportRefused
     )
     expect(() => trustDomain({ namespace: 'a', client: '', toolchain: 't' })).toThrow(
       TransportRefused
     )
-    expect(() => trustDomain({ namespace: 'a', client: '1.3.0', toolchain: '' })).toThrow(
+    expect(() => trustDomain({ namespace: 'a', client: '1.4.0', toolchain: '' })).toThrow(
       TransportRefused
     )
   })
@@ -135,8 +135,8 @@ describe('the trust domain', () => {
     const entry = syntheticEntry('compatibility')
     const published = await publishEntry(store, entry, { scope })
     const raw = store.objects.get(published.entryKey)
-    const otherClient = testScope('adea-ai/adea', '1.4.0')
-    const otherToolchain = testScope('adea-ai/adea', '1.3.0', 'other-toolchain')
+    const otherClient = testScope('adea-ai/adea', '1.5.0')
+    const otherToolchain = testScope('adea-ai/adea', '1.4.0', 'other-toolchain')
     for (const other of [otherClient, otherToolchain]) {
       try {
         parseEnvelope(raw, { scope: other })

@@ -40,7 +40,7 @@ describe('the replay adapter', () => {
   test('answers an input that is over the limit with one valid 413', async () => {
     const scope = trustDomain({
       namespace: 'adea-ai/adea',
-      client: '1.3.0',
+      client: '1.4.0',
       toolchain: 'vp-r2-cache-replay',
     })
     const store = createMemoryStore()

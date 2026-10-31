@@ -38,7 +38,7 @@ jobs:
       renderer: cef
       finalize-workflow: desktop-release-finalize.yml
       bun-version: 1.4.4
-      node-version: 24.21.0
+      node-version: 24.22.2
       # The CEF bundle and disk image need room on the macOS image, and the
       # Linux build links against the desktop display libraries. The Windows
       # extractor's pinned Zig toolchain is fetched and verified by the build.

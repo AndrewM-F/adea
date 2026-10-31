@@ -42,7 +42,7 @@ const never = () => new Promise(() => {})
 /** The trust domain the tests use: one namespace, the pinned client version and a pinned toolchain id. */
 export function testScope(
   namespace = 'adea-ai/adea',
-  client = '1.3.0',
+  client = '1.4.0',
   toolchain = 'adea-test-toolchain'
 ) {
   return trustDomain({ namespace, client, toolchain })
