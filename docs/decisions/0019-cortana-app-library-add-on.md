@@ -77,7 +77,8 @@ holds accounts, configuration, and relay brokering only.
   `cortana` component of the M10 supervision engine. Tokens are minted per
   activation, held in memory, and reach Cortana through its environment; only
   their variable names are written. The Pi host is pointed at
-  `/v1/provider/local/context` on loopback. Agent HQ reads and decides
+  `/v1/provider/local/context` on loopback and, while the add-on runs, gets the
+  workspace agent's raw token as the stdin secret `CORTANA_CONTEXT_TOKEN`. Agent HQ reads and decides
   proposals through the shell, which posts the decision as the approver and
   then applies an approval. Uninstall offers a memory export
   (`cortana memory export`) and then removes the whole root.

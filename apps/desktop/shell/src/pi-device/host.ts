@@ -55,6 +55,8 @@ export function piHostEnvironment(
   const { pairing, cortana } = input
   return buildComponentEnv(input.inherited ?? (process.env as Record<string, string | undefined>), {
     PI_DURABLE_HOSTED: '1',
+    // This machine is a desktop; the host requires the machine kind.
+    PI_HOST_MACHINE: 'desktop',
     PI_HOST_INITIALIZE_STATE: '1',
     PI_HOST_SECRETS_STDIN: '1',
     CONTROL_PLANE_DATA_DIR: input.dataDir,
@@ -72,7 +74,7 @@ export function piHostEnvironment(
     CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS: '[]',
     PI_HOST_RELAY_WORKSPACE_ID: pairing.controlPlaneWorkspaceId,
     // The co-located Cortana add-on: the host reads context straight from it on loopback. The
-    // lane coordinates are public; its token is a secret and never goes in the environment.
+    // lane coordinates are public; its token goes over stdin with the other secrets.
     ...(cortana
       ? {
           CORTANA_CONTEXT_ENDPOINT: cortana.contextEndpoint,
@@ -89,7 +91,11 @@ export function piHostEnvironment(
  * device, the principal it acts for and the primary device key it verifies keyrings against; the
  * primary key is the one this machine pinned, never a newer answer from Adea.
  */
-export function piHostSecrets(identity: PiDeviceIdentity, pairing: PiDevicePairing): string {
+export function piHostSecrets(
+  identity: PiDeviceIdentity,
+  pairing: PiDevicePairing,
+  cortana?: CortanaWorkspaceAccess
+): string {
   return JSON.stringify({
     CONTROL_PLANE_SECRET_ENCRYPTION_KEY: identity.hostSecret,
     PI_HOST_RELAY_DEVICE_ID: pairing.runtimeNodeRefId,
@@ -101,6 +107,9 @@ export function piHostSecrets(identity: PiDeviceIdentity, pairing: PiDevicePairi
     // The Pi host derives each workspace content key version from this root, to open sealed
     // prompts and seal answers. It is the primary device's own root.
     PI_HOST_RELAY_CONTENT_KEY_SEED: identity.contentKeySeed,
+    // While the Cortana add-on runs: the workspace agent's raw bearer token for its loopback
+    // context lane. Absent otherwise.
+    ...(cortana ? { CORTANA_CONTEXT_TOKEN: cortana.agentToken } : {}),
   })
 }
 
@@ -235,7 +244,7 @@ export function startPiHost(
     const current = spawn(
       [input.runtime ?? process.execPath, input.bundle.path],
       env,
-      piHostSecrets(input.identity, input.pairing)
+      piHostSecrets(input.identity, input.pairing, input.cortana)
     )
     child = current
     generation += 1

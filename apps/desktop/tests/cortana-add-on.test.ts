@@ -26,7 +26,7 @@ import {
 import { createCortanaAddOnHost, type CortanaWorkspaceLane } from '../shell/src/cortana-add-on/host'
 import type { ComponentCommand } from '../shell/src/supervision/process-adapter'
 import { createCommandSurface } from '../shell/src/commands'
-import { piHostEnvironment } from '../shell/src/pi-device/host'
+import { piHostEnvironment, piHostSecrets, startPiHost } from '../shell/src/pi-device/host'
 
 const ALL_PERMISSIONS = [
   'context-read',
@@ -394,8 +394,80 @@ describe('installing, running and removing the add-on', () => {
       CORTANA_CONTEXT_SCOPE_DIGEST: LANE.scopeDigest,
     })
     expect(Object.values(env)).not.toContain('token-1')
+    expect(env.PI_HOST_MACHINE).toBe('desktop')
+
+    // The agent token goes over stdin, raw, only while the add-on runs.
+    const identity = {
+      hostSecret: 'host-secret',
+      relaySecrets: { signingSeed: 'seed', encryptionPrivateKey: 'enc' },
+      contentKeySeed: 'content',
+    } as never
+    const pairing = {
+      runtimeNodeRefId: 'node',
+      relay: { principalId: 'p', primaryDeviceId: 'd', primarySigningPublicKey: 'k' },
+    } as never
+    const withLane = JSON.parse(piHostSecrets(identity, pairing, access))
+    expect(withLane.CORTANA_CONTEXT_TOKEN).toBe('token-1')
+    expect(withLane.CORTANA_CONTEXT_TOKEN.startsWith('Bearer')).toBe(false)
+    expect(Object.values(withLane)).not.toContain('token-2')
+    expect(JSON.parse(piHostSecrets(identity, pairing))).not.toHaveProperty('CORTANA_CONTEXT_TOKEN')
 
     await cortana.stop()
+    expect(cortana.access('ws-1')).toBeDefined()
+    await cortana.deactivate()
+    expect(cortana.access('ws-1')).toBeUndefined()
+  })
+
+  test('the Pi host launch carries the machine kind and the lane token on stdin', () => {
+    const bundle = join(tempRoot(), 'pi-host.js')
+    writeFileSync(bundle, 'export {}')
+    const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+    const identity = {
+      hostSecret: 'host-secret',
+      localServicePublicKey: 'pub',
+      relaySecrets: { signingSeed: 'seed', encryptionPrivateKey: 'enc' },
+      contentKeySeed: 'content',
+    } as never
+    const pairing = {
+      controlPlaneWorkspaceId: 'ws-1',
+      assertionIssuer: 'adea',
+      runtimeNodeRefId: 'node',
+      relay: { principalId: 'p', primaryDeviceId: 'd', primarySigningPublicKey: 'k' },
+    } as never
+    const cortana = {
+      workspaceId: 'ws-1',
+      projectId: 'proj-1',
+      scopeDigest: LANE.scopeDigest,
+      contextEndpoint: 'http://127.0.0.1:3211/v1/provider/local/context',
+      principalRef: 'adea-agent-ws-1',
+      agentToken: 'agent-token',
+      approverRef: 'adea-agent-hq-ws-1',
+      approverToken: 'approver-token',
+    }
+    const launches: Array<{ env: Record<string, string>; stdin: string }> = []
+    const piHost = startPiHost({
+      bundle: { path: bundle, sha256 },
+      dataDir: join(tempRoot(), 'data'),
+      port: 3210,
+      pairing,
+      identity,
+      cortana,
+      runtime: '/Applications/Adea.app/bun',
+      spawn: (_argv, env, stdin) => {
+        launches.push({ env, stdin })
+        return { exited: new Promise<number>(() => {}), kill: () => {} }
+      },
+      fetchImpl: (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch,
+      setTimer: () => 0,
+      clearTimer: () => undefined,
+    })
+    expect(launches).toHaveLength(1)
+    expect(launches[0]!.env.PI_HOST_MACHINE).toBe('desktop')
+    expect(launches[0]!.env.CORTANA_CONTEXT_ENDPOINT).toBe(cortana.contextEndpoint)
+    expect(Object.values(launches[0]!.env)).not.toContain('agent-token')
+    expect(JSON.parse(launches[0]!.stdin).CORTANA_CONTEXT_TOKEN).toBe('agent-token')
+    expect(launches[0]!.stdin).not.toContain('approver-token')
+    piHost.stop()
   })
 
   test('an add-on left active resumes on its provisioned lanes at shell start', async () => {

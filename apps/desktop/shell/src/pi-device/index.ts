@@ -97,8 +97,8 @@ export function createPiDeviceManager(
     softwareVersion: string
     port?: number
     /**
-     * The Cortana add-on's lane for a workspace while the add-on runs. The host is pointed at it;
-     * a change of lane restarts the host on the next reconcile.
+     * The Cortana add-on's lane for a workspace while the add-on runs. The host is pointed at it
+     * and given its agent token; a change of either restarts the host on the next reconcile.
      */
     cortanaLane?: (workspaceId: string) => CortanaWorkspaceAccess | undefined
     /** The executable that runs the pi-host bundle; this process's own Bun when not named. */
@@ -181,7 +181,10 @@ export function createPiDeviceManager(
       return 'idle'
     }
     const cortana = options.cortanaLane?.(workspaceId)
-    const key = `${session.sessionId}\u0000${workspaceId}\u0000${cortana?.contextEndpoint ?? ''}`
+    // A new Cortana lane or a re-minted agent token restarts the host, which reads both at launch.
+    const key = [session.sessionId, workspaceId, cortana?.contextEndpoint, cortana?.agentToken]
+      .map((part) => part ?? '')
+      .join('\u0000')
     if (running?.key === key) {
       reconcileSync(running)
       return hostStatus(running)
