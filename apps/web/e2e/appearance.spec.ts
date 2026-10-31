@@ -36,6 +36,13 @@ function editor(panel: ReturnType<Page['getByRole']>) {
   return panel.locator('[data-appearance-editor]')
 }
 
+/** A theme row's trigger. Its accessible name carries the current choice
+ * ("Dark theme: Nord"), so it is found by the row label and its text is
+ * asserted separately. */
+function themeRow(panel: ReturnType<Page['getByRole']>, label: string) {
+  return editor(panel).getByRole('button', { name: new RegExp(`^${label}: `) })
+}
+
 function modeGroup(panel: ReturnType<Page['getByRole']>) {
   return editor(panel).getByRole('radiogroup', { name: 'Appearance mode' })
 }
@@ -113,9 +120,7 @@ test.describe('appearance', () => {
     await editor(panel).getByText('Adea Dark', { exact: true }).click()
     await page.getByRole('menuitemradio', { name: 'Nord', exact: true }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'nord')
-    await expect(editor(panel).getByRole('button', { name: 'Dark theme', exact: true })).toHaveText(
-      'Nord'
-    )
+    await expect(themeRow(panel, 'Dark theme')).toHaveText('Nord')
 
     await panel.getByRole('button', { name: 'Save' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'nord')
@@ -145,9 +150,7 @@ test.describe('appearance', () => {
     // tokens, and the editor's own preview follows it.
     await page.getByRole('menuitemradio', { name: 'Catppuccin Mocha' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'catppuccin-mocha')
-    await expect(editor(panel).getByRole('button', { name: 'Dark theme', exact: true })).toHaveText(
-      'Catppuccin Mocha'
-    )
+    await expect(themeRow(panel, 'Dark theme')).toHaveText('Catppuccin Mocha')
 
     await panel.getByRole('button', { name: 'Save' }).click()
     await page.reload()
@@ -159,7 +162,7 @@ test.describe('appearance', () => {
   test('the terminal row pins a palette separate from the interface theme', async ({ page }) => {
     const panel = await openAppearance(page)
     await modeGroup(panel).getByText('Dark', { exact: true }).click()
-    const terminal = editor(panel).getByRole('button', { name: 'Terminal', exact: true })
+    const terminal = themeRow(panel, 'Terminal')
 
     // Default: the terminal follows the interface theme, so no inline
     // --terminal-* override exists on the root.
@@ -181,10 +184,7 @@ test.describe('appearance', () => {
     await page.reload()
     // The pin survives the reload through the mounted provider; the pre-paint
     // script skips terminal paint on purpose (no terminal exists pre-mount).
-    const reloaded = editor(await openAppearance(page)).getByRole('button', {
-      name: 'Terminal',
-      exact: true,
-    })
+    const reloaded = themeRow(await openAppearance(page), 'Terminal')
     await expect(reloaded).toHaveText('Nord')
     await expect.poll(() => inlineTerminalBackground(page)).toBe('#2e3440')
 

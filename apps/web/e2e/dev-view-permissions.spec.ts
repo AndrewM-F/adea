@@ -28,6 +28,12 @@ async function openPermissions(page: Page) {
   return pane
 }
 
+/** A font-family trigger's accessible name carries its current choice ("UI font
+ * family: System"); the menu it opens is labelled by it. */
+function fontFamily(role: string) {
+  return new RegExp(`^${role} font family: `)
+}
+
 async function setAppearanceFontRoles(page: Page) {
   const popup = page.getByRole('dialog', { name: 'Appearance', exact: true })
   await expect(async () => {
@@ -41,8 +47,8 @@ async function setAppearanceFontRoles(page: Page) {
     ['Content', 'Geist', '18'],
     ['Code', 'JetBrains Mono', '16'],
   ] as const) {
-    await popup.getByRole('button', { name: `${role} font family`, exact: true }).click()
-    const menu = page.getByRole('menu', { name: `${role} font family`, exact: true })
+    await popup.getByRole('button', { name: fontFamily(role) }).click()
+    const menu = page.getByRole('menu', { name: fontFamily(role) })
     await menu.getByRole('menuitemradio', { name: family, exact: true }).click()
     await expect(menu).toBeHidden()
     const input = popup.getByRole('spinbutton', {

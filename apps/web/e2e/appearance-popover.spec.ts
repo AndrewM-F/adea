@@ -19,6 +19,13 @@ async function openLiveAppearance(page: Page) {
   return popup
 }
 
+/** A trigger whose accessible name carries its current choice
+ * ("Code font family: System", "Dark theme: Nord"), found by its label. The
+ * menu it opens is labelled by the trigger, so it carries the same name. */
+function labelled(label: string) {
+  return new RegExp(`^${label}: `)
+}
+
 for (const width of [1280, 390]) {
   test.describe(`live appearance at ${width}px`, () => {
     test.use({ viewport: { width, height: 844 } })
@@ -56,16 +63,16 @@ for (const width of [1280, 390]) {
         ['Code', '12'],
       ]) {
         await expect(
-          popup.getByRole('button', { name: `${role} font family`, exact: true })
+          popup.getByRole('button', { name: labelled(`${role} font family`) })
         ).toHaveText('System')
         await expect(
           popup.getByRole('spinbutton', { name: `${role} font size in pixels` })
         ).toHaveValue(size!)
       }
 
-      const contentFamily = popup.getByRole('button', { name: 'Content font family', exact: true })
+      const contentFamily = popup.getByRole('button', { name: labelled('Content font family') })
       await contentFamily.click()
-      const menu = page.getByRole('menu', { name: 'Content font family', exact: true })
+      const menu = page.getByRole('menu', { name: labelled('Content font family') })
       await expect(menu.getByRole('menuitemradio').first()).toHaveText('System')
       await expect(menu.getByRole('separator')).toHaveCount(1)
       await menu.getByRole('menuitemradio', { name: 'Geist', exact: true }).click()
@@ -87,10 +94,10 @@ for (const width of [1280, 390]) {
       expect(await page.evaluate(() => localStorage.getItem('appearance'))).toBeNull()
 
       const reopened = await openLiveAppearance(page)
-      const codeFamily = reopened.getByRole('button', { name: 'Code font family', exact: true })
+      const codeFamily = reopened.getByRole('button', { name: labelled('Code font family') })
       await codeFamily.click()
       await page
-        .getByRole('menu', { name: 'Code font family', exact: true })
+        .getByRole('menu', { name: labelled('Code font family') })
         .getByRole('menuitemradio', { name: 'JetBrains Mono', exact: true })
         .click()
       const codeSize = reopened.getByRole('spinbutton', { name: 'Code font size in pixels' })
@@ -125,9 +132,9 @@ for (const width of [1280, 390]) {
         )
         .toBe('16px')
       const restored = await openLiveAppearance(page)
-      await expect(
-        restored.getByRole('button', { name: 'Code font family', exact: true })
-      ).toHaveText('JetBrains Mono')
+      await expect(restored.getByRole('button', { name: labelled('Code font family') })).toHaveText(
+        'JetBrains Mono'
+      )
       await expect(
         restored.getByRole('spinbutton', { name: 'Code font size in pixels' })
       ).toHaveValue('16')
@@ -145,7 +152,7 @@ for (const width of [1280, 390]) {
         .getByRole('radiogroup', { name: 'Appearance mode' })
         .getByText('Dark', { exact: true })
         .click()
-      await popup.getByRole('button', { name: 'Dark theme', exact: true }).click()
+      await popup.getByRole('button', { name: labelled('Dark theme') }).click()
       await page.getByRole('menuitemradio', { name: 'Nord', exact: true }).click()
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'nord')
       await popup.getByRole('button', { name: 'Save', exact: true }).click()
@@ -155,9 +162,7 @@ for (const width of [1280, 390]) {
         JSON.parse((await page.evaluate(() => localStorage.getItem('appearance')))!).darkThemeId
       ).toBe('nord')
       await trigger.click()
-      await expect(popup.getByRole('button', { name: 'Dark theme', exact: true })).toHaveText(
-        'Nord'
-      )
+      await expect(popup.getByRole('button', { name: labelled('Dark theme') })).toHaveText('Nord')
       await page.keyboard.press('Escape')
       await expect(popup).toBeHidden()
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'nord')
