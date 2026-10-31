@@ -27,13 +27,15 @@ test('returning entry provisions the structural lead once, and re-entry does not
 }) => {
   const errors = await mount(page)
   await page.evaluate(() => window.leadHarness.select('ws-a'))
-  await expect(leadState(page)).toHaveAttribute('data-state', 'unconfigured', { timeout: 30_000 })
-  await expect(leadState(page)).toContainText('Choose an approved profile')
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked', {
+    timeout: 30_000,
+  })
+  await expect(leadState(page)).toContainText('Choose a ready model')
 
   await page.evaluate(() => window.leadHarness.select('ws-b'))
   await expect(leadState(page)).toHaveAttribute('data-state', 'setup_ready')
   await page.evaluate(() => window.leadHarness.select('ws-a'))
-  await expect(leadState(page)).toHaveAttribute('data-state', 'unconfigured')
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked')
 
   expect(await page.evaluate(() => window.leadHarness.report())).toMatchObject({
     selected: 'ws-a',
@@ -75,7 +77,7 @@ test('a switch while the lead write is parked cannot apply the result to the new
   // The parked write completes server-side for ws-a, but the UI stays on ws-b.
   await expect.poll(() => page.evaluate(() => window.leadHarness.report().writes)).toEqual(['ws-a'])
   await expect(leadState(page)).toHaveAttribute('data-state', 'setup_ready')
-  await expect(leadState(page)).not.toContainText('Choose an approved profile')
+  await expect(leadState(page)).not.toContainText('Choose a ready model')
   expect(errors).toEqual([])
 })
 
@@ -119,7 +121,7 @@ test('a failed provisioning shows a retryable error, then retry provisions the l
   await expect(leadState(page)).not.toContainText('ready')
 
   await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(leadState(page)).toHaveAttribute('data-state', 'unconfigured')
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked')
   expect(await page.evaluate(() => window.leadHarness.report().writes)).toEqual(['ws-e', 'ws-e'])
   expect(errors).toEqual([])
 })
@@ -154,7 +156,7 @@ test('a lead write that completes after the status closes is persisted once and 
 
   // Reopening reads the persisted lead and does not write again.
   await page.evaluate(() => window.leadHarness.remount())
-  await expect(leadState(page)).toHaveAttribute('data-state', 'unconfigured')
+  await expect(leadState(page)).toHaveAttribute('data-state', 'funding_blocked')
   expect(await page.evaluate(() => window.leadHarness.report().writes)).toEqual(['ws-a'])
   expect(errors).toEqual([])
 })

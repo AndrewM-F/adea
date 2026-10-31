@@ -1,0 +1,1 @@
+UPDATE "app"."agents" SET "profile_id" = 'prf_01K8Z0CTYEAD0000000000000A', "profile_version" = 'pfv_01K8Z0CTYEAD0000000000000A', "profile_state" = 'available', "profile_revision" = "profile_revision" + 1, "updated_at" = now() WHERE "profile_id" = 'workspace-lead-unconfigured' AND "profile_version" = 'unconfigured';

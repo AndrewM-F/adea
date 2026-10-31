@@ -6,6 +6,7 @@
 // Model connections live on the workspace's main machine and are reached only over an approved
 // device relay; this browser has none, so it never asks Adea for them and the lead stays blocked.
 import { expect, test, type Page } from '@playwright/test'
+import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 
 const timestamp = '2026-08-30T12:00:00.000Z'
 const workspace = {
@@ -46,7 +47,7 @@ type Hold = 'leadPost'
 type MountOptions = {
   /** A non-member: the lead routes refuse the workspace. */
   nonMember?: boolean
-  /** The Work lead already exists with an approved profile. */
+  /** The Work lead already exists with a customized hosted profile. */
   availableLead?: boolean
 }
 type LeadState = {
@@ -66,7 +67,8 @@ type LeadState = {
   hold(kind: Hold): () => void
 }
 
-function leadFor(workspaceId: string, available: boolean): Lead {
+/** A provisioned lead carries the built-in device profile; a customized one a hosted pin. */
+function leadFor(workspaceId: string, customized: boolean): Lead {
   return {
     createdAt: timestamp,
     id: `agent-lead-${workspaceId}`,
@@ -74,9 +76,13 @@ function leadFor(workspaceId: string, available: boolean): Lead {
     lifecycleState: 'active',
     name: 'Workspace lead',
     presentationMetadata: {},
-    profile: available
+    profile: customized
       ? { id: 'lead-profile', state: 'available', version: '2' }
-      : { id: 'workspace-lead-unconfigured', state: 'missing', version: 'unconfigured' },
+      : {
+          id: DEVICE_LEAD_PROFILE_PIN.profileId,
+          state: 'available',
+          version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+        },
     projectId: null,
     revision: 0,
     roleSummary: 'Coordinates work in this workspace',
@@ -242,7 +248,7 @@ test('the Agents entry provisions the structural lead once and keeps the roster 
   await openAgents(page)
   await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured',
+    'funding_blocked',
     { timeout: 30_000 }
   )
   // The available roster agent is not the lead: setup never reads as ready.
@@ -257,14 +263,14 @@ test('re-entering Agents after a reload does not provision the lead again', asyn
   await openAgents(page)
   await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured',
+    'funding_blocked',
     { timeout: 30_000 }
   )
   await page.reload()
   await openAgents(page)
   await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured',
+    'funding_blocked',
     { timeout: 30_000 }
   )
   expect(state.posts).toBe(1)
@@ -286,7 +292,7 @@ test('a failed lead provisioning shows a retryable error while the roster stays 
   await leadStatus(page).getByRole('button', { name: 'Try again' }).click()
   await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured'
+    'funding_blocked'
   )
   expect(state.posts).toBe(2)
 })
@@ -345,7 +351,7 @@ test('refreshing agent models in workspace settings reloads the Agents lead stat
   await openAgents(page)
   await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured',
+    'funding_blocked',
     { timeout: 30_000 }
   )
 
@@ -362,7 +368,7 @@ test('refreshing agent models in workspace settings reloads the Agents lead stat
   await expect.poll(() => state.gets).toBeGreaterThan(before)
   await expect(page.locator('#workspace-main').getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured'
+    'funding_blocked'
   )
   expect(state.posts).toBe(1)
 })
@@ -389,7 +395,7 @@ test('an auto-provisioned lead reaches Customize, and its profile save updates t
   await openAgents(page)
   await expect(leadStatus(page).getByTestId('lead-setup-state')).toHaveAttribute(
     'data-state',
-    'unconfigured',
+    'funding_blocked',
     { timeout: 30_000 }
   )
   expect(state.posts).toBe(1)

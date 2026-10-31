@@ -2,6 +2,7 @@ import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 
 import { AgentHqApiClient } from '@adea-ai/api-client'
+import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 import {
   FirstRunOnboarding,
   type FirstRunConversation,
@@ -80,7 +81,8 @@ function activeLead(workspaceId: string): Record<string, unknown> {
 }
 
 const workspaces: Record<string, Fixture> = {
-  // Empty workspace: entry provisions the structural lead, which stays unconfigured.
+  // Empty workspace: entry provisions the structural lead on the device profile; with no
+  // eligible model it stays funding-blocked.
   'ws-a': {
     lead: null,
     failWrites: 0,
@@ -171,7 +173,11 @@ const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<
     if (!ws.lead)
       ws.lead = {
         ...activeLead(workspaceId),
-        profile: { id: 'workspace-lead-unconfigured', state: 'missing', version: 'unconfigured' },
+        profile: {
+          id: DEVICE_LEAD_PROFILE_PIN.profileId,
+          state: 'available',
+          version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+        },
       }
     return json({ lead: ws.lead })
   }

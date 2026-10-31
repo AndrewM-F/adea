@@ -89,14 +89,14 @@ describe('lead-specific setup projection', () => {
     ).toBe('inactive')
   })
 
-  test('a lead whose profile is not available stays unconfigured even with a ready model', () => {
+  test('a lead whose profile is not available stays profile-blocked even with a ready model', () => {
     expect(
       projectWorkspaceLeadSetup({
         lead: { ...lead, profile: { ...lead.profile, state: 'missing' } } as AgentSummary,
         connections: inventory(true),
         defaults,
       }).state
-    ).toBe('unconfigured')
+    ).toBe('profile_unavailable')
   })
 
   test('funding fails closed: no lead default, unavailable inventory, or a non-ready model', () => {

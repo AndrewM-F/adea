@@ -29,14 +29,6 @@ export async function withAgentProfileAvailability(
   const pins = new Map<string, AgentSummary['profile']>()
   for (const agent of agents) {
     const key = JSON.stringify([agent.profile.id, agent.profile.version])
-    if (
-      agent.isWorkspaceLead &&
-      agent.profile.id === 'workspace-lead-unconfigured' &&
-      agent.profile.version === 'unconfigured'
-    ) {
-      states.set(key, 'missing')
-      continue
-    }
     // The device Pi host publishes this pin; the hosted catalog never holds it.
     if (
       isDeviceLeadProfilePin({ profileId: agent.profile.id, profileVersion: agent.profile.version })

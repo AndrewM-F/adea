@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { ApiClientError } from '@adea-ai/api-client'
-import type { AgentSummary } from '@adea-ai/types'
+import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary } from '@adea-ai/types'
 import { loadWorkspaceLeadSetup, type WorkspaceLeadClient } from '../../src/workspace-lead-load'
 import { markWorkspaceLeadChanged, workspaceLeadRevision } from '../../src/workspace-lead-revision'
 
@@ -16,9 +16,14 @@ const activeLead = {
   updatedAt: '2026-10-01T00:00:00.000Z',
   workspaceId: 'workspace-1',
 } as AgentSummary
-const unconfiguredLead = {
+/** A freshly provisioned lead carries the built-in device profile. */
+const provisionedLead = {
   ...activeLead,
-  profile: { id: 'workspace-lead-unconfigured', state: 'missing', version: 'unconfigured' },
+  profile: {
+    id: DEVICE_LEAD_PROFILE_PIN.profileId,
+    state: 'available',
+    version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+  },
 } as AgentSummary
 const readyInventory = (canManage: boolean) => ({
   availability: 'available' as const,
@@ -70,7 +75,7 @@ function fakeClient(options: {
     ensureWorkspaceLead: async () => {
       calls.writes += 1
       if (options.write) return options.write()
-      return { lead: unconfiguredLead }
+      return { lead: provisionedLead }
     },
     listModelConnections: async () => {
       if (options.inventoryFails) throw new Error('unavailable')
@@ -95,7 +100,7 @@ describe('lead load: authorization hint', () => {
     expect(result).toMatchObject({ current: true, setup: { state: 'not_permitted' } })
   })
 
-  test('an admin with no lead provisions once and lands on the unconfigured state', async () => {
+  test('an admin with no lead provisions once on the device profile and lands on ready setup', async () => {
     const { client, calls } = fakeClient({ canManage: true })
     const result = await loadWorkspaceLeadSetup({
       client,
@@ -103,18 +108,18 @@ describe('lead load: authorization hint', () => {
       isCurrent: always,
     })
     expect(calls.writes).toBe(1)
-    expect(result).toMatchObject({ current: true, setup: { state: 'unconfigured' } })
+    expect(result).toMatchObject({ current: true, setup: { state: 'setup_ready' } })
   })
 
   test('an existing lead is never rewritten, whatever the manage hint', async () => {
-    const { client, calls } = fakeClient({ lead: unconfiguredLead, canManage: false })
+    const { client, calls } = fakeClient({ lead: provisionedLead, canManage: false })
     const result = await loadWorkspaceLeadSetup({
       client,
       workspaceId: 'workspace-1',
       isCurrent: always,
     })
     expect(calls.writes).toBe(0)
-    expect(result).toMatchObject({ current: true, setup: { state: 'unconfigured' } })
+    expect(result).toMatchObject({ current: true, setup: { state: 'setup_ready' } })
   })
 })
 
@@ -137,7 +142,7 @@ describe('lead load: scope and failures', () => {
     const { client, calls } = fakeClient({
       write: async () => {
         current = false
-        return { lead: unconfiguredLead }
+        return { lead: provisionedLead }
       },
     })
     const result = await loadWorkspaceLeadSetup({
@@ -224,7 +229,7 @@ describe('lead load: roster refresh hook', () => {
   })
 
   test('an existing lead never refreshes the roster list', async () => {
-    const { client } = fakeClient({ lead: unconfiguredLead, canManage: true })
+    const { client } = fakeClient({ lead: provisionedLead, canManage: true })
     let refreshes = 0
     await loadWorkspaceLeadSetup({
       client,
@@ -242,7 +247,7 @@ describe('lead load: roster refresh hook', () => {
     const { client } = fakeClient({
       write: async () => {
         current = false
-        return { lead: unconfiguredLead }
+        return { lead: provisionedLead }
       },
     })
     let refreshes = 0

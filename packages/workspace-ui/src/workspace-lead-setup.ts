@@ -19,7 +19,7 @@ export type WorkspaceLeadSetup =
   | Readonly<{ state: 'missing'; detail: string }>
   | Readonly<{ state: 'provisioning_failed'; detail: string }>
   | Readonly<{ state: 'inactive'; detail: string }>
-  | Readonly<{ state: 'unconfigured'; detail: string }>
+  | Readonly<{ state: 'profile_unavailable'; detail: string }>
   | Readonly<{ state: 'funding_blocked'; detail: string }>
   | Readonly<{ state: 'setup_ready'; detail: string; model: SelectableModel }>
 
@@ -54,7 +54,7 @@ export function projectWorkspaceLeadSetup(input: {
     return { state: 'inactive', detail: 'The workspace lead is not active.' }
   if (lead.profile.state !== 'available')
     return {
-      state: 'unconfigured',
+      state: 'profile_unavailable',
       detail: 'Choose an approved profile for the workspace lead in Customize.',
     }
   const model = projectRoleModel(input.connections, input.defaults, 'lead')
