@@ -42,6 +42,29 @@ export const trustedFirstPartyAddOns: Readonly<Record<string, TrustedFirstPartyA
     }),
   })
 
+/**
+ * Adea's trust set for Cortana add-on manifests: the release key ID and its raw 32-byte
+ * Ed25519 public key in base64. The Cortana release owner publishes the public key; until then
+ * it is empty, and with no key every manifest is refused as `untrusted-key`. There is no
+ * placeholder key a self-signed manifest could pass.
+ */
+export const cortanaAddOnTrustedKey: Readonly<{ keyId: string; publicKey: string }> = Object.freeze(
+  { keyId: 'cortana-addon-2026', publicKey: '' }
+)
+
+/**
+ * The cross-product compatibility matrix row for the Cortana add-on: the product and the exact
+ * contract versions this Adea build speaks. A manifest that names any other version is refused
+ * as `incompatible`; a new contract version needs a new row and a new Adea build.
+ */
+export const cortanaAddOnCompatibility = Object.freeze({
+  product: 'Cortana',
+  addOnContractVersion: CORTANA_ADD_ON_CONTRACT_VERSION,
+  providerContractVersion: 'cortana.provider.v1',
+  contextContractVersion: 'cortana.context.v1',
+  memoryProposalContractVersion: 'cortana.memory-proposal.v1',
+})
+
 /** What each permission lets the add-on do, for the install consent list. */
 export const addOnPermissionCopy: Readonly<Record<string, string>> = Object.freeze({
   'context-read': 'Give agents context from your Cortana sources on this machine',
@@ -109,6 +132,164 @@ export function resolveAddOnActivation(plugin: WorkspacePlugin): AddOnActivation
     entryId: entry.entryId,
     requestedPermissions: entry.requestedPermissions,
   }
+}
+
+/** The manifest Cortana's release lane signs (`cortana.addon.v1`), in its field order. */
+export type CortanaAddOnManifest = Readonly<{
+  contract_version: string
+  entry_id: string
+  product: string
+  version: string
+  artifact_digest: string
+  provider_contract_version: string
+  context_contract_version: string
+  memory_proposal_contract_version: string
+  requested_permissions: readonly string[]
+  transports: readonly string[]
+  install_kind: string
+  data_location: string
+  required: boolean
+}>
+
+const MANIFEST_FIELDS = [
+  'contract_version',
+  'entry_id',
+  'product',
+  'version',
+  'artifact_digest',
+  'provider_contract_version',
+  'context_contract_version',
+  'memory_proposal_contract_version',
+  'requested_permissions',
+  'transports',
+  'install_kind',
+  'data_location',
+  'required',
+] as const satisfies readonly (keyof CortanaAddOnManifest)[]
+
+export type CortanaAddOnVerification =
+  | Readonly<{ status: 'verified'; manifest: CortanaAddOnManifest; digest: string }>
+  | Readonly<{
+      status: 'refused'
+      reason:
+        | 'manifest-invalid'
+        | 'incompatible'
+        | 'untrusted-key'
+        | 'signature-invalid'
+        /** The artifact bytes are not the ones the signed manifest names. */
+        | 'integrity-failure'
+    }>
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const exactKeys = (value: Record<string, unknown>, keys: readonly string[]) =>
+  Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key))
+
+const isStrings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string')
+
+const hex = (bytes: ArrayBuffer) =>
+  [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('')
+
+const sha256Hex = async (bytes: Uint8Array<ArrayBuffer>) =>
+  hex(await globalThis.crypto.subtle.digest('SHA-256', bytes))
+
+function base64Bytes(value: string, length: number): Uint8Array<ArrayBuffer> | undefined {
+  try {
+    const bytes = Uint8Array.from(atob(value), (character) => character.charCodeAt(0))
+    return bytes.length === length && btoa(String.fromCharCode(...bytes)) === value
+      ? bytes
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function parseManifest(value: unknown): CortanaAddOnManifest | undefined {
+  if (!isRecord(value) || !exactKeys(value, MANIFEST_FIELDS)) return undefined
+  const entry = trustedFirstPartyAddOns[CORTANA_ADD_ON_ENTRY_ID]!
+  const valid =
+    value.entry_id === CORTANA_ADD_ON_ENTRY_ID &&
+    value.product === cortanaAddOnCompatibility.product &&
+    typeof value.version === 'string' &&
+    value.version.trim() !== '' &&
+    value.version.length <= 64 &&
+    typeof value.artifact_digest === 'string' &&
+    SHA256_HEX.test(value.artifact_digest) &&
+    typeof value.contract_version === 'string' &&
+    typeof value.provider_contract_version === 'string' &&
+    typeof value.context_contract_version === 'string' &&
+    typeof value.memory_proposal_contract_version === 'string' &&
+    isStrings(value.requested_permissions) &&
+    new Set(value.requested_permissions).size === value.requested_permissions.length &&
+    samePermissions(value.requested_permissions, entry.requestedPermissions) &&
+    isStrings(value.transports) &&
+    value.transports.length === 1 &&
+    value.transports[0] === 'direct_local' &&
+    value.install_kind === 'managed-data-dir' &&
+    value.data_location === 'addons/cortana' &&
+    value.required === false
+  return valid ? (value as CortanaAddOnManifest) : undefined
+}
+
+/**
+ * The digest Cortana signs: lowercase hex SHA-256 of the manifest as compact JSON in its field
+ * order (Cortana's `AddonManifest::digest`).
+ */
+export function cortanaAddOnManifestDigest(manifest: CortanaAddOnManifest): Promise<string> {
+  const ordered = Object.fromEntries(MANIFEST_FIELDS.map((field) => [field, manifest[field]]))
+  return sha256Hex(new TextEncoder().encode(JSON.stringify(ordered)))
+}
+
+/**
+ * The host's install gate for the Cortana add-on, in Cortana's fail-closed order: structure,
+ * compatibility pins, key trust, signature, then the artifact bytes. The signature is base64
+ * Ed25519 over the ASCII manifest digest, by the key in `trustedKey`; with no published public
+ * key nothing verifies.
+ */
+export async function verifyCortanaAddOn(
+  signed: unknown,
+  artifact: Uint8Array<ArrayBuffer>,
+  trustedKey: Readonly<{ keyId: string; publicKey: string }> = cortanaAddOnTrustedKey
+): Promise<CortanaAddOnVerification> {
+  const refused = (reason: Extract<CortanaAddOnVerification, { status: 'refused' }>['reason']) =>
+    ({ status: 'refused', reason }) as const
+  if (!isRecord(signed) || !exactKeys(signed, ['manifest', 'key_id', 'signature']))
+    return refused('manifest-invalid')
+  const manifest = parseManifest(signed.manifest)
+  if (!manifest || typeof signed.key_id !== 'string' || typeof signed.signature !== 'string')
+    return refused('manifest-invalid')
+  if (
+    manifest.contract_version !== cortanaAddOnCompatibility.addOnContractVersion ||
+    manifest.provider_contract_version !== cortanaAddOnCompatibility.providerContractVersion ||
+    manifest.context_contract_version !== cortanaAddOnCompatibility.contextContractVersion ||
+    manifest.memory_proposal_contract_version !==
+      cortanaAddOnCompatibility.memoryProposalContractVersion
+  )
+    return refused('incompatible')
+  const publicKey = base64Bytes(trustedKey.publicKey, 32)
+  if (!publicKey || signed.key_id !== trustedKey.keyId) return refused('untrusted-key')
+  const signature = base64Bytes(signed.signature, 64)
+  if (!signature) return refused('signature-invalid')
+  const digest = await cortanaAddOnManifestDigest(manifest)
+  let verified: boolean
+  try {
+    const key = await globalThis.crypto.subtle.importKey('raw', publicKey, 'Ed25519', false, [
+      'verify',
+    ])
+    verified = await globalThis.crypto.subtle.verify(
+      'Ed25519',
+      key,
+      signature,
+      new TextEncoder().encode(digest)
+    )
+  } catch {
+    return refused('untrusted-key')
+  }
+  if (!verified) return refused('signature-invalid')
+  if ((await sha256Hex(artifact)) !== manifest.artifact_digest) return refused('integrity-failure')
+  return { status: 'verified', manifest, digest }
 }
 
 /** Cortana's provider outcome codes (`cortana.provider.v1`). */

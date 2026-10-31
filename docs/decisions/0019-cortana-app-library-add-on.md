@@ -58,6 +58,16 @@ holds accounts, configuration, and relay brokering only.
   `CortanaMemoryProposals` review card is built and exported but not mounted;
   the Agent view thread places it in the Agent view approval area, shown only
   while the add-on is active.
+- **Trust and compatibility.** `cortanaAddOnTrustedKey` is Adea's trust set for the add-on:
+  the dedicated release key `cortana-addon-2026` and its raw Ed25519 public key in base64. The
+  key stays empty until the Cortana release owner publishes it, and with no key every manifest is
+  refused (`untrusted-key`). `cortanaAddOnCompatibility` is the cross-product compatibility row:
+  product `Cortana`, `cortana.addon.v1`, `cortana.provider.v1`, `cortana.context.v1` and
+  `cortana.memory-proposal.v1`. `verifyCortanaAddOn` is the host's install gate, in Cortana's
+  order: manifest shape, compatibility pins, key trust, the Ed25519 signature over the manifest
+  digest, then the artifact bytes against `artifact_digest`. Each Cortana release publishes the
+  artifact and its signed manifest per platform at
+  `https://adea.dev/releases/cortana/<tag>/cortana-addon-<tag>-<platform>` and `….addon.json`.
 - Installing the add-on through the desktop host (fetching the signed
   artifact, supervising the optional `cortana` component, provisioning the
   Agent HQ approver credential, and registering Cortana with the co-located
