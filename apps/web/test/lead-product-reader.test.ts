@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { CurrentLeadTurnProduct } from '@adea-ai/db'
 import { leadIntentEvidence, readFenceEnvelope } from '../src/server/lead-product-reader'
+import { PI_DEVICE_RELAY_INTENT_LIFETIME_MS as RELAY_INTENT_LIFETIME_MS } from '@adea-ai/types/pi-device-relay'
 const workspaceId = `wsp_${'0'.repeat(26)}`
 const actorUserId = crypto.randomUUID()
 const now = Date.UTC(2026, 9, 8, 12)
@@ -106,5 +107,20 @@ test('only a dispatchable unfenced admission or a well-formed fence is accepted'
   ).toBeUndefined()
   expect(
     readFenceEnvelope({ ...fenced, rollbackFence: { ...rollbackFence, reason: 'other' } }, now)
+  ).toBeUndefined()
+})
+
+test('a relay intent may wait 15 min for its machine, as long as the relay queue keeps a command', () => {
+  expect(RELAY_INTENT_LIFETIME_MS).toBe(15 * 60_000)
+  const admitted = Date.parse(product.intentCreatedAt)
+  expect(leadIntentEvidence(product, RELAY_INTENT_LIFETIME_MS, now)?.expiresAt).toBe(
+    new Date(admitted + 15 * 60_000).toISOString()
+  )
+  // Handed over at minute 14 it still is; at minute 15 it is gone.
+  expect(
+    leadIntentEvidence(product, RELAY_INTENT_LIFETIME_MS, admitted + 14 * 60_000)
+  ).toBeDefined()
+  expect(
+    leadIntentEvidence(product, RELAY_INTENT_LIFETIME_MS, admitted + 15 * 60_000)
   ).toBeUndefined()
 })

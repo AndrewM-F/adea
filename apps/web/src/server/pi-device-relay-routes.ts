@@ -11,7 +11,7 @@ import {
 import {
   isPiRelaySenderKeyId,
   PI_DEVICE_RELAY_MAX_ENVELOPE,
-  PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS,
+  PI_DEVICE_RELAY_INTENT_LIFETIME_MS,
   type PiDeviceRelayQueuedResult,
 } from '@adea-ai/types/pi-device-relay'
 
@@ -409,14 +409,6 @@ export async function handlePiDeviceRelaySessionApproval(
 }
 
 /**
- * How long a session may take to hand an admitted turn's intent to its machine, and how long the
- * machine may take to prepare it: as long as the relay keeps a command for an offline machine, so a
- * turn queued at admission can still prepare when the machine comes back. The intent is the turn's
- * execution deadline on the machine as well.
- */
-const RELAY_INTENT_LIFETIME_MS = PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS
-
-/**
  * The intent of a turn the signed-in member admitted, for that member's session to hand to the
  * machine inside a sealed command. Only the turn's own author reads it, and only while the turn is
  * unfenced and its intent lifetime lasts. The machine sets the audience itself.
@@ -442,7 +434,7 @@ export async function handlePiDeviceRelayLeadIntent(
         readFenceEnvelope(product, now) !== null
       )
         return undefined
-      const intent = leadIntentEvidence(product, RELAY_INTENT_LIFETIME_MS, now)
+      const intent = leadIntentEvidence(product, PI_DEVICE_RELAY_INTENT_LIFETIME_MS, now)
       // The machine takes only a sealed prompt, so a prompt Adea could read never reaches it.
       if (!intent) return undefined
       // Prepare and dispatch repeat the admission instant, so a retried command is the same one.

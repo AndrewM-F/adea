@@ -341,6 +341,14 @@ export const PI_DEVICE_RELAY_QUEUE_LIMIT = 32
 export const PI_DEVICE_RELAY_QUEUE_BYTES = 1_048_576
 export const PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS = 15 * 60_000
 
+/**
+ * How long a session may take to hand an admitted turn's intent to its machine, and how long the
+ * machine may take to admit it: as long as the relay keeps a command for an offline machine, so a
+ * turn queued at admission can still prepare when the machine comes back. It bounds only that
+ * wait. The machine counts the turn's execution deadline (5 min) from when it admits the intent.
+ */
+export const PI_DEVICE_RELAY_INTENT_LIFETIME_MS = PI_DEVICE_RELAY_QUEUE_MAX_LIFETIME_MS
+
 /** How long the machine's sealed answer to a queued command waits for its session to collect it. */
 export const PI_DEVICE_RELAY_RESULT_TTL_MS = 24 * 60 * 60_000
 
