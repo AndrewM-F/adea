@@ -8064,6 +8064,10 @@ so on the board). A changed selection or disposed board invalidates its pending
 load callbacks, so a stale failure cannot clear a newer task selection. Neither
 is in Chat's initial graph.
 Library retains rail reorder and reset controls.
+Add-ons are Library entries without a rail destination. The first is Cortana
+([ADR 0019](../decisions/0019-cortana-app-library-add-on.md)): installing it is the
+opt-in, it activates only through the compiled add-on registry, and every state
+other than an active add-on leaves agents on the no-provider baseline.
 Chat’s central conversation surface uses the canonical theme background in
 both light and dark modes, rather than imposing a separate grayscale palette.
 Each reorder moves one enabled app by one visible rail slot, skipping disabled

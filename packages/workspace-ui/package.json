@@ -90,6 +90,20 @@
       "import": "./dist/approval-requests.js",
       "default": "./dist/approval-requests.js"
     },
+    "./cortana-add-on": {
+      "types": "./dist/cortana-add-on.d.ts",
+      "solid": "./src/cortana-add-on.ts",
+      "development": "./src/cortana-add-on.ts",
+      "import": "./dist/cortana-add-on.js",
+      "default": "./dist/cortana-add-on.js"
+    },
+    "./cortana-memory-proposals": {
+      "types": "./dist/cortana-memory-proposals.d.ts",
+      "solid": "./src/cortana-memory-proposals.tsx",
+      "development": "./src/cortana-memory-proposals.tsx",
+      "import": "./dist/cortana-memory-proposals.js",
+      "default": "./dist/cortana-memory-proposals.js"
+    },
     "./lead-approval-decision": {
       "types": "./dist/lead-approval-decision.d.ts",
       "solid": "./src/lead-approval-decision.tsx",

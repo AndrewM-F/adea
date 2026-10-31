@@ -1,0 +1,118 @@
+import { afterAll, afterEach, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+
+GlobalRegistrator.register()
+
+const { render } = await import('solid-js/web')
+const { CortanaMemoryProposals } = await import('../../src/cortana-memory-proposals')
+type View = import('../../src/cortana-add-on').CortanaProposalView
+
+let dispose: (() => void) | undefined
+afterEach(() => {
+  dispose?.()
+  document.body.innerHTML = ''
+})
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+const button = (label: string) =>
+  document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+
+const view = (id: string, state: View['record']['state']): View => ({
+  record: {
+    proposal: {
+      contract_version: 'cortana.memory-proposal.v1',
+      proposal_id: id,
+      mapping_ref: 'map_1',
+      principal_ref: 'agent-a',
+      project_ref: 'proj-a',
+      idempotency_key: id,
+      content_type: 'semantic',
+      title: `Fact ${id}`,
+      content: 'The release deploy runs from the staging host.',
+      provenance: {},
+      acl: ['proj-a'],
+      created_at: '2026-10-31T00:00:00Z',
+      expires_at: '2026-11-02T00:00:00Z',
+      proposal_digest: 'c'.repeat(64),
+    },
+    state,
+    updated_at: '2026-10-31T00:00:00Z',
+  },
+})
+
+const mount = (props: Parameters<typeof CortanaMemoryProposals>[0]) => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(() => <CortanaMemoryProposals {...props} />, root)
+}
+
+test('the owner saves or rejects a pending proposal', async () => {
+  const decisions: string[] = []
+  mount({
+    proposals: [view('p1', { state: 'pending_approval' })],
+    canDecide: true,
+    onDecide: async (proposal, decision) => {
+      decisions.push(`${proposal.record.proposal.proposal_id}:${decision}`)
+    },
+  })
+  button('Save memory: Fact p1')!.click()
+  await settle()
+  button('Reject memory: Fact p1')!.click()
+  await settle()
+  expect(decisions).toEqual(['p1:approved', 'p1:rejected'])
+})
+
+test('a parked write offers a status check, never a second save', async () => {
+  let reconciled = 0
+  mount({
+    proposals: [
+      view('p2', { state: 'reconciliation_required', approver_ref: 'o', approval_ref: 'a' }),
+    ],
+    canDecide: true,
+    onDecide: async () => undefined,
+    onReconcile: async () => {
+      reconciled += 1
+    },
+  })
+  expect(button('Save memory: Fact p2')).toBeNull()
+  button('Check whether it saved: Fact p2')!.click()
+  await settle()
+  expect(reconciled).toBe(1)
+})
+
+test('members see the queue read-only and failures say nothing changed', async () => {
+  mount({ proposals: [view('p3', { state: 'pending_approval' })], canDecide: false })
+  expect(button('Save memory: Fact p3')).toBeNull()
+  expect(document.body.textContent).toContain('Waiting for the workspace owner.')
+  dispose?.()
+  document.body.innerHTML = ''
+  mount({
+    proposals: [view('p4', { state: 'pending_approval' })],
+    canDecide: true,
+    onDecide: async () => {
+      throw new Error('boom')
+    },
+  })
+  button('Save memory: Fact p4')!.click()
+  await settle()
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Nothing changed')
+})
+
+test('nothing renders when no proposal needs the owner', () => {
+  mount({
+    proposals: [
+      view('p5', {
+        state: 'applied',
+        approver_ref: 'o',
+        approval_ref: 'a',
+        memory_id: 'm',
+        memory_revision: 1,
+      }),
+    ],
+    canDecide: true,
+  })
+  expect(document.querySelector('section')).toBeNull()
+})
