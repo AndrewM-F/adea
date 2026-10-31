@@ -193,14 +193,16 @@ with the file store), and signs `cli-<channel>-<platform>.json` descriptors unde
 
 ## Update
 
-`adea update` (`shell/src/cli/update.ts`) uses the desktop release's signed-update policy, not
-GitHub release metadata:
+`adea update` (`shell/src/cli/update.ts`) reads the desktop release feed
+(`https://adea.dev/releases/adea/`, `releaseFeed` in `release-config.json`) with the desktop
+release's signed-update policy:
 
-1. It reads the channel's descriptor, `cli-<channel>-<platform>.json`, through the framework's
-   release discovery. The descriptor must be signed by a key in `releaseSigningKeys` for the
-   `dev.adea.cli` identity, this repository, the channel and this platform.
-2. It downloads the archive the descriptor names and checks its size and SHA-256 against the
-   signed values.
+1. It reads `channels/<channel>.json` through the framework's release discovery, then the
+   channel's descriptor `<tag>/cli-<channel>-<platform>.json`, which the pointer must list with
+   its size and SHA-256. The descriptor must be signed by a key in `releaseSigningKeys` for the
+   `dev.adea.cli` identity, this repository, the channel and this platform, and must name an
+   archive at `<tag>/` in the same feed that the release also lists.
+2. It downloads that archive and checks its size and SHA-256 against the signed values.
 3. It checks the archive with the system tar (`tar.exe` on Windows, as `install.ps1` does). Every
    entry must sit under the one `adea-cli-<tag>-<platform>` root, and every entry must be a
    regular file or a directory. It unpacks the archive beside the installed releases.
@@ -230,9 +232,10 @@ exists. A checkout run can check but cannot replace itself.
 - `apps/desktop/tests/cli-artifact.test.ts`: artifact layout and manifest digests, the launcher
   run directly and through a symlink, the local target record, the release refusal without a
   Pi host, and the planned release version (with a dev suffix) in `--version`.
-- `apps/desktop/tests/cli-update.test.ts`: `adea update` against a signed fixture release. It
-  covers the switch to the new release and the pruning of older ones, an up-to-date install,
-  `--check`, a key outside the policy, an archive that differs from its signed digest, a manifest
+- `apps/desktop/tests/cli-update.test.ts`: `adea update` against a signed fixture feed release.
+  It covers the switch to the new release and the pruning of older ones, an up-to-date install,
+  `--check`, a key outside the policy, an archive outside the feed, a descriptor the release does
+  not list, an archive that differs from its signed digest, a manifest
   mismatch, an entry outside the root, a symbolic link, a release that does not run, a foreign
   PATH entry and a checkout run.
 - `apps/desktop/tests/release-config.test.ts`: the CLI asset names the install scripts download,

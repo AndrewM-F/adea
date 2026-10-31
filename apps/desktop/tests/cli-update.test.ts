@@ -99,64 +99,95 @@ function buildArchive(version: string, fixture: ReleaseFixture = {}): Uint8Array
 
 type Server = { fetch: typeof fetch; requests: string[] }
 
-/** GitHub's release API and download hosts for one stable release. */
+const FEED = 'https://adea.dev/releases/adea/'
+
+/** The R2 release feed holding one stable release: its channel pointer, ledger, release.json,
+ * signed CLI descriptor and archive. */
 function releaseServer(options: {
   version: string
   archive: Uint8Array
   privateKey: KeyObject
   /** Signs a digest other than the archive's own. */
   signedDigest?: string
+  /** Signs an archive URL other than the feed's. */
+  assetUrl?: string
+  /** Leaves the descriptor out of the release's asset inventory. */
+  unlisted?: boolean
 }): Server {
   const tag = `v${options.version}`
   const asset = `adea-cli-${tag}-${PLATFORM}.tar.gz`
   const discovery = cliDiscoveryName('stable', PLATFORM)
   const sha256 = options.signedDigest ?? digest(options.archive)
-  const signed = signReleaseDescriptor(
-    {
-      schema: 2,
-      appId: 'dev.adea.cli',
-      repository: REPOSITORY,
-      channel: 'stable',
-      tag,
-      version: options.version,
-      sourceSha: 'a'.repeat(40),
-      workflowSha: 'b'.repeat(40),
-      runId: '42',
-      runAttempt: 1,
-      platform: 'linux',
-      arch: 'x64',
-      asset: {
-        name: asset,
-        url: `https://github.com/${REPOSITORY}/releases/download/${tag}/${asset}`,
-        size: options.archive.byteLength,
-        sha256,
-      },
-      keyId: 'test-cli',
-    },
-    options.privateKey
+  const signed = new TextEncoder().encode(
+    JSON.stringify(
+      signReleaseDescriptor(
+        {
+          schema: 2,
+          appId: 'dev.adea.cli',
+          repository: REPOSITORY,
+          channel: 'stable',
+          tag,
+          version: options.version,
+          sourceSha: 'a'.repeat(40),
+          workflowSha: 'b'.repeat(40),
+          runId: '42',
+          runAttempt: 1,
+          platform: 'linux',
+          arch: 'x64',
+          asset: {
+            name: asset,
+            url: options.assetUrl ?? `${FEED}${tag}/${asset}`,
+            size: options.archive.byteLength,
+            sha256,
+          },
+          keyId: 'test-cli',
+        },
+        options.privateKey
+      )
+    )
   )
+  const release = {
+    tag,
+    channel: 'stable',
+    publishedAt: '2026-10-31T12:00:00Z',
+    assets: [
+      ...(options.unlisted
+        ? []
+        : [{ name: discovery, size: signed.byteLength, sha256: digest(signed) }]),
+      { name: asset, size: options.archive.byteLength, sha256 },
+    ],
+  }
+  const objects = new Map<string, Uint8Array | object>([
+    [`${FEED}channels/stable.json`, release],
+    [`${FEED}${tag}/release.json`, release],
+    [
+      `${FEED}index.json`,
+      {
+        schema: 1,
+        app: 'adea',
+        releases: [
+          {
+            tag,
+            kind: 'stable',
+            version: options.version,
+            sourceSha: 'a'.repeat(40),
+            publishedAt: '2026-10-30T12:00:00Z',
+            promotedAt: '2026-10-31T12:00:00Z',
+          },
+        ],
+      },
+    ],
+    [`${FEED}${tag}/${discovery}`, signed],
+    [`${FEED}${tag}/${asset}`, options.archive],
+  ])
   const requests: string[] = []
   const fetchImpl = (async (input: string | URL | Request) => {
     const url = String(input instanceof Request ? input.url : input)
     requests.push(url)
-    if (url === `https://api.github.com/repos/${REPOSITORY}/releases/latest`)
-      return Response.json({
-        draft: false,
-        prerelease: false,
-        tag_name: tag,
-        body: 'Release notes',
-        assets: [
-          { name: discovery, size: 1, digest: 'sha256:00' },
-          { name: asset, size: options.archive.byteLength, digest: `sha256:${sha256}` },
-        ],
-      })
-    if (url === `https://github.com/${REPOSITORY}/releases/download/${tag}/${discovery}`)
-      return Response.json(signed)
-    if (url === `https://github.com/${REPOSITORY}/releases/download/${tag}/${asset}`)
-      return new Response(options.archive, {
-        headers: { 'content-length': String(options.archive.byteLength) },
-      })
-    return new Response('not found', { status: 404 })
+    const object = objects.get(url)
+    if (object === undefined) return new Response('not found', { status: 404 })
+    if (!(object instanceof Uint8Array)) return Response.json(object)
+    return new Response(object, { headers: { 'content-length': String(object.byteLength) } })
   }) as typeof fetch
   return { fetch: fetchImpl, requests }
 }
@@ -216,6 +247,13 @@ describe.if(unix)('adea update', () => {
       `adea-cli-v0.113.0-${PLATFORM}`,
     ])
     expect(JSON.parse(readFileSync(join(next, 'manifest.json'), 'utf8')).version).toBe('0.113.0')
+    // Everything comes from the feed: the channel pointer, then the descriptor it lists, then
+    // the archive the descriptor signs.
+    expect(server.requests).toEqual([
+      `${FEED}channels/stable.json`,
+      `${FEED}v0.113.0/cli-stable-${PLATFORM}.json`,
+      `${FEED}v0.113.0/adea-cli-v0.113.0-${PLATFORM}.tar.gz`,
+    ])
   })
 
   test('reports an up-to-date install and changes nothing', async () => {
@@ -282,6 +320,40 @@ describe.if(unix)('adea update', () => {
     ).rejects.toThrow('no signed stable release was found')
     expect(readlinkSync(link)).toBe(before)
   })
+
+  const untrusted: Array<[string, { assetUrl?: string; unlisted?: boolean }]> = [
+    [
+      'a descriptor whose archive is outside the feed',
+      {
+        assetUrl: `https://github.com/${REPOSITORY}/releases/download/v0.113.0/adea-cli-v0.113.0-${PLATFORM}.tar.gz`,
+      },
+    ],
+    ['a descriptor the release does not list', { unlisted: true }],
+  ]
+  for (const [name, fixture] of untrusted)
+    test(`refuses ${name}`, async () => {
+      const { keys, privateKey } = keyPair()
+      const server = releaseServer({
+        version: '0.113.0',
+        archive: buildArchive('0.113.0'),
+        privateKey,
+        ...fixture,
+      })
+      const { install, link } = installed()
+      const before = readlinkSync(link)
+      await expect(
+        updateCli({
+          currentVersion: '0.112.0',
+          channel: 'stable',
+          platform: PLATFORM,
+          install,
+          keys,
+          fetchImpl: server.fetch,
+        })
+      ).rejects.toThrow('no signed stable release was found')
+      expect(readlinkSync(link)).toBe(before)
+      expect(server.requests.some((url) => url.endsWith('.tar.gz'))).toBe(false)
+    })
 
   const refusals: Array<[string, ReleaseFixture & { badDigest?: boolean }, string]> = [
     ['an archive that differs from its signed digest', { badDigest: true }, 'verification failed'],

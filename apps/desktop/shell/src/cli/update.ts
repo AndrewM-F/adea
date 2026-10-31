@@ -1,9 +1,10 @@
 // `adea update`: moves an installed `adea` CLI to the newest release on its channel.
 //
-// It uses the desktop release's signed-update policy, not GitHub metadata: the channel's
-// descriptor (`cli-<channel>-<platform>.json`) must be signed by a key in release-config.json for
-// the `dev.adea.cli` identity, this repository, channel and platform, and the downloaded archive
-// must match the size and SHA-256 the descriptor signs. The archive is then unpacked beside the
+// It reads the desktop release feed (`releaseFeed` in release-config.json) with the desktop's
+// signed-update policy: the channel pointer must list the channel's descriptor
+// (`cli-<channel>-<platform>.json`), which must be signed by a key in release-config.json for the
+// `dev.adea.cli` identity, this repository, channel and platform and name an archive in the same
+// feed release, and the downloaded archive must match the size and SHA-256 the descriptor signs. The archive is then unpacked beside the
 // running release, checked against its own manifest, run once (`--version` must report the signed
 // version) and only then switched in, with the same layout the install scripts use:
 //
