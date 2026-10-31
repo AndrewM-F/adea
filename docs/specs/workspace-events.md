@@ -355,7 +355,7 @@ cross-workspace status").
 
 - **Route.** `GET /api/v1/account/summary` resolves the caller with
   `resolveWorkspacePrincipal` and answers `{ workspaces: [{ workspaceId,
-unreadChannels, mentions }] }` with `cache-control: private, no-store`. No
+  unreadChannels, mentions }] }` with `cache-control: private, no-store`. No
   workspace permission is checked: `accountWorkspaceSummaries` starts from the
   caller's own memberships, so a workspace they do not belong to never
   appears, and archived (soft-deleted) workspaces are left out. Rows follow the
