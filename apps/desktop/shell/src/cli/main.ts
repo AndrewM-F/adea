@@ -38,6 +38,14 @@ import {
   signOutCli,
 } from './sign-in'
 import {
+  cliPlatform,
+  defaultUpdateChannel,
+  locateCliInstall,
+  parseUpdateChannel,
+  updateCli,
+  type CliUpdateRun,
+} from './update'
+import {
   cliDataDir,
   decideRelaySession,
   processAlive,
@@ -79,6 +87,8 @@ Usage:
   adea service install [--port <n>] [--name <label>]
                               keep adea serve running in the background
   adea service uninstall      stop and remove the background service
+  adea update [--check] [--channel stable|daily|dev]
+                              install the newest signed release of this CLI
   adea --version
 
 Options:
@@ -105,12 +115,15 @@ export type CliIo = Readonly<{
   selfCommand?: () => string[]
   home?: string
   platform?: NodeJS.Platform
+  arch?: string
+  updateRun?: CliUpdateRun
+  updateKeys?: Readonly<Record<string, string>>
   waitForStop?: (handle: ServeHandle) => Promise<void>
 }>
 
 type Parsed = { positionals: string[]; flags: Map<string, string | true> }
 
-const VALUE_FLAGS = new Set(['secret-store', 'port', 'name'])
+const VALUE_FLAGS = new Set(['secret-store', 'port', 'name', 'channel'])
 
 export function parseArguments(argv: readonly string[]): Parsed {
   const positionals: string[] = []
@@ -434,6 +447,72 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             : uninstallService(plan, io.serviceRunner)
         for (const line of result.lines) (result.ok ? io.out : io.err)(line)
         return result.ok ? 0 : 1
+      }
+      case 'update': {
+        if (rest.length > 0) throw new UsageError('adea update [--check] [--channel <channel>]')
+        const flagChannel = flags.get('channel')
+        let chosenChannel
+        try {
+          chosenChannel = parseUpdateChannel(
+            typeof flagChannel === 'string' ? flagChannel : undefined
+          )
+        } catch (error) {
+          throw new UsageError((error as Error).message)
+        }
+        const channel =
+          chosenChannel ?? readCliConfig(dataDir).updateChannel ?? defaultUpdateChannel(CLI_VERSION)
+        const platform = cliPlatform(io.platform ?? process.platform, io.arch ?? process.arch)
+        if (!platform) {
+          io.err('no adea CLI release is published for this platform')
+          return 1
+        }
+        const install = locateCliInstall(io.entryDir, {
+          platform,
+          environment: io.environment,
+          home: io.home,
+        })
+        const check = flags.has('check')
+        io.out(`Checking the ${channel} channel...`)
+        const result = await updateCli({
+          currentVersion: CLI_VERSION,
+          channel,
+          platform,
+          install,
+          check,
+          environment: io.environment,
+          ...(io.updateKeys ? { keys: io.updateKeys } : {}),
+          ...(io.fetchImpl ? { fetchImpl: io.fetchImpl } : {}),
+          ...(io.updateRun ? { run: io.updateRun } : {}),
+        })
+        // The chosen channel is remembered once a signed release on it was found.
+        if (chosenChannel && chosenChannel !== readCliConfig(dataDir).updateChannel)
+          writeCliConfig(dataDir, { ...readCliConfig(dataDir), updateChannel: chosenChannel })
+        if (result.status === 'current') {
+          io.out(`adea ${CLI_VERSION} is the newest ${channel} release.`)
+          return 0
+        }
+        if (result.status === 'available') {
+          io.out(`adea ${result.version} is available (this is ${CLI_VERSION}). Run adea update.`)
+          return 0
+        }
+        io.out(`Updated adea ${result.from} to ${result.version}.`)
+        if (!result.linked)
+          io.err(
+            `note: ${result.link} was not made by the installer and still runs the old release; ` +
+              `the new one is ${result.launcher}`
+          )
+        const service = servicePlan({
+          platform: io.platform ?? process.platform,
+          command: ['adea', 'serve'],
+          dataDir,
+          home: io.home,
+          user: io.environment.USER,
+        })
+        if (existsSync(service.path))
+          io.out(
+            `The background service still runs ${result.from}. Run adea service install to move it to ${result.version}.`
+          )
+        return 0
       }
       default:
         throw new UsageError(`unknown command "${command}"`)

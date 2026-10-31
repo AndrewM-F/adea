@@ -42,6 +42,7 @@ digest. The CLI never edits or forks it.
 | `adea sessions approve\|deny <code>`       | Answers one waiting session by its exact code.                                |
 | `adea service install [--port] [--name]`   | Keeps `adea serve` running as this user (see below).                          |
 | `adea service uninstall`                   | Stops the service and removes its unit.                                       |
+| `adea update [--check] [--channel <c>]`    | Installs the newest signed release on its channel (see below).                |
 | `adea --version`                           | The release version (the desktop package version).                            |
 
 `--secret-store keychain|file` (or `ADEA_SECRET_STORE`) applies to every command. State lives in
@@ -51,8 +52,8 @@ separate from the desktop app's data directory.
 
 From a checkout, run it with `bun run --cwd apps/desktop cli -- <command>`.
 
-Not built yet (a later M27 slice): `adea update`. Releases publish the artifact and the install
-scripts install it; see "Release and install" below.
+Releases publish the artifact and the install scripts install it; see "Release and install"
+below. `adea update` moves an installed CLI to a newer release; see "Update".
 
 ## Sign-in without a desktop
 
@@ -137,7 +138,8 @@ another `--port`.
 ## Headless-unavailable features
 
 The browser pane, computer use, native notifications, window focus and the native updater have no
-headless equivalent. `adea status` lists them as unavailable; nothing in the CLI calls them.
+headless equivalent. `adea status` lists them as unavailable; nothing in the CLI calls them. The
+CLI updates itself with `adea update` instead of the desktop's native updater.
 
 ## Serve lifecycle
 
@@ -189,6 +191,34 @@ with the file store), and signs `cli-<channel>-<platform>.json` descriptors unde
 `dev.adea.cli` identity with the desktop release key. `ADEA_INSTALL=cli` makes `install.sh` and
 `install.ps1` install it and put `adea` on PATH ([releasing](../releasing.md#terminal-install)).
 
+## Update
+
+`adea update` (`shell/src/cli/update.ts`) uses the desktop release's signed-update policy, not
+GitHub release metadata:
+
+1. It reads the channel's descriptor, `cli-<channel>-<platform>.json`, through the framework's
+   release discovery. The descriptor must be signed by a key in `releaseSigningKeys` for the
+   `dev.adea.cli` identity, this repository, the channel and this platform.
+2. It downloads the archive the descriptor names and checks its size and SHA-256 against the
+   signed values.
+3. It checks the archive with the system tar (`tar.exe` on Windows, as `install.ps1` does). Every
+   entry must sit under the one `adea-cli-<tag>-<platform>` root, and every entry must be a
+   regular file or a directory. It unpacks the archive beside the installed releases.
+4. The unpacked tree must match its own `manifest.json`: the same files, sizes and digests, and the
+   signed version. `bin/adea --version` must then report that version.
+5. Only then does it rename the tree into place and switch the PATH entry in one rename. On macOS
+   and Linux that is the `adea` link in `ADEA_BIN_DIR` (default `~/.local/bin`). On Windows it is
+   the `bin\adea.cmd` shim.
+
+A PATH entry the installer did not make is left alone, and the command names the new launcher.
+The running release keeps its files, and older releases are removed, as the install scripts do.
+A background service keeps running the release it was installed with, so `adea update` asks the
+operator to run `adea service install` again. A failed check changes nothing.
+
+A dev build follows `dev` and any other build follows `stable`. `--channel stable|daily|dev` picks
+another channel, and the choice is remembered. `--check` only reports whether a newer release
+exists. A checkout run can check but cannot replace itself.
+
 ## Pinned by
 
 - `apps/desktop/tests/cli.test.ts`: file store permissions and refusals, Secret Service
@@ -200,6 +230,11 @@ with the file store), and signs `cli-<channel>-<platform>.json` descriptors unde
 - `apps/desktop/tests/cli-artifact.test.ts`: artifact layout and manifest digests, the launcher
   run directly and through a symlink, the local target record, the release refusal without a
   Pi host, and the planned release version (with a dev suffix) in `--version`.
+- `apps/desktop/tests/cli-update.test.ts`: `adea update` against a signed fixture release. It
+  covers the switch to the new release and the pruning of older ones, an up-to-date install,
+  `--check`, a key outside the policy, an archive that differs from its signed digest, a manifest
+  mismatch, an entry outside the root, a symbolic link, a release that does not run, a foreign
+  PATH entry and a checkout run.
 - `apps/desktop/tests/release-config.test.ts`: the CLI asset names the install scripts download,
   its qualification policy and its separately signed descriptors.
 - `scripts/install.test.ts`: `ADEA_INSTALL=cli` against a local release fixture.

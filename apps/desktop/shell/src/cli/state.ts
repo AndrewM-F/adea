@@ -9,6 +9,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import type { CliSecretStoreKind } from './secret-store'
+import type { CliUpdateChannel } from './update'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -48,6 +49,8 @@ export type CliConfig = Readonly<{
   secretStore?: CliSecretStoreKind
   /** The Adea workspace this machine serves, once `adea workspace use` verified membership. */
   workspaceId?: string
+  /** The release channel `adea update` follows, once the operator chose one with --channel. */
+  updateChannel?: CliUpdateChannel
 }>
 
 export function cliConfigPath(dataDir: string): string {
@@ -56,11 +59,21 @@ export function cliConfigPath(dataDir: string): string {
 
 export function readCliConfig(dataDir: string): CliConfig {
   const value = readJson(cliConfigPath(dataDir)) as Record<string, unknown> | undefined
-  const config: { secretStore?: CliSecretStoreKind; workspaceId?: string } = {}
+  const config: {
+    secretStore?: CliSecretStoreKind
+    workspaceId?: string
+    updateChannel?: CliUpdateChannel
+  } = {}
   if (value?.secretStore === 'keychain' || value?.secretStore === 'file')
     config.secretStore = value.secretStore
   if (typeof value?.workspaceId === 'string' && UUID.test(value.workspaceId))
     config.workspaceId = value.workspaceId
+  if (
+    value?.updateChannel === 'stable' ||
+    value?.updateChannel === 'daily' ||
+    value?.updateChannel === 'dev'
+  )
+    config.updateChannel = value.updateChannel
   return config
 }
 
