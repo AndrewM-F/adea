@@ -94,9 +94,6 @@
     // scripts/desktop-ipc-boundary.test.ts finds the command list by its
     // `export const IDENTITY_COMMANDS` text, so it stays exported.
     "apps/desktop/shell/src/dev-runtime/channel/identity-commands.ts": ["exports"],
-    // shell/scripts/acceptance-entry.mjs writes the acceptance worker entry at
-    // build time, and that generated entry imports these two guards.
-    "apps/desktop/shell/src/acceptance/native-guard.ts": ["exports"],
     // @adea-ai/spatial is published; DEFAULT_CHARACTER_ID stays as a public
     // alias of configurableCharacterId.
     "packages/spatial/src/index.ts": ["duplicates"],

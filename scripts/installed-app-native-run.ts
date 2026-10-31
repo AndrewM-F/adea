@@ -55,7 +55,6 @@ import {
   type RunningApp,
 } from './installed-app-acceptance'
 import { runInstalledAppUiRows } from './installed-app-ui-rows'
-import { readInheritedNativeLease, verifyNativeLibrary } from './installed-app-native-descriptors'
 
 /** LaunchServices' registration tool, used the way an installer uses it. */
 export const LSREGISTER =
@@ -98,11 +97,7 @@ export type NativeTools = Readonly<{
   runSync: (command: string, args: readonly string[], options?: SyncOptions) => SyncResult
   startChild: (
     command: string,
-    options: {
-      cwd: string
-      env: Record<string, string | undefined>
-      descriptors?: readonly number[]
-    }
+    options: { cwd: string; env: Record<string, string | undefined> }
   ) => ChildHandle
   fetch: (
     url: string,
@@ -129,7 +124,7 @@ export const realNativeTools: NativeTools = {
     spawn(command, [], {
       cwd: options.cwd,
       env: options.env,
-      stdio: ['ignore', 'pipe', 'pipe', ...(options.descriptors ?? [])],
+      stdio: ['ignore', 'pipe', 'pipe'],
       detached: false,
     }),
   fetch: (url, init) => fetch(url, init),
@@ -260,33 +255,15 @@ export function launchInstalledApp(
   // launch's evidence.
   const logPath = join(profile.root, `installed-app-${index}.log`)
   const launcher = join(profile.installedApp, 'Contents', 'MacOS', 'launcher')
-  const binding = readInheritedNativeLease(process.env)
-  if (!binding && tools === realNativeTools) throw new Error('native acceptance lease is missing')
-  if (binding) {
-    const digest = process.env.ADEA_INSTALLED_ACCEPTANCE_LIBRARY_SHA256
-    if (!digest) throw new Error('native acceptance library digest is missing')
-    verifyNativeLibrary(
-      join(profile.installedApp, 'Contents', 'MacOS', 'libNativeWrapper.dylib'),
-      digest
-    )
-  }
   const log = openAcceptanceLog(logPath, ledger)
-  let child: ChildHandle
-  try {
-    child = tools.startChild(launcher, {
-      cwd: profile.root,
-      env: {
-        ...process.env,
-        HOME: profile.home,
-        ADEA_DATA_DIR: profile.data,
-        ...binding?.environment,
-      },
-      ...(binding ? { descriptors: binding.descriptors } : {}),
-    })
-  } catch (error) {
-    log.close()
-    throw error
-  }
+  const child = tools.startChild(launcher, {
+    cwd: profile.root,
+    env: {
+      ...process.env,
+      HOME: profile.home,
+      ADEA_DATA_DIR: profile.data,
+    },
+  })
   const tee = (chunk: Buffer) => {
     log.write(chunk)
   }

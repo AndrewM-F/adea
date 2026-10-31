@@ -392,26 +392,6 @@ describe('the installed application is asked over its own origin', () => {
 })
 
 describe('a launch writes its own log and finalizes before the verdict', () => {
-  test('a synchronous child-start failure is propagated', () => {
-    const profile = resolveAcceptanceProfile(scratchDirectory())
-    mkdirSync(profile.root, { recursive: true })
-    const { tools } = scriptedTools()
-    expect(() =>
-      launchInstalledApp(profile, createLogFailureLedger(), 1, {
-        ...tools,
-        startChild: () => {
-          throw new Error('synthetic start failure')
-        },
-      })
-    ).toThrow('synthetic start failure')
-  })
-  test('real launch refuses before opening a log when native lease is absent', () => {
-    const profile = resolveAcceptanceProfile(scratchDirectory())
-    expect(() => launchInstalledApp(profile, createLogFailureLedger(), 1, realNativeTools)).toThrow(
-      'native acceptance lease is missing'
-    )
-    expect(existsSync(join(profile.root, 'installed-app-1.log'))).toBe(false)
-  })
   test('tees both streams into the launch log and starts the launcher in the run directory', async () => {
     const profile = resolveAcceptanceProfile(scratchDirectory())
     mkdirSync(profile.root, { recursive: true })
