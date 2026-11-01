@@ -24,6 +24,11 @@ async function registeredCommands(): Promise<Set<string>> {
     [...body.matchAll(/^\s{4}([a-z][a-z0-9_]*):\s*\(/gm)].map((match) => match[1]!)
   )
   expect(registry.size).toBeGreaterThan(0)
+  // Device sync commands are spread into the registry from one list (deviceSyncHandlers).
+  const deviceSync = source.match(/const DEVICE_SYNC_COMMANDS = \[([^\]]*)\]/)
+  expect(deviceSync).not.toBeNull()
+  for (const match of deviceSync![1]!.matchAll(/'([a-z][a-z0-9_]*)'/g)) registry.add(match[1]!)
+  expect(body).toContain('...deviceSyncHandlers(')
   return registry
 }
 
