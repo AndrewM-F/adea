@@ -29,33 +29,12 @@ import type { SessionEventLog } from './events'
 
 type AcpToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed'
 
-/** The subset of ACP `session/update` this producer reads. Anything else is `ignored`. */
-type AcpSessionUpdate = Readonly<
-  | {
-      sessionUpdate: 'tool_call'
-      toolCallId: string
-      title?: string
-      status?: AcpToolStatus
-      rawInput?: unknown
-      rawOutput?: unknown
-      /** Only when the harness names the parent call (an explicit root is `null`). */
-      parentToolCallId?: string | null
-      durationMs?: number
-      occurredAt?: string
-    }
-  | {
-      sessionUpdate: 'tool_call_update'
-      toolCallId: string
-      title?: string
-      status?: AcpToolStatus
-      rawInput?: unknown
-      rawOutput?: unknown
-      parentToolCallId?: string | null
-      durationMs?: number
-      occurredAt?: string
-    }
-  | { sessionUpdate: 'usage_update'; used: number; size: number; occurredAt?: string }
->
+/*
+ * The ACP `session/update` shapes read here: `tool_call` and `tool_call_update` ({ toolCallId,
+ * title?, status?, rawInput?, rawOutput?, parentToolCallId?, durationMs?, occurredAt? }) and
+ * `usage_update` ({ used, size, occurredAt? }). Updates arrive unparsed, so `observe` takes
+ * `unknown` and validates; any other update is `ignored`.
+ */
 
 type AcpProducerResult =
   | Readonly<{ outcome: 'appended'; event: RuntimeEvent }>
