@@ -1847,14 +1847,36 @@ test('restores a channel reading position without rearming transcript follow', a
     node.scrollTop = 420
     node.dispatchEvent(new Event('scroll'))
   })
-  await expect.poll(() => transcript.evaluate((node) => node.scrollTop)).toBe(420)
+  // Rows above the reader are measured as they come into range, and the scroller keeps what the
+  // reader sees where it was by adjusting scrollTop (here 420 settles a little lower). The
+  // reading position is therefore the settled value, not the number just written: wait for the
+  // scrollport to hold still for a few frames, then keep that value.
+  const settledTop = await transcript.evaluate(
+    (node) =>
+      new Promise<number>((resolve) => {
+        let last = Number.NaN
+        let steady = 0
+        const frame = () => {
+          const key = node.scrollTop * 1e6 + node.scrollHeight
+          steady = key === last ? steady + 1 : 0
+          last = key
+          if (steady >= 8) resolve(node.scrollTop)
+          else requestAnimationFrame(frame)
+        }
+        requestAnimationFrame(frame)
+      })
+  )
+  const farFromLatest = await transcript.evaluate(
+    (node) => node.scrollHeight - node.clientHeight - node.scrollTop
+  )
+  expect(farFromLatest).toBeGreaterThan(1000)
   await expect(page.getByRole('button', { name: 'Jump to latest' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Research Agent', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Research Agent', exact: true })).toBeVisible()
   await openProjectConversation(page, 'Product')
 
-  await expect.poll(() => transcript.evaluate((node) => node.scrollTop)).toBe(420)
+  await expect.poll(() => transcript.evaluate((node) => node.scrollTop)).toBe(settledTop)
   await expect(page.getByRole('button', { name: 'Jump to latest' })).toBeVisible()
 })
 
