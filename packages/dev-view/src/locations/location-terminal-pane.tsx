@@ -13,6 +13,7 @@ import { For, Show, Suspense, lazy } from 'solid-js'
 
 import type { DevRuntimeService } from '../platform'
 import type { DevNavLocationTarget, DevNavMachineConnection } from '../sidebar/dev-nav-model'
+import { FolderPanel } from './folder-panel'
 import { createLocationController, terminalStatusLabel } from './location-controller'
 
 const RuntimeTerminalPane = lazy(() =>
@@ -127,6 +128,10 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
           )}
         </For>
       </div>
+
+      <Show when={connected()}>
+        <FolderPanel runtime={props.runtime} scope={props.scope} rootId={props.location.root.id} />
+      </Show>
 
       <Show when={controller.error()}>
         <p role="alert" class="px-3 text-xs">

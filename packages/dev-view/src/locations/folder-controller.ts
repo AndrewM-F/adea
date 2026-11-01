@@ -1,0 +1,188 @@
+/*
+ * A look at an approved folder on an SSH machine: its directories and files, what git says has
+ * changed, and read-only text of one file or one change. Every call is a typed dev.machine.* read
+ * bound to the root id; the machine proves each path under the root, so a path typed here can name
+ * nothing outside it. Kept apart from the rendering so it is testable without a DOM.
+ */
+import type {
+  DevError,
+  DevReply,
+  MachineFileEntry,
+  MachineGitDiff,
+  MachineGitStatus,
+  Scope,
+} from '@adea-ai/types/dev-runtime'
+import {
+  devOperationMetadataFor_dev_machine_fileList,
+  devOperationMetadataFor_dev_machine_fileRead,
+  devOperationMetadataFor_dev_machine_gitDiff,
+  devOperationMetadataFor_dev_machine_gitStatus,
+} from '@adea-ai/types/dev-runtime-operation-metadata'
+import { createEffect, createSignal, on } from 'solid-js'
+
+import {
+  buildDevCommandFromMetadata,
+  type BoundDevOperationMetadata,
+} from '../browser/command-core'
+import type { DevRuntimeService } from '../platform'
+
+export type FolderPreview = Readonly<{
+  title: string
+  kind: 'file' | 'change'
+  text: string
+  note?: string
+}>
+
+function failureMessage(error: unknown, fallback: string): string {
+  const typed = (error as { error?: DevError } | null)?.error
+  return typeof typed?.message === 'string' && typed.message.length > 0 ? typed.message : fallback
+}
+
+/** Join a folder path and a child name, relative to the root. */
+export function childPath(directory: string, name: string): string {
+  return directory === '' ? name : `${directory}/${name}`
+}
+
+/** The parent of a relative path; the root is its own parent. */
+export function parentPath(directory: string): string {
+  const cut = directory.lastIndexOf('/')
+  return cut < 0 ? '' : directory.slice(0, cut)
+}
+
+export function createFolderController(input: {
+  runtime: DevRuntimeService
+  scope: () => Scope | undefined
+  rootId: () => string
+}) {
+  const [directory, setDirectory] = createSignal('')
+  const [entries, setEntries] = createSignal<readonly MachineFileEntry[]>([])
+  const [git, setGit] = createSignal<MachineGitStatus | 'not_git' | undefined>()
+  const [preview, setPreview] = createSignal<FolderPreview | undefined>()
+  const [error, setError] = createSignal<string | undefined>()
+  const [loading, setLoading] = createSignal(false)
+
+  async function send(metadata: BoundDevOperationMetadata, body: Record<string, unknown>) {
+    const scope = input.scope()
+    if (!scope) throw new Error('no runtime scope')
+    const reply: DevReply = await input.runtime.execute(
+      buildDevCommandFromMetadata(metadata, { scope, body })
+    )
+    if (!reply.ok) throw reply
+    return reply.value
+  }
+
+  // A reply for a folder the person has since left, or a directory they have since left, is dropped.
+  const current = (rootId: string, path?: string) =>
+    input.rootId() === rootId && (path === undefined || directory() === path)
+
+  async function list(path: string): Promise<void> {
+    const rootId = input.rootId()
+    setLoading(true)
+    setError(undefined)
+    try {
+      const page = (await send(devOperationMetadataFor_dev_machine_fileList, {
+        rootId,
+        ...(path ? { path } : {}),
+      })) as { items: readonly MachineFileEntry[] }
+      if (!current(rootId)) return
+      setDirectory(path)
+      // Directories first, then files, each alphabetical.
+      setEntries(
+        page.items.toSorted(
+          (a, b) =>
+            Number(b.kind === 'directory') - Number(a.kind === 'directory') ||
+            a.name.localeCompare(b.name)
+        )
+      )
+    } catch (caught) {
+      if (current(rootId)) setError(failureMessage(caught, "Couldn't list this folder."))
+    } finally {
+      if (current(rootId)) setLoading(false)
+    }
+  }
+
+  async function readGit(): Promise<void> {
+    const rootId = input.rootId()
+    try {
+      const status = (await send(devOperationMetadataFor_dev_machine_gitStatus, {
+        rootId,
+      })) as MachineGitStatus
+      if (current(rootId)) setGit(status)
+    } catch (caught) {
+      const code = (caught as { error?: DevError } | null)?.error?.code
+      if (!current(rootId)) return
+      // A folder that is not a git repository is a normal state, not a failure.
+      if (code === 'not_git_repo') setGit('not_git')
+      else setGit(undefined)
+    }
+  }
+
+  async function open(name: string, kind: MachineFileEntry['kind']): Promise<void> {
+    if (kind === 'directory') return list(childPath(directory(), name))
+    if (kind !== 'file') return
+    const rootId = input.rootId()
+    const path = childPath(directory(), name)
+    setError(undefined)
+    try {
+      const content = (await send(devOperationMetadataFor_dev_machine_fileRead, {
+        rootId,
+        path,
+      })) as { text: string; lines: number }
+      if (current(rootId)) setPreview({ title: path, kind: 'file', text: content.text })
+    } catch (caught) {
+      if (current(rootId)) setError(failureMessage(caught, "Couldn't read that file."))
+    }
+  }
+
+  async function showChange(path: string, staged: boolean): Promise<void> {
+    const rootId = input.rootId()
+    setError(undefined)
+    try {
+      const diff = (await send(devOperationMetadataFor_dev_machine_gitDiff, {
+        rootId,
+        file: path,
+        staged,
+      })) as MachineGitDiff
+      if (!current(rootId)) return
+      setPreview({
+        title: path,
+        kind: 'change',
+        text: diff.diff,
+        ...(diff.truncated ? { note: 'The diff is cut short.' } : {}),
+      })
+    } catch (caught) {
+      if (current(rootId)) setError(failureMessage(caught, "Couldn't read that change."))
+    }
+  }
+
+  createEffect(
+    on(
+      () => input.rootId(),
+      () => {
+        setDirectory('')
+        setEntries([])
+        setGit(undefined)
+        setPreview(undefined)
+        setError(undefined)
+        void list('')
+        void readGit()
+      }
+    )
+  )
+
+  return {
+    directory,
+    entries,
+    git,
+    preview,
+    error,
+    loading,
+    open,
+    up: () => list(parentPath(directory())),
+    refresh: async () => {
+      await Promise.all([list(directory()), readGit()])
+    },
+    showChange,
+    closePreview: () => setPreview(undefined),
+  }
+}
