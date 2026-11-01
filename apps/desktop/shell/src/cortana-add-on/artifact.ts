@@ -52,10 +52,16 @@ type SignedCortanaManifest = Readonly<{
 export type CortanaReleaseKey = Readonly<{ keyId: string; publicKey: string }>
 
 /**
- * The release keys compiled into this app. The app-framework release lane adds the production
- * key when it signs the first Cortana add-on release; until then every artifact is refused.
+ * The release keys compiled into this app: Cortana's `cortana-addon-2026` key, as published in
+ * Cortana's packaging/app-library/signing-key.json. It must equal workspace-ui's
+ * `cortanaAddOnTrustedKey` (a test checks both).
  */
-export const CORTANA_RELEASE_KEYS: readonly CortanaReleaseKey[] = []
+export const CORTANA_RELEASE_KEYS: readonly CortanaReleaseKey[] = Object.freeze([
+  Object.freeze({
+    keyId: 'cortana-addon-2026',
+    publicKey: 'Wd+mPODqfIrxsHco29Ib1rmR02xKvvMnhmPEOdesHXU=',
+  }),
+])
 
 export type CortanaArtifactRefusal =
   | 'manifest_invalid'

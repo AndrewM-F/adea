@@ -85,9 +85,8 @@ holds accounts, configuration, and relay brokering only.
 - The desktop gate (`cortana-add-on/artifact.ts`) runs the same checks in the
   same order on the files on disk, with Node's Ed25519 verifier, because the
   shell's main process does not load `workspace-ui`. Its `CORTANA_RELEASE_KEYS`
-  is empty like `cortanaAddOnTrustedKey`; publishing the release key fills
-  both. Until then every artifact is refused and the entry stays
-  `catalog-only` or `not-installed`.
+  holds the same published `cortana-addon-2026` key as `cortanaAddOnTrustedKey`,
+  and a desktop test keeps the two equal.
 - The App Library's Cortana entry installs through the shell. The shell reads the release's
   `release.json` (or, for the newest release, the channel pointer for the channel the app
   updates on, which copies it) from `https://adea.dev/releases/cortana/`, downloads the signed

@@ -186,10 +186,17 @@ describe('verifying a signed Cortana release', () => {
     expect(cortanaManifestDigest(manifest)).toBe(CORTANA_MANIFEST_PARITY_DIGEST)
   })
 
-  test('the app trusts no release key until the release lane adds the production one', () => {
-    const release = fakeRelease()
-    expect(CORTANA_RELEASE_KEYS).toEqual([])
-    expect(verifyCortanaArtifact(release)).toEqual({ ok: false, code: 'untrusted_key' })
+  test('the app trusts exactly the published release key, the same one workspace-ui trusts', () => {
+    expect(CORTANA_RELEASE_KEYS).toEqual([
+      { keyId: 'cortana-addon-2026', publicKey: 'Wd+mPODqfIrxsHco29Ib1rmR02xKvvMnhmPEOdesHXU=' },
+    ])
+    const ui = readFileSync(
+      new URL('../../../packages/workspace-ui/src/cortana-add-on.ts', import.meta.url),
+      'utf8'
+    )
+    for (const { keyId, publicKey } of CORTANA_RELEASE_KEYS)
+      expect(ui).toContain(`{ keyId: '${keyId}', publicKey: '${publicKey}' }`)
+    expect(verifyCortanaArtifact(fakeRelease())).toEqual({ ok: false, code: 'untrusted_key' })
   })
 
   test('each failed step is refused by name', () => {
@@ -1053,10 +1060,15 @@ describe('the App Library commands', () => {
     expect(cortana.availability()).toBe('not_installed')
   })
 
-  test('with no published release key, review and install fail closed as untrusted_key', async () => {
+  test('with no trusted release key, review and install fail closed as untrusted_key', async () => {
     const release = fakeRelease()
     const dataDir = tempRoot()
-    const cortana = createCortanaAddOnHost({ dataDir, appVersion: '0.112.0', port: 47331 })
+    const cortana = createCortanaAddOnHost({
+      dataDir,
+      appVersion: '0.112.0',
+      port: 47331,
+      trustedKeys: [],
+    })
     const { invoke, tempDir } = surface(dataDir, cortana, publishedRelease(release).objects)
     expect(await invoke('cortana_add_on_state')).toEqual({
       ok: true,
