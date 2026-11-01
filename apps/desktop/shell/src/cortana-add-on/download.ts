@@ -96,12 +96,22 @@ async function stream(
     throw new ReleaseRefusal('asset_mismatch')
   }
   let size = 0
-  for await (const bytes of response.body as unknown as AsyncIterable<Uint8Array>) {
-    size += bytes.length
-    if (size > limit) throw new ReleaseRefusal('asset_mismatch')
-    chunk(bytes)
+  const reader = response.body!.getReader()
+  try {
+    while (true) {
+      const { done, value } = await reader.read().catch(() => {
+        throw new ReleaseRefusal('release_unavailable')
+      })
+      if (done) break
+      size += value.length
+      if (size > limit) throw new ReleaseRefusal('asset_mismatch')
+      chunk(value)
+    }
+    return size
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
   }
-  return size
 }
 
 async function readBytes(response: Response, limit: number): Promise<Buffer> {

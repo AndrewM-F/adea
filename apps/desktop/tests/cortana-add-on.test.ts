@@ -906,6 +906,37 @@ describe('downloading a Cortana add-on release', () => {
       ).toEqual({ ok: false, code: 'asset_missing' })
       expect(readdirSync(tempDir)).toEqual([])
     }
+
+    // A connection can fail after headers arrive, for either the manifest or executable.
+    for (const name of [published.manifestName, published.artifactName]) {
+      const tempDir = tempRoot()
+      const feed = fakeFeed(published.objects)
+      const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (String(input).endsWith('/' + name))
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(new Uint8Array([1]))
+              },
+              pull(controller) {
+                controller.error(new Error('connection reset'))
+              },
+            })
+          )
+        return feed.fetchImpl(input, init)
+      }) as typeof fetch
+      let used = false
+      expect(
+        await withCortanaRelease(
+          { release: { tag: 'v1.2.3' }, artifact: true },
+          { fetch: fetchImpl, tempDir, platform: 'macos-arm64' },
+          () => (used = true)
+        )
+      ).toEqual({ ok: false, code: 'release_unavailable' })
+      expect(used).toBe(false)
+      expect(readdirSync(tempDir)).toEqual([])
+    }
+
     // No release at that tag, or a release.json for another tag.
     const wrongTag = { 'v1.2.3/release.json': publishedRelease(release, 'v1.2.4').releaseJson() }
     for (const objects of [{}, wrongTag]) {
