@@ -33,7 +33,7 @@ const readyInventory = (canManage: boolean) => ({
   availability: 'available' as const,
   canManage,
   target: {
-    location: 'remote_host' as const,
+    location: 'local_device' as const,
     harness: 'pi_durable' as const,
     harnessVersion: '1.0.0',
     providerBinding: 'pi_durable_models' as const,

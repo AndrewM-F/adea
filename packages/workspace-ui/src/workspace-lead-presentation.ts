@@ -22,8 +22,6 @@ export type WorkspaceLeadPresentation = Readonly<{
 
 const LOCATIONS: Readonly<Record<string, string>> = {
   local_device: 'This device',
-  remote_host: 'Remote host',
-  agent_hq_cloud: 'Adea cloud',
 }
 const HARNESSES: Readonly<Record<string, string>> = {
   pi: 'Pi',

@@ -26,7 +26,7 @@ export class ModelMetadataUnavailable extends Error {
 export const PI_DURABLE_MODEL_TARGET: ApiModelExecutionTarget = Object.freeze({
   harness: 'pi_durable',
   harnessVersion: '1.1.0',
-  location: 'remote_host',
+  location: 'local_device',
   providerBinding: 'pi_durable_models',
 })
 

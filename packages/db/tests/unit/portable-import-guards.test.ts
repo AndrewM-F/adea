@@ -111,7 +111,7 @@ describe('portable import guards', () => {
     const content: PortableWorkspaceExportContent = {
       ...document.content,
       executionAttempts: [
-        { attempt: 1, change: 'initial', createdAt: at, locationKind: 'agent_hq_cloud', taskId },
+        { attempt: 1, change: 'initial', createdAt: at, locationKind: 'local_device', taskId },
       ],
       tasks: [
         {

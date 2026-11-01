@@ -23,8 +23,8 @@
  * - artifact bytes, storage locations and artifact links (#86): deferred until
  *   Adea object storage promotion is operational;
  * - native checkpoints, native session files, runtime node bindings and
- *   execution references: runtime state is not portable, so only cloud-location
- *   attempts (the reserved `agent_hq_cloud` location) are recorded.
+ *   execution references: runtime state is not portable, so the attempt list
+ *   stays in version 1 but an export leaves it empty.
  *
  * Audience is enforced when the document is built, not here: a validator can
  * only prove that the document is internally consistent (closed references, no
@@ -410,12 +410,12 @@ export type PortableTask = Readonly<{
 
 export type PortableTaskDependency = Readonly<{ dependsOnTaskId: string; taskId: string }>
 
-/** A cloud-location execution attempt. Runtime-location attempts are excluded (see the ledger). */
+/** An execution attempt. Attempts are runtime state: an export leaves the list empty and an import refuses a bundle that carries one. */
 export type PortableExecutionAttempt = Readonly<{
   attempt: number
   change: 'authorized_reroute' | 'initial' | 'sticky_retry'
   createdAt: string
-  locationKind: 'agent_hq_cloud'
+  locationKind: 'local_device'
   taskId: string
 }>
 
@@ -620,7 +620,7 @@ const recordSpecs = {
     attempt: count,
     change: { kind: 'enum', values: ['authorized_reroute', 'initial', 'sticky_retry'] },
     createdAt: timestamp,
-    locationKind: { kind: 'literal', value: 'agent_hq_cloud' },
+    locationKind: { kind: 'literal', value: 'local_device' },
     taskId: uuid,
   },
   messages: {

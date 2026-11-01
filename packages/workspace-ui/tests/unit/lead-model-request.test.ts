@@ -4,7 +4,7 @@ import { createLeadModelRequestResolver } from '../../src/lead-model-request'
 
 function fixture() {
   const target = {
-    location: 'remote_host',
+    location: 'local_device',
     harness: 'pi_durable',
     harnessVersion: '1.1.0',
     providerBinding: 'pi_durable_models',

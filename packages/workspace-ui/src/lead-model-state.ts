@@ -441,7 +441,7 @@ function executionTarget(value: unknown): boolean {
     target &&
     exactKeys(target, ['location', 'harness', 'harnessVersion', 'providerBinding']) &&
     text(target.harnessVersion) &&
-    enumValue(target.location, ['local_device', 'remote_host', 'agent_hq_cloud']) &&
+    enumValue(target.location, ['local_device']) &&
     enumValue(target.harness, ['pi', 'pi_durable', 'acp']) &&
     enumValue(target.providerBinding, ['pi_model_runtime', 'pi_durable_models', 'native_harness'])
   )

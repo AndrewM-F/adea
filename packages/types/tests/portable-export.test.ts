@@ -110,7 +110,7 @@ function fixture(): PortableWorkspaceExport {
           attempt: 1,
           change: 'initial',
           createdAt: at,
-          locationKind: 'agent_hq_cloud',
+          locationKind: 'local_device',
           taskId,
         },
       ],

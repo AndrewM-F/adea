@@ -8,7 +8,7 @@ import { readDirectLaunchModel, resolveDirectSessionModel } from '../../src/dire
 
 const ref = (letter: string) => `mconn_${letter.repeat(32)}`
 const target = {
-  location: 'remote_host',
+  location: 'local_device',
   harness: 'pi',
   harnessVersion: '1.0.0',
   providerBinding: 'pi_model_runtime',

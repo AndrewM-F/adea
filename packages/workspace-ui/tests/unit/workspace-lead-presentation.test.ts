@@ -5,7 +5,7 @@ import { projectWorkspaceLeadPresentation } from '../../src/workspace-lead-prese
 
 const lead = { id: 'lead-1', isWorkspaceLead: true } as AgentSummary
 const target = {
-  location: 'remote_host',
+  location: 'local_device',
   harness: 'pi_durable',
   harnessVersion: '1.0.0',
   providerBinding: 'pi_durable_models',
@@ -30,7 +30,7 @@ describe('lead placement from the host-supplied execution target only', () => {
       lead,
       connections: available(target),
     })
-    expect(placement).toEqual({ state: 'bound', label: 'Remote host · Pi durable' })
+    expect(placement).toEqual({ state: 'bound', label: 'This device · Pi durable' })
   })
 
   test('no target is unknown, never inferred from a selected model or a lead default', () => {

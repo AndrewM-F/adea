@@ -23,7 +23,7 @@ const connections: ApiModelConnectionsResponse = {
   availability: 'available',
   canManage: true,
   target: {
-    location: 'remote_host',
+    location: 'local_device',
     harness: 'pi_durable',
     harnessVersion: '1.0.0',
     providerBinding: 'pi_durable_models',

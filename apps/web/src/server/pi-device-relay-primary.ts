@@ -14,7 +14,7 @@ export type RelayPrimaryDevice = Readonly<{
 export function relayPrimaryDevice(nodes: readonly RuntimeNodeView[]): RelayPrimaryDevice | null {
   const ordered = nodes.toSorted((left, right) => left.pairedAt.localeCompare(right.pairedAt))
   for (const node of ordered) {
-    if (node.kind !== 'local_device' || node.pairingState !== 'paired') continue
+    if (node.pairingState !== 'paired') continue
     const signing = node.keys.find((key) => key.role === 'signing' && key.retiredAt === null)
     if (!node.controlPlaneRuntimeNodeRefId || !signing) continue
     return Object.freeze({

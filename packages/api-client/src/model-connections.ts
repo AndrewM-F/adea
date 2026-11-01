@@ -2,7 +2,7 @@ export type ApiModelRole = 'lead' | 'child' | 'direct'
 export type ApiModelAuthKind = 'api_key' | 'provider_subscription' | 'local_runtime'
 export type ApiModelFundingSource = 'byo_api' | 'external_subscription' | 'hq_managed'
 export type ApiModelExecutionTarget = Readonly<{
-  location: 'local_device' | 'remote_host' | 'agent_hq_cloud'
+  location: 'local_device'
   harness: 'pi' | 'pi_durable' | 'acp'
   harnessVersion: string
   providerBinding: 'pi_model_runtime' | 'pi_durable_models' | 'native_harness'

@@ -105,7 +105,7 @@ test('a selection must match the requested override and target', async () => {
   ).rejects.toBeInstanceOf(ModelMetadataUnavailable)
   await expect(
     models(
-      machine({ selection: { ...selection, location: 'local_device' } }).call
+      machine({ selection: { ...selection, harness: 'pi' } }).call
     ).resolveWorkspaceModelSelection(adeaWorkspaceId, { role: 'lead' })
   ).rejects.toBeInstanceOf(ModelMetadataUnavailable)
 })

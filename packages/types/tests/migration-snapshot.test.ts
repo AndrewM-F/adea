@@ -518,10 +518,6 @@ describe('migration snapshot record validation', () => {
       [withField(validRecord('tasks'), 'lifecycleState', 'deleted'), 'lifecycleState'],
       [withField(validRecord('contentRefs'), 'availability', 'cached'), 'availability'],
       [withField(validRecord('executionAttempts'), 'locationKind', 'orbit'), 'locationKind'],
-      [
-        withField(validRecord('executionAttempts'), 'locationKind', 'agent_hq_cloud'),
-        'locationKind',
-      ],
     ]
     for (const [record, field] of cases) {
       const issue = migrationSnapshotRecordIssue(record)

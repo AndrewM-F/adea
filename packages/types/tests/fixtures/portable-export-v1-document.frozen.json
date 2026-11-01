@@ -88,7 +88,7 @@
         "attempt": 1,
         "change": "initial",
         "createdAt": "2026-10-01T10:00:00.000Z",
-        "locationKind": "agent_hq_cloud",
+        "locationKind": "local_device",
         "taskId": "00000000-0000-4000-8000-000000000007"
       }
     ],
