@@ -404,3 +404,44 @@
 +  // the acceptance view never admits it.
 +  if (allowAppDataProtocol) adeaAcceptanceRefuse();
 +#endif
+--- a/package/src/native/linux/cef_process_helper_linux.cpp
++++ b/package/src/native/linux/cef_process_helper_linux.cpp
+@@ -52,0 +53,7 @@
++        // Adea: install the bridges only in the main frame. A subframe (for
++        // example the cross-origin Agent Sim iframe) must not get them, because
++        // every bridge call is sent through browser->GetMainFrame().
++        if (!frame->IsMain()) {
++            return;
++        }
++
+--- a/package/src/native/linux/nativeWrapper.cpp
++++ b/package/src/native/linux/nativeWrapper.cpp
+@@ -1031 +1031,7 @@
+-        
++        // Adea: install the bridges only in the main frame. A subframe (for
++        // example the cross-origin Agent Sim iframe) must not get them, because
++        // every bridge call is sent through browser->GetMainFrame().
++        if (!frame->IsMain()) {
++            return;
++        }
++
+--- a/package/src/native/macos/cef_process_helper_mac.cc
++++ b/package/src/native/macos/cef_process_helper_mac.cc
+@@ -52,0 +53,7 @@
++        // Adea: install the bridges only in the main frame. A subframe (for
++        // example the cross-origin Agent Sim iframe) must not get them, because
++        // every bridge call is sent through browser->GetMainFrame().
++        if (!frame->IsMain()) {
++            return;
++        }
++
+--- a/package/src/native/win/cef_process_helper_win.cpp
++++ b/package/src/native/win/cef_process_helper_win.cpp
+@@ -47,0 +48,7 @@
++        // Adea: install the bridges only in the main frame. A subframe (for
++        // example the cross-origin Agent Sim iframe) must not get them, because
++        // every bridge call is sent through browser->GetMainFrame().
++        if (!frame->IsMain()) {
++            return;
++        }
++

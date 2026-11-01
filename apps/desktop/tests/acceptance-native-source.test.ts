@@ -2,7 +2,9 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'bun:test'
 import {
+  assertBridgesInstalledOnlyForMainFrame,
   assertPinnedNativeInputs,
+  BRIDGE_HOOK_FILES,
   INPUTS,
   UPSTREAM_COMMIT,
 } from '../shell/scripts/check-acceptance-native-source.mjs'
@@ -82,4 +84,42 @@ test('acceptance refuses the appdata protocol Electrobun 2.0.5 added', () => {
   expect(patch).toMatch(
     /@@ -808,0 \+[\d,]+ @@\n\+#ifdef ADEA_ISOLATED_ACCEPTANCE\n[^@]*adeaAcceptanceRefuse\(\);\n\+#endif/
   )
+})
+
+const hook = (guard: string, extra = '') => `${extra}
+void OnContextCreated(browser, frame, context) override {
+${guard}
+  CefRefPtr<CefV8Value> window = context->GetGlobal();
+  context->Enter();
+  window->SetValue("__electrobunInternalBridge", bridge, V8_PROPERTY_ATTRIBUTE_NONE);
+}`
+
+test('bridge install requires a frame->IsMain() guard before any bridge or context entry', () => {
+  const guard = '  if (!frame->IsMain()) {\n    return;\n  }'
+  expect(() => assertBridgesInstalledOnlyForMainFrame(hook(guard), 'f')).not.toThrow()
+  expect(() => assertBridgesInstalledOnlyForMainFrame(hook(''), 'f')).toThrow('without a frame')
+  expect(() =>
+    assertBridgesInstalledOnlyForMainFrame(hook(guard.replace('!frame', 'frame')), 'f')
+  ).toThrow('without a frame')
+  expect(() =>
+    assertBridgesInstalledOnlyForMainFrame(
+      hook(guard, 'void Other() { g->SetValue("hostBridge", b, 0); }'),
+      'f'
+    )
+  ).toThrow('outside OnContextCreated')
+  expect(() =>
+    assertBridgesInstalledOnlyForMainFrame(hook(guard) + '\n' + hook(guard), 'f')
+  ).toThrow('exactly one')
+})
+
+test('the patch guards every Electrobun CEF bridge hook with the main-frame check (#1834)', () => {
+  const patch = readFileSync(
+    join(import.meta.dir, '../shell/patches/electrobun-2.0.5-acceptance-native.patch'),
+    'utf8'
+  )
+  expect(BRIDGE_HOOK_FILES).toHaveLength(4)
+  for (const name of BRIDGE_HOOK_FILES) {
+    const section = patch.slice(patch.indexOf(`+++ b/${name}\n`)).split('\n--- a/')[0]
+    expect(section).toContain('+        if (!frame->IsMain()) {\n+            return;\n+        }')
+  }
 })

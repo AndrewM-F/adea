@@ -80,14 +80,25 @@ The [first native canary review checklist](../../../../../docs/guides/isolated-n
 identifies the separate no-LaunchServices operation and its unresolved source
 gates; it does not authorize or provide a runnable native command.
 
+The patch also stops Electrobun's CEF render-process hooks (macOS, Linux and
+Windows helpers, and the Linux wrapper's unused handler) installing
+`__electrobunEventBridge`, `__electrobunHostBridge`/`__electrobunBunBridge` and
+`__electrobunInternalBridge` in subframes (#1834): a cross-origin iframe such as
+the hosted Agent Sim must not reach the internal RPC. The installed-app proof is
+`scripts/installed_app_frame_bridge_probe.py` (Mac batch step 09), which needs
+the bridges in the main frame and none in a cross-origin child frame.
+
 A read-only precondition for a future owned source build is:
 
 ```sh
 node apps/desktop/shell/scripts/check-acceptance-native-source.mjs <clean-pinned-electrobun-checkout>
 ```
 
-It verifies the exact commit, clean checkout, both input hashes and whether the
-zero-context patch applies. The patch uses zero context to avoid modifying
+It verifies the exact commit, clean checkout, all seven input hashes and whether the
+zero-context patch applies. It then applies the patch to scratch copies of the four
+CEF bridge hooks and fails unless each `OnContextCreated` returns early on
+`!frame->IsMain()` before it installs any bridge, and unless no other native
+source installs a bridge global. The patch uses zero context to avoid modifying
 upstream whitespace; it must never be applied without these exact-source checks.
 The command does not apply the patch, fetch dependencies, compile or package a
 native library. The full pinned build uses upstream's CEF, Zig and macOS SDK
