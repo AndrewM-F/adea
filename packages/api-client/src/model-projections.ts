@@ -2,6 +2,7 @@ import type {
   ApiModelAuthKind,
   ApiModelChoice,
   ApiModelConnection,
+  ApiModelCostLatency,
   ApiModelExecutionTarget,
   ApiModelFundingBinding,
   ApiModelFundingSource,
@@ -169,6 +170,32 @@ function targetRemedy() {
   } as const
 }
 
+/**
+ * Ranking input only, so a row that does not read as exactly the agreed shape is left out and the
+ * model is simply placed after the ranked ones; it never makes the inventory unavailable.
+ */
+function costLatencyProjection(value: unknown): ApiModelCostLatency | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const row = value as Record<string, unknown>
+  const { priceMicrosPerMillionTokens, latencyMs, latencySource, qualityTier } = row
+  if (
+    typeof priceMicrosPerMillionTokens !== 'number' ||
+    !Number.isSafeInteger(priceMicrosPerMillionTokens) ||
+    priceMicrosPerMillionTokens < 0 ||
+    typeof latencyMs !== 'number' ||
+    !Number.isSafeInteger(latencyMs) ||
+    latencyMs < 0 ||
+    latencyMs > 3_600_000 ||
+    (latencySource !== 'measured' && latencySource !== 'default') ||
+    typeof qualityTier !== 'number' ||
+    !Number.isSafeInteger(qualityTier) ||
+    qualityTier < 1 ||
+    qualityTier > 5
+  )
+    return undefined
+  return { priceMicrosPerMillionTokens, latencyMs, latencySource, qualityTier }
+}
+
 export function connectionProjection(value: unknown, workspaceId: string): ApiModelConnection {
   const entry = record(value)
   const connection = record(entry.connection)
@@ -190,6 +217,7 @@ export function connectionProjection(value: unknown, workspaceId: string): ApiMo
     models: entry.models.map((modelValue) => {
       const model = record(modelValue)
       const readiness = modelReadiness(model.readiness)
+      const costLatency = costLatencyProjection(model.costLatency)
       // A connection revocation always dominates an inconsistent provider assessment.
       return {
         providerModel: reference(model.providerModel),
@@ -197,6 +225,7 @@ export function connectionProjection(value: unknown, workspaceId: string): ApiMo
           status === 'revoked'
             ? modelReadiness({ ready: false, reasonCode: 'CONNECTION_REVOKED' })
             : readiness,
+        ...(costLatency ? { costLatency } : {}),
       }
     }),
   }

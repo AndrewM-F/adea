@@ -3,7 +3,13 @@ import { settledData } from '@adea-ai/data'
 import { useModelConnectionsQuery } from '@adea-ai/data/model-connections'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, For, Show } from 'solid-js'
+import {
+  COST_LATENCY_PREFERENCES,
+  modelCostLatencyHint,
+  rankSelectableModels,
+  type CostLatencyPreference,
+} from './lead-model-ranking'
 import { projectModelReadiness, projectSelectableModels } from './lead-model-state'
 import type { LeadRequestedChoices } from './lead-model-request'
 
@@ -29,7 +35,12 @@ function LeadTurnModelChoicesForClient(props: {
 }) {
   const inventory = useModelConnectionsQuery(props.client, () => props.workspaceId)
   const currentInventory = () => (inventory.isFetching ? undefined : settledData(inventory))
-  const models = () => projectSelectableModels(currentInventory())
+  // How the pickers are ordered. It only sorts models the machine already reported as ready; the
+  // pick, the workspace defaults and what is admitted do not change with it.
+  const [preference, setPreference] = createSignal<CostLatencyPreference>('balanced')
+  const models = createMemo(() =>
+    rankSelectableModels(projectSelectableModels(currentInventory()), preference())
+  )
   // Auto sends no model picks and the workspace defaults decide; Customize shows the pickers.
   // Returning to Auto drops earlier picks, so a turn carries picks exactly when it is Customize.
   const [mode, setMode] = createSignal<'auto' | 'customize'>(
@@ -76,6 +87,22 @@ function LeadTurnModelChoicesForClient(props: {
         >
           Refresh available models
         </Button>
+        <div role="group" aria-label="Order models by" class="flex flex-wrap items-center gap-1">
+          <span>Order models by</span>
+          <For each={COST_LATENCY_PREFERENCES}>
+            {(option) => (
+              <Button
+                size="sm"
+                variant={preference() === option.value ? 'secondary' : 'ghost'}
+                aria-pressed={preference() === option.value}
+                title={option.hint}
+                onClick={() => setPreference(option.value)}
+              >
+                {option.label}
+              </Button>
+            )}
+          </For>
+        </div>
         <For each={['lead', 'child'] as const}>
           {(role) => (
             <div
@@ -110,6 +137,9 @@ function LeadTurnModelChoicesForClient(props: {
                     onClick={() => props.onChange({ ...props.choices, [role]: model.choice })}
                   >
                     {model.provider} / {model.choice.providerModel} ({model.accountRef})
+                    <Show when={model.costLatency}>
+                      {(costLatency) => <> · {modelCostLatencyHint(costLatency())}</>}
+                    </Show>
                   </Button>
                 )}
               </For>

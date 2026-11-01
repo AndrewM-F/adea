@@ -64,6 +64,27 @@ function Harness() {
     harnessVersion: '1.1.0',
     providerBinding: 'pi_durable_models',
   }
+  // ?priced gives each model a price and speed, as a machine with a price table reports them.
+  const priced = new URLSearchParams(location.search).has('priced')
+  const costLatencyOf = (key: string) =>
+    priced
+      ? {
+          costLatency:
+            key === 'a'
+              ? {
+                  priceMicrosPerMillionTokens: 3_500_000,
+                  latencyMs: 4_000,
+                  latencySource: 'default',
+                  qualityTier: 4,
+                }
+              : {
+                  priceMicrosPerMillionTokens: 250_000,
+                  latencyMs: 600,
+                  latencySource: 'measured',
+                  qualityTier: 2,
+                },
+        }
+      : {}
   const client = new AgentHqApiClient({
     baseUrl: '/api',
     fetchImpl: async (_input, init) => {
@@ -105,6 +126,7 @@ function Harness() {
               reasonCode: ready ? 'READY' : 'CONNECTION_REVOKED',
               remedy: null,
             },
+            ...costLatencyOf(key),
           },
         ],
       })),

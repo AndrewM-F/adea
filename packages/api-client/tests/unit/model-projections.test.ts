@@ -1,6 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 
-import { MODEL_READINESS_REASON_CODES, modelReadiness } from '../../src/model-projections'
+import {
+  connectionProjection,
+  MODEL_READINESS_REASON_CODES,
+  modelReadiness,
+} from '../../src/model-projections'
 
 describe('model-selection/v1 public readiness projection', () => {
   test('only an explicit consistent READY assessment reports ready', () => {
@@ -63,6 +67,64 @@ describe('model-selection/v1 public readiness projection', () => {
       expect(JSON.stringify(result)).not.toContain(sensitive)
       expect(result.reasonCode).toBe('READINESS_UNAVAILABLE')
       expect(result.ready).toBeFalse()
+    }
+  })
+})
+
+const entry = (costLatency: unknown) => ({
+  connection: {
+    connectionRef: `mconn_${'1'.repeat(32)}`,
+    revision: 1,
+    workspaceId: 'wsp_1',
+    provider: 'openai',
+    accountRef: 'account:one',
+    authKind: 'api_key',
+    fundingSource: 'byo_api',
+    status: 'active',
+  },
+  models: [
+    {
+      providerModel: 'gpt-5',
+      readiness: { ready: true, reasonCode: 'READY' },
+      ...(costLatency === undefined ? {} : { costLatency }),
+    },
+  ],
+})
+
+describe('model cost and latency projection (#558)', () => {
+  const row = {
+    tableVersion: 1,
+    priceMicrosPerMillionTokens: 3_500_000,
+    latencyMs: 1200,
+    latencySource: 'measured',
+    qualityTier: 4,
+  }
+
+  test('keeps exactly the ranking fields of a well-formed row', () => {
+    expect(connectionProjection(entry(row), 'wsp_1').models[0]?.costLatency).toEqual({
+      priceMicrosPerMillionTokens: 3_500_000,
+      latencyMs: 1200,
+      latencySource: 'measured',
+      qualityTier: 4,
+    })
+  })
+
+  test('leaves a missing or malformed row out without making the inventory unavailable', () => {
+    for (const bad of [
+      undefined,
+      null,
+      [],
+      { ...row, latencyMs: -1 },
+      { ...row, latencyMs: 4_000_000 },
+      { ...row, priceMicrosPerMillionTokens: 1.5 },
+      { ...row, latencySource: 'guess' },
+      { ...row, qualityTier: 6 },
+      { ...row, qualityTier: '4' },
+    ]) {
+      const [model] = connectionProjection(entry(bad), 'wsp_1').models
+      expect(model).toBeDefined()
+      expect(model).not.toHaveProperty('costLatency')
+      expect(model?.readiness.ready).toBeTrue()
     }
   })
 })

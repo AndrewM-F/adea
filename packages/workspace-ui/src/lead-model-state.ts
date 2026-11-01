@@ -1,6 +1,7 @@
 import type {
   ApiModelAuthKind,
   ApiModelChoice,
+  ApiModelCostLatency,
   ApiModelFundingBinding,
   ApiModelFundingSource,
   ApiModelFundingView,
@@ -55,6 +56,8 @@ export type SelectableModel = Readonly<{
   accountRef: string
   authKind: ApiModelAuthKind
   fundingSource: ApiModelFundingSource
+  /** Price and speed for ranking, when the machine has them; never guessed when it does not. */
+  costLatency?: ApiModelCostLatency
 }>
 export type ModelFundingScope = Readonly<{ workspaceId: string }> & ApiModelFundingBinding
 export type ModelFundingFreshness = Readonly<{ current: boolean; now: number }>
@@ -219,16 +222,46 @@ export function projectSelectableModels(value: unknown): readonly SelectableMode
         !projectModelReadiness(model.readiness).ready
       )
         continue
+      const costLatency = projectCostLatency(model.costLatency)
       selectable.push({
         choice: { connectionRef: connection.connectionRef, providerModel: model.providerModel },
         provider: connection.provider,
         accountRef: connection.accountRef,
         authKind: connection.authKind,
         fundingSource: connection.fundingSource,
+        ...(costLatency ? { costLatency } : {}),
       })
     }
   }
   return selectable
+}
+
+/** Ranking input only: a row that is not exactly the agreed shape is left out, never repaired. */
+function projectCostLatency(value: unknown): ApiModelCostLatency | undefined {
+  const row = record(value)
+  if (
+    !row ||
+    !exactKeys(row, ['priceMicrosPerMillionTokens', 'latencyMs', 'latencySource', 'qualityTier']) ||
+    typeof row.priceMicrosPerMillionTokens !== 'number' ||
+    !Number.isSafeInteger(row.priceMicrosPerMillionTokens) ||
+    row.priceMicrosPerMillionTokens < 0 ||
+    typeof row.latencyMs !== 'number' ||
+    !Number.isSafeInteger(row.latencyMs) ||
+    row.latencyMs < 0 ||
+    row.latencyMs > 3_600_000 ||
+    !enumValue(row.latencySource, ['measured', 'default'] as const) ||
+    typeof row.qualityTier !== 'number' ||
+    !Number.isSafeInteger(row.qualityTier) ||
+    row.qualityTier < 1 ||
+    row.qualityTier > 5
+  )
+    return undefined
+  return {
+    priceMicrosPerMillionTokens: row.priceMicrosPerMillionTokens,
+    latencyMs: row.latencyMs,
+    latencySource: row.latencySource,
+    qualityTier: row.qualityTier,
+  }
 }
 
 export function projectRoleModel(

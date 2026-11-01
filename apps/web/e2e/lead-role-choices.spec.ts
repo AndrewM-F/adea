@@ -224,3 +224,40 @@ test('Auto sends no model picks and returning to Auto drops earlier picks', asyn
   await expect(page.getByLabel('Saved choices')).toHaveText('null')
   await expect(page.getByLabel('Selection resolutions')).toHaveText('0')
 })
+
+test('Customize orders the model pickers by Cost, Balanced or Latency and says why', async ({
+  page,
+}) => {
+  await page.goto(`${url}?priced`)
+  await customize(page)
+  const lead = page.getByLabel('Lead model choice', { exact: true })
+  const pickers = lead.getByRole('button', { name: /^scripted \/ model-/ })
+  const order = () => pickers.evaluateAll((buttons) => buttons.map((button) => button.textContent))
+  // Balanced is the default: the cheap, fast model leads, and each picker names its price and speed.
+  await expect(page.getByRole('button', { name: 'Balanced', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+  await expect
+    .poll(order)
+    .toEqual([
+      expect.stringContaining(
+        'model-b (account-b) · $0.25 per 1M tokens · about 600 ms (measured here)'
+      ),
+      expect.stringContaining(
+        'model-a (account-a) · $3.50 per 1M tokens · about 4.0 s (estimated)'
+      ),
+    ])
+  for (const label of ['Cost', 'Latency']) {
+    await page.getByRole('button', { name: label, exact: true }).click()
+    await expect(page.getByRole('button', { name: label, exact: true })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    await expect(pickers.first()).toContainText('model-b')
+  }
+  // Ordering never picks for the person: nothing is requested until one is chosen.
+  await expect(
+    page.getByRole('button', { name: 'Use lead workspace default', exact: true })
+  ).toHaveAttribute('aria-pressed', 'true')
+})

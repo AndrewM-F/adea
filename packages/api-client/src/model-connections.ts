@@ -13,6 +13,20 @@ export type ApiModelReadiness = Readonly<{
   reasonCode: string
   remedy: Readonly<{ action: string; message: string }> | null
 }>
+/**
+ * What a model costs and how fast it answers, from the machine's inventory (#558). Ranking input
+ * only: it never admits a model. Absent for a model the machine has no price for.
+ */
+export type ApiModelCostLatency = Readonly<{
+  /** Blended list price, millionths of a US dollar per million tokens. */
+  priceMicrosPerMillionTokens: number
+  /** Expected response time in milliseconds. */
+  latencyMs: number
+  /** Measured on the machine from its recent requests, or the price table's default. */
+  latencySource: 'measured' | 'default'
+  /** 1 to 5, higher is better. */
+  qualityTier: number
+}>
 /** Workspace metadata only. Credential revisions and grant capabilities stay server-side. */
 export type ApiModelConnection = Readonly<{
   connectionRef: string
@@ -22,7 +36,11 @@ export type ApiModelConnection = Readonly<{
   authKind: ApiModelAuthKind
   fundingSource: ApiModelFundingSource
   status: 'active' | 'revoked'
-  models: readonly Readonly<{ providerModel: string; readiness: ApiModelReadiness }>[]
+  models: readonly Readonly<{
+    providerModel: string
+    readiness: ApiModelReadiness
+    costLatency?: ApiModelCostLatency
+  }>[]
 }>
 export type ApiWorkspaceModelDefaults = Readonly<{
   revision: number
