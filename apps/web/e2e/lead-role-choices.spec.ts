@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -56,11 +56,19 @@ test.afterAll(async () => {
   rmSync(cacheDir, { recursive: true, force: true })
 })
 
+async function customize(page: Page) {
+  await page
+    .getByRole('group', { name: 'Mode', exact: true })
+    .getByRole('button', { name: 'Customize', exact: true })
+    .click()
+}
+
 // Scripted HTTP tests real chooser/composer/client transport, independently of CP execution.
 test('distinct role choices reach canonical admission and lost-ACK retry keeps the same refs', async ({
   page,
 }) => {
   await page.goto(url)
+  await customize(page)
   await page
     .getByLabel('Lead model choice', { exact: true })
     .getByRole('button', { name: 'scripted / model-a (account-a)', exact: true })
@@ -87,6 +95,7 @@ test('revoked choice blocks before message admission and retains the independent
   page,
 }) => {
   await page.goto(url)
+  await customize(page)
   await page
     .getByLabel('Lead model choice', { exact: true })
     .getByRole('button', { name: 'scripted / model-a (account-a)', exact: true })
@@ -107,6 +116,7 @@ test('child-only override stays separate and audience invalidation resets choice
   page,
 }) => {
   await page.goto(url)
+  await customize(page)
   await page
     .getByLabel('Delegated agent model choice', { exact: true })
     .getByRole('button', { name: 'scripted / model-b (account-b)', exact: true })
@@ -130,6 +140,7 @@ test('explicit lead choice shows account, auth and recorded payer before the sta
   page,
 }) => {
   await page.goto(url)
+  await customize(page)
   await page
     .getByLabel('Lead model choice', { exact: true })
     .getByRole('button', { name: 'scripted / model-a (account-a)', exact: true })
@@ -155,6 +166,7 @@ test('client replacement refetches choices and a late old-client response cannot
   page,
 }) => {
   await page.goto(url.replace('/__lead-roles', '/__lead-client-swap'))
+  await customize(page)
   await expect(page.getByText('Existing history')).toBeVisible()
   await expect(page.getByLabel('Old lists')).not.toHaveText('0')
   await page
@@ -193,4 +205,22 @@ test('client replacement refetches choices and a late old-client response cannot
   await page.getByRole('button', { name: 'Send message', exact: true }).click()
   await expect(page.getByLabel('Replacement resolves')).toHaveText('1')
   await expect(page.getByLabel('Message post clients')).toHaveText('replacement')
+})
+
+test('Auto sends no model picks and returning to Auto drops earlier picks', async ({ page }) => {
+  await page.goto(url)
+  await expect(page.getByLabel('Lead model choice')).toHaveCount(0)
+  await customize(page)
+  await page
+    .getByLabel('Lead model choice', { exact: true })
+    .getByRole('button', { name: 'scripted / model-a (account-a)', exact: true })
+    .click()
+  await page
+    .getByRole('group', { name: 'Mode', exact: true })
+    .getByRole('button', { name: 'Auto', exact: true })
+    .click()
+  await expect(page.getByLabel('Lead model choice')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Send message', exact: true }).click()
+  await expect(page.getByLabel('Saved choices')).toHaveText('null')
+  await expect(page.getByLabel('Selection resolutions')).toHaveText('0')
 })
