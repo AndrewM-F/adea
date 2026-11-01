@@ -85,7 +85,11 @@ import {
 } from './terminal/terminal-close'
 import { resolveDevSelection, type DevSelection, type DevSelectionReason } from './selection'
 import { ArchiveShelf } from './sidebar/archive-shelf'
-import { devBindingsFromProjection, type DevNavBinding } from './sidebar/dev-nav-model'
+import {
+  devBindingsFromProjection,
+  type DevNavBinding,
+  type DevNavLocationTarget,
+} from './sidebar/dev-nav-model'
 import { DevWorkspaceSidebar, type DevWorkspaceNavHost } from './sidebar/dev-workspace-sidebar'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -262,6 +266,11 @@ const SourceControlPane = lazy(() =>
 )
 const CodeEditor = lazy(() =>
   import('./editor/code-editor').then((module) => ({ default: module.CodeEditor }))
+)
+const LocationTerminalPane = lazy(() =>
+  import('./locations/location-terminal-pane').then((module) => ({
+    default: module.LocationTerminalPane,
+  }))
 )
 const RuntimeTerminalPane = lazy(() =>
   import('./terminal/runtime-terminal-pane').then((module) => ({
@@ -995,7 +1004,10 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   let rightUtilityOpener: HTMLButtonElement | undefined
   /** Registered by the sidebar's "New project" flow; center-pane empty states
    *  use it to start adding a project (no-op without a runtime scope). */
+  // A folder on a machine opened from the sidebar; any session selection leaves it.
+  const [selectedLocation, setSelectedLocation] = createSignal<DevNavLocationTarget | undefined>()
   const selectSession = (projectId: string, sessionId: string | null) => {
+    setSelectedLocation(undefined)
     setRecoveryNotice('')
     const store = workspaceStore.getState()
     if (store.selectedDevProjectId !== projectId) store.setSelectedDevProjectId(projectId)
@@ -1227,6 +1239,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           }
           pickFolder={props.pickFolder}
           onSelectSession={selectSession}
+          selectedLocationId={selectedLocation()?.leafId}
+          onSelectLocation={setSelectedLocation}
           onBindingsChanged={() => loadProjection()}
           onSelectedLeafChange={setSelectedBreadcrumb}
           announce={setAnnouncement}
@@ -1258,161 +1272,201 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           aria-label="Developer workspace panes"
           tabIndex={-1}
         >
-          <Suspense fallback={<p class="dev-pane-state__line">Loading workspace panes…</p>}>
-            <DevLayoutView
-              state={layout()}
-              chatLeaf={(leaf) => sessionSurface() === 'chat' && isSessionChatLeaf(leaf)}
-              unavailable={runtimeState().status === 'unavailable'}
-              renderTerminalLeaf={(leaf) => {
-                if (import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
-                  return (
-                    <Suspense fallback={<p class="dev-pane-state__line">Loading test terminal…</p>}>
-                      <FixtureTerminalPane
-                        connect={createFixtureTerminalConnect()}
-                        fromSequence="0"
-                        subscribeToObservations={fixtureTerminalObservations}
-                        write={() => true}
-                        worktreeLabel="Example project"
-                      />
-                    </Suspense>
-                  )
+          <Show
+            when={selectedLocation()}
+            fallback={
+              <Suspense fallback={<p class="dev-pane-state__line">Loading workspace panes…</p>}>
+                <DevLayoutView
+                  state={layout()}
+                  chatLeaf={(leaf) => sessionSurface() === 'chat' && isSessionChatLeaf(leaf)}
+                  unavailable={runtimeState().status === 'unavailable'}
+                  renderTerminalLeaf={(leaf) => {
+                    if (import.meta.env.DEV && FixtureTerminalPane && fixtureMode())
+                      return (
+                        <Suspense
+                          fallback={<p class="dev-pane-state__line">Loading test terminal…</p>}
+                        >
+                          <FixtureTerminalPane
+                            connect={createFixtureTerminalConnect()}
+                            fromSequence="0"
+                            subscribeToObservations={fixtureTerminalObservations}
+                            write={() => true}
+                            worktreeLabel="Example project"
+                          />
+                        </Suspense>
+                      )
 
-                const scope = activeScope()
-                const runtimeSessionId = selectedSession()
-                const worktreeId = selectedSessionWorktreeId()
-                if (!scope)
-                  return (
-                    <TerminalEmptyState
-                      class="dev-empty-state--center-pane"
-                      title="Terminal access requires an authenticated runtime scope."
-                    />
-                  )
-                if (!runtimeSessionId) {
-                  const empty = (
-                    <TerminalEmptyState
-                      class="dev-empty-state--center-pane"
-                      title="Select a project from the sidebar to begin."
-                      hint="The terminal runs inside a project's session worktree."
-                      onAddProject={scope ? addProjectFromEmptyState : undefined}
-                    />
-                  )
-                  // A runtime with no session yet gets the host's first run instead.
-                  return props.renderFirstRun &&
-                    projects().every((project) => project.sessions.length === 0)
-                    ? props.renderFirstRun({
-                        fallback: empty,
-                        onAddProject: addProjectFromEmptyState,
+                    const scope = activeScope()
+                    const runtimeSessionId = selectedSession()
+                    const worktreeId = selectedSessionWorktreeId()
+                    if (!scope)
+                      return (
+                        <TerminalEmptyState
+                          class="dev-empty-state--center-pane"
+                          title="Terminal access requires an authenticated runtime scope."
+                        />
+                      )
+                    if (!runtimeSessionId) {
+                      const empty = (
+                        <TerminalEmptyState
+                          class="dev-empty-state--center-pane"
+                          title="Select a project from the sidebar to begin."
+                          hint="The terminal runs inside a project's session worktree."
+                          onAddProject={scope ? addProjectFromEmptyState : undefined}
+                        />
+                      )
+                      // A runtime with no session yet gets the host's first run instead.
+                      return props.renderFirstRun &&
+                        projects().every((project) => project.sessions.length === 0)
+                        ? props.renderFirstRun({
+                            fallback: empty,
+                            onAddProject: addProjectFromEmptyState,
+                          })
+                        : empty
+                    }
+                    if (!worktreeId)
+                      return (
+                        <TerminalEmptyState
+                          class="dev-empty-state--center-pane"
+                          title="The selected session has no worktree binding."
+                        />
+                      )
+                    // Chat takes the session's primary pane: the placeholder, the
+                    // first unbound terminal leaf, or the leaf bound to its
+                    // terminal. Extra terminals the person opened stay terminals.
+                    const project = selectedProject()
+                    if (
+                      props.renderSessionChat &&
+                      project &&
+                      sessionSurface() === 'chat' &&
+                      isSessionChatLeaf(leaf)
+                    )
+                      return props.renderSessionChat({
+                        scope,
+                        projectId: project,
+                        runtimeSessionId,
                       })
-                    : empty
-                }
-                if (!worktreeId)
-                  return (
-                    <TerminalEmptyState
-                      class="dev-empty-state--center-pane"
-                      title="The selected session has no worktree binding."
-                    />
-                  )
-                // Chat takes the session's primary pane: the placeholder, the
-                // first unbound terminal leaf, or the leaf bound to its
-                // terminal. Extra terminals the person opened stay terminals.
-                const project = selectedProject()
-                if (
-                  props.renderSessionChat &&
-                  project &&
-                  sessionSurface() === 'chat' &&
-                  isSessionChatLeaf(leaf)
-                )
-                  return props.renderSessionChat({ scope, projectId: project, runtimeSessionId })
-                if (isTerminalPlaceholderLeaf(leaf))
-                  return (
-                    <TerminalEmptyState
-                      class="dev-empty-state--center-pane"
-                      title="No terminal open."
-                      hint={
-                        terminalCloseOutcome() === 'freed'
-                          ? 'Closing the pane ended its terminal instance on the runtime.'
-                          : 'New terminal starts a fresh instance for the selected session.'
-                      }
-                      onNewTerminal={canManageTerminal() ? openNewTerminal : undefined}
-                      newTerminalPending={newTerminalPending()}
-                      onAddProject={addProjectFromEmptyState}
-                    />
-                  )
+                    if (isTerminalPlaceholderLeaf(leaf))
+                      return (
+                        <TerminalEmptyState
+                          class="dev-empty-state--center-pane"
+                          title="No terminal open."
+                          hint={
+                            terminalCloseOutcome() === 'freed'
+                              ? 'Closing the pane ended its terminal instance on the runtime.'
+                              : 'New terminal starts a fresh instance for the selected session.'
+                          }
+                          onNewTerminal={canManageTerminal() ? openNewTerminal : undefined}
+                          newTerminalPending={newTerminalPending()}
+                          onAddProject={addProjectFromEmptyState}
+                        />
+                      )
 
-                const terminalId =
-                  leaf.resourceId !== undefined
-                    ? leaf.resourceId
-                    : firstUnboundTerminalLeafId() === leaf.id
-                      ? selectedSessionRecord()?.terminalId
-                      : undefined
+                    const terminalId =
+                      leaf.resourceId !== undefined
+                        ? leaf.resourceId
+                        : firstUnboundTerminalLeafId() === leaf.id
+                          ? selectedSessionRecord()?.terminalId
+                          : undefined
 
-                return (
-                  <Suspense fallback={<p class="dev-pane-state__line">Loading terminal…</p>}>
-                    <RuntimeTerminalPane
+                    return (
+                      <Suspense fallback={<p class="dev-pane-state__line">Loading terminal…</p>}>
+                        <RuntimeTerminalPane
+                          runtime={props.runtime}
+                          scope={scope}
+                          runtimeSessionId={runtimeSessionId}
+                          worktreeId={worktreeId}
+                          terminalId={terminalId}
+                          worktreeLabel={selectedProjectLabel()}
+                          capabilityStatus={capabilitySnapshotStatus()}
+                          canAttach={capabilities().get('dev.terminal.attach')?.granted}
+                          canInput={capabilities().get('dev.terminal.input')?.granted}
+                          canManage={capabilities().get('dev.terminal.manage')?.granted}
+                          onNewTerminalWithShell={(profileId) => void startTerminal(profileId)}
+                        />
+                      </Suspense>
+                    )
+                  }}
+                  renderEditorLeaf={() => {
+                    const file = activeEditorFile()
+                    if (!file) return undefined
+                    const scope = props.runtime.preferenceScope?.()
+                    if (!scope) return undefined
+                    return (
+                      <Suspense fallback={<p class="dev-pane-state__line">Loading editor…</p>}>
+                        <CodeEditor
+                          runtime={props.runtime}
+                          worktree={{
+                            worktreeId: file.worktreeId,
+                            generation: file.generation,
+                            rootIdentity: file.rootIdentity,
+                          }}
+                          relativePath={file.relativePath}
+                          identity={file.identity}
+                          onClose={() => setActiveEditorFile(undefined)}
+                        />
+                      </Suspense>
+                    )
+                  }}
+                  onClose={(leafId) => {
+                    const stateBefore = layout()
+                    const closedLeaf = listLeaves(stateBefore.center).find(
+                      (leaf) => leaf.id === leafId
+                    )
+                    let nextFocusId = stateBefore.focusedLeafId
+                    updateLayout((state) => {
+                      const next = closePane(state, leafId, () => `dev-placeholder-${++nextPaneId}`)
+                      nextFocusId = next.focusedLeafId
+                      return next
+                    })
+                    setTerminalCloseOutcome(undefined)
+                    maybeTerminateClosedTerminal(stateBefore, closedLeaf)
+                    focusPaneElement(nextFocusId)
+                    return nextFocusId
+                  }}
+                  onFocus={(leafId) => updateLayout((state) => focusPane(state, leafId))}
+                  onResize={(splitId, ratio) =>
+                    updateLayout((state) =>
+                      resizeSplit(state, splitId, Math.round(ratio * 20) / 20)
+                    )
+                  }
+                  onMoveTo={(leafId, targetLeafId, placement, direction) => {
+                    const suffix = ++nextPaneId
+                    updateLayout((state) =>
+                      movePane(
+                        state,
+                        leafId,
+                        targetLeafId,
+                        placement,
+                        direction,
+                        `dev-move-${suffix}`
+                      )
+                    )
+                    focusPaneElement(leafId)
+                    setAnnouncement('Pane moved')
+                  }}
+                />
+              </Suspense>
+            }
+          >
+            {(location) => (
+              <Suspense fallback={<p class="dev-pane-state__line">Loading terminal…</p>}>
+                <Show when={activeScope()}>
+                  {(scope) => (
+                    <LocationTerminalPane
                       runtime={props.runtime}
-                      scope={scope}
-                      runtimeSessionId={runtimeSessionId}
-                      worktreeId={worktreeId}
-                      terminalId={terminalId}
-                      worktreeLabel={selectedProjectLabel()}
+                      scope={scope()}
+                      location={location()}
                       capabilityStatus={capabilitySnapshotStatus()}
                       canAttach={capabilities().get('dev.terminal.attach')?.granted}
                       canInput={capabilities().get('dev.terminal.input')?.granted}
-                      canManage={capabilities().get('dev.terminal.manage')?.granted}
-                      onNewTerminalWithShell={(profileId) => void startTerminal(profileId)}
+                      canManage={capabilities().get('dev.machine.manage')?.granted}
                     />
-                  </Suspense>
-                )
-              }}
-              renderEditorLeaf={() => {
-                const file = activeEditorFile()
-                if (!file) return undefined
-                const scope = props.runtime.preferenceScope?.()
-                if (!scope) return undefined
-                return (
-                  <Suspense fallback={<p class="dev-pane-state__line">Loading editor…</p>}>
-                    <CodeEditor
-                      runtime={props.runtime}
-                      worktree={{
-                        worktreeId: file.worktreeId,
-                        generation: file.generation,
-                        rootIdentity: file.rootIdentity,
-                      }}
-                      relativePath={file.relativePath}
-                      identity={file.identity}
-                      onClose={() => setActiveEditorFile(undefined)}
-                    />
-                  </Suspense>
-                )
-              }}
-              onClose={(leafId) => {
-                const stateBefore = layout()
-                const closedLeaf = listLeaves(stateBefore.center).find((leaf) => leaf.id === leafId)
-                let nextFocusId = stateBefore.focusedLeafId
-                updateLayout((state) => {
-                  const next = closePane(state, leafId, () => `dev-placeholder-${++nextPaneId}`)
-                  nextFocusId = next.focusedLeafId
-                  return next
-                })
-                setTerminalCloseOutcome(undefined)
-                maybeTerminateClosedTerminal(stateBefore, closedLeaf)
-                focusPaneElement(nextFocusId)
-                return nextFocusId
-              }}
-              onFocus={(leafId) => updateLayout((state) => focusPane(state, leafId))}
-              onResize={(splitId, ratio) =>
-                updateLayout((state) => resizeSplit(state, splitId, Math.round(ratio * 20) / 20))
-              }
-              onMoveTo={(leafId, targetLeafId, placement, direction) => {
-                const suffix = ++nextPaneId
-                updateLayout((state) =>
-                  movePane(state, leafId, targetLeafId, placement, direction, `dev-move-${suffix}`)
-                )
-                focusPaneElement(leafId)
-                setAnnouncement('Pane moved')
-              }}
-            />
-          </Suspense>
+                  )}
+                </Show>
+              </Suspense>
+            )}
+          </Show>
         </section>
 
         <Show when={!props.utilityHostOwnedByShell && visiblePaneOf('right')}>

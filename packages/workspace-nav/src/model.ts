@@ -49,6 +49,11 @@ export type NavLeaf = Readonly<{
   unread?: Readonly<{ count: number; marked: boolean }>
   /** ISO-8601 timestamp of the latest activity. */
   lastActivityAt: string
+  /**
+   * Set when the leaf is an approved folder on an SSH machine rather than a worktree: the machine's
+   * name. Such a leaf is a location, so it offers none of a worktree's actions.
+   */
+  machine?: string
 }>
 
 export type ProjectSource = 'none' | 'local_repo' | 'remote_only'
@@ -62,6 +67,11 @@ export type NavProject = Readonly<{
   source: ProjectSource
   sortOrder: number
   leaves: readonly NavLeaf[]
+  /**
+   * Set when the project row stands for an SSH machine: its leaves are the folders a person
+   * approved on it. The project actions (settings, new session) do not apply to it.
+   */
+  machine?: Readonly<{ connection: 'connected' | 'connecting' | 'needs_login' | 'unreachable' }>
 }>
 
 export type NavWorkspace = Readonly<{

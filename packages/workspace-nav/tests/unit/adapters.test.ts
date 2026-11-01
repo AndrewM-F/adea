@@ -90,3 +90,36 @@ describe('dev leaf nouns', () => {
     expect(dev.leafLabel(branchOnly)).toEqual({ text: 'sidebar-ux-redesign', mono: true })
   })
 })
+
+const machine = (connection: 'connected' | 'unreachable'): NavProject => ({
+  ...repo,
+  id: 'machine:lab',
+  name: 'lab',
+  source: 'none',
+  machine: { connection },
+})
+
+describe('machine locations', () => {
+  const adapter = createViewAdapter()
+  const folder: NavLeaf = {
+    ...worktree,
+    id: 'root',
+    branchRef: undefined,
+    title: 'app',
+    machine: 'lab',
+  }
+
+  test('a connected machine shows its name; one that is not says why beside it', () => {
+    expect(adapter.projectLabel(machine('connected'))).toEqual({ text: 'lab' })
+    expect(adapter.projectLabel(machine('unreachable'))).toEqual({
+      text: 'lab',
+      hint: 'unreachable',
+    })
+  })
+
+  test('an approved folder is a location: no worktree actions, labelled by its name', () => {
+    expect(adapter.leafMenu(folder)).toEqual([])
+    expect(adapter.leafLabel(folder)).toEqual({ text: 'app', mono: false })
+    expect(adapter.leafMenu(worktree).length).toBeGreaterThan(0)
+  })
+})

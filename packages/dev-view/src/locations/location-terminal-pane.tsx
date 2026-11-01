@@ -1,0 +1,167 @@
+/*
+ * The center pane for a location: an approved folder on an SSH machine. A header names the machine
+ * and its connection, a row lists the folder's terminals with what each program reported, and the
+ * selected terminal is the same terminal pane a local worktree uses. Starting a harness names a
+ * family; the program is the one Adea finds on the machine.
+ */
+import '@adea-ai/app-ui/dev-view.css'
+import type { Scope } from '@adea-ai/types/dev-runtime'
+import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
+import { For, Show, Suspense, lazy } from 'solid-js'
+
+import type { DevRuntimeService } from '../platform'
+import type { DevNavLocationTarget, DevNavMachineConnection } from '../sidebar/dev-nav-model'
+import { createLocationController, terminalStatusLabel } from './location-controller'
+
+const RuntimeTerminalPane = lazy(() =>
+  import('../terminal/runtime-terminal-pane').then((module) => ({
+    default: module.RuntimeTerminalPane,
+  }))
+)
+
+const CONNECTION_LABEL: Record<DevNavMachineConnection, string> = {
+  connected: 'Connected',
+  connecting: 'Connecting',
+  needs_login: 'Needs login',
+  unreachable: 'Unreachable',
+}
+const CONNECTION_TONE: Record<DevNavMachineConnection, StatusTone> = {
+  connected: 'success',
+  connecting: 'info',
+  needs_login: 'warning',
+  unreachable: 'danger',
+}
+const FAMILY_LABEL = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  pi: 'Pi',
+  opencode: 'OpenCode',
+} as const
+
+export type LocationTerminalPaneProps = Readonly<{
+  runtime: DevRuntimeService
+  scope: Scope
+  location: DevNavLocationTarget
+  capabilityStatus: 'loading' | 'ready' | 'unavailable'
+  canAttach?: boolean
+  canInput?: boolean
+  canManage?: boolean
+}>
+
+export function LocationTerminalPane(props: LocationTerminalPaneProps) {
+  const controller = createLocationController({
+    runtime: props.runtime,
+    scope: () => props.scope,
+    location: () => ({
+      rootId: props.location.root.id,
+      machine: props.location.machine,
+      runtimeSessionId: props.location.root.runtimeSessionId,
+    }),
+  })
+  const connected = () => props.location.connection === 'connected'
+  const installed = () => controller.harnesses().filter((harness) => harness.path !== null)
+
+  return (
+    <section
+      class="dev-location"
+      aria-label={`${props.location.machine}: ${props.location.root.label}`}
+    >
+      <header class="flex flex-wrap items-center gap-2 px-3 py-2">
+        <Badge variant="outline" title="The machine this folder is on">
+          {props.location.machine}
+        </Badge>
+        <strong>{props.location.root.label}</strong>
+        <span class="text-xs text-muted-foreground" title="The folder on the machine">
+          {props.location.root.path}
+        </span>
+        <StatusChip
+          label={CONNECTION_LABEL[props.location.connection]}
+          tone={CONNECTION_TONE[props.location.connection]}
+        />
+      </header>
+
+      <div
+        class="flex flex-wrap items-center gap-2 px-3 pb-2"
+        role="toolbar"
+        aria-label="Terminals"
+      >
+        <For each={controller.terminals()}>
+          {(terminal, index) => (
+            <Button
+              type="button"
+              size="sm"
+              variant={controller.selectedId() === terminal.id ? 'secondary' : 'outline'}
+              aria-pressed={controller.selectedId() === terminal.id}
+              onClick={() => controller.select(terminal.id)}
+            >
+              Terminal {index() + 1}
+              <Show when={terminalStatusLabel(terminal.agentStatus)}>
+                {(label) => <span class="ms-1 text-xs text-muted-foreground">{label()}</span>}
+              </Show>
+            </Button>
+          )}
+        </For>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={controller.busy() || !connected() || props.canManage !== true}
+          onClick={() => void controller.newTerminal()}
+        >
+          New terminal
+        </Button>
+        <For each={installed()}>
+          {(harness) => (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              title={`Start ${FAMILY_LABEL[harness.family]} here; it uses the machine's own login`}
+              disabled={controller.busy() || !connected() || props.canManage !== true}
+              onClick={() => void controller.launchHarness(harness.family)}
+            >
+              {FAMILY_LABEL[harness.family]}
+            </Button>
+          )}
+        </For>
+      </div>
+
+      <Show when={controller.error()}>
+        <p role="alert" class="px-3 text-xs">
+          {controller.error()}
+        </p>
+      </Show>
+
+      <Show
+        when={controller.selectedId()}
+        fallback={
+          <p class="dev-pane-state__line" role="status">
+            {connected()
+              ? 'No terminal is open in this folder. Start one above.'
+              : `${props.location.machine} is ${CONNECTION_LABEL[props.location.connection].toLowerCase()}. Reconnect it from the Agents pane.`}
+          </p>
+        }
+      >
+        {(terminalId) => (
+          <Suspense fallback={<p class="dev-pane-state__line">Loading terminal…</p>}>
+            <RuntimeTerminalPane
+              runtime={props.runtime}
+              scope={props.scope}
+              runtimeSessionId={props.location.root.runtimeSessionId}
+              worktreeId={props.location.root.id}
+              terminalId={terminalId()}
+              worktreeLabel={`${props.location.machine}: ${props.location.root.label}`}
+              capabilityStatus={props.capabilityStatus}
+              canAttach={props.canAttach}
+              canInput={props.canInput}
+              canManage={props.canManage}
+              onNewTerminalWithShell={() => void controller.newTerminal()}
+            />
+          </Suspense>
+        )}
+      </Show>
+    </section>
+  )
+}

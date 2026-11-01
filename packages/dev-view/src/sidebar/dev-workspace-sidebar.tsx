@@ -55,15 +55,23 @@ import {
   buildDevNavSource,
   fixtureRuns,
   leafIdForSession,
+  machineProjectId,
   sessionForLeaf,
   visibleDiffWorktreeIds,
   type DevNavBinding,
   type DevNavCloudProject,
+  type DevNavLocation,
+  type DevNavLocationTarget,
   type DevNavRun,
   type DevNavWorkspaceInput,
   type DevNavWorktreeRecord,
 } from './dev-nav-model'
-import { listDevHarnessRuns, listDevWorktrees, readDevDiffSummaries } from './dev-nav-runtime'
+import {
+  listDevHarnessRuns,
+  listDevLocations,
+  listDevWorktrees,
+  readDevDiffSummaries,
+} from './dev-nav-runtime'
 import type { TaskLifecycleState, WorkspaceAccentId } from '@adea-ai/types'
 
 const DevNameDialog = lazy(() =>
@@ -139,6 +147,9 @@ export type DevWorkspaceSidebarProps = Readonly<{
   footer?: JSX.Element
   /** Select a session (or only a project when the leaf has none). */
   onSelectSession: (projectId: string, sessionId: string | null) => void
+  /** The approved folder on a machine the person opened instead of a session; undefined clears it. */
+  selectedLocationId?: string | undefined
+  onSelectLocation?: (target: DevNavLocationTarget | undefined) => void
   /** The register changed (import, unbind, new session): reload the projection. */
   onBindingsChanged: () => void | Promise<void>
   /** The selected leaf's project and checked-out branch, for the top bar. */
@@ -195,6 +206,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   const sidebarWidth = createSidebarWidth({ fallbackRootSelector: '.dev-workspace' })
   const [worktrees, setWorktrees] = createSignal<readonly DevNavWorktreeRecord[]>([])
   const [runs, setRuns] = createSignal<readonly DevNavRun[]>([])
+  const [locations, setLocations] = createSignal<readonly DevNavLocation[]>([])
   const [diffs, setDiffs] = createSignal<ReadonlyMap<string, { added: number; removed: number }>>(
     new Map()
   )
@@ -231,6 +243,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       runs: effectiveRuns(),
       diffs: diffs(),
       taskStates: props.host?.taskStates,
+      locations: props.fixture ? [] : locations(),
     })
   )
   // Rebuilds that change nothing keep the rendered rows (and their focus).
@@ -263,10 +276,31 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       { defer: true }
     )
   )
+  const selectedLocation = createMemo(() =>
+    props.selectedLocationId ? source().locationTargets.get(props.selectedLocationId) : undefined
+  )
+  // The entry holds the opened folder; keep its connection current and drop it when the folder or
+  // its machine is gone.
+  createEffect(() => {
+    if (props.selectedLocationId) props.onSelectLocation?.(selectedLocation())
+  })
   const selectedLeafId = createMemo(
-    () => pendingLeafId() ?? leafIdForSession(source(), props.selectedSessionId) ?? null
+    () =>
+      selectedLocation()?.leafId ??
+      pendingLeafId() ??
+      leafIdForSession(source(), props.selectedSessionId) ??
+      null
   )
   createEffect(() => {
+    const location = selectedLocation()
+    if (location) {
+      props.onSelectedLeafChange?.({
+        projectId: machineProjectId(location.machine),
+        projectName: location.machine,
+        branch: location.root.label,
+      })
+      return
+    }
     const leafId = selectedLeafId()
     const target = leafId ? source().targets.get(leafId) : undefined
     const projectId = target?.projectId ?? props.selectedProjectId
@@ -292,13 +326,15 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     const scope = props.scope
     if (!production() || !scope) return
     const generation = ++refreshGeneration
-    const [nextWorktrees, nextRuns] = await Promise.all([
+    const [nextWorktrees, nextRuns, nextLocations] = await Promise.all([
       listDevWorktrees(props.runtime, scope),
       listDevHarnessRuns(props.runtime, scope),
+      listDevLocations(props.runtime, scope),
     ])
     if (generation !== refreshGeneration) return
     if (nextWorktrees) setWorktrees(nextWorktrees)
     if (nextRuns) setRuns(nextRuns)
+    if (nextLocations) setLocations(nextLocations)
     setDiffTick((tick) => tick + 1)
   }
 
@@ -310,6 +346,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
         if (!production()) {
           setWorktrees([])
           setRuns([])
+          setLocations([])
           setDiffs(new Map())
           return
         }
@@ -497,6 +534,15 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
 
   const selectLeaf = (leaf: NavLeaf, project: NavProject, closeSheet: () => void) => {
     setActionError(undefined)
+    // A folder on a machine opens its own terminals; it has no session and no worktree record.
+    const location = source().locationTargets.get(leaf.id)
+    if (location) {
+      setPendingLeafId(undefined)
+      props.onSelectLocation?.(location)
+      closeSheet()
+      return
+    }
+    props.onSelectLocation?.(undefined)
     const target = source().targets.get(leaf.id)
     if (!target) return
     const sessionId = sessionForLeaf(target, props.selectedSessionId)

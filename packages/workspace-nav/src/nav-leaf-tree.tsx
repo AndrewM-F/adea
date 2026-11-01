@@ -286,7 +286,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                         </span>
                       </Show>
                       <span class="workspace-nav-row-actions">
-                        <Show when={props.onCreateLeaf}>
+                        <Show when={props.onCreateLeaf && !group.project.machine}>
                           <ActionButton
                             variant="ghost"
                             size="icon-xs"
@@ -297,7 +297,7 @@ export function NavLeafTree(props: NavLeafTreeProps) {
                             <Plus aria-hidden="true" />
                           </ActionButton>
                         </Show>
-                        <Show when={props.onOpenProjectSettings}>
+                        <Show when={props.onOpenProjectSettings && !group.project.machine}>
                           <ActionButton
                             variant="ghost"
                             size="icon-xs"

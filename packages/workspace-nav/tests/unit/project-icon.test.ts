@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { Briefcase, Folder, Utensils } from 'lucide-solid'
+import { Briefcase, Folder, Server, Utensils } from 'lucide-solid'
 
 import { DEFAULT_PROJECT_ICON_KEY } from '../../src/project-identity-fields'
 import { projectIconFor } from '../../src/project-icon'
@@ -11,6 +11,10 @@ describe('projectIconFor', () => {
     expect(projectIconFor('')).toBe(Folder)
     // The default key is in the curated set, so it resolves through the picker's own table.
     expect(typeof projectIconFor(DEFAULT_PROJECT_ICON_KEY)).toBe('function')
+  })
+
+  test('a machine wears the server glyph', () => {
+    expect(projectIconFor('server')).toBe(Server)
   })
 
   test('older free-text keys keep their themed glyph', () => {

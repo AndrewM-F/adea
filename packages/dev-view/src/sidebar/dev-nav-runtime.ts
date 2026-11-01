@@ -7,8 +7,12 @@
  * guessed empty list, so the sidebar keeps what it last observed.
  */
 import type { Scope } from '@adea-ai/types/dev-runtime'
+import type { LeafStatus } from '@adea-ai/workspace-nav/model'
 import {
   devOperationMetadataFor_dev_harness_runs,
+  devOperationMetadataFor_dev_machine_list,
+  devOperationMetadataFor_dev_machine_roots,
+  devOperationMetadataFor_dev_terminal_list,
   devOperationMetadataFor_dev_worktree_diffSummary,
   devOperationMetadataFor_dev_worktree_list,
 } from '@adea-ai/types/dev-runtime-operation-metadata'
@@ -20,6 +24,8 @@ import {
 import type { DevRuntimeService } from '../platform'
 import {
   DIFF_SUMMARY_BATCH_LIMIT,
+  type DevNavLocation,
+  type DevNavMachineConnection,
   type DevNavRun,
   type DevNavWorktreeRecord,
 } from './dev-nav-model'
@@ -177,4 +183,80 @@ export async function readDevDiffSummaries(
       diffs.set(item.worktreeId, { added: item.added as number, removed: item.removed as number })
   }
   return diffs
+}
+
+const machineConnections = new Set<string>([
+  'connected',
+  'connecting',
+  'needs_login',
+  'unreachable',
+])
+
+/**
+ * What the programs in a location's live terminals last reported (OSC 7501): blocked means it needs
+ * the person, working means it is running. A terminal that never reported counts as nothing.
+ */
+function locationStatus(terminals: readonly Record<string, unknown>[]): LeafStatus {
+  let status: LeafStatus = 'idle'
+  for (const terminal of terminals) {
+    if (terminal.state !== 'running' || !isRecord(terminal.agentStatus)) continue
+    if (terminal.agentStatus.state === 'blocked') return 'needs_you'
+    if (terminal.agentStatus.state === 'working') status = 'running'
+  }
+  return status
+}
+
+/**
+ * The SSH machines, the folders approved on them and what the programs running there reported
+ * (`dev.machine.list`, `dev.machine.roots`, `dev.terminal.list`). Undefined when the machines
+ * cannot be read at all, so a host without machine support shows none and a failed read keeps the
+ * last list; roots and terminals that fail alone only drop their own detail.
+ */
+export async function listDevLocations(
+  runtime: Execute,
+  scope: Scope
+): Promise<DevNavLocation[] | undefined> {
+  const machines = await readPages(runtime, devOperationMetadataFor_dev_machine_list, scope, {})
+  if (!machines) return undefined
+  const [roots, terminals] = await Promise.all([
+    readPages(runtime, devOperationMetadataFor_dev_machine_roots, scope, {}),
+    readPages(runtime, devOperationMetadataFor_dev_terminal_list, scope, {}),
+  ])
+  const terminalRecords = (terminals ?? []).filter(isRecord)
+  return machines.flatMap((machine) => {
+    if (
+      !isRecord(machine) ||
+      typeof machine.name !== 'string' ||
+      typeof machine.state !== 'string' ||
+      !machineConnections.has(machine.state)
+    )
+      return []
+    const name = machine.name
+    return [
+      {
+        machine: name,
+        connection: machine.state as DevNavMachineConnection,
+        roots: (roots ?? []).flatMap((root) =>
+          isRecord(root) &&
+          root.machine === name &&
+          typeof root.id === 'string' &&
+          typeof root.label === 'string' &&
+          typeof root.path === 'string' &&
+          typeof root.runtimeSessionId === 'string'
+            ? [
+                {
+                  id: root.id,
+                  label: root.label,
+                  path: root.path,
+                  runtimeSessionId: root.runtimeSessionId,
+                  status: locationStatus(
+                    terminalRecords.filter((terminal) => terminal.worktreeId === root.id)
+                  ),
+                },
+              ]
+            : []
+        ),
+      },
+    ]
+  })
 }

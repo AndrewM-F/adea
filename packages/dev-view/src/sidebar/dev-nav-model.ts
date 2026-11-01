@@ -128,6 +128,39 @@ export type DevNavBinding = Readonly<{
 
 export type DevNavRun = Pick<HarnessRun, 'runtimeSessionId' | 'state'>
 
+export type DevNavMachineConnection = 'connected' | 'connecting' | 'needs_login' | 'unreachable'
+
+/** A folder a person approved on a machine; the leaf stands for it like a worktree does locally. */
+type DevNavLocationRoot = Readonly<{
+  id: string
+  label: string
+  path: string
+  /** The location session its terminals belong to. */
+  runtimeSessionId: string
+  /** From what the programs in its terminals reported, never from their output. */
+  status: LeafStatus
+}>
+
+/** An SSH machine and the approved folders on it. */
+export type DevNavLocation = Readonly<{
+  machine: string
+  connection: DevNavMachineConnection
+  roots: readonly DevNavLocationRoot[]
+}>
+
+/** What selecting a location leaf opens. */
+export type DevNavLocationTarget = Readonly<{
+  leafId: string
+  machine: string
+  connection: DevNavMachineConnection
+  root: DevNavLocationRoot
+}>
+
+/** The project id a machine's row carries; machine names cannot collide with cloud project ids. */
+export function machineProjectId(machine: string): string {
+  return `machine:${machine}`
+}
+
 export type DevNavInput = Readonly<{
   activeWorkspaceId: string
   /** The workspaces the host knows; only the active one is projected. */
@@ -142,6 +175,8 @@ export type DevNavInput = Readonly<{
   diffs?: ReadonlyMap<string, Readonly<{ added: number; removed: number }>>
   /** Cloud task lifecycle by task id, for linked worktrees in review. */
   taskStates?: ReadonlyMap<string, TaskLifecycleState>
+  /** SSH machines and their approved folders: listed like projects and their worktrees. */
+  locations?: readonly DevNavLocation[]
 }>
 
 /** What selecting a leaf opens: its worktree and the live sessions bound to it. */
@@ -164,6 +199,8 @@ export type DevNavSource = Readonly<{
   projects: ReadonlyMap<string, DevNavProjectEntry>
   /** Bindings with no cloud project row: hidden from the tree. */
   hiddenBindingIds: readonly string[]
+  /** Location leaves (approved folders on machines) by leaf id. */
+  locationTargets: ReadonlyMap<string, DevNavLocationTarget>
 }>
 
 // The register carries no timestamps for worktrees, so list order stands in
@@ -322,6 +359,39 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
     )
   }
 
+  // Machines come after the cloud projects: a machine row, then its approved folders as leaves.
+  const locationTargets = new Map<string, DevNavLocationTarget>()
+  const machineProjects: NavProject[] = (input.locations ?? []).map((location, order) => {
+    const projectId = machineProjectId(location.machine)
+    const leaves = location.roots.map((root, index): NavLeaf => {
+      locationTargets.set(root.id, {
+        leafId: root.id,
+        machine: location.machine,
+        connection: location.connection,
+        root,
+      })
+      return {
+        id: root.id,
+        kind: 'worktree',
+        projectId,
+        title: root.label,
+        status: root.status,
+        lastActivityAt: orderTimestamp(index),
+        machine: location.machine,
+      }
+    })
+    return {
+      id: projectId,
+      name: location.machine,
+      iconKey: 'server',
+      source: 'none',
+      sortOrder: 1_000_000 + order,
+      leaves: sortProjectLeaves(leaves),
+      machine: { connection: location.connection },
+    }
+  })
+  projects = [...projects, ...machineProjects]
+
   const known = input.workspaces.find(({ id }) => id === input.activeWorkspaceId)
   const active: DevNavWorkspaceInput = known ?? {
     id: input.activeWorkspaceId,
@@ -346,6 +416,7 @@ export function buildDevNavSource(input: DevNavInput): DevNavSource {
     targets,
     projects: entries,
     hiddenBindingIds,
+    locationTargets,
   }
 }
 

@@ -13,6 +13,7 @@ import {
 } from '../src/sidebar/dev-nav-actions'
 import {
   listDevHarnessRuns,
+  listDevLocations,
   listDevWorktrees,
   readDevDiffSummaries,
 } from '../src/sidebar/dev-nav-runtime'
@@ -107,6 +108,69 @@ describe('Dev sidebar runtime reads', () => {
     }))
     expect(await listDevHarnessRuns(service, scope)).toEqual([
       { runtimeSessionId: 's', state: 'awaiting_input' },
+    ])
+  })
+
+  test('locations are the machines, their approved folders, and what the programs there reported', async () => {
+    const service = runtime((command) => {
+      if (command.operation === 'dev.machine.list')
+        return {
+          items: [
+            { name: 'lab', hostname: 'lab', state: 'connected' },
+            { name: 'odd', hostname: 'odd', state: 'not-a-state' },
+          ],
+        }
+      if (command.operation === 'dev.machine.roots')
+        return {
+          items: [
+            { id: 'r1', machine: 'lab', label: 'app', path: '/srv/app', runtimeSessionId: 's1' },
+            { id: 'r2', machine: 'lab', label: 'docs', path: '/srv/docs', runtimeSessionId: 's2' },
+            { id: 'r3', machine: 'gone', label: 'x', path: '/x', runtimeSessionId: 's3' },
+          ],
+        }
+      return {
+        items: [
+          { worktreeId: 'r1', state: 'running', agentStatus: { state: 'working' } },
+          {
+            worktreeId: 'r1',
+            state: 'running',
+            agentStatus: { state: 'blocked', kind: 'permission' },
+          },
+          { worktreeId: 'r2', state: 'exited', agentStatus: { state: 'blocked' } },
+          { worktreeId: 'r2', state: 'running' },
+        ],
+      }
+    })
+    expect(await listDevLocations(service, scope)).toEqual([
+      {
+        machine: 'lab',
+        connection: 'connected',
+        roots: [
+          { id: 'r1', label: 'app', path: '/srv/app', runtimeSessionId: 's1', status: 'needs_you' },
+          { id: 'r2', label: 'docs', path: '/srv/docs', runtimeSessionId: 's2', status: 'idle' },
+        ],
+      },
+    ])
+  })
+
+  test('machines that cannot be read are undefined; terminals that fail only drop the status', async () => {
+    expect(
+      await listDevLocations(
+        runtime(() => new Error('no machines')),
+        scope
+      )
+    ).toBeUndefined()
+    const partial = runtime((command) => {
+      if (command.operation === 'dev.machine.list')
+        return { items: [{ name: 'lab', hostname: 'lab', state: 'unreachable' }] }
+      if (command.operation === 'dev.machine.roots')
+        return {
+          items: [{ id: 'r1', machine: 'lab', label: 'app', path: '/a', runtimeSessionId: 's' }],
+        }
+      return new Error('terminals unavailable')
+    })
+    expect(await listDevLocations(partial, scope)).toMatchObject([
+      { machine: 'lab', connection: 'unreachable', roots: [{ id: 'r1', status: 'idle' }] },
     ])
   })
 

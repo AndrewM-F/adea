@@ -1,0 +1,192 @@
+// The terminals of one location (an approved folder on an SSH machine), without a DOM: a location
+// has no project session, the terminal list is the root's, a harness is named by family, and what a
+// terminal shows is only what its program reported.
+import { describe, expect, test } from 'bun:test'
+import { createRoot } from 'solid-js'
+
+import type { DevCommand, DevReply, Scope, TerminalRecord } from '@adea-ai/types/dev-runtime'
+import type { DevRuntimeService } from '../src/platform'
+import {
+  createLocationController,
+  terminalStatusLabel,
+  type LocationRef,
+} from '../src/locations/location-controller'
+
+const SCOPE: Scope = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+}
+const REF: LocationRef = { rootId: 'root-1', machine: 'lab', runtimeSessionId: 'session-1' }
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+
+type World = {
+  terminals: Partial<TerminalRecord>[]
+  harnesses: { family: string; path: string | null }[]
+  failing: Set<string>
+}
+
+function fakeRuntime(world: World) {
+  const commands: DevCommand[] = []
+  const runtime: DevRuntimeService = {
+    state: () => ({ status: 'ready' }) as ReturnType<DevRuntimeService['state']>,
+    capabilitySnapshot: async () => {
+      throw new Error('not used')
+    },
+    execute: async (command): Promise<DevReply> => {
+      commands.push(command)
+      const base = {
+        schemaVersion: 1 as const,
+        operation: command.operation,
+        requestId: command.requestId,
+      }
+      if (world.failing.has(command.operation))
+        return {
+          ...base,
+          ok: false,
+          error: { code: 'remote_unavailable', retryable: true, message: 'machine is down' },
+        } as DevReply
+      const ok = (value: unknown) => ({ ...base, ok: true, value }) as DevReply
+      const body = command.body as Record<string, unknown>
+      switch (command.operation) {
+        case 'dev.terminal.list':
+          return ok({
+            items: world.terminals.filter((terminal) => terminal.worktreeId === body.worktreeId),
+          })
+        case 'dev.machine.harnesses':
+          return ok({ items: world.harnesses })
+        case 'dev.machine.terminalCreate':
+        case 'dev.machine.harnessLaunch': {
+          const created = {
+            id: `t${world.terminals.length + 1}`,
+            worktreeId: body.rootId as string,
+            runtimeSessionId: REF.runtimeSessionId,
+            state: 'running',
+            generation: 1,
+          } as Partial<TerminalRecord>
+          world.terminals.push(created)
+          return ok(created)
+        }
+        default:
+          throw new Error(`unexpected operation ${command.operation}`)
+      }
+    },
+  }
+  return { runtime, commands }
+}
+
+const world = (overrides: Partial<World> = {}): World => ({
+  terminals: [],
+  harnesses: [
+    { family: 'claude', path: '/home/dev/.local/bin/claude' },
+    { family: 'codex', path: null },
+  ],
+  failing: new Set(),
+  ...overrides,
+})
+
+async function withController(
+  state: World,
+  run: (
+    controller: ReturnType<typeof createLocationController>,
+    commands: DevCommand[]
+  ) => Promise<void>,
+  ref: () => LocationRef = () => REF
+) {
+  const { runtime, commands } = fakeRuntime(state)
+  await createRoot(async (dispose) => {
+    try {
+      const controller = createLocationController({
+        runtime,
+        scope: () => SCOPE,
+        location: ref,
+      })
+      await settle()
+      await run(controller, commands)
+    } finally {
+      dispose()
+    }
+  })
+}
+
+describe('a location', () => {
+  test('lists the root’s terminals by the root and its derived session, never by a project', async () => {
+    const state = world({
+      terminals: [
+        { id: 'a', worktreeId: 'root-1', state: 'running' },
+        { id: 'b', worktreeId: 'other-root', state: 'running' },
+        { id: 'c', worktreeId: 'root-1', state: 'exited' },
+      ],
+    })
+    await withController(state, async (controller, commands) => {
+      expect(controller.terminals().map((terminal) => terminal.id)).toEqual(['a'])
+      expect(controller.selectedId()).toBe('a')
+      const list = commands.find((command) => command.operation === 'dev.terminal.list')
+      expect(list?.body).toMatchObject({ worktreeId: 'root-1', runtimeSessionId: 'session-1' })
+    })
+  })
+
+  test('only harnesses the machine has are offered', async () => {
+    await withController(world(), async (controller) => {
+      expect(controller.harnesses().map((harness) => harness.family)).toEqual(['claude', 'codex'])
+      expect(controller.harnesses().filter((harness) => harness.path !== null)).toHaveLength(1)
+    })
+  })
+
+  test('a new terminal and a harness launch name the root and a family, nothing else', async () => {
+    await withController(world(), async (controller, commands) => {
+      await controller.newTerminal()
+      await controller.launchHarness('claude')
+      const create = commands.find((command) => command.operation === 'dev.machine.terminalCreate')
+      const launch = commands.find((command) => command.operation === 'dev.machine.harnessLaunch')
+      expect(create?.body).toMatchObject({ rootId: 'root-1' })
+      expect(launch?.body).toMatchObject({ rootId: 'root-1', family: 'claude' })
+      expect(Object.keys(launch!.body as object).toSorted()).toEqual([
+        'cols',
+        'family',
+        'rootId',
+        'rows',
+      ])
+      expect(controller.terminals()).toHaveLength(2)
+      expect(controller.selectedId()).toBe('t2')
+    })
+  })
+
+  test('a failure is a message beside the pane, not a thrown error', async () => {
+    const state = world({ failing: new Set(['dev.machine.harnessLaunch']) })
+    await withController(state, async (controller) => {
+      await controller.launchHarness('claude')
+      expect(controller.error()).toBe('machine is down')
+      expect(controller.busy()).toBe(false)
+    })
+  })
+
+  test('a reply for a folder the person has left is dropped', async () => {
+    const state = world({ terminals: [{ id: 'a', worktreeId: 'root-1', state: 'running' }] })
+    let current = REF
+    await withController(
+      state,
+      async (controller) => {
+        state.terminals.push({ id: 'z', worktreeId: 'root-1', state: 'running' })
+        const pending = controller.refresh()
+        current = { ...REF, rootId: 'root-2' }
+        await pending
+        // The reply was for root-1, which the person has left: it changes nothing.
+        expect(controller.terminals().map((terminal) => terminal.id)).toEqual(['a'])
+      },
+      () => current
+    )
+  })
+})
+
+describe('what a terminal shows', () => {
+  test('is only what its program reported', () => {
+    expect(terminalStatusLabel(undefined)).toBeUndefined()
+    expect(terminalStatusLabel({ state: 'working' })).toBe('Working')
+    expect(terminalStatusLabel({ state: 'blocked', kind: 'permission' })).toBe(
+      'Needs you (permission)'
+    )
+    expect(terminalStatusLabel({ state: 'blocked' })).toBe('Needs you')
+    expect(terminalStatusLabel({ state: 'error' })).toBe('Error')
+  })
+})

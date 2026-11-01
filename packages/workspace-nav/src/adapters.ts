@@ -85,10 +85,21 @@ function checkoutMenu(options: ViewAdapterOptions): readonly NavMenuItem[] {
   ]
 }
 
+const MACHINE_CONNECTION_LABEL = {
+  connecting: 'connecting',
+  needs_login: 'needs login',
+  unreachable: 'unreachable',
+} as const
+
 export const createViewAdapter = (options: ViewAdapterOptions = {}): ViewAdapter => ({
   nouns: { project: 'Project', leaf: 'worktree' },
   showCheckoutRow: true,
-  projectLabel: (project) => ({ text: project.name }),
+  projectLabel: (project) => {
+    const connection = project.machine?.connection
+    return connection && connection !== 'connected'
+      ? { text: project.name, hint: MACHINE_CONNECTION_LABEL[connection] }
+      : { text: project.name }
+  },
   leafLabel: (leaf) =>
     leaf.branchRef
       ? { text: leaf.branchRef, mono: true }
@@ -99,5 +110,10 @@ export const createViewAdapter = (options: ViewAdapterOptions = {}): ViewAdapter
   createLeafLabel: () => 'New session',
   createProjectLabel: 'Add project',
   projectMenu,
-  leafMenu: (leaf) => (leaf.kind === 'checkout' ? checkoutMenu(options) : worktreeMenu()),
+  leafMenu: (leaf) =>
+    leaf.machine !== undefined
+      ? []
+      : leaf.kind === 'checkout'
+        ? checkoutMenu(options)
+        : worktreeMenu(),
 })

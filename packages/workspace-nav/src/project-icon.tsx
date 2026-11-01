@@ -13,6 +13,7 @@ import {
   Music,
   Palette,
   Plane,
+  Server,
   Utensils,
   Wrench,
   type LucideIcon,
@@ -43,6 +44,7 @@ export function projectIconFor(iconKey: string | undefined): LucideIcon {
   if (key.includes('game') || key.includes('play')) return Gamepad2
   if (key.includes('work') || key.includes('office')) return Briefcase
   if (key.includes('chat') || key.includes('talk') || key.includes('discuss')) return MessagesSquare
+  if (key === 'server' || key.includes('machine')) return Server
   return Folder
 }
 

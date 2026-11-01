@@ -411,3 +411,69 @@ describe('Dev NavTree stabilization', () => {
     expect(q!.leaves[0]!.diff).toEqual({ added: 1, removed: 0 })
   })
 })
+
+const location = (
+  machine: string,
+  connection: 'connected' | 'unreachable',
+  status: 'idle' | 'running' | 'needs_you' = 'idle'
+) => ({
+  machine,
+  connection,
+  roots: [
+    {
+      id: `root-${machine}`,
+      label: 'app',
+      path: '/srv/app',
+      runtimeSessionId: `session-${machine}`,
+      status,
+    },
+  ],
+})
+
+describe('Dev NavTree builder: machine locations', () => {
+  test('a machine is a project after the cloud projects, and its approved folders are its leaves', () => {
+    const source = buildDevNavSource(
+      input({
+        cloudProjects: [{ id: 'p-a', name: 'Alpha', sortOrder: 0 }],
+        bindings: [binding('p-a')],
+        locations: [location('lab', 'connected', 'needs_you'), location('vps', 'unreachable')],
+      })
+    )
+    const projects = activeProjects(source)
+    expect(projects.map((project) => project.name)).toEqual(['Alpha', 'lab', 'vps'])
+    const lab = projects[1]!
+    expect(lab).toMatchObject({
+      id: 'machine:lab',
+      iconKey: 'server',
+      machine: { connection: 'connected' },
+    })
+    expect(lab.leaves).toEqual([
+      expect.objectContaining({
+        id: 'root-lab',
+        kind: 'worktree',
+        title: 'app',
+        status: 'needs_you',
+        machine: 'lab',
+      }),
+    ])
+    expect(projects[2]!.machine).toEqual({ connection: 'unreachable' })
+    expect(source.locationTargets.get('root-lab')).toMatchObject({
+      machine: 'lab',
+      connection: 'connected',
+      root: { runtimeSessionId: 'session-lab' },
+    })
+  })
+
+  test('a location is not a worktree: no session target, no diff read, no session lookup', () => {
+    const source = buildDevNavSource(input({ locations: [location('lab', 'connected')] }))
+    expect(source.targets.has('root-lab')).toBe(false)
+    expect(visibleDiffWorktreeIds(source, new Set())).toEqual([])
+    expect(leafIdForSession(source, 'session-lab')).toBeUndefined()
+  })
+
+  test('no locations leaves the tree as it was', () => {
+    const source = buildDevNavSource(input({ bindings: [binding('p-a')] }))
+    expect(activeProjects(source).some((project) => project.machine)).toBe(false)
+    expect(source.locationTargets.size).toBe(0)
+  })
+})
