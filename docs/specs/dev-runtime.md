@@ -4276,11 +4276,23 @@ weaker mode:
 - `dev.machine.terminalCreate` starts a terminal on the machine in a directory
   proven under a root; it is labelled with the root as its worktree and is
   adopted after an app restart for its own scope only.
+- `dev.machine.harnesses` reports which of the known harnesses (`claude`,
+  `codex`, `pi`, `opencode`) Adea finds on a machine, on its PATH and in the
+  places such tools install to. `dev.machine.harnessLaunch` starts one of those
+  families in a remote terminal under a root. The program is the path Adea
+  found on that machine; a caller names a family, never a program or an
+  argument (`invalid_state` for an unknown family, `capability_unavailable`
+  when it is not installed there). No provider key is sent to a machine: the
+  harness uses that machine's own login. The terminal carries no HarnessRun
+  record yet; its state is what the program reports over OSC 7501. When the
+  harness ends the terminal ends (a plain remote shell is replaced, a harness
+  is not).
 - Stated limit: the check and the use are separate remote calls, so a process
   on that machine that swaps a directory for a link between them can still win
   that race. Locally the worktree service holds file descriptors; over ssh
-  there is nothing to hold. Remote harness launch (scoped to a machine and
-  root) is not built yet.
+  there is nothing to hold. The Machines section does not yet open a remote
+  terminal or harness: the terminal pane lists terminals by local worktree, and
+  a remote root has no entry there.
 
 ### Local stack supervision
 

@@ -52,6 +52,11 @@ export type RegisterTerminalRuntimeInput = {
   resolveWorktreeRoot: (worktreeId: string) => string | null
   /** An approved root on an SSH machine, proven on the machine: where a remote terminal may run. */
   resolveMachineRoot?: (rootId: string, path: string) => Promise<{ machine: string; cwd: string }>
+  /**
+   * Where a known harness is installed on a machine, found by Adea on the machine. Throws a typed
+   * refusal when it is not installed. A caller never supplies the program to run.
+   */
+  resolveMachineHarness?: (machine: string, family: string) => Promise<string>
   now?: () => number
   /** Test seam for the normative 15s read-stream heartbeat scheduler. */
   scheduleHeartbeat?: (tick: () => void, intervalMs: number) => () => void
@@ -364,6 +369,56 @@ export function registerTerminalRuntime(
     )
   }
 
+  async function createRemoteTerminal(
+    operation: 'dev.machine.terminalCreate' | 'dev.machine.harnessLaunch',
+    command: DevCommand,
+    body: Record<string, unknown>,
+    harness?: { family: string }
+  ): Promise<unknown> {
+    if (command.resource !== undefined)
+      throw devError('identity_mismatch', `${operation} carries no resource binding`)
+    if (
+      command.scope.accountId !== input.scope.accountId ||
+      command.scope.workspaceId !== input.scope.workspaceId ||
+      command.scope.runtimeNodeId !== input.scope.runtimeNodeId
+    )
+      throw devError('workspace_unavailable', 'terminal creation is bound to this runtime node')
+    if (!input.resolveMachineRoot)
+      throw devError('capability_unavailable', 'machines are not available on this host')
+    if (harness && !input.resolveMachineHarness)
+      throw devError('capability_unavailable', 'machine harnesses are not available on this host')
+    const terminalId = randomUUID()
+    try {
+      // The directory is proven on the machine under the approved root; Core never sees a path that was not.
+      const target = await input.resolveMachineRoot(
+        body.rootId as string,
+        (body.path as string) ?? ''
+      )
+      const program = harness
+        ? await input.resolveMachineHarness!(target.machine, harness.family)
+        : undefined
+      const created = await backend.create({
+        terminalId,
+        binding: {
+          runtimeSessionId: body.runtimeSessionId as string,
+          worktreeId: body.rootId as string,
+          processRecordId: randomUUID(),
+        },
+        cwd: target.cwd,
+        argv: program ? [program] : [],
+        cols: body.cols as number,
+        rows: body.rows as number,
+        // A harness that ends ends; a shell is replaced so the directory stays usable.
+        keep: program === undefined,
+        machine: target.machine,
+      })
+      inputAuthorityFor(terminalId)
+      return recordFor(backend.get(terminalId) ?? created)
+    } catch (error) {
+      throw isDevError(error) ? error : coreFailure(error)
+    }
+  }
+
   const handlers: Partial<
     Record<DevOperation, (command: DevCommand, identity?: ChannelIdentity) => Promise<unknown>>
   > = {
@@ -374,45 +429,17 @@ export function registerTerminalRuntime(
 
     'dev.machine.terminalCreate': async (command) => {
       const body = devOperationDecoders['dev.machine.terminalCreate'].request(command.body)
-      if (command.resource !== undefined)
-        throw devError(
-          'identity_mismatch',
-          'dev.machine.terminalCreate carries no resource binding'
-        )
-      if (
-        command.scope.accountId !== input.scope.accountId ||
-        command.scope.workspaceId !== input.scope.workspaceId ||
-        command.scope.runtimeNodeId !== input.scope.runtimeNodeId
-      )
-        throw devError('workspace_unavailable', 'terminal creation is bound to this runtime node')
-      if (!input.resolveMachineRoot)
-        throw devError('capability_unavailable', 'machines are not available on this host')
-      const terminalId = randomUUID()
-      try {
-        // The directory is proven on the machine under the approved root; Core never sees a path that was not.
-        const target = await input.resolveMachineRoot(
-          body.rootId as string,
-          (body.path as string) ?? ''
-        )
-        const created = await backend.create({
-          terminalId,
-          binding: {
-            runtimeSessionId: body.runtimeSessionId as string,
-            worktreeId: body.rootId as string,
-            processRecordId: randomUUID(),
-          },
-          cwd: target.cwd,
-          argv: [],
-          cols: body.cols as number,
-          rows: body.rows as number,
-          keep: true,
-          machine: target.machine,
-        })
-        inputAuthorityFor(terminalId)
-        return recordFor(backend.get(terminalId) ?? created)
-      } catch (error) {
-        throw isDevError(error) ? error : coreFailure(error)
-      }
+      return createRemoteTerminal('dev.machine.terminalCreate', command, body)
+    },
+
+    // A harness started in a remote terminal under an approved root. The program is the one Adea
+    // found on that machine for a known family; no provider key is sent there, so the harness uses
+    // the machine's own login. Its state comes from what it reports (OSC 7501), as for any terminal.
+    'dev.machine.harnessLaunch': async (command) => {
+      const body = devOperationDecoders['dev.machine.harnessLaunch'].request(command.body)
+      return createRemoteTerminal('dev.machine.harnessLaunch', command, body, {
+        family: body.family as string,
+      })
     },
 
     'dev.terminal.create': async (command) => {

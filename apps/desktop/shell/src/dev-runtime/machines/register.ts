@@ -16,6 +16,7 @@ import type {
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
 import {
+  HARNESS_FAMILIES,
   MachineError,
   type HostKeyOffer,
   type MachineErrorCode,
@@ -61,7 +62,7 @@ function devError(code: DevError['code'], message: string, retryable = false): D
 }
 
 /** The typed refusal a machine or root error stands for; anything else is returned as it is. */
-export function toDevError(error: unknown): unknown {
+function toDevError(error: unknown): unknown {
   if (error instanceof MachineError) {
     return devError(ERROR_CODE[error.code], error.message, error.code === 'unreachable')
   }
@@ -69,6 +70,40 @@ export function toDevError(error: unknown): unknown {
     return devError(ROOT_ERROR_CODE[error.code], error.message, error.code === 'unavailable')
   }
   return error
+}
+
+/**
+ * What the terminal runtime needs to start a program on a machine: the directory proven under an
+ * approved root, and, for a known harness family, where Adea found it on that machine. Both throw
+ * the typed refusal, so the terminal register only maps and forwards it.
+ */
+export function machineTerminalTargets(input: { machines: Machines; roots: MachineRoots }) {
+  return {
+    resolveMachineRoot: async (rootId: string, path: string) => {
+      try {
+        const resolved = await input.roots.resolve(rootId, path)
+        if (resolved.kind !== 'directory')
+          throw new RootError('not_a_directory', 'a terminal starts in a directory')
+        return { machine: resolved.root.machine, cwd: resolved.path }
+      } catch (error) {
+        throw toDevError(error)
+      }
+    },
+    resolveMachineHarness: async (machine: string, family: string) => {
+      try {
+        if (!(HARNESS_FAMILIES as readonly string[]).includes(family))
+          throw new MachineError('invalid_target', `unknown harness ${family}`)
+        const found = (await input.machines.harnesses(machine)).find(
+          (harness) => harness.family === family
+        )
+        if (!found?.path)
+          throw new MachineError('hc_missing', `${family} is not installed on ${machine}`)
+        return found.path
+      } catch (error) {
+        throw toDevError(error)
+      }
+    },
+  }
 }
 
 function failure(error: unknown): never {
@@ -214,6 +249,17 @@ export function registerMachinesRuntime(input: {
       requireScope(command)
       const body = devOperationDecoders['dev.machine.roots'].request(command.body)
       return page(input.roots.roots(body.machine as string | undefined))
+    },
+
+    'dev.machine.harnesses': async (command: DevCommand) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.harnesses'].request(command.body)
+      return guarded(async () => {
+        const machine = body.machine as string
+        if (!(await input.machines.list()).some((known) => known.name === machine))
+          throw new MachineError('unknown_machine', `no machine named ${machine}`)
+        return page(await input.machines.harnesses(machine))
+      })
     },
 
     'dev.machine.rootAdd': async (command: DevCommand) => {

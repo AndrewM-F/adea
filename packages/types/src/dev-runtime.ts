@@ -1572,6 +1572,12 @@ export type MachineRoot = Readonly<{
   addedAt: string
 }>
 
+/** A harness Adea looks for on a machine; `path` is where it found it, null when it is not installed. */
+export type MachineHarness = Readonly<{
+  family: 'claude' | 'codex' | 'pi' | 'opencode'
+  path: string | null
+}>
+
 export type MachineFileEntry = Readonly<{
   name: string
   kind: 'file' | 'directory' | 'symlink' | 'other'
@@ -4288,6 +4294,14 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (item.sinceMs !== undefined) integerValue(item.sinceMs, `${path}.sinceMs`, 0)
     return value
   }
+  if (name === 'MachineHarness') {
+    const item = record(value, path)
+    exactKeys(item, ['family', 'path'], [], path)
+    if (!['claude', 'codex', 'pi', 'opencode'].includes(item.family as string))
+      fail(`${path}.family`, 'expected a known harness family')
+    if (item.path !== null) stringValue(item.path, `${path}.path`, 1, 4096)
+    return value
+  }
   if (name === 'MachineRoot') {
     const item = record(value, path)
     exactKeys(item, ['id', 'machine', 'path', 'label', 'addedAt'], [], path)
@@ -5093,6 +5107,9 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.machine.rootRemove': (value) => machineDecoder<MachineRoot>('MachineRoot')(value),
   'dev.machine.roots': (value) =>
     decodeDevRuntimePage(machineDecoder<MachineRoot>('MachineRoot'), value),
+  'dev.machine.harnessLaunch': (value) => decodeTerminalRecord(value),
+  'dev.machine.harnesses': (value) =>
+    decodeDevRuntimePage(machineDecoder<MachineHarness>('MachineHarness'), value),
   'dev.machine.terminalCreate': (value) => decodeTerminalRecord(value),
   'dev.machine.list': (value) => decodeDevRuntimePage(decodeMachine, value),
   'dev.machine.reconnect': (value) => decodeMachine(value),

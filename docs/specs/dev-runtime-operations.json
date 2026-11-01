@@ -1088,6 +1088,18 @@
       "body": "{ machine?: string(1..32); cursor?: string; limit?: integer(1..500) }",
       "reply": "Page<MachineRoot>"
     },
+    "dev.machine.harnesses": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ machine: string(1..32) }",
+      "reply": "Page<MachineHarness>"
+    },
+    "dev.machine.harnessLaunch": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ runtimeSessionId: string; rootId: string; family: string(1..32); path?: string(0..4096); cols: integer(1..1000); rows: integer(1..1000) }",
+      "reply": "TerminalRecord"
+    },
     "dev.machine.terminalCreate": {
       "capabilities": ["dev.machine.manage"],
       "resource": null,

@@ -237,6 +237,8 @@ export const devOperationMetadata = {
   'dev.machine.rootAdd': { capabilities: capabilities22, resource: null },
   'dev.machine.rootRemove': { capabilities: capabilities22, resource: null },
   'dev.machine.roots': { capabilities: capabilities23, resource: null },
+  'dev.machine.harnesses': { capabilities: capabilities23, resource: null },
+  'dev.machine.harnessLaunch': { capabilities: capabilities22, resource: null },
   'dev.machine.terminalCreate': { capabilities: capabilities22, resource: null },
   'dev.machine.list': { capabilities: capabilities23, resource: null },
   'dev.machine.reconnect': { capabilities: capabilities22, resource: null },

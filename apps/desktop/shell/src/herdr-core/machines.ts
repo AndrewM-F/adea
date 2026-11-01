@@ -95,6 +95,37 @@ const NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/
 const USER = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/
 const HOSTNAME = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?$/
 const IPV6 = /^[0-9A-Fa-f:]{2,45}$/
+export const HARNESS_FAMILIES = ['claude', 'codex', 'pi', 'opencode'] as const
+type HarnessFamily = (typeof HARNESS_FAMILIES)[number]
+
+type MachineHarness = Readonly<{ family: HarnessFamily; path: string | null }>
+
+// Prints "F <family> <absolute path>" for the first executable file of each
+// known harness on the machine's PATH or in the places such tools install to.
+// An ssh command's PATH is the non-interactive one, which often lacks them.
+const HARNESS_SCRIPT = `
+set -f
+dirs="$PATH:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.npm-global/bin:$HOME/.cargo/bin:$HOME/.opencode/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin"
+for fam in ${HARNESS_FAMILIES.join(' ')}; do
+  IFS=:
+  for d in $dirs; do
+    case $d in /*) ;; *) continue;; esac
+    if [ -f "$d/$fam" ] && [ -x "$d/$fam" ]; then printf 'F %s %s\\n' "$fam" "$d/$fam"; break; fi
+  done
+  IFS=' '
+done
+`
+
+/** An absolute path with no control characters: the only kind that is ever run later. */
+function isPlainPath(path: string): boolean {
+  if (path.length === 0 || path.length > 4096 || !path.startsWith('/')) return false
+  for (const char of path) {
+    const code = char.codePointAt(0)!
+    if (code < 0x20 || code === 0x7f) return false
+  }
+  return true
+}
+
 const SAFE_PATH = /^\/[A-Za-z0-9_./@+-]*$/
 const KEY_TYPES = ['ssh-ed25519', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ssh-rsa']
 
@@ -186,6 +217,8 @@ export type Machines = {
       env?: Readonly<Record<string, string>>
     }
   ): Promise<ExecOutcome>
+  /** Which of the known harnesses are installed on the machine, and where (found by Adea, never by a caller). */
+  harnesses(name: string): Promise<readonly MachineHarness[]>
   readFile(
     name: string,
     path: string,
@@ -445,6 +478,26 @@ export function createMachines(input: {
         stderr: Buffer.from(result.stderr, 'base64').toString('utf8'),
         ms: result.ms,
       }
+    },
+
+    async harnesses(name) {
+      const result = await machines.exec(name, {
+        argv: ['/bin/sh', '-c', HARNESS_SCRIPT, 'sh'],
+        timeoutSeconds: 20,
+      })
+      if (result.code !== 0)
+        throw new MachineError(
+          'unreachable',
+          `could not look for harnesses on ${name} (${result.stderr.trim() || result.code})`
+        )
+      const found = new Map<string, string>()
+      for (const line of result.stdout.split('\n')) {
+        const match = /^F (\S+) (\/.*)$/.exec(line)
+        // Only an absolute path of plain characters is ever run later.
+        if (match && !found.has(match[1]!) && isPlainPath(match[2]!))
+          found.set(match[1]!, match[2]!)
+      }
+      return HARNESS_FAMILIES.map((family) => ({ family, path: found.get(family) ?? null }))
     },
 
     async readFile(name, path, range = {}) {

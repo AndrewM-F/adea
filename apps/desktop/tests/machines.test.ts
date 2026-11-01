@@ -36,7 +36,10 @@ import {
 } from '../shell/src/herdr-core/machines'
 import type { DevCommand } from '../../../packages/types/src/dev-runtime'
 import { registerTerminalRuntime } from '../shell/src/dev-runtime/terminal/register'
-import { registerMachinesRuntime, toDevError } from '../shell/src/dev-runtime/machines/register'
+import {
+  machineTerminalTargets,
+  registerMachinesRuntime,
+} from '../shell/src/dev-runtime/machines/register'
 import { createTerminalBackend } from '../shell/src/dev-runtime/terminal/core-terminals'
 import { startTestCore, type TestCore } from './fixtures/real-core'
 import { sshdBinary, startTestSshd, type TestSshd } from './fixtures/real-sshd'
@@ -336,14 +339,7 @@ suite('dev.machine.* operations', () => {
       resolveWorktreeRoot: () => null,
       resolveSessionGeneration: () => undefined,
       assertSessionInputAvailable: () => undefined,
-      resolveMachineRoot: async (rootId: string, path: string) => {
-        try {
-          const resolved = await roots.resolve(rootId, path)
-          return { machine: resolved.root.machine, cwd: resolved.path }
-        } catch (error) {
-          throw toDevError(error)
-        }
-      },
+      ...machineTerminalTargets({ machines, roots }),
     })
   })
 
@@ -383,6 +379,8 @@ suite('dev.machine.* operations', () => {
       'dev.machine.fileWrite',
       'dev.machine.gitDiff',
       'dev.machine.gitStatus',
+      'dev.machine.harnessLaunch',
+      'dev.machine.harnesses',
       'dev.machine.list',
       'dev.machine.reconnect',
       'dev.machine.remove',
@@ -555,6 +553,68 @@ suite('dev.machine.* operations', () => {
         rows: 30,
       })
     ).toMatchObject({ ok: false, error: { code: 'symlink_rejected' } })
+
+    // Harnesses: Adea finds the known ones on the machine; a caller names a family, never a program.
+    const bin = join(realpathSync(sshd.remoteHome), '.local', 'bin')
+    mkdirSync(bin, { recursive: true })
+    writeFileSync(
+      join(bin, 'claude'),
+      "#!/bin/sh\nprintf '\\033]7501;state=blocked:kind=permission\\007'\necho harness-$((6*7))-$PWD\nsleep 60\n",
+      { mode: 0o755 }
+    )
+    expect(await call('dev.machine.harnesses', { machine: 'nope' })).toMatchObject({
+      ok: false,
+      error: { code: 'not_found' },
+    })
+    const found = (await call('dev.machine.harnesses', { machine: 'box' })) as any
+    expect(found.value.items).toEqual([
+      { family: 'claude', path: join(bin, 'claude') },
+      { family: 'codex', path: null },
+      { family: 'pi', path: null },
+      { family: 'opencode', path: null },
+    ])
+    const harnessBody = (family: string, extra: Record<string, unknown> = {}) => ({
+      runtimeSessionId: '00000000-0000-4000-8000-0000000000c0',
+      rootId,
+      family,
+      cols: 90,
+      rows: 30,
+      ...extra,
+    })
+    expect(await call('dev.machine.harnessLaunch', harnessBody('opencode'))).toMatchObject({
+      ok: false,
+      error: { code: 'capability_unavailable' },
+    })
+    expect(await call('dev.machine.harnessLaunch', harnessBody('/bin/sh'))).toMatchObject({
+      ok: false,
+      error: { code: 'invalid_state' },
+    })
+    expect(
+      await call('dev.machine.harnessLaunch', harnessBody('claude', { path: 'etc-link' }))
+    ).toMatchObject({ ok: false, error: { code: 'symlink_rejected' } })
+    const launched = await call('dev.machine.harnessLaunch', harnessBody('claude', { path: 'src' }))
+    expect(launched).toMatchObject({ ok: true })
+    const harnessTerminal = (launched as any).value.id as string
+    const harnessEntry = [...core.host.terminals().values()].find(
+      (candidate) => candidate.name === harnessTerminal.replaceAll('-', '')
+    )
+    expect(harnessEntry?.address.startsWith('box/')).toBe(true)
+    expect(harnessEntry?.cwd).toBe(join(proj, 'src'))
+    const watcher = createTerminalBackend({ core: core.host, scope })
+    let seen = ''
+    const attached = await watcher.attach(harnessTerminal, {
+      onData: (bytes) => {
+        seen += new TextDecoder().decode(bytes)
+      },
+      onClose: () => undefined,
+    })
+    const harnessDeadline = Date.now() + 15_000
+    while (!seen.includes('harness-42') && Date.now() < harnessDeadline) await Bun.sleep(50)
+    attached.detach()
+    expect(seen).toContain(`harness-42-${join(proj, 'src')}`)
+    // What the program itself reported is its state; the key is not in Core's state.
+    expect(watcher.status(harnessTerminal)).toMatchObject({ state: 'blocked', kind: 'permission' })
+    await watcher.kill(harnessTerminal)
 
     expect(await call('dev.machine.rootRemove', { rootId })).toMatchObject({ ok: true })
     expect(await call('dev.machine.fileRead', { rootId, path: 'src/a.txt' })).toMatchObject({

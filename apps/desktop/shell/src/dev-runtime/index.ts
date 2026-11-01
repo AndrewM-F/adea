@@ -52,9 +52,9 @@ import type { MemoryStore } from '../memory/store'
 import type { MemoryAgentTrace } from '../memory/provenance'
 import type { ManagedPiDriver } from './harness/managed-pi-driver'
 import { registerTerminalRuntime, type TerminalRuntimeRegistration } from './terminal/register'
-import { createMachineRoots, RootError } from '../herdr-core/machine-roots'
+import { createMachineRoots } from '../herdr-core/machine-roots'
 import { createMachines, isSshSafePath } from '../herdr-core/machines'
-import { registerMachinesRuntime, toDevError } from './machines/register'
+import { machineTerminalTargets, registerMachinesRuntime } from './machines/register'
 import type { CoreHost } from '../herdr-core'
 import { registerResourcesRuntime, type ResourcesSupervisionView } from './resources/register'
 import type { ResourceSample } from './resources/metrics'
@@ -581,20 +581,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           scope: input.scope,
           runtimeRoot: input.runtimeRoot,
           resolveWorktreeRoot: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot ?? null,
-          ...(machineRoots
-            ? {
-                resolveMachineRoot: async (rootId: string, path: string) => {
-                  try {
-                    const resolved = await machineRoots.roots.resolve(rootId, path)
-                    if (resolved.kind !== 'directory')
-                      throw new RootError('not_a_directory', 'a terminal starts in a directory')
-                    return { machine: resolved.root.machine, cwd: resolved.path }
-                  } catch (error) {
-                    throw toDevError(error)
-                  }
-                },
-              }
-            : {}),
+          ...(machineRoots ? machineTerminalTargets(machineRoots) : {}),
         })
       : undefined
 
