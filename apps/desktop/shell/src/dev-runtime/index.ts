@@ -11,6 +11,7 @@ import { registerChatAttachmentRuntime } from './attachments/register'
 // Ownership: browser/device internals (#422), terminal internals (#396),
 // worktree internals (#397), and supervision (#185) are other slices' code —
 // this file only composes their existing registration seams.
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import {
@@ -51,6 +52,8 @@ import type { MemoryStore } from '../memory/store'
 import type { MemoryAgentTrace } from '../memory/provenance'
 import type { ManagedPiDriver } from './harness/managed-pi-driver'
 import { registerTerminalRuntime, type TerminalRuntimeRegistration } from './terminal/register'
+import { createMachines, isSshSafePath } from '../herdr-core/machines'
+import { registerMachinesRuntime } from './machines/register'
 import type { CoreHost } from '../herdr-core'
 import { registerResourcesRuntime, type ResourcesSupervisionView } from './resources/register'
 import type { ResourceSample } from './resources/metrics'
@@ -549,6 +552,23 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           resolveWorktreeRoot: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot ?? null,
         })
       : undefined
+
+  // SSH machines: Adea owns which host keys are trusted; Core owns the
+  // connections. Core's ssh command line is split on whitespace, so the known
+  // hosts file lives where its path has none (the data directory on macOS
+  // does: "Application Support").
+  if (input.core && input.scope) {
+    const inDataDir = join(input.dataDir, 'dev-runtime', 'ssh', 'known_hosts')
+    const knownHostsPath = isSshSafePath(inDataDir)
+      ? inDataDir
+      : join(homedir(), '.adea', 'ssh', 'known_hosts')
+    if (isSshSafePath(knownHostsPath))
+      registerMachinesRuntime({
+        authority: input.authority,
+        scope: input.scope,
+        machines: createMachines({ core: input.core, knownHostsPath }),
+      })
+  }
 
   // The shell event bus fans out to the host publisher AND the harness
   // event-log ingester, so the canonical stream carries the register's

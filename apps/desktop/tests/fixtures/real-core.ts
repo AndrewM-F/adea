@@ -92,6 +92,7 @@ export async function startTestCore(options: { shell?: string } = {}): Promise<T
           transport: spawnCoreTransport({ binary, env }),
           pinnedVersion: pin.version,
         }),
+      cli: () => ({ binary, env }),
       backoffMs: () => 50,
     })
     hosts.push(opened)

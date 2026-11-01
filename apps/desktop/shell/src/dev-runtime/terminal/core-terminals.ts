@@ -121,6 +121,8 @@ export type TerminalBackend = {
     rows: number
     /** Replace a lost program with a fresh shell, e.g. after a reboot; never re-runs the command. */
     keep: boolean
+    /** An added SSH machine to run on (its `cwd` is a path there). Absent: this machine. */
+    machine?: string
   }): Promise<AdeaTerminal>
   list(): readonly AdeaTerminal[]
   get(terminalId: string): AdeaTerminal | undefined
@@ -341,6 +343,7 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         cwd: spec.cwd,
         keep: spec.keep,
         labels,
+        ...(spec.machine ? { on: spec.machine } : {}),
         env: { TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Adea' },
       })
       generations.set(spec.terminalId, 1)

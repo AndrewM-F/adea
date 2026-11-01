@@ -18,6 +18,7 @@ export function createAppCoreHost(options: {
     Object.entries(options.env).filter((entry): entry is [string, string] => entry[1] !== undefined)
   )
   return createCoreHost({
+    cli: () => ({ binary: resolveCoreBinary(options.entryDir), env }),
     open: () =>
       connectCore({
         transport: spawnCoreTransport({ binary: resolveCoreBinary(options.entryDir), env }),

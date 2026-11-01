@@ -1549,6 +1549,29 @@ export type ShellProfile = Readonly<{
   version: number
 }>
 
+/** An SSH machine this runtime node can run terminals, programs and file edits on. */
+export type Machine = Readonly<{
+  name: string
+  /** What the machine calls itself. */
+  hostname: string
+  state: 'connecting' | 'connected' | 'needs_login' | 'unreachable'
+  /** Why it is not connected, in Core's words. */
+  why?: string
+  version: string
+  temporary: boolean
+  /** Since when it has not been connected (ms since the epoch). */
+  sinceMs?: number
+}>
+
+/** A host key as a machine presents it: shown to the person, trusted only on their approval. */
+export type HostKeyOffer = Readonly<{
+  host: string
+  port: number
+  keyType: string
+  /** `SHA256:` + unpadded base64, as `ssh-keygen -lf` prints it. */
+  fingerprint: string
+}>
+
 export type DevRuntimePage<T> = Readonly<{
   items: readonly T[]
   nextCursor?: string
@@ -4227,6 +4250,28 @@ function namedType(name: string, value: unknown, path: string): unknown {
     integerValue(item.version, `${path}.version`, 1)
     return value
   }
+  if (name === 'Machine') {
+    const item = record(value, path)
+    exactKeys(item, ['name', 'hostname', 'state', 'version', 'temporary'], ['why', 'sinceMs'], path)
+    stringValue(item.name, `${path}.name`, 1, 32)
+    stringValue(item.hostname, `${path}.hostname`, 1, 253)
+    if (!['connecting', 'connected', 'needs_login', 'unreachable'].includes(item.state as string))
+      fail(`${path}.state`, 'expected a machine state')
+    stringValue(item.version, `${path}.version`, 1, 64)
+    if (typeof item.temporary !== 'boolean') fail(`${path}.temporary`, 'expected boolean')
+    if (item.why !== undefined) stringValue(item.why, `${path}.why`, 0, 1024)
+    if (item.sinceMs !== undefined) integerValue(item.sinceMs, `${path}.sinceMs`, 0)
+    return value
+  }
+  if (name === 'HostKeyOffer') {
+    const item = record(value, path)
+    exactKeys(item, ['host', 'port', 'keyType', 'fingerprint'], [], path)
+    stringValue(item.host, `${path}.host`, 1, 253)
+    integerValue(item.port, `${path}.port`, 1)
+    stringValue(item.keyType, `${path}.keyType`, 1, 64)
+    stringValue(item.fingerprint, `${path}.fingerprint`, 1, 128)
+    return value
+  }
   // #398 project registry DTOs. Shapes mirror the spec's project registry
   // model; the registry bodies and replies validate through here.
   if (name === 'ProjectScanEntry') {
@@ -4434,6 +4479,16 @@ export function decodeTerminalSearchMatch(value: unknown): TerminalSearchMatch {
 export function decodeShellProfile(value: unknown): ShellProfile {
   namedType('ShellProfile', value, 'shellProfile')
   return value as ShellProfile
+}
+
+export function decodeMachine(value: unknown): Machine {
+  namedType('Machine', value, 'machine')
+  return value as Machine
+}
+
+export function decodeHostKeyOffer(value: unknown): HostKeyOffer {
+  namedType('HostKeyOffer', value, 'hostKeyOffer')
+  return value as HostKeyOffer
 }
 
 /** Strict decoder for the M10 discovery HarnessInstallation read model. */
@@ -4940,6 +4995,13 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
       'reply.value'
     ),
   // Terminal slice (#396): attach/input return single-use stream grants.
+  'dev.machine.add': (value) => decodeMachine(value),
+  'dev.machine.list': (value) => decodeDevRuntimePage(decodeMachine, value),
+  'dev.machine.reconnect': (value) => decodeMachine(value),
+  'dev.machine.remove': (value) => decodeMachine(value),
+  'dev.machine.rename': (value) => decodeMachine(value),
+  'dev.machine.scanHostKeys': (value) => decodeDevRuntimePage(decodeHostKeyOffer, value),
+  'dev.machine.trustHostKey': (value) => decodeHostKeyOffer(value),
   'dev.terminal.attach': (value) => decodeDevStreamGrant(value),
   'dev.terminal.input': (value) => decodeDevStreamGrant(value),
   'dev.terminal.create': (value) => decodeTerminalRecord(value),

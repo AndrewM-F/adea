@@ -28,6 +28,8 @@ export type CoreHost = {
   /** Fires after any change to the mirror (events, resync). */
   onTerminals(callback: (mirror: TerminalMirror) => void): () => void
   onState(callback: (state: CoreHostState) => void): () => void
+  /** The binary and environment this host runs Core with, for the few steps only the command line has. */
+  cli?(): Readonly<{ binary: string; env: Readonly<Record<string, string>> }>
   close(): void
 }
 
@@ -36,6 +38,7 @@ export type CoreHostOptions = Readonly<{
   open: () => Promise<CoreConnection>
   /** Delay before reconnect attempt `n` (0-based). */
   backoffMs?: (attempt: number) => number
+  cli?: () => Readonly<{ binary: string; env: Readonly<Record<string, string>> }>
 }>
 
 const PERMANENT_KINDS = new Set(['incompatible', 'binary_missing'])
@@ -138,6 +141,7 @@ export function createCoreHost(options: CoreHostOptions): CoreHost {
       return current
     },
     terminals: () => mirror,
+    ...(options.cli ? { cli: options.cli } : {}),
     onTerminals: (callback) => {
       terminalListeners.add(callback)
       return () => terminalListeners.delete(callback)

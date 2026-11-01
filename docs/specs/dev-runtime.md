@@ -4223,6 +4223,41 @@ renderer ignores OSC 52 (a program may not write the clipboard); cwd and
 prompt-marker hints only improve display and never carry authority. Agent
 status comes from OSC 7501 as reported by Core, never from guessed output.
 
+### SSH machines
+
+A runtime node can reach other machines over ssh; Herdr Core dials them, keeps
+the connection, and runs terminals, programs and file edits there (a remote
+terminal has an address such as `vps/t7`, and Adea's terminal id and scope
+labels travel with it, so an app restart adopts it exactly like a local one).
+Core runs ssh in batch mode and never asks anything, so the decisions about
+trust are Adea's:
+
+- A machine is described by structured fields (`name`, `host`, `port`, `user`,
+  optional absolute `identityFile`), validated before they reach ssh. A
+  renderer never supplies a command line, and a host or user that starts with
+  `-` or carries shell characters is refused (`invalid_state`).
+- Host keys are approved by a person. `dev.machine.scanHostKeys` returns the
+  fingerprints the host presents now; `dev.machine.trustHostKey` accepts only a
+  fingerprint this process just showed (it expires after ten minutes) and a
+  body cannot carry key material of its own. Approved keys are written to a
+  known_hosts file Adea owns (mode 600) and Core's ssh runs with
+  `StrictHostKeyChecking=yes` against that file, so an unapproved or changed
+  key is a refusal (`remote_host_untrusted` / `remote_unavailable`), never a
+  prompt or a silent accept. Core splits that command on whitespace, so the
+  file's path must not contain any; it lives under the data directory, or
+  under `~/.adea/ssh` when the data directory path has a space (macOS).
+- `dev.machine.add` with `install: true` copies the pinned Core to a machine
+  that has none. That changes the other machine, so it is its own flag that
+  the person agrees to, never implied; without it a machine with no Core is
+  `capability_unavailable`.
+- A machine's state is Core's: `connecting`, `connected`, `needs_login` or
+  `unreachable`, with Core's reason. `dev.machine.reconnect` dials now.
+
+Remote file and git access today is argv-only `machine.exec` and Core's
+`file.read|write|edit` on explicit remote paths; the worktree model (root
+identity, containment, git safety checks) is local, so a remote path is not a
+worktree and gets none of its guarantees yet.
+
 ### Local stack supervision
 
 The desktop shell is the one supervisor for the bundled local stack (M10
@@ -8502,6 +8537,12 @@ explicit spawn timeout for the same reason.
 Post-baseline contract changes are recorded here so issue mirrors and audits
 can distinguish intentional spec evolution from drift:
 
+- **2026-11-01 — SSH machines.** Seven `dev.machine.*` operations (`list`,
+  `scanHostKeys`, `trustHostKey`, `add`, `reconnect`, `rename`, `remove`) let a
+  runtime node reach ssh machines through Herdr Core. Host keys are approved by
+  a person and stored in an Adea-owned known_hosts; Core's ssh is strict and
+  never prompts; installing Core on a machine is an explicit flag. See "SSH
+  machines".
 - **2026-11-01 — Terminals run on Herdr Core.** Herdr Core (pinned release,
   bundled in the app) is the sole terminal backend. The Bun PTY adapter, the
   detached terminal sidecar and its socket protocol and adoption, the memory

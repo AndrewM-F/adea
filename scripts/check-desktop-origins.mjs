@@ -68,6 +68,11 @@ export const BASELINED_ORIGINS = [
       'the pinned managed-Pi archive the shell process downloads for the zero-config install (never the webview)',
   },
   {
+    origin: 'https://releases.herdr.dev',
+    reason:
+      'the release store the desktop build downloads the sha256-pinned Herdr Core archive from (build script, never the webview or the running app)',
+  },
+  {
     origin: 'https://adea.dev',
     reason:
       'the release store the desktop build stages the sha256-pinned pi-host bundle from (build script, never the webview)',

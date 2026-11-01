@@ -1034,6 +1034,48 @@
       "body": "{ runtimeSessionId?: string; installationId?: string; state?: 'resolving'|'starting'|'working'|'awaiting_input'|'awaiting_approval'|'completed'|'failed'|'cancelled'|'disconnected'|'unknown'; cursor?: string; limit?: integer(1..500) }",
       "reply": "Page<HarnessRun>"
     },
+    "dev.machine.add": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ name: string(1..32); host: string(1..253); port?: integer(1..65535); user: string(1..32); identityFile?: string(1..4096); install?: boolean; temporary?: boolean }",
+      "reply": "Machine"
+    },
+    "dev.machine.list": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ cursor?: string; limit?: integer(1..500) }",
+      "reply": "Page<Machine>"
+    },
+    "dev.machine.reconnect": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ name: string(1..32) }",
+      "reply": "Machine"
+    },
+    "dev.machine.remove": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ name: string(1..32) }",
+      "reply": "Machine"
+    },
+    "dev.machine.rename": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ name: string(1..32); newName: string(1..32) }",
+      "reply": "Machine"
+    },
+    "dev.machine.scanHostKeys": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ host: string(1..253); port?: integer(1..65535) }",
+      "reply": "Page<HostKeyOffer>"
+    },
+    "dev.machine.trustHostKey": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ host: string(1..253); port: integer(1..65535); fingerprint: string(1..128) }",
+      "reply": "HostKeyOffer"
+    },
     "dev.memory.propose": {
       "capabilities": ["dev.memory.propose"],
       "resource": "runtime_session:required",

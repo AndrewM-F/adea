@@ -130,7 +130,8 @@ describe('Dev Runtime operation registry', () => {
     // #1390 adds the authenticated conversation-checkpoint restore command.
     // #1393 adds the authorized, generation-fenced follow-up queue operation.
     // #1121 adds the read-only remote child attachment command.
-    expect(devOperations).toHaveLength(245)
+    // Herdr Core migration adds the seven dev.machine.* SSH machine operations.
+    expect(devOperations).toHaveLength(252)
     expect(Object.keys(devOperationMetadata)).toEqual([...devOperations])
     for (const operation of devOperations) {
       expect(devOperationMetadata[operation]).toEqual({
