@@ -1,0 +1,41 @@
+/*
+ * Agents pane Machines section: binds the controller to the pure pane. The
+ * section owns no authority; an unavailable runtime renders nothing here (the
+ * pane around it already says so).
+ */
+import '@adea-ai/app-ui/dev-view.css'
+import { Show } from 'solid-js'
+
+import type { DevUtilityContextReader } from '../utility-context'
+import { createMachinesController } from './machines-controller'
+import { MachinesPane } from './machines-pane'
+
+export type MachinesSectionProps = {
+  context: DevUtilityContextReader
+}
+
+export function MachinesSection(props: MachinesSectionProps) {
+  const machines = createMachinesController(() => props.context())
+  return (
+    <Show when={props.context().runtime.state().status === 'ready'}>
+      <MachinesPane
+        machines={machines.machines()}
+        roots={machines.roots()}
+        readError={machines.readError()}
+        actionError={machines.actionError()}
+        busy={machines.busy()}
+        add={machines.add()}
+        gitStatus={machines.gitStatus}
+        onStartAdd={(draft) => void machines.startAdd(draft)}
+        onApproveHostKey={(draft, offer) => void machines.approveHostKey(draft, offer)}
+        onInstall={(draft) => void machines.installAndAdd(draft)}
+        onCancelAdd={machines.cancelAdd}
+        onReconnect={(name) => void machines.reconnect(name)}
+        onRemove={(name) => void machines.remove(name)}
+        onAddRoot={(machine, path) => void machines.addRoot(machine, path)}
+        onRemoveRoot={(rootId) => void machines.removeRoot(rootId)}
+        onCheckGit={(rootId) => void machines.checkGit(rootId)}
+      />
+    </Show>
+  )
+}

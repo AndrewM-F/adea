@@ -41,6 +41,9 @@ const HarnessStatusSection = lazy(() =>
     default: module.HarnessStatusSection,
   }))
 )
+const MachinesSection = lazy(() =>
+  import('./machines/machines-section').then((module) => ({ default: module.MachinesSection }))
+)
 const SessionHistorySection = lazy(() =>
   import('./history/session-history-section').then((module) => ({
     default: module.SessionHistorySection,
@@ -154,6 +157,7 @@ export function SharedDevUtilityHost(props: {
       return (
         <Suspense fallback={placeholder(false)}>
           <HarnessStatusSection context={context} />
+          <MachinesSection context={context} />
           <ActivityPane context={context} />
         </Suspense>
       )
