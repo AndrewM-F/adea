@@ -51,10 +51,13 @@ function tempRoot(): string {
 }
 
 /** A fake Cortana release signed with a test key; the real key belongs to the release lane. */
-function fakeRelease(overrides: Partial<CortanaAddOnManifest> = {}) {
+function fakeRelease(
+  overrides: Partial<CortanaAddOnManifest> = {},
+  contents: string | Uint8Array = '#!/bin/sh\necho fake cortana\n'
+) {
   const root = tempRoot()
   const artifactPath = join(root, 'cortana-release')
-  writeFileSync(artifactPath, '#!/bin/sh\necho fake cortana\n')
+  writeFileSync(artifactPath, contents)
   const artifactDigest = createHash('sha256').update(readFileSync(artifactPath)).digest('hex')
   const { publicKey, privateKey } = generateKeyPairSync('ed25519')
   const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x as string, 'base64url')
@@ -161,9 +164,11 @@ function host(
 
 describe('verifying a signed Cortana release', () => {
   test('a release under a trusted key whose artifact matches verifies', () => {
-    const release = fakeRelease()
-    const result = verifyCortanaArtifact({ ...release, trustedKeys: [release.key] })
-    expect(result.ok).toBe(true)
+    for (const contents of ['fake cortana', Buffer.alloc(128 * 1024 + 17, 0x5a)]) {
+      const release = fakeRelease({}, contents)
+      const result = verifyCortanaArtifact({ ...release, trustedKeys: [release.key] })
+      expect(result.ok).toBe(true)
+    }
   })
 
   test('the digest is Cortana’s: compact JSON in manifest field order', () => {

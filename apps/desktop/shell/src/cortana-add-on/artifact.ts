@@ -5,7 +5,7 @@
 // Cortana computes it (compact JSON in the manifest's field order), so the record the host writes
 // is the record Cortana reads back.
 import { createHash, createPublicKey, verify } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { closeSync, openSync, readSync } from 'node:fs'
 
 export const CORTANA_ADD_ON_ENTRY_ID = 'adea.addon.cortana'
 export const CORTANA_ADD_ON_CONTRACT_VERSION = 'cortana.addon.v1'
@@ -184,7 +184,17 @@ function signatureValid(signed: SignedCortanaManifest, key: CortanaReleaseKey, d
 
 export function sha256File(path: string): string | null {
   try {
-    return createHash('sha256').update(readFileSync(path)).digest('hex')
+    const file = openSync(path, 'r')
+    try {
+      const hash = createHash('sha256')
+      const buffer = Buffer.allocUnsafe(64 * 1024)
+      let size: number
+      while ((size = readSync(file, buffer, 0, buffer.length, null)) > 0)
+        hash.update(buffer.subarray(0, size))
+      return hash.digest('hex')
+    } finally {
+      closeSync(file)
+    }
   } catch {
     return null
   }
