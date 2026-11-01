@@ -1,34 +1,23 @@
 # Dropping plaintext message bodies
 
 Migration `0073_drop_message_body_text` removes `app.messages.body_text`, the last place Adea
-could hold a chat body as text, and the re-seal ledger `app.workspace_content_migrations`. The
-drop deletes data, so it runs only after every body has been sealed.
+could hold a chat body as text, and the re-seal ledger `app.workspace_content_migrations`.
 
-## Before the release that carries 0073
+Existing plaintext is deleted, not migrated. Andrew approved this on 2026-11-01 ("1810's
+encryption change is allowed to delete existing data. there is no important data to migrate
+anyways"). Nothing re-seals old rows and the migration refuses nothing.
 
-1. Ship the release with `0071_content_migration` first, and let each workspace's primary
-   desktop run it: signed in, online, with its content key published. The re-seal job seals each
-   text body for its message id and clears the text.
-2. Run these read-only checks against production:
+## What the migration does
 
-   ```sql
-   -- Must be 0: rows whose body is still text.
-   select count(*) as plaintext_rows from app.messages where body_text is not null;
+Inside one transaction it locks `app.messages`, then marks every message deleted whose body is
+still text and that has no sealed body, content ref or status (`deleted_at = now()`, `version + 1`).
+The row stays, so replies, read state, lead turns and receipts that point at it keep their foreign
+keys. Then it drops the column, the unsealed-body index and the ledger, and rebuilds the body check
+without `body_text`.
 
-   -- Workspaces that still hold text, with how many rows, for the report.
-   select workspace_id, count(*) as plaintext_rows
-   from app.messages
-   where body_text is not null
-   group by workspace_id
-   order by plaintext_rows desc;
-   ```
+## Release batch
 
-3. If `plaintext_rows` is not 0, **stop**. Do not release 0073. Report the per-workspace
-   counts, and leave the re-seal to finish on those workspaces' primary desktops.
-4. Only when it is 0, release 0073.
-
-## The migration's own guard
-
-0073 repeats the check inside its transaction. It locks `app.messages`, counts rows whose body is
-still text, and raises `messages.body_text still holds N unsealed rows` without changing anything
-if the count is not 0. A failed release therefore leaves the schema and every row as they were.
+No pre-check is needed. Apply 0073 with the release; clients open sealed bodies on their own
+devices and see the converted messages as deleted. Dead tuples of the dropped column stay in
+Postgres storage until vacuum rewrites them; run `VACUUM FULL app.messages` if the old text must
+also leave the disk.

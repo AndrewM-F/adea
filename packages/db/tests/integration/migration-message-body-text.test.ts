@@ -73,7 +73,7 @@ describe.skipIf(!connectionUrl)('dropping plaintext message bodies', () => {
     })
   })
 
-  test('0073 refuses while a plaintext body remains and drops the column once none do', async () => {
+  test('0073 deletes plaintext bodies without refusing and drops the column', async () => {
     await withFixtureSession(directFixtureUrl(), async (client) => {
       const namespace = client(fixtureSchema)
       await messagesBeforeDrop(client)
@@ -82,24 +82,26 @@ describe.skipIf(!connectionUrl)('dropping plaintext message bodies', () => {
       const senderId = crypto.randomUUID()
       const sealedId = crypto.randomUUID()
       const unsealedId = crypto.randomUUID()
+      const replyId = crypto.randomUUID()
       await client`insert into ${namespace}.messages (id,workspace_id,channel_id,sender_kind,sender_user_id,body_sealed,idempotency_key,create_payload_hash) values (${sealedId},${workspaceId},${channelId},'user',${senderId},${client.json(sealed(sealedId))},'sealed',${'a'.repeat(64)})`
       await client`insert into ${namespace}.messages (id,workspace_id,channel_id,sender_kind,sender_user_id,body_text,idempotency_key,create_payload_hash) values (${unsealedId},${workspaceId},${channelId},'user',${senderId},'Still plaintext','unsealed',${'a'.repeat(64)})`
+      await client`insert into ${namespace}.messages (id,workspace_id,channel_id,sender_kind,sender_user_id,body_sealed,reply_to_message_id,idempotency_key,create_payload_hash) values (${replyId},${workspaceId},${channelId},'user',${senderId},${client.json(sealed(replyId))},${unsealedId},'reply',${'a'.repeat(64)})`
 
-      // The migration runs in one transaction, so its refusal leaves the table exactly as it was.
-      await expect(apply(client, '0073_drop_message_body_text.sql')).rejects.toThrow(
-        'messages.body_text still holds 1 unsealed rows; run the primary-device migration first'
-      )
-      const kept = await client`select id, body_text from ${namespace}.messages order by id`
-      expect(kept).toHaveLength(2)
-      expect(kept.find((row) => row.id === unsealedId)?.body_text).toBe('Still plaintext')
-
-      // Once the primary device has sealed it, nothing is left in plaintext and the column goes.
-      await client`update ${namespace}.messages set body_text = null, body_sealed = ${client.json(sealed(unsealedId))} where id = ${unsealedId}`
+      // Plaintext is not migrated: the migration applies, and the plaintext message is deleted.
       await apply(client, '0073_drop_message_body_text.sql')
       const columns =
         await client`select column_name from information_schema.columns where table_schema = pg_my_temp_schema()::regnamespace::text and table_name = 'messages' and column_name = 'body_text'`
       expect(columns).toHaveLength(0)
-      expect(await client`select id from ${namespace}.messages order by id`).toHaveLength(2)
+      const rows =
+        await client`select id, deleted_at, version, body_sealed, reply_to_message_id from ${namespace}.messages order by id`
+      expect(rows).toHaveLength(3)
+      const byId = new Map(rows.map((row) => [row.id, row]))
+      expect(byId.get(unsealedId)?.deleted_at).not.toBeNull()
+      expect(byId.get(unsealedId)?.version).toBe(2)
+      expect(byId.get(sealedId)?.deleted_at).toBeNull()
+      expect(byId.get(sealedId)?.version).toBe(1)
+      expect(byId.get(sealedId)?.body_sealed).toEqual(sealed(sealedId))
+      expect(byId.get(replyId)?.reply_to_message_id).toBe(unsealedId)
 
       // A message must still carry a body, a status, a content ref, or a tombstone.
       await expect(

@@ -1,18 +1,10 @@
--- Plaintext bodies are dropped only once none remain, so this migration never loses a message: a
--- row whose body is still text has not been sealed by the primary device's re-seal (0071), and the
--- migration stops before changing anything. The lock keeps a writer from adding one between the
--- count and the drop. Operators run the read-only checks in docs/content-encryption-drop.md first.
+-- Plaintext chat bodies are deleted, not migrated (Andrew, 2026-11-01: "there is no important data to
+-- migrate anyways"). A message whose body is still text and has no sealed body, content ref or status
+-- becomes a deleted message, so the body is gone and the row (with the replies, receipts and turns
+-- that point at it) stays. Then the plaintext column goes. The lock keeps a writer from adding a
+-- plaintext row between the two statements.
 LOCK TABLE "app"."messages" IN ACCESS EXCLUSIVE MODE;--> statement-breakpoint
-DO $$
-DECLARE
-  unsealed bigint;
-BEGIN
-  SELECT count(*) INTO unsealed FROM "app"."messages" WHERE "body_text" IS NOT NULL;
-  IF unsealed > 0 THEN
-    RAISE EXCEPTION 'messages.body_text still holds % unsealed rows; run the primary-device migration first', unsealed;
-  END IF;
-END
-$$;--> statement-breakpoint
+UPDATE "app"."messages" SET "deleted_at" = now(), "version" = "version" + 1, "updated_at" = now() WHERE "deleted_at" IS NULL AND "body_text" IS NOT NULL AND "body_sealed" IS NULL AND "body_content_ref_id" IS NULL AND "body_status" IS NULL;--> statement-breakpoint
 DROP INDEX "app"."messages_unsealed_body_idx";--> statement-breakpoint
 ALTER TABLE "app"."messages" DROP CONSTRAINT "messages_body_available_or_deleted";--> statement-breakpoint
 ALTER TABLE "app"."messages" DROP COLUMN "body_text";--> statement-breakpoint
