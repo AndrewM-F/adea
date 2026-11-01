@@ -104,7 +104,7 @@ const entryFoundationGroups = [
     modules: [
       /\/apps\/web\/src\/components\/workspace-entry\.tsx$/,
       /\/apps\/web\/src\/start\/(?:workspace-mount\.tsx|workspace-selection\.mjs)$/,
-      /\/node_modules\/@adea-ai\/app-framework\/src\/(?:appearance-host\.tsx|appearance-preferences\.ts|custom-theme-library\.ts)$/,
+      /\/node_modules\/@adea-ai\/app-framework\/src\/appearance\/(?:appearance-host\.tsx|appearance-preferences\.ts|custom-theme-library\.ts)$/,
       /\/node_modules\/@adea-ai\/ui\/src\/components\/theme\/(?:theme-catalogue-source\.ts|theme-context\.ts|theme-document-core\.ts|theme-persistence\.ts|theme-provider-core\.tsx|theme-provider-lazy\.tsx|theme-provider-value\.ts|theme-state-core\.ts)$/,
       /\/node_modules\/@adea-ai\/ui\/src\/lib\/(?:accent-presets\.ts|appearance-font-settings\.ts|font-catalog\.ts|font-zoom\.ts|preference-store\.ts|theme-engine-light\.ts|theme-engine\.ts|theme-surface\.ts)$/,
       /\/node_modules\/lucide-solid\/dist\/source\/icons\/(?:music-2\.jsx|music\.jsx)$/,

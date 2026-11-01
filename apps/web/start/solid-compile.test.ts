@@ -35,7 +35,9 @@ describe('isClientOnlySolidSource', () => {
     }
     // The framework's appearance host renders the server's theme script.
     expect(
-      isClientOnlySolidSource('/repo/node_modules/@adea-ai/app-framework/src/appearance-host.tsx')
+      isClientOnlySolidSource(
+        '/repo/node_modules/@adea-ai/app-framework/src/appearance/appearance-host.tsx'
+      )
     ).toBe(false)
   })
 
