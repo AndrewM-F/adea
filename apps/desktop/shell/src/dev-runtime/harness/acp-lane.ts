@@ -174,6 +174,17 @@ export type AcpLane = Readonly<{
     prompt: string
     signal?: AbortSignal
   }): Promise<AcpPromptDeliveryResult>
+  /**
+   * Hands a ready connection's structured updates to `onUpdate` until the connection closes or the
+   * handle is closed. Refused with `capability_unavailable` when the driver has no update seam.
+   */
+  subscribeUpdates(input: {
+    acpConnectionId: string
+    expectedGeneration: number
+    runtimeSessionId: string
+    harnessRunId: string
+    onUpdate: (update: unknown) => void
+  }): Readonly<{ ok: true; close(): void }> | Readonly<{ ok: false; code: DevErrorCode }>
 }>
 
 function projectConnection(record: StoredAcpConnection): AcpConnection {
