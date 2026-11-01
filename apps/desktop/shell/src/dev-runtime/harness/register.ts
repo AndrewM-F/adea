@@ -63,6 +63,7 @@ import {
   type AcpLaneDriver,
   type ResolvedHarnessInstallation,
 } from './acp-lane'
+import { createAcpEventProducer } from './acp-event-producer'
 import type { MemoryPreamble } from '../../memory/preamble'
 import type { MemoryAgentTrace } from '../../memory/provenance'
 import type { HarnessAccountResolution } from '../connections/register'
@@ -658,6 +659,23 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     const content = params.userPrompt !== undefined ? transcriptPromptText(params.userPrompt) : {}
     const liveLane = lane.readyFor(params.session.id)
     if (liveLane) {
+      // Subscribed before delivery so no update the harness sends first is missed. A driver
+      // without the seam subscribes nothing, and then no structured event is recorded.
+      const held: unknown[] = []
+      let recorded = false
+      const producer = createAcpEventProducer({
+        events,
+        session: params.session,
+        harnessRunId: params.run.id,
+      })
+      const updates = lane.subscribeUpdates({
+        acpConnectionId: liveLane.id,
+        expectedGeneration: liveLane.generation,
+        runtimeSessionId: params.session.id,
+        harnessRunId: params.run.id,
+        // Held until the delivery is recorded, so the log reads user input first.
+        onUpdate: (update) => (recorded ? void producer.observe(update) : held.push(update)),
+      })
       let result: Awaited<ReturnType<typeof lane.deliverPrompt>>
       try {
         result = await lane.deliverPrompt({
@@ -674,6 +692,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           message: error instanceof Error ? error.message : 'ACP prompt handoff failed',
         }
       }
+      if (!result.ok && updates.ok) updates.close()
       if (result.ok) {
         appendEventFact({
           session: params.session,
@@ -692,6 +711,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           },
           sourceEventId,
         })
+        recorded = true
+        for (const update of held.splice(0)) producer.observe(update)
         return
       }
       appendEventFact({

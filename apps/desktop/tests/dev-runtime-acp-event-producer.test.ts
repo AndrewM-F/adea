@@ -1,0 +1,180 @@
+import { afterEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { createAcpEventProducer } from '../shell/src/dev-runtime/harness/acp-event-producer'
+import { createSessionEventLog } from '../shell/src/dev-runtime/harness/events'
+
+const directories: string[] = []
+afterEach(() => {
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
+})
+const scope = { accountId: 'a', workspaceId: 'w', runtimeNodeId: 'n' }
+
+function setup(model?: { providerId: string; modelId: string }) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'adea-acp-producer-'))
+  directories.push(dataDir)
+  const log = createSessionEventLog({ dataDir, scope })
+  const producer = createAcpEventProducer({
+    events: log,
+    session: { id: 'session-1', generation: 1 },
+    harnessRunId: 'run-1',
+    ...(model ? { model } : {}),
+  })
+  return { log, producer }
+}
+
+describe('ACP structured-update producer', () => {
+  test('records a call from request to completion as the harness reported it', () => {
+    const { log, producer } = setup()
+    expect(
+      producer.observe({ sessionUpdate: 'tool_call', toolCallId: 'call-1', title: 'read' })
+    ).toMatchObject({ outcome: 'appended' })
+    producer.observe({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call-1',
+      status: 'in_progress',
+    })
+    producer.observe({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call-1',
+      status: 'completed',
+      rawOutput: { bytes: 12 },
+      durationMs: 40,
+    })
+    const events = log.events()
+    expect(events.map((event) => event.kind)).toEqual([
+      'tool.requested',
+      'tool.progress',
+      'tool.completed',
+    ])
+    expect(events[2]!.payload).toMatchObject({
+      callId: 'call-1',
+      phase: 'completed',
+      permissionEligibility: 'unknown',
+      output: { type: 'inline', value: { bytes: 12 } },
+      durationMs: 40,
+    })
+    expect(events.every((event) => event.source === 'acp')).toBe(true)
+    expect(events.every((event) => event.classification === 'restricted_local')).toBe(true)
+    // Nothing was inferred: no parent and no duration where the harness gave none.
+    expect(events[0]!.payload).not.toHaveProperty('parentCallId')
+    expect(events[0]!.payload).not.toHaveProperty('durationMs')
+  })
+
+  test('an update never claims a start the harness did not announce', () => {
+    const { log, producer } = setup()
+    producer.observe({
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call-2',
+      status: 'in_progress',
+    })
+    expect(log.events().map((event) => event.kind)).toEqual(['tool.progress'])
+    expect(
+      producer.observe({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'call-2',
+        status: 'pending',
+      })
+    ).toMatchObject({ outcome: 'ignored' })
+    producer.observe({ sessionUpdate: 'tool_call', toolCallId: 'call-3', status: 'in_progress' })
+    expect(log.events().at(-1)!.kind).toBe('tool.started')
+  })
+
+  test('an identical retry is a duplicate and a different report is a new fact', () => {
+    const { log, producer } = setup()
+    const update = { sessionUpdate: 'tool_call', toolCallId: 'call-1', rawInput: { b: 1, a: 2 } }
+    expect(producer.observe(update).outcome).toBe('appended')
+    expect(
+      producer.observe({
+        sessionUpdate: 'tool_call',
+        toolCallId: 'call-1',
+        rawInput: { a: 2, b: 1 },
+      }).outcome
+    ).toBe('duplicate')
+    expect(producer.observe({ ...update, rawInput: { a: 3, b: 1 } }).outcome).toBe('appended')
+    expect(log.events()).toHaveLength(2)
+  })
+
+  test('records a named parent, an explicit root, and only those', () => {
+    const { log, producer } = setup()
+    producer.observe({ sessionUpdate: 'tool_call', toolCallId: 'parent', parentToolCallId: null })
+    producer.observe({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'child',
+      parentToolCallId: 'parent',
+    })
+    const [root, child] = log.events()
+    expect(root!.payload).toMatchObject({ parentCallId: null })
+    expect(child!.payload).toMatchObject({ parentCallId: 'parent' })
+  })
+
+  test('leaves out input or output that does not fit instead of truncating it', () => {
+    const { log, producer } = setup()
+    producer.observe({
+      sessionUpdate: 'tool_call',
+      toolCallId: 'big',
+      rawInput: 'x'.repeat(40 * 1024),
+      rawOutput: { ok: true },
+    })
+    const payload = log.events()[0]!.payload as Record<string, unknown>
+    expect(payload).not.toHaveProperty('input')
+    expect(payload['output']).toEqual({ type: 'inline', value: { ok: true } })
+  })
+
+  test('refuses malformed updates and reports a conflicting parent instead of fixing it', () => {
+    const { log, producer } = setup()
+    expect(producer.observe('nope')).toMatchObject({ outcome: 'refused' })
+    expect(producer.observe({ sessionUpdate: 'tool_call', toolCallId: '../x' })).toMatchObject({
+      outcome: 'refused',
+    })
+    expect(
+      producer.observe({ sessionUpdate: 'tool_call', toolCallId: 'a', parentToolCallId: 7 })
+    ).toMatchObject({ outcome: 'refused' })
+    producer.observe({ sessionUpdate: 'tool_call', toolCallId: 'a', parentToolCallId: 'p' })
+    expect(
+      producer.observe({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'a',
+        status: 'completed',
+        parentToolCallId: 'other',
+      })
+    ).toMatchObject({ outcome: 'refused' })
+    expect(log.events()).toHaveLength(1)
+  })
+
+  test('unknown ACP updates are ignored, not mapped to something else', () => {
+    const { log, producer } = setup()
+    expect(producer.observe({ sessionUpdate: 'agent_message_chunk' })).toMatchObject({
+      outcome: 'ignored',
+    })
+    expect(producer.observe({ sessionUpdate: 'agent_thought_chunk' })).toMatchObject({
+      outcome: 'ignored',
+    })
+    expect(log.events()).toHaveLength(0)
+  })
+
+  test('usage is recorded only with a host-supplied model', () => {
+    const without = setup()
+    expect(
+      without.producer.observe({ sessionUpdate: 'usage_update', used: 10, size: 100 })
+    ).toMatchObject({ outcome: 'ignored' })
+    expect(without.log.events()).toHaveLength(0)
+
+    const { log, producer } = setup({ providerId: 'openai', modelId: 'gpt' })
+    expect(producer.observe({ sessionUpdate: 'usage_update', used: 10, size: 100 })).toMatchObject({
+      outcome: 'appended',
+    })
+    expect(log.events()[0]).toMatchObject({
+      kind: 'usage.observed',
+      payload: {
+        context: { used: 10, total: 100 },
+        model: { providerId: 'openai', modelId: 'gpt' },
+      },
+    })
+    expect(producer.observe({ sessionUpdate: 'usage_update', used: 200, size: 100 })).toMatchObject(
+      { outcome: 'refused' }
+    )
+  })
+})

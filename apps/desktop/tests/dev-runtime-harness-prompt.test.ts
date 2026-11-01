@@ -762,6 +762,54 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
     }
   }, 60_000)
 
+  test('a driver with an update seam yields tool events after the user input, and none without it', async () => {
+    const installationId = randomUUID()
+    const driver = scriptedHandoffDriver({
+      ok: true,
+      bytes: 5,
+      processIdentity: 'scripted-handoff-pid',
+    })
+    let emit: ((update: unknown) => void) | undefined
+    let closed = 0
+    const withUpdates: AcpLaneDriver = {
+      ...driver,
+      async deliverPrompt(input) {
+        // The harness starts a call while the handoff is still in flight.
+        emit?.({
+          sessionUpdate: 'tool_call',
+          toolCallId: 'call-1',
+          title: 'read',
+          status: 'in_progress',
+        })
+        return driver.deliverPrompt!(input)
+      },
+      subscribeUpdates(input) {
+        emit = input.onUpdate
+        return { close: () => void (closed += 1) }
+      },
+    }
+    const shell = await boot({ acpDriver: withUpdates })
+    try {
+      await seedAcpInstallation(shell, installationId)
+      const channel = await shell.openChannel()
+      const session = await sessionReady(shell, channel)
+      await createTerminal(channel, session.id)
+      await connectLane(channel, session, installationId)
+      okValue(await channel.execute(launchCommand(session, installationId, 'hello')))
+      emit!({ sessionUpdate: 'tool_call_update', toolCallId: 'call-1', status: 'completed' })
+      emit!({ sessionUpdate: 'agent_message_chunk' })
+      const kinds = shell
+        .host()
+        .harness!.events.read(session.id)
+        .map((event) => event.kind)
+        .filter((kind) => kind.startsWith('tool.') || kind === 'turn.user_input')
+      expect(kinds).toEqual(['turn.user_input', 'tool.started', 'tool.completed'])
+      expect(closed).toBe(0)
+    } finally {
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
   test('a typed lane refusal records capability.degraded and never fabricates delivery', async () => {
     const installationId = randomUUID()
     const driver = scriptedHandoffDriver({

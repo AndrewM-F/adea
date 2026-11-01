@@ -102,6 +102,17 @@ export type AcpLaneDriver = Readonly<{
     prompt: string
     signal?: AbortSignal
   }): Promise<AcpPromptDeliveryResult>
+  /**
+   * Structured-update seam: the `session/update` notifications this harness connection sends,
+   * handed on unparsed for the host's event producer to validate. Optional; a driver without it
+   * produces no tool, usage or other structured events, and none are inferred in its place.
+   */
+  subscribeUpdates?(input: {
+    connectionId: string
+    processIdentity: string
+    harnessRunId: string
+    onUpdate: (update: unknown) => void
+  }): Readonly<{ close(): void }>
 }>
 
 type StoredAcpConnection = Readonly<{
@@ -341,6 +352,9 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
     return projectConnection(ready)
   }
 
+  /** Live structured-update subscriptions by connection; all end when it closes. */
+  const updateSubscriptions = new Map<string, Set<{ close(): void }>>()
+
   async function close(closeInput: {
     acpConnectionId: string
     expectedGeneration: number
@@ -367,6 +381,7 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
         message: `ACP connection is already ${record.state}`,
       }
     }
+    for (const subscription of updateSubscriptions.get(record.id) ?? []) subscription.close()
     await input.driver.close({
       connectionId: record.id,
       processIdentity: record.processIdentity ?? record.id,
@@ -492,5 +507,49 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
     }
   }
 
-  return Object.freeze({ list, readyFor, connect, close, deliverPrompt })
+  /**
+   * Hands a ready connection's structured updates to `onUpdate` until the connection closes or the
+   * returned handle is closed. Refused, with nothing subscribed, when the driver has no update seam.
+   */
+  function subscribeUpdates(subscribeInput: {
+    acpConnectionId: string
+    expectedGeneration: number
+    runtimeSessionId: string
+    harnessRunId: string
+    onUpdate: (update: unknown) => void
+  }): Readonly<{ ok: true; close(): void }> | Readonly<{ ok: false; code: DevErrorCode }> {
+    const record = load().find((entry) => entry.id === subscribeInput.acpConnectionId)
+    if (!record) return { ok: false, code: 'not_found' }
+    if (record.runtimeSessionId !== subscribeInput.runtimeSessionId)
+      return { ok: false, code: 'identity_mismatch' }
+    if (record.state !== 'ready') return { ok: false, code: 'invalid_state' }
+    if (record.generation !== subscribeInput.expectedGeneration)
+      return { ok: false, code: 'stale_generation' }
+    if (!input.driver.subscribeUpdates) return { ok: false, code: 'capability_unavailable' }
+    try {
+      const handle = input.driver.subscribeUpdates({
+        connectionId: record.id,
+        processIdentity: record.processIdentity ?? record.id,
+        harnessRunId: subscribeInput.harnessRunId,
+        onUpdate: subscribeInput.onUpdate,
+      })
+      let open = true
+      const entry = {
+        close() {
+          if (!open) return
+          open = false
+          updateSubscriptions.get(record.id)?.delete(entry)
+          handle.close()
+        },
+      }
+      const set = updateSubscriptions.get(record.id) ?? new Set<{ close(): void }>()
+      set.add(entry)
+      updateSubscriptions.set(record.id, set)
+      return { ok: true, close: entry.close }
+    } catch {
+      return { ok: false, code: 'unavailable' }
+    }
+  }
+
+  return Object.freeze({ list, readyFor, connect, close, deliverPrompt, subscribeUpdates })
 }

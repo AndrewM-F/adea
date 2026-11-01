@@ -29,8 +29,15 @@ working production ACP stream or successful assistant response.
 - The register appends lifecycle facts and observed run transitions. Process
   exit or run completion does not prove a final assistant answer. Without an
   injected ACP driver, it uses the typed unavailable fallback. The production
-  Dev Runtime source contains no emitter for assistant, tool, approval, or
-  question events.
+  Dev Runtime source contains no emitter for assistant, approval, or question
+  events. `acp-event-producer.ts` records `tool.*` and, when the host supplies the
+  run's model, `usage.observed` from the `session/update` notifications an ACP
+  driver hands over through the optional `AcpLaneDriver.subscribeUpdates` seam. It
+  records only what the harness reported (permission eligibility stays `unknown`;
+  a parent call or duration only when named; oversized input or output is left out),
+  ignores updates it does not map (`agent_thought_chunk`, `plan`, message chunks),
+  and no shipped driver implements the seam yet, so nothing is emitted in production
+  until one does. Scripted-driver tests are not live evidence (#1383).
 - The canonical event-stream specification in
   [Dev Runtime](../specs/dev-runtime.md) explicitly forbids fabricating harness
   turn/tool/approval events from host lifecycle facts.
