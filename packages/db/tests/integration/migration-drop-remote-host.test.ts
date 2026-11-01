@@ -23,6 +23,8 @@ async function runtimeNodesBeforeDrop(client: FixtureSql) {
   await client`create temporary table runtime_node_challenges (id uuid primary key, runtime_node_id uuid references runtime_nodes (id) on delete cascade, kind pg_temp.runtime_node_kind not null)`
   await client`create temporary table runtime_node_exchange_credentials (id uuid primary key, challenge_id uuid not null references runtime_node_challenges (id) on delete cascade)`
   await client`create temporary table task_execution_attempts (id uuid primary key, location_kind pg_temp.task_execution_location_kind not null, runtime_node_id uuid references runtime_nodes (id) on delete restrict, constraint task_execution_attempts_node_matches_location check (location_kind = 'agent_hq_cloud' and runtime_node_id is null or location_kind <> 'agent_hq_cloud' and runtime_node_id is not null))`
+  await client`create temporary table artifacts (id uuid primary key, location_type text not null, runtime_node_id text)`
+  await client`create temporary table message_artifact_references (id uuid primary key, artifact_id uuid not null references artifacts (id) on delete restrict)`
   await client`create temporary table retention_cleanup_receipts (id uuid primary key, workspace_id uuid not null, runtime_node_id uuid not null, foreign key (workspace_id, runtime_node_id) references runtime_nodes (workspace_id, id))`
 }
 
@@ -64,6 +66,14 @@ describe.skipIf(!connectionUrl)('dropping the remote host and cloud execution lo
       await client`insert into ${namespace}.task_execution_attempts (id, location_kind, runtime_node_id) values (${localAttempt}, 'local_device', ${localNode}), (${remoteNodeAttempt}, 'local_device', ${remoteNode}), (${remoteLocationAttempt}, 'remote_host', ${localNode}), (${cloudAttempt}, 'agent_hq_cloud', null)`
       await client`insert into ${namespace}.retention_cleanup_receipts (id, workspace_id, runtime_node_id) values (${localReceipt}, ${workspaceId}, ${localNode}), (${remoteReceipt}, ${workspaceId}, ${remoteNode})`
 
+      const [localArtifact, remoteArtifact, storedArtifact] = [
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+        crypto.randomUUID(),
+      ]
+      await client`insert into ${namespace}.artifacts (id, location_type, runtime_node_id) values (${localArtifact}, 'runtime_node', ${localNode}), (${remoteArtifact}, 'runtime_node', ${remoteNode}), (${storedArtifact}, 'object_store', null)`
+      await client`insert into ${namespace}.message_artifact_references (id, artifact_id) values (${crypto.randomUUID()}, ${localArtifact}), (${crypto.randomUUID()}, ${remoteArtifact})`
+
       // No refusal: the migration runs to the end with every kind of blocking row present.
       await apply(client, '0076_drop_remote_host.sql')
 
@@ -80,6 +90,14 @@ describe.skipIf(!connectionUrl)('dropping the remote host and cloud execution lo
       expect(await client`select id from ${namespace}.retention_cleanup_receipts`).toEqual([
         { id: localReceipt },
       ])
+      // The artifact stored on the removed node goes with its reference; the others are untouched.
+      expect(await client`select id from ${namespace}.artifacts order by location_type`).toEqual([
+        { id: storedArtifact },
+        { id: localArtifact },
+      ])
+      expect(
+        await client`select artifact_id from ${namespace}.message_artifact_references`
+      ).toEqual([{ artifact_id: localArtifact }])
       expect(
         await client`select count(*)::int as tables from pg_class where relname = 'runtime_node_exchange_credentials' and relnamespace = pg_my_temp_schema()`
       ).toEqual([{ tables: 0 }])

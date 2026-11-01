@@ -31,7 +31,8 @@ carried on every challenge and signed into pairing messages, and the API refuses
 any other kind. The self-hosted server registration (`remote_host` with a
 one-time exchange credential) is removed; the database enum value and the
 `runtime_node_exchange_credentials` table go with migration 0076, which deletes
-the remaining remote_host nodes, their attempts and cleanup receipts, and every
+the remaining remote_host nodes, their attempts, cleanup receipts and stored
+artifacts (with their message references), and every
 exchange credential first.
 
 Every node holds exactly two keys, and the classes are not interchangeable:
