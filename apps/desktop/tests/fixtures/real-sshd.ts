@@ -139,6 +139,11 @@ export async function startTestSshd(): Promise<TestSshd> {
     },
     async stop() {
       await handle.pause()
+      // A Core the tests installed on this "machine" daemonizes under its home and outlives the
+      // sessions that started it; stopping the machine stops what runs from its home.
+      const leftovers = spawnSync('pgrep', ['-f', remoteHome], { encoding: 'utf8' })
+      for (const pid of leftovers.stdout.split('\n').map(Number))
+        if (pid > 0 && pid !== process.pid) spawnSync('kill', ['-TERM', String(pid)])
       rmSync(root, { recursive: true, force: true })
     },
   }
