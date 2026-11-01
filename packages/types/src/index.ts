@@ -499,6 +499,8 @@ export type ThreadReadStateSummary = Readonly<{
 export type ChannelReadStateSummary = Readonly<{
   channelId: string
   lastReadSequence: number
+  /** When the newest top-level message this reader can see was sent; absent for an empty channel. */
+  latestActivityAt?: string
   latestTopLevelSequence: number
   manuallyUnread: boolean
   readAt?: string

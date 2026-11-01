@@ -617,8 +617,13 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
       { as: f.plain }
     )
     expect(state.status).toBe(200)
-    const unread = (await state.json()) as { readState: { channelId: string; unread: boolean }[] }
-    expect(unread.readState.find((entry) => entry.channelId === groupId)?.unread).toBe(true)
+    const unread = (await state.json()) as {
+      readState: { channelId: string; latestActivityAt?: string; unread: boolean }[]
+    }
+    const groupState = unread.readState.find((entry) => entry.channelId === groupId)
+    expect(groupState?.unread).toBe(true)
+    // The list contract carries last activity for what this member can see.
+    expect(Number.isNaN(Date.parse(groupState?.latestActivityAt ?? ''))).toBe(false)
     // A workspace member without the group grant lists no group; a non-member lists nothing.
     expect((await kinds(f.member)).has(groupId)).toBe(false)
     expect((await list(f.outsider)).status).toBe(404)

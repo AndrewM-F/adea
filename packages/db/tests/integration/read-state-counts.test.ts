@@ -333,6 +333,7 @@ describe.skipIf(!connectionUrl)('read state unread counts', () => {
     const rows = await db
       .select({
         channelId: messages.channelId,
+        createdAt: messages.createdAt,
         sequence: messages.sequence,
         threadRootMessageId: messages.threadRootMessageId,
       })
@@ -386,6 +387,7 @@ describe.skipIf(!connectionUrl)('read state unread counts', () => {
       return {
         channelId,
         lastReadSequence,
+        ...(topLevel.length ? { latestActivityAt: topLevel.at(-1)!.createdAt.toISOString() } : {}),
         latestTopLevelSequence: topLevel.at(-1)?.sequence ?? 0,
         manuallyUnread,
         ...(channelState?.readAt ? { readAt: channelState.readAt.toISOString() } : {}),

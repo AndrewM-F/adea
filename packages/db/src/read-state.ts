@@ -396,6 +396,7 @@ async function listReadStateForUserInSnapshot(
         latestTopLevelSequence: latestVisibleTopLevel,
         manuallyUnread: channelReadStates.manuallyUnread,
         readAt: channelReadStates.readAt,
+        topCreatedAt: topMessage.createdAt,
         topId: topMessage.id,
         topReplyToMessageId: topMessage.replyToMessageId,
         // Scalar subqueries in a CASE branch run only when the branch is
@@ -522,6 +523,36 @@ async function listReadStateForUserInSnapshot(
     })),
     historyAccess
   )
+  // When the newest visible top-level message was sent. It names the message the frontier
+  // already exposes, so a group member never sees activity from history outside their window.
+  // The joined frontier message answers it unless ancestry moved the frontier back, which
+  // is the only case that reads again.
+  const activityByChannel = new Map<string, Date>()
+  const movedFrontiers: { channelId: string; sequence: number }[] = []
+  for (const row of channelRows) {
+    const sequence = frontiers.get(row.channelId) ?? 0
+    if (sequence <= 0) continue
+    if (sequence === row.latestTopLevelSequence && row.topCreatedAt)
+      activityByChannel.set(row.channelId, row.topCreatedAt)
+    else movedFrontiers.push({ channelId: row.channelId, sequence })
+  }
+  if (movedFrontiers.length) {
+    const rows = await database
+      .select({ channelId: messages.channelId, createdAt: messages.createdAt })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.workspaceId, workspaceId),
+          isNull(messages.threadRootMessageId),
+          isNull(messages.deletedAt),
+          sql`(${messages.channelId}, ${messages.sequence}) in (${sql.join(
+            movedFrontiers.map((pair) => sql`(${pair.channelId}::uuid, ${pair.sequence}::bigint)`),
+            sql`, `
+          )})`
+        )
+      )
+    for (const row of rows) activityByChannel.set(row.channelId, row.createdAt)
+  }
   const replyChannelIds = channelRows
     .filter((row) => row.hasUnreadReply)
     .map((row) => row.channelId)
@@ -583,6 +614,9 @@ async function listReadStateForUserInSnapshot(
       return Object.freeze({
         channelId: row.channelId,
         latestTopLevelSequence: frontiers.get(row.channelId) ?? 0,
+        ...(activityByChannel.has(row.channelId)
+          ? { latestActivityAt: activityByChannel.get(row.channelId)!.toISOString() }
+          : {}),
         lastReadSequence: Math.min(row.lastReadSequence ?? 0, frontiers.get(row.channelId) ?? 0),
         manuallyUnread,
         ...(row.readAt ? { readAt: row.readAt.toISOString() } : {}),
