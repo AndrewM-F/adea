@@ -49,7 +49,7 @@ import { keyedRows } from './keyed-rows'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { SidebarToggleButton } from './sidebar-toggle-button'
 import type { WorkspaceBreadcrumb } from './workspace-breadcrumbs'
-import type { WorkspaceNavigation } from './workspace-model'
+import { orderConversationsByActivity, type WorkspaceNavigation } from './workspace-model'
 
 // The dialogs stay in their own dynamically imported module. A static import
 // here pulled `create-workspace-dialogs` (and the dialog primitives it shares)
@@ -245,11 +245,15 @@ function ConversationsSection(props: {
   const readStateByChannel = createMemo(
     () => new Map(props.readState.map((state) => [state.channelId, state]))
   )
-  // Octy, the workspace's durable lead, comes first; the other agents keep the server order.
+  // Octy, the workspace's durable lead, comes first; the other conversations follow by last
+  // activity, newest first, and keep the server order where activity ties or is unknown.
   const leadRank = (channel: ChannelSummary) =>
     agentById().get(channel.agentId ?? '')?.isWorkspaceLead ? 0 : 1
   const leadFirst = createMemo(() =>
-    props.directChannels.toSorted((left, right) => leadRank(left) - leadRank(right))
+    orderConversationsByActivity(props.directChannels, readStateByChannel(), leadRank)
+  )
+  const groupsByActivity = createMemo(() =>
+    orderConversationsByActivity(props.groupChannels, readStateByChannel())
   )
   const directChannelRows = keyedRows(
     leadFirst,
@@ -257,7 +261,7 @@ function ConversationsSection(props: {
     (previous, next) => previous.version === next.version && previous.updatedAt === next.updatedAt
   )
   const groupChannelRows = keyedRows(
-    () => props.groupChannels,
+    groupsByActivity,
     (channel) => channel.id,
     (previous, next) => previous.version === next.version && previous.updatedAt === next.updatedAt
   )

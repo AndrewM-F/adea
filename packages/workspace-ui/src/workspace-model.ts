@@ -1,4 +1,4 @@
-import type { ChannelSummary, ProjectSummary } from '@adea-ai/types'
+import type { ChannelReadStateSummary, ChannelSummary, ProjectSummary } from '@adea-ai/types'
 
 type ProjectNavigationItem = Readonly<{
   primaryChannel?: ChannelSummary
@@ -105,4 +105,21 @@ export function projectWorkspaceNavigation(
     ),
     projects: Object.freeze(projectItems),
   })
+}
+
+/**
+ * Conversations by last activity, newest first. A conversation with no visible message, or one
+ * the read state does not cover, sorts last, and ties keep the order given (the server's).
+ * `rank` lifts a class of conversations, such as the workspace lead's, above the rest.
+ */
+export function orderConversationsByActivity(
+  channels: readonly ChannelSummary[],
+  readState: ReadonlyMap<string, Pick<ChannelReadStateSummary, 'latestActivityAt'>>,
+  rank: (channel: ChannelSummary) => number = () => 0
+): ChannelSummary[] {
+  const activity = (channel: ChannelSummary) =>
+    Date.parse(readState.get(channel.id)?.latestActivityAt ?? '') || 0
+  return channels.toSorted(
+    (left, right) => rank(left) - rank(right) || activity(right) - activity(left)
+  )
 }

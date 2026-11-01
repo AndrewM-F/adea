@@ -136,7 +136,8 @@ export function turnPresentation(turn: ApiAddressedTurn): TurnPresentation {
     case 'claimed':
       return turn.dispatched
         ? {
-            detail: 'Recorded and admitted. Waiting for the runtime to take it.',
+            detail:
+              'Recorded and admitted. It waits for this Agent’s machine to take it, even while that machine is offline, and runs nowhere else.',
             label: 'Admitted',
             live: true,
             tone: 'info',

@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { AgentSummary, ChannelSummary, ProjectSummary } from '@adea-ai/types'
 
 import {
+  orderConversationsByActivity,
   projectWorkspaceNavigation,
   reconcileWorkspaceChannelSelection,
 } from '../../src/workspace-model'
@@ -170,5 +171,40 @@ describe('conventional workspace projection', () => {
     expect(parseAgentMentions('Please ask @Ada Lovelace and @unknown', [agent])).toEqual([
       { agentId: 'agent-1', kind: 'agent' },
     ])
+  })
+})
+
+describe('conversation order', () => {
+  const at = (latestActivityAt: string) => ({ latestActivityAt })
+  const ids = (channels: readonly ChannelSummary[]) => channels.map((entry) => entry.id)
+
+  test('newest activity first, quiet and unknown conversations last in the given order', () => {
+    const channels = [
+      channel('quiet-a', 'group'),
+      channel('old', 'group'),
+      channel('new', 'group'),
+      channel('quiet-b', 'direct_agent'),
+    ]
+    const state = new Map([
+      ['old', at('2026-02-01T00:00:00.000Z')],
+      ['new', at('2026-03-01T00:00:00.000Z')],
+      ['quiet-a', {}],
+    ])
+    expect(ids(orderConversationsByActivity(channels, state))).toEqual([
+      'new',
+      'old',
+      'quiet-a',
+      'quiet-b',
+    ])
+  })
+
+  test('a rank lifts a class above activity and the input is not modified', () => {
+    const channels = [channel('busy', 'direct_agent'), channel('lead', 'direct_agent')]
+    const state = new Map([['busy', at('2026-03-01T00:00:00.000Z')]])
+    const lifted = orderConversationsByActivity(channels, state, (entry) =>
+      entry.id === 'lead' ? 0 : 1
+    )
+    expect(ids(lifted)).toEqual(['lead', 'busy'])
+    expect(ids(channels)).toEqual(['busy', 'lead'])
   })
 })

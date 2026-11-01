@@ -133,6 +133,15 @@ describe('turn presentation', () => {
     expect(value.live).toBe(true)
   })
 
+  test('an admitted turn waits for its own Agent’s machine and never runs elsewhere', () => {
+    const value = turnPresentation(turn({ state: 'claimed', dispatched: true }))
+    expect(value.label).toBe('Admitted')
+    expect(value.detail).toContain('waits for this Agent’s machine')
+    expect(value.detail).toContain('offline')
+    expect(value.detail).toContain('runs nowhere else')
+    expect(value.live).toBe(true)
+  })
+
   test('each state has its own label and only live states can be cancelled', () => {
     const labels = (
       ['claimed', 'dispatching', 'responded', 'superseded', 'cancelled'] as const
