@@ -787,7 +787,7 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
       await seedAcpInstallation(shell, installationId)
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await createTerminal(channel, session.id)
+      await createTerminal(shell, channel, session.id)
       await connectLane(channel, session, installationId)
       okValue(await channel.execute(launchCommand(session, installationId, 'hello')))
       emit!({ sessionUpdate: 'tool_call_update', toolCallId: 'call-1', status: 'completed' })
@@ -800,6 +800,7 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
       expect(kinds).toEqual(['turn.user_input', 'tool.started', 'tool.completed'])
       expect(closed).toBe(0)
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
