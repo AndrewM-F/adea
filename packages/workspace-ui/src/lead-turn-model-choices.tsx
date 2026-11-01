@@ -3,7 +3,7 @@ import { settledData } from '@adea-ai/data'
 import { useModelConnectionsQuery } from '@adea-ai/data/model-connections'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
 import {
   COST_LATENCY_PREFERENCES,
   modelCostLatencyHint,
@@ -126,22 +126,29 @@ function LeadTurnModelChoicesForClient(props: {
                 Use {role} workspace default
               </Button>
               <For each={models()}>
-                {(model) => (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-pressed={
-                      props.choices[role]?.connectionRef === model.choice.connectionRef &&
-                      props.choices[role]?.providerModel === model.choice.providerModel
-                    }
-                    onClick={() => props.onChange({ ...props.choices, [role]: model.choice })}
-                  >
-                    {model.provider} / {model.choice.providerModel} ({model.accountRef})
-                    <Show when={model.costLatency}>
-                      {(costLatency) => <> · {modelCostLatencyHint(costLatency())}</>}
-                    </Show>
-                  </Button>
-                )}
+                {(model) => {
+                  const hintId = createUniqueId()
+                  const hint = modelCostLatencyHint(model.costLatency)
+                  return (
+                    <div class="flex flex-col items-start gap-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        aria-pressed={
+                          props.choices[role]?.connectionRef === model.choice.connectionRef &&
+                          props.choices[role]?.providerModel === model.choice.providerModel
+                        }
+                        aria-describedby={hint ? hintId : undefined}
+                        onClick={() => props.onChange({ ...props.choices, [role]: model.choice })}
+                      >
+                        {model.provider} / {model.choice.providerModel} ({model.accountRef})
+                      </Button>
+                      <Show when={hint}>
+                        <EmptyDescription id={hintId}>{hint}</EmptyDescription>
+                      </Show>
+                    </div>
+                  )
+                }}
               </For>
             </div>
           )}

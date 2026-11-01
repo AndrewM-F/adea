@@ -240,21 +240,22 @@ test('Customize orders the model pickers by Cost, Balanced or Latency and says w
   )
   await expect
     .poll(order)
-    .toEqual([
-      expect.stringContaining(
-        'model-b (account-b) · $0.25 per 1M tokens · about 600 ms (measured here)'
-      ),
-      expect.stringContaining(
-        'model-a (account-a) · $3.50 per 1M tokens · about 4.0 s (estimated)'
-      ),
-    ])
+    .toEqual(['scripted / model-b (account-b)', 'scripted / model-a (account-a)'])
+  await expect(
+    lead.getByRole('button', { name: 'scripted / model-b (account-b)', exact: true })
+  ).toHaveAccessibleDescription('$0.25 per 1M tokens · about 600 ms (measured here)')
+  await expect(
+    lead.getByRole('button', { name: 'scripted / model-a (account-a)', exact: true })
+  ).toHaveAccessibleDescription('$3.50 per 1M tokens · about 4.0 s (estimated)')
   for (const label of ['Cost', 'Latency']) {
     await page.getByRole('button', { name: label, exact: true }).click()
     await expect(page.getByRole('button', { name: label, exact: true })).toHaveAttribute(
       'aria-pressed',
       'true'
     )
-    await expect(pickers.first()).toContainText('model-b')
+    await expect
+      .poll(order)
+      .toEqual(['scripted / model-b (account-b)', 'scripted / model-a (account-a)'])
   }
   // Ordering never picks for the person: nothing is requested until one is chosen.
   await expect(
