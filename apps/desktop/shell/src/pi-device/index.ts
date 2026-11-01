@@ -32,6 +32,8 @@ import { startPiDeviceRelay } from './relay-client'
 import {
   answerRelaySessionApprovals,
   publishPrimaryRelayKeyring,
+  relayDeviceEnrolled,
+  requestRelayDeviceApproval,
   revokeDepartedMembers,
   type RelaySessionApprovalPrompt,
 } from './relay-keyring'
@@ -79,6 +81,8 @@ export type PiDeviceStatus =
 
 /** How often the primary device looks for sessions waiting on its approval. */
 export const RELAY_APPROVAL_POLL_MS = 5_000
+/** How often a machine not yet on the keyring checks, and asks the primary device to add it. */
+export const RELAY_ENROLLMENT_POLL_MS = 10_000
 /** How often the primary device checks for members who left, to revoke their keys. */
 export const RELAY_MEMBERSHIP_POLL_MS = 60_000
 
@@ -117,6 +121,16 @@ export function createPiDeviceManager(
      * next reconcile without restarting the host or the relay.
      */
     deviceSync?: Readonly<{ root: string }> | (() => Readonly<{ root: string }> | undefined)
+    /**
+     * A machine that is not the workspace's primary device asks the primary to add its key to the
+     * keyring. While it waits this names the code the person matches on the primary device
+     * (`waiting`); it says `enrolled` once the primary signed the key in.
+     */
+    onEnrollment?: (
+      enrollment:
+        | Readonly<{ state: 'waiting'; code: string; expiresAt: string }>
+        | Readonly<{ state: 'enrolled' }>
+    ) => void
     fetchImpl?: typeof fetch
     start?: Readonly<{
       host?: typeof startPiHost
@@ -124,6 +138,8 @@ export function createPiDeviceManager(
       keyring?: typeof publishPrimaryRelayKeyring
       approvals?: typeof answerRelaySessionApprovals
       departures?: typeof revokeDepartedMembers
+      enrolled?: typeof relayDeviceEnrolled
+      requestEnrollment?: typeof requestRelayDeviceApproval
       sync?: typeof startPiDeviceSync
     }>
   }>
@@ -143,6 +159,8 @@ export function createPiDeviceManager(
   const publishKeyring = options.start?.keyring ?? publishPrimaryRelayKeyring
   const answerApprovals = options.start?.approvals ?? answerRelaySessionApprovals
   const revokeDepartures = options.start?.departures ?? revokeDepartedMembers
+  const isEnrolled = options.start?.enrolled ?? relayDeviceEnrolled
+  const requestEnrollment = options.start?.requestEnrollment ?? requestRelayDeviceApproval
   const startSync = options.start?.sync ?? loadPiDeviceSync
   const syncTarget = () =>
     typeof options.deviceSync === 'function' ? options.deviceSync() : options.deviceSync
@@ -305,6 +323,42 @@ export function createPiDeviceManager(
               })
           }, RELAY_MEMBERSHIP_POLL_MS)
         : undefined
+    // Any other machine asks the primary device to add its key, until the primary signs it in.
+    let enrolling = false
+    let pending: { code: string; expiresAt: string } | undefined
+    const enrollTick = () => {
+      if (enrolling) return
+      enrolling = true
+      void (async () => {
+        const state = await isEnrolled(keyringInput).catch(() => 'unavailable' as const)
+        if (state === 'primary') {
+          clearInterval(enrollment)
+          return
+        }
+        if (state === 'enrolled') {
+          clearInterval(enrollment)
+          pending = undefined
+          options.onEnrollment?.({ state: 'enrolled' })
+          return
+        }
+        if (state !== 'not_enrolled') return
+        if (pending && Date.parse(pending.expiresAt) > Date.now()) return
+        const asked = await requestEnrollment({ ...keyringInput, label: options.displayName })
+        if (typeof asked === 'string') return
+        pending = { code: asked.fingerprint, expiresAt: asked.expiresAt }
+        options.onEnrollment?.({
+          state: 'waiting',
+          code: asked.fingerprint,
+          expiresAt: asked.expiresAt,
+        })
+      })()
+        .catch(() => undefined)
+        .finally(() => {
+          enrolling = false
+        })
+    }
+    const enrollment = setInterval(enrollTick, RELAY_ENROLLMENT_POLL_MS)
+    enrollTick()
     running = {
       key,
       local: Object.freeze({
@@ -320,6 +374,7 @@ export function createPiDeviceManager(
       keyringInput,
       sync: undefined,
       stop() {
+        clearInterval(enrollment)
         if (approvals) clearInterval(approvals)
         if (departures) clearInterval(departures)
         this.sync?.handle.stop()

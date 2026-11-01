@@ -874,6 +874,12 @@ const piDevice = createPiDeviceManager({
     else if (status !== 'idle' && status !== 'running' && status !== 'host_starting')
       console.error(`desktop shell: this machine's Pi host is not running (${status})`)
   },
+  onEnrollment: (enrollment) => {
+    if (enrollment.state === 'waiting')
+      console.error(
+        `desktop shell: waiting for this workspace's main machine to approve this one; match code ${enrollment.code} there`
+      )
+  },
   // A member's browser or phone session asks for this workspace's keys. Approving adds its key to
   // the keyring this machine signs, so the person compares both fingerprints in the app.
   confirmRelaySession: (prompt) => relayApprovals.confirm(prompt),

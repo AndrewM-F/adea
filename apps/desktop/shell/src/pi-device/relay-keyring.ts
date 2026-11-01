@@ -135,6 +135,31 @@ export async function requestRelayDeviceApproval(
   }
 }
 
+/**
+ * Whether this machine's own signing key is on the workspace keyring the primary device signed,
+ * not revoked: `primary` for the primary device itself, `unavailable` when the keyring could not be
+ * read or does not verify. Only a verified keyring counts; Adea cannot say a machine is enrolled.
+ */
+export async function relayDeviceEnrolled(
+  input: KeyringInput
+): Promise<'primary' | 'enrolled' | 'not_enrolled' | 'unavailable'> {
+  const { pairing, identity } = input
+  if (pairing.runtimeNodeRefId === pairing.relay.primaryDeviceId) return 'primary'
+  let keyring
+  try {
+    keyring = await verifiedRelayKeyring(input)
+  } catch {
+    return 'unavailable'
+  }
+  const own = await relaySigningKeyPairFromSeed('device', identity.relaySecrets.signingSeed)
+  return keyring.entries.some(
+    (entry) =>
+      entry.kind === 'device' && entry.signingPublicKey === own.publicKey && !entry.revokedAt
+  )
+    ? 'enrolled'
+    : 'not_enrolled'
+}
+
 /** What the primary device's person compares before approving a session or another machine. */
 export type RelaySessionApprovalPrompt = Readonly<{
   requestId: string

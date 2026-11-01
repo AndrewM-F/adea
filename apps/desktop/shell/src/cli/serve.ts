@@ -247,6 +247,12 @@ export function startServe(options: ServeOptions): ServeHandle {
     port,
     ...(options.runtime ? { runtime: options.runtime } : {}),
     onStatus: report,
+    onEnrollment: (enrollment) =>
+      log(
+        enrollment.state === 'enrolled'
+          ? 'this machine is approved on the workspace’s main machine'
+          : `waiting for the workspace’s main machine to approve this one: run adea sessions approve ${enrollment.code} there (the code expires ${enrollment.expiresAt})`
+      ),
     confirmRelaySession: createOperatorApproval({ dataDir: options.dataDir, log }),
     fetchImpl: options.fetchImpl,
     start: {

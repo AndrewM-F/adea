@@ -885,6 +885,73 @@ describe('Pi device manager', () => {
     expect(stopped).toEqual(['relay', 'host'])
   })
 
+  test('a machine the primary has not signed in asks for approval once and says the code', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    presentedRelay = { ...relayPrimary, primaryDeviceId: 'rnr_01JABCDEF0123456789ABCDEFJ' }
+    const events: unknown[] = []
+    const asked: string[] = []
+    let enrolled: 'not_enrolled' | 'enrolled' = 'not_enrolled'
+    const { instance } = manager({
+      credentialStore: store,
+      onEnrollment: (event) => events.push(event),
+      start: {
+        host: () => ({ stop: () => undefined, ready: () => true, recheck: () => undefined }),
+        relay: () => ({ stop: () => undefined }),
+        keyring: async () => 'not_primary',
+        enrolled: async () => enrolled,
+        requestEnrollment: async (input) => {
+          asked.push(input.label)
+          return {
+            requestId: 'req-1',
+            fingerprint: 'ABCD-EFGH',
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+          }
+        },
+      },
+    })
+    try {
+      expect(await instance.reconcile()).toBe('running')
+      await settle()
+      expect(asked).toEqual(['Test Mac'])
+      expect(events).toEqual([
+        { state: 'waiting', code: 'ABCD-EFGH', expiresAt: expect.any(String) },
+      ])
+    } finally {
+      instance.stop()
+      presentedRelay = relayPrimary
+    }
+  })
+
+  test('the primary device never asks to be enrolled', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    const events: unknown[] = []
+    let asks = 0
+    const { instance } = manager({
+      credentialStore: store,
+      onEnrollment: (event) => events.push(event),
+      start: {
+        host: () => ({ stop: () => undefined, ready: () => true, recheck: () => undefined }),
+        relay: () => ({ stop: () => undefined }),
+        keyring: async () => 'published',
+        enrolled: async () => 'primary',
+        requestEnrollment: async () => {
+          asks += 1
+          return 'primary'
+        },
+      },
+    })
+    try {
+      await instance.reconcile()
+      await settle()
+      expect(asks).toBe(0)
+      expect(events).toEqual([])
+    } finally {
+      instance.stop()
+    }
+  })
+
   test('starts the synced folder with the relay only when one is configured, and stops it first', async () => {
     const store = createInMemoryVaultKeyStore()
     store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
