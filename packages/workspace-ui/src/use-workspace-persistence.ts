@@ -19,7 +19,7 @@ type PersistedState = Pick<
   | 'threadRootMessageId'
 >
 
-const ACTIVE_SURFACES = new Set(['agents', 'conversation', 'tasks'])
+const ACTIVE_SURFACES = new Set(['agents', 'conversation', 'synced', 'tasks'])
 const NULLABLE_ID_FIELDS = [
   'selectedAgentId',
   'selectedChannelId',

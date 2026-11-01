@@ -1,4 +1,5 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
+import type { SyncedLibrary } from '@adea-ai/api-client/synced-library'
 import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay-machines'
 import type {
   createRelaySession,
@@ -97,6 +98,51 @@ async function machineCall(input: {
   }
 }
 
+/**
+ * This session's reader of the workspace's encrypted sync log. Each call signs with the session's
+ * own key and uses the newest keyring this browser trusts; the content keys are the ones the main
+ * machine wrapped to this session. Adea and the object store only ever see sealed bytes.
+ */
+async function syncedLibraryFor(input: {
+  client: AgentHqApiClient
+  workspaceId: string
+  controlPlaneWorkspaceId: string
+  session: MachineRelaySession
+}) {
+  const [{ createDeviceSync }, { createSyncedLibrary }] = await Promise.all([
+    import('@adea-ai/api-client/device-sync'),
+    import('@adea-ai/api-client/synced-library'),
+  ])
+  const sync = createDeviceSync({
+    ...input.client.syncTransport(),
+    workspaceId: input.workspaceId,
+    controlPlaneWorkspaceId: input.controlPlaneWorkspaceId,
+    signingKey: () => input.session.signingKey(),
+    keyring: async () => {
+      const current = await input.session.approval()
+      if (current.state !== 'approved') throw new Error('RELAY_SESSION_NOT_APPROVED')
+      return current.keyring
+    },
+    contentKeys: () => input.session.contentKeys(),
+  })
+  return createSyncedLibrary(sync, {
+    authors: async () => {
+      const current = await input.session.approval()
+      if (current.state !== 'approved') return {}
+      return Object.fromEntries(
+        current.keyring.entries.map((entry) => [
+          entry.senderKeyId,
+          {
+            kind: entry.kind,
+            ...(entry.deviceId === undefined ? {} : { deviceId: entry.deviceId }),
+          },
+        ])
+      )
+    },
+    selfKeyId: async () => (await input.session.identity()).keyId,
+  })
+}
+
 /** What this browser has after connecting: whether sealed history opens, and its machines. */
 export type MachineConnection = Readonly<{
   /** The content key opens this workspace's sealed history here. */
@@ -105,6 +151,8 @@ export type MachineConnection = Readonly<{
   machines: readonly RelayMachine[]
   /** The machine that runs this browser's turns, or why none does; null before approval. */
   choice: RelayMachineChoice | null
+  /** This session's reader of the encrypted sync log; null while the browser is not approved. */
+  synced: SyncedLibrary | null
 }>
 
 /**
@@ -117,7 +165,7 @@ export async function readMachineSelection(input: {
   workspaceId: string
   chosenDeviceId: string | null
   session?: MachineRelaySession
-}): Promise<Omit<MachineConnection, 'historyOpens'> | null> {
+}): Promise<Omit<MachineConnection, 'historyOpens' | 'synced'> | null> {
   const session = input.session ?? (await machineRelaySession(input.client, input.workspaceId))
   const approval = (await session.pinned()) ? await session.approval() : null
   if (approval?.state !== 'approved') return null
@@ -162,17 +210,24 @@ export async function connectMachine(input: {
   if (approval?.state !== 'approved') {
     onAdea()
     input.client.useMachineContent(input.workspaceId, null)
-    return { historyOpens: false, machines: [], choice: null }
+    return { historyOpens: false, machines: [], choice: null, synced: null }
   }
   const workspaceId = approval.keyring.workspaceId
   const { createRelayContent } = await import('@adea-ai/api-client/relay-content')
   const content = createRelayContent({ session, workspaceId })
   input.client.useMachineContent(input.workspaceId, content)
+  // Synced files, artifacts and history open here from sealed copies, with no machine online.
+  const synced = await syncedLibraryFor({
+    client: input.client,
+    workspaceId: input.workspaceId,
+    controlPlaneWorkspaceId: workspaceId,
+    session,
+  })
   const { keyId } = await session.identity()
   // A member approved to read history only opens sealed messages; it never commands a machine.
   if (approval.keyring.entries.find((entry) => entry.senderKeyId === keyId)?.scope === 'content') {
     onAdea()
-    return { historyOpens: true, machines: [], choice: null }
+    return { historyOpens: true, machines: [], choice: null, synced }
   }
   const [machines, { chooseRelayMachine }] = await Promise.all([
     loadMachines({
@@ -185,7 +240,7 @@ export async function connectMachine(input: {
   const choice = chooseRelayMachine(machines, input.chosenDeviceId ?? null)
   if (!choice.machine) {
     onAdea()
-    return { historyOpens: true, machines, choice }
+    return { historyOpens: true, machines, choice, synced }
   }
   const [
     calls,
@@ -200,7 +255,7 @@ export async function connectMachine(input: {
   ])
   if (!calls) {
     onAdea()
-    return { historyOpens: true, machines, choice }
+    return { historyOpens: true, machines, choice, synced }
   }
   const { call, queued } = calls
   input.client.useMachineModelConnections(
@@ -225,7 +280,7 @@ export async function connectMachine(input: {
   )
   // The same client reads a turn's events and answers its questions, sealed here.
   input.client.useMachineLeadEvents(input.workspaceId, lead)
-  return { historyOpens: true, machines, choice }
+  return { historyOpens: true, machines, choice, synced }
 }
 
 /**

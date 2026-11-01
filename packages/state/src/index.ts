@@ -17,7 +17,7 @@ export type WorkspaceState = {
   selectedRuntimeSessionId: string | null
   selectedDevPaneId: string | null
   threadRootMessageId: string | null
-  activeSurface: 'agents' | 'conversation' | 'tasks'
+  activeSurface: 'agents' | 'conversation' | 'synced' | 'tasks'
   /**
    * Collapsed cloud projects. Dev, Chat and Virtual render the same cloud
    * project ids, so one set serves every view's sidebar.

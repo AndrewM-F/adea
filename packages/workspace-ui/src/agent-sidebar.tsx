@@ -19,7 +19,16 @@ import {
   SidebarNavRow,
   SidebarNavSection,
 } from '@adea-ai/ui/components/layout/sidebar-nav'
-import { Bot, EllipsisVertical, Link2, MessageCircle, Plus, Users, X } from 'lucide-solid'
+import {
+  Bot,
+  EllipsisVertical,
+  FolderSync,
+  Link2,
+  MessageCircle,
+  Plus,
+  Users,
+  X,
+} from 'lucide-solid'
 import {
   createMemo,
   createSignal,
@@ -172,13 +181,14 @@ function readStateHasUnread(readState: readonly ChannelReadStateSummary[]): bool
 }
 
 /**
- * The sidebar's global quick actions (ADR 0011): Agents and Mark all read.
+ * The sidebar's global quick actions (ADR 0011): Agents, Synced (Agent view) and Mark all read.
  * They sit above the Conversations in Agent and Virtual view.
  */
 function GlobalQuickActions(props: {
   hasUnread: boolean
   onMarkAllRead: () => void
   onOpenAgents: () => void
+  onOpenSynced?: () => void
 }) {
   return (
     <div class="conventional-sidebar__quick-actions">
@@ -186,6 +196,14 @@ function GlobalQuickActions(props: {
         <Bot aria-hidden="true" />
         Agents
       </SidebarNavButton>
+      <Show when={props.onOpenSynced}>
+        {(openSynced) => (
+          <SidebarNavButton type="button" onClick={() => openSynced()()}>
+            <FolderSync aria-hidden="true" />
+            Synced
+          </SidebarNavButton>
+        )}
+      </Show>
       <SidebarNavButton
         type="button"
         aria-label="Mark all read"
@@ -363,6 +381,8 @@ type Props = Readonly<{
   onCreateConversation: () => void
   onMarkAllRead: () => void | Promise<void>
   onOpenAgents: () => void
+  /** Opens the Synced section; Agent view only, so Virtual view leaves it out. */
+  onOpenSynced?: () => void
   onRenameChannel: (channel: ChannelSummary, title: string) => Promise<void>
   onSelectChannel: (channelId: string) => void
   onToggleMobile: (open: boolean) => void
@@ -475,6 +495,13 @@ export function AgentSidebar(props: Props) {
             props.onOpenAgents()
             closeSheet()
           }}
+          onOpenSynced={
+            props.onOpenSynced &&
+            (() => {
+              props.onOpenSynced?.()
+              closeSheet()
+            })
+          }
         />
         <Show when={actionError()}>
           {(message) => (

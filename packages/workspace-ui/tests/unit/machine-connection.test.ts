@@ -9,6 +9,7 @@ import {
   chooseMachine,
   machineSelection,
   publishMachineSelection,
+  syncedLibrary,
 } from '../../src/machine-selection'
 
 const deskId = `rnr_${'1'.repeat(26)}`
@@ -24,12 +25,22 @@ function machine(deviceId: string, name: string) {
   } as unknown as MachineConnection['machines'][number]
 }
 
-function connection(deviceId: string, name: string, historyOpens = true): MachineConnection {
+const library = { refresh: async () => undefined } as unknown as NonNullable<
+  MachineConnection['synced']
+>
+
+function connection(
+  deviceId: string,
+  name: string,
+  historyOpens = true,
+  synced: MachineConnection['synced'] = null
+): MachineConnection {
   const chosen = machine(deviceId, name)
   return {
     historyOpens,
     machines: [chosen],
     choice: { machine: chosen, reason: 'primary' },
+    synced,
   } as unknown as MachineConnection
 }
 
@@ -84,6 +95,31 @@ test('connects the workspace machine on its own and publishes what it resolved',
   expect(connected).toEqual(['ws-virtual-first'])
   expect(machineSelection('ws-virtual-first')?.choice?.machine?.name).toBe('Desk')
   expect(invalidated).toEqual([['workspaces', 'ws-virtual-first', 'channels']])
+  dispose()
+})
+
+test('publishes the synced library once approved, and drops it when the approval goes', async () => {
+  const [approved, setApproved] = createSignal(true)
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client,
+      workspaceId: () => 'ws-synced',
+      userId: () => 'user-1',
+      deps: {
+        presenceMs: 1_000_000,
+        readMachineSelection: async () => null,
+        connectMachine: async () => {
+          return connection(deskId, 'Desk', approved(), approved() ? library : null)
+        },
+      },
+    })
+  )
+  await settle()
+  expect(syncedLibrary('ws-synced')).toBe(library)
+  setApproved(false)
+  chooseMachine('ws-synced', laptopId)
+  await settle()
+  expect(syncedLibrary('ws-synced')).toBeUndefined()
   dispose()
 })
 

@@ -1,4 +1,5 @@
 import type { RelayMachine, RelayMachineChoice } from '@adea-ai/api-client/relay-machines'
+import type { SyncedLibrary } from '@adea-ai/api-client/synced-library'
 import { createSignal } from 'solid-js'
 
 /**
@@ -16,6 +17,7 @@ export type MachineSelection = Readonly<{
 }>
 
 const [chosen, setChosen] = createSignal<Readonly<Record<string, string | null>>>({})
+const [libraries, setLibraries] = createSignal<Readonly<Record<string, SyncedLibrary>>>({})
 const [selections, setSelections] = createSignal<Readonly<Record<string, MachineSelection>>>({})
 
 function stored(workspaceId: string): string | null {
@@ -50,6 +52,22 @@ export function machineSelection(workspaceId: string): MachineSelection | undefi
 
 export function publishMachineSelection(workspaceId: string, selection: MachineSelection): void {
   setSelections((current) => ({ ...current, [workspaceId]: selection }))
+}
+
+/**
+ * This browser's reader of the workspace's encrypted sync log, once its relay is approved. Reactive,
+ * so Agent view's Synced section opens when the approval lands.
+ */
+export function syncedLibrary(workspaceId: string): SyncedLibrary | undefined {
+  return libraries()[workspaceId]
+}
+
+export function publishSyncedLibrary(workspaceId: string, library: SyncedLibrary | null): void {
+  setLibraries((current) => {
+    if (library) return { ...current, [workspaceId]: library }
+    const { [workspaceId]: _removed, ...rest } = current
+    return rest
+  })
 }
 
 /** "Desk · last seen 5 min ago": how long ago a machine was seen, in plain words. */

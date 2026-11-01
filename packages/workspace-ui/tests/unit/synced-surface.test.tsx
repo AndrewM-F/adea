@@ -1,0 +1,240 @@
+// Agent view's Synced section, driven through a fake library the way a person uses it: tabs with
+// counts, rows with who wrote them, a preview that opens from sealed copies, a download, and a
+// plain note for each state the log can be in. The DOM is registered before the component loads
+// because Solid's browser build decides what it is when it is imported.
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
+import { GlobalRegistrator } from '@happy-dom/global-registrator'
+import type { RelayMachine } from '@adea-ai/api-client/relay-machines'
+import type {
+  SyncedContent,
+  SyncedItem,
+  SyncedLibrary,
+  SyncedSnapshot,
+} from '@adea-ai/api-client/synced-library'
+
+GlobalRegistrator.register()
+
+const { render } = await import('solid-js/web')
+const { SyncedSurface } = await import('../../src/synced-surface')
+
+const disposers: Array<() => void> = []
+
+afterEach(() => {
+  for (const dispose of disposers.splice(0)) dispose()
+  document.body.innerHTML = ''
+})
+
+afterAll(async () => {
+  await GlobalRegistrator.unregister()
+})
+
+async function waitFor(check: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 5_000
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`the section never showed ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+const text = () => document.body.textContent ?? ''
+const button = (label: string) =>
+  [...document.querySelectorAll('button')].find((node) => node.textContent?.includes(label))
+
+function deferred<T>() {
+  const gate: { promise?: Promise<T>; resolve: (value: T) => void } = { resolve: () => undefined }
+  gate.promise = new Promise<T>((done) => {
+    gate.resolve = done
+  })
+  return gate as { promise: Promise<T>; resolve: (value: T) => void }
+}
+
+const item = (id: string, over: Partial<SyncedItem> = {}): SyncedItem => ({
+  id,
+  kind: 'files',
+  name: `${id}.md`,
+  size: 2100,
+  modifiedAt: new Date().toISOString(),
+  authorKeyId: 'k-mac',
+  conflict: false,
+  object: { objectId: id, dataKey: {} as never, plaintextSha256: 'a'.repeat(64) },
+  ...over,
+})
+
+const machines: RelayMachine[] = [
+  {
+    runtimeNodeId: 'n1',
+    deviceId: 'rnr_mac',
+    name: 'MacBook Pro',
+    primary: true,
+    state: 'offline',
+    lastSeenAt: null,
+  },
+]
+
+function snapshot(over: Partial<SyncedSnapshot> = {}): SyncedSnapshot {
+  return {
+    items: [
+      item('plan', { folder: 'Plans' }),
+      item('plan-copy', { name: 'plan (conflict 2026-11-01).md', conflict: true }),
+      item('chat', { kind: 'sessions', name: 'Octy: plan the Q3 launch' }),
+      item('mine', { authorKeyId: 'k-me' }),
+    ],
+    waitingForKey: false,
+    rejected: 0,
+    lastWrite: { 'k-mac': new Date(Date.now() - 120_000).toISOString() },
+    authors: { 'k-mac': { kind: 'device', deviceId: 'rnr_mac' }, 'k-me': { kind: 'session' } },
+    selfKeyId: 'k-me',
+    usage: { usedBytes: 2.4e9, quotaBytes: 10e9 },
+    ...over,
+  }
+}
+
+function fakeLibrary(
+  refresh: () => Promise<SyncedSnapshot>,
+  content: SyncedContent = { kind: 'text', text: '## Q3 plan', truncated: false }
+) {
+  const calls: string[] = []
+  const library = {
+    async refresh() {
+      calls.push('refresh')
+      return refresh()
+    },
+    async open(opened: SyncedItem) {
+      calls.push(`open:${opened.id}`)
+      return content
+    },
+    async download(opened: SyncedItem) {
+      calls.push(`download:${opened.id}`)
+      return new Uint8Array([1, 2, 3])
+    },
+  } as unknown as SyncedLibrary
+  return { library, calls }
+}
+
+function mount(library: SyncedLibrary | undefined, list: readonly RelayMachine[] = machines) {
+  disposers.push(
+    render(
+      () => <SyncedSurface library={library} machines={list} refreshMs={3_600_000} />,
+      document.body
+    )
+  )
+}
+
+describe('Synced section', () => {
+  test('lists files with counts, who wrote them and a conflict copy, and says every machine is off', async () => {
+    mount(fakeLibrary(async () => snapshot()).library)
+    await waitFor(() => text().includes('plan.md'), 'the files')
+    expect(text()).toContain('Files')
+    expect(text()).toContain('Session history')
+    const tabs = [...document.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)
+    expect(tabs).toEqual(['Files3', 'Artifacts0', 'Session history1'])
+    expect(text()).toContain('MacBook Pro')
+    expect(text()).toContain('This browser')
+    expect(text()).toContain('Conflict copy')
+    expect(text()).toContain('Every machine is offline. Everything below still opens here.')
+    expect(text()).toContain('2.4 GB of 10 GB used')
+    expect(text()).toContain('Adea stores only encrypted copies.')
+  })
+
+  test('opening a row previews it from the sealed copy, and Download saves the whole item', async () => {
+    const fake = fakeLibrary(async () => snapshot())
+    mount(fake.library)
+    await waitFor(() => button('plan.md') !== undefined, 'the rows')
+    button('plan.md')!.click()
+    await waitFor(() => text().includes('## Q3 plan'), 'the preview')
+    expect(fake.calls).toContain('open:plan')
+    const created: Blob[] = []
+    const realCreate = URL.createObjectURL
+    URL.createObjectURL = (blob) => {
+      created.push(blob as Blob)
+      return 'blob:test'
+    }
+    try {
+      button('Download')!.click()
+      await waitFor(() => fake.calls.includes('download:plan'), 'the download')
+      await waitFor(() => created.length === 1, 'the saved file')
+      // Saved as an opaque file: never navigated to or rendered by the page.
+      expect(created[0]?.type).toBe('application/octet-stream')
+    } finally {
+      URL.createObjectURL = realCreate
+    }
+  })
+
+  test('a file that cannot be previewed says so and still downloads', async () => {
+    mount(
+      fakeLibrary(async () => snapshot(), {
+        kind: 'download',
+        bytes: new Uint8Array([1]),
+        contentType: 'application/zip',
+      }).library
+    )
+    await waitFor(() => button('plan.md') !== undefined, 'the rows')
+    button('plan.md')!.click()
+    await waitFor(() => text().includes('can’t be previewed'), 'the note')
+    expect(button('Download')).toBeDefined()
+  })
+
+  test('an item that cannot be opened offers Try again', async () => {
+    const fake = fakeLibrary(async () => snapshot())
+    let failing = true
+    ;(fake.library as unknown as { open: (i: SyncedItem) => Promise<SyncedContent> }).open =
+      async () => {
+        if (failing) throw new Error('offline')
+        return { kind: 'text', text: 'back', truncated: false }
+      }
+    mount(fake.library)
+    await waitFor(() => button('plan.md') !== undefined, 'the rows')
+    button('plan.md')!.click()
+    await waitFor(() => text().includes('couldn’t be opened'), 'the failure')
+    failing = false
+    button('Try again')!.click()
+    await waitFor(() => text().includes('back'), 'the retried preview')
+  })
+
+  test('waiting for a key pauses newer items and keeps the older ones', async () => {
+    mount(fakeLibrary(async () => snapshot({ waitingForKey: true })).library, [])
+    await waitFor(() => text().includes('Waiting for a key from the main machine'), 'the note')
+    expect(text()).toContain('Items from before it still open.')
+    expect(text()).toContain('plan.md')
+  })
+
+  test('a browser that is not approved has nothing to read and says how to get access', () => {
+    mount(undefined)
+    expect(text()).toContain('Browser not approved yet')
+    expect(text()).toContain('Approve this browser on your main machine')
+    expect(button('Refresh')).toBeUndefined()
+  })
+
+  test('a failed read says so, offers Try again, and keeps what the last read showed', async () => {
+    let fail = false
+    const fake = fakeLibrary(async () => {
+      if (fail) throw new Error('network')
+      return snapshot()
+    })
+    mount(fake.library)
+    await waitFor(() => text().includes('plan.md'), 'the first read')
+    fail = true
+    button('Refresh')!.click()
+    await waitFor(() => text().includes('Could not read the log'), 'the failure')
+    // The items from the last good read are still there to open.
+    expect(text()).toContain('plan.md')
+    fail = false
+    button('Try again')!.click()
+    await waitFor(() => !text().includes('Could not read the log'), 'the recovery')
+  })
+
+  test('an empty tab says what will appear there', async () => {
+    mount(fakeLibrary(async () => snapshot({ items: [] })).library)
+    await waitFor(() => text().includes('No files yet'), 'the empty state')
+    expect(text()).toContain('appears on all your devices')
+  })
+
+  test('the first read shows a loading state and no stale items', async () => {
+    const gate = deferred<SyncedSnapshot>()
+    mount(fakeLibrary(() => gate.promise).library)
+    expect(text()).toContain('Opening synced items…')
+    expect(text()).not.toContain('plan.md')
+    gate.resolve(snapshot())
+    await waitFor(() => text().includes('plan.md'), 'the items')
+  })
+})

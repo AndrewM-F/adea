@@ -3,7 +3,12 @@ import { useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createSignal, on, onCleanup } from 'solid-js'
 
 import type { connectMachine, readMachineSelection } from './machine-relay'
-import { chosenMachine, machineSelection, publishMachineSelection } from './machine-selection'
+import {
+  chosenMachine,
+  machineSelection,
+  publishMachineSelection,
+  publishSyncedLibrary,
+} from './machine-selection'
 
 /** How often presence is read again for the machine picker and the map's machine state. */
 const MACHINE_PRESENCE_MS = 30_000
@@ -76,18 +81,18 @@ export function createMachineConnection(options: {
       ],
       ([workspaceId, userId, chosenDeviceId]) => {
         if (!workspaceId || !userId) return
-        void connect({
-          client: options.client,
-          workspaceId,
-          chosenDeviceId,
-          canManage: async () =>
-            (await import('./project-share-model')).canManageSharing(
-              (await options.client.listWorkspaceMembers(workspaceId)).members,
-              userId
-            ),
-        })
+        const canManage = async () =>
+          (await import('./project-share-model')).canManageSharing(
+            (await options.client.listWorkspaceMembers(workspaceId)).members,
+            userId
+          )
+        void connect({ client: options.client, workspaceId, chosenDeviceId, canManage })
           .then((connection) => {
-            publishMachineSelection(workspaceId, connection)
+            publishMachineSelection(workspaceId, {
+              machines: connection.machines,
+              choice: connection.choice,
+            })
+            publishSyncedLibrary(workspaceId, connection.synced)
             if (connection.historyOpens)
               void queryClient.invalidateQueries({
                 queryKey: ['workspaces', workspaceId, 'channels'],

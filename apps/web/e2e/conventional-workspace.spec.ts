@@ -1463,6 +1463,28 @@ test('connects newly created group conversations to their canonical views', asyn
   ).toBeVisible()
 })
 
+test('Synced opens from the sidebar, says an unapproved browser has nothing to read, and survives a reload', async ({
+  page,
+}) => {
+  await mockConnectedWorkspace(page)
+  await page.goto('/')
+  const main = page.locator('#workspace-main')
+
+  await page.getByRole('button', { name: 'Synced', exact: true }).click()
+  await expect(main.getByRole('heading', { name: 'Synced', exact: true })).toBeVisible()
+  // This browser never trusted a main machine: no key, no request, and a plain way forward.
+  await expect(main.getByText('Browser not approved yet')).toBeVisible()
+  await expect(main.getByText('Approve this browser on your main machine')).toBeVisible()
+  await expect(main.getByRole('button', { name: 'Refresh' })).toHaveCount(0)
+
+  await page.reload()
+  await expect(main.getByRole('heading', { name: 'Synced', exact: true })).toBeVisible()
+
+  // Opening a conversation leaves the section.
+  await page.getByRole('button', { name: 'Agents', exact: true }).click()
+  await expect(main.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible()
+})
+
 test('the production New group dialog does not carry its draft into another workspace', async ({
   page,
 }) => {

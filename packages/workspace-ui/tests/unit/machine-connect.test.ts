@@ -35,6 +35,14 @@ function client(
         ),
       useMachineContent: (workspaceId: string, content: unknown) =>
         routed.push(content ? `content:${workspaceId}` : 'content:adea'),
+      // The synced library reads the sync route as this client; nothing here calls it.
+      syncTransport: () => ({
+        fetch: async () => {
+          throw new Error('no network in this test')
+        },
+        baseUrl: 'https://adea.test',
+        authHeaders: () => ({}),
+      }),
     } as unknown as AgentHqApiClient,
   }
 }
@@ -82,6 +90,8 @@ test('an approved browser runs lead turns and model connections on its main mach
     session: session('approved'),
   })
   expect(connected.historyOpens).toBe(true)
+  // Synced items open from the sync log with this session's own key, whichever machine serves.
+  expect(typeof connected.synced?.refresh).toBe('function')
   expect(connected.choice).toMatchObject({
     reason: 'primary',
     machine: { deviceId: primaryDeviceId },
@@ -103,7 +113,7 @@ test('without approval, the workspace stays on Adea and opens nothing', async ()
       canManage: async () => true,
       session: session('pending'),
     })
-  ).toEqual({ historyOpens: false, machines: [], choice: null })
+  ).toEqual({ historyOpens: false, machines: [], choice: null, synced: null })
   expect(pending.routed).toEqual(['models:adea', 'leads:adea', 'events:adea', 'content:adea'])
 })
 

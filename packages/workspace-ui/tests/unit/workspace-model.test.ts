@@ -174,10 +174,10 @@ describe('conventional workspace projection', () => {
   })
 })
 
-describe('conversation order', () => {
-  const at = (latestActivityAt: string) => ({ latestActivityAt })
-  const ids = (channels: readonly ChannelSummary[]) => channels.map((entry) => entry.id)
+const at = (latestActivityAt: string) => ({ latestActivityAt })
+const ids = (channels: readonly ChannelSummary[]) => channels.map((entry) => entry.id)
 
+describe('conversation order', () => {
   test('newest activity first, quiet and unknown conversations last in the given order', () => {
     const channels = [
       channel('quiet-a', 'group'),

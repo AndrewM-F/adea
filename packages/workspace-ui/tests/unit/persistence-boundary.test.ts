@@ -30,6 +30,13 @@ test('a legacy blob missing newer fields still restores what it has', () => {
   expect(validatePersistedState(legacy)).toEqual(legacy)
 })
 
+test('the Synced section restores as the open surface', () => {
+  expect(validatePersistedState({ ...blob, activeSurface: 'synced' })).toEqual({
+    ...blob,
+    activeSurface: 'synced',
+  })
+})
+
 test('a present field of the wrong type rejects the whole blob', () => {
   // Each of these parsed as JSON but would have been merged into the store:
   // a numeric id, a string where a list belongs, a non-object draft map.

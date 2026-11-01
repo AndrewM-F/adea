@@ -17,6 +17,7 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { ArtifactDetail } from './artifact-detail'
 import { ConversationSurface } from './conversation-surface'
 import { createMachineConnection } from './machine-connection'
+import { machineSelection, syncedLibrary } from './machine-selection'
 import { TaskBoardSurface } from './task-board-surface'
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
@@ -51,6 +52,10 @@ function AgentRoster(props: ComponentProps<typeof LazyAgentRoster>) {
     </Suspense>
   )
 }
+// The Synced section opens sealed files and history, so its code loads only when it is opened.
+const SyncedSurface = lazy(() =>
+  import('./synced-surface').then((module) => ({ default: module.SyncedSurface }))
+)
 const ModalDialog = lazy(() =>
   import('@adea-ai/ui/components/ui/modal-dialog').then((module) => ({
     default: module.ModalDialog,
@@ -115,7 +120,7 @@ export function ConventionalWorkspaceShell(props: {
   const [sessionNoticeDismissed, setSessionNoticeDismissed] = createSignal(false)
   const chatSurface = useWorkspaceState((state) => state.activeSurface)
   const activeSurface = () => (props.taskBoardOnly ? 'tasks' : chatSurface())
-  const setSurface = (surface: 'agents' | 'conversation' | 'tasks') => {
+  const setSurface = (surface: 'agents' | 'conversation' | 'synced' | 'tasks') => {
     if (props.taskBoardOnly && surface === 'tasks') return
     if (surface === 'tasks' && props.onOpenTaskBoard) {
       props.onOpenTaskBoard()
@@ -402,6 +407,10 @@ export function ConventionalWorkspaceShell(props: {
                   setSelectedArtifactId(null)
                   setSurface('agents')
                 }}
+                onOpenSynced={() => {
+                  setSelectedArtifactId(null)
+                  setSurface('synced')
+                }}
                 onMarkAllRead={() => controller.readStateActions.markAllRead()}
                 onChannelIntent={prefetchChannelMessages}
                 onSelectChannel={(channelId) => selectChannel(channelId)}
@@ -464,33 +473,47 @@ export function ConventionalWorkspaceShell(props: {
                         <Show
                           when={activeSurface() === 'agents'}
                           fallback={
-                            <TaskBoardSurface
-                              agents={controller.agents}
-                              busy={controller.taskBusy}
-                              onArchive={controller.taskActions.archive}
-                              onAssign={controller.taskActions.assign}
-                              onCancel={controller.taskActions.cancel}
-                              onComplete={controller.taskActions.complete}
-                              onCreate={controller.taskActions.create}
-                              onDependencies={controller.taskActions.dependencies}
-                              onMoveProject={controller.taskActions.moveProject}
-                              onUpdate={controller.taskActions.update}
-                              onOpenConversation={(task) =>
-                                void controller.taskActions
-                                  .openConversation(task)
-                                  .then(() => setSurface('conversation'))
+                            <Show
+                              when={activeSurface() === 'synced'}
+                              fallback={
+                                <TaskBoardSurface
+                                  agents={controller.agents}
+                                  busy={controller.taskBusy}
+                                  onArchive={controller.taskActions.archive}
+                                  onAssign={controller.taskActions.assign}
+                                  onCancel={controller.taskActions.cancel}
+                                  onComplete={controller.taskActions.complete}
+                                  onCreate={controller.taskActions.create}
+                                  onDependencies={controller.taskActions.dependencies}
+                                  onMoveProject={controller.taskActions.moveProject}
+                                  onUpdate={controller.taskActions.update}
+                                  onOpenConversation={(task) =>
+                                    void controller.taskActions
+                                      .openConversation(task)
+                                      .then(() => setSurface('conversation'))
+                                  }
+                                  onQueue={controller.taskActions.queue}
+                                  onReview={controller.taskActions.review}
+                                  onSelect={(taskId) =>
+                                    workspaceStore.getState().setSelectedTaskId(taskId)
+                                  }
+                                  onStart={controller.taskActions.start}
+                                  privateContent={services()?.privateContent}
+                                  projects={controller.projects}
+                                  selectedTaskId={selectedTaskId()}
+                                  tasks={controller.tasks}
+                                />
                               }
-                              onQueue={controller.taskActions.queue}
-                              onReview={controller.taskActions.review}
-                              onSelect={(taskId) =>
-                                workspaceStore.getState().setSelectedTaskId(taskId)
-                              }
-                              onStart={controller.taskActions.start}
-                              privateContent={services()?.privateContent}
-                              projects={controller.projects}
-                              selectedTaskId={selectedTaskId()}
-                              tasks={controller.tasks}
-                            />
+                            >
+                              <Suspense fallback={<WorkspaceSkeleton label="Opening Synced" />}>
+                                <SyncedSurface
+                                  library={syncedLibrary(controller.workspaceId!)}
+                                  machines={
+                                    machineSelection(controller.workspaceId!)?.machines ?? []
+                                  }
+                                />
+                              </Suspense>
+                            </Show>
                           }
                         >
                           <AgentRoster
