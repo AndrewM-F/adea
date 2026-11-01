@@ -1,15 +1,42 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { readMigrationFiles } from 'drizzle-orm/migrator'
 import type postgres from 'postgres'
 
-/** Apply canonical files inside an operator-provisioned schema without database CREATE. */
+/**
+ * How many migrations the folder's journal lists up to and including `tag`. The tag must be a
+ * journal tag exactly (`0072_device_lead_profile_pin`): a number, a prefix or a typo is refused
+ * rather than guessed, so an operator can never stop somewhere unintended.
+ */
+export function migrationCountThrough(migrationsFolder: string, tag: string): number {
+  const journal = JSON.parse(readFileSync(join(migrationsFolder, 'meta', '_journal.json'), 'utf8'))
+  const tags: unknown[] = Array.isArray(journal?.entries)
+    ? journal.entries.map((entry: { tag?: unknown }) => entry.tag)
+    : []
+  const index = tags.indexOf(tag)
+  if (index < 0) throw new Error('Migration target is not a tag in the migration journal')
+  return index + 1
+}
+
+/**
+ * Apply canonical files inside an operator-provisioned schema without database CREATE. With
+ * `throughTag`, apply only up to and including that journal tag; the default is every pending
+ * migration. A database already past the tag is refused like any history that is not the
+ * canonical prefix: nothing is ever un-applied.
+ */
 export async function migrateOwnedSchema(
   client: postgres.Sql,
   migrationsFolder: string,
   schema: 'app' | 'drizzle',
-  requireExistingSchema = true
+  requireExistingSchema = true,
+  throughTag?: string
 ) {
   if (schema !== 'app' && schema !== 'drizzle') throw new Error('Unsupported migration schema')
-  const migrations = readMigrationFiles({ migrationsFolder })
+  const canonical = readMigrationFiles({ migrationsFolder })
+  const migrations =
+    throughTag === undefined
+      ? canonical
+      : canonical.slice(0, migrationCountThrough(migrationsFolder, throughTag))
   const identifier = `"${schema}"`
   if (!requireExistingSchema) await client.unsafe(`CREATE SCHEMA IF NOT EXISTS ${identifier}`)
   const owners = await client<{ owned: boolean }[]>`
