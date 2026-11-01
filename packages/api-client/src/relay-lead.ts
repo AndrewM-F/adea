@@ -31,6 +31,8 @@ export type RelayLeadIntent = Readonly<{
   profileVersion: string
   profileRevision: number
   requestedModelSelections?: unknown
+  /** The composer's Mode: `customize` when the turn carries model picks, `auto` otherwise. */
+  decisionMode: 'auto' | 'customize'
 }>
 
 /** One relayed answer as Adea records it: the operation it answers, any child, and its attestation. */

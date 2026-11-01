@@ -72,6 +72,9 @@ test('stored requested role references enter the evidence and its scope binding'
   const original = leadIntentEvidence(product, 300_000, now)
   const explicit = leadIntentEvidence({ ...product, requestedModelSelections }, 300_000, now)
   expect(explicit?.requestedModelSelections).toEqual(requestedModelSelections)
+  // Model picks mean the composer was in Customize; without them it was Auto.
+  expect(explicit?.decisionMode).toBe('customize')
+  expect(leadIntentEvidence(product, 300_000, now)?.decisionMode).toBe('auto')
   expect(explicit?.scopeRef).not.toBe(original?.scopeRef)
   expect(explicit?.expiresAt).toBe(original?.expiresAt)
 })

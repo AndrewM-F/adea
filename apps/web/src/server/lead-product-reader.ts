@@ -121,5 +121,8 @@ export function leadIntentEvidence(
     ...(product.requestedModelSelections
       ? { requestedModelSelections: product.requestedModelSelections }
       : {}),
+    // The composer's Mode. Auto sends no model pins and Customize sends them, so the turn's own
+    // selections say which mode it was composed in; the machine's decision layer enforces it.
+    decisionMode: product.requestedModelSelections ? ('customize' as const) : ('auto' as const),
   }
 }
