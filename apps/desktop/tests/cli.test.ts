@@ -715,6 +715,7 @@ describe('adea serve', () => {
 
   test('says what the operator can do for each status', () => {
     expect(serveStatusLine('pairing_revoked')).toContain('revoked')
+    expect(serveStatusLine('pairing_update_required')).toContain('update')
     expect(serveStatusLine('pairing_unreachable')).toContain('retrying')
     expect(serveStatusLine('idle')).toContain('adea login')
   })

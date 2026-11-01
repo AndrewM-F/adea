@@ -33,7 +33,9 @@ export type PiDevicePairing = Readonly<{
 }>
 
 export class PiDevicePairingError extends Error {
-  constructor(readonly code: 'unreachable' | 'refused' | 'revoked' | 'malformed') {
+  constructor(
+    readonly code: 'unreachable' | 'refused' | 'revoked' | 'malformed' | 'update_required'
+  ) {
     super(`PI_DEVICE_PAIRING_${code.toUpperCase()}`)
   }
 }
@@ -75,7 +77,9 @@ export async function pairPiDevice(
     const json: unknown = await response.json().catch(() => null)
     if (!response.ok) {
       const code = (json as { code?: unknown } | null)?.code
-      throw new PiDevicePairingError(code === 'revoked' ? 'revoked' : 'refused')
+      throw new PiDevicePairingError(
+        code === 'revoked' ? 'revoked' : code === 'update_required' ? 'update_required' : 'refused'
+      )
     }
     if (!json || typeof json !== 'object') throw new PiDevicePairingError('malformed')
     return json as Record<string, unknown>

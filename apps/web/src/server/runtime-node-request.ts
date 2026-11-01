@@ -183,3 +183,31 @@ export function parseRuntimeNodeChallengeRequest(body: unknown) {
   if (!kind) return null
   return { kind }
 }
+
+/**
+ * The oldest desktop build that may pair as a device. Earlier builds predate the end-to-end relay
+ * and the sealed history, so a machine running one would pair and then fail on every request.
+ */
+export const MINIMUM_DEVICE_SOFTWARE_VERSION = '0.112.0'
+
+function versionCore(version: string): readonly [number, number, number] | null {
+  const match = /^v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:[-+][0-9A-Za-z.+-]*)?$/.exec(version.trim())
+  return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null
+}
+
+/**
+ * Whether a device's reported version meets the minimum. Only major.minor.patch is compared, so a
+ * dev build of the minimum version (0.112.0-dev.3) passes; a version that cannot be read does not.
+ */
+export function deviceSoftwareVersionSupported(
+  softwareVersion: string,
+  minimum: string = MINIMUM_DEVICE_SOFTWARE_VERSION
+): boolean {
+  const have = versionCore(softwareVersion)
+  const need = versionCore(minimum)
+  if (!have || !need) return false
+  for (let index = 0; index < 3; index += 1) {
+    if (have[index]! !== need[index]!) return have[index]! > need[index]!
+  }
+  return true
+}

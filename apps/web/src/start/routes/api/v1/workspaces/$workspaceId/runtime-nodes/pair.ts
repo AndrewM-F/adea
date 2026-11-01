@@ -15,7 +15,11 @@ import {
   handleDesktopWorkspacePreflight,
   withDesktopWorkspaceCors,
 } from '../../../../../../../server/desktop-workspace'
-import { parseRuntimeNodeRegistration } from '../../../../../../../server/runtime-node-request'
+import {
+  deviceSoftwareVersionSupported,
+  MINIMUM_DEVICE_SOFTWARE_VERSION,
+  parseRuntimeNodeRegistration,
+} from '../../../../../../../server/runtime-node-request'
 import { verifyRuntimeNodeProof } from '../../../../../../../server/runtime-node-proof'
 import { authorizeWorkspace } from '../../../../../../../server/workspace-authorization'
 import { resolveWorkspacePrincipal } from '../../../../../../../server/workspace-principal'
@@ -70,6 +74,20 @@ async function post(request: Request, { params }: { params: { workspaceId: strin
   }
   const parsed = parseRuntimeNodeRegistration(body)
   if (!parsed) return workspaceInvalidRequestResponse(request)
+  // An older build is told to update before it pairs, not left to fail on its first request.
+  if (!deviceSoftwareVersionSupported(parsed.softwareVersion)) {
+    return withDesktopWorkspaceCors(
+      Response.json(
+        {
+          code: 'update_required',
+          minimumVersion: MINIMUM_DEVICE_SOFTWARE_VERSION,
+          message: `This machine runs Adea ${parsed.softwareVersion}. Update to ${MINIMUM_DEVICE_SOFTWARE_VERSION} or newer to connect it.`,
+        },
+        { status: 426 }
+      ),
+      request
+    )
+  }
 
   const database = applicationDatabase()
   const challenge = await findRuntimeNodeChallenge(database, {

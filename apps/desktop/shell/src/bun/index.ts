@@ -867,6 +867,10 @@ const piDevice = createPiDeviceManager({
       console.error(
         "desktop shell: this machine's Pi host is up but not ready; its requests are refused until it is"
       )
+    else if (status === 'pairing_update_required')
+      console.error(
+        "desktop shell: this machine's Adea version is too old for the workspace; update the app to connect it"
+      )
     else if (status !== 'idle' && status !== 'running' && status !== 'host_starting')
       console.error(`desktop shell: this machine's Pi host is not running (${status})`)
   },
