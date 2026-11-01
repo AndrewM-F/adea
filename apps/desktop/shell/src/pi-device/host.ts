@@ -29,6 +29,9 @@ export const PI_HOST_READY_RECHECK_MS = 10_000
 const READY_PROBE_MS = [100, 250, 500, 1_000, 2_000, 5_000] as const
 const READY_PROBE_TIMEOUT_MS = 2_000
 
+/** The machine kinds the Pi host's decision layer knows. */
+export type PiHostMachine = 'desktop' | 'vps'
+
 export type PiHostBundle = Readonly<{ path: string; sha256: string }>
 
 /** True only when the file on disk is exactly the pinned bundle. */
@@ -47,6 +50,11 @@ export function piHostEnvironment(
     port: number
     pairing: PiDevicePairing
     localServicePublicKey: string
+    /**
+     * What this machine is: the desktop app, or a headless `adea serve` machine (a VPS). The host
+     * requires it, and the decision layer resolves a turn onto it. Defaults to the desktop.
+     */
+    machine?: PiHostMachine
     /** The Cortana add-on's lane for this workspace, while the add-on runs. */
     cortana?: CortanaWorkspaceAccess
     inherited?: Record<string, string | undefined>
@@ -55,8 +63,7 @@ export function piHostEnvironment(
   const { pairing, cortana } = input
   return buildComponentEnv(input.inherited ?? (process.env as Record<string, string | undefined>), {
     PI_DURABLE_HOSTED: '1',
-    // This machine is a desktop; the host requires the machine kind.
-    PI_HOST_MACHINE: 'desktop',
+    PI_HOST_MACHINE: input.machine ?? 'desktop',
     PI_HOST_INITIALIZE_STATE: '1',
     PI_HOST_SECRETS_STDIN: '1',
     CONTROL_PLANE_DATA_DIR: input.dataDir,
@@ -242,6 +249,8 @@ export function startPiHost(
     port: number
     pairing: PiDevicePairing
     identity: PiDeviceIdentity
+    /** The kind of machine this host runs on; the desktop unless a headless machine says so. */
+    machine?: PiHostMachine
     /** The Cortana add-on's lane for this workspace, while the add-on runs. */
     cortana?: CortanaWorkspaceAccess
     /** The executable that runs the bundle; the shell's own Bun by default. */

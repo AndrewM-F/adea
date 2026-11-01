@@ -22,6 +22,7 @@ import {
   verifyPiHostBundle,
   type PiHostBundle,
   type PiHostHandle,
+  type PiHostMachine,
   type PiHostState,
 } from './host'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
@@ -85,6 +86,12 @@ export const RELAY_APPROVAL_POLL_MS = 5_000
 export const RELAY_ENROLLMENT_POLL_MS = 10_000
 /** How often the primary device checks for members who left, to revoke their keys. */
 export const RELAY_MEMBERSHIP_POLL_MS = 60_000
+/**
+ * How often a running machine asks Adea again whether it may still pair. A machine that was
+ * current when it started stops serving once the minimum version passes it, or once it is revoked,
+ * without waiting for a restart. An unreachable answer never stops it.
+ */
+export const PAIRING_RECHECK_MS = 60 * 60_000
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
@@ -101,6 +108,9 @@ export function createPiDeviceManager(
     platform: string
     softwareVersion: string
     port?: number
+    /** What this machine is; the desktop unless a headless `adea serve` machine says `vps`. */
+    machine?: PiHostMachine
+    now?: () => number
     /**
      * The Cortana add-on's lane for a workspace while the add-on runs. The host is pointed at it
      * and given its agent token; a change of either restarts the host on the next reconcile.
@@ -154,6 +164,7 @@ export function createPiDeviceManager(
   stop(): void
 } {
   const port = options.port ?? PI_HOST_DEFAULT_PORT
+  const now = options.now ?? Date.now
   const startHost = options.start?.host ?? startPiHost
   const startRelay = options.start?.relay ?? startPiDeviceRelay
   const publishKeyring = options.start?.keyring ?? publishPrimaryRelayKeyring
@@ -171,6 +182,7 @@ export function createPiDeviceManager(
         host: PiHostHandle
         state: PiHostState
         keyringInput: Omit<Parameters<typeof startPiDeviceSync>[0], 'dataDir' | 'root'>
+        pairedAt: number
         sync: { root: string; handle: PiDeviceSyncHandle } | undefined
         stop(): void
       }
@@ -209,6 +221,32 @@ export function createPiDeviceManager(
       .map((part) => part ?? '')
       .join('\u0000')
     if (running?.key === key) {
+      if (now() - running.pairedAt >= PAIRING_RECHECK_MS) {
+        try {
+          await pairPiDevice({
+            cloudOrigin: options.cloudOrigin,
+            shellOrigin: options.shellOrigin,
+            session,
+            workspaceId,
+            identity: derivePiDeviceIdentity(loadPiDeviceSeed(options.credentialStore)),
+            displayName: options.displayName,
+            platform: options.platform,
+            softwareVersion: options.softwareVersion,
+            fetchImpl: options.fetchImpl,
+          })
+          running.pairedAt = now()
+        } catch (error) {
+          // Only Adea's own refusals stop a running machine; being offline or a store hiccup
+          // leaves it serving and is checked again on the next reconcile.
+          if (
+            error instanceof PiDevicePairingError &&
+            (error.code === 'update_required' || error.code === 'revoked')
+          ) {
+            stopRunning()
+            return `pairing_${error.code}`
+          }
+        }
+      }
       reconcileSync(running)
       return hostStatus(running)
     }
@@ -253,6 +291,7 @@ export function createPiDeviceManager(
       port,
       pairing,
       identity,
+      ...(options.machine ? { machine: options.machine } : {}),
       ...(cortana ? { cortana } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
       onSpendAlert: (alert) => {
@@ -372,6 +411,7 @@ export function createPiDeviceManager(
       host,
       state: hostState,
       keyringInput,
+      pairedAt: now(),
       sync: undefined,
       stop() {
         clearInterval(enrollment)

@@ -72,7 +72,11 @@ adea serve --name my-vps
 ```
 
 `adea serve` pairs the VPS as a runtime node. The pairing proves possession of the machine's own
-signing key, and sends only public keys and that proof. It then starts the pinned Pi host on
+signing key, and sends only public keys and that proof. Signing in only lets the machine ask. When
+the VPS is not the workspace's primary device, it then asks the primary device to add its key, and
+`adea serve` prints a short one-time code that expires after two minutes (rerun to get a new one). On the primary device
+(the desktop app's prompt, or `adea sessions approve <code>` there), approve only if the code
+matches. Until you do, no browser or phone can send it a command. It starts the pinned Pi host on
 `127.0.0.1` and holds the relay connection. Nothing listens beyond loopback, and no flag widens
 it. Stop it with Ctrl-C once it reports that the Pi agent is running and paired.
 
@@ -103,6 +107,12 @@ adea sessions revoke <code>   # take back an approved session at once (adea serv
 
 ## 7. Update
 
+A VPS that is older than the minimum version Adea accepts (today 0.112.0) is refused when it
+pairs, and a machine that is already running stops serving within an hour of the minimum passing
+it. `adea serve` then says `not serving: this Adea version is too old for the workspace`; run
+`adea update`, reinstall the service (below) and start it again. A machine that cannot reach
+Adea keeps serving until it can.
+
 ```sh
 adea update
 adea service install --name my-vps   # moves the service to the new release
@@ -125,8 +135,4 @@ command also works.
 
 ## Not built yet
 
-- Enrollment approved on the primary device with a one-time code or QR. Today the VPS enrolls with
-  your own sign-in (steps 3 to 5), not with an approval from the primary device (#188).
-- Refusing an outdated host with steps to update it (#188). Until then, keep the CLI current with
-  `adea update`.
 - A container image. The install script is the supported path.

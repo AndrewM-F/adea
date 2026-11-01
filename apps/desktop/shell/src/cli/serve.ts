@@ -242,6 +242,9 @@ export function startServe(options: ServeOptions): ServeHandle {
     readSession: () => liveCliSession(options.store, now()),
     currentWorkspaceId: () => readCliConfig(options.dataDir).workspaceId,
     displayName: options.displayName ?? hostname(),
+    // A headless machine is a VPS to the decision layer, whatever its operating system.
+    machine: 'vps',
+    now,
     platform: `${process.platform}-${process.arch}`,
     softwareVersion: options.softwareVersion,
     port,

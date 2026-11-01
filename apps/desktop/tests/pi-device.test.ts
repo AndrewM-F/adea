@@ -20,6 +20,7 @@ import {
   type PiHostState,
 } from '../shell/src/pi-device/host'
 import {
+  PAIRING_RECHECK_MS,
   PI_HOST_BUNDLE_PIN,
   createPiDeviceManager,
   readPiHostBundlePin,
@@ -883,6 +884,93 @@ describe('Pi device manager', () => {
     state.session = undefined
     expect(await instance.reconcile()).toBe('idle')
     expect(stopped).toEqual(['relay', 'host'])
+  })
+
+  test('a headless machine starts its host as a vps, and the desktop is the default', async () => {
+    const seeded = () => {
+      const store = createInMemoryVaultKeyStore()
+      store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+      return store
+    }
+    const headless = manager({ credentialStore: seeded(), machine: 'vps' })
+    expect(await headless.instance.reconcile()).toBe('running')
+    expect(headless.hostInputs[0]!.machine).toBe('vps')
+    expect(
+      piHostEnvironment({
+        dataDir: '/data/pi',
+        port: 3210,
+        pairing,
+        localServicePublicKey: identity.localServicePublicKey,
+        machine: headless.hostInputs[0]!.machine,
+        inherited: {},
+      }).PI_HOST_MACHINE
+    ).toBe('vps')
+    const desktop = manager({ credentialStore: seeded() })
+    expect(await desktop.instance.reconcile()).toBe('running')
+    expect(desktop.hostInputs[0]!.machine).toBeUndefined()
+    expect(
+      piHostEnvironment({
+        dataDir: '/data/pi',
+        port: 3210,
+        pairing,
+        localServicePublicKey: identity.localServicePublicKey,
+        inherited: {},
+      }).PI_HOST_MACHINE
+    ).toBe('desktop')
+  })
+
+  test('a running machine stops serving when Adea raises the minimum version or revokes it, and not when offline', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    let clock = 1_000_000
+    let answer: 'ok' | 'outdated' | 'revoked' | 'offline' = 'ok'
+    let pairCalls = 0
+    const { instance, stopped } = manager({
+      credentialStore: store,
+      now: () => clock,
+      fetchImpl: (async (url: string) => {
+        if (url.endsWith('/runtime-nodes')) return pairingFetch(url)
+        pairCalls += 1
+        if (answer === 'offline') throw new TypeError('network down')
+        if (answer === 'outdated')
+          return Response.json(
+            { code: 'update_required', minimumVersion: '0.200.0' },
+            { status: 426 }
+          )
+        if (answer === 'revoked') return Response.json({ code: 'revoked' }, { status: 403 })
+        return pairingFetch(url)
+      }) as unknown as typeof fetch,
+    })
+    expect(await instance.reconcile()).toBe('running')
+    expect(pairCalls).toBe(1)
+    // Within the hour nothing is asked again.
+    clock += PAIRING_RECHECK_MS - 1
+    expect(await instance.reconcile()).toBe('running')
+    expect(pairCalls).toBe(1)
+    // Adea unreachable: keep serving.
+    answer = 'offline'
+    clock += 1
+    expect(await instance.reconcile()).toBe('running')
+    expect(pairCalls).toBe(2)
+    expect(stopped).toEqual([])
+    // Back online and still current: the window restarts.
+    answer = 'ok'
+    expect(await instance.reconcile()).toBe('running')
+    expect(pairCalls).toBe(3)
+    expect(await instance.reconcile()).toBe('running')
+    expect(pairCalls).toBe(3)
+    // A minimum version above this build refuses it at the next check.
+    answer = 'outdated'
+    clock += PAIRING_RECHECK_MS
+    expect(await instance.reconcile()).toBe('pairing_update_required')
+    expect(stopped).toEqual(['relay', 'host'])
+    // A revoked machine is stopped the same way.
+    answer = 'ok'
+    expect(await instance.reconcile()).toBe('running')
+    answer = 'revoked'
+    clock += PAIRING_RECHECK_MS
+    expect(await instance.reconcile()).toBe('pairing_revoked')
+    expect(stopped).toEqual(['relay', 'host', 'relay', 'host'])
   })
 
   test('a machine the primary has not signed in asks for approval once and says the code', async () => {

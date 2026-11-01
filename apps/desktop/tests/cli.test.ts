@@ -617,6 +617,8 @@ describe('adea serve', () => {
     }
     const named = await serveWith('/opt/adea/lib/bun')
     expect(named).toHaveLength(1)
+    // A headless machine is a VPS to the host's decision layer, not a desktop.
+    expect(named[0]!.machine).toBe('vps')
     expect(named[0]!.runtime).toBe('/opt/adea/lib/bun')
     const plain = await serveWith(undefined)
     expect(plain).toHaveLength(1)
