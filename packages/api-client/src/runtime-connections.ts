@@ -38,7 +38,7 @@ export type ApiRuntimeConnection = Readonly<{
   id: string
   runtimeDefinitionId: string
   family: string
-  connectionType: 'managed_cloud' | 'managed_local' | 'external_local'
+  connectionType: 'managed_local' | 'external_local'
   location: 'local_device'
   status: 'available' | 'degraded' | 'unavailable' | 'revoked'
   node: Readonly<{
