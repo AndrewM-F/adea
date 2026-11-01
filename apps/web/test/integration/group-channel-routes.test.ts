@@ -142,6 +142,7 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
   let channelsRoute: RouteModule
   let messagesRoute: RouteModule
   let participantsRoute: RouteModule
+  let readStateRoute: RouteModule
   let messageByIdRoute: RouteModule
 
   beforeAll(async () => {
@@ -153,6 +154,9 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
     ).Route as unknown as RouteModule
     participantsRoute = (
       await import('../../src/start/routes/api/v1/workspaces/$workspaceId/channels/$channelId/participants')
+    ).Route as unknown as RouteModule
+    readStateRoute = (
+      await import('../../src/start/routes/api/v1/workspaces/$workspaceId/read-state')
     ).Route as unknown as RouteModule
     messageByIdRoute = (
       await import('../../src/start/routes/api/v1/workspaces/$workspaceId/messages/$messageId')
@@ -556,6 +560,85 @@ describe.skipIf(!connectionUrl)('grant-gated group channels: product routes', ()
       { as: f.member }
     )
     expect(member.status).toBe(404)
+  })
+
+  test('one member-scoped list serves 1:1 and group conversations with unread; a non-member is denied on each', async () => {
+    const f = await fixture()
+    const agent = await createAgent(connection.db, f.workspace.id, f.owner, {
+      name: 'Octy',
+      profileId: `prf_${'0'.repeat(25)}4`,
+      profileVersion: `pfv_${'0'.repeat(25)}4`,
+    })
+    const direct = await call(
+      channelsRoute,
+      'POST',
+      `/api/v1/workspaces/${f.workspace.id}/channels`,
+      { workspaceId: f.workspace.id },
+      {
+        as: f.owner,
+        idempotencyKey: `direct-agent:${agent.id}`,
+        body: { kind: 'direct_agent', agentId: agent.id, title: 'Octy' },
+      }
+    )
+    expect(direct.status).toBe(201)
+    const directId = ((await direct.json()) as { channel: { id: string } }).channel.id
+    const { channelId: groupId } = await createGroup(f, { audience: [f.plain] })
+    expect((await postText(f, groupId, f.owner, 'hello group')).status).toBe(201)
+    const list = async (as: UserPrincipalRef) => {
+      const response = await call(
+        channelsRoute,
+        'GET',
+        `/api/v1/workspaces/${f.workspace.id}/channels`,
+        { workspaceId: f.workspace.id },
+        { as }
+      )
+      return response
+    }
+    const kinds = async (as: UserPrincipalRef) => {
+      const response = await list(as)
+      expect(response.status).toBe(200)
+      const body = (await response.json()) as { id: string; kind: string }[]
+      return new Map(body.map((channel) => [channel.id, channel.kind]))
+    }
+    // The owner's one list carries both kinds.
+    const owner = await kinds(f.owner)
+    expect(owner.get(directId)).toBe('direct_agent')
+    expect(owner.get(groupId)).toBe('group')
+    // A granted member lists the group, with its roster; the owner's 1:1 stays the owner's.
+    const granted = await kinds(f.plain)
+    expect(granted.get(groupId)).toBe('group')
+    expect(granted.has(directId)).toBe(false)
+    // Unread follows the same visibility: the granted member has the owner's message unread.
+    const state = await call(
+      readStateRoute,
+      'GET',
+      `/api/v1/workspaces/${f.workspace.id}/read-state`,
+      { workspaceId: f.workspace.id },
+      { as: f.plain }
+    )
+    expect(state.status).toBe(200)
+    const unread = (await state.json()) as { readState: { channelId: string; unread: boolean }[] }
+    expect(unread.readState.find((entry) => entry.channelId === groupId)?.unread).toBe(true)
+    // A workspace member without the group grant lists no group; a non-member lists nothing.
+    expect((await kinds(f.member)).has(groupId)).toBe(false)
+    expect((await list(f.outsider)).status).toBe(404)
+    for (const [id, as] of [
+      [groupId, f.outsider],
+      [directId, f.outsider],
+      [groupId, f.member],
+    ] as const) {
+      const read = await call(
+        messagesRoute,
+        'GET',
+        messagesUrl(f, id),
+        { workspaceId: f.workspace.id, channelId: id },
+        { as }
+      )
+      expect(read.status).toBe(404)
+      expect((await postText(f, id, as, 'no entry')).status).toBe(404)
+    }
+    expect(await countMessages(groupId, 'no entry')).toBe(0)
+    expect(await countMessages(directId, 'no entry')).toBe(0)
   })
 
   test('join point over routes: a newcomer reads nothing before joining and everything after', async () => {
