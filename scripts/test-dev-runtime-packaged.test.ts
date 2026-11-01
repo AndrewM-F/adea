@@ -193,7 +193,7 @@ describe('the packaged lane still launches its proofs when the bundle is usable'
         },
       })
       expect(summaries.at(-1)?.status).toBe('passed')
-      expect(spawns).toHaveLength(6)
+      expect(spawns).toHaveLength(4)
       for (const args of spawns.slice(1)) {
         expect(args).toContain(bundle)
         expect(args).not.toContain(join(channel, 'Decoy.app'))

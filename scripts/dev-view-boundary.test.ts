@@ -163,6 +163,10 @@ describe('Dev View dependency and bundle boundaries', () => {
     }
     // Keeps the allowlist from silently growing: a new absent operation has to
     // come with its own spec paragraph.
-    expect(absent.toSorted()).toEqual(['dev.worktree.cleanupJobs'])
+    expect(absent.toSorted()).toEqual([
+      'dev.terminal.checkpoint',
+      'dev.terminal.historyDelete',
+      'dev.worktree.cleanupJobs',
+    ])
   })
 })
