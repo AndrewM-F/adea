@@ -50,6 +50,7 @@ import {
   type DesktopChatModelHost,
 } from '../lib/desktop-chat-host'
 import { resolveDesktopFirstRun, type DesktopFirstRunWorktree } from '../lib/desktop-first-run-chat'
+import { readCostLatencyPreference } from '@adea-ai/workspace-ui/cost-latency-preference'
 import {
   createDevLaunchDecision,
   launchCustomization,
@@ -419,6 +420,7 @@ export function DevSessionChat(
       model: chatModel,
       conversation: current,
       workspaceId: props.workspaceId,
+      costLatencyPreference: readCostLatencyPreference,
       loadFacts: async () => {
         const { readDirectLaunchModel } = await import('@adea-ai/workspace-ui/direct-session-model')
         const facts = await readLaunchFacts({

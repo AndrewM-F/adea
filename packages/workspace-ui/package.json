@@ -160,6 +160,20 @@
       "import": "./dist/create-workspace-dialogs.js",
       "default": "./dist/create-workspace-dialogs.js"
     },
+    "./cost-latency-preference": {
+      "types": "./dist/cost-latency-preference.d.ts",
+      "solid": "./src/cost-latency-preference.ts",
+      "development": "./src/cost-latency-preference.ts",
+      "import": "./dist/cost-latency-preference.js",
+      "default": "./dist/cost-latency-preference.js"
+    },
+    "./lead-model-ranking": {
+      "types": "./dist/lead-model-ranking.d.ts",
+      "solid": "./src/lead-model-ranking.ts",
+      "development": "./src/lead-model-ranking.ts",
+      "import": "./dist/lead-model-ranking.js",
+      "default": "./dist/lead-model-ranking.js"
+    },
     "./rail-preferences": {
       "types": "./dist/rail-preferences.d.ts",
       "solid": "./src/rail-preferences.ts",

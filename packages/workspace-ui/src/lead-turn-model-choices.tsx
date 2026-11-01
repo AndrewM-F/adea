@@ -4,6 +4,7 @@ import { useModelConnectionsQuery } from '@adea-ai/data/model-connections'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
+import { readCostLatencyPreference, writeCostLatencyPreference } from './cost-latency-preference'
 import {
   COST_LATENCY_PREFERENCES,
   modelCostLatencyHint,
@@ -37,7 +38,13 @@ function LeadTurnModelChoicesForClient(props: {
   const currentInventory = () => (inventory.isFetching ? undefined : settledData(inventory))
   // How the pickers are ordered. It only sorts models the machine already reported as ready; the
   // pick, the workspace defaults and what is admitted do not change with it.
-  const [preference, setPreference] = createSignal<CostLatencyPreference>('balanced')
+  const [preference, setPreferenceSignal] = createSignal<CostLatencyPreference>(
+    readCostLatencyPreference()
+  )
+  const setPreference = (next: CostLatencyPreference) => {
+    setPreferenceSignal(next)
+    writeCostLatencyPreference(next)
+  }
   const models = createMemo(() =>
     rankSelectableModels(projectSelectableModels(currentInventory()), preference())
   )
