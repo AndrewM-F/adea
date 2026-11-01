@@ -33,6 +33,7 @@ import {
 import { pendingLeadApprovals } from './lead-approval-decision'
 import { leadChildJobsRead } from './lead-child-jobs-state'
 import { useLeadTurnEvents } from './lead-turn-events'
+import { createMachineConnection } from './machine-connection'
 import { machineSelection } from './machine-selection'
 import {
   createSceneMapBinding,
@@ -82,6 +83,13 @@ export function VirtualSceneMap(props: {
     )
   }
   const workspaceId = () => workspace()?.id
+  // Virtual view connects the workspace's machine itself, so the map and "Message Octy" work
+  // whichever view this browser opened first.
+  createMachineConnection({
+    client: props.client,
+    workspaceId,
+    userId: () => settledData(bootstrap)?.principal.userId,
+  })
   const channels = useChannelListQuery(props.client, workspaceId)
   const agentsQuery = useAgentListQuery(props.client, workspaceId)
   const audienceEpoch = useWorkspaceState(

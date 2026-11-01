@@ -166,6 +166,30 @@ test('renders Agent view data as a map and opens what it shows in Agent view', a
   expect(opened).toEqual(['c-octy', 'agents'])
 })
 
+test('connects this browser to the workspace machine without Agent view having been opened', async () => {
+  // The connection starts by reading this browser's pinned main machine from its relay store.
+  const opened: string[] = []
+  const previous = globalThis.indexedDB
+  Object.defineProperty(globalThis, 'indexedDB', {
+    configurable: true,
+    value: {
+      open: (name: string) => {
+        opened.push(name)
+        throw new Error('no storage in this test')
+      },
+    },
+  })
+  try {
+    mount()
+    // The relay modules load on first use, so give the connection time to reach the store.
+    for (let waited = 0; waited < 2_000 && opened.length === 0; waited += 20)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(opened).toContain('adea-relay-session')
+  } finally {
+    Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: previous })
+  }
+})
+
 test('choosing an area selects it like the sidebar, marks it current and offers its actions', async () => {
   const { opened } = mount()
   await settle()

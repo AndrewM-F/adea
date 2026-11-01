@@ -15,7 +15,7 @@ import { LEAD_PROFILE_NOT_ON_DEVICE_DETAIL } from './workspace-lead-setup'
 
 /**
  * Whether the map may send Octy a turn now, and what the person reads about the machine. The map
- * routes nothing itself: a turn goes to the machine Agent view's shell connected (the person's
+ * routes nothing itself: a turn goes to the machine this browser connected (the person's
  * choice, or the primary device), and a turn for an offline machine waits there, queued.
  */
 export function dispatchReadiness(
@@ -25,7 +25,7 @@ export function dispatchReadiness(
   if (choice === undefined || choice === null)
     return {
       canSend: false,
-      note: 'Open Agent view once so this browser connects to the machine that runs Octy.',
+      note: 'No machine is connected to this browser yet. If this stays, approve this browser from your main machine.',
     }
   if (!choice.machine) return { canSend: false, note: machineChoiceCopy(choice) }
   return { canSend: true, note: machineChoiceCopy(choice) }

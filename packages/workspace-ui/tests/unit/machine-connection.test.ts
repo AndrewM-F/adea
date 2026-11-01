@@ -1,0 +1,175 @@
+import { expect, test } from 'bun:test'
+import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { QueryClient, QueryClientProvider } from '@tanstack/solid-query'
+import { createComponent, createRoot, createSignal } from 'solid-js'
+
+import { createMachineConnection } from '../../src/machine-connection'
+import type { MachineConnection } from '../../src/machine-relay'
+import {
+  chooseMachine,
+  machineSelection,
+  publishMachineSelection,
+} from '../../src/machine-selection'
+
+const deskId = `rnr_${'1'.repeat(26)}`
+const laptopId = `rnr_${'2'.repeat(26)}`
+
+function machine(deviceId: string, name: string) {
+  return {
+    deviceId,
+    name,
+    state: 'online',
+    lastSeenAt: null,
+    canRunTurns: true,
+  } as unknown as MachineConnection['machines'][number]
+}
+
+function connection(deviceId: string, name: string, historyOpens = true): MachineConnection {
+  const chosen = machine(deviceId, name)
+  return {
+    historyOpens,
+    machines: [chosen],
+    choice: { machine: chosen, reason: 'primary' },
+  } as unknown as MachineConnection
+}
+
+const settle = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+}
+
+function mount(setup: () => void) {
+  const queryClient = new QueryClient()
+  const invalidated: unknown[] = []
+  queryClient.invalidateQueries = ((filters: { queryKey?: unknown }) => {
+    invalidated.push(filters.queryKey)
+    return Promise.resolve()
+  }) as typeof queryClient.invalidateQueries
+  let dispose: (() => void) | undefined
+  createRoot((rootDispose) => {
+    dispose = rootDispose
+    createComponent(QueryClientProvider, {
+      client: queryClient,
+      get children() {
+        setup()
+        return undefined
+      },
+    })
+  })
+  return { invalidated, dispose: () => dispose?.() }
+}
+
+const client = {
+  listWorkspaceMembers: async () => ({ members: [] }),
+} as unknown as AgentHqApiClient
+
+test('connects the workspace machine on its own and publishes what it resolved', async () => {
+  const connected: string[] = []
+  const { invalidated, dispose } = mount(() =>
+    createMachineConnection({
+      client,
+      workspaceId: () => 'ws-virtual-first',
+      userId: () => 'user-1',
+      deps: {
+        presenceMs: 1_000_000,
+        readMachineSelection: async () => null,
+        connectMachine: async (input) => {
+          connected.push(input.workspaceId)
+          return connection(deskId, 'Desk')
+        },
+      },
+    })
+  )
+  expect(machineSelection('ws-virtual-first')).toBeUndefined()
+  await settle()
+  expect(connected).toEqual(['ws-virtual-first'])
+  expect(machineSelection('ws-virtual-first')?.choice?.machine?.name).toBe('Desk')
+  expect(invalidated).toEqual([['workspaces', 'ws-virtual-first', 'channels']])
+  dispose()
+})
+
+test('does nothing until the workspace and the signed-in person are known', async () => {
+  const connected: string[] = []
+  const [userId, setUserId] = createSignal<string | undefined>(undefined)
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client,
+      workspaceId: () => 'ws-waiting',
+      userId,
+      deps: {
+        presenceMs: 1_000_000,
+        readMachineSelection: async () => null,
+        connectMachine: async (input) => {
+          connected.push(input.workspaceId)
+          return connection(deskId, 'Desk', false)
+        },
+      },
+    })
+  )
+  await settle()
+  expect(connected).toEqual([])
+  setUserId('user-1')
+  await settle()
+  expect(connected).toEqual(['ws-waiting'])
+  dispose()
+})
+
+test('a machine the person chooses connects again, nothing else moves', async () => {
+  const chosen: (string | null | undefined)[] = []
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client,
+      workspaceId: () => 'ws-choose',
+      userId: () => 'user-1',
+      deps: {
+        presenceMs: 1_000_000,
+        readMachineSelection: async () => null,
+        connectMachine: async (input) => {
+          chosen.push(input.chosenDeviceId)
+          return input.chosenDeviceId === laptopId
+            ? connection(laptopId, 'Laptop')
+            : connection(deskId, 'Desk')
+        },
+      },
+    })
+  )
+  await settle()
+  chooseMachine('ws-choose', laptopId)
+  await settle()
+  expect(chosen).toEqual([null, laptopId])
+  expect(machineSelection('ws-choose')?.choice?.machine?.name).toBe('Laptop')
+  chooseMachine('ws-choose', null)
+  dispose()
+})
+
+test('presence refreshes the picker without connecting again, unless the serving machine changed', async () => {
+  let connects = 0
+  let serving = deskId
+  const { dispose } = mount(() =>
+    createMachineConnection({
+      client,
+      workspaceId: () => 'ws-presence',
+      userId: () => 'user-1',
+      deps: {
+        presenceMs: 5,
+        connectMachine: async () => {
+          connects += 1
+          return connection(serving, serving === deskId ? 'Desk' : 'Laptop')
+        },
+        readMachineSelection: async () => {
+          const read = connection(serving, serving === deskId ? 'Desk' : 'Laptop')
+          return { machines: read.machines, choice: read.choice }
+        },
+      },
+    })
+  )
+  await settle()
+  expect(connects).toBe(1)
+  publishMachineSelection('ws-presence', connection(deskId, 'Desk'))
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  expect(connects).toBe(1)
+  serving = laptopId
+  await new Promise((resolve) => setTimeout(resolve, 60))
+  expect(connects).toBeGreaterThan(1)
+  expect(machineSelection('ws-presence')?.choice?.machine?.name).toBe('Laptop')
+  dispose()
+})

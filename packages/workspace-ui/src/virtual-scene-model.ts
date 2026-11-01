@@ -34,7 +34,7 @@ export type VirtualSceneInput = Readonly<{
   turnOrder: readonly string[]
 }>
 
-/** Whether the machine that runs Octy is up; `unknown` until Agent view's shell resolved it. */
+/** Whether the machine that runs Octy is up; `unknown` until this browser's machine connection resolved it. */
 export function sceneRuntime(
   choice: RelayMachineChoice | null | undefined
 ): SceneRuntimeAvailability {

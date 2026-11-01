@@ -1,6 +1,5 @@
 import { createApiClient } from '@adea-ai/api-client'
 import { AlertTriangle, X } from 'lucide-solid'
-import { useQueryClient } from '@tanstack/solid-query'
 import {
   createEffect,
   createSignal,
@@ -17,9 +16,7 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 
 import { ArtifactDetail } from './artifact-detail'
 import { ConversationSurface } from './conversation-surface'
-import { connectMachine, readMachineSelection } from './machine-relay'
-import { chosenMachine, machineSelection, publishMachineSelection } from './machine-selection'
-import { canManageSharing } from './project-share-model'
+import { createMachineConnection } from './machine-connection'
 import { TaskBoardSurface } from './task-board-surface'
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
@@ -138,68 +135,11 @@ export function ConventionalWorkspaceShell(props: {
   const sessionIdentity = () => settledData(controller.bootstrap)?.principal.userId
 
   createEffect(on(sessionIdentity, () => setSessionNoticeDismissed(false), { defer: true }))
-  const queryClient = useQueryClient()
-
-  // Presence is read again every 30 seconds for the machine picker. Only a change to which machine
-  // can serve the choice (it was removed, or became able to run turns) connects again.
-  const [machineRoute, setMachineRoute] = createSignal(0)
-  createEffect(
-    on([() => controller.workspaceId, sessionIdentity], ([workspaceId, userId]) => {
-      if (!workspaceId || !userId) return
-      const timer = setInterval(() => {
-        void readMachineSelection({
-          client: controller.client,
-          workspaceId,
-          chosenDeviceId: chosenMachine(workspaceId),
-        })
-          .then((read) => {
-            if (!read) return
-            const before = machineSelection(workspaceId)?.choice?.machine?.deviceId ?? null
-            const after = read.choice?.machine?.deviceId ?? null
-            if (before !== after) setMachineRoute((count) => count + 1)
-            else publishMachineSelection(workspaceId, read)
-          })
-          .catch(() => undefined)
-      }, 30_000)
-      onCleanup(() => clearInterval(timer))
-    })
-  )
-
-  // Once this browser's relay is approved, the workspace runs on the person's chosen machine, or
-  // the primary device by default, and its model connections come from that machine, which holds
-  // its provider keys. Messages listed before the content key arrived are read again, so their
-  // sealed bodies open. Choosing another machine reconnects; nothing moves on its own.
-  createEffect(
-    on(
-      [
-        () => controller.workspaceId,
-        sessionIdentity,
-        () => (controller.workspaceId ? chosenMachine(controller.workspaceId) : null),
-        machineRoute,
-      ],
-      ([workspaceId, userId, chosenDeviceId]) => {
-        if (!workspaceId || !userId) return
-        void connectMachine({
-          client: controller.client,
-          workspaceId,
-          chosenDeviceId,
-          canManage: async () =>
-            canManageSharing(
-              (await controller.client.listWorkspaceMembers(workspaceId)).members,
-              userId
-            ),
-        })
-          .then((connection) => {
-            publishMachineSelection(workspaceId, connection)
-            if (connection.historyOpens)
-              void queryClient.invalidateQueries({
-                queryKey: ['workspaces', workspaceId, 'channels'],
-              })
-          })
-          .catch(() => undefined)
-      }
-    )
-  )
+  createMachineConnection({
+    client: controller.client,
+    workspaceId: () => controller.workspaceId,
+    userId: sessionIdentity,
+  })
 
   // Exactly the render condition of the fallback mains below: while it holds,
   // no contextual sidebar is mounted, so a frame top bar has nothing for its
