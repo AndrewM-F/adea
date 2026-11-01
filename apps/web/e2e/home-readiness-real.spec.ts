@@ -116,7 +116,12 @@ async function openWorkspaceSettings(page: Page, section: 'general' | 'connectio
   return settings
 }
 
-const EXECUTION_PATH = /\/(lead-turn|lead-turns|prepare|progress)(\/|$|\?)/
+/**
+ * Execution routes. Anchored to the app's API: a bare `/progress/` segment also names the dev
+ * server's own module files (`.../@adea-ai/ui/src/components/ui/progress/index.ts`, requested the
+ * first time a context renders a Progress), which are not execution requests.
+ */
+const EXECUTION_PATH = /^\/api\/.*\/(lead-turn|lead-turns|prepare|progress)(\/|$)/
 
 test('Home bootstraps, provisions its lead once, and the server refuses to delete it', async ({
   browser,
