@@ -27,10 +27,10 @@ import type {
 import { decodeRuntimeCallPayload } from '../../../../../../packages/types/src/dev-runtime-call'
 import type { SessionEventLog } from './events'
 
-export type AcpToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed'
+type AcpToolStatus = 'pending' | 'in_progress' | 'completed' | 'failed'
 
 /** The subset of ACP `session/update` this producer reads. Anything else is `ignored`. */
-export type AcpSessionUpdate = Readonly<
+type AcpSessionUpdate = Readonly<
   | {
       sessionUpdate: 'tool_call'
       toolCallId: string
@@ -57,7 +57,7 @@ export type AcpSessionUpdate = Readonly<
   | { sessionUpdate: 'usage_update'; used: number; size: number; occurredAt?: string }
 >
 
-export type AcpProducerResult =
+type AcpProducerResult =
   | Readonly<{ outcome: 'appended'; event: RuntimeEvent }>
   | Readonly<{ outcome: 'duplicate' }>
   | Readonly<{ outcome: 'ignored'; reason: string }>
