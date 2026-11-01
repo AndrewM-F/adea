@@ -14,9 +14,8 @@ import {
   Search,
   SquareKanban,
 } from 'lucide-solid'
-import { createEffect, createSignal, For, Show } from 'solid-js'
+import { createEffect, createSignal, For, lazy, Show, Suspense } from 'solid-js'
 import type { CortanaAddOnLibraryService } from './cortana-add-on'
-import { CortanaAddOnCard } from './cortana-add-on-card'
 import type { RailPreferencesV1 } from './rail-preferences'
 import {
   enabledWorkspaceApps,
@@ -26,6 +25,12 @@ import {
 } from './workspace-apps'
 
 type RailDropPosition = 'after' | 'before'
+
+// The add-on card and its registry stay off the App Library route's static graph: they load
+// when the Add-ons section renders, and the route budget measures only static imports.
+const CortanaAddOnCard = lazy(() =>
+  import('./cortana-add-on-card').then((module) => ({ default: module.CortanaAddOnCard }))
+)
 
 const APP_ICONS = {
   virtual: Map,
@@ -325,7 +330,9 @@ export function AppLibraryPage(props: {
               <Heading as="h2" size="section" id="workspace-app-library-add-ons">
                 Add-ons
               </Heading>
-              <CortanaAddOnCard service={service()} />
+              <Suspense fallback={null}>
+                <CortanaAddOnCard service={service()} />
+              </Suspense>
             </section>
           )}
         </Show>
