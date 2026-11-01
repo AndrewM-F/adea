@@ -118,13 +118,106 @@ export type PiHostProcess = Readonly<{ exited: Promise<number>; kill(): void }>
 export type PiHostSpawn = (
   argv: string[],
   env: Record<string, string>,
-  stdin: string
+  stdin: string,
+  /** Called with each complete line the host writes to stdout. */
+  onLine?: (line: string) => void
 ) => PiHostProcess
 
-function defaultSpawn(argv: string[], env: Record<string, string>, stdin: string): PiHostProcess {
-  const child = Bun.spawn(argv, { env, stdin: 'pipe', stdout: 'ignore', stderr: 'ignore' })
+/** The longest stdout line kept; a longer one is dropped whole, so a noisy host cannot grow memory. */
+const PI_HOST_MAX_LINE_BYTES = 8192
+
+/**
+ * The host's spend alert: its committed spend plus the turn being admitted reached the alert line.
+ * Amounts are micro-USD integers, as the host logs them.
+ */
+export type PiHostSpendAlert = Readonly<{
+  at: string
+  committedMicrounits: number
+  requestedMicrounits: number
+  capMicrounits: number
+  alertMicrounits: number
+}>
+
+/** Reads one host stdout line as a spend alert; anything else, or anything malformed, is null. */
+export function parsePiHostSpendAlert(line: string): PiHostSpendAlert | null {
+  if (!line.includes('pi_host.spend.alert')) return null
+  let value: unknown
+  try {
+    value = JSON.parse(line)
+  } catch {
+    return null
+  }
+  if (typeof value !== 'object' || value === null) return null
+  const record = value as Record<string, unknown>
+  if (record['event'] !== 'pi_host.spend.alert') return null
+  const metadata = record['metadata']
+  if (typeof metadata !== 'object' || metadata === null) return null
+  const fields = metadata as Record<string, unknown>
+  const amount = (key: string): number | null => {
+    const number = fields[key]
+    return typeof number === 'number' && Number.isSafeInteger(number) && number >= 0 ? number : null
+  }
+  const committedMicrounits = amount('committedMicrounits')
+  const requestedMicrounits = amount('requestedMicrounits')
+  const capMicrounits = amount('capMicrounits')
+  const alertMicrounits = amount('alertMicrounits')
+  if (
+    committedMicrounits === null ||
+    requestedMicrounits === null ||
+    capMicrounits === null ||
+    alertMicrounits === null
+  ) {
+    return null
+  }
+  const at = typeof record['timestamp'] === 'string' ? record['timestamp'] : ''
+  return { at, committedMicrounits, requestedMicrounits, capMicrounits, alertMicrounits }
+}
+
+/** Drains a stdout stream, handing each bounded complete line on; always reads to the end. */
+async function pumpLines(
+  stream: ReadableStream<Uint8Array>,
+  onLine: (line: string) => void
+): Promise<void> {
+  const decoder = new TextDecoder()
+  let pending = ''
+  let overflow = false
+  const take = (text: string) => {
+    for (const char of text) {
+      if (char === '\n') {
+        if (!overflow) onLine(pending)
+        pending = ''
+        overflow = false
+      } else if (!overflow) {
+        pending += char
+        if (pending.length > PI_HOST_MAX_LINE_BYTES) {
+          pending = ''
+          overflow = true
+        }
+      }
+    }
+  }
+  try {
+    for await (const chunk of stream) take(decoder.decode(chunk, { stream: true }))
+  } catch {
+    // A closed stream ends the pump.
+  }
+}
+
+function defaultSpawn(
+  argv: string[],
+  env: Record<string, string>,
+  stdin: string,
+  onLine?: (line: string) => void
+): PiHostProcess {
+  const child = Bun.spawn(argv, {
+    env,
+    stdin: 'pipe',
+    stdout: onLine ? 'pipe' : 'ignore',
+    stderr: 'ignore',
+  })
   child.stdin.write(stdin)
   void child.stdin.end()
+  if (onLine) void pumpLines(child.stdout as ReadableStream<Uint8Array>, onLine)
   return { exited: child.exited, kill: () => child.kill('SIGTERM') }
 }
 
@@ -159,6 +252,8 @@ export function startPiHost(
     setTimer?: (callback: () => void, ms: number) => unknown
     clearTimer?: (timer: unknown) => void
     onState?: (state: PiHostState) => void
+    /** The host reported its spend crossing the alert line. */
+    onSpendAlert?: (alert: PiHostSpendAlert) => void
   }>
 ): PiHostHandle {
   const spawn = input.spawn ?? defaultSpawn
@@ -244,7 +339,13 @@ export function startPiHost(
     const current = spawn(
       [input.runtime ?? process.execPath, input.bundle.path],
       env,
-      piHostSecrets(input.identity, input.pairing, input.cortana)
+      piHostSecrets(input.identity, input.pairing, input.cortana),
+      input.onSpendAlert
+        ? (line) => {
+            const alert = parsePiHostSpendAlert(line)
+            if (alert && !stopped) input.onSpendAlert?.(alert)
+          }
+        : undefined
     )
     child = current
     generation += 1

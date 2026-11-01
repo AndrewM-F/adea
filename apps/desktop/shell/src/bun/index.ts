@@ -357,6 +357,7 @@ const cortanaAddOn = createCortanaAddOnHost({
 const baseInvoke = createCommandSurface(DATA_DIR, {
   appVersion: APP_VERSION,
   relayApprovals,
+  piSpend: { alert: () => piDevice.spendAlert() },
   cortana: cortanaAddOn,
   updates,
   cloudOrigin: CLOUD_ORIGIN,

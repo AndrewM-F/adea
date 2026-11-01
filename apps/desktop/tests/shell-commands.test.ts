@@ -94,6 +94,27 @@ describe('desktop shell command surface', () => {
     }
   })
 
+  test('answers the Pi host spend alert, or null before one is reported', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      expect(await createCommandSurface(dataDir)('pi_spend_alert')).toEqual({
+        ok: true,
+        value: null,
+      })
+      const notice = {
+        at: 't',
+        committedMicrounits: 1,
+        requestedMicrounits: 2,
+        capMicrounits: 3,
+        alertMicrounits: 4,
+      }
+      const wired = createCommandSurface(dataDir, { piSpend: { alert: () => notice } })
+      expect(await wired('pi_spend_alert')).toEqual({ ok: true, value: notice })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
   test('accepts only the ephemeral Chat presentation hint through the guarded command surface', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     const updates: Array<string | undefined> = []

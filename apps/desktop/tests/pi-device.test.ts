@@ -13,6 +13,7 @@ import {
   PI_HOST_READY_RECHECK_MS,
   PI_HOST_READY_TIMEOUT_MS,
   piHostEnvironment,
+  parsePiHostSpendAlert,
   piHostSecrets,
   startPiHost,
   verifyPiHostBundle,
@@ -1114,5 +1115,65 @@ describe('the build stages exactly the pinned pi-host bundle', () => {
       readFileSync(join(import.meta.dir, '../shell/src/pi-device/pi-host-pin.json'), 'utf8')
     )
     expect(PI_HOST_BUNDLE_PIN).toEqual(readPiHostBundlePin(committed))
+  })
+})
+
+describe('Pi host spend alert', () => {
+  const line = (metadata: Record<string, unknown>, event = 'pi_host.spend.alert') =>
+    JSON.stringify({ timestamp: '2026-11-01T04:00:00.000Z', level: 'warn', event, metadata })
+  const metadata = {
+    workspaceId: 'w',
+    committedMicrounits: 9_500_000,
+    requestedMicrounits: 1_000_000,
+    capMicrounits: 25_000_000,
+    alertMicrounits: 10_000_000,
+  }
+
+  test('reads only a well-formed alert line from the host', () => {
+    expect(parsePiHostSpendAlert(line(metadata))).toEqual({
+      at: '2026-11-01T04:00:00.000Z',
+      committedMicrounits: 9_500_000,
+      requestedMicrounits: 1_000_000,
+      capMicrounits: 25_000_000,
+      alertMicrounits: 10_000_000,
+    })
+    expect(parsePiHostSpendAlert(line(metadata, 'pi_host.ready'))).toBeNull()
+    expect(parsePiHostSpendAlert(line({ ...metadata, capMicrounits: -1 }))).toBeNull()
+    expect(parsePiHostSpendAlert(line({ ...metadata, capMicrounits: '25000000' }))).toBeNull()
+    expect(parsePiHostSpendAlert(line({ ...metadata, committedMicrounits: 1.5 }))).toBeNull()
+    expect(parsePiHostSpendAlert(line({ ...metadata, alertMicrounits: undefined }))).toBeNull()
+    expect(parsePiHostSpendAlert('pi_host.spend.alert but not json')).toBeNull()
+    expect(parsePiHostSpendAlert('{"event":"pi_host.spend.alert"}')).toBeNull()
+  })
+
+  test('hands the supervisor each alert the running host writes, and none after stop', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-host-spend-'))
+    const bundle = join(directory, 'pi-host.js')
+    writeFileSync(bundle, 'console.log("pi-host")')
+    const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+    const seen: unknown[] = []
+    let emit: ((text: string) => void) | undefined
+    const host = startPiHost({
+      bundle: { path: bundle, sha256 },
+      dataDir: join(directory, 'data'),
+      port: 3210,
+      pairing,
+      identity,
+      spawn: (_argv, _env, _stdin, onLine) => {
+        emit = onLine
+        return { exited: new Promise<number>(() => undefined), kill: () => undefined }
+      },
+      fetchImpl: (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch,
+      setTimer: () => undefined,
+      clearTimer: () => undefined,
+      onSpendAlert: (alert) => seen.push(alert),
+    })
+    emit!('listening on 3210')
+    emit!(line(metadata))
+    expect(seen).toHaveLength(1)
+    host.stop()
+    emit!(line(metadata))
+    expect(seen).toHaveLength(1)
+    rmSync(directory, { recursive: true, force: true })
   })
 })

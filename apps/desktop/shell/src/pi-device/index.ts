@@ -17,6 +17,7 @@ import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import {
   startPiHost,
+  type PiHostSpendAlert,
   piHostDataDir,
   verifyPiHostBundle,
   type PiHostBundle,
@@ -132,6 +133,8 @@ export function createPiDeviceManager(
   localHost(): PiDeviceLocalHost | undefined
   /** The synced folder running with the relay, with the folder it syncs. */
   deviceSync(): Readonly<{ root: string; handle: PiDeviceSyncHandle }> | undefined
+  /** The latest time the running host reported its spend reaching the alert line, if it has. */
+  spendAlert(): PiHostSpendAlert | undefined
   stop(): void
 } {
   const port = options.port ?? PI_HOST_DEFAULT_PORT
@@ -156,6 +159,7 @@ export function createPiDeviceManager(
     | undefined
   let queue: Promise<PiDeviceStatus> = Promise.resolve('idle')
   let lastStatus: PiDeviceStatus | undefined
+  let spendAlert: PiHostSpendAlert | undefined
 
   const hostStatus = (entry: NonNullable<typeof running>): PiDeviceStatus =>
     entry.host.ready()
@@ -171,6 +175,7 @@ export function createPiDeviceManager(
   const stopRunning = () => {
     running?.stop()
     running = undefined
+    spendAlert = undefined
   }
 
   const reconcileOnce = async (): Promise<PiDeviceStatus> => {
@@ -232,6 +237,9 @@ export function createPiDeviceManager(
       identity,
       ...(cortana ? { cortana } : {}),
       ...(options.runtime ? { runtime: options.runtime } : {}),
+      onSpendAlert: (alert) => {
+        if (running?.host === host || running === undefined) spendAlert = alert
+      },
       onState: (state) => {
         hostState = state
         if (!running || running.host !== host) return
@@ -351,6 +359,7 @@ export function createPiDeviceManager(
     },
     localHost: () => running?.local,
     deviceSync: () => running?.sync,
+    spendAlert: () => spendAlert,
     stop: stopRunning,
   }
 }

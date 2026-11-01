@@ -2,7 +2,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createSignal, For, Show } from 'solid-js'
 
-import type { RelayApprovalRequest } from './platform'
+import type { RelayApprovalRequest, SpendAlertNotice } from './platform'
 import type { RelayAccessState } from './relay-access'
 
 /**
@@ -145,6 +145,26 @@ export function ApprovalPending(props: {
           </Button>
         )}
       </Show>
+    </section>
+  )
+}
+
+const dollars = (microunits: number) =>
+  `$${(microunits / 1_000_000).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+
+/** What the person reads when this machine's spend reaches the alert line. */
+export function spendAlertMessage(notice: SpendAlertNotice): string {
+  return `Pi has spent ${dollars(notice.committedMicrounits)} on this machine, and this turn may use up to ${dollars(notice.requestedMicrounits)} more. Pi stops new turns at the ${dollars(notice.capMicrounits)} limit.`
+}
+
+/** The spend alert above Threads: amount and limit, with a way to dismiss until the next report. */
+export function SpendAlertBanner(props: { notice: SpendAlertNotice; onDismiss: () => void }) {
+  return (
+    <section aria-label="Spend alert" class="workspace-threads__requests">
+      <EmptyDescription role="status">{spendAlertMessage(props.notice)}</EmptyDescription>
+      <Button size="sm" variant="outline" onClick={() => props.onDismiss()}>
+        Dismiss
+      </Button>
     </section>
   )
 }

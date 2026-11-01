@@ -52,7 +52,7 @@ export {
   type CapabilityTone,
 } from './capability-status'
 export { mergeTranscription } from './transcription'
-export { useRelayApprovals } from './relay-approvals'
+export { useRelayApprovals, useSpendAlert } from './relay-approvals'
 export { MachinePicker, MachineStatusNotice, machineOptionLabel } from './machine-picker'
 export { readMachineSessions } from './machine-relay'
 export {
@@ -79,6 +79,8 @@ export type {
   PrivateContentResolver,
   RelayApprovalRequest,
   RelayApprovalService,
+  SpendAlertNotice,
+  SpendAlertService,
   TranscriptionProvider,
   TranscriptionSession,
   TranscriptionState,

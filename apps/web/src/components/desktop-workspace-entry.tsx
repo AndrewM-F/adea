@@ -28,7 +28,7 @@ import { localContentAuthority } from '../lib/desktop-local-content'
 import { desktopCortanaAddOn } from '../lib/desktop-cortana-add-on'
 import { useDesktopCortanaMemoryProposals } from '../lib/desktop-cortana-memory-proposals'
 import { desktopMemoryService } from '../lib/desktop-memory'
-import { desktopRelayApprovals } from '../lib/desktop-relay-approvals'
+import { desktopRelayApprovals, desktopSpendAlert } from '../lib/desktop-relay-approvals'
 import {
   desktopAppIconService,
   desktopCapabilityProvider,
@@ -566,6 +566,7 @@ function DesktopWorkspace(props: {
     memory: desktopMemoryService,
     privateContent: localContentAuthority,
     relayApprovals: desktopRelayApprovals,
+    spendAlert: desktopSpendAlert,
     cortanaMemoryProposals: cortanaMemoryProposals(),
     cortanaAddOn: desktopCortanaAddOn,
     plugins: props.plugins,

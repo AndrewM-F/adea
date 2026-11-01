@@ -1,6 +1,11 @@
 import { createSignal, onCleanup, onMount, type Accessor } from 'solid-js'
 
-import type { RelayApprovalRequest, RelayApprovalService } from './platform'
+import type {
+  RelayApprovalRequest,
+  RelayApprovalService,
+  SpendAlertNotice,
+  SpendAlertService,
+} from './platform'
 
 /** How often the open workspace asks the main machine for waiting requests. */
 const POLL_MS = 2_000
@@ -43,5 +48,40 @@ export function useRelayApprovals(service: RelayApprovalService | undefined): Re
     approvals,
     approve: (requestId) => answer(requestId, true),
     deny: (requestId) => answer(requestId, false),
+  }
+}
+
+/** How often the open workspace asks this machine's host whether spend reached the alert line. */
+const SPEND_POLL_MS = 5_000
+
+/**
+ * The latest spend alert from this machine's Pi host, until the person dismisses that report. A
+ * newer report shows again. Without a service there is never one.
+ */
+export function useSpendAlert(service: SpendAlertService | undefined): Readonly<{
+  notice: Accessor<SpendAlertNotice | undefined>
+  dismiss(): void
+}> {
+  const [latest, setLatest] = createSignal<SpendAlertNotice | undefined>()
+  const [dismissedAt, setDismissedAt] = createSignal<string | undefined>()
+  onMount(() => {
+    if (!service) return
+    const refresh = async () => {
+      try {
+        setLatest(await service.read())
+      } catch {
+        // The last report stays until the next read answers.
+      }
+    }
+    void refresh()
+    const timer = setInterval(() => void refresh(), SPEND_POLL_MS)
+    onCleanup(() => clearInterval(timer))
+  })
+  return {
+    notice: () => {
+      const notice = latest()
+      return notice && notice.at !== dismissedAt() ? notice : undefined
+    },
+    dismiss: () => setDismissedAt(latest()?.at),
   }
 }

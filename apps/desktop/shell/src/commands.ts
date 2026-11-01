@@ -250,6 +250,11 @@ export function createCommandSurface(
       answer(requestId: string, approved: boolean): boolean
     }>
     /**
+     * The latest spend alert from this machine's Pi host (`pi_spend_alert`). Absent, or before the
+     * host has reported one, the command answers null.
+     */
+    piSpend?: Readonly<{ alert(): unknown }>
+    /**
      * Settings › Device sync (`device_sync_*`, device-sync-settings.ts). Absent, every
      * `device_sync_*` command refuses with `device_sync_unavailable`.
      */
@@ -727,6 +732,7 @@ export function createCommandSurface(
         throw new Error('relay_approval_not_waiting')
       return null
     },
+    pi_spend_alert: () => options?.piSpend?.alert() ?? null,
     // The Cortana add-on in the App Library: review, install, activate, deactivate, uninstall.
     cortana_add_on_state: () => {
       const workspaceId = options?.authorizedWorkspaceId?.()

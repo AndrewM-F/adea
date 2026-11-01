@@ -12,8 +12,14 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { PanelRightClose } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 
-import { ApprovalPending, ApprovalRequests, type ApprovalRequest } from './approval-requests'
+import {
+  ApprovalPending,
+  ApprovalRequests,
+  SpendAlertBanner,
+  type ApprovalRequest,
+} from './approval-requests'
 import type { CortanaProposalView } from './cortana-add-on'
+import type { SpendAlertNotice } from './platform'
 import { CortanaMemoryProposals } from './cortana-memory-proposals'
 import { LeadApprovalDecision, pendingLeadApprovals } from './lead-approval-decision'
 import { LeadChildJobs } from './lead-child-jobs'
@@ -89,6 +95,8 @@ export function AgentThreads(props: {
     onDecide: (view: CortanaProposalView, decision: 'approved' | 'rejected') => Promise<unknown>
     onReconcile: (view: CortanaProposalView) => Promise<unknown>
   }>
+  /** This machine's Pi host reporting spend at the alert line; desktop only. */
+  spendAlert?: Readonly<{ notice: SpendAlertNotice | undefined; onDismiss: () => void }>
   /** This browser's access to the workspace's history, while the main machine has not approved it. */
   access?: Readonly<{ state: RelayAccessState | undefined; onReview?: () => void }>
   onClose: () => void
@@ -219,6 +227,11 @@ export function AgentThreads(props: {
           })()}
         >
           {(state) => <ApprovalPending state={state()} onReview={props.access?.onReview} />}
+        </Show>
+        <Show when={props.spendAlert?.notice}>
+          {(notice) => (
+            <SpendAlertBanner notice={notice()} onDismiss={() => props.spendAlert?.onDismiss()} />
+          )}
         </Show>
         <Show when={props.approvals}>
           {(approvals) => (

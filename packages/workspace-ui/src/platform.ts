@@ -64,6 +64,24 @@ export type RelayApprovalService = Readonly<{
   answer(requestId: string, approve: boolean): Promise<void>
 }>
 
+/**
+ * The desktop's own Pi host reported its committed spend, with the turn it was admitting, reaching
+ * the alert line. Amounts are whole micro-USD; the host enforces the cap, this only tells the person.
+ */
+export type SpendAlertNotice = Readonly<{
+  /** When the host wrote it; a newer one replaces an older. */
+  at: string
+  committedMicrounits: number
+  requestedMicrounits: number
+  capMicrounits: number
+  alertMicrounits: number
+}>
+
+/** The latest spend alert from this machine's Pi host; only the desktop has one. */
+export type SpendAlertService = Readonly<{
+  read(): Promise<SpendAlertNotice | undefined>
+}>
+
 export type TranscriptionState =
   | 'cancelled'
   | 'error'
@@ -410,6 +428,8 @@ export type WorkspacePlatformServices = Readonly<{
   privateContent?: PrivateContentResolver
   /** Desktop-only: the main machine's approvals of members' sessions. */
   relayApprovals?: RelayApprovalService
+  /** Desktop-only: this machine's Pi host reporting that spend reached the alert line. */
+  spendAlert?: SpendAlertService
   /** Desktop-only, and only while the Cortana add-on is active: memories agents proposed. */
   cortanaMemoryProposals?: CortanaMemoryProposalService
   /** Desktop-only: install, activate and remove the Cortana add-on from the App Library. */

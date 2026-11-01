@@ -4,8 +4,13 @@ import { GlobalRegistrator } from '@happy-dom/global-registrator'
 GlobalRegistrator.register()
 
 const { render } = await import('solid-js/web')
-const { ApprovalPending, ApprovalRequests, relayApprovalRequest } =
-  await import('../../src/approval-requests')
+const {
+  ApprovalPending,
+  ApprovalRequests,
+  SpendAlertBanner,
+  relayApprovalRequest,
+  spendAlertMessage,
+} = await import('../../src/approval-requests')
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -139,4 +144,33 @@ test('a browser waiting on the main machine says history opens once it approves,
   )
   expect(button('Compare codes') ?? document.querySelector('button')?.textContent).toBeTruthy()
   expect(document.body.textContent).toContain('Compare codes')
+})
+
+const spend = {
+  at: '2026-11-01T04:00:00.000Z',
+  committedMicrounits: 9_500_000,
+  requestedMicrounits: 1_000_000,
+  capMicrounits: 25_000_000,
+  alertMicrounits: 10_000_000,
+}
+
+test('the spend alert names the amount spent, the turn reserve and the limit', () => {
+  expect(spendAlertMessage(spend)).toBe(
+    'Pi has spent $9.50 on this machine, and this turn may use up to $1.00 more. Pi stops new turns at the $25.00 limit.'
+  )
+})
+
+test('the spend alert banner can be dismissed', () => {
+  const root = document.createElement('div')
+  document.body.append(root)
+  let dismissed = 0
+  dispose = render(
+    () => <SpendAlertBanner notice={spend} onDismiss={() => (dismissed += 1)} />,
+    root
+  )
+  expect(document.body.textContent).toContain('$25.00 limit')
+  Array.from(document.querySelectorAll('button'))
+    .find((candidate) => candidate.textContent === 'Dismiss')!
+    .click()
+  expect(dismissed).toBe(1)
 })
