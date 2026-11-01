@@ -100,7 +100,7 @@ same id is a move, never a new object.
 
 ### `host.scene.snapshot`
 
-The whole scene, split into parts of at most 200 entities.
+The whole scene, split into parts bounded by both 200 entities and 64 KiB of UTF-8 JSON, including the bridge envelope. Long labels or character references therefore produce smaller parts.
 
 ```json
 {
@@ -147,18 +147,20 @@ and everything it holds (meshes, mixers, listeners, loaded assets). On any other
 `revision_gap` and changes nothing.
 
 Revisions increase strictly within an attempt but may skip numbers. A diff never has more than 200
-upserts or 200 removes; a larger change is sent as a snapshot.
+upserts or 200 removes and must fit the 64 KiB UTF-8 envelope budget; a larger change is sent as a
+byte-budgeted snapshot. The engine enforces the 5,000-entity limit while collecting snapshot parts,
+not only when the final part arrives.
 
 ### Limits
 
-| Limit                                              | Value                                                 |
-| -------------------------------------------------- | ----------------------------------------------------- |
-| Encoded message (`JSON.stringify` of the envelope) | 64 KiB (`MAX_SCENE_MESSAGE_BYTES`)                    |
-| Entities per message                               | 200 (`MAX_SCENE_ENTITIES_PER_MESSAGE`)                |
-| Entities per scene                                 | 5,000 (`MAX_SCENE_ENTITIES`); parts per snapshot ≤ 25 |
-| Label                                              | 200 characters                                        |
-| `characterRef`                                     | 512 printable ASCII characters                        |
-| Coordinates                                        | finite, absolute value ≤ 1,000,000                    |
+| Limit                                              | Value                                                    |
+| -------------------------------------------------- | -------------------------------------------------------- |
+| Encoded message (`JSON.stringify` of the envelope) | 64 KiB (`MAX_SCENE_MESSAGE_BYTES`)                       |
+| Entities per message                               | 200 (`MAX_SCENE_ENTITIES_PER_MESSAGE`)                   |
+| Entities per scene                                 | 5,000 (`MAX_SCENE_ENTITIES`); parts per snapshot ≤ 5,000 |
+| Label                                              | 200 characters                                           |
+| `characterRef`                                     | 512 printable ASCII characters                           |
+| Coordinates                                        | finite, absolute value ≤ 1,000,000                       |
 
 `parseHostSceneMessage` (exported for the engine) enforces all of them and refuses unknown keys, so a
 `token` field, an extra property or an accessor can never be carried through.

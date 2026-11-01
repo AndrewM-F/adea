@@ -183,6 +183,31 @@ describe('scene channel with a fake engine', () => {
       expect(JSON.stringify(part).length).toBeLessThan(MAX_SCENE_MESSAGE_BYTES)
     expect(h.engineState()).toEqual(sorted(big))
     expect(h.feed.stats().ackedRevision).toBe(1)
+
+    const dense = Array.from({ length: 5_000 }, (_, n) =>
+      entity(`agent:dense-${n}`, { label: '界'.repeat(200), characterRef: 'c'.repeat(512) })
+    )
+    h.feed.update(dense)
+    expect(h.feed.stats().state).toBe('synced')
+    expect(h.engineState()).toEqual(sorted(dense))
+    const denseParts = h.engine.received.filter((message) => message.payload.revision === 2)
+    expect(denseParts.length).toBeGreaterThan(25)
+    for (const message of denseParts) {
+      const bytes = new TextEncoder().encode(
+        JSON.stringify({
+          channel: 'adea.agent-sim.bridge',
+          version: 1,
+          bridgeId: BRIDGE,
+          ...message,
+        })
+      ).byteLength
+      expect(bytes).toBeLessThanOrEqual(MAX_SCENE_MESSAGE_BYTES)
+    }
+    // Fewer than 200 upserts can still exceed the byte budget and need a snapshot.
+    const next = dense.map((item, n) => (n < 100 ? { ...item, status: 'working' as const } : item))
+    h.feed.update(next)
+    expect(h.feed.stats()).toMatchObject({ state: 'synced', snapshots: 3, diffs: 0 })
+    expect(h.engineState()).toEqual(sorted(next))
   })
 
   test('updates while a revision is in flight coalesce into one diff to the newest state', () => {
@@ -341,6 +366,15 @@ describe('scene messages are validated both ways', () => {
         .ok
     ).toBe(false)
     expect(parseHostSceneMessage(snapshot([], { part: 2 }), context).ok).toBe(false)
+    expect(parseHostSceneMessage(snapshot([], { parts: 5_001 }), context).ok).toBe(false)
+    expect(
+      parseHostSceneMessage(
+        snapshot(
+          Array.from({ length: 100 }, (_, n) => entity(`agent:${n}`, { label: '界'.repeat(200) }))
+        ),
+        context
+      )
+    ).toEqual({ ok: false, reason: 'too_large' })
     expect(
       parseHostSceneMessage(
         snapshot(

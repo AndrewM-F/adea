@@ -28,6 +28,9 @@ export const MAX_SCENE_ENTITIES_PER_MESSAGE = 200
 /** The largest scene the host sends; a larger graph is cut by the host's layout caps first. */
 export const MAX_SCENE_ENTITIES = 5_000
 
+const encoder = new TextEncoder()
+const encodedBytes = (value: object) => encoder.encode(JSON.stringify(value)).byteLength
+
 export const SIM_SCENE_KINDS = ['workspace', 'area', 'agent', 'turn', 'child_job', 'route'] as const
 export type SimSceneKind = (typeof SIM_SCENE_KINDS)[number]
 export const SIM_SCENE_STATUSES = [
@@ -227,7 +230,7 @@ export function postSceneToFrame(
 ): void {
   if (!origins.has(frameOrigin)) throw new Error('Refusing to post to an unlisted Agent Sim origin')
   const envelope = sceneEnvelope(bridgeId, message)
-  if (JSON.stringify(envelope).length > MAX_SCENE_MESSAGE_BYTES)
+  if (encodedBytes(envelope) > MAX_SCENE_MESSAGE_BYTES)
     throw new Error('Agent Sim scene message is over its size budget')
   frameWindow.postMessage(envelope, frameOrigin)
 }
@@ -317,7 +320,7 @@ export function parseHostSceneMessage(
   if (!isPlainRecord(data.payload)) return fail('invalid')
   let size: number
   try {
-    size = JSON.stringify(data).length
+    size = encodedBytes(data)
   } catch {
     return fail('invalid')
   }
@@ -342,7 +345,7 @@ export function parseHostSceneMessage(
       !Number.isSafeInteger(body.part) ||
       (body.part as number) < 1 ||
       (body.part as number) > (body.parts as number) ||
-      (body.parts as number) > Math.ceil(MAX_SCENE_ENTITIES / MAX_SCENE_ENTITIES_PER_MESSAGE)
+      (body.parts as number) > MAX_SCENE_ENTITIES
     )
       return fail('invalid')
     return {
@@ -499,20 +502,50 @@ export function createSimSceneFeed(options: SimSceneFeedOptions): SimSceneFeed {
     const revision = nextRevision
     if (needSnapshot) {
       const entities = [...target.values()].slice(0, MAX_SCENE_ENTITIES)
-      const parts = Math.max(1, Math.ceil(entities.length / MAX_SCENE_ENTITIES_PER_MESSAGE))
-      for (let part = 1; part <= parts; part++)
+      const chunks: SimSceneEntity[][] = [[]]
+      // Reserve the maximum bridge id (64 characters) and part-number widths.
+      // Count each entity once, rather than serializing every growing candidate chunk.
+      const overhead = encodedBytes(
+        sceneEnvelope('x'.repeat(64), {
+          type: 'host.scene.snapshot',
+          payload: {
+            sceneVersion: SIM_SCENE_VERSION,
+            workspaceId: options.workspaceId,
+            revision,
+            part: MAX_SCENE_ENTITIES,
+            parts: MAX_SCENE_ENTITIES,
+            entities: [],
+          },
+        })
+      )
+      let chunk = chunks[0]!
+      let bytes = overhead
+      for (const entity of entities) {
+        const entityBytes = encodedBytes(entity)
+        if (overhead + entityBytes > MAX_SCENE_MESSAGE_BYTES)
+          throw new Error('Agent Sim scene entity is over its size budget')
+        if (
+          chunk.length > 0 &&
+          (chunk.length === MAX_SCENE_ENTITIES_PER_MESSAGE ||
+            bytes + 1 + entityBytes > MAX_SCENE_MESSAGE_BYTES)
+        ) {
+          chunk = []
+          chunks.push(chunk)
+          bytes = overhead
+        }
+        bytes += entityBytes + (chunk.length > 0 ? 1 : 0)
+        chunk.push(entity)
+      }
+      for (const [index, partEntities] of chunks.entries())
         messages.push({
           type: 'host.scene.snapshot',
           payload: {
             sceneVersion: SIM_SCENE_VERSION,
             workspaceId: options.workspaceId,
             revision,
-            part,
-            parts,
-            entities: entities.slice(
-              (part - 1) * MAX_SCENE_ENTITIES_PER_MESSAGE,
-              part * MAX_SCENE_ENTITIES_PER_MESSAGE
-            ),
+            part: index + 1,
+            parts: chunks.length,
+            entities: partEntities,
           },
         })
     } else {
@@ -536,7 +569,7 @@ export function createSimSceneFeed(options: SimSceneFeedOptions): SimSceneFeed {
         pump()
         return
       }
-      messages.push({
+      const message: SimHostSceneMessage = {
         type: 'host.scene.diff',
         payload: {
           sceneVersion: SIM_SCENE_VERSION,
@@ -546,7 +579,13 @@ export function createSimSceneFeed(options: SimSceneFeedOptions): SimSceneFeed {
           upserts,
           removes,
         },
-      })
+      }
+      if (encodedBytes(sceneEnvelope('x'.repeat(64), message)) > MAX_SCENE_MESSAGE_BYTES) {
+        needSnapshot = true
+        pump()
+        return
+      }
+      messages.push(message)
     }
     nextRevision += 1
     // In flight before the first post: an engine may answer synchronously.
