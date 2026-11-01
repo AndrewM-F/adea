@@ -1,4 +1,5 @@
 import { buildDevCommand } from '@adea-ai/dev-view/browser'
+import { createSignal } from 'solid-js'
 import type { MigrationSnapshotSection } from '@adea-ai/types'
 import {
   captureNativeSessionSection,
@@ -295,15 +296,21 @@ export function createDesktopDevRuntimeService(
       return undefined
     })
 
+  // The scope projection settles after the first render of any view that reads `state()`, so
+  // the state is a tracked read: a view that rendered "unavailable" re-reads when it settles.
+  const [settled, setSettled] = createSignal(false)
+  const projected = projectedScope.finally(() => setSettled(true))
   return {
-    ready: projectedScope.then(() => undefined),
-    state: () =>
-      shellScope
+    ready: projected.then(() => undefined),
+    state: () => {
+      settled()
+      return shellScope
         ? { status: 'ready' as const }
         : {
             status: 'unavailable' as const,
             reason: 'channel_unauthenticated' as const,
-          },
+          }
+    },
     preferenceScope: () => shellScope,
     ...(streams ? { streams: () => streams } : {}),
     ...(events ? { events: () => events } : {}),

@@ -6,6 +6,7 @@
  * closed) without throwing into the workspace switch.
  */
 import { afterEach, describe, expect, test } from 'bun:test'
+import { createEffect, createRoot } from 'solid-js'
 
 import type { DesktopShell } from '../src/lib/desktop-bridge'
 import { createDesktopDevRuntimeService } from '../src/lib/desktop-dev-runtime'
@@ -102,6 +103,35 @@ describe('desktop dev scope selection', () => {
     expect(shell.calls.filter((call) => call === 'desktop_identity_select_workspace')).toHaveLength(
       2
     )
+  })
+
+  test('a view that rendered before the scope settled reads the runtime as ready afterwards', async () => {
+    const shell = fakeShell()
+    install(shell.bridge)
+    const selector = createDesktopDevScopeSelector({
+      credential: () => ({ kind: 'temporary', credential: TEMPORARY }),
+      invoke: shell.invoke as never,
+    })
+    const runtime = createDesktopDevRuntimeService({
+      scopeSelection: selector.ensure(WORKSPACE_A),
+      expectedWorkspaceId: WORKSPACE_A,
+    })
+    const seen: string[] = []
+    let dispose!: () => void
+    createRoot((d) => {
+      dispose = d
+      createEffect(() => {
+        seen.push(runtime.state().status)
+      })
+    })
+    expect(seen).toEqual(['unavailable'])
+
+    shell.release()
+    await runtime.ready
+    await Promise.resolve()
+    dispose()
+    // The tracked read fired again: the pane is not left on "runtime unavailable".
+    expect(seen.at(-1)).toBe('ready')
   })
 
   test('a refused selection keeps Dev unavailable and never reads the scope', async () => {

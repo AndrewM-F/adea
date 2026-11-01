@@ -337,8 +337,20 @@ export function createSharedDevUtilityOwner(
   }
   createComputed(observeRuntimeScope)
 
+  // A desktop runtime becomes ready when the shell's scope projection settles, which is after
+  // the first render of any pane that reads it, and its state is a plain function, not a signal.
+  // Publish that one transition so a pane that rendered "unavailable" reads the runtime again.
+  // It carries no identity: the context revision still only advances when the status or scope
+  // really changes.
+  const [runtimeSettled, setRuntimeSettled] = createSignal(0)
+  const publishRuntimeSettled = () => {
+    if (!disposed) setRuntimeSettled((tick) => tick + 1)
+  }
+  void runtime.ready?.then(publishRuntimeSettled, publishRuntimeSettled)
+
   const context = createDevUtilityContext(
     () => {
+      runtimeSettled()
       const scope = observeRuntimeScope()
       const candidate = binding()
       const valid =
