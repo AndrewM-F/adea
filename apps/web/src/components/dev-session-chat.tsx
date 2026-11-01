@@ -28,7 +28,15 @@ import type { RemoteRuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
 import { openRemoteChild } from '../lib/remote-child-presentation'
 import { remoteChildAvailable } from '../lib/remote-child-availability'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { createEffect, createSignal, onCleanup, Show, type JSX } from 'solid-js'
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  Show,
+  untrack,
+  type JSX,
+} from 'solid-js'
 
 import { AlertCircle } from 'lucide-solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -42,6 +50,13 @@ import {
   type DesktopChatModelHost,
 } from '../lib/desktop-chat-host'
 import { resolveDesktopFirstRun, type DesktopFirstRunWorktree } from '../lib/desktop-first-run-chat'
+import {
+  createDevLaunchDecision,
+  launchCustomization,
+  readLaunchFacts,
+  type LaunchFacts,
+  type LaunchSelection,
+} from '../lib/dev-launch-decision'
 
 type WorktreePage = Readonly<{ items: readonly DesktopFirstRunWorktree[] }>
 
@@ -69,6 +84,8 @@ export function DevSessionChat(
       target: DevSessionChatTarget
       /** Flips this session back to its terminal. */
       onShowTerminal(): void
+      /** A Resolve & launch started a new session in this worktree; the host shows it. */
+      onLaunched?(conversation: ChatConversation): void
     }>
 ): JSX.Element {
   const [conversation, setConversation] = createSignal<ChatConversation>()
@@ -81,6 +98,16 @@ export function DevSessionChat(
   const [openableChildIds, setOpenableChildIds] = createSignal<readonly string[]>([])
   const [remoteError, setRemoteError] = createSignal('')
   let remoteRequest = 0
+
+  // Resolve & launch (#558): the machine's harnesses, the workspace agent and the stored model are
+  // read only when a launch is asked for. Reading a session starts and reads nothing else.
+  const [launchFacts, setLaunchFacts] = createSignal<LaunchFacts>()
+  const [launchSelection, setLaunchSelection] = createSignal<LaunchSelection>({})
+  createEffect(() => {
+    void props.target
+    setLaunchFacts(undefined)
+    setLaunchSelection({})
+  })
 
   // Each target owns its async attach; a newer target, retry or unmount
   // rejects the older response without opening a transcript.
@@ -368,6 +395,65 @@ export function DevSessionChat(
     }))
   }
 
+  // One decision per conversation identity: draft edits must not replace it mid-launch.
+  const launchKey = createMemo(() => {
+    const current = conversation()
+    return current
+      ? [
+          current.runtimeSessionId,
+          current.generation,
+          current.projectId,
+          current.repoId,
+          current.worktreeId,
+        ].join('\u0000')
+      : undefined
+  })
+  const launchDecision = createMemo(() => {
+    const chatModel = model()
+    const key = launchKey()
+    const current = untrack(conversation)
+    if (!chatModel || !key || !current) return undefined
+    return createDevLaunchDecision({
+      client: props.client,
+      runtime: props.runtime,
+      model: chatModel,
+      conversation: current,
+      workspaceId: props.workspaceId,
+      loadFacts: async () => {
+        const { readDirectLaunchModel } = await import('@adea-ai/workspace-ui/direct-session-model')
+        const facts = await readLaunchFacts({
+          client: props.client,
+          runtime: props.runtime,
+          scope: current.scope,
+          workspaceId: props.workspaceId,
+          readDefaultModel: () => readDirectLaunchModel(props.client, props.workspaceId),
+        })
+        setLaunchFacts(facts)
+        return facts
+      },
+      onLaunched: (launched) => props.onLaunched?.(launched),
+    })
+  })
+  const launchProps = () => {
+    const decision = launchDecision()
+    if (!decision) return {}
+    const facts = launchFacts()
+    return {
+      decisionRequest: decision.decisionRequest,
+      decisionConsumer: decision.decisionConsumer,
+      // Customize choices come from the machine, so they appear once a launch has read it.
+      ...(facts
+        ? {
+            customization: launchCustomization(facts, launchSelection(), {
+              // A model belongs to one harness, so a new harness clears the model pin.
+              harness: (harnessId) => setLaunchSelection({ harnessId }),
+              model: (modelId) => setLaunchSelection((current) => ({ ...current, modelId })),
+            }),
+          }
+        : {}),
+    }
+  }
+
   return (
     <div class="workspace-runtime-chat" data-session-surface="chat">
       <Show
@@ -468,6 +554,7 @@ export function DevSessionChat(
                   leadChannelId: leadSupply().channelId,
                   childObservations: childObservations(),
                 }}
+                {...launchProps()}
                 onOpenChild={leadSupply().turn ? openChild : undefined}
                 childOpening={remoteOpening()}
                 openableChildIds={openableChildIds()}

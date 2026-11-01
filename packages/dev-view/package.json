@@ -108,6 +108,12 @@
       "development": "./src/chat/model/index.ts",
       "import": "./dist/chat/model/index.js"
     },
+    "./chat/composer": {
+      "types": "./dist/chat/composer/index.d.ts",
+      "solid": "./src/chat/composer/index.ts",
+      "development": "./src/chat/composer/index.ts",
+      "import": "./dist/chat/composer/index.js"
+    },
     "./chat/lead-turn-transcript": {
       "types": "./dist/chat/lead-turn-transcript.d.ts",
       "solid": "./src/chat/lead-turn-transcript.tsx",

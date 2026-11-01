@@ -1,0 +1,246 @@
+import { expect, test } from 'bun:test'
+import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
+import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import {
+  createDevLaunchDecision,
+  launchCustomization,
+  readLaunchFacts,
+  runtimeDefinitionIdFor,
+  type LaunchFacts,
+} from '../src/lib/dev-launch-decision'
+
+const scope: Scope = {
+  accountId: '00000000-0000-4000-8000-000000000001',
+  workspaceId: '00000000-0000-4000-8000-000000000002',
+  runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+}
+const entry = (id: string, family: string, eligible = true) => ({
+  id,
+  scope,
+  family,
+  displayName: family,
+  eligibility: { eligible, blockers: [] },
+  models: [{ id: `${family}-model`, displayName: `${family} model`, capabilities: [] }],
+})
+function runtimeWith(items: unknown[], seen: string[] = []) {
+  return {
+    execute: async (command: DevCommand) => {
+      seen.push(command.operation)
+      return {
+        schemaVersion: 1,
+        operation: command.operation,
+        requestId: command.requestId,
+        ok: true,
+        observedAt: '2026-11-01T00:00:00.000Z',
+        value: { scope, items, freshness: [], observedAt: '2026-11-01T00:00:00.000Z' },
+      } as unknown as DevReply
+    },
+  } as unknown as DevRuntimeService
+}
+const agent = (version: string, id = 'agt_1') => ({
+  id,
+  lifecycleState: 'active',
+  profile: { id: 'prf_01K8Z0CTYEAD0000000000000A', version, state: 'available' },
+})
+const workspaceClient = (agents: unknown[]) => ({
+  getWorkspace: async () => ({ agents }) as never,
+})
+const facts = (): LaunchFacts => ({
+  installations: [
+    {
+      id: 'inst-claude',
+      family: 'claude-code',
+      name: 'Claude',
+      models: [{ id: 'sonnet', displayName: 'Sonnet' }],
+    },
+    { id: 'inst-pi', family: 'pi', name: 'Pi', models: [{ id: 'pi-model', displayName: 'Pi' }] },
+  ],
+  agent: {
+    profileId: 'prf_01K8Z0CTYEAD0000000000000A',
+    profileVersion: 3,
+    pinId: 'prf_01K8Z0CTYEAD0000000000000A',
+    pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000A',
+  },
+  defaultModelId: 'gpt-x',
+})
+const conversation = { scope, projectId: 'p', repoId: 'r', worktreeId: 'w' }
+
+test('the runtime definition id is a stable Crockford id of the node', () => {
+  const id = runtimeDefinitionIdFor(scope.runtimeNodeId)
+  expect(id).toMatch(/^rtd_[0-9A-HJKMNP-TV-Z]{26}$/)
+  expect(runtimeDefinitionIdFor(scope.runtimeNodeId)).toBe(id)
+  expect(() => runtimeDefinitionIdFor('not-a-uuid')).toThrow()
+})
+
+const read = (agents: unknown[], items: unknown[]) =>
+  readLaunchFacts({
+    client: workspaceClient(agents),
+    runtime: runtimeWith(items),
+    scope,
+    workspaceId: scope.workspaceId,
+    readDefaultModel: async () => ({ kind: 'model', modelId: 'gpt-x' }),
+  })
+
+test('facts keep launchable families, pin the device profile for an integer version, and fail closed', async () => {
+  const result = await read(
+    [agent('3')],
+    [entry('a', 'pi'), entry('b', 'codex', false), entry('c', 'other')]
+  )
+  expect(result.installations.map((item) => item.id)).toEqual(['a'])
+  expect(result.agent).toMatchObject({
+    profileVersion: 3,
+    pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000A',
+  })
+  expect(result.defaultModelId).toBe('gpt-x')
+  await expect(read([agent('pfv_01K8Z0CTYEAD0000000000000A')], [])).rejects.toThrow('agent profile')
+})
+
+const decide = (
+  overrides: Partial<Parameters<typeof createDevLaunchDecision>[0]> = {},
+  loads: string[] = []
+) =>
+  createDevLaunchDecision({
+    client: { resolveDecision: async () => ({ status: 500, body: null }) },
+    runtime: runtimeWith([entry('inst-claude', 'claude-code'), entry('inst-pi', 'pi')]),
+    model: {} as never,
+    conversation,
+    workspaceId: scope.workspaceId,
+    loadFacts: async () => (loads.push('facts'), facts()),
+    onLaunched: () => {},
+    ...overrides,
+  })
+const recorder = (sent: Record<string, unknown>[]) => ({
+  resolveDecision: async (_id: string, envelope: Record<string, unknown>) => {
+    sent.push(envelope)
+    return { status: 500, body: null }
+  },
+})
+
+test('nothing is read until a launch is resolved; then Auto sends the stored model', async () => {
+  const sent: Record<string, unknown>[] = []
+  const loads: string[] = []
+  const decision = decide({ client: recorder(sent) }, loads)
+  const auto = decision.decisionRequest({ mode: 'auto', objective: ' hello ', explicitPins: {} })
+  expect(loads).toEqual([])
+  expect(auto.objective).toBe('hello')
+  await decision.decisionConsumer.client.resolve(auto).catch(() => {})
+  expect(loads).toEqual(['facts'])
+  const parameters = sent[0]!.parameters as Record<string, any>
+  expect(sent[0]).toMatchObject({
+    operation: 'decision.resolve',
+    contractVersion: { major: 3, minor: 0 },
+  })
+  expect(parameters.availableRuntimes[0].harnessIds).toEqual(['pi', 'claude-code'])
+  expect(parameters.projectDefaults).toEqual({ model: { modelId: 'gpt-x' } })
+  expect(parameters.explicitPins).toEqual({})
+  expect(sent[0]!.requestId).toBe(auto.requestId)
+})
+
+test('Customize carries the user pins and a long objective is bounded', async () => {
+  const sent: Record<string, unknown>[] = []
+  const decision = decide({ client: recorder(sent) })
+  const custom = decision.decisionRequest({
+    mode: 'customize',
+    objective: 'x'.repeat(5000),
+    explicitPins: { harness: { harnessId: 'claude-code' }, model: { modelId: 'sonnet' } },
+  })
+  await decision.decisionConsumer.client.resolve(custom).catch(() => {})
+  const parameters = sent[0]!.parameters as Record<string, any>
+  expect(parameters.explicitPins).toEqual({
+    harness: { harnessId: 'claude-code' },
+    model: { modelId: 'sonnet' },
+  })
+  expect(Array.from(parameters.objective)).toHaveLength(4096)
+  const bare = decision.decisionRequest({ mode: 'customize', objective: 'x', explicitPins: {} })
+  await expect(decision.decisionConsumer.client.resolve(bare)).rejects.toThrow('Choose a model')
+})
+
+const resolved = (request: { requestId: string }, harnessId: string, model: unknown) =>
+  ({
+    schemaVersion: 1,
+    requestId: request.requestId,
+    workspaceId: 'wsp_x',
+    contractVersion: { major: 1, minor: 1 },
+    resolvedAt: '2026-11-01T00:00:00Z',
+    mode: 'auto',
+    resolution: { harness: { harnessId }, model },
+  }) as never
+
+test('a resolution launches exactly the chosen harness and model with the full prompt', async () => {
+  const created: unknown[] = []
+  const launched: string[] = []
+  const decision = decide({
+    model: {
+      create: async (input: unknown) => (created.push(input), { runtimeSessionId: 'ses_new' }),
+    } as never,
+    onLaunched: (value) => launched.push(value.runtimeSessionId),
+  })
+  const request = decision.decisionRequest({
+    mode: 'auto',
+    objective: 'y'.repeat(5000),
+    explicitPins: {},
+  })
+  await decision.decisionConsumer.client.resolve(request).catch(() => {})
+  await decision.decisionConsumer.onResolved(
+    resolved(request, 'claude-code', { modelId: 'sonnet' }),
+    request
+  )
+  expect(created).toEqual([
+    {
+      projectId: 'p',
+      repoId: 'r',
+      worktreeId: 'w',
+      agentProfileId: 'prf_01K8Z0CTYEAD0000000000000A',
+      agentProfileVersion: 3,
+      harnessInstallationId: 'inst-claude',
+      modelId: 'sonnet',
+      initialPrompt: 'y'.repeat(5000),
+      idempotencyKey: request.requestId,
+    },
+  ])
+  expect(launched).toEqual(['ses_new'])
+  await expect(
+    decision.decisionConsumer.onResolved(
+      resolved(request, 'claude-code', { modelId: 'sonnet' }),
+      request
+    )
+  ).rejects.toThrow('no longer current')
+})
+
+test('no other harness or model is substituted when the choice cannot launch', async () => {
+  const created: unknown[] = []
+  const make = () =>
+    decide({
+      runtime: runtimeWith([entry('inst-pi', 'pi')]),
+      model: { create: async (input: unknown) => created.push(input) } as never,
+    })
+  const gone = make()
+  const first = gone.decisionRequest({ mode: 'auto', objective: 'go', explicitPins: {} })
+  await gone.decisionConsumer.client.resolve(first).catch(() => {})
+  await expect(
+    gone.decisionConsumer.onResolved(resolved(first, 'claude-code', { modelId: 'sonnet' }), first)
+  ).rejects.toThrow('No other harness was substituted')
+  const withheld = make()
+  const second = withheld.decisionRequest({ mode: 'auto', objective: 'go', explicitPins: {} })
+  await withheld.decisionConsumer.client.resolve(second).catch(() => {})
+  await expect(
+    withheld.decisionConsumer.onResolved(
+      resolved(second, 'pi', { withheld: 'NO_DEFAULT_MODEL' }),
+      second
+    )
+  ).rejects.toThrow('chose no model')
+  expect(created).toEqual([])
+})
+
+test("customization offers the machine's families and the models of the chosen one", () => {
+  const picked: string[] = []
+  const options = launchCustomization(
+    facts(),
+    { harnessId: 'claude-code' },
+    { harness: (id) => picked.push(id), model: (id) => picked.push(id) }
+  )
+  expect(options.harnessOptions.map((item) => item.id)).toEqual(['pi', 'claude-code'])
+  expect(options.modelOptions.map((item) => item.id)).toEqual(['sonnet'])
+  options.onModelChange?.('sonnet')
+  expect(picked).toEqual(['sonnet'])
+})

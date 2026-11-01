@@ -1,0 +1,330 @@
+import { buildDevCommand } from '@adea-ai/dev-view/browser'
+import { executeChatCommand } from '@adea-ai/dev-view/chat/model'
+import {
+  buildComposerDecisionRequest,
+  createControlPlaneDecisionLayerClient,
+  type ComposerCustomization,
+  type ComposerDecisionConsumer,
+  type DecisionPins,
+  type DecisionResolutionRequest,
+} from '@adea-ai/dev-view/chat/composer'
+import type { ChatConversation, ChatConversationModel } from '@adea-ai/dev-view/chat/model'
+import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import type { AgentHqApiClient } from '@adea-ai/api-client'
+import type { RuntimeConnectionInventorySnapshot, Scope } from '@adea-ai/types/dev-runtime'
+import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
+
+/** The families a machine can launch, in the order Auto prefers them (managed Pi first). */
+const FAMILY_ORDER = ['pi', 'claude-code', 'codex', 'opencode'] as const
+const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
+const PROFILE_ID = /^prf_[0-9A-HJKMNP-TV-Z]{26}$/
+const PROFILE_VERSION_ID = /^pfv_[0-9A-HJKMNP-TV-Z]{26}$/
+/** The envelope's caller is fixed by the device credential; the shell overwrites this anyway. */
+const CALLER = 'svc_agent-hq'
+const MAX_OBJECTIVE_CHARS = 4096
+const MAX_PROMPT_CHARS = 65536
+
+type LaunchInstallation = Readonly<{
+  id: string
+  family: string
+  name: string
+  models: readonly Readonly<{ id: string; displayName: string }>[]
+}>
+
+/** What the Dev composer needs to ask the Control Plane for a launch, read from this machine. */
+export type LaunchFacts = Readonly<{
+  installations: readonly LaunchInstallation[]
+  /** The workspace agent the new session runs as: the launch pin the machine records. */
+  agent: Readonly<{
+    profileId: string
+    profileVersion: number
+    pinId: string
+    pinVersionId: string
+  }>
+  /** The stored direct-session model; absent while the workspace names none. */
+  defaultModelId?: string
+}>
+
+type FactsInput = Readonly<{
+  client: Pick<AgentHqApiClient, 'getWorkspace'>
+  runtime: DevRuntimeService
+  scope: Scope
+  workspaceId: string
+  /** The workspace's stored direct-session model, read the way a new conversation reads it. */
+  readDefaultModel(): Promise<
+    | Readonly<{ kind: 'model'; modelId: string }>
+    | Readonly<{ kind: 'harness_default' }>
+    | Readonly<{ kind: 'blocked'; message: string }>
+  >
+}>
+
+function installationsOf(snapshot: RuntimeConnectionInventorySnapshot): LaunchInstallation[] {
+  return snapshot.items
+    .filter((entry) => entry.eligibility.eligible && FAMILY_ORDER.some((f) => f === entry.family))
+    .map((entry) => ({
+      id: entry.id,
+      family: entry.family,
+      name: entry.displayName,
+      models: (entry.models ?? []).map((model) => ({
+        id: model.id,
+        displayName: model.displayName,
+      })),
+    }))
+}
+
+async function readInstallations(runtime: DevRuntimeService, scope: Scope) {
+  const snapshot = await executeChatCommand<RuntimeConnectionInventorySnapshot>(
+    runtime,
+    buildDevCommand({ operation: 'dev.harness.inventory', scope, body: {} })
+  )
+  return installationsOf(snapshot)
+}
+
+/** Fails closed: any unreadable fact means no launch decision is offered. */
+export async function readLaunchFacts(input: FactsInput): Promise<LaunchFacts> {
+  const [installations, workspace, direct] = await Promise.all([
+    readInstallations(input.runtime, input.scope),
+    input.client.getWorkspace(input.workspaceId),
+    input.readDefaultModel(),
+  ])
+  const agent = workspace.agents.find(
+    (candidate) =>
+      candidate.lifecycleState === 'active' &&
+      candidate.profile.state === 'available' &&
+      /^[1-9]\d*$/.test(candidate.profile.version) &&
+      Number.isSafeInteger(Number(candidate.profile.version))
+  )
+  if (!agent) throw new Error('No active agent profile can launch a session.')
+  // The resolver reads neither pin; it only checks their shape. The machine's built-in profile
+  // stands in when the workspace's own pin is not a Control Plane pin.
+  const hosted = PROFILE_ID.test(agent.profile.id) && PROFILE_VERSION_ID.test(agent.profile.version)
+  return {
+    installations,
+    agent: {
+      profileId: agent.profile.id,
+      profileVersion: Number(agent.profile.version),
+      pinId: hosted ? agent.profile.id : DEVICE_LEAD_PROFILE_PIN.profileId,
+      pinVersionId: hosted ? agent.profile.version : DEVICE_LEAD_PROFILE_PIN.profileVersion,
+    },
+    ...(direct.kind === 'model' ? { defaultModelId: direct.modelId } : {}),
+  }
+}
+
+/** Families this machine can launch, preferred first. */
+function launchableFamilies(facts: LaunchFacts): string[] {
+  return FAMILY_ORDER.filter((family) =>
+    facts.installations.some((installation) => installation.family === family)
+  )
+}
+
+/** The runtime definition id for this machine: its node id, spelled as a Crockford id. */
+export function runtimeDefinitionIdFor(runtimeNodeId: string): string {
+  const hex = runtimeNodeId.replaceAll('-', '')
+  if (!/^[0-9a-f]{32}$/i.test(hex)) throw new Error('This machine has no stable runtime identity.')
+  let value = BigInt(`0x${hex}`)
+  let out = ''
+  for (let index = 0; index < 26; index++) {
+    out = CROCKFORD[Number(value & 31n)]! + out
+    value >>= 5n
+  }
+  return `rtd_${out}`
+}
+
+function opaqueId(prefix: 'req' | 'trc'): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(26))
+  return `${prefix}_${Array.from(bytes, (byte) => CROCKFORD[byte & 31]).join('')}`
+}
+
+/** The Customize choices on offer, from what this machine reports. */
+export type LaunchSelection = Readonly<{ harnessId?: string; modelId?: string }>
+
+export function launchCustomization(
+  facts: LaunchFacts,
+  selection: LaunchSelection,
+  onChange: Readonly<{ harness(id: string): void; model(id: string): void }>
+): ComposerCustomization {
+  const families = launchableFamilies(facts)
+  const family = selection.harnessId ?? families[0]
+  const models = facts.installations
+    .filter((installation) => installation.family === family)
+    .flatMap((installation) => installation.models)
+  return {
+    harnessOptions: families.map((id) => ({ id, label: id })),
+    modelOptions: models.map((model) => ({ id: model.id, label: model.displayName })),
+    ...(selection.harnessId ? { harnessId: selection.harnessId } : {}),
+    ...(selection.modelId ? { modelId: selection.modelId } : {}),
+    onHarnessChange: onChange.harness,
+    onModelChange: onChange.model,
+  }
+}
+
+type DecisionInput = Readonly<{
+  mode: 'auto' | 'customize'
+  objective: string
+  explicitPins: DecisionPins
+}>
+
+/** The request for one launch. Auto names the stored model; Customize carries the user's pins. */
+function buildRequest(
+  facts: LaunchFacts,
+  scope: Scope,
+  workspaceId: string,
+  projectId: string,
+  input: DecisionInput,
+  ids: Readonly<{ requestId: string; traceId: string }>
+): DecisionResolutionRequest {
+  const harnessIds = launchableFamilies(facts)
+  if (harnessIds.length === 0) throw new Error('No harness on this machine can start a session.')
+  const family = input.explicitPins.harness?.harnessId ?? harnessIds[0]!
+  const model =
+    input.mode === 'customize'
+      ? input.explicitPins.model?.modelId
+      : (facts.defaultModelId ??
+        facts.installations.find((installation) => installation.family === family)?.models[0]?.id)
+  if (!model) throw new Error('Choose a model for this session. None is set for this workspace.')
+  return buildComposerDecisionRequest({
+    caller: { servicePrincipalId: CALLER },
+    requestId: ids.requestId,
+    workspaceId,
+    projectId,
+    correlation: { traceId: ids.traceId },
+    requestedAt: new Date().toISOString(),
+    // The resolver ignores the objective; the full text rides as the launch prompt.
+    objective: Array.from(input.objective.trim()).slice(0, MAX_OBJECTIVE_CHARS).join(''),
+    mode: input.mode,
+    agentProfile: { profileId: facts.agent.pinId, profileVersionId: facts.agent.pinVersionId },
+    availableRuntimes: [
+      {
+        runtimeDefinitionId: runtimeDefinitionIdFor(scope.runtimeNodeId),
+        kind: 'local',
+        host: 'desktop',
+        transport: 'direct-local',
+        harnessIds,
+        capabilities: [],
+      },
+    ],
+    entitlements: { modelAccess: 'byok', grantedCapabilityNames: [] },
+    requiredCapabilities: [],
+    costLatencyPreference: 'balanced',
+    projectDefaults: input.mode === 'auto' ? { model: { modelId: model } } : {},
+    profileDefaults: { harness: { harnessId: harnessIds[0]! } },
+    explicitPins:
+      input.mode === 'customize'
+        ? { harness: { harnessId: family }, model: { modelId: model } }
+        : {},
+  })
+}
+
+type ConsumerInput = Readonly<{
+  client: Pick<AgentHqApiClient, 'resolveDecision'>
+  runtime: DevRuntimeService
+  model: ChatConversationModel
+  conversation: Pick<ChatConversation, 'scope' | 'projectId' | 'repoId' | 'worktreeId'>
+  workspaceId: string
+  /** Reads this machine's harnesses and the workspace agent. Called only when a launch is asked for. */
+  loadFacts(): Promise<LaunchFacts>
+  onLaunched(conversation: ChatConversation): void
+}>
+
+/**
+ * The Dev composer's Resolve & launch: the Control Plane picks the harness and model, and this
+ * machine launches exactly that pair as a new session in the same worktree. A choice that cannot
+ * be launched is an error; no other harness or model is substituted. Nothing is read from the
+ * machine or the workspace until a launch is requested: opening a session starts nothing.
+ */
+export function createDevLaunchDecision(input: ConsumerInput): Readonly<{
+  decisionRequest(request: DecisionInput): DecisionResolutionRequest
+  decisionConsumer: ComposerDecisionConsumer
+}> {
+  const { conversation } = input
+  const pending = new Map<string, DecisionInput>()
+  let loaded: LaunchFacts | undefined
+  const factsFor = async () => (loaded ??= await input.loadFacts())
+  const client = createControlPlaneDecisionLayerClient({
+    transport: (_path, envelope) => input.client.resolveDecision(input.workspaceId, envelope),
+    apiContractVersion: { major: 3, minor: 0 },
+  })
+  return {
+    // The composer asks for the request synchronously. This one only carries the user's input
+    // and identity; the facts the Control Plane decides from are added when it is resolved.
+    decisionRequest(request) {
+      const prompt = request.objective.trim()
+      if (Array.from(prompt).length > MAX_PROMPT_CHARS)
+        throw new Error('This message is too long to start a session.')
+      const requestId = opaqueId('req')
+      pending.set(requestId, request)
+      return buildComposerDecisionRequest({
+        caller: { servicePrincipalId: CALLER },
+        requestId,
+        workspaceId: input.workspaceId,
+        projectId: conversation.projectId,
+        correlation: { traceId: opaqueId('trc') },
+        requestedAt: new Date().toISOString(),
+        objective: Array.from(prompt).slice(0, MAX_OBJECTIVE_CHARS).join(''),
+        mode: request.mode,
+        agentProfile: {
+          profileId: DEVICE_LEAD_PROFILE_PIN.profileId,
+          profileVersionId: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+        },
+        availableRuntimes: [],
+        entitlements: { modelAccess: 'byok', grantedCapabilityNames: [] },
+        requiredCapabilities: [],
+        costLatencyPreference: 'balanced',
+        projectDefaults: {},
+        profileDefaults: {},
+        explicitPins: request.explicitPins,
+      })
+    },
+    decisionConsumer: {
+      client: {
+        async resolve(skeleton) {
+          const request = pending.get(skeleton.requestId)
+          if (!request) throw new Error('This launch decision is no longer current.')
+          const facts = await factsFor()
+          return client.resolve(
+            buildRequest(
+              facts,
+              conversation.scope,
+              input.workspaceId,
+              conversation.projectId,
+              request,
+              {
+                requestId: skeleton.requestId,
+                traceId: skeleton.correlation.traceId,
+              }
+            )
+          )
+        },
+      },
+      async onResolved(resolution, skeleton) {
+        const request = pending.get(skeleton.requestId)
+        pending.delete(skeleton.requestId)
+        const facts = loaded
+        if (!request || !facts) throw new Error('This launch decision is no longer current.')
+        const chosen = resolution.resolution.harness.harnessId
+        const modelChoice = resolution.resolution.model
+        if (!('modelId' in modelChoice))
+          throw new Error('The Control Plane chose no model, so no session was started.')
+        // Re-read: the inventory may have changed since the request was built.
+        const installations = await readInstallations(input.runtime, conversation.scope)
+        const installation = installations.find((candidate) => candidate.family === chosen)
+        if (!installation)
+          throw new Error(
+            `${chosen} is not available on this machine. No other harness was substituted.`
+          )
+        const launched = await input.model.create({
+          projectId: conversation.projectId,
+          repoId: conversation.repoId,
+          worktreeId: conversation.worktreeId,
+          agentProfileId: facts.agent.profileId,
+          agentProfileVersion: facts.agent.profileVersion,
+          harnessInstallationId: installation.id,
+          modelId: modelChoice.modelId,
+          initialPrompt: request.objective.trim(),
+          idempotencyKey: skeleton.requestId,
+        })
+        input.onLaunched(launched)
+      },
+    },
+  }
+}

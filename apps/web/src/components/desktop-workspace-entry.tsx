@@ -616,6 +616,12 @@ function DesktopWorkspace(props: {
               {...chatHost()}
               target={target}
               onShowTerminal={() => setSessionSurface(target.runtimeSessionId, 'terminal')}
+              onLaunched={(conversation) => {
+                setSessionSurface(conversation.runtimeSessionId, 'chat')
+                const store = workspaceStore.getState()
+                store.setSelectedDevProjectId(conversation.projectId)
+                store.setSelectedRuntimeSessionId(conversation.runtimeSessionId)
+              }}
             />
           ),
           renderFirstRun: (context) => (
