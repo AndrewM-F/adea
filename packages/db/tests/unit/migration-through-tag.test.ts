@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { migrationCountThrough } from '../../src/scoped-migrations'
+import { migrationCountThrough } from '../../src/migration-journal'
 
 async function folderWith(tags: readonly string[]) {
   const folder = await mkdtemp(join(tmpdir(), 'migration-target-'))
