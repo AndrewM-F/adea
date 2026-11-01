@@ -44,12 +44,11 @@ export const trustedFirstPartyAddOns: Readonly<Record<string, TrustedFirstPartyA
 
 /**
  * Adea's trust set for Cortana add-on manifests: the release key ID and its raw 32-byte
- * Ed25519 public key in base64. The Cortana release owner publishes the public key; until then
- * it is empty, and with no key every manifest is refused as `untrusted-key`. There is no
- * placeholder key a self-signed manifest could pass.
+ * Ed25519 public key in base64, as published by the Cortana release owner (generated
+ * 2026-11-01; the private key lives only in the release owner's keychain).
  */
 export const cortanaAddOnTrustedKey: Readonly<{ keyId: string; publicKey: string }> = Object.freeze(
-  { keyId: 'cortana-addon-2026', publicKey: '' }
+  { keyId: 'cortana-addon-2026', publicKey: 'Wd+mPODqfIrxsHco29Ib1rmR02xKvvMnhmPEOdesHXU=' }
 )
 
 /**
