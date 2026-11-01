@@ -1,0 +1,63 @@
+// The production transport: `herdr-core connect` over stdio. It reaches (and,
+// when none runs, starts) the core of the Adea session, so Adea never has to
+// know a socket path and the same code works over a Unix socket or a Windows
+// pipe. Closing the connection ends only this helper process; the core and the
+// terminals it holds keep running.
+import type { CoreTransport } from './connection'
+
+/** The Core session Adea owns: separate terminals and state from a user's own `hc`. */
+export const ADEA_CORE_SESSION = 'adea'
+
+export function spawnCoreTransport(options: {
+  binary: string
+  env: Readonly<Record<string, string>>
+}): CoreTransport {
+  const child = Bun.spawn([options.binary, 'connect'], {
+    stdin: 'pipe',
+    stdout: 'pipe',
+    stderr: 'ignore',
+    env: { ...options.env, HC_SESSION: ADEA_CORE_SESSION },
+  })
+  let dataCallback: ((bytes: Uint8Array) => void) | undefined
+  const closeCallbacks: (() => void)[] = []
+  let closed = false
+  const finish = () => {
+    if (closed) return
+    closed = true
+    for (const callback of closeCallbacks) callback()
+  }
+  void (async () => {
+    try {
+      for await (const chunk of child.stdout) dataCallback?.(chunk)
+    } catch {
+      /* the pipe ended */
+    }
+    finish()
+  })()
+  void child.exited.then(finish)
+  return {
+    write: (bytes) => {
+      if (closed) return
+      child.stdin.write(bytes)
+      void child.stdin.flush()
+    },
+    onData: (callback) => {
+      dataCallback = callback
+    },
+    onClose: (callback) => {
+      if (closed) callback()
+      else closeCallbacks.push(callback)
+    },
+    close: () => {
+      if (!closed) {
+        try {
+          child.stdin.end()
+        } catch {
+          /* already closed */
+        }
+        child.kill()
+      }
+      finish()
+    },
+  }
+}

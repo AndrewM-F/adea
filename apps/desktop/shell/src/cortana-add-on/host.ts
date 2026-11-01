@@ -607,9 +607,7 @@ export function createCortanaAddOnHost(
         cwd: paths.root,
       },
     }
-    adapter = input.adapter
-      ? input.adapter(commands, paths)
-      : createProcessAdapter(commands, { dataDir: paths.state })
+    adapter = input.adapter ? input.adapter(commands, paths) : createProcessAdapter(commands)
     supervisor = createSupervisor({
       manifest: cortanaComponentManifest(verified, {
         appVersion: input.appVersion,

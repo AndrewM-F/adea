@@ -1,8 +1,10 @@
-// Terminal runtime registration (issue #396): wires the detached sidecar's
-// terminal operations onto the M10 command/channel registry. Everything here
-// runs behind the M10 gate — envelope, capability set, replay, and expiry
-// checks have passed before a handler runs; this module re-checks the
-// resource/generation/scope bindings it owns and fails closed.
+// Terminal runtime registration: wires the Core-backed terminal domain
+// (core-terminals.ts) onto the Dev Runtime command/channel registry. Everything
+// here runs behind the channel gate (envelope, capability set, replay and
+// expiry checks have passed before a handler runs); this module re-checks the
+// resource/generation/scope bindings it owns and fails closed. Herdr Core owns
+// the processes and their screens; the authority over who may see or type
+// stays here.
 import { randomUUID } from 'node:crypto'
 
 import type {
@@ -11,72 +13,36 @@ import type {
   DevOperation,
   Scope,
   ShellProfile,
-  TerminalCheckpoint,
   TerminalRecord,
   TerminalSearchMatch,
   TerminalState,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
+import type { CoreHost } from '../../herdr-core'
 import type { ChannelAuthority, ChannelIdentity } from '../channel/authority'
 import type { ChannelGateway, StreamProvider } from '../channel/server'
 import type { VaultSecret } from '../vault'
-import type { SidecarClient } from './sidecar/client'
-import type { ByteFrameMeta } from './sidecar/protocol'
-import { TERMINAL_LIMITS } from './limits'
-import { installWrapper, parseShellKind, type ShellKind } from './shell-integration'
+import {
+  createTerminalBackend,
+  mapCoreError,
+  type AdeaTerminal,
+  type TerminalBackend,
+  type TerminalViewer,
+} from './core-terminals'
 import { createInputAuthority, fencedWrite, type InputFence } from './input-authority'
-
-const LIFECYCLE_TO_STATE: Record<string, TerminalState> = {
-  creating: 'creating',
-  running: 'running',
-  detached: 'detached',
-  terminating: 'terminating',
-  exited: 'exited',
-}
-
-const HEALTHS = new Set(['healthy', 'degraded', 'replay_required', 'faulted'])
-
-/** Sidecar result codes that map 1:1 onto the Dev error contract. */
-const ERROR_CODES = new Set([
-  'not_found',
-  'invalid_state',
-  'stale_generation',
-  'backpressure',
-  'limit_exceeded',
-  'sequence_gap',
-  'spawn_failed',
-  'unsupported_capability',
-  'identity_mismatch',
-  'timeout',
-  'sidecar_incompatible',
-  'channel_unauthenticated',
-  'replay_rejected',
-  'unavailable',
-  'checkpoint_corrupt',
-  'path_escape',
-])
-
-type TerminalRegistryEntry = {
-  scope: Scope
-  runtimeSessionId: string
-  worktreeId: string
-  generation: number
-  processRecordId: string
-  sidecarId: string
-  /** The shell profile the terminal was created from; absent for adopted terminals. */
-  shellProfileId?: string
-}
+import { prepareCredentialLaunch } from './launch-credential'
+import { TERMINAL_LIMITS } from './limits'
 
 export type RegisterTerminalRuntimeInput = {
   assertSessionInputAvailable?: (runtimeSessionId: string) => void
   resolveSessionGeneration?: (runtimeSessionId: string) => number | undefined
   authority: ChannelAuthority
   gateway: ChannelGateway
-  /** The adopted sidecar client (sidecar/adoption). */
-  sidecar: SidecarClient
+  /** The app's Herdr Core host: the only terminal execution backend. */
+  core: CoreHost
   /** The local device lane's scope; the shell IS the runtime node here. */
   scope: Scope
-  /** Owner-only runtime root for content-addressed wrapper installation. */
+  /** Owner-only runtime root (credential launch pipes live beneath it). */
   runtimeRoot: string
   /**
    * Worktree root resolution. #397 owns the worktree service; until its
@@ -94,9 +60,8 @@ export type TerminalRuntimeRegistration = {
    * #400 residue: guarded prompt delivery into a runtime session's PTY.
    * Acquires the terminal's input authority as the `prompt_delivery` source
    * (the TerminalInputAuthority single-writer contract), writes the prompt
-   * through the fenced chunk writer, and releases. Never a raw sidecar write:
-   * an in-flight user writer loses ownership atomically and its later chunks
-   * are rejected before reaching the PTY.
+   * through the fenced chunk writer, and releases. An in-flight user writer
+   * loses ownership atomically and its later chunks are rejected.
    */
   deliverPrompt(input: { runtimeSessionId: string; prompt: string }): Promise<
     | {
@@ -108,17 +73,14 @@ export type TerminalRuntimeRegistration = {
       }
     | { ok: false; code: DevError['code']; message: string }
   >
-  /** Detaches every stream; PTY sessions and their history live on. */
+  /** Detaches every stream; terminals and their processes live on in Core. */
   dispose(): void
   /**
-   * #400 residue: harness-in-PTY spawn. Spawns a HOST-RESOLVED harness
-   * executable (never renderer-supplied argv) as the PTY child of a new
-   * terminal bound to the runtime session — the same sidecar spawn path
-   * `dev.terminal.create` uses — registers it like any terminal, and binds
-   * the caller to the terminal id/generation. The process the run lives in
-   * is therefore observable through the terminal runtime and its exit is
-   * OBSERVED through the sidecar (`onTerminalExited`), never assumed and
-   * never signalled from outside the terminal runtime's ownership.
+   * #400 residue: harness-in-terminal spawn. Runs a HOST-RESOLVED harness
+   * executable (never renderer-supplied argv) as the program of a new terminal
+   * bound to the runtime session, registers it like any terminal, and binds the
+   * caller to the terminal id/generation. Its exit is OBSERVED through Core
+   * (`onTerminalExited`), never assumed.
    */
   spawnHarnessTerminal(request: {
     runtimeSessionId: string
@@ -127,36 +89,29 @@ export type TerminalRuntimeRegistration = {
     shell: string
     cols?: number
     rows?: number
-    /** A workspace harness account (ADR 0012), revealed only into the
-     *  sidecar's allowlisted launch env for this one PTY child. */
+    /** A workspace harness account (ADR 0012), delivered only to this one child. */
     launchCredential?: Readonly<{ envKey: string; secret: VaultSecret }>
   }): Promise<
     | { ok: true; terminalId: string; terminalGeneration: number }
     | { ok: false; code: DevError['code']; message: string }
   >
   /**
-   * #400 residue: subscribes to sidecar-OBSERVED terminal terminations (the
-   * exited notice carries the observed exit code, or null when the process
-   * ended by signal — a signal is never treated as an exit status). Returns
-   * the unsubscribe function.
+   * #400 residue: subscribes to Core-OBSERVED terminal terminations (the notice
+   * carries the observed exit code, or null when the process ended by signal —
+   * a signal is never treated as an exit status). Returns the unsubscribe.
    */
   onTerminalExited(
     cb: (notice: { terminalId: string; generation: number; exitCode: number | null }) => void
   ): () => void
   /**
-   * #424 read-only live census: the sidecar's live terminal snapshots joined
-   * with this registrar's worktree bindings. One entry per attached terminal
-   * whose observed lifecycle is not `exited` (a still-terminating terminal is
-   * counted — the safe direction for cleanup facts). A sidecar failure THROWS
-   * the typed sidecar error rather than resolving empty: a census that cannot
-   * observe cannot prove absence, and the cleanup-facts consumer fails closed
-   * on the throw (a silent empty census would undercount running terminals).
+   * #424 read-only live census: one entry per terminal bound to this scope
+   * whose process is still running. A Core failure THROWS rather than
+   * resolving empty: a census that cannot observe cannot prove absence.
    */
   census(): Promise<readonly TerminalCensusEntry[]>
 }
 
-/** One census entry: the registrar's binding for a live terminal, cited by
- *  terminal id (the provenance unit the #424 cleanup facts use). */
+/** One census entry: a live terminal, cited by terminal id (the #424 provenance unit). */
 type TerminalCensusEntry = {
   terminalId: string
   runtimeSessionId: string
@@ -169,25 +124,24 @@ function devError(code: DevError['code'], message: string, retryable = false): D
   return { code, retryable, message }
 }
 
-function sidecarFailure(code: string, message: string): DevError {
+function coreFailure(error: unknown): DevError {
+  const mapped = mapCoreError(error)
   return devError(
-    ERROR_CODES.has(code) ? (code as DevError['code']) : 'invalid_state',
-    message,
-    code === 'timeout' || code === 'backpressure'
+    mapped.code as DevError['code'],
+    mapped.message,
+    mapped.code === 'timeout' || mapped.code === 'unavailable'
   )
 }
 
-type SidecarSnapshot = {
-  terminalId: string
-  lifecycle: string
-  health: string
-  nextSeq: string
-  generation: number
-  subscriberCount: number
-}
+/** Every attach starts from Core's first paint; the stream cursor counts chunks from there. */
+const FIRST_PAINT_SEQUENCE = '0'
 
-const canonicalTerminalSequence = /^(0|[1-9][0-9]*)$/
-const TERMINAL_SEQUENCE_MAX = (1n << 64n) - 1n
+/** Builtin shell choices. Core runs the shell as a login shell; no wrapper is installed. */
+const SHELL_CANDIDATES: ReadonlyArray<{ id: string; label: string; path: string }> = [
+  { id: '00000000-0000-4000-8000-00000000d001', label: 'zsh', path: '/bin/zsh' },
+  { id: '00000000-0000-4000-8000-00000000d002', label: 'bash', path: '/bin/bash' },
+  { id: '00000000-0000-4000-8000-00000000d003', label: 'fish', path: '/usr/local/bin/fish' },
+]
 
 export function registerTerminalRuntime(
   input: RegisterTerminalRuntimeInput
@@ -199,17 +153,16 @@ export function registerTerminalRuntime(
       const timer = setInterval(tick, intervalMs)
       return () => clearInterval(timer)
     })
-  const registry = new Map<string, TerminalRegistryEntry>()
+  const backend: TerminalBackend = createTerminalBackend({ core: input.core, scope: input.scope })
   const writeGrantGenerations = new Map<string, { generation: number; expiresAt: number }>()
   const inputAuthorities = new Map<string, ReturnType<typeof createInputAuthority>>()
   type ReadSession = {
     terminalId: string
-    subscriberId: string
+    grantId: string
     session: Parameters<StreamProvider>[0]
     generation: number
-    throughSequence: string
-    outstandingBytes: number
-    heartbeatProbeInFlight: boolean
+    nextSequence: bigint
+    viewer?: TerminalViewer
     stopHeartbeat?: () => void
   }
   const readSessions = new Map<string, ReadSession>()
@@ -222,25 +175,28 @@ export function registerTerminalRuntime(
       fence?: InputFence
     }
   >()
-  /** #400: fan-out for sidecar-observed terminal terminations. The sidecar
-   * client allows one onExited handler, so the register owns it and fans out
-   * to every subscriber. */
-  const exitObservers = new Set<
-    (notice: { terminalId: string; generation: number; exitCode: number | null }) => void
-  >()
+
+  function inputAuthorityFor(terminalId: string) {
+    let authority = inputAuthorities.get(terminalId)
+    if (!authority) {
+      authority = createInputAuthority(terminalId)
+      inputAuthorities.set(terminalId, authority)
+    }
+    return authority
+  }
 
   function stopReadSession(
     state: ReadSession,
     options: {
       close?: { code: Parameters<ReadSession['session']['close']>[0]; reason: string }
-      detach?: boolean
       error?: DevError
     } = {}
   ): void {
-    if (readSessions.get(state.subscriberId) !== state) return
-    readSessions.delete(state.subscriberId)
+    if (readSessions.get(state.grantId) !== state) return
+    readSessions.delete(state.grantId)
     state.stopHeartbeat?.()
     state.stopHeartbeat = undefined
+    state.viewer?.detach()
     if (options.error) {
       try {
         state.session.send({ type: 'error', error: options.error })
@@ -255,136 +211,63 @@ export function registerTerminalRuntime(
         /* the stream may already be gone */
       }
     }
-    if (options.detach !== false && !input.sidecar.isClosed()) {
-      void input.sidecar.detach(state.terminalId, state.subscriberId).catch(() => undefined)
+  }
+
+  function closeWriteSessions(terminalId: string, reason: string, error?: DevError): void {
+    for (const [grantId, state] of writeSessions) {
+      if (state.terminalId !== terminalId) continue
+      try {
+        if (error) state.session.send({ type: 'error', error })
+        state.session.close('stale_generation', reason)
+      } catch {
+        /* the stream may already be gone */
+      }
+      writeSessions.delete(grantId)
+      if (state.fence) inputAuthorities.get(terminalId)?.releaseFence(state.fence)
     }
   }
 
-  function lastThroughSequence(nextSequence: string): string | null {
-    if (!canonicalTerminalSequence.test(nextSequence)) return null
-    const next = BigInt(nextSequence)
-    if (next > TERMINAL_SEQUENCE_MAX) return null
-    // The initial empty stream has cursor zero. The terminal protocol keeps
-    // that anchor (rather than inventing a signed -1 uint64 sentinel).
-    return (next === 0n ? 0n : next - 1n).toString()
-  }
-
-  function startReadHeartbeat(state: ReadSession): boolean {
-    try {
-      state.stopHeartbeat = scheduleHeartbeat(() => {
-        if (readSessions.get(state.subscriberId) !== state) return
-        if (input.sidecar.isClosed()) {
-          stopReadSession(state, {
-            close: { code: 'normal', reason: 'terminal sidecar disconnected' },
-            error: devError('unavailable', 'terminal sidecar disconnected'),
-            detach: false,
-          })
-          return
-        }
-        const entry = registry.get(state.terminalId)
-        if (!entry || entry.generation !== state.generation) {
-          stopReadSession(state, {
-            close: { code: 'stale_generation', reason: 'terminal generation changed' },
-            error: devError('stale_generation', 'terminal generation changed'),
-          })
-          return
-        }
-        if (state.heartbeatProbeInFlight) return
-        state.heartbeatProbeInFlight = true
-        void input.sidecar
-          .list()
-          .then((listed) => {
-            state.heartbeatProbeInFlight = false
-            if (readSessions.get(state.subscriberId) !== state) return
-            if (!listed.ok) {
-              const error = sidecarFailure(listed.code, listed.message)
-              stopReadSession(state, {
-                close: { code: 'normal', reason: 'terminal heartbeat probe failed' },
-                error,
-              })
-              return
-            }
-            if (!Array.isArray(listed.value.terminals)) {
-              stopReadSession(state, {
-                close: { code: 'incompatible', reason: 'terminal list response is invalid' },
-                error: devError('invalid_state', 'terminal list response is invalid'),
-              })
-              return
-            }
-            const matches = listed.value.terminals.filter(
-              (snapshot): snapshot is SidecarSnapshot =>
-                typeof snapshot === 'object' &&
-                snapshot !== null &&
-                'terminalId' in snapshot &&
-                snapshot.terminalId === state.terminalId
-            )
-            if (matches.length !== 1 || matches[0]!.generation !== state.generation) {
-              stopReadSession(state, {
-                close: { code: 'stale_generation', reason: 'terminal snapshot changed' },
-                error: devError('stale_generation', 'terminal snapshot changed'),
-              })
-              return
-            }
-            if (typeof matches[0]!.nextSeq !== 'string') {
-              stopReadSession(state, {
-                close: { code: 'incompatible', reason: 'terminal snapshot cursor is invalid' },
-                error: devError('sequence_gap', 'terminal snapshot cursor is invalid'),
-              })
-              return
-            }
-            const throughSequence = lastThroughSequence(matches[0]!.nextSeq)
-            if (throughSequence === null) {
-              stopReadSession(state, {
-                close: { code: 'incompatible', reason: 'terminal snapshot cursor is invalid' },
-                error: devError('sequence_gap', 'terminal snapshot cursor is invalid'),
-              })
-              return
-            }
-            if (BigInt(throughSequence) > BigInt(state.throughSequence)) {
-              state.throughSequence = throughSequence
-            }
-            try {
-              state.session.send({
-                type: 'heartbeat',
-                observedAt: new Date(now()).toISOString(),
-                throughSequence: state.throughSequence,
-              })
-            } catch {
-              stopReadSession(state, {
-                close: { code: 'normal', reason: 'terminal read stream is no longer writable' },
-              })
-            }
-          })
-          .catch(() => {
-            state.heartbeatProbeInFlight = false
-            if (readSessions.get(state.subscriberId) !== state) return
-            stopReadSession(state, {
-              close: { code: 'normal', reason: 'terminal heartbeat probe failed' },
-              error: devError('timeout', 'terminal heartbeat probe failed', true),
-            })
-          })
-      }, TERMINAL_LIMITS.heartbeatIntervalMs)
-      return true
-    } catch {
-      return false
+  // A kept terminal that got a fresh shell is a new generation: the old
+  // generation's streams end and its late events are dropped.
+  backend.onGenerationChange((terminalId, generation) => {
+    for (const state of [...readSessions.values()]) {
+      if (state.terminalId !== terminalId || state.generation === generation) continue
+      stopReadSession(state, {
+        close: { code: 'stale_generation', reason: 'terminal generation changed' },
+        error: devError('stale_generation', 'terminal generation changed'),
+      })
     }
-  }
-
-  async function snapshotFor(terminalId: string): Promise<SidecarSnapshot | null> {
-    const listed = await input.sidecar.list()
-    if (!listed.ok) throw sidecarFailure(listed.code, listed.message)
-    return (
-      (listed.value.terminals as SidecarSnapshot[]).find(
-        (entry) => entry.terminalId === terminalId
-      ) ?? null
+    closeWriteSessions(
+      terminalId,
+      'terminal generation changed',
+      devError('stale_generation', 'terminal generation changed')
     )
-  }
+    inputAuthorities.delete(terminalId)
+  })
 
-  function requireEntry(command: DevCommand): TerminalRegistryEntry {
+  const exitObservers = new Set<
+    (notice: { terminalId: string; generation: number; exitCode: number | null }) => void
+  >()
+  backend.onExit((notice) => {
+    for (const state of [...readSessions.values()]) {
+      if (state.terminalId === notice.terminalId)
+        stopReadSession(state, { close: { code: 'normal', reason: 'terminal exited' } })
+    }
+    closeWriteSessions(notice.terminalId, 'terminal exited')
+    for (const observer of exitObservers) {
+      try {
+        observer(notice)
+      } catch {
+        /* an observer's failure never breaks the terminal runtime */
+      }
+    }
+  })
+
+  function requireEntry(command: DevCommand): AdeaTerminal {
     const resource = command.resource
     if (!resource)
       throw devError('identity_mismatch', 'operation requires a terminal resource binding')
-    const entry = registry.get(resource.id)
+    const entry = backend.get(resource.id)
     if (!entry) throw devError('not_found', 'terminal is not registered on this runtime node')
     if (resource.kind !== 'terminal')
       throw devError('identity_mismatch', 'resource kind must be terminal')
@@ -401,88 +284,50 @@ export function registerTerminalRuntime(
     return entry
   }
 
-  function recordFor(
-    terminalId: string,
-    entry: TerminalRegistryEntry,
-    snapshot: SidecarSnapshot
-  ): TerminalRecord {
+  function stateOf(entry: AdeaTerminal): TerminalState {
+    if (entry.core.state === 'finished') return 'exited'
+    return entry.core.reason === 'spawn_pending' ? 'creating' : 'running'
+  }
+
+  function lastSequence(terminalId: string): string {
+    let latest = 0n
+    for (const state of readSessions.values())
+      if (state.terminalId === terminalId && state.nextSequence > latest)
+        latest = state.nextSequence
+    return latest.toString()
+  }
+
+  /** The running core's id: which Core instance holds the process. */
+  function coreId(): string {
+    const state = input.core.state()
+    return state.status === 'ready' ? state.coreId : ''
+  }
+
+  function recordFor(entry: AdeaTerminal): TerminalRecord {
     return {
-      id: terminalId,
+      id: entry.terminalId,
       scope: entry.scope,
       runtimeSessionId: entry.runtimeSessionId,
       worktreeId: entry.worktreeId,
-      sidecarId: entry.sidecarId,
+      sidecarId: coreId(),
       processRecordId: entry.processRecordId,
-      state: LIFECYCLE_TO_STATE[snapshot.lifecycle] ?? 'creating',
-      health: HEALTHS.has(snapshot.health)
-        ? (snapshot.health as TerminalRecord['health'])
-        : 'degraded',
-      lastSeq: snapshot.nextSeq,
+      state: stateOf(entry),
+      health: backend.health(),
+      lastSeq: lastSequence(entry.terminalId),
       generation: entry.generation,
       ...(entry.shellProfileId !== undefined ? { shellProfileId: entry.shellProfileId } : {}),
     }
   }
 
-  async function recordAfterMutation(command: DevCommand): Promise<TerminalRecord> {
-    const entry = requireEntry(command)
-    const snapshot = await snapshotFor(command.resource!.id)
-    if (!snapshot) {
-      // Exited terminals leave the live map; the record stays queryable in a
-      // truthful exited state (spec state machine: … → exited).
-      return {
-        id: command.resource!.id,
-        scope: entry.scope,
-        runtimeSessionId: entry.runtimeSessionId,
-        worktreeId: entry.worktreeId,
-        sidecarId: entry.sidecarId,
-        processRecordId: entry.processRecordId,
-        state: 'exited',
-        health: 'healthy',
-        lastSeq: '0',
-        generation: entry.generation,
-        ...(entry.shellProfileId !== undefined ? { shellProfileId: entry.shellProfileId } : {}),
-      }
-    }
-    return recordFor(command.resource!.id, entry, snapshot)
+  function currentRecord(command: DevCommand): TerminalRecord {
+    const entry = backend.get(command.resource!.id) ?? requireEntry(command)
+    return recordFor(entry)
   }
 
   function builtinShellProfiles(): ShellProfile[] {
-    const candidates: Array<{ id: string; label: string; path: string; shellKind: ShellKind }> = [
-      {
-        id: '00000000-0000-4000-8000-00000000d001',
-        label: 'zsh',
-        path: '/bin/zsh',
-        shellKind: 'zsh',
-      },
-      {
-        id: '00000000-0000-4000-8000-00000000d002',
-        label: 'bash',
-        path: '/bin/bash',
-        shellKind: 'bash',
-      },
-      {
-        id: '00000000-0000-4000-8000-00000000d003',
-        label: 'fish',
-        path: '/usr/local/bin/fish',
-        shellKind: 'fish',
-      },
-    ]
     const envAllowlist = ['HOME', 'PATH', 'SHELL', 'TERM', 'TMPDIR', 'USER', 'LANG']
-    const profiles: ShellProfile[] = []
-    for (const candidate of candidates) {
-      if (parseShellKind(candidate.path) !== candidate.shellKind) continue
-      try {
-        // Wrappers are content-addressed and idempotent; installing here
-        // keeps the advertised profile tied to a real installed wrapper.
-        installWrapper({
-          runtimeRoot: input.runtimeRoot,
-          shellKind: candidate.shellKind,
-          features: ['markers', 'cwd', 'history'],
-        })
-      } catch {
-        continue
-      }
-      profiles.push({
+    return SHELL_CANDIDATES.filter((candidate) => existsExecutable(candidate.path)).map(
+      (candidate) => ({
         id: candidate.id,
         scope: input.scope,
         label: candidate.label,
@@ -491,8 +336,7 @@ export function registerTerminalRuntime(
         builtin: true,
         version: 1,
       })
-    }
-    return profiles
+    )
   }
 
   const handlers: Partial<
@@ -525,67 +369,42 @@ export function registerTerminalRuntime(
       }
       const profiles = builtinShellProfiles()
       // An explicit profile id is honoured or refused; it never silently falls
-      // back to another shell. Without one the host default (first profile) runs.
+      // back to another shell. Without one Core runs the machine's own shell.
       const requestedProfileId = body.shellProfileId as string | undefined
       const profile =
         requestedProfileId === undefined
-          ? profiles[0]
+          ? undefined
           : profiles.find((candidate) => candidate.id === requestedProfileId)
       if (requestedProfileId !== undefined && !profile)
         throw devError('not_found', 'shell profile is not available on this host')
-      const shellPath = profile?.argv[0]
-      if (!shellPath)
-        throw devError('unsupported_capability', 'no builtin shell is available on this host')
       const terminalId = randomUUID()
-      const created = await input.sidecar.create({
-        terminalId,
-        generation: 1,
-        cols: body.cols as number,
-        rows: body.rows as number,
-        cwd,
-        shell: shellPath,
-        args: ['-l'],
-      })
-      if (!created.ok) throw sidecarFailure(created.code, created.message)
-      const entry: TerminalRegistryEntry = {
-        scope: command.scope,
-        runtimeSessionId: body.runtimeSessionId as string,
-        worktreeId,
-        generation: 1,
-        processRecordId: randomUUID(),
-        sidecarId: input.sidecar.welcome.pidStartIdentity,
-        ...(profile ? { shellProfileId: profile.id } : {}),
-      }
-      registry.set(terminalId, entry)
-      inputAuthorities.set(terminalId, createInputAuthority(terminalId))
-      const snapshot = await snapshotFor(terminalId)
-      return recordFor(
-        terminalId,
-        entry,
-        snapshot ?? {
+      try {
+        const created = await backend.create({
           terminalId,
-          lifecycle: 'running',
-          health: 'healthy',
-          nextSeq: '0',
-          generation: 1,
-          subscriberCount: 0,
-        }
-      )
+          binding: {
+            runtimeSessionId: body.runtimeSessionId as string,
+            worktreeId,
+            processRecordId: randomUUID(),
+            ...(profile ? { shellProfileId: profile.id } : {}),
+          },
+          cwd,
+          argv: profile ? [profile.argv[0]!, '-l'] : [],
+          cols: body.cols as number,
+          rows: body.rows as number,
+          keep: true,
+        })
+        inputAuthorityFor(terminalId)
+        return recordFor(backend.get(terminalId) ?? created)
+      } catch (error) {
+        throw coreFailure(error)
+      }
     },
 
     'dev.terminal.list': async (command) => {
       const body = devOperationDecoders['dev.terminal.list'].request(command.body)
-      const listed = await input.sidecar.list()
-      if (!listed.ok) throw sidecarFailure(listed.code, listed.message)
-      const terminals = (listed.value.terminals as SidecarSnapshot[])
-        .map((snapshot) => {
-          const entry = registry.get(snapshot.terminalId)
-          // Terminals adopted from a prior app process are rebound by the
-          // session registry slice; they are not advertised until then.
-          if (!entry) return null
-          return recordFor(snapshot.terminalId, entry, snapshot)
-        })
-        .filter((record): record is TerminalRecord => record !== null)
+      const items = backend
+        .list()
+        .map(recordFor)
         .filter((record) => {
           if (
             typeof body.runtimeSessionId === 'string' &&
@@ -597,7 +416,7 @@ export function registerTerminalRuntime(
           if (typeof body.state === 'string' && record.state !== body.state) return false
           return true
         })
-      return { items: terminals, observedAt: new Date(now()).toISOString() }
+      return { items, observedAt: new Date(now()).toISOString() }
     },
 
     'dev.terminal.attach': async (command, identity) => {
@@ -606,15 +425,14 @@ export function registerTerminalRuntime(
       if (body.terminalId !== command.resource!.id) {
         throw devError('identity_mismatch', 'body terminalId does not match the resource binding')
       }
-      const grant = input.authority.mintStreamGrant({
+      return input.authority.mintStreamGrant({
         identity: identity!,
         protocol: 'terminal-bytes-v1',
         scope: command.scope,
         resource: { kind: 'terminal', id: body.terminalId as string, generation: entry.generation },
         direction: 'read',
-        fromSequence: (body.fromSequence as string | undefined) ?? '0',
+        fromSequence: (body.fromSequence as string | undefined) ?? FIRST_PAINT_SEQUENCE,
       })
-      return grant
     },
 
     'dev.terminal.input': async (command, identity) => {
@@ -637,7 +455,7 @@ export function registerTerminalRuntime(
         scope: command.scope,
         resource: { kind: 'terminal', id: body.terminalId as string, generation: entry.generation },
         direction: 'write',
-        fromSequence: (body.fromSequence as string | undefined) ?? '0',
+        fromSequence: (body.fromSequence as string | undefined) ?? FIRST_PAINT_SEQUENCE,
       })
       if (sessionGeneration !== undefined)
         writeGrantGenerations.set(grant.grantId, {
@@ -647,28 +465,26 @@ export function registerTerminalRuntime(
       return grant
     },
 
-    'dev.terminal.detach': async (command) => recordAfterMutation(command),
+    'dev.terminal.detach': async (command) => currentRecord(command),
     'dev.terminal.resize': async (command) => {
       const body = devOperationDecoders['dev.terminal.resize'].request(command.body)
       requireEntry(command)
-      const result = await input.sidecar.resize(
-        body.terminalId as string,
-        body.cols as number,
-        body.rows as number
-      )
-      if (!result.ok) throw sidecarFailure(result.code, result.message)
-      return recordAfterMutation(command)
+      backend.resize(body.terminalId as string, body.cols as number, body.rows as number)
+      return currentRecord(command)
     },
+    // Core has no per-signal delivery: an interrupt presses the program's stop
+    // key; terminate and kill both end the program with Core's escalation
+    // (hangup, then terminate, then kill).
     'dev.terminal.signal': async (command) => {
       const body = devOperationDecoders['dev.terminal.signal'].request(command.body)
       requireEntry(command)
-      const signalMap = { interrupt: 'SIGINT', terminate: 'SIGTERM', kill: 'SIGKILL' } as const
-      const result = await input.sidecar.signal(
-        body.terminalId as string,
-        signalMap[body.signal as keyof typeof signalMap]
-      )
-      if (!result.ok) throw sidecarFailure(result.code, result.message)
-      return recordAfterMutation(command)
+      try {
+        if (body.signal === 'interrupt') await backend.interrupt(body.terminalId as string)
+        else await backend.kill(body.terminalId as string)
+      } catch (error) {
+        throw coreFailure(error)
+      }
+      return currentRecord(command)
     },
     'dev.terminal.terminate': async (command) => {
       const body = devOperationDecoders['dev.terminal.terminate'].request(command.body)
@@ -676,429 +492,293 @@ export function registerTerminalRuntime(
       if (typeof body.confirmationId !== 'string' || body.confirmationId.length < 6) {
         throw devError('invalid_state', 'terminate requires an explicit confirmation id')
       }
-      const result = await input.sidecar.terminate(body.terminalId as string)
-      if (!result.ok) throw sidecarFailure(result.code, result.message)
-      return recordAfterMutation(command)
-    },
-    'dev.terminal.checkpoint': async (command) => {
-      const entry = requireEntry(command)
-      const body = devOperationDecoders['dev.terminal.checkpoint'].request(command.body)
-      if (body.terminalId !== command.resource!.id) {
-        throw devError('identity_mismatch', 'body terminalId does not match the resource binding')
+      try {
+        await backend.kill(body.terminalId as string)
+      } catch (error) {
+        throw coreFailure(error)
       }
-      const result = await input.sidecar.checkpoint(body.terminalId as string)
-      if (!result.ok) throw sidecarFailure(result.code, result.message)
-      const footer = result.value.checkpoint as {
-        fromSeq: string
-        toSeq: string
-        byteLength: number
-        segmentSha256: string
-        createdAt: string
-      } | null
-      const snapshot = await snapshotFor(body.terminalId as string)
-      const checkpoint: TerminalCheckpoint = {
-        id: randomUUID(),
-        terminalId: body.terminalId as string,
-        generation: entry.generation,
-        throughSequence: footer?.toSeq ?? snapshot?.nextSeq ?? '0',
-        segmentSha256: footer?.segmentSha256 ?? '0'.repeat(64),
-        byteLength: String(footer?.byteLength ?? 0),
-        createdAt: footer?.createdAt ?? new Date(now()).toISOString(),
-      }
-      // An empty flush has no segment; a zero digest marks that truthfully
-      // instead of fabricating one.
-      return checkpoint
+      return currentRecord(command)
     },
+    // Searches the screen and the scrollback Core retains for the terminal.
     'dev.terminal.search': async (command) => {
       const entry = requireEntry(command)
       const body = devOperationDecoders['dev.terminal.search'].request(command.body)
       if (body.terminalId !== command.resource!.id) {
         throw devError('identity_mismatch', 'body terminalId does not match the resource binding')
       }
-      const result = await input.sidecar.search(
-        body.terminalId as string,
-        body.query as string,
-        (body.limit as number | undefined) ?? 100
-      )
-      if (!result.ok) throw sidecarFailure(result.code, result.message)
-      const matches: TerminalSearchMatch[] = (
-        result.value.matches as Array<{ seq: string; byteOffset: string; preview: string }>
-      ).map((match) => ({
-        terminalId: body.terminalId as string,
-        generation: entry.generation,
-        sequence: match.seq,
-        byteOffset: match.byteOffset,
-        preview: match.preview,
-      }))
-      return { items: matches, observedAt: new Date(now()).toISOString() }
-    },
-    'dev.terminal.historyDelete': async (command) => {
-      const body = devOperationDecoders['dev.terminal.historyDelete'].request(command.body)
-      requireEntry(command)
-      if (typeof body.confirmationId !== 'string' || body.confirmationId.length < 6) {
-        throw devError('invalid_state', 'history deletion requires an explicit confirmation id')
+      let text: string
+      try {
+        text = await backend.read(body.terminalId as string, 10_000)
+      } catch (error) {
+        throw coreFailure(error)
       }
-      const result = await input.sidecar.deleteHistory(body.terminalId as string)
-      if (!result.ok) throw sidecarFailure(result.code, result.message)
-      return recordAfterMutation(command)
+      const query = (body.query as string).toLowerCase()
+      const limit = (body.limit as number | undefined) ?? 100
+      const matches: TerminalSearchMatch[] = []
+      let offset = 0
+      for (const line of text.split('\n')) {
+        if (matches.length >= limit) break
+        if (query.length > 0 && line.toLowerCase().includes(query))
+          matches.push({
+            terminalId: body.terminalId as string,
+            generation: entry.generation,
+            sequence: FIRST_PAINT_SEQUENCE,
+            byteOffset: String(offset),
+            preview: line.slice(0, 200),
+          })
+        offset += Buffer.byteLength(line) + 1
+      }
+      return { items: matches, observedAt: new Date(now()).toISOString() }
     },
   }
 
   // ── terminal-bytes-v1 stream provider ────────────────────────────────────
 
-  function registerStreamProvider(): void {
-    input.gateway.registerStreamHandler('terminal-bytes-v1', (session) => {
-      const grant = session.grant
-      if (grant.resource.kind !== 'terminal') {
-        session.close('incompatible', 'terminal streams bind terminal resources')
+  function startReadHeartbeat(state: ReadSession): void {
+    state.stopHeartbeat = scheduleHeartbeat(() => {
+      if (readSessions.get(state.grantId) !== state) return
+      const entry = backend.get(state.terminalId)
+      if (!entry || entry.generation !== state.generation) {
+        stopReadSession(state, {
+          close: { code: 'stale_generation', reason: 'terminal generation changed' },
+          error: devError('stale_generation', 'terminal generation changed'),
+        })
         return
       }
-      if (grant.direction === 'read') {
-        const terminalId = grant.resource.id
-        const subscriberId = grant.grantId
-        const entry = registry.get(terminalId)
-        if (!entry || entry.generation !== grant.resource.generation) {
-          const error = entry
-            ? devError('stale_generation', 'read grant generation is stale')
-            : devError('not_found', 'terminal is not registered on this runtime node')
-          session.send({ type: 'error', error })
-          session.close(entry ? 'stale_generation' : 'incompatible', error.message)
-          return
-        }
-        const state: ReadSession = {
-          terminalId,
-          subscriberId,
-          session,
-          generation: grant.resource.generation,
-          throughSequence: '0',
-          outstandingBytes: 0,
-          heartbeatProbeInFlight: false,
-        }
-        readSessions.set(subscriberId, state)
-        session.onClose = () => {
-          if (readSessions.get(subscriberId) !== state) return
-          readSessions.delete(subscriberId)
-          state.stopHeartbeat?.()
-          state.stopHeartbeat = undefined
-          if (!input.sidecar.isClosed()) {
-            void input.sidecar.detach(terminalId, subscriberId).catch(() => undefined)
-          }
-        }
-        void input.sidecar
-          .attach({ terminalId, subscriberId, sinceSeq: grant.fromSequence })
-          .then((attached) => {
-            if (readSessions.get(subscriberId) !== state) return
-            if (!attached.ok) {
-              stopReadSession(state, {
-                error: sidecarFailure(attached.code, attached.message),
-                close: { code: 'incompatible', reason: attached.message },
-              })
-              return
-            }
-            if (attached.value.resyncRequired) {
-              try {
-                session.send({
-                  type: 'resync',
-                  reason: 'checkpoint_required',
-                  checkpointSequence: attached.value.checkpointSequence,
-                })
-              } catch {
-                /* the stream may already be gone */
-              }
-              stopReadSession(state, {
-                close: { code: 'backpressure', reason: 'coverage begins at the checkpoint anchor' },
-              })
-              return
-            }
-            const current = registry.get(terminalId)
-            if (!current || current.generation !== state.generation) {
-              stopReadSession(state, {
-                error: devError('stale_generation', 'terminal generation changed during attach'),
-                close: {
-                  code: 'stale_generation',
-                  reason: 'terminal generation changed during attach',
-                },
-              })
-              return
-            }
-            const attachedThroughSequence = lastThroughSequence(attached.value.nextSeq)
-            if (attachedThroughSequence === null) {
-              stopReadSession(state, {
-                error: devError('sequence_gap', 'terminal attach returned an invalid cursor'),
-                close: {
-                  code: 'incompatible',
-                  reason: 'terminal attach returned an invalid cursor',
-                },
-              })
-              return
-            }
-            if (BigInt(attachedThroughSequence) > BigInt(state.throughSequence)) {
-              state.throughSequence = attachedThroughSequence
-            }
-            if (!startReadHeartbeat(state)) {
-              stopReadSession(state, {
-                error: devError('timeout', 'terminal heartbeat could not be scheduled', true),
-                close: { code: 'normal', reason: 'terminal heartbeat could not be scheduled' },
-              })
-            }
-          })
-          .catch(() => {
+      try {
+        state.session.send({
+          type: 'heartbeat',
+          observedAt: new Date(now()).toISOString(),
+          throughSequence: (state.nextSequence === 0n ? 0n : state.nextSequence - 1n).toString(),
+        })
+      } catch {
+        stopReadSession(state, {
+          close: { code: 'normal', reason: 'terminal read stream is no longer writable' },
+        })
+      }
+    }, TERMINAL_LIMITS.heartbeatIntervalMs)
+  }
+
+  function openReadStream(session: Parameters<StreamProvider>[0]): void {
+    const grant = session.grant
+    const terminalId = grant.resource.id
+    const entry = backend.get(terminalId)
+    if (!entry || entry.generation !== grant.resource.generation) {
+      const error = entry
+        ? devError('stale_generation', 'read grant generation is stale')
+        : devError('not_found', 'terminal is not registered on this runtime node')
+      session.send({ type: 'error', error })
+      session.close(entry ? 'stale_generation' : 'incompatible', error.message)
+      return
+    }
+    // Core can only repaint the current screen, never replay from a cursor: a
+    // renderer resuming mid-stream is told to restart from the first paint.
+    if (grant.fromSequence !== FIRST_PAINT_SEQUENCE) {
+      session.send({
+        type: 'resync',
+        reason: 'checkpoint_required',
+        checkpointSequence: FIRST_PAINT_SEQUENCE,
+      })
+      session.close('backpressure', 'terminal output restarts from the current screen')
+      return
+    }
+    const state: ReadSession = {
+      terminalId,
+      grantId: grant.grantId,
+      session,
+      generation: grant.resource.generation,
+      nextSequence: 0n,
+    }
+    readSessions.set(grant.grantId, state)
+    session.onClose = () => {
+      if (readSessions.get(grant.grantId) !== state) return
+      readSessions.delete(grant.grantId)
+      state.stopHeartbeat?.()
+      state.stopHeartbeat = undefined
+      state.viewer?.detach()
+    }
+    session.onFrame = (frame) => {
+      // Core's own credit flow control paces the stream; acknowledgements carry no extra state.
+      if (frame.type !== 'ack') {
+        stopReadSession(state, {
+          close: { code: 'incompatible', reason: 'read streams accept only ack frames' },
+          error: devError('unsupported_version', 'read streams accept only ack frames'),
+        })
+      }
+    }
+    void backend
+      .attach(terminalId, {
+        onData: (bytes) => {
+          if (readSessions.get(grant.grantId) !== state) return
+          const current = backend.get(terminalId)
+          if (!current || current.generation !== state.generation) {
             stopReadSession(state, {
-              error: devError('timeout', 'terminal attach failed', true),
-              close: { code: 'normal', reason: 'attach failed' },
-            })
-          })
-        session.onFrame = (frame) => {
-          if (frame.type !== 'ack') {
-            stopReadSession(state, {
-              close: { code: 'incompatible', reason: 'read streams accept only ack frames' },
-              error: devError('unsupported_version', 'read streams accept only ack frames'),
+              error: devError('stale_generation', 'terminal output identity changed'),
+              close: { code: 'stale_generation', reason: 'terminal output identity changed' },
             })
             return
           }
-          void input.sidecar
-            .acknowledge(terminalId, subscriberId, frame.availableCreditBytes)
-            .catch(() => {
-              if (readSessions.get(subscriberId) === state) {
-                stopReadSession(state, {
-                  error: devError('timeout', 'terminal acknowledgement failed', true),
-                  close: { code: 'normal', reason: 'terminal acknowledgement failed' },
-                })
-              }
-            })
-          state.outstandingBytes = Math.max(0, state.outstandingBytes - frame.availableCreditBytes)
-        }
-        return
-      }
-      // Write direction: input frames carry generation-stamped chunks; the
-      // grant binding is the write authority for this stream.
-      const terminalId = grant.resource.id
-      const entry = registry.get(terminalId)
-      if (!entry) {
-        // An unregistered (or since-deregistered) terminal grants no write
-        // authority here even if the sidecar still holds a session.
-        session.send({
-          type: 'error',
-          error: devError('not_found', 'terminal is not registered on this runtime node'),
-        })
-        session.close('incompatible', 'terminal is not registered')
-        return
-      }
-      if (grant.resource.generation !== entry.generation) {
-        session.send({
-          type: 'error',
-          error: devError('stale_generation', 'grant generation is stale'),
-        })
-        session.close('stale_generation', 'input generation is stale')
-        return
-      }
-      const sessionBinding = writeGrantGenerations.get(grant.grantId)
-      writeGrantGenerations.delete(grant.grantId)
-      if (
-        input.resolveSessionGeneration &&
-        (!sessionBinding ||
-          sessionBinding.generation !== input.resolveSessionGeneration(entry.runtimeSessionId))
-      ) {
-        session.close(
-          'stale_generation',
-          'terminal input grant predates the current session authority'
-        )
-        return
-      }
-      const authority =
-        inputAuthorities.get(terminalId) ??
-        (() => {
-          const created = createInputAuthority(terminalId)
-          inputAuthorities.set(terminalId, created)
-          return created
-        })()
-      const writeState: {
-        terminalId: string
-        generation: number
-        session: typeof session
-        fence?: InputFence
-      } = { terminalId, generation: grant.resource.generation, session }
-      writeSessions.set(grant.grantId, writeState)
-      // The stream grant becomes the terminal's current input owner. A later
-      // grant atomically replaces this fence; every chunk from the old writer
-      // is rejected before reaching the PTY.
-      const admitted = authority.admit('terminal_user', grant.resource.generation)
-      if (!admitted.ok) {
-        session.close('stale_generation', admitted.message)
-        writeSessions.delete(grant.grantId)
-        return
-      }
-      writeState.fence = admitted.fence
-      session.onFrame = (frame) => {
-        if (frame.type !== 'input') {
-          session.close('incompatible', 'write streams accept only input frames')
-          return
-        }
-        if (frame.generation !== grant.resource.generation) {
-          session.close('stale_generation', 'input frame generation is stale')
-          writeSessions.delete(grant.grantId)
-          return
-        }
-        if (!writeState.fence || !authority.admitChunk(writeState.fence).ok) {
-          session.close('stale_generation', 'input writer no longer owns the terminal')
-          writeSessions.delete(grant.grantId)
-          return
-        }
-        try {
-          input.assertSessionInputAvailable?.(entry.runtimeSessionId)
-          if (
-            input.resolveSessionGeneration &&
-            sessionBinding?.generation !== input.resolveSessionGeneration(entry.runtimeSessionId)
-          )
-            throw devError('stale_generation', 'terminal writer must renew its session authority')
-        } catch {
-          session.close('stale_generation', 'checkpoint restore is pending physical reconciliation')
-          writeSessions.delete(grant.grantId)
-          return
-        }
-        void input.sidecar
-          .writeInput(terminalId, frame.bytes)
-          .then((written) => {
-            if (!written.ok) {
-              session.send({ type: 'error', error: sidecarFailure(written.code, written.message) })
-            }
-          })
-          .catch(() => {
-            session.close('normal', 'input path failed')
-            writeSessions.delete(grant.grantId)
-          })
-      }
-      session.onClose = () => {
-        writeSessions.delete(grant.grantId)
-        if (writeState.fence) authority.releaseFence(writeState.fence)
-      }
-    })
-
-    input.sidecar.setEvents({
-      onDataFrame: (meta: ByteFrameMeta, bytes) => {
-        if (meta.kind !== 'terminal.data' || !meta.subscriberId) return
-        const state = readSessions.get(meta.subscriberId)
-        if (!state) return
-        const entry = registry.get(state.terminalId)
-        if (
-          meta.terminalId !== state.terminalId ||
-          meta.generation !== state.generation ||
-          !entry ||
-          entry.generation !== state.generation
-        ) {
+          const sequence = state.nextSequence.toString()
+          state.nextSequence += 1n
+          try {
+            state.session.send({ type: 'data', sequence, bytes })
+          } catch {
+            stopReadSession(state)
+          }
+        },
+        onClose: (close) => {
+          if (readSessions.get(grant.grantId) !== state) return
+          state.viewer = undefined
+          const exited = close.reason === 'exited' || close.reason === 'killed'
           stopReadSession(state, {
-            error: devError('stale_generation', 'terminal output identity changed'),
-            close: { code: 'stale_generation', reason: 'terminal output identity changed' },
+            close: {
+              code: 'normal',
+              reason: exited ? 'terminal exited' : `terminal stream closed: ${close.reason}`,
+            },
+            ...(close.reason === 'disconnected'
+              ? { error: devError('unavailable', 'Herdr Core disconnected', true) }
+              : {}),
           })
+        },
+      })
+      .then((viewer) => {
+        if (readSessions.get(grant.grantId) !== state) {
+          viewer.detach()
           return
         }
-        if (!canonicalTerminalSequence.test(meta.seq) || BigInt(meta.seq) > TERMINAL_SEQUENCE_MAX) {
-          stopReadSession(state, {
-            error: devError('sequence_gap', 'terminal output sequence is invalid'),
-            close: { code: 'incompatible', reason: 'terminal output sequence is invalid' },
-          })
-          return
-        }
-        if (BigInt(meta.seq) > BigInt(state.throughSequence)) {
-          state.throughSequence = meta.seq
-        }
-        state.outstandingBytes += meta.byteLength
-        try {
-          state.session.send({ type: 'data', sequence: meta.seq, bytes })
-        } catch {
-          stopReadSession(state, { detach: true })
-        }
-      },
-      onResync: (notice) => {
-        const state = readSessions.get(notice.subscriberId)
-        if (!state) return
-        try {
-          state.session.send({
-            type: 'resync',
-            reason: 'checkpoint_required',
-            checkpointSequence: notice.checkpointSequence,
-          })
-        } catch {
-          /* socket already gone */
-        }
+        state.viewer = viewer
+        startReadHeartbeat(state)
+      })
+      .catch((error: unknown) => {
         stopReadSession(state, {
-          close: { code: 'backpressure', reason: 'subscriber fell behind the high-water mark' },
+          error: coreFailure(error),
+          close: { code: 'incompatible', reason: 'terminal attach failed' },
         })
-      },
-      onExited: (notice) => {
-        for (const state of readSessions.values()) {
-          if (state.terminalId !== notice.terminalId) continue
-          stopReadSession(state, { close: { code: 'normal', reason: 'terminal exited' } })
-        }
-        // #400: the sidecar OBSERVED this termination — fan it out so bound
-        // consumers (harness-in-PTY runs) derive status from an observed
-        // fact, never an assumed one.
-        for (const observer of exitObservers) {
-          try {
-            observer(notice)
-          } catch {
-            /* an observer's failure never breaks the terminal runtime */
-          }
-        }
-      },
-      onClose: () => {
-        for (const state of readSessions.values()) {
-          stopReadSession(state, {
-            close: { code: 'normal', reason: 'terminal sidecar disconnected' },
-            error: devError('unavailable', 'terminal sidecar disconnected'),
-            detach: false,
-          })
-        }
-        for (const [grantId, state] of writeSessions) {
-          try {
-            state.session.send({
-              type: 'error',
-              error: devError('unavailable', 'terminal sidecar disconnected'),
-            })
-          } catch {
-            /* the stream may already be gone */
-          }
-          try {
-            state.session.close('normal', 'terminal sidecar disconnected')
-          } catch {
-            /* the stream may already be gone */
-          }
-          writeSessions.delete(grantId)
-          if (state.fence) {
-            inputAuthorities.get(state.terminalId)?.releaseFence(state.fence)
-          }
-        }
-      },
-    })
+      })
   }
+
+  function openWriteStream(session: Parameters<StreamProvider>[0]): void {
+    const grant = session.grant
+    const terminalId = grant.resource.id
+    const entry = backend.get(terminalId)
+    if (!entry) {
+      // An unregistered (or since-deregistered) terminal grants no write authority.
+      session.send({
+        type: 'error',
+        error: devError('not_found', 'terminal is not registered on this runtime node'),
+      })
+      session.close('incompatible', 'terminal is not registered')
+      return
+    }
+    if (grant.resource.generation !== entry.generation) {
+      session.send({
+        type: 'error',
+        error: devError('stale_generation', 'grant generation is stale'),
+      })
+      session.close('stale_generation', 'input generation is stale')
+      return
+    }
+    const sessionBinding = writeGrantGenerations.get(grant.grantId)
+    writeGrantGenerations.delete(grant.grantId)
+    if (
+      input.resolveSessionGeneration &&
+      (!sessionBinding ||
+        sessionBinding.generation !== input.resolveSessionGeneration(entry.runtimeSessionId))
+    ) {
+      session.close(
+        'stale_generation',
+        'terminal input grant predates the current session authority'
+      )
+      return
+    }
+    const authority = inputAuthorityFor(terminalId)
+    const writeState: {
+      terminalId: string
+      generation: number
+      session: typeof session
+      fence?: InputFence
+    } = { terminalId, generation: grant.resource.generation, session }
+    writeSessions.set(grant.grantId, writeState)
+    // The stream grant becomes the terminal's current input owner. A later
+    // grant atomically replaces this fence; every chunk from the old writer
+    // is rejected before reaching the terminal.
+    const admitted = authority.admit('terminal_user', grant.resource.generation)
+    if (!admitted.ok) {
+      session.close('stale_generation', admitted.message)
+      writeSessions.delete(grant.grantId)
+      return
+    }
+    writeState.fence = admitted.fence
+    session.onFrame = (frame) => {
+      if (frame.type !== 'input') {
+        session.close('incompatible', 'write streams accept only input frames')
+        return
+      }
+      if (frame.generation !== grant.resource.generation) {
+        session.close('stale_generation', 'input frame generation is stale')
+        writeSessions.delete(grant.grantId)
+        return
+      }
+      if (!writeState.fence || !authority.admitChunk(writeState.fence).ok) {
+        session.close('stale_generation', 'input writer no longer owns the terminal')
+        writeSessions.delete(grant.grantId)
+        return
+      }
+      try {
+        input.assertSessionInputAvailable?.(entry.runtimeSessionId)
+        if (
+          input.resolveSessionGeneration &&
+          sessionBinding?.generation !== input.resolveSessionGeneration(entry.runtimeSessionId)
+        )
+          throw devError('stale_generation', 'terminal writer must renew its session authority')
+      } catch {
+        session.close('stale_generation', 'checkpoint restore is pending physical reconciliation')
+        writeSessions.delete(grant.grantId)
+        return
+      }
+      backend.write(terminalId, frame.bytes).catch((error: unknown) => {
+        try {
+          session.send({ type: 'error', error: coreFailure(error) })
+        } catch {
+          writeSessions.delete(grant.grantId)
+        }
+      })
+    }
+    session.onClose = () => {
+      writeSessions.delete(grant.grantId)
+      if (writeState.fence) authority.releaseFence(writeState.fence)
+    }
+  }
+
+  input.gateway.registerStreamHandler('terminal-bytes-v1', (session) => {
+    if (session.grant.resource.kind !== 'terminal') {
+      session.close('incompatible', 'terminal streams bind terminal resources')
+      return
+    }
+    if (session.grant.direction === 'read') openReadStream(session)
+    else openWriteStream(session)
+  })
 
   for (const [operation, handler] of Object.entries(handlers)) {
     input.authority.registerCommandProvider(operation as DevOperation, handler)
   }
-  registerStreamProvider()
 
-  // ── #400 residue: guarded prompt delivery (launch → PTY input) ───────────
+  // ── #400 residue: guarded prompt delivery (launch → terminal input) ──────
   //
-  // The launch transaction delivers the initial prompt through the strongest
-  // supported channel; for PTY-backed launches that is this guarded write
-  // path. Delivery is fenced exactly like a client write stream — one
+  // Delivery is fenced exactly like a client write stream — one
   // `prompt_delivery` owner, per-chunk re-admission, explicit release — so a
-  // prompt cannot interleave with a user's paste or cross an ownership
-  // change. It is bounded to ONE submit (the verbatim prompt plus a single
-  // Enter terminator); reconcile/retry stays a caller decision, never an
-  // automatic re-delivery (spec: a timeout/ambiguous acknowledgement does
-  // not retry prompt delivery blindly).
+  // prompt cannot interleave with a user's paste or cross an ownership change.
+  // It is bounded to ONE submit (the verbatim prompt plus a single Enter
+  // terminator); reconcile/retry stays a caller decision, never an automatic
+  // re-delivery.
 
   const PROMPT_CHUNK_BYTES = 1024
 
-  async function deliverPrompt(request: { runtimeSessionId: string; prompt: string }): Promise<
-    | {
-        ok: true
-        terminalId: string
-        terminalGeneration: number
-        chunks: number
-        bytes: number
-      }
+  async function deliverPrompt(request: {
+    runtimeSessionId: string
+    prompt: string
+  }): Promise<
+    | { ok: true; terminalId: string; terminalGeneration: number; chunks: number; bytes: number }
     | { ok: false; code: DevError['code']; message: string }
   > {
     input.assertSessionInputAvailable?.(request.runtimeSessionId)
@@ -1109,13 +789,12 @@ export function registerTerminalRuntime(
         code: 'invalid_state',
         message: 'prompt input requires a current canonical session',
       }
-    // The session's newest registered terminal is the delivery target; an
-    // absent or non-live terminal is a typed non-delivery, never a silent
-    // skip and never a fabricated write.
-    let target: { terminalId: string; entry: TerminalRegistryEntry } | undefined
-    for (const [terminalId, entry] of registry) {
-      if (entry.runtimeSessionId === request.runtimeSessionId) target = { terminalId, entry }
-    }
+    // The session's newest terminal is the delivery target; an absent or
+    // non-live terminal is a typed non-delivery, never a silent skip.
+    const target = backend
+      .list()
+      .filter((candidate) => candidate.runtimeSessionId === request.runtimeSessionId)
+      .at(-1)
     if (!target) {
       return {
         ok: false,
@@ -1123,29 +802,18 @@ export function registerTerminalRuntime(
         message: 'no terminal is attached to this runtime session',
       }
     }
-    const snapshot = await snapshotFor(target.terminalId)
-    if (!snapshot || snapshot.lifecycle !== 'running') {
+    if (stateOf(target) !== 'running') {
       return {
         ok: false,
         code: 'invalid_state',
         message: 'the runtime session terminal is not live',
       }
     }
-    const authority =
-      inputAuthorities.get(target.terminalId) ??
-      (() => {
-        const created = createInputAuthority(target.terminalId)
-        inputAuthorities.set(target.terminalId, created)
-        return created
-      })()
+    const authority = inputAuthorityFor(target.terminalId)
     // Acquisition: an equal-generation takeover is the designed ownership
-    // transfer. The authority keeps generations monotonic while the source
-    // discriminates user typing, chat sends, and this automated delivery, so
-    // the audit trail names the writer.
-    const admitted = authority.admit('prompt_delivery', target.entry.generation)
-    if (!admitted.ok) {
-      return { ok: false, code: admitted.code, message: admitted.message }
-    }
+    // transfer; the source names the writer in the audit trail.
+    const admitted = authority.admit('prompt_delivery', target.generation)
+    if (!admitted.ok) return { ok: false, code: admitted.code, message: admitted.message }
     const fence = admitted.fence
     const payload = new TextEncoder().encode(
       request.prompt.endsWith('\n') ? request.prompt : `${request.prompt}\n`
@@ -1157,7 +825,7 @@ export function registerTerminalRuntime(
       )
     }
     const writes: Promise<unknown>[] = []
-    let writeError: { code: string; message: string } | undefined
+    let writeError: DevError | undefined
     try {
       const fenced = fencedWrite(authority, fence, chunks, (chunk) => {
         input.assertSessionInputAvailable?.(request.runtimeSessionId)
@@ -1167,20 +835,15 @@ export function registerTerminalRuntime(
         )
           throw devError('stale_generation', 'prompt writer lost its session authority')
         writes.push(
-          input.sidecar.writeInput(target.terminalId, chunk).then((written) => {
-            if (!written.ok && !writeError) {
-              writeError = { code: written.code, message: written.message }
-            }
+          backend.write(target.terminalId, chunk).catch((error: unknown) => {
+            writeError ??= coreFailure(error)
           })
         )
       })
-      // Byte order is preserved by the sidecar duplex; the awaits only collect
-      // the correlated write results.
+      // Byte order is preserved by the single Core connection; the awaits only
+      // collect the correlated write results.
       for (const pending of writes) await pending
-      if (writeError) {
-        const mapped = sidecarFailure(writeError.code, writeError.message)
-        return { ok: false, code: mapped.code, message: mapped.message }
-      }
+      if (writeError) return { ok: false, code: writeError.code, message: writeError.message }
       if (fenced.stopped) {
         return {
           ok: false,
@@ -1191,7 +854,7 @@ export function registerTerminalRuntime(
       return {
         ok: true,
         terminalId: target.terminalId,
-        terminalGeneration: target.entry.generation,
+        terminalGeneration: target.generation,
         chunks: fenced.written,
         bytes: payload.byteLength,
       }
@@ -1202,17 +865,14 @@ export function registerTerminalRuntime(
     }
   }
 
-  // ── #400 residue: harness-in-PTY spawn ───────────────────────────────────
+  // ── #400 residue: harness-in-terminal spawn ──────────────────────────────
   //
-  // A harness launch with the `attachTerminal` intent spawns the harness
-  // executable as the PTY child of a NEW terminal bound to the runtime
-  // session. The spawn reuses exactly the `dev.terminal.create` patterns —
-  // worktree-resolved cwd, sidecar.create, registry + input-authority
-  // registration — so the harness process is a first-class terminal process:
-  // observable through the terminal runtime, writable through the guarded
-  // input authority, and its exit OBSERVED through the sidecar's exited
-  // notice. The argv[0] is the host-resolved installation executable
-  // identity; this seam never accepts renderer-supplied argv.
+  // A harness launch with the `attachTerminal` intent runs the harness
+  // executable as the program of a NEW terminal bound to the runtime session,
+  // with a worktree-resolved cwd. The argv[0] is the host-resolved installation
+  // executable identity; this seam never accepts renderer-supplied argv. A
+  // workspace harness account's credential reaches the child only through an
+  // owner-only pipe (launch-credential.ts), never Core's argv, env or state.
 
   async function spawnHarnessTerminal(request: {
     runtimeSessionId: string
@@ -1236,40 +896,42 @@ export function registerTerminalRuntime(
         message: 'worktree root is not authorized on this runtime node',
       }
     }
-    const cols = request.cols ?? 80
-    const rows = request.rows ?? 24
     const terminalId = randomUUID()
-    const created = await input.sidecar.create({
-      terminalId,
-      generation: 1,
-      cols,
-      rows,
-      cwd,
-      shell: request.shell,
-      args: [],
-      ...(request.launchCredential
-        ? {
-            launchEnv: {
-              [request.launchCredential.envKey]: request.launchCredential.secret.reveal(),
-            },
-          }
-        : {}),
-    })
-    if (!created.ok) {
-      const failure = sidecarFailure(created.code, created.message)
+    const credential = request.launchCredential
+      ? await prepareCredentialLaunch({
+          runtimeRoot: input.runtimeRoot,
+          envKey: request.launchCredential.envKey,
+          executable: request.shell,
+        }).catch((error: unknown) => error as Error)
+      : undefined
+    if (credential instanceof Error)
+      return { ok: false, code: 'spawn_failed', message: credential.message }
+    try {
+      const created = await backend.create({
+        terminalId,
+        binding: {
+          runtimeSessionId: request.runtimeSessionId,
+          worktreeId: request.worktreeId,
+          processRecordId: randomUUID(),
+        },
+        cwd,
+        argv: credential ? credential.argv : [request.shell],
+        cols: request.cols ?? 80,
+        rows: request.rows ?? 24,
+        // A harness run is not restarted as a shell: its exit ends the run.
+        keep: false,
+      })
+      if (credential && request.launchCredential)
+        await credential.deliver(request.launchCredential.secret.reveal())
+      inputAuthorityFor(terminalId)
+      return { ok: true, terminalId, terminalGeneration: created.generation }
+    } catch (error) {
+      credential?.discard()
+      // A terminal created before the credential failed to arrive must not linger.
+      await backend.kill(terminalId).catch(() => undefined)
+      const failure = coreFailure(error)
       return { ok: false, code: failure.code, message: failure.message }
     }
-    const entry: TerminalRegistryEntry = {
-      scope: input.scope,
-      runtimeSessionId: request.runtimeSessionId,
-      worktreeId: request.worktreeId,
-      generation: 1,
-      processRecordId: randomUUID(),
-      sidecarId: input.sidecar.welcome.pidStartIdentity,
-    }
-    registry.set(terminalId, entry)
-    inputAuthorities.set(terminalId, createInputAuthority(terminalId))
-    return { ok: true, terminalId, terminalGeneration: entry.generation }
   }
 
   function onTerminalExited(
@@ -1282,18 +944,13 @@ export function registerTerminalRuntime(
   }
 
   async function census(): Promise<readonly TerminalCensusEntry[]> {
-    const listed = await input.sidecar.list()
-    if (!listed.ok) throw sidecarFailure(listed.code, listed.message)
+    await input.core.ready
     const entries: TerminalCensusEntry[] = []
-    for (const snapshot of listed.value.terminals as SidecarSnapshot[]) {
-      const entry = registry.get(snapshot.terminalId)
-      // Terminals adopted from a prior app process are rebound by the
-      // session registry slice; they are not advertised until then.
-      if (!entry) continue
-      const state = LIFECYCLE_TO_STATE[snapshot.lifecycle] ?? 'creating'
+    for (const entry of backend.list()) {
+      const state = stateOf(entry)
       if (state === 'exited') continue
       entries.push({
-        terminalId: snapshot.terminalId,
+        terminalId: entry.terminalId,
         runtimeSessionId: entry.runtimeSessionId,
         worktreeId: entry.worktreeId,
         generation: entry.generation,
@@ -1310,7 +967,7 @@ export function registerTerminalRuntime(
     onTerminalExited,
     census,
     dispose() {
-      for (const state of readSessions.values()) {
+      for (const state of [...readSessions.values()]) {
         stopReadSession(state, {
           close: { code: 'normal', reason: 'terminal runtime detached' },
         })
@@ -1322,10 +979,17 @@ export function registerTerminalRuntime(
           /* socket already gone */
         }
         writeSessions.delete(grantId)
-        if (state.fence) {
-          inputAuthorities.get(state.terminalId)?.releaseFence(state.fence)
-        }
+        if (state.fence) inputAuthorities.get(state.terminalId)?.releaseFence(state.fence)
       }
+      backend.dispose()
     },
+  }
+}
+
+function existsExecutable(path: string): boolean {
+  try {
+    return Bun.file(path).size > 0
+  } catch {
+    return false
   }
 }

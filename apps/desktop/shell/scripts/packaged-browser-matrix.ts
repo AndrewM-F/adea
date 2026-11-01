@@ -57,12 +57,7 @@ import type {
   LaneHostAddress,
 } from '../src/dev-runtime/browser/navigation-policy'
 import { parseAdbDevices, parseSimctlDevicesJson } from '../src/dev-runtime/devices/inventory'
-import {
-  BUN_INSTALL_LABEL,
-  SIDECAR_INSTALL_LABEL,
-  findAppBundle,
-  resolveInstallLocation,
-} from './packaged-install'
+import { BUN_INSTALL_LABEL, findAppBundle, resolveInstallLocation } from './packaged-install'
 
 const SHELL_HOST = '127.0.0.1:4793'
 const SHELL_ORIGIN = 'http://127.0.0.1:4793'
@@ -310,9 +305,8 @@ async function main(): Promise<number> {
     return 2
   }
   check(
-    resolveInstallLocation(appBundle, SIDECAR_INSTALL_LABEL).ok &&
-      resolveInstallLocation(appBundle, BUN_INSTALL_LABEL).ok,
-    'the packaged bundle is present with its staged sidecar component (lane anchor)',
+    resolveInstallLocation(appBundle, BUN_INSTALL_LABEL).ok,
+    'the packaged bundle is present with its bundled Bun runtime (lane anchor)',
     appBundle
   )
 

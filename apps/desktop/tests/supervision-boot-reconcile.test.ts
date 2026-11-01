@@ -1,13 +1,10 @@
-// Boot-time supervision adoption (M10 #185) and the shell terminal lane's
-// sidecar adoption seam (issue #396). The production wiring lives in
+// Boot-time supervision adoption (M10 #185). The production wiring lives in
 // `apps/desktop/shell/src/bun/boot-supervision.ts` (the entry itself opens
 // the Electrobun window and cannot be imported here): after the composition
 // holds the one supervision engine, the persisted launch journal is
-// reconciled — a sidecar launch persisted by a previous app run is ADOPTED
+// reconciled — a component launch persisted by a previous app run is ADOPTED
 // through the full ownership re-proof, or journaled as an UNADOPTABLE
-// expected exit; a composition without an engine reconciles nothing. The
-// terminal lane adopts its sidecar through the existing seam: packaged
-// boots start it through the engine, dev runs keep the dev fallback.
+// expected exit; a composition without an engine reconciles nothing.
 import { describe, expect, test } from 'bun:test'
 import {
   existsSync,
@@ -36,11 +33,7 @@ import {
 import { createOwnerApprovalVerifier } from '../shell/src/dev-runtime/authority'
 import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
-import {
-  adoptShellTerminalSidecar,
-  reconcileSupervisionAtBoot,
-} from '../shell/src/bun/boot-supervision'
-import { devSidecarPlan } from '../shell/src/bun/boot-sidecar-plan'
+import { reconcileSupervisionAtBoot } from '../shell/src/bun/boot-supervision'
 
 const SCOPE = {
   accountId: '00000000-0000-4000-8000-0000000000a1',
@@ -63,27 +56,27 @@ function fakeVerifier(): DesktopIdentityVerifier {
   }
 }
 
-function sidecarManifest(): ComponentManifest {
+function componentManifest(): ComponentManifest {
   const decoded = decodeComponentManifest({
     schemaVersion: 1,
     components: [
       {
-        id: 'dev-runtime-sidecar',
-        product: 'Dev Runtime terminal sidecar',
+        id: 'test-component',
+        product: 'Test component',
         version: '1.0.0',
         platform: 'universal',
         arch: 'universal',
         digestSha256: 'a'.repeat(64),
         signature: 'c2ln',
         compatibility: { minAppVersion: '0.1.0', maxAppVersion: '99.0.0' },
-        installLocation: 'Contents/Resources/app/dev-runtime-sidecar/entry.js',
-        dataLocation: 'dev-runtime/terminal-sidecar',
+        installLocation: 'Contents/Resources/app/test-component/entry.js',
+        dataLocation: 'dev-runtime/test-component',
         startupPhase: 0,
         dependsOn: [],
         healthProbe: { kind: 'process', intervalMs: 15_000, unhealthyAfterMs: 45_000 },
         // The wire protocol constant: the engine's adoption verdict compares
-        // name and major against what the sidecar registers with.
-        protocol: { name: 'adea-terminal-sidecar', major: 1, minor: 0 },
+        // name and major against what the component registers with.
+        protocol: { name: 'adea-test-component', major: 1, minor: 0 },
         rollbackTargetVersion: null,
         required: false,
       },
@@ -175,13 +168,13 @@ function seedLaunch(
   createRecordStore(recordsDir).append({
     kind: 'launched',
     at: new Date().toISOString(),
-    componentId: 'dev-runtime-sidecar',
+    componentId: 'test-component',
     generation: overrides.generation ?? 1,
     processRecordId: overrides.processRecordId ?? 'persisted-launch',
     identity: {
       pid,
       pidStartIdentity: overrides.pidStartIdentity ?? `start-${pid}`,
-      executableIdentity: overrides.executableIdentity ?? 'bundle://dev-runtime-sidecar@1.0.0',
+      executableIdentity: overrides.executableIdentity ?? 'bundle://test-component@1.0.0',
     },
     processGroup: `pgid-${pid}`,
   })
@@ -189,13 +182,13 @@ function seedLaunch(
 }
 
 describe('boot reconcile (#185): persisted launch adoption', () => {
-  test('a sidecar launch persisted by a previous app run is adopted', async () => {
+  test('a component launch persisted by a previous app run is adopted', async () => {
     const recordsDir = mkdtempSync(join(tmpdir(), 'adea-boot-reconcile-records-'))
     // The persisted launch names a pid that is still alive with the same
-    // identity (a live sidecar from the previous app run).
+    // identity (a live component from the previous app run).
     const seeded = seedLaunch(recordsDir, { pid: 101 })
     const booted = await boot({
-      manifest: sidecarManifest(),
+      manifest: componentManifest(),
       adapter: livePidAdapter(101),
       recordsDir,
     })
@@ -208,7 +201,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
       if (!outcome.attempted) return
       expect(outcome.adopted).toEqual([
         {
-          componentId: 'dev-runtime-sidecar',
+          componentId: 'test-component',
           processRecordId: seeded.processRecordId,
           generation: 1,
           pid: 101,
@@ -231,10 +224,10 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
 
   test('a persisted launch that fails the ownership re-proof is journaled unadoptable', async () => {
     const recordsDir = mkdtempSync(join(tmpdir(), 'adea-boot-reconcile-records-'))
-    // The persisted pid holds nothing anymore (the previous app's sidecar died).
+    // The persisted pid holds nothing anymore (the previous app component died).
     const seeded = seedLaunch(recordsDir, { pid: 404 })
     const booted = await boot({
-      manifest: sidecarManifest(),
+      manifest: componentManifest(),
       adapter: fakeAdapter().adapter,
       recordsDir,
     })
@@ -245,7 +238,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
       expect(outcome.adopted).toEqual([])
       expect(outcome.unadoptable).toEqual([
         {
-          componentId: 'dev-runtime-sidecar',
+          componentId: 'test-component',
           processRecordId: seeded.processRecordId,
           generation: 1,
           pid: 404,
@@ -258,7 +251,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
       const exited = supervisionRecords.list().filter((record) => record.kind === 'exited')
       expect(exited).toHaveLength(1)
       expect(exited[0]).toMatchObject({
-        componentId: 'dev-runtime-sidecar',
+        componentId: 'test-component',
         processRecordId: seeded.processRecordId,
         expected: true,
         exitDetail: 'not observable after supervisor restart',
@@ -273,7 +266,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
   test('a launch this supervisor already owns is skipped, never clobbered', async () => {
     const recordsDir = mkdtempSync(join(tmpdir(), 'adea-boot-reconcile-records-'))
     const booted = await boot({
-      manifest: sidecarManifest(),
+      manifest: componentManifest(),
       adapter: fakeAdapter().adapter,
       recordsDir,
     })
@@ -283,7 +276,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
       // The engine owns its own launch, then a stale persisted record for the
       // same live pid appears (an app-level start/reconcile race).
       const started = await supervision.start({
-        componentId: 'dev-runtime-sidecar',
+        componentId: 'test-component',
         idempotencyKey: 'already-owned',
       })
       expect(started.ok).toBe(true)
@@ -300,7 +293,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
       if (!outcome.attempted) return
       expect(outcome.adopted).toEqual([])
       expect(outcome.unadoptable).toEqual([])
-      expect(outcome.skipped).toEqual(['dev-runtime-sidecar'])
+      expect(outcome.skipped).toEqual(['test-component'])
       // The engine's own launch survived: the stale record clobbered nothing.
       expect(supervision.snapshot().components[0].launch?.identity.pid).toBe(
         started.value.identity.pid
@@ -325,7 +318,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
 
   test('a reconcile that throws is reported, never propagated to the boot', async () => {
     const supervisor = createSupervisor({
-      manifest: sidecarManifest(),
+      manifest: componentManifest(),
       adapter: fakeAdapter().adapter,
     })
     const outcome = await reconcileSupervisionAtBoot({
@@ -352,7 +345,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
     const recordsDir = mkdtempSync(join(tmpdir(), 'adea-state-independence-'))
     const seeded = seedLaunch(recordsDir, { pid: 707 })
     const booted = await boot({
-      manifest: sidecarManifest(),
+      manifest: componentManifest(),
       adapter: livePidAdapter(707),
       recordsDir,
     })
@@ -372,7 +365,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
       // The component's OWN data — the native runtime session history — is gone
       // between runs: the shape where the component cannot replay from its own
       // state and Adea must not be affected by that absence.
-      const componentData = join(booted.dataDir, 'dev-runtime', 'terminal-sidecar')
+      const componentData = join(booted.dataDir, 'dev-runtime', 'test-component')
       mkdirSync(componentData, { recursive: true, mode: 0o700 })
       writeFileSync(join(componentData, 'session.log'), 'native-history')
       rmSync(componentData, { recursive: true, force: true })
@@ -384,7 +377,7 @@ describe('boot reconcile (#185): persisted launch adoption', () => {
       // so the assertions below are about a restart that happened, not a no-op.
       expect(outcome.adopted).toEqual([
         {
-          componentId: 'dev-runtime-sidecar',
+          componentId: 'test-component',
           processRecordId: seeded.processRecordId,
           generation: 1,
           pid: 707,
@@ -416,7 +409,7 @@ function livePidAdapter(pid: number): SupervisionAdapter {
         return {
           pid,
           pidStartIdentity: `start-${pid}`,
-          executableIdentity: 'bundle://dev-runtime-sidecar@1.0.0',
+          executableIdentity: 'bundle://test-component@1.0.0',
           processGroup: `pgid-${pid}`,
         }
       }
@@ -426,49 +419,13 @@ function livePidAdapter(pid: number): SupervisionAdapter {
 }
 
 describe('boot reconcile (#185): the production entry wiring', () => {
-  test('the shell entry reconciles at boot and adopts the sidecar through the seam', async () => {
+  test('the shell entry reconciles the supervision journal at boot', async () => {
     const source = await Bun.file(
       new URL('../shell/src/bun/index.ts', import.meta.url).pathname
     ).text()
     expect(source).toContain('reconcileSupervisionAtBoot(host)')
-    expect(source).toContain('adoptShellTerminalSidecar(')
     expect(source).toContain('supervisionAdapter')
     expect(source).toContain('componentManifest: packagedManifest.manifest')
-    expect(source).toContain('sidecar: sidecarClient')
+    expect(source).toContain('core: coreHost')
   })
-})
-
-describe('shell terminal lane sidecar adoption (#396): dev fallback', () => {
-  test(
-    'a dev run adopts the source-tree sidecar through the same seam',
-    { timeout: 30_000 },
-    async () => {
-      if (process.platform !== 'darwin') return
-      const dataDir = mkdtempSync(join(tmpdir(), 'adea-boot-sidecar-dev-'))
-      try {
-        const adoption = await adoptShellTerminalSidecar({
-          dataDir,
-          scope: SCOPE,
-          plan: devSidecarPlan(),
-        })
-        expect(adoption.ok).toBe(true)
-        if (!adoption.ok) return
-        expect(adoption.startedBySupervision).toBe(false)
-        expect(adoption.client.welcome.sidecarVersion).toBe('dev')
-        expect(adoption.client.welcome.protocol).toMatchObject({
-          name: 'adea-terminal-sidecar',
-          major: 1,
-        })
-        adoption.client.close()
-        // Cleanup: the endpoint's pid is the only handle the plan returns.
-        try {
-          process.kill(adoption.client.welcome.pid, 'SIGKILL')
-        } catch {
-          /* already gone */
-        }
-      } finally {
-        rmSync(dataDir, { recursive: true, force: true })
-      }
-    }
-  )
 })

@@ -70,7 +70,6 @@ import {
 } from '../../scripts/packaged-install'
 import { createProcessAdapter } from '../supervision/process-adapter'
 import type { SupervisionAdapter, SupervisionEvent } from '../supervision/supervisor'
-import type { SidecarClient } from '../dev-runtime/terminal/sidecar/client'
 import {
   isUnavailableCredentialStoreError,
   resolveBootCredentialStore,
@@ -82,12 +81,8 @@ import {
   nativeSdkPartitionEvidence,
   nativeWindowProfileOptions,
 } from '../native-profile-isolation'
-import {
-  adoptShellTerminalSidecar,
-  reconcileSupervisionAtBoot,
-  SIDECAR_COMPONENT_ID,
-} from './boot-supervision'
-import { devSidecarPlan, packagedSidecarPlan, type ShellSidecarPlan } from './boot-sidecar-plan'
+import { reconcileSupervisionAtBoot } from './boot-supervision'
+import { createAppCoreHost } from '../herdr-core'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
 import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
 import { createDeviceSyncSettings } from '../device-sync-settings'
@@ -177,42 +172,29 @@ if (!packagedManifest.ok && packagedManifest.appBundle) {
   )
 }
 
-// The terminal lane's sidecar plan (#396) and the supervision engine's real
-// process adapter: a packaged boot resolves the bundled sidecar command (the
-// packaged entry on the bundled Bun runtime) from the same install-location
-// resolution the manifest loader ran, so the engine's spawn and the lane's
-// adoption describe one artifact. A packaged boot never falls back to a dev
-// spawn: an unresolvable packaged command leaves the plan undefined and the
-// terminal lane typed-unavailable. A repo dev run keeps the dev fallback
-// (the source-tree entry on the repo toolchain).
-let sidecarPlan: ShellSidecarPlan | undefined
+// The packaged supervision engine's process adapter, over the commands the
+// bundle resolves; a repo dev run has no bundle and so no engine adapter.
 let supervisionAdapter: SupervisionAdapter | undefined
 if (packagedManifest.ok) {
   try {
     const packaged = resolvePackagedComponents(packagedManifest.appBundle)
-    const commands = packaged.commands(DATA_DIR)
-    const command = commands[SIDECAR_COMPONENT_ID]
-    const sidecarIdentity = command?.env?.ADEA_SIDECAR_IDENTITY
-    if (command && sidecarIdentity) {
-      sidecarPlan = packagedSidecarPlan(sidecarIdentity)
-      supervisionAdapter = createProcessAdapter(commands, { dataDir: DATA_DIR })
-    } else {
-      console.error(
-        'desktop shell: the packaged sidecar command is missing from the bundle resolution; the terminal lane stays unavailable'
-      )
-    }
+    supervisionAdapter = createProcessAdapter(packaged.commands(DATA_DIR))
   } catch (error) {
     console.error(
-      `desktop shell: the packaged sidecar command could not be resolved (${error instanceof Error ? error.message : String(error)}); the terminal lane stays unavailable`
+      `desktop shell: the packaged components could not be resolved (${error instanceof Error ? error.message : String(error)}); the local stack runs without supervision`
     )
   }
-} else if (packagedManifest.appBundle === null) {
-  // A repo dev run (no bundle at all) keeps the dev fallback. A packaged
-  // bundle whose manifest failed to load is degraded: no supervision and no
-  // sidecar plan — the terminal lane stays typed-unavailable, never a dev
-  // spawn on the repo toolchain from an installed app.
-  sidecarPlan = devSidecarPlan()
 }
+
+// Herdr Core is the only terminal execution backend. The host connects to the
+// app's own Core session (starting it when none runs), keeps a live mirror of
+// its terminals, and reconnects when the connection drops; the terminals
+// themselves live in Core and outlive this process.
+const coreHost = createAppCoreHost({ entryDir: import.meta.dir, env: process.env })
+coreHost.onState((state) => {
+  if (state.status === 'unavailable')
+    console.error(`desktop shell: Herdr Core is unavailable (${state.kind}: ${state.message})`)
+})
 
 // The durable, single-use owner-approval authority. Constructed first so the
 // composition cannot exist without it: vault, root, and grant authorities
@@ -538,12 +520,9 @@ const streamRelayCommands: Record<string, (args?: Record<string, unknown>) => un
 
 // The Dev Runtime host composition: registers every production provider
 // (grant authorities, project/session projection, browser/device lanes,
-// worktrees, terminal when the sidecar is present) and typed-unavailable
+// worktrees, terminal over Herdr Core) and typed-unavailable
 // providers for everything else. Re-binding under a different scope
 // recomposes after the composition revoked the old binding's channels.
-// The terminal lane's adopted sidecar client, when the boot adoption
-// succeeded; the composition binds it through the existing `sidecar` seam.
-let sidecarClient: SidecarClient | undefined
 function composeHost(scope = identity.currentScope()): {
   host: DevRuntimeHost | undefined
   notifications: RunNotificationPublisher
@@ -603,9 +582,8 @@ function composeHost(scope = identity.currentScope()): {
         // #185: the engine spawns packaged components through the real bundled
         // layout (dev runs have no adapter — the engine itself never starts).
         ...(supervisionAdapter ? { supervisionAdapter } : {}),
-        // #396: the terminal lane runs on the adopted sidecar; without one the
-        // terminal operations stay typed-unavailable.
-        ...(sidecarClient ? { sidecar: sidecarClient } : {}),
+        // The terminal lane runs on Herdr Core.
+        core: coreHost,
         // #31 consumer zero-config (the handoff the managed-Pi lane pinned): the
         // production boot opts into the managed Pi warm — fire-and-forget, every
         // failure a typed durable driver state, skipped for injected drivers.
@@ -787,36 +765,11 @@ workspaceCleanup = createWorkspaceCleanup({
   forgetWorkspace: (workspaceId) => identity.forgetWorkspace(workspaceId),
 })
 
-// Boot adoption steps (#185/#396), serialized across recompositions. After
-// the composition holds the engine, the persisted launch journal is
-// reconciled: a sidecar launch persisted by a previous app run is adopted
-// (ownership re-proven against the live OS) or journaled as an unadoptable
-// expected exit — never left dangling. Then the terminal lane's sidecar is
-// adopted through the existing seam (packaged: started through the engine
-// and connected over the bundled layout; dev: the dev fallback), and a
-// successful adoption recomposes so `dev.terminal.*` registers.
+// Boot supervision step (#185), serialized across recompositions: the persisted
+// launch journal is reconciled, so a component launch persisted by a previous
+// app run is adopted (ownership re-proven against the live OS) or journaled as
+// an unadoptable expected exit — never left dangling.
 let bootSteps: Promise<void> = Promise.resolve()
-async function adoptTerminalSidecar(): Promise<void> {
-  const scope = identity.currentScope()
-  if (!scope) return
-  const adoption = await adoptShellTerminalSidecar({
-    dataDir: DATA_DIR,
-    scope,
-    supervisor: host?.supervision,
-    plan: sidecarPlan,
-  })
-  if (!adoption.ok) {
-    console.error(
-      `desktop shell: the terminal sidecar could not be adopted (${adoption.code}: ${adoption.message}); the terminal lane stays unavailable`
-    )
-    return
-  }
-  if (sidecarClient !== adoption.client) {
-    sidecarClient?.close()
-    sidecarClient = adoption.client
-    recomposeHost()
-  }
-}
 async function runBootSteps(): Promise<void> {
   if (!host) return
   const reconcile = await reconcileSupervisionAtBoot(host)
@@ -835,7 +788,6 @@ async function runBootSteps(): Promise<void> {
       )
     }
   }
-  await adoptTerminalSidecar()
 }
 function queueBootSteps(): void {
   bootSteps = bootSteps.then(runBootSteps, runBootSteps)

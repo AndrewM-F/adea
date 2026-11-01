@@ -296,18 +296,11 @@ def build(
         if port_from_target(client / "adea-desktop-target.json") != canary_cloud_port:
             raise ValueError("client canary target does not match the requested port")
         client_before = tree_digest(client)
-        run(
-            [
-                str(tools["bun"]),
-                "build",
-                "src/dev-runtime/terminal/sidecar/entry.ts",
-                "--outdir",
-                "build/sidecar-dist",
-                "--target=bun",
-                "--minify",
-            ],
-            shell,
+        stage_core = (
+            "import {readCorePin, stageHerdrCore} from '../scripts/herdr-core.mjs';"
+            "await stageHerdrCore({pin: readCorePin('.'), directory: 'build/herdr-core'});"
         )
+        run([str(tools["node"]), "--input-type=module", "-e", stage_core], shell)
         run([str(tools["hutch"]), "electrobun", "build", "--env=dev"], shell)
     bundle = shell / "build/dev-macos-arm64/Adea-dev.app/Contents"
     native = bundle / "MacOS/libNativeWrapper.dylib"

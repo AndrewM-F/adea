@@ -752,11 +752,11 @@ describe('test suite boundaries', () => {
     expect(build).toContain('build-windows-electrobun-extractor.mjs')
     expect(build).toContain('hutch-cottontail-preflight.mjs')
     expect(build).toContain('verify-release-toolchain.mjs')
-    // The supervised terminal sidecar and the framework's update helper are
-    // staged before Electrobun's copy stage picks them up.
+    // Herdr Core and the framework's update helper are staged before
+    // Electrobun's copy stage picks them up.
     expect(build).toContain('stageShellBuildInputs()')
     const stage = readFileSync(resolve(root, 'apps/desktop/scripts/stage-shell.mjs'), 'utf8')
-    expect(stage).toContain('src/dev-runtime/terminal/sidecar/entry.ts')
+    expect(stage).toContain('stageHerdrCore')
     expect(stage).toContain('@adea-ai/app-framework/update-helper.js')
     // The device Pi host is staged only at its pinned release and digest.
     expect(stage).toContain('pi-host-pin.json')
@@ -766,6 +766,7 @@ describe('test suite boundaries', () => {
       'utf8'
     )
     expect(electrobunConfig).toContain("'build/pi-host': 'pi-host'")
+    expect(electrobunConfig).toContain("'build/herdr-core': 'herdr-core'")
     expect(electrobunConfig).toContain("import desktopPackage from '../package.json'")
     expect(electrobunConfig).toContain(
       'process.env.ADEA_APP_RELEASE_VERSION ?? desktopPackage.version'

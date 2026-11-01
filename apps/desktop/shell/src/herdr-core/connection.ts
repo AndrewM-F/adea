@@ -1,0 +1,387 @@
+// One framed Herdr Core connection: JSON-RPC requests on channel 0, terminal
+// attach streams and the event stream on the channels Core hands out, with the
+// credit-based flow control of schema/README.md. The transport is any duplex
+// byte pipe; production uses `herdr-core connect` over stdio, which starts the
+// session's core when none runs and carries the same protocol as the socket.
+import {
+  createFrameDecoder,
+  encodeCredit,
+  encodeFrame,
+  encodeResize,
+  FRAME_KIND,
+  type Frame,
+} from './frames'
+import {
+  CORE_PROTOCOL_GENERATION,
+  REQUIRED_METHODS,
+  type CoreEvent,
+  type CoreTerminal,
+  type HelloResult,
+} from './types'
+
+export type CoreTransport = {
+  write(bytes: Uint8Array): void
+  onData(callback: (bytes: Uint8Array) => void): void
+  onClose(callback: () => void): void
+  close(): void
+}
+
+/** A Core JSON-RPC error: `kind` is Core's stable error kind (`not_found`, `unavailable`, ...). */
+export class CoreError extends Error {
+  readonly kind: string
+  readonly hint: string | undefined
+  constructor(kind: string, message: string, hint?: string) {
+    super(message)
+    this.name = 'CoreError'
+    this.kind = kind
+    this.hint = hint
+  }
+}
+
+export type CoreStreamClose = Readonly<{
+  /** Core's reason (`exited`, `killed`, `lost`, ...) or `disconnected` when the connection dropped. */
+  reason: string
+  exitCode?: number | null
+  signal?: number | null
+}>
+
+export type CoreAttachStream = {
+  readonly channel: number
+  /** Viewer keystrokes; Core never encodes keys, the viewer sends the bytes. */
+  write(bytes: Uint8Array): void
+  resize(cols: number, rows: number): void
+  /** Tells Core this many received bytes were written out (flow control). */
+  credit(bytes: number): void
+  /** Detaches; the program keeps running. */
+  detach(): void
+}
+
+export type CoreStreamHandlers = Readonly<{
+  /** Raw program output, first paint first. Return before the next chunk is needed; credit is automatic unless `manualCredit`. */
+  onData: (bytes: Uint8Array) => void
+  onClose: (close: CoreStreamClose) => void
+  manualCredit?: boolean
+}>
+
+export type CoreConnection = {
+  readonly hello: HelloResult
+  request<T>(method: string, params?: Record<string, unknown>): Promise<T>
+  /** Opens an attach stream; `terminal.attach` resolves once its channel is registered. */
+  attach(
+    params: Readonly<{
+      terminal: string
+      cols: number
+      rows: number
+      history?: number
+      observe?: boolean
+      resumed?: boolean
+    }>,
+    handlers: CoreStreamHandlers
+  ): Promise<{ stream: CoreAttachStream; terminal: CoreTerminal }>
+  /** Subscribes to fact changes: the snapshot now, then every event in order. */
+  subscribe(
+    handlers: Readonly<{
+      onEvent: (event: CoreEvent) => void
+      /** Core fell behind or reconnected a machine: take the snapshot again. */
+      onMissed: (snapshot: Readonly<{ seq: number; terminals: readonly unknown[] }>) => void
+    }>,
+    filter?: Readonly<{ labels?: Readonly<Record<string, string>> }>
+  ): Promise<{ seq: number; terminals: readonly CoreTerminal[] }>
+  onClose(callback: (error: Error | undefined) => void): void
+  close(): void
+  isClosed(): boolean
+}
+
+type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void }
+
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
+
+export function compatibilityError(hello: HelloResult, pinnedVersion: string): string | undefined {
+  if (hello.generation !== CORE_PROTOCOL_GENERATION)
+    return `Herdr Core speaks protocol generation ${hello.generation}; Adea needs ${CORE_PROTOCOL_GENERATION}`
+  if (hello.version !== pinnedVersion)
+    return `Herdr Core ${hello.version} is running; Adea pins ${pinnedVersion}`
+  const missing = REQUIRED_METHODS.filter((method) => !hello.methods.includes(method))
+  if (missing.length > 0) return `Herdr Core does not serve ${missing.join(', ')}`
+  if (!hello.features.includes('framed') || !hello.features.includes('attach'))
+    return 'Herdr Core lacks framed attach streams'
+  return undefined
+}
+
+export async function connectCore(options: {
+  transport: CoreTransport
+  /** The version this Adea build pins; a different running core is refused. */
+  pinnedVersion: string
+  requestTimeoutMs?: number
+}): Promise<CoreConnection> {
+  const { transport } = options
+  const timeoutMs = options.requestTimeoutMs ?? 30_000
+  const pending = new Map<number, Pending>()
+  const streams = new Map<number, StreamState>()
+  let eventChannel: number | undefined
+  let eventHandlers: Parameters<CoreConnection['subscribe']>[0] | undefined
+  let nextId = 1
+  let closed = false
+  let framed = false
+  let plainBuffer = ''
+  const closeListeners: ((error: Error | undefined) => void)[] = []
+  const decodeFrames = createFrameDecoder()
+  let eventBuffer = ''
+  // Early frames for a channel can arrive before the attach reply registers it.
+  const early = new Map<number, Frame[]>()
+
+  type StreamState = {
+    handlers: CoreStreamHandlers
+    closed: boolean
+  }
+
+  function fail(error: Error | undefined): void {
+    if (closed) return
+    closed = true
+    const cause = error ?? new CoreError('unavailable', 'the Herdr Core connection closed')
+    for (const waiting of pending.values()) waiting.reject(cause)
+    pending.clear()
+    for (const stream of streams.values()) {
+      if (stream.closed) continue
+      stream.closed = true
+      stream.handlers.onClose({ reason: 'disconnected' })
+    }
+    streams.clear()
+    try {
+      transport.close()
+    } catch {
+      /* already gone */
+    }
+    for (const listener of closeListeners) listener(error)
+  }
+
+  function settle(message: {
+    id?: number
+    result?: unknown
+    error?: { message?: string; data?: { kind?: string; hint?: string } }
+  }): void {
+    if (typeof message.id !== 'number') return
+    const waiting = pending.get(message.id)
+    if (!waiting) return
+    pending.delete(message.id)
+    if (message.error)
+      waiting.reject(
+        new CoreError(
+          message.error.data?.kind ?? 'unknown',
+          message.error.message ?? 'Herdr Core refused the request',
+          message.error.data?.hint
+        )
+      )
+    else waiting.resolve(message.result)
+  }
+
+  function handleEventBytes(bytes: Uint8Array): void {
+    eventBuffer += decoder.decode(bytes, { stream: true })
+    for (;;) {
+      const newline = eventBuffer.indexOf('\n')
+      if (newline < 0) return
+      const line = eventBuffer.slice(0, newline)
+      eventBuffer = eventBuffer.slice(newline + 1)
+      if (line.trim() === '') continue
+      let message: { method?: string; params?: unknown }
+      try {
+        message = JSON.parse(line)
+      } catch {
+        fail(new CoreError('protocol', 'Herdr Core sent an unreadable event'))
+        return
+      }
+      if (message.method === 'event') eventHandlers?.onEvent(message.params as CoreEvent)
+      else if (message.method === 'missed')
+        eventHandlers?.onMissed(message.params as { seq: number; terminals: readonly unknown[] })
+    }
+  }
+
+  function deliverStream(channel: number, stream: StreamState, bytes: Uint8Array): void {
+    stream.handlers.onData(bytes)
+    if (!stream.handlers.manualCredit) sendCredit(channel, bytes.byteLength)
+  }
+
+  function sendCredit(channel: number, bytes: number): void {
+    if (closed || bytes <= 0) return
+    transport.write(encodeFrame(channel, FRAME_KIND.credit, encodeCredit(bytes)))
+  }
+
+  function handleFrame(frame: Frame): void {
+    if (frame.channel === 0) {
+      if (frame.kind === FRAME_KIND.data) settle(JSON.parse(decoder.decode(frame.payload)))
+      return
+    }
+    if (frame.channel === eventChannel) {
+      if (frame.kind === FRAME_KIND.data) handleEventBytes(frame.payload)
+      return
+    }
+    const stream = streams.get(frame.channel)
+    if (!stream) {
+      early.set(frame.channel, [...(early.get(frame.channel) ?? []), frame])
+      return
+    }
+    applyStreamFrame(frame, stream)
+  }
+
+  function applyStreamFrame(frame: Frame, stream: StreamState): void {
+    if (frame.kind === FRAME_KIND.data) deliverStream(frame.channel, stream, frame.payload)
+    else if (frame.kind === FRAME_KIND.close) endStream(frame.channel, stream, frame.payload)
+  }
+
+  function endStream(channel: number, stream: StreamState, payload: Uint8Array): void {
+    if (stream.closed) return
+    stream.closed = true
+    streams.delete(channel)
+    let reason = 'closed'
+    let exitCode: number | null | undefined
+    let signal: number | null | undefined
+    if (payload.byteLength > 0) {
+      try {
+        const body = JSON.parse(decoder.decode(payload)) as {
+          reason?: string
+          exit_code?: number | null
+          signal?: number | null
+        }
+        reason = body.reason ?? reason
+        exitCode = body.exit_code
+        signal = body.signal
+      } catch {
+        /* an empty or opaque CLOSE is the answer to our own detach */
+      }
+    }
+    stream.handlers.onClose({ reason, exitCode, signal })
+  }
+
+  // Plain mode covers only the first reply (`hello` with framed: true), then
+  // the same pipe carries frames.
+  transport.onData((bytes) => {
+    try {
+      if (framed) {
+        for (const frame of decodeFrames(bytes)) handleFrame(frame)
+        return
+      }
+      plainBuffer += decoder.decode(bytes, { stream: true })
+      const newline = plainBuffer.indexOf('\n')
+      if (newline < 0) return
+      const line = plainBuffer.slice(0, newline)
+      const rest = plainBuffer.slice(newline + 1)
+      plainBuffer = ''
+      settle(JSON.parse(line))
+      framed = true
+      if (rest.length > 0) {
+        for (const frame of decodeFrames(encoder.encode(rest))) handleFrame(frame)
+      }
+    } catch (error) {
+      fail(error instanceof Error ? error : new Error(String(error)))
+    }
+  })
+  transport.onClose(() => fail(undefined))
+
+  function send(method: string, params: Record<string, unknown>, id: number): void {
+    const body = encoder.encode(JSON.stringify({ jsonrpc: '2.0', id, method, params }))
+    if (framed) transport.write(encodeFrame(0, FRAME_KIND.data, body))
+    else transport.write(new Uint8Array([...body, 0x0a]))
+  }
+
+  function request<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+    if (closed)
+      return Promise.reject(new CoreError('unavailable', 'the Herdr Core connection is closed'))
+    const id = nextId++
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id)
+        reject(new CoreError('timeout', `Herdr Core did not answer ${method} in ${timeoutMs} ms`))
+      }, timeoutMs)
+      pending.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer)
+          resolve(value as T)
+        },
+        reject: (error) => {
+          clearTimeout(timer)
+          reject(error)
+        },
+      })
+      try {
+        send(method, params, id)
+      } catch (error) {
+        pending.delete(id)
+        clearTimeout(timer)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
+    })
+  }
+
+  const helloPromise = request<HelloResult>('hello', {
+    generation: CORE_PROTOCOL_GENERATION,
+    framed: true,
+  })
+  let hello: HelloResult
+  try {
+    hello = await helloPromise
+  } catch (error) {
+    fail(error instanceof Error ? error : new Error(String(error)))
+    throw error
+  }
+  const incompatible = compatibilityError(hello, options.pinnedVersion)
+  if (incompatible) {
+    fail(new CoreError('incompatible', incompatible))
+    throw new CoreError('incompatible', incompatible)
+  }
+
+  return {
+    hello,
+    request,
+    async attach(params, handlers) {
+      const result = await request<{
+        channel: number
+        terminal: CoreTerminal
+      }>('terminal.attach', { ...params })
+      const channel = result.channel
+      const state: StreamState = { handlers, closed: false }
+      streams.set(channel, state)
+      for (const queued of early.get(channel) ?? []) {
+        if (!state.closed) applyStreamFrame(queued, state)
+      }
+      early.delete(channel)
+      const stream: CoreAttachStream = {
+        channel,
+        write: (bytes) => {
+          if (!state.closed && !closed)
+            transport.write(encodeFrame(channel, FRAME_KIND.data, bytes))
+        },
+        resize: (cols, rows) => {
+          if (!state.closed && !closed)
+            transport.write(encodeFrame(channel, FRAME_KIND.resize, encodeResize(cols, rows)))
+        },
+        credit: (bytes) => sendCredit(channel, bytes),
+        detach: () => {
+          if (state.closed || closed) return
+          transport.write(encodeFrame(channel, FRAME_KIND.close, new Uint8Array(0)))
+        },
+      }
+      return { stream, terminal: result.terminal }
+    },
+    async subscribe(handlers, filter) {
+      eventHandlers = handlers
+      const result = await request<{
+        channel?: number
+        seq: number
+        terminals: readonly CoreTerminal[]
+      }>('events.subscribe', filter?.labels ? { labels: filter.labels } : {})
+      eventChannel = result.channel
+      for (const queued of early.get(result.channel ?? -1) ?? []) {
+        if (queued.kind === FRAME_KIND.data) handleEventBytes(queued.payload)
+      }
+      early.delete(result.channel ?? -1)
+      return { seq: result.seq, terminals: result.terminals }
+    },
+    onClose: (callback) => {
+      if (closed) callback(undefined)
+      else closeListeners.push(callback)
+    },
+    close: () => fail(undefined),
+    isClosed: () => closed,
+  }
+}

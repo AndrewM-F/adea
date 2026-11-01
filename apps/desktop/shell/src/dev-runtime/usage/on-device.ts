@@ -15,11 +15,7 @@
 // source `harness_protocol` (the runtime's own protocol-backed durable
 // records), confidence `measured`, and a declared one-minute freshness so the
 // cache refreshes instead of growing stale silently.
-import { existsSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
-
 import type { HarnessRun } from '../../../../../../packages/types/src/dev-runtime'
-import { listSealedSegments } from '../terminal/retention'
 import type { UsageAdapter, UsageAdapterResult, UsageObservation } from './contract'
 import { RUN_TERMINAL_STATES } from '../harness/status'
 
@@ -130,63 +126,6 @@ export function createHarnessUsageAdapter(input: {
         },
       ]
       return { ok: true, observations: [...perRun, ...aggregates] }
-    },
-  }
-}
-
-const TERMINAL_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-
-/**
- * The `device:terminal` adapter: durable-history bytes per terminal, counted
- * from the sealed checkpoint segments under the owner-only runtime root (the
- * terminal lane's durable record — issue #396 layout, read-only byte
- * accounting exactly like the retained-data projection). A terminal with no
- * sealed segments contributes nothing; an unreadable root contributes nothing
- * (absence is truthful, never zero). Terminal attach minutes are deliberately
- * NOT reported: the terminal manager keeps attach facts in memory only, so
- * no durable record proves them yet.
- */
-export function createTerminalUsageAdapter(input: {
-  /** Owner-only terminal runtime root; segments live at
-   *  `<runtimeRoot>/<terminalId>/seg-*.adt`. */
-  runtimeRoot: string
-  provider?: string
-}): UsageAdapter {
-  const provider = input.provider ?? 'device:terminal'
-  return {
-    provider,
-    source: 'harness_protocol',
-    async fetchUsage(): Promise<UsageAdapterResult> {
-      if (!existsSync(input.runtimeRoot)) return { ok: true, observations: [] }
-      let names: string[]
-      try {
-        names = readdirSync(input.runtimeRoot)
-      } catch {
-        return { ok: true, observations: [] }
-      }
-      const observations: UsageObservation[] = []
-      for (const name of names) {
-        if (!TERMINAL_ID_PATTERN.test(name)) continue
-        let segments
-        try {
-          segments = listSealedSegments(join(input.runtimeRoot, name))
-        } catch {
-          continue
-        }
-        if (segments.length === 0) continue
-        const bytes = segments.reduce((total, segment) => total + segment.size, 0)
-        observations.push({
-          ownerId: name,
-          provider: '',
-          quantity: String(bytes),
-          unit: 'bytes',
-          confidence: 'measured',
-          accountLabel: `checkpoint history (${segments.length} segment${segments.length === 1 ? '' : 's'})`,
-          expiresInSeconds: ON_DEVICE_FRESHNESS_SECONDS,
-        })
-      }
-      return { ok: true, observations }
     },
   }
 }

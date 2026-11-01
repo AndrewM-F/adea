@@ -1,0 +1,12 @@
+{
+  "version": "0.1.16",
+  "generation": 1,
+  "releases": "https://releases.herdr.dev/core",
+  "targets": {
+    "linux-aarch64": "b6573137d70baff24fb346c957a9879af6bdc4c641188cdf9e47a7b2a677bc92",
+    "linux-x86_64": "58d6861176dc6fe905b58880d5bff07a9959be613a98e5d66b4583b04b6cfa45",
+    "macos-aarch64": "698d8f0c44f4e4b15fec174d52a39d57a014cfd71added44b53a0753b469d0fd",
+    "macos-x86_64": "6af081cdb35c8612c5752d3f64c6a378e6a0313968b6d4fbc4c03c95691b2872",
+    "windows-x86_64": "3535f8db6258bae909a9f29ea15ada9133471a905adb90655838807ee2f49049"
+  }
+}

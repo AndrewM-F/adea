@@ -44,39 +44,16 @@ function listDirectories(dir) {
 }
 
 // Packaged proofs against the REAL bundled layout. `required` proofs fail
-// the lane; the transport-defect probe is a finding recorder — its nonzero
-// exit means "defect no longer reproduces", which downgrades to a warning
-// telling the owner to extend the terminal replay lane.
+// the lane.
 function packagedProofs(bundle) {
   return [
     {
-      name: 'supervision-smoke',
-      script: 'supervision-smoke.ts',
-      artifact: 'artifacts/packaged/supervision-smoke.json',
-      required: true,
-      args: ['--app-bundle', bundle, '--artifact', 'artifacts/packaged/supervision-smoke.json'],
-      expect: 'SUPERVISION-SMOKE PASS',
-    },
-    {
-      name: 'terminal-replay',
+      name: 'terminal-core',
       script: 'packaged-terminal-smoke.ts',
-      artifact: 'artifacts/packaged/terminal-replay.json',
+      artifact: 'artifacts/packaged/terminal-core.json',
       required: true,
-      args: ['--app-bundle', bundle, '--artifact', 'artifacts/packaged/terminal-replay.json'],
-      expect: 'PACKAGED-TERMINAL-REPLAY PASS',
-    },
-    {
-      name: 'transport-defect-probe',
-      script: 'packaged-transport-defect-probe.ts',
-      artifact: 'artifacts/packaged/terminal-transport-defect.json',
-      required: false,
-      args: [
-        '--app-bundle',
-        bundle,
-        '--artifact',
-        'artifacts/packaged/terminal-transport-defect.json',
-      ],
-      expect: 'TRANSPORT-DEFECT PROBE: defect reproduced',
+      args: ['--app-bundle', bundle, '--artifact', 'artifacts/packaged/terminal-core.json'],
+      expect: 'PACKAGED-TERMINAL-CORE PASS',
     },
     {
       name: 'worktree-containment',

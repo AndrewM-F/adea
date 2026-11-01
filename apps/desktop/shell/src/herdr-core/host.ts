@@ -1,0 +1,161 @@
+// The supervised Core session for this app: connects, keeps a live mirror of
+// the core's terminals, and reconnects (resynchronizing the mirror from a
+// fresh snapshot) when the connection drops. The core and its terminals
+// outlive both a dropped connection and the app itself; this object only owns
+// the connection.
+import { CoreError, type CoreConnection } from './connection'
+import { applyEvent, mirrorFromSnapshot, type TerminalMirror } from './mirror'
+import type { CoreEvent, CoreTerminal } from './types'
+
+export type CoreHostState =
+  | Readonly<{ status: 'starting' }>
+  | Readonly<{ status: 'ready'; version: string; coreId: string }>
+  /** The connection dropped; the host is dialing again. Terminals keep running in the core. */
+  | Readonly<{ status: 'reconnecting'; message: string }>
+  /** A permanent refusal (missing binary, incompatible core): retrying cannot help. */
+  | Readonly<{ status: 'unavailable'; kind: string; message: string }>
+  | Readonly<{ status: 'closed' }>
+
+export type CoreHost = {
+  state(): CoreHostState
+  /** Resolves when the first connection is ready; rejects with the permanent refusal. */
+  readonly ready: Promise<void>
+  /** The live connection; throws a typed `unavailable` error while not ready. */
+  connection(): CoreConnection
+  terminals(): TerminalMirror
+  /** Every core event, in order, after it has been applied to the mirror. */
+  onEvent(callback: (event: CoreEvent) => void): () => void
+  /** Fires after any change to the mirror (events, resync). */
+  onTerminals(callback: (mirror: TerminalMirror) => void): () => void
+  onState(callback: (state: CoreHostState) => void): () => void
+  close(): void
+}
+
+export type CoreHostOptions = Readonly<{
+  /** Opens one connection; throws a `CoreError` for permanent refusals. */
+  open: () => Promise<CoreConnection>
+  /** Delay before reconnect attempt `n` (0-based). */
+  backoffMs?: (attempt: number) => number
+}>
+
+const PERMANENT_KINDS = new Set(['incompatible', 'binary_missing'])
+
+const defaultBackoff = (attempt: number): number => Math.min(500 * 2 ** attempt, 8_000)
+
+export function createCoreHost(options: CoreHostOptions): CoreHost {
+  const backoff = options.backoffMs ?? defaultBackoff
+  let state: CoreHostState = { status: 'starting' }
+  let mirror: TerminalMirror = new Map()
+  let current: CoreConnection | undefined
+  let closed = false
+  let resolveReady!: () => void
+  let rejectReady!: (error: Error) => void
+  const ready = new Promise<void>((resolve, reject) => {
+    resolveReady = resolve
+    rejectReady = reject
+  })
+  // A refusal during startup rejects `ready`; unhandled it would end the process.
+  ready.catch(() => undefined)
+  const stateListeners = new Set<(state: CoreHostState) => void>()
+  const terminalListeners = new Set<(mirror: TerminalMirror) => void>()
+  const eventListeners = new Set<(event: CoreEvent) => void>()
+
+  const setState = (next: CoreHostState) => {
+    state = next
+    for (const listener of stateListeners) listener(next)
+  }
+  const setMirror = (next: TerminalMirror) => {
+    mirror = next
+    for (const listener of terminalListeners) listener(next)
+  }
+
+  async function establish(): Promise<CoreConnection> {
+    const connection = await options.open()
+    // Events at or below the snapshot's seq are already in it.
+    let floor = 0
+    const snapshot = await connection.subscribe({
+      onEvent: (event) => {
+        if (event.seq <= floor) return
+        setMirror(applyEvent(mirror, event))
+        for (const listener of eventListeners) listener(event)
+      },
+      onMissed: (missed) => {
+        floor = missed.seq
+        setMirror(mirrorFromSnapshot(missed.terminals as readonly CoreTerminal[]))
+      },
+    })
+    floor = snapshot.seq
+    setMirror(mirrorFromSnapshot(snapshot.terminals))
+    return connection
+  }
+
+  async function run(): Promise<void> {
+    let attempt = 0
+    for (;;) {
+      if (closed) return
+      try {
+        const connection = await establish()
+        if (closed) {
+          connection.close()
+          return
+        }
+        current = connection
+        attempt = 0
+        setState({
+          status: 'ready',
+          version: connection.hello.version,
+          coreId: connection.hello.core.id,
+        })
+        resolveReady()
+        await new Promise<void>((resolve) => connection.onClose(() => resolve()))
+        current = undefined
+        if (closed) return
+        setState({ status: 'reconnecting', message: 'the Herdr Core connection closed' })
+      } catch (error) {
+        current = undefined
+        const kind = error instanceof CoreError ? error.kind : 'unavailable'
+        const message = error instanceof Error ? error.message : String(error)
+        if (PERMANENT_KINDS.has(kind)) {
+          setState({ status: 'unavailable', kind, message })
+          rejectReady(new CoreError(kind, message))
+          return
+        }
+        if (closed) return
+        setState({ status: 'reconnecting', message })
+      }
+      await Bun.sleep(backoff(attempt))
+      attempt += 1
+    }
+  }
+  void run()
+
+  return {
+    state: () => state,
+    ready,
+    connection: () => {
+      if (!current || current.isClosed())
+        throw new CoreError('unavailable', 'Herdr Core is not connected')
+      return current
+    },
+    terminals: () => mirror,
+    onTerminals: (callback) => {
+      terminalListeners.add(callback)
+      return () => terminalListeners.delete(callback)
+    },
+    onEvent: (callback) => {
+      eventListeners.add(callback)
+      return () => eventListeners.delete(callback)
+    },
+    onState: (callback) => {
+      stateListeners.add(callback)
+      return () => stateListeners.delete(callback)
+    },
+    close: () => {
+      if (closed) return
+      closed = true
+      current?.close()
+      setState({ status: 'closed' })
+      rejectReady(new CoreError('unavailable', 'the Herdr Core host was closed'))
+    },
+  }
+}

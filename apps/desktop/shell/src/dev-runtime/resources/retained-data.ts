@@ -1,18 +1,16 @@
 // Read-only retained-data accounting for the #424 breakdown.
 //
-// The projection joins the three owning slices' stores without touching any
-// of them: terminal checkpoint segments under the owner-only runtime root,
-// the browser lane's bounded screenshot retention, and the dependency-template
-// cache's durable records. Every source is byte accounting only — no listing
+// The projection joins the owning slices' stores without touching any of them:
+// the browser lane's bounded screenshot retention and the dependency-template
+// cache's durable records. Terminal history is Herdr Core's state, not
+// accounted here. Every source is byte accounting only — no listing
 // here can read, move, or delete retained bytes.
 //
 // Truthfulness bar: each source is independently best-effort, and a source
 // that cannot be observed contributes nothing (absent, never zero). The
 // template store is parsed with a pure read (a corrupt file is never renamed
-// or rewritten from here); terminal history is `protected` because deletion
-// only ever happens through the terminal's own re-proved delete path.
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+// or rewritten from here).
+import { existsSync, readFileSync } from 'node:fs'
 
 import type {
   RetainedDataRecord,
@@ -22,9 +20,6 @@ import type {
 
 export type RetainedDataProjectionInput = Readonly<{
   scope: Scope
-  /** Owner-only terminal runtime root; checkpoint segments live at
-   *  `<runtimeRoot>/<terminalId>/seg-*.adt` (issue #396 layout). */
-  runtimeRoot?: string
   /** The #422/#396 browser lane's screenshot store (read-only `list`). */
   screenshots?: Readonly<{ list(): readonly ScreenshotRef[] }>
   /** The dependency-template cache's durable records file (read-only). */
@@ -34,44 +29,6 @@ export type RetainedDataProjectionInput = Readonly<{
 }>
 
 export type RetainedDataProjection = () => readonly RetainedDataRecord[]
-
-const TERMINAL_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-const SEGMENT_PATTERN = /^seg-\d+-\d+-\d+\.adt$/
-
-/** Terminal checkpoint bytes for one terminal, or nothing when unobservable. */
-function terminalCheckpointRecord(input: {
-  runtimeRoot: string
-  terminalId: string
-  observedAt: string
-  recordId: string
-}): RetainedDataRecord | undefined {
-  if (!TERMINAL_ID_PATTERN.test(input.terminalId)) return undefined
-  const sessionDir = join(input.runtimeRoot, input.terminalId)
-  let total = 0
-  let segments = 0
-  try {
-    for (const name of readdirSync(sessionDir)) {
-      if (!SEGMENT_PATTERN.test(name)) continue
-      const stat = statSync(join(sessionDir, name))
-      if (!stat.isFile()) continue
-      total += stat.size
-      segments += 1
-    }
-  } catch {
-    return undefined
-  }
-  if (segments === 0) return undefined
-  return {
-    id: input.recordId,
-    ownerId: input.terminalId,
-    kind: 'terminal',
-    byteLength: String(total),
-    protected: true,
-    observedAt: input.observedAt,
-    label: `terminal checkpoint history (${segments} segment${segments === 1 ? '' : 's'})`,
-  }
-}
 
 function screenshotRecords(input: {
   screenshots: Readonly<{ list(): readonly ScreenshotRef[] }>
@@ -172,23 +129,6 @@ export function createRetainedDataProjection(
   return () => {
     const observedAt = new Date(now()).toISOString()
     const records: RetainedDataRecord[] = []
-    if (input.runtimeRoot) {
-      let terminalIds: string[] = []
-      try {
-        terminalIds = readdirSync(input.runtimeRoot)
-      } catch {
-        terminalIds = []
-      }
-      for (const terminalId of terminalIds) {
-        const record = terminalCheckpointRecord({
-          runtimeRoot: input.runtimeRoot,
-          terminalId,
-          observedAt,
-          recordId: randomId(),
-        })
-        if (record) records.push(record)
-      }
-    }
     if (input.screenshots) {
       records.push(
         ...screenshotRecords({ screenshots: input.screenshots, observedAt, recordId: randomId })

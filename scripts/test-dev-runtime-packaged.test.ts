@@ -145,7 +145,6 @@ describe('the packaged lane fails closed when the dev bundle is unusable', () =>
     expect(lane.spawns).toHaveLength(1)
     expect(lane.spawns[0]?.args).toContain('shell:build')
     for (const spawn of lane.spawns) {
-      expect(spawn.args).not.toContain('supervision-smoke.ts')
       expect(spawn.args).not.toContain('packaged-terminal-smoke.ts')
       expect(spawn.args).not.toContain('packaged-browser-matrix.ts')
       expect(spawn.args).not.toContain('packaged-worktree-smoke.ts')
@@ -218,9 +217,7 @@ describe('the packaged lane still launches its proofs when the bundle is usable'
     expect(lane.spawns.length).toBeGreaterThan(1)
     const proofSpawns = lane.spawns.slice(1)
     expect(proofSpawns.map((spawn) => spawn.args[0]?.split('/').pop())).toEqual([
-      'supervision-smoke.ts',
       'packaged-terminal-smoke.ts',
-      'packaged-transport-defect-probe.ts',
       'packaged-worktree-smoke.ts',
       'packaged-browser-matrix.ts',
     ])

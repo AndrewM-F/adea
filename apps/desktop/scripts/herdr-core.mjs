@@ -1,0 +1,94 @@
+// Stages the pinned Herdr Core binary (shell/src/herdr-core/pin.json) for a
+// platform target: the release archive is downloaded from the pinned release,
+// kept only when its sha256 is the pinned one, and unpacked beside a record of
+// the binary's own digest. The shell build copies the directory into the app;
+// tests and development runs resolve the same directory.
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
+
+/** The Herdr Core release target for a Node platform/arch pair. */
+export function coreTarget(platform = process.platform, arch = process.arch) {
+  const os = { darwin: 'macos', linux: 'linux', win32: 'windows' }[platform]
+  const cpu = { arm64: 'aarch64', x64: 'x86_64' }[arch]
+  if (!os || !cpu) throw new Error(`Herdr Core has no build for ${platform}/${arch}`)
+  return `${os}-${cpu}`
+}
+
+export function coreBinaryName(target) {
+  return target.startsWith('windows') ? 'herdr-core.exe' : 'herdr-core'
+}
+
+/**
+ * Stages the pinned core for `target` into `directory` and returns the binary's path.
+ * A directory already holding the pinned version's binary (digest recorded at staging) is reused.
+ */
+export async function stageHerdrCore({ pin, target = coreTarget(), directory, fetchImpl = fetch }) {
+  const archiveDigest = pin.targets[target]
+  if (!/^\d+\.\d+\.\d+$/.test(pin.version) || !/^[0-9a-f]{64}$/.test(archiveDigest ?? ''))
+    throw new Error(`The Herdr Core pin is malformed for ${target}`)
+  const binary = join(directory, coreBinaryName(target))
+  const record = join(directory, 'herdr-core.json')
+  if (existsSync(binary) && existsSync(record)) {
+    const staged = JSON.parse(readFileSync(record, 'utf8'))
+    if (
+      staged.version === pin.version &&
+      staged.target === target &&
+      staged.archiveSha256 === archiveDigest &&
+      digest(readFileSync(binary)) === staged.binarySha256
+    )
+      return binary
+  }
+  rmSync(directory, { recursive: true, force: true })
+  mkdirSync(directory, { recursive: true })
+  const extension = target.startsWith('windows') ? 'zip' : 'tar.gz'
+  const response = await fetchImpl(
+    `${pin.releases}/${pin.version}/herdr-core-${target}.${extension}`
+  )
+  if (!response.ok) throw new Error(`The Herdr Core download failed: ${response.status}`)
+  const archive = Buffer.from(await response.arrayBuffer())
+  if (digest(archive) !== archiveDigest)
+    throw new Error(`Herdr Core ${pin.version} (${target}) does not match its pinned sha256`)
+  const scratch = mkdtempSync(join(tmpdir(), 'adea-herdr-core-'))
+  try {
+    const archivePath = join(scratch, `core.${extension}`)
+    writeFileSync(archivePath, archive)
+    const unpack = spawnSync('tar', ['-xf', archivePath, '-C', directory], { stdio: 'inherit' })
+    if (unpack.status !== 0) throw new Error('Unpacking the Herdr Core archive failed')
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
+  if (!existsSync(binary))
+    throw new Error(`The Herdr Core archive has no ${coreBinaryName(target)}`)
+  chmodSync(binary, 0o755)
+  writeFileSync(
+    record,
+    `${JSON.stringify(
+      {
+        version: pin.version,
+        target,
+        archiveSha256: archiveDigest,
+        binarySha256: digest(readFileSync(binary)),
+      },
+      null,
+      2
+    )}\n`
+  )
+  return binary
+}
+
+export function readCorePin(shellRoot) {
+  return JSON.parse(readFileSync(join(shellRoot, 'src', 'herdr-core', 'pin.json'), 'utf8'))
+}

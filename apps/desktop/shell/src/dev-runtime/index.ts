@@ -51,7 +51,7 @@ import type { MemoryStore } from '../memory/store'
 import type { MemoryAgentTrace } from '../memory/provenance'
 import type { ManagedPiDriver } from './harness/managed-pi-driver'
 import { registerTerminalRuntime, type TerminalRuntimeRegistration } from './terminal/register'
-import type { SidecarClient } from './terminal/sidecar/client'
+import type { CoreHost } from '../herdr-core'
 import { registerResourcesRuntime, type ResourcesSupervisionView } from './resources/register'
 import type { ResourceSample } from './resources/metrics'
 import {
@@ -72,11 +72,7 @@ import { createJanitorAuthority } from './resources/janitor'
 import { createWorktreeStorage } from './resources/worktree-storage'
 import { createRetainedDataProjection } from './resources/retained-data'
 import { createCleanupWorktreeFacts, type OwnedResourceRef } from './resources/cleanup-facts'
-import {
-  createHarnessUsageAdapter,
-  createTerminalUsageAdapter,
-  createTypedUnavailableUsageAdapter,
-} from './usage/on-device'
+import { createHarnessUsageAdapter, createTypedUnavailableUsageAdapter } from './usage/on-device'
 import { RUN_TERMINAL_STATES } from './harness/status'
 import { createUsageService, type UsageService } from './usage/service'
 import type { Project, RetainedDataRecord } from '../../../../../packages/types/src/dev-runtime'
@@ -174,10 +170,10 @@ export type CreateDevRuntimeHostInput = {
   /** Deterministic environments inject the vault's key store; production
    *  omits it and the vault uses the OS credential store. */
   credentialStore?: import('./vault').VaultKeyStore
-  /** Owner-only runtime root for content-addressed terminal wrappers. */
+  /** Owner-only runtime root (harness credential launch pipes live beneath it). */
   runtimeRoot: string
-  /** Adopted terminal sidecar; without it terminal stays typed-unavailable. */
-  sidecar?: SidecarClient
+  /** The app's Herdr Core host; without it terminal stays typed-unavailable. */
+  core?: CoreHost
   runLsof?: () => Promise<string>
   resolveDns?: (hostname: string) => Promise<readonly { address: string; family: 4 | 6 }[]>
   ownedServices?: () => readonly AdeaOwnedService[]
@@ -541,13 +537,13 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   // input-authority seam (PTY-backed launches only; ACP lanes deliver through
   // their own adapter).
   const terminal =
-    input.sidecar && input.scope && input.gateway
+    input.core && input.scope && input.gateway
       ? registerTerminalRuntime({
           resolveSessionGeneration: (id) => projectSession?.getSession(id)?.generation,
           assertSessionInputAvailable: (id) => harness?.checkpoints.assertInputAvailable(id),
           authority: input.authority,
           gateway: input.gateway,
-          sidecar: input.sidecar,
+          core: input.core,
           scope: input.scope,
           runtimeRoot: input.runtimeRoot,
           resolveWorktreeRoot: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot ?? null,
@@ -806,7 +802,6 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       input.retainedData ??
       createRetainedDataProjection({
         scope: input.scope,
-        runtimeRoot: input.runtimeRoot,
         screenshots: browserDevices.screenshots,
         templateRecordsPath: join(
           input.dataDir,
@@ -905,14 +900,12 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       ...(worktreeFacts ? { worktreeFacts } : {}),
     })
     // #424: the usage surface serves the on-device facts the durable records
-    // prove (harness session counts and wall-clock durations, terminal
-    // durable-history bytes) plus typed-unavailable rows for everything no
+    // prove (harness session counts and wall-clock durations) plus typed-unavailable rows for everything no
     // provable source exists yet: file-stream bytes (the relay keeps sessions
     // in memory only) and provider-billed usage (no reviewed endpoint and no
     // vault credential — the handoff stays open until terms review lands).
     const usageAdapters = [
       ...(harness?.history ? [createHarnessUsageAdapter({ runs: harness.history })] : []),
-      createTerminalUsageAdapter({ runtimeRoot: input.runtimeRoot }),
       createTypedUnavailableUsageAdapter({
         provider: 'device:file-stream',
         source: 'harness_protocol',

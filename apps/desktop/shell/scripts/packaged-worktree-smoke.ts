@@ -87,12 +87,7 @@ import {
   type OwnerApprovalVerifier,
 } from '../src/dev-runtime/authority'
 import { createRootBookmarkAuthority } from '../src/dev-runtime/roots'
-import {
-  BUN_INSTALL_LABEL,
-  SIDECAR_INSTALL_LABEL,
-  findAppBundle,
-  resolveInstallLocation,
-} from './packaged-install'
+import { BUN_INSTALL_LABEL, findAppBundle, resolveInstallLocation } from './packaged-install'
 
 const SHELL_HOST = '127.0.0.1:4791'
 const SHELL_ORIGIN = 'http://127.0.0.1:4791'
@@ -189,11 +184,10 @@ async function main(): Promise<number> {
     )
     return 2
   }
-  const sidecarResolution = resolveInstallLocation(appBundle, SIDECAR_INSTALL_LABEL)
   const bunResolution = resolveInstallLocation(appBundle, BUN_INSTALL_LABEL)
   check(
-    sidecarResolution.ok && bunResolution.ok,
-    'the packaged bundle is present with its staged sidecar component (lane anchor)',
+    bunResolution.ok,
+    'the packaged bundle is present with its bundled Bun runtime (lane anchor)',
     appBundle
   )
   const bundleDigest = (() => {

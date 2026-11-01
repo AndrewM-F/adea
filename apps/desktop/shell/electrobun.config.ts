@@ -44,12 +44,10 @@ export default {
       // repository's full release history (matching Cortana's updater), read
       // at runtime next to the bundled main process.
       '../../../CHANGELOG.md': 'CHANGELOG.md',
-      // The Dev Runtime terminal sidecar is a bundled supervised component
-      // (M10 #185 / #396): the packaging lane bundles the entry into
-      // build/sidecar-dist and stages it at
-      // Contents/Resources/app/dev-runtime-sidecar — the install location
-      // shell/scripts/packaged-install.ts resolves for the component manifest.
-      'build/sidecar-dist': 'dev-runtime-sidecar',
+      // Herdr Core, the app's only terminal backend: the pinned release binary
+      // for the build's platform, staged and checksum-verified by
+      // apps/desktop/scripts/herdr-core.mjs (src/herdr-core/pin.json).
+      'build/herdr-core': 'herdr-core',
       // The managed agent archive at the driver's pin. The driver installs
       // it from Contents/Resources/app/managed-pi before trying the network,
       // so a fresh install works offline and without a release endpoint.

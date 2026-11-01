@@ -40,7 +40,6 @@ import {
   loadPackagedManifestForEntry,
   readPackagedIdentity,
   resolveInstallLocation,
-  SIDECAR_INSTALL_LABEL,
   BUN_INSTALL_LABEL,
 } from './packaged-install'
 
@@ -184,18 +183,17 @@ async function main(): Promise<number> {
       const bundlePath = appBundle
       const manifest = loadPackagedManifestForEntry(join(bundlePath, 'Contents/Resources/app'))
       const bun = resolveInstallLocation(bundlePath, BUN_INSTALL_LABEL)
-      const sidecar = resolveInstallLocation(bundlePath, SIDECAR_INSTALL_LABEL)
-      if (!manifest.ok || !bun.ok || !sidecar.ok) {
+      if (!manifest.ok || !bun.ok) {
         step('packaged-bundle', {
           status: 'failed',
-          detail: JSON.stringify({ manifest: manifest.ok, bun: bun.ok, sidecar: sidecar.ok }),
+          detail: JSON.stringify({ manifest: manifest.ok, bun: bun.ok }),
         })
       } else {
         const identity = readPackagedIdentity(bundlePath)
         packagedIdentity = { version: identity.version, channel: identity.channel }
         step('packaged-bundle', {
           status: 'passed',
-          detail: `Adea ${identity.version} (${identity.channel}) contains the bundled Bun and terminal sidecar`,
+          detail: `Adea ${identity.version} (${identity.channel}) contains the bundled Bun runtime`,
         })
       }
     }

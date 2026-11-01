@@ -11,10 +11,6 @@
 // lifecycle (the managed Pi driver) and may truthfully be ABSENT — absence is
 // a typed resolution state, never a failure and never fabricated as present.
 //
-// It replaces the supervision smoke's dev-mode stand-ins when the lane runs
-// packaged: the supervised sidecar command is resolved from the bundled
-// layout and executed by the bundled Bun runtime (`Contents/MacOS/bun`, the
-// repository-pinned Bun line), never by the smoke's own toolchain.
 //
 // Pure resolution over the real bundle and data dir: no side effects beyond
 // reading files.
@@ -34,10 +30,7 @@ import {
   MANAGED_PI_PINNED_VERSION,
 } from '../src/dev-runtime/harness/managed-pi-driver'
 
-/** Bundle-relative label of the packaged terminal sidecar entry, staged by
- *  the packaging lane (apps/desktop/scripts/shell.mjs + electrobun copy). */
-export const SIDECAR_INSTALL_LABEL = 'Contents/Resources/app/dev-runtime-sidecar/entry.js'
-/** Bundle-relative label of the bundled Bun runtime (the sidecar's executor). */
+/** Bundle-relative label of the bundled Bun runtime. */
 export const BUN_INSTALL_LABEL = 'Contents/MacOS/bun'
 /** Bundle-relative label of the packaged app launcher binary. */
 export const LAUNCHER_INSTALL_LABEL = 'Contents/MacOS/launcher'
@@ -276,8 +269,6 @@ export function managedPiComponentSpec(): ComponentSpec {
  * root, installed by its owning lifecycle; see `resolveManagedPiInstall`).
  *
  * Components:
- * - `dev-runtime-sidecar`: the packaged sidecar entry, executed by the
- *   bundled Bun runtime. This is the component the supervision smoke starts.
  * - `app-shell`: the Electrobun launcher binary. Resolved and digested only —
  *   starting a GUI app binary is not part of the headless evidence lane, so
  *   it stays an optional, never-started component (optional components never
@@ -290,7 +281,7 @@ export function managedPiComponentSpec(): ComponentSpec {
  *   is the process probe over the engine's own launch of the installed
  *   executable. Before the first successful ensure the component is
  *   truthfully absent and a start fails typed (`spawn_failed`) — the engine
- *   holds and reports it exactly like the sidecar, never fabricates state.
+ *   holds and reports it, never fabricates state.
  */
 export function resolvePackagedComponents(appBundle: string): {
   specs: ComponentSpec[]
@@ -299,8 +290,6 @@ export function resolvePackagedComponents(appBundle: string): {
 } {
   const identity = readPackagedIdentity(appBundle)
   const resolutions: InstallResolution[] = [
-    resolveInstallLocation(appBundle, SIDECAR_INSTALL_LABEL),
-    resolveInstallLocation(appBundle, BUN_INSTALL_LABEL),
     resolveInstallLocation(appBundle, LAUNCHER_INSTALL_LABEL),
   ]
   identity.resolutions = resolutions
@@ -312,34 +301,10 @@ export function resolvePackagedComponents(appBundle: string): {
       }`
     )
   }
-  const [sidecar, bun, launcher] = resolutions as Array<Extract<InstallResolution, { ok: true }>>
+  const [launcher] = resolutions as Array<Extract<InstallResolution, { ok: true }>>
 
   const appVersion = `${identity.version}`
   const specs: ComponentSpec[] = [
-    {
-      id: 'dev-runtime-sidecar',
-      product: 'Dev Runtime terminal sidecar (packaged entry)',
-      version: appVersion,
-      platform: 'darwin',
-      arch: 'arm64',
-      digestSha256: sidecar.digestSha256,
-      // Signature verification belongs to the release lane; the dev-channel
-      // bundle carries the lane's unsigned placeholder, as shipped.
-      signature: 'c2ln',
-      compatibility: { minAppVersion: '0.1.0', maxAppVersion: '99.0.0' },
-      installLocation: SIDECAR_INSTALL_LABEL,
-      installKind: 'bundled',
-      dataLocation: 'dev-runtime/terminal-sidecar',
-      startupPhase: 0,
-      dependsOn: [],
-      healthProbe: { kind: 'process', intervalMs: 15_000, unhealthyAfterMs: 45_000 },
-      // The registration protocol the sidecar actually speaks (the wire
-      // constant `SIDECAR_PROTOCOL`): the supervision engine's adoption
-      // verdict compares name and major against it.
-      protocol: { name: 'adea-terminal-sidecar', major: 1, minor: 0 },
-      rollbackTargetVersion: null,
-      required: false,
-    },
     {
       id: 'app-shell',
       product: 'Adea desktop shell launcher (Electrobun)',
@@ -361,20 +326,10 @@ export function resolvePackagedComponents(appBundle: string): {
     },
     managedPiComponentSpec(),
   ]
-  const bunPath = bun.absolutePath
-  const sidecarPath = sidecar.absolutePath
-  const sidecarVersion = `${identity.version}-${identity.channel}`
-  const sidecarIdentity = `adea-terminal-sidecar@${sidecarVersion}`
   return {
     specs,
     identity,
     commands: (dataDir: string) => ({
-      // The packaged sidecar runs on the bundle's own Bun runtime: the
-      // supervised process is launched from the bundled layout end to end.
-      'dev-runtime-sidecar': {
-        argv: [bunPath, sidecarPath, '--data-dir', dataDir],
-        env: { ADEA_SIDECAR_VERSION: sidecarVersion, ADEA_SIDECAR_IDENTITY: sidecarIdentity },
-      },
       // Resolution-only: the launcher is never started by the headless lane.
       // The managed Pi's argv is the data-dir install label's absolute path:
       // the engine's spawn observes the driver's install result (typed

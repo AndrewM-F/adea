@@ -73,7 +73,6 @@ import {
   findAppBundle,
   readPackagedIdentity,
   resolveInstallLocation,
-  SIDECAR_INSTALL_LABEL,
 } from './packaged-install'
 
 const SHELL_HOST = '127.0.0.1:4793'
@@ -257,10 +256,9 @@ async function main(): Promise<number> {
   // PROOF A — packaged anchor and code identity.
   console.log('PROOF A packaged anchor and code identity')
   const bunInstall = resolveInstallLocation(appBundle, BUN_INSTALL_LABEL)
-  const sidecarInstall = resolveInstallLocation(appBundle, SIDECAR_INSTALL_LABEL)
   check(
-    bunInstall.ok && sidecarInstall.ok,
-    'the packaged bundle is present with its staged components (lane anchor)',
+    bunInstall.ok,
+    'the packaged bundle is present with its bundled Bun runtime (lane anchor)',
     appBundle
   )
   // A freshly rebuilt bundle has a fresh code identity: this Electrobun dev
