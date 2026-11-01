@@ -16,6 +16,8 @@ import {
 import type { PiDeviceSyncHandle, PiSyncStatus } from '../shell/src/pi-device/sync/surface'
 
 const HOME = '/Users/me'
+// The shell creates the folder before revealing it, so the harness home must be writable.
+const HOME_DIR = mkdtempSync(join(tmpdir(), 'adea-device-sync-home-'))
 
 function harness(overrides: Partial<Parameters<typeof createDeviceSyncSettings>[0]> = {}) {
   const stateDir = mkdtempSync(join(tmpdir(), 'adea-device-sync-'))
@@ -26,7 +28,7 @@ function harness(overrides: Partial<Parameters<typeof createDeviceSyncSettings>[
   let running: Readonly<{ root: string; handle: PiDeviceSyncHandle }> | undefined
   const settings = createDeviceSyncSettings({
     stateDir,
-    home: HOME,
+    home: HOME_DIR,
     now: () => clock,
     // The manager: a reconcile starts or stops the engine to match the saved choice.
     reconcile: async () => {
@@ -53,7 +55,7 @@ function harness(overrides: Partial<Parameters<typeof createDeviceSyncSettings>[
     running: () => running,
     pickFolder: async (request) => {
       calls.push(`pick:${request.startingFolder}`)
-      return ['/Users/me/Documents/Shared']
+      return [`${HOME_DIR}/Documents/Shared`]
     },
     reveal: async (path) => {
       calls.push(`reveal:${path}`)
@@ -112,7 +114,7 @@ describe('device sync settings in the shell', () => {
       expect(JSON.parse(readFileSync(join(h.stateDir, 'device-sync.json'), 'utf8'))).toEqual({
         enabled: true,
       })
-      expect(h.settings.target()).toEqual({ root: '/Users/me/Adea/Synced' })
+      expect(h.settings.target()).toEqual({ root: `${HOME_DIR}/Adea/Synced` })
 
       // Storage is a network call: re-read at most once a minute.
       h.setEngine({ state: 'synced', conflicts: 2 })
@@ -158,13 +160,13 @@ describe('device sync settings in the shell', () => {
         root: '/etc',
       })
       expect(picked).toMatchObject({ ok: true, value: { folder: '~/Documents/Shared' } })
-      expect(h.calls).toEqual(['reconcile', 'pick:/Users/me/Adea/Synced', 'reconcile'])
-      expect(h.settings.target()).toEqual({ root: '/Users/me/Documents/Shared' })
+      expect(h.calls).toEqual(['reconcile', `pick:${HOME_DIR}/Adea/Synced`, 'reconcile'])
+      expect(h.settings.target()).toEqual({ root: `${HOME_DIR}/Documents/Shared` })
       expect(await h.invoke('device_sync_reveal', { path: '/etc' })).toEqual({
         ok: true,
         value: null,
       })
-      expect(h.calls.at(-1)).toBe('reveal:/Users/me/Documents/Shared')
+      expect(h.calls.at(-1)).toBe(`reveal:${HOME_DIR}/Documents/Shared`)
       expect(await h.invoke('device_sync_now')).toMatchObject({ ok: true })
       expect(h.calls.at(-1)).toBe('syncNow')
     } finally {
