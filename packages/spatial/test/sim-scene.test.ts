@@ -208,6 +208,11 @@ describe('scene channel with a fake engine', () => {
     h.feed.update(next)
     expect(h.feed.stats()).toMatchObject({ state: 'synced', snapshots: 3, diffs: 0 })
     expect(h.engineState()).toEqual(sorted(next))
+    const sent = h.engine.received.length
+    h.feed.update([...next, entity('agent:over-cap')])
+    expect(h.engine.received).toHaveLength(sent)
+    expect(h.feed.stats().state).toBe('synced')
+    expect(h.engineState()).toEqual(sorted(next))
   })
 
   test('updates while a revision is in flight coalesce into one diff to the newest state', () => {

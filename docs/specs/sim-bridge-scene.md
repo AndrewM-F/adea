@@ -199,6 +199,8 @@ Only `busy` may carry `retryAfterMs`.
 - Backoff is 0.5 s, doubling to at most 30 s, and resets on the next ack.
 - A host whose post fails (the frame window is gone) drops the revision and retries the same way.
   The feed ends with the attempt.
+- The feed caps its desired scene at 5,000 entities before diffing or recording acknowledgements,
+  so it never treats an entity omitted from the transmitted snapshot as acknowledged.
 - An unchanged scene sends nothing.
 
 Host feed states (`SimSceneFeed.stats().state`): `idle`, `sending`, `synced`, `backing_off`,

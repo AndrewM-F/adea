@@ -25,7 +25,7 @@ export const SIM_SCENE_VERSION = 1
 /** A scene message, JSON-encoded, may not exceed this. Snapshots are split into parts. */
 export const MAX_SCENE_MESSAGE_BYTES = 64 * 1024
 export const MAX_SCENE_ENTITIES_PER_MESSAGE = 200
-/** The largest scene the host sends; a larger graph is cut by the host's layout caps first. */
+/** The largest scene the host transmits or records as acknowledged. */
 export const MAX_SCENE_ENTITIES = 5_000
 
 const encoder = new TextEncoder()
@@ -501,7 +501,7 @@ export function createSimSceneFeed(options: SimSceneFeedOptions): SimSceneFeed {
     const messages: SimHostSceneMessage[] = []
     const revision = nextRevision
     if (needSnapshot) {
-      const entities = [...target.values()].slice(0, MAX_SCENE_ENTITIES)
+      const entities = [...target.values()]
       const chunks: SimSceneEntity[][] = [[]]
       // Reserve the maximum bridge id (64 characters) and part-number widths.
       // Count each entity once, rather than serializing every growing candidate chunk.
@@ -621,7 +621,10 @@ export function createSimSceneFeed(options: SimSceneFeedOptions): SimSceneFeed {
   return {
     update(entities) {
       if (state === 'disposed') return
-      desired = new Map(entities.map((entity) => [entity.id, entity]))
+      const next = new Map(entities.map((entity) => [entity.id, entity]))
+      // Acknowledgements must describe exactly the bounded scene sent to the engine.
+      desired =
+        next.size <= MAX_SCENE_ENTITIES ? next : new Map([...next].slice(0, MAX_SCENE_ENTITIES))
       pump()
     },
     receive(message) {
