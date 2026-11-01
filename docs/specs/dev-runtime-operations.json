@@ -1097,13 +1097,13 @@
     "dev.machine.harnessLaunch": {
       "capabilities": ["dev.machine.manage"],
       "resource": null,
-      "body": "{ runtimeSessionId: string; rootId: string; family: string(1..32); path?: string(0..4096); cols: integer(1..1000); rows: integer(1..1000) }",
+      "body": "{ rootId: string; family: string(1..32); path?: string(0..4096); cols: integer(1..1000); rows: integer(1..1000) }",
       "reply": "TerminalRecord"
     },
     "dev.machine.terminalCreate": {
       "capabilities": ["dev.machine.manage"],
       "resource": null,
-      "body": "{ runtimeSessionId: string; rootId: string; path?: string(0..4096); cols: integer(1..1000); rows: integer(1..1000) }",
+      "body": "{ rootId: string; path?: string(0..4096); cols: integer(1..1000); rows: integer(1..1000) }",
       "reply": "TerminalRecord"
     },
     "dev.machine.list": {

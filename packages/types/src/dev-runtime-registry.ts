@@ -1234,14 +1234,14 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.machine.harnessLaunch': {
-    body: '{ runtimeSessionId: string; rootId: string; family: string(1..32); path?: string(0..4096); cols: integer(1..1000); rows: integer(1..1000) }',
+    body: '{ rootId: string; family: string(1..32); path?: string(0..4096); cols: integer(1..1000); rows: integer(1..1000) }',
     capabilities: ['dev.machine.manage'],
     reply: 'TerminalRecord',
     resource: null,
     stream: null,
   },
   'dev.machine.terminalCreate': {
-    body: '{ runtimeSessionId: string; rootId: string; path?: string(0..4096); cols: integer(1..1000); rows: integer(1..1000) }',
+    body: '{ rootId: string; path?: string(0..4096); cols: integer(1..1000); rows: integer(1..1000) }',
     capabilities: ['dev.machine.manage'],
     reply: 'TerminalRecord',
     resource: null,

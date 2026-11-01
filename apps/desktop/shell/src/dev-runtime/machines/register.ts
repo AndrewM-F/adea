@@ -79,12 +79,18 @@ function toDevError(error: unknown): unknown {
  */
 export function machineTerminalTargets(input: { machines: Machines; roots: MachineRoots }) {
   return {
+    isLocationSession: (runtimeSessionId: string) =>
+      input.roots.roots().some((root) => root.runtimeSessionId === runtimeSessionId),
     resolveMachineRoot: async (rootId: string, path: string) => {
       try {
         const resolved = await input.roots.resolve(rootId, path)
         if (resolved.kind !== 'directory')
           throw new RootError('not_a_directory', 'a terminal starts in a directory')
-        return { machine: resolved.root.machine, cwd: resolved.path }
+        return {
+          machine: resolved.root.machine,
+          cwd: resolved.path,
+          runtimeSessionId: resolved.root.runtimeSessionId,
+        }
       } catch (error) {
         throw toDevError(error)
       }

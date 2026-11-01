@@ -88,6 +88,7 @@ function fakeRuntime(world: World) {
             path: String(body.path),
             label: String(body.label ?? body.path),
             addedAt: '2026-11-01T00:00:00Z',
+            runtimeSessionId: '5a1f0000-0000-4000-8000-000000000001',
           }
           world.roots.push(root)
           return ok(root)

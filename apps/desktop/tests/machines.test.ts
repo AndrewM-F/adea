@@ -331,6 +331,10 @@ suite('dev.machine.* operations', () => {
         registerCommandProvider: (operation: string, handler: unknown) => {
           providers.set(operation, handler as (command: DevCommand) => unknown)
         },
+        mintStreamGrant: () => ({
+          grantId: 'grant-1',
+          expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        }),
       } as never,
       gateway: { registerStreamHandler: () => undefined } as never,
       core: core.host,
@@ -531,7 +535,6 @@ suite('dev.machine.* operations', () => {
 
     // A remote terminal starts in a directory proven under the root.
     const created = await call('dev.machine.terminalCreate', {
-      runtimeSessionId: '00000000-0000-4000-8000-0000000000c0',
       rootId,
       path: 'src',
       cols: 90,
@@ -546,7 +549,6 @@ suite('dev.machine.* operations', () => {
     expect(entry?.cwd).toBe(join(proj, 'src'))
     expect(
       await call('dev.machine.terminalCreate', {
-        runtimeSessionId: '00000000-0000-4000-8000-0000000000c0',
         rootId,
         path: 'etc-link',
         cols: 90,
@@ -574,7 +576,6 @@ suite('dev.machine.* operations', () => {
       { family: 'opencode', path: null },
     ])
     const harnessBody = (family: string, extra: Record<string, unknown> = {}) => ({
-      runtimeSessionId: '00000000-0000-4000-8000-0000000000c0',
       rootId,
       family,
       cols: 90,
@@ -614,9 +615,41 @@ suite('dev.machine.* operations', () => {
     expect(seen).toContain(`harness-42-${join(proj, 'src')}`)
     // What the program itself reported is its state; the key is not in Core's state.
     expect(watcher.status(harnessTerminal)).toMatchObject({ state: 'blocked', kind: 'permission' })
+
+    // The root is a location: its terminals list by the root, belong to its derived session, show
+    // what the program reported, and take input without a project session.
+    const root = (await call('dev.machine.roots', { machine: 'box' })).value.items[0]
+    expect(root.runtimeSessionId).toMatch(/^[0-9a-f-]{36}$/)
+    const atRoot = (await call('dev.terminal.list', { worktreeId: rootId })).value.items
+    const inLocation = atRoot.find((record: { id: string }) => record.id === harnessTerminal)
+    expect(inLocation).toMatchObject({
+      worktreeId: rootId,
+      runtimeSessionId: root.runtimeSessionId,
+      agentStatus: { state: 'blocked', kind: 'permission' },
+    })
+    const typed = (await providers.get('dev.terminal.input')!({
+      scope,
+      body: {
+        terminalId: harnessTerminal,
+        expectedGeneration: inLocation.generation,
+        direction: 'write',
+      },
+      resource: { kind: 'terminal', id: harnessTerminal, generation: inLocation.generation },
+    } as unknown as DevCommand)) as unknown
+    expect(typed).toMatchObject({ grantId: 'grant-1' })
     await watcher.kill(harnessTerminal)
 
     expect(await call('dev.machine.rootRemove', { rootId })).toMatchObject({ ok: true })
+    // With the root gone its location session is gone too: the terminal that was under it takes no input.
+    const orphan = await providers.get('dev.terminal.input')!({
+      scope,
+      body: { terminalId, expectedGeneration: 1, direction: 'write' },
+      resource: { kind: 'terminal', id: terminalId, generation: 1 },
+    } as unknown as DevCommand).then(
+      () => undefined,
+      (error: unknown) => error
+    )
+    expect(orphan).toMatchObject({ code: 'invalid_state' })
     expect(await call('dev.machine.fileRead', { rootId, path: 'src/a.txt' })).toMatchObject({
       ok: false,
       error: { code: 'not_found' },

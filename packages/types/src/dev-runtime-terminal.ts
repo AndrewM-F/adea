@@ -30,7 +30,7 @@ export function decodeTerminalRecordAt(value: unknown, path: string): TerminalRe
       'lastSeq',
       'generation',
     ],
-    ['shellProfileId'],
+    ['shellProfileId', 'agentStatus'],
     path
   )
   if (!uuidPattern.test(stringValue(item.id, `${path}.id`)))
@@ -51,6 +51,17 @@ export function decodeTerminalRecordAt(value: unknown, path: string): TerminalRe
     !uuidPattern.test(stringValue(item.shellProfileId, `${path}.shellProfileId`))
   )
     fail(`${path}.shellProfileId`, 'expected lowercase UUID')
+  if (item.agentStatus !== undefined) {
+    const status = record(item.agentStatus, `${path}.agentStatus`)
+    exactKeys(status, ['state'], ['kind'], `${path}.agentStatus`)
+    literal(
+      status.state,
+      ['idle', 'working', 'done', 'blocked', 'error'],
+      `${path}.agentStatus.state`
+    )
+    if (status.kind !== undefined)
+      literal(status.kind, ['permission', 'question', 'auth'], `${path}.agentStatus.kind`)
+  }
   return value as TerminalRecord
 }
 

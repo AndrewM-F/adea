@@ -15,7 +15,7 @@
 // process on the machine that swaps a directory for a link between them can
 // still win that race. The local worktree service has no such window because it
 // holds file descriptors; over ssh there is nothing to hold.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
@@ -28,7 +28,19 @@ type MachineRoot = Readonly<{
   path: string
   label: string
   addedAt: string
+  /**
+   * The session a terminal under this root belongs to. A root has no project session, so the host
+   * derives one from the root's id: the same root always has the same one, and removing the root
+   * ends it.
+   */
+  runtimeSessionId: string
 }>
+
+/** A UUID derived from the root's id: no randomness, so it survives restarts without being stored. */
+export function locationSessionId(rootId: string): string {
+  const hex = createHash('sha256').update(`adea.location:${rootId}`).digest('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
 
 export type RootErrorCode =
   | 'unknown_root'
@@ -148,9 +160,13 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
     try {
       const parsed = JSON.parse(readFileSync(input.storePath, 'utf8')) as {
         schemaVersion?: number
-        roots?: MachineRoot[]
+        roots?: Omit<MachineRoot, 'runtimeSessionId'>[]
       }
-      if (parsed.schemaVersion === 1 && Array.isArray(parsed.roots)) roots = parsed.roots
+      if (parsed.schemaVersion === 1 && Array.isArray(parsed.roots))
+        roots = parsed.roots.map((root) => ({
+          ...root,
+          runtimeSessionId: locationSessionId(root.id),
+        }))
     } catch {
       roots = []
     }
@@ -159,7 +175,18 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
   function persist(): void {
     mkdirSync(dirname(input.storePath), { recursive: true, mode: 0o700 })
     const temporary = `${input.storePath}.${process.pid}.tmp`
-    writeFileSync(temporary, JSON.stringify({ schemaVersion: 1, roots }, null, 2), { mode: 0o600 })
+    writeFileSync(
+      temporary,
+      JSON.stringify(
+        {
+          schemaVersion: 1,
+          roots: roots.map(({ runtimeSessionId: _derived, ...stored }) => stored),
+        },
+        null,
+        2
+      ),
+      { mode: 0o600 }
+    )
     renameSync(temporary, input.storePath)
   }
 
@@ -221,8 +248,10 @@ export function createMachineRoots(input: { machines: Machines; storePath: strin
         (root) => root.machine === machine && root.path === proven.canonicalRoot
       )
       if (existing) return existing
+      const id = randomUUID()
       const root: MachineRoot = {
-        id: randomUUID(),
+        id,
+        runtimeSessionId: locationSessionId(id),
         machine,
         path: proven.canonicalRoot,
         label: label ?? proven.canonicalRoot.split('/').pop() ?? proven.canonicalRoot,

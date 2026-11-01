@@ -51,12 +51,21 @@ export type RegisterTerminalRuntimeInput = {
    */
   resolveWorktreeRoot: (worktreeId: string) => string | null
   /** An approved root on an SSH machine, proven on the machine: where a remote terminal may run. */
-  resolveMachineRoot?: (rootId: string, path: string) => Promise<{ machine: string; cwd: string }>
+  resolveMachineRoot?: (
+    rootId: string,
+    path: string
+  ) => Promise<{ machine: string; cwd: string; runtimeSessionId: string }>
   /**
    * Where a known harness is installed on a machine, found by Adea on the machine. Throws a typed
    * refusal when it is not installed. A caller never supplies the program to run.
    */
   resolveMachineHarness?: (machine: string, family: string) => Promise<string>
+  /**
+   * Whether a session id is the location session of an approved machine root. Such a session has no
+   * project-session generation: the root's existence is its authority, and the terminal's own
+   * generation fences stale writers.
+   */
+  isLocationSession?: (runtimeSessionId: string) => boolean
   now?: () => number
   /** Test seam for the normative 15s read-stream heartbeat scheduler. */
   scheduleHeartbeat?: (tick: () => void, intervalMs: number) => () => void
@@ -333,7 +342,20 @@ export function registerTerminalRuntime(
     return state.status === 'ready' ? state.coreId : ''
   }
 
+  const LOCATION_SESSION_GENERATION = 1
+  const isLocation = (runtimeSessionId: string) =>
+    input.isLocationSession?.(runtimeSessionId) === true
+  function assertInputAvailable(runtimeSessionId: string): void {
+    if (!isLocation(runtimeSessionId)) input.assertSessionInputAvailable?.(runtimeSessionId)
+  }
+  function sessionGenerationOf(runtimeSessionId: string): number | undefined {
+    return isLocation(runtimeSessionId)
+      ? LOCATION_SESSION_GENERATION
+      : input.resolveSessionGeneration?.(runtimeSessionId)
+  }
+
   function recordFor(entry: AdeaTerminal): TerminalRecord {
+    const reported = backend.status(entry.terminalId)
     return {
       id: entry.terminalId,
       scope: entry.scope,
@@ -346,6 +368,14 @@ export function registerTerminalRuntime(
       lastSeq: lastSequence(entry.terminalId),
       generation: entry.generation,
       ...(entry.shellProfileId !== undefined ? { shellProfileId: entry.shellProfileId } : {}),
+      ...(reported
+        ? {
+            agentStatus: {
+              state: reported.state,
+              ...(reported.kind !== undefined ? { kind: reported.kind } : {}),
+            },
+          }
+        : {}),
     }
   }
 
@@ -400,7 +430,7 @@ export function registerTerminalRuntime(
       const created = await backend.create({
         terminalId,
         binding: {
-          runtimeSessionId: body.runtimeSessionId as string,
+          runtimeSessionId: target.runtimeSessionId,
           worktreeId: body.rootId as string,
           processRecordId: randomUUID(),
         },
@@ -536,8 +566,8 @@ export function registerTerminalRuntime(
       if (body.terminalId !== command.resource!.id) {
         throw devError('identity_mismatch', 'body terminalId does not match the resource binding')
       }
-      input.assertSessionInputAvailable?.(entry.runtimeSessionId)
-      const sessionGeneration = input.resolveSessionGeneration?.(entry.runtimeSessionId)
+      assertInputAvailable(entry.runtimeSessionId)
+      const sessionGeneration = sessionGenerationOf(entry.runtimeSessionId)
       if (input.resolveSessionGeneration && sessionGeneration === undefined)
         throw devError('invalid_state', 'terminal input requires a current canonical session')
       for (const [id, binding] of writeGrantGenerations)
@@ -777,8 +807,7 @@ export function registerTerminalRuntime(
     writeGrantGenerations.delete(grant.grantId)
     if (
       input.resolveSessionGeneration &&
-      (!sessionBinding ||
-        sessionBinding.generation !== input.resolveSessionGeneration(entry.runtimeSessionId))
+      (!sessionBinding || sessionBinding.generation !== sessionGenerationOf(entry.runtimeSessionId))
     ) {
       session.close(
         'stale_generation',
@@ -820,10 +849,10 @@ export function registerTerminalRuntime(
         return
       }
       try {
-        input.assertSessionInputAvailable?.(entry.runtimeSessionId)
+        assertInputAvailable(entry.runtimeSessionId)
         if (
           input.resolveSessionGeneration &&
-          sessionBinding?.generation !== input.resolveSessionGeneration(entry.runtimeSessionId)
+          sessionBinding?.generation !== sessionGenerationOf(entry.runtimeSessionId)
         )
           throw devError('stale_generation', 'terminal writer must renew its session authority')
       } catch {
@@ -876,8 +905,8 @@ export function registerTerminalRuntime(
     | { ok: true; terminalId: string; terminalGeneration: number; chunks: number; bytes: number }
     | { ok: false; code: DevError['code']; message: string }
   > {
-    input.assertSessionInputAvailable?.(request.runtimeSessionId)
-    const sessionGeneration = input.resolveSessionGeneration?.(request.runtimeSessionId)
+    assertInputAvailable(request.runtimeSessionId)
+    const sessionGeneration = sessionGenerationOf(request.runtimeSessionId)
     if (input.resolveSessionGeneration && sessionGeneration === undefined)
       return {
         ok: false,
@@ -923,10 +952,10 @@ export function registerTerminalRuntime(
     let writeError: DevError | undefined
     try {
       const fenced = fencedWrite(authority, fence, chunks, (chunk) => {
-        input.assertSessionInputAvailable?.(request.runtimeSessionId)
+        assertInputAvailable(request.runtimeSessionId)
         if (
           input.resolveSessionGeneration &&
-          sessionGeneration !== input.resolveSessionGeneration(request.runtimeSessionId)
+          sessionGeneration !== sessionGenerationOf(request.runtimeSessionId)
         )
           throw devError('stale_generation', 'prompt writer lost its session authority')
         writes.push(

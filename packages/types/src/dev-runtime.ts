@@ -1517,6 +1517,17 @@ export type TerminalRecord = Readonly<{
    * a terminal the host did not start from a profile (older hosts).
    */
   shellProfileId?: string
+  /**
+   * What the program in the terminal last reported about itself over OSC 7501. Absent for a program
+   * that never reported; never inferred from its output.
+   */
+  agentStatus?: TerminalAgentStatus
+}>
+
+export type TerminalAgentStatus = Readonly<{
+  state: 'idle' | 'working' | 'done' | 'blocked' | 'error'
+  /** Why it is blocked. */
+  kind?: 'permission' | 'question' | 'auth'
 }>
 
 export type TerminalCheckpoint = Readonly<{
@@ -1570,6 +1581,8 @@ export type MachineRoot = Readonly<{
   path: string
   label: string
   addedAt: string
+  /** The session terminals under this root belong to; derived from the root, so removing the root ends it. */
+  runtimeSessionId: string
 }>
 
 /** A harness Adea looks for on a machine; `path` is where it found it, null when it is not installed. */
@@ -4304,12 +4317,14 @@ function namedType(name: string, value: unknown, path: string): unknown {
   }
   if (name === 'MachineRoot') {
     const item = record(value, path)
-    exactKeys(item, ['id', 'machine', 'path', 'label', 'addedAt'], [], path)
+    exactKeys(item, ['id', 'machine', 'path', 'label', 'addedAt', 'runtimeSessionId'], [], path)
     stringValue(item.id, `${path}.id`, 1, 64)
     stringValue(item.machine, `${path}.machine`, 1, 32)
     stringValue(item.path, `${path}.path`, 1, 4096)
     stringValue(item.label, `${path}.label`, 1, 128)
     timestamp(item.addedAt, `${path}.addedAt`)
+    if (!uuidPattern.test(stringValue(item.runtimeSessionId, `${path}.runtimeSessionId`)))
+      fail(`${path}.runtimeSessionId`, 'expected lowercase UUID')
     return value
   }
   if (name === 'MachineFileEntry') {
