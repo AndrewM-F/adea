@@ -22,6 +22,7 @@ import {
   parseSecretStoreKind,
   type CliSecretStoreKind,
 } from './secret-store'
+import { runProviderCommand } from './provider'
 import { startServe, type ServeHandle } from './serve'
 import {
   installService,
@@ -91,6 +92,9 @@ Usage:
   adea sessions               list sessions waiting for approval, and those approved
   adea sessions approve <code> | deny <code>
   adea sessions revoke <code> take back an approved session or machine at once
+  adea provider list          show the provider keys on this machine
+  adea provider add [provider]  put a provider key on this machine's Pi agent (read without echo)
+  adea provider rotate <id> | revoke <id>
   adea service install [--port <n>] [--name <label>]
                               keep adea serve running in the background
   adea service uninstall      stop and remove the background service
@@ -111,6 +115,8 @@ export type CliIo = Readonly<{
   out: (line: string) => void
   err: (line: string) => void
   readLine: (question: string) => Promise<string | null>
+  /** Reads a secret without echoing it (a terminal), or from piped input; null when there is none. */
+  readSecret: (question: string) => Promise<string | null>
   environment: Record<string, string | undefined>
   /** Where the running entry lives; a packaged install keeps its target record and bundle here. */
   entryDir: string
@@ -460,6 +466,21 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         io.out(action === 'approve' ? 'Approved.' : 'Denied.')
         return 0
       }
+      case 'provider': {
+        const store = openStore()
+        const { cloudOrigin } = origin()
+        return await runProviderCommand({
+          args: rest,
+          dataDir,
+          cloudOrigin,
+          store,
+          softwareVersion: CLI_VERSION,
+          out: io.out,
+          err: io.err,
+          readSecret: io.readSecret,
+          fetchImpl: io.fetchImpl,
+        })
+      }
       case 'service': {
         const [action] = rest
         if (action !== 'install' && action !== 'uninstall')
@@ -577,11 +598,45 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   }
 }
 
+/** Reads a line from a terminal with echo off, or the first line of piped standard input. */
+export async function readSecretFromTerminal(question: string): Promise<string | null> {
+  const stdin = process.stdin
+  if (!stdin.isTTY) {
+    const text = await new Response(Bun.stdin.stream()).text()
+    const line = text.split(/\r?\n/, 1)[0] ?? ''
+    return line === '' ? null : line
+  }
+  process.stderr.write(question)
+  return await new Promise<string | null>((resolve) => {
+    let value = ''
+    stdin.setRawMode(true)
+    stdin.resume()
+    stdin.setEncoding('utf8')
+    const finish = (result: string | null) => {
+      stdin.off('data', onData)
+      stdin.setRawMode(false)
+      stdin.pause()
+      process.stderr.write('\n')
+      resolve(result)
+    }
+    const onData = (chunk: string) => {
+      for (const char of chunk) {
+        if (char === '\r' || char === '\n') return finish(value)
+        if (char === '\u0003' || char === '\u0004') return finish(null)
+        if (char === '\u007f' || char === '\b') value = value.slice(0, -1)
+        else value += char
+      }
+    }
+    stdin.on('data', onData)
+  })
+}
+
 if (import.meta.main) {
   const code = await runCli(process.argv.slice(2), {
     out: (line) => console.log(line),
     err: (line) => console.error(line),
     readLine: async (question) => prompt(question),
+    readSecret: readSecretFromTerminal,
     environment: process.env,
     entryDir: import.meta.dir,
   })

@@ -465,6 +465,7 @@ describe.if(unix)('adea update', () => {
       out: (line) => out.push(line),
       err: (line) => err.push(line),
       readLine: async () => null,
+      readSecret: async () => null,
       environment: { ...environment, ADEA_DATA_DIR: dataDir },
       entryDir,
       home,

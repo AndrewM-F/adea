@@ -41,6 +41,7 @@ digest. The CLI never edits or forks it.
 | `adea sessions`                            | Lists relay sessions waiting for approval, and the approved ones.             |
 | `adea sessions approve\|deny <code>`       | Answers one waiting session by its exact code.                                |
 | `adea sessions revoke <code>`              | Revokes one approved session or machine key at once (see below).              |
+| `adea provider list\|add\|rotate\|revoke`  | Manages this machine's Pi provider keys, read without echo (see below).       |
 | `adea service install [--port] [--name]`   | Keeps `adea serve` running as this user (see below).                          |
 | `adea service uninstall`                   | Stops the service and removes its unit.                                       |
 | `adea update [--check] [--channel <c>]`    | Installs the newest signed release on its channel (see below).                |
@@ -77,6 +78,20 @@ The resulting desktop session is stored in the CLI's secret store (service `com.
 `desktop-user-session`) through the shared codecs. `adea serve` refreshes it every 12 hours; an
 offline or refused refresh keeps the current session until it expires, after which the machine
 reads as signed out and stops serving.
+
+## Provider keys
+
+A VPS has no window and a key is never sent to it through Adea, so `adea provider` puts one on the
+host from the machine itself (`shell/src/cli/provider.ts`). It reuses the desktop shell's own
+provider-key handler (`pi-device/local-credentials.ts`): the key goes from the CLI process to the
+Pi host on loopback, signed with this machine's local service key, and the cloud is asked only
+whether the signed-in account may manage the workspace (`GET .../invitations`). It requires
+`adea serve` running with a workspace and a ready host (`GET /ready`), a live CLI session, and a
+fresh pairing (`update_required` is reported as "run adea update"). The key is read from a
+terminal with echo off, or the first line of piped standard input; it is never an argument or an
+environment value and is never printed or logged. Rotation lists first to get the revision, then
+sends `expectedRevision`. Only the providers the pinned host can use (`openai`) are accepted.
+Tests: `tests/cli-provider.test.ts`.
 
 ## Secret storage
 

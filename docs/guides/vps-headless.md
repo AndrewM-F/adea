@@ -92,7 +92,26 @@ sudo loginctl enable-linger "$USER"
 unavailable on a headless machine: browser pane, computer use, notifications, window focus and the
 native updater.
 
-## 6. Drive it from a browser or phone
+## 6. Add a model key
+
+The Pi agent on a VPS needs its own provider key, and the key never travels through Adea: the
+browser and phone cannot send one to a VPS. Enter it on the VPS, with `adea serve` running and
+showing `running`. The command reads the key without echo (or the first line of piped standard
+input), sends it to the Pi agent on this machine's loopback address, and never prints it, passes
+it as an argument or reads it from the environment. Adea is asked only whether your signed-in
+account may manage this workspace's keys (owners and admins), never for the key.
+
+```sh
+adea provider add openai            # type the key; nothing is shown
+printf '%s\n' "$KEY" | adea provider add openai   # or pipe it from a secret manager
+adea provider list                  # id, provider, status and revision; never a secret
+adea provider rotate <id>           # replace a key's secret the same way
+adea provider revoke <id>           # the Pi agent can no longer use it
+```
+
+Only OpenAI keys are accepted today; any other provider is refused before anything is read.
+
+## 7. Drive it from a browser or phone
 
 Web and mobile reach the VPS only through the relay, and only after the workspace's primary device
 approves the session key. If the VPS is the primary device, you approve sessions from its
@@ -105,7 +124,7 @@ adea sessions deny <code>
 adea sessions revoke <code>   # take back an approved session at once (adea serve must be running)
 ```
 
-## 7. Update
+## 8. Update
 
 A VPS that is older than the minimum version Adea accepts (today 0.112.0) is refused when it
 pairs, and a machine that is already running stops serving within an hour of the minimum passing
@@ -124,7 +143,7 @@ the `adea` link switches. `adea update --check` only reports. The service keeps 
 release it was installed with until you run `adea service install` again. Rerunning the install
 command also works.
 
-## 8. Revoke or remove
+## 9. Revoke or remove
 
 - **Revoke:** revoke the machine in Settings › Connections. From then on the VPS reports
   `pairing_revoked` and serves nothing. Its data directory stays in place.
