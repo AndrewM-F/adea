@@ -22,7 +22,16 @@ async function openPermissions(page: Page) {
       await page.getByRole('button', { name: 'User settings' }).click()
       await page.getByRole('menuitem', { name: 'Settings' }).click()
     }
-    await settings.getByRole('tab', { name: 'Permissions' }).click()
+    // Permissions is the last row of a rail that scrolls (a large UI font
+    // pushes it below the dialog's fold), so reach it from the keyboard.
+    // Pointer activation cannot: while the dialog's first focus is parked on
+    // the selected tab (programmatic focus the tooltip gate treats as a
+    // phantom), every pointer move releases it, the focus scope puts focus
+    // back, and the tab list's focus-in handler scrolls the rail to the top
+    // again — so Playwright's scroll-into-view is undone before each click
+    // and the next row, Integrations, keeps intercepting it. A user's Tab, End
+    // and Enter are not pointer moves; `press` focuses the tab without one.
+    await settings.getByRole('tab', { name: 'Permissions' }).press('Enter')
     await expect(pane).toBeVisible()
   }).toPass({ timeout: 30_000 })
   return pane
