@@ -178,7 +178,7 @@
           "requirement": "Desktop journey on the packaged build: blocked before a key, key on the machine, lead turn with a child, child cancel, lead question, spend, revoke with no fallback.",
           "lane": "live",
           "needs": [
-            "Packaged dev build v0.112.0-dev.N or later pinning pi-host workspace-v7.0.2",
+            "Packaged dev build v0.112.0-dev.N or later pinning pi-host workspace-v7.1.0",
             "An OpenAI key",
             "Andrew at the Mac"
           ],
