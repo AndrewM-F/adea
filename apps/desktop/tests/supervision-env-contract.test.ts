@@ -131,7 +131,7 @@ describe('process adapter env/argv contract at the Bun.spawn seam', () => {
       // record proves the call chain reached the seam with a clean env.
       expect(launched.identity.pid).toBe(process.pid)
       expect(captured).toHaveLength(1)
-      const env = captured[0]?.options.env as Record<string, string>
+      const env = captured[0]?.options.env as Record<string, string | undefined>
       for (const key of Object.keys(HOSTILE_INHERITED)) {
         expect(env[key]).toBeUndefined()
       }
@@ -201,4 +201,38 @@ describe('spawned child environment (real process, one bounded burst)', () => {
       rmSync(workDir, { recursive: true, force: true })
     }
   })
+
+  test('an observation failure terminates the newly spawned child', async () => {
+    const realSpawn = Bun.spawn
+    const realObserve = Bun.spawnSync
+    let child: Bun.Subprocess | undefined
+    Bun.spawn = ((...args: Parameters<typeof Bun.spawn>) => {
+      child = realSpawn(...args)
+      return child
+    }) as typeof Bun.spawn
+    Bun.spawnSync = (() => {
+      throw new Error('injected identity observation failure')
+    }) as typeof Bun.spawnSync
+    try {
+      const adapter = createProcessAdapter({
+        probe: { argv: [process.execPath, '-e', 'setInterval(() => {}, 1000)'] },
+      })
+      await expect(adapter.spawn(specWith('probe'), 1)).rejects.toThrow(
+        'injected identity observation failure'
+      )
+      expect(child).toBeDefined()
+      const exited = await Promise.race([
+        child!.exited.then(() => true),
+        Bun.sleep(500).then(() => false),
+      ])
+      expect(exited).toBe(true)
+    } finally {
+      Bun.spawn = realSpawn
+      Bun.spawnSync = realObserve
+      if (child) {
+        child.kill(9)
+        await child.exited
+      }
+    }
+  }, 10_000)
 })

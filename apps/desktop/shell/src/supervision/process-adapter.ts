@@ -198,10 +198,15 @@ export function createProcessAdapter(
       // so the launch record always carries an observed (never assumed)
       // identity. Failing that, the spawn is torn down and reported failed.
       let identity: CurrentProcessIdentity | null = null
-      for (let attempt = 0; attempt < PS_IDENTITY_ATTEMPTS; attempt += 1) {
-        identity = observeIdentity(child.pid)
-        if (identity) break
-        await new Promise<void>((resolve) => setTimeout(resolve, PS_IDENTITY_RETRY_MS))
+      try {
+        for (let attempt = 0; attempt < PS_IDENTITY_ATTEMPTS; attempt += 1) {
+          identity = observeIdentity(child.pid)
+          if (identity) break
+          await new Promise<void>((resolve) => setTimeout(resolve, PS_IDENTITY_RETRY_MS))
+        }
+      } catch (error) {
+        child.kill(9)
+        throw error
       }
       if (!identity) {
         child.kill(9)
