@@ -21,6 +21,43 @@ describe('Workspace Skills and provider keys API client', () => {
     )
     expect(result.discovery.state).toBe('unavailable')
   })
+  test('a launch decision answers with its raw status, including a denial', async () => {
+    const requests: Request[] = []
+    let status = 200
+    const client = createApiClient({
+      baseUrl: 'https://hq.example/api',
+      fetchImpl: async (input, init) => {
+        requests.push(new Request(input, init))
+        return status === 200
+          ? Response.json({ requestId: 'req_1', data: { resolutionDigest: 'sha256:x' } })
+          : status === 503
+            ? new Response('not json', { status })
+            : Response.json(
+                { requestId: 'req_1', error: { code: 'AUTO_MODE_EXPLICIT_PIN' } },
+                { status }
+              )
+      },
+    })
+    const envelope = { operation: 'decision.resolve', requestId: 'req_1', parameters: {} }
+    expect(await client.resolveDecision('workspace 1', envelope)).toEqual({
+      status: 200,
+      body: { requestId: 'req_1', data: { resolutionDigest: 'sha256:x' } },
+    })
+    status = 422
+    expect(await client.resolveDecision('workspace 1', envelope)).toEqual({
+      status: 422,
+      body: { requestId: 'req_1', error: { code: 'AUTO_MODE_EXPLICIT_PIN' } },
+    })
+    status = 503
+    expect(await client.resolveDecision('workspace 1', envelope)).toEqual({
+      status: 503,
+      body: null,
+    })
+    expect(requests.map((request) => [request.method, new URL(request.url).pathname])).toEqual(
+      Array.from({ length: 3 }, () => ['POST', '/api/workspaces/workspace%201/decisions/resolve'])
+    )
+    expect(await requests[0]!.json()).toEqual(envelope)
+  })
   test('routes every call under the workspace and keeps secrets out of URLs', async () => {
     const requests: Request[] = []
     const client = createApiClient({

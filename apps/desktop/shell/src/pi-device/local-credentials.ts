@@ -26,11 +26,11 @@ export const PI_DEVICE_CREDENTIAL_PROVIDERS: ReadonlySet<string> = new Set(['ope
 /** The `kid` of the local service key; the host trusts it beside Adea's own. */
 export const PI_DEVICE_LOCAL_KEY_ID = 'pi-device-local-v1'
 
-const CONTROL_PLANE_AUDIENCE = 'control-plane'
+export const CONTROL_PLANE_AUDIENCE = 'control-plane'
 const CONTRACT_VERSION = Object.freeze({ major: 3, minor: 0 })
-const CREDENTIAL_LIFETIME_MS = 60_000
-const HOST_TIMEOUT_MS = 10_000
-const MAX_BODY_BYTES = 128 * 1024
+export const CREDENTIAL_LIFETIME_MS = 60_000
+export const HOST_TIMEOUT_MS = 10_000
+export const MAX_BODY_BYTES = 128 * 1024
 const PAGE_LIMIT = 100
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 
@@ -421,14 +421,14 @@ function isSecret(value: unknown): value is string {
 }
 
 /** The body once, bounded. Null when too large. */
-async function boundedText(request: Request): Promise<string | null> {
+export async function boundedText(request: Request): Promise<string | null> {
   const declared = Number(request.headers.get('content-length') ?? '0')
   if (declared > MAX_BODY_BYTES) return null
   const bytes = await request.arrayBuffer()
   return bytes.byteLength > MAX_BODY_BYTES ? null : new TextDecoder().decode(bytes)
 }
 
-function failure(
+export function failure(
   status: number,
   code: string,
   message = 'This machine could not complete the request'
@@ -439,7 +439,7 @@ function failure(
   )
 }
 
-function parseJson(text: string): unknown {
+export function parseJson(text: string): unknown {
   try {
     return JSON.parse(text)
   } catch {
@@ -447,13 +447,13 @@ function parseJson(text: string): unknown {
   }
 }
 
-function sameText(left: string, right: string): boolean {
+export function sameText(left: string, right: string): boolean {
   const a = Buffer.from(left)
   const b = Buffer.from(right)
   return a.byteLength === b.byteLength && timingSafeEqual(a, b)
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
@@ -469,7 +469,7 @@ function canonicalJson(value: unknown): string {
 }
 
 /** `<prefix>_<ULID>` in the Control Plane identifier grammar. */
-function opaqueId(prefix: string, now: number): string {
+export function opaqueId(prefix: string, now: number): string {
   let time = Math.max(0, Math.floor(now))
   let timePart = ''
   for (let index = 0; index < 10; index += 1) {

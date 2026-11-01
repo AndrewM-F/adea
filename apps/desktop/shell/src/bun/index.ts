@@ -92,6 +92,7 @@ import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-
 import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
 import { createDeviceSyncSettings } from '../device-sync-settings'
 import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
+import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
 
 // The client is copied into the bundle (`electrobun.config.ts` build.copy), so
@@ -949,11 +950,15 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
             const cloud = (forwarded: Request) =>
               proxyCloudRequest(forwarded, CLOUD_ORIGIN, SHELL_ORIGIN)
             // Provider keys are answered here, by this machine's Pi host, and never reach the cloud.
-            const local = await handlePiDeviceCredentialRequest(request, {
+            const localContext = {
               host: () => piDevice.localHost(),
               session: () => readSealedDesktopSession(DATA_DIR),
               cloud,
-            })
+            }
+            // Launch decisions are resolved by this machine's Control Plane, also never the cloud.
+            const local =
+              (await handlePiDeviceCredentialRequest(request, localContext)) ??
+              (await handlePiDeviceDecisionRequest(request, localContext))
             return local ?? cloud(request)
           }
           return serveDesktopClient(request, CLIENT_ROOT, injectBridge)

@@ -1364,6 +1364,24 @@ export class AgentHqApiClient {
     )
   }
 
+  /**
+   * Asks this machine's Control Plane to resolve a launch decision (`decision.resolve`). The
+   * desktop shell answers it locally; no other surface serves it. The answer is the raw status and
+   * body, never a throw, because a denial (422 and its diagnostic code) is an expected answer the
+   * Decision layer client reads itself.
+   */
+  async resolveDecision(
+    workspaceId: string,
+    envelope: Readonly<Record<string, unknown>>
+  ): Promise<Readonly<{ status: number; body: unknown }>> {
+    const response = await this.send(controlPlanePath(workspaceId, 'decisions/resolve'), {
+      body: JSON.stringify(envelope),
+      headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+    })
+    return { status: response.status, body: await response.json().catch(() => null) }
+  }
+
   /** Read what an invitation grants without accepting it; the token travels in the body only. */
   async previewWorkspaceInvitation(token: string): Promise<ApiWorkspaceInvitationPreviewResponse> {
     return this.request<ApiWorkspaceInvitationPreviewResponse>('/workspace-invitations/preview', {
