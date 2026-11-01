@@ -56,6 +56,51 @@ function install(bridge: DesktopShell) {
   ;(globalThis as { window?: unknown }).window = { __adeaDesktop: bridge }
 }
 
+/** A shell whose workspace selection refuses with `code` for the first `refusals` calls. */
+function flakyShell(code: string, refusals: number, status?: () => unknown) {
+  let selects = 0
+  const invoke = async (cmd: string, args?: Record<string, unknown>): Promise<unknown> => {
+    if (cmd === 'desktop_identity_select_workspace') {
+      selects += 1
+      if (selects <= refusals) throw new Error(`${code}: refused by the shell`)
+      return { scope: { ...local, workspaceId: String(args?.workspaceId) }, kind: 'device' }
+    }
+    if (cmd === 'desktop_identity_scope') return { ...local, workspaceId: WORKSPACE_A }
+    if (cmd === 'desktop_dev_runtime_status') {
+      if (!status) throw new Error('unknown command')
+      return status()
+    }
+    throw new Error(`unexpected ${cmd}`)
+  }
+  const bridge = {
+    invoke,
+    listen: async () => () => undefined,
+    devExecute: async () => ({ ok: true }),
+  } as unknown as DesktopShell
+  return { bridge, invoke, selects: () => selects }
+}
+const settle = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+async function until(check: () => boolean, ms = 1_000) {
+  const deadline = Date.now() + ms
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('condition never held')
+    await settle(5)
+  }
+}
+function serviceFor(shell: ReturnType<typeof flakyShell>, delays: readonly number[]) {
+  install(shell.bridge)
+  const selector = createDesktopDevScopeSelector({
+    credential: () => ({ kind: 'temporary', credential: TEMPORARY }),
+    invoke: shell.invoke as never,
+  })
+  return createDesktopDevRuntimeService({
+    scopeSelection: selector.ensure(WORKSPACE_A),
+    retrySelection: () => selector.select(WORKSPACE_A),
+    retryDelaysMs: delays,
+    expectedWorkspaceId: WORKSPACE_A,
+  })
+}
+
 describe('desktop dev scope selection', () => {
   test('prefers the desktop session and falls back to the guest credential', () => {
     const session = { credential: 'c'.repeat(43), sessionId: 's'.repeat(24), expiresAt: 'x' }
@@ -89,6 +134,8 @@ describe('desktop dev scope selection', () => {
       'desktop_identity_select_workspace',
       'selected',
       'desktop_identity_scope',
+      // Then whether the shell composed its host (an older shell lacking it reads as ready).
+      'desktop_dev_runtime_status',
     ])
     expect(runtime.state()).toEqual({ status: 'ready' })
     expect(runtime.preferenceScope?.()).toEqual({ ...local, workspaceId: WORKSPACE_A })
@@ -132,6 +179,57 @@ describe('desktop dev scope selection', () => {
     dispose()
     // The tracked read fired again: the pane is not left on "runtime unavailable".
     expect(seen.at(-1)).toBe('ready')
+  })
+
+  test('a transient refusal at launch is retried and the runtime becomes ready', async () => {
+    const shell = flakyShell('unavailable', 2)
+    const runtime = serviceFor(shell, [5, 5, 5])
+    await runtime.ready
+    expect(runtime.state()).toMatchObject({ status: 'unavailable' })
+
+    await until(() => runtime.state().status === 'ready')
+    expect(shell.selects()).toBe(3)
+    expect(runtime.preferenceScope?.()).toEqual({ ...local, workspaceId: WORKSPACE_A })
+  })
+
+  test('a definitive refusal is not retried', async () => {
+    const shell = flakyShell('unauthorized', 5)
+    const runtime = serviceFor(shell, [5, 5, 5])
+    await runtime.ready
+    await settle(60)
+    expect(shell.selects()).toBe(1)
+    expect(runtime.state()).toMatchObject({ status: 'unavailable' })
+  })
+
+  test('retries stop after the last delay', async () => {
+    const shell = flakyShell('unavailable', 100)
+    const runtime = serviceFor(shell, [3, 3])
+    await runtime.ready
+    await settle(80)
+    expect(shell.selects()).toBe(3)
+    expect(runtime.state()).toMatchObject({ status: 'unavailable' })
+  })
+
+  test('a host the shell could not compose reads as a typed unavailable state with no detail', async () => {
+    const secretDetail = 'keychain exploded: /Users/someone/Library/Keychains/login.keychain-db'
+    const shell = flakyShell('unavailable', 0, () => ({
+      status: 'unavailable',
+      reason: 'credential_store_unavailable',
+      detail: secretDetail,
+    }))
+    const runtime = serviceFor(shell, [])
+    await runtime.ready
+    // The scope is bound (preferences keep working) but the runtime is not usable.
+    expect(runtime.preferenceScope?.()).toEqual({ ...local, workspaceId: WORKSPACE_A })
+    expect(runtime.state()).toEqual({ status: 'unavailable', reason: 'auth_required' })
+    expect(JSON.stringify(runtime.state())).not.toContain('keychain')
+  })
+
+  test('a shell without the status command still reads ready', async () => {
+    const shell = flakyShell('unavailable', 0)
+    const runtime = serviceFor(shell, [])
+    await runtime.ready
+    expect(runtime.state()).toEqual({ status: 'ready' })
   })
 
   test('a refused selection keeps Dev unavailable and never reads the scope', async () => {

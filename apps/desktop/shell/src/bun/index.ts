@@ -45,7 +45,10 @@ import {
   createDesktopIdentityAuthority,
   readSealedDesktopSession,
 } from '../dev-runtime/channel/identity'
-import { createIdentityCommandSurface } from '../dev-runtime/channel/identity-commands'
+import {
+  createIdentityCommandSurface,
+  type DevRuntimeStatus,
+} from '../dev-runtime/channel/identity-commands'
 import { createChannelAuthority } from '../dev-runtime/channel/authority'
 import { createRuntimeRegistrar } from './runtime-registrations'
 import {
@@ -391,6 +394,10 @@ const identityCommands = createIdentityCommandSurface({
     if (!workspaceCleanup) throw new Error('workspace_cleanup_unavailable')
     return workspaceCleanup
   },
+  // A host that could not compose says so with a fixed reason; the renderer shows a typed
+  // unavailable state instead of a runtime that looks ready and refuses every command.
+  runtimeStatus: (): DevRuntimeStatus =>
+    host ? { status: 'ready' } : { status: 'unavailable', reason: 'credential_store_unavailable' },
 })
 async function invoke(cmd: string, args?: Record<string, unknown>): Promise<BridgeResult> {
   if (identityCommands.handles(cmd)) return identityCommands.invoke(cmd, args)

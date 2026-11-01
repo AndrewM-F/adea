@@ -1,5 +1,5 @@
 import { buildDevCommand } from '@adea-ai/dev-view/browser'
-import { createSignal } from 'solid-js'
+import { createSignal, getOwner, onCleanup } from 'solid-js'
 import type { MigrationSnapshotSection } from '@adea-ai/types'
 import {
   captureNativeSessionSection,
@@ -25,6 +25,7 @@ import {
   decodeWorkspaceRunSummary,
   devOperationDecoders,
   type DevCommand,
+  type DevErrorCode,
   type DevReply,
   type DevRuntimePage,
   type RuntimeSession,
@@ -217,6 +218,16 @@ export async function workspaceSummaries(
   }
 }
 
+/** Refusals a retry cannot change: the cloud or the shell said no. */
+const DEFINITIVE_REFUSALS: ReadonlySet<string> = new Set([
+  'unauthorized',
+  'forbidden',
+  'identity_mismatch',
+  'workspace_unavailable',
+  'runtime_node_revoked',
+])
+const RETRY_DELAYS_MS: readonly number[] = [2_000, 4_000, 8_000, 16_000, 30_000]
+
 /**
  * Binds Dev View to the shell's authenticated channel. The bridge is injected
  * only into the packaged desktop window; a normal web tab remains explicitly
@@ -235,6 +246,11 @@ export function createDesktopDevRuntimeService(
      *  shell's scope is read only AFTER it settles (ADR 0011). A refusal keeps
      *  the service unavailable with the shell's typed reason. */
     scopeSelection?: Promise<DevScopeSelection>
+    /** Selects the scope again after a refusal the cloud or the network may clear (not after a
+     *  definitive no). Without it a refusal at launch would hold for the workspace's lifetime. */
+    retrySelection?: () => Promise<DevScopeSelection>
+    /** Delays before each retry; the retries stop after the last. Tests shorten it. */
+    retryDelaysMs?: readonly number[]
     /** The cloud workspace this runtime serves. A shell scope for any other
      *  workspace (a stale selection, a paired binding elsewhere) keeps the
      *  service unavailable instead of showing another workspace's Dev data. */
@@ -268,15 +284,29 @@ export function createDesktopDevRuntimeService(
   // with the shell's reason — the renderer never self-asserts a scope.
   let shellScope: Scope | undefined
   let bindRefusal: { code: string; message: string } | undefined
-  const projectedScope = (options.scopeSelection ?? Promise.resolve(undefined))
-    .then((selection) => {
-      if (selection && !selection.ok) {
-        bindRefusal = { code: selection.code, message: selection.message }
+  // The shell could not compose its Dev Runtime host (a fixed, typed reason; no detail).
+  let runtimeFault: DevErrorCode | undefined
+  // The scope projection settles after the first render of any view that reads `state()`, so
+  // the state is a tracked read: a view that rendered "unavailable" re-reads when it settles.
+  const [settled, setSettled] = createSignal(0)
+
+  const readRuntimeFault = async (): Promise<DevErrorCode | undefined> => {
+    try {
+      const status = await bridgeInvoke<{ status?: string }>('desktop_dev_runtime_status')
+      return status?.status === 'unavailable' ? 'auth_required' : undefined
+    } catch {
+      // A shell without the command composes its host or fails to boot: no fault to report.
+      return undefined
+    }
+  }
+  const bind = async (selection: Promise<DevScopeSelection> | undefined) => {
+    try {
+      const picked = await (selection ?? Promise.resolve(undefined))
+      if (picked && !picked.ok) {
+        bindRefusal = { code: picked.code, message: picked.message }
         return undefined
       }
-      return bridgeInvoke<Scope>('desktop_identity_scope')
-    })
-    .then((scope) => {
+      const scope = await bridgeInvoke<Scope>('desktop_identity_scope')
       if (!scope) return undefined
       if (options.expectedWorkspaceId && scope.workspaceId !== options.expectedWorkspaceId) {
         bindRefusal = {
@@ -285,31 +315,64 @@ export function createDesktopDevRuntimeService(
         }
         return undefined
       }
+      bindRefusal = undefined
       shellScope = scope
+      runtimeFault = await readRuntimeFault()
       return scope
-    })
-    .catch((error: unknown) => {
+    } catch (error: unknown) {
       bindRefusal = {
         code: 'unauthenticated',
         message: error instanceof Error ? error.message : 'identity scope is unbound',
       }
       return undefined
+    }
+  }
+  // The current projection: a retry replaces it, so later reads follow the latest attempt.
+  let projectedScope = bind(options.scopeSelection)
+  const first = projectedScope
+  const retryDelays = options.retryDelaysMs ?? RETRY_DELAYS_MS
+  let retryAttempt = 0
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+  let stopped = false
+  const scheduleRetry = () => {
+    const delay = retryDelays[retryAttempt]
+    if (
+      stopped ||
+      shellScope ||
+      !options.retrySelection ||
+      delay === undefined ||
+      (bindRefusal && DEFINITIVE_REFUSALS.has(bindRefusal.code))
+    )
+      return
+    retryAttempt += 1
+    retryTimer = setTimeout(() => {
+      if (stopped) return
+      const next = bind(options.retrySelection!())
+      projectedScope = next
+      void next.then(() => {
+        setSettled((tick) => tick + 1)
+        scheduleRetry()
+      })
+    }, delay)
+  }
+  void first.then(() => {
+    setSettled((tick) => tick + 1)
+    scheduleRetry()
+  })
+  if (getOwner())
+    onCleanup(() => {
+      stopped = true
+      clearTimeout(retryTimer)
     })
 
-  // The scope projection settles after the first render of any view that reads `state()`, so
-  // the state is a tracked read: a view that rendered "unavailable" re-reads when it settles.
-  const [settled, setSettled] = createSignal(false)
-  const projected = projectedScope.finally(() => setSettled(true))
   return {
-    ready: projected.then(() => undefined),
+    ready: first.then(() => undefined),
     state: () => {
       settled()
-      return shellScope
-        ? { status: 'ready' as const }
-        : {
-            status: 'unavailable' as const,
-            reason: 'channel_unauthenticated' as const,
-          }
+      if (!shellScope)
+        return { status: 'unavailable' as const, reason: 'channel_unauthenticated' as const }
+      if (runtimeFault) return { status: 'unavailable' as const, reason: runtimeFault }
+      return { status: 'ready' as const }
     },
     preferenceScope: () => shellScope,
     ...(streams ? { streams: () => streams } : {}),

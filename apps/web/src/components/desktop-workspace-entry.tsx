@@ -463,6 +463,7 @@ function DesktopWorkspace(props: {
   })
   const devRuntime = createDesktopDevRuntimeService({
     scopeSelection: props.devScope.ensure(props.devScopeWorkspaceId),
+    retrySelection: () => props.devScope.select(props.devScopeWorkspaceId),
     expectedWorkspaceId: props.devScopeWorkspaceId,
   })
   const connections = createDesktopWorkspaceConnectionsService(devRuntime)
@@ -489,6 +490,7 @@ function DesktopWorkspace(props: {
     // The previous provider keeps its original, permanently invalidated fence.
     const inventoryRuntime = createDesktopDevRuntimeService({
       scopeSelection: props.devScope.ensure(props.devScopeWorkspaceId),
+      retrySelection: () => props.devScope.select(props.devScopeWorkspaceId),
       expectedWorkspaceId: props.devScopeWorkspaceId,
     })
     return createDesktopNativeSessionInventoryDiagnosticService(inventoryRuntime, {

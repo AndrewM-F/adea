@@ -24,6 +24,7 @@ import type {
 
 export const IDENTITY_COMMANDS = [
   'desktop_identity_bind',
+  'desktop_dev_runtime_status',
   'desktop_identity_scope',
   'desktop_identity_select_workspace',
   'desktop_identity_unbind',
@@ -34,6 +35,14 @@ export const IDENTITY_COMMANDS = [
 ] as const
 
 type IdentityCommand = (typeof IDENTITY_COMMANDS)[number]
+
+/**
+ * Whether this shell composed its Dev Runtime host. A fault is a fixed, typed reason with no
+ * detail: the OS credential store's own message never reaches the renderer.
+ */
+export type DevRuntimeStatus =
+  | Readonly<{ status: 'ready' }>
+  | Readonly<{ status: 'unavailable'; reason: 'credential_store_unavailable' }>
 
 export type IdentityCommandSurface = Readonly<{
   handles(cmd: string): cmd is IdentityCommand
@@ -58,6 +67,8 @@ export function createIdentityCommandSurface(input: {
   /** Mints the next single-use launch bootstrap (the gateway's). */
   issueRehandshake: () => string
   workspaceCleanup?: () => WorkspaceCleanup
+  /** The current host composition's outcome. Absent means a shell that always composes. */
+  runtimeStatus?: () => DevRuntimeStatus
 }): IdentityCommandSurface {
   const { identity } = input
   // Bumped by every effective scope change; a call that observes a bump
@@ -90,6 +101,8 @@ export function createIdentityCommandSurface(input: {
       if (!input.workspaceCleanup) throw new Error('workspace_cleanup_unavailable')
       return input.workspaceCleanup().pending()
     },
+    desktop_dev_runtime_status: () =>
+      input.runtimeStatus ? input.runtimeStatus() : { status: 'ready' as const },
     desktop_identity_bind: (args) => {
       const session = args?.session as DesktopSessionCredential | undefined
       const claimed = args?.claimed as Scope | undefined
