@@ -89,8 +89,8 @@ GitHub-hosted runners:
   Agent Sim payload).
 - `release:qualify` first qualifies the staged CLI archive: the framework extracts
   it into a clean location with its own home and data directories, requires
-  `adea --version` to print the release version and `adea status` to exit 0 (with
-  `ADEA_SECRET_STORE=file`, since hosted runners have no keychain), then starts
+  `adea --version` to print the release version and both `adea status` and `adea sessions` to
+  exit 0 (with `ADEA_SECRET_STORE=file`, since hosted runners have no keychain), then starts
   `adea serve`, requires it to stay up for five seconds and to exit 0 on SIGTERM
   (on Windows its process tree is stopped instead). It stages
   `command-test-cli-<platform>.json`; signing, publication and promotion require

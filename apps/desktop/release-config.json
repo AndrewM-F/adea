@@ -42,7 +42,7 @@
         "env": {
           "ADEA_SECRET_STORE": "file"
         },
-        "probes": [["status"]],
+        "probes": [["status"], ["sessions"]],
         "service": ["serve"]
       }
     }

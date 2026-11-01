@@ -92,11 +92,11 @@ test('publishes the adea CLI under the names install.sh and install.ps1 download
   expect(build).toContain("join(cliOut, 'release')")
 })
 
-test('qualifies the CLI headless: file secret store, status, and serve stopped by SIGTERM', () => {
+test('qualifies the CLI headless: file secret store, status, sessions, and serve stopped by SIGTERM', () => {
   // A hosted runner has no unlocked keychain or Secret Service.
   expect(releaseConfig.commandArtifacts.cli.qualification).toEqual({
     env: { ADEA_SECRET_STORE: 'file' },
-    probes: [['status']],
+    probes: [['status'], ['sessions']],
     service: ['serve'],
   })
 })
