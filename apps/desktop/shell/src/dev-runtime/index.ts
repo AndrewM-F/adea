@@ -53,7 +53,7 @@ import type { MemoryAgentTrace } from '../memory/provenance'
 import type { ManagedPiDriver } from './harness/managed-pi-driver'
 import { registerTerminalRuntime, type TerminalRuntimeRegistration } from './terminal/register'
 import { createMachineRoots } from '../herdr-core/machine-roots'
-import { createMachines, isSshSafePath } from '../herdr-core/machines'
+import { chooseKnownHostsPath, createMachines } from '../herdr-core/machines'
 import { machineTerminalTargets, registerMachinesRuntime } from './machines/register'
 import type { CoreHost } from '../herdr-core'
 import { registerResourcesRuntime, type ResourcesSupervisionView } from './resources/register'
@@ -543,11 +543,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
   const machineRoots =
     input.core && input.scope
       ? (() => {
-          const inDataDir = join(input.dataDir, 'dev-runtime', 'ssh', 'known_hosts')
-          const knownHostsPath = isSshSafePath(inDataDir)
-            ? inDataDir
-            : join(homedir(), '.adea', 'ssh', 'known_hosts')
-          if (!isSshSafePath(knownHostsPath)) return undefined
+          const knownHostsPath = chooseKnownHostsPath(input.dataDir, homedir())
+          if (!knownHostsPath) return undefined
           const machines = createMachines({ core: input.core, knownHostsPath })
           return {
             machines,

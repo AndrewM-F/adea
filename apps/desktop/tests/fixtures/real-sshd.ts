@@ -15,8 +15,10 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { connect, createServer } from 'node:net'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+// @ts-expect-error the staging script is plain ESM without declarations
+import { socketSafeTempBase } from '../../scripts/herdr-core.mjs'
 
 export type TestSshd = {
   port: number
@@ -65,7 +67,7 @@ function run(argv: string[]): string {
 export async function startTestSshd(): Promise<TestSshd> {
   const binary = sshdBinary()
   if (!binary) throw new Error('sshd is not installed')
-  const root = mkdtempSync(join(tmpdir(), 'sshd-'))
+  const root = mkdtempSync(join(socketSafeTempBase() as string, 'sshd-'))
   chmodSync(root, 0o755)
   const remoteHome = join(root, 'home')
   mkdirSync(join(remoteHome, 'run'), { recursive: true, mode: 0o700 })
@@ -116,7 +118,8 @@ export async function startTestSshd(): Promise<TestSshd> {
     root,
     async resume() {
       if (running) return
-      mkdirSync('/run/sshd', { recursive: true })
+      // OpenSSH's privilege-separation directory; macOS has none to make.
+      if (process.platform === 'linux') mkdirSync('/run/sshd', { recursive: true })
       run([binary, '-f', config, '-E', join(root, 'sshd.log')])
       running = true
       for (let attempt = 0; attempt < 100 && !(await listening()); attempt += 1) await Bun.sleep(30)

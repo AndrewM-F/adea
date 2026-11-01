@@ -27,6 +27,14 @@ export function coreTarget(platform = process.platform, arch = process.arch) {
   return `${os}-${cpu}`
 }
 
+/**
+ * A temporary directory base short enough for Core's unix sockets (about 100 bytes on macOS, where
+ * the default $TMPDIR alone is nearly that long).
+ */
+export function socketSafeTempBase() {
+  return process.platform === 'darwin' && existsSync('/private/tmp') ? '/private/tmp' : tmpdir()
+}
+
 export function coreBinaryName(target) {
   return target.startsWith('windows') ? 'herdr-core.exe' : 'herdr-core'
 }

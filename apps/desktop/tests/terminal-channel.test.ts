@@ -386,7 +386,8 @@ describe('terminal runtime over the m10 gate', () => {
 
   test('create, list, resize, interrupt, and terminate round-trip through Core', async () => {
     const harness = await makeHarness({
-      shell: ({ log }) => `trap 'echo interrupted >> "${log}"' INT\nwhile :; do sleep 0.05; done`,
+      shell: ({ log }) =>
+        `trap 'echo interrupted >> "${log}"' INT\necho ready > "${log}.ready"\nwhile :; do sleep 0.05; done`,
     })
     const terminalId = await harness.createTerminal()
     const listReply = await harness.execute('dev.terminal.list', { worktreeId })
@@ -415,6 +416,8 @@ describe('terminal runtime over the m10 gate', () => {
       return entry?.cols === 120 && entry.rows === 40 ? entry : undefined
     }, 'Core to apply the resize')
 
+    // An interrupt before the shell has installed its trap would end it, not be seen.
+    await until(() => existsSync(`${harness.log}.ready`), 'the program to install its trap')
     const signalReply = await harness.execute('dev.terminal.signal', {
       terminalId,
       expectedGeneration: 1,

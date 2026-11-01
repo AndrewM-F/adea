@@ -24,12 +24,13 @@
 //
 // Usage: bun apps/desktop/shell/scripts/packaged-terminal-smoke.ts [--app-bundle <path>] [--artifact <path>]
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import type { Scope } from '../../../../packages/types/src/dev-runtime'
 import { createTerminalBackend } from '../src/dev-runtime/terminal/core-terminals'
 import { createAppCoreHost, type CoreHost } from '../src/herdr-core'
+// @ts-expect-error the staging script is plain ESM without declarations
+import { socketSafeTempBase } from '../../scripts/herdr-core.mjs'
 import { findAppBundle } from './packaged-install'
 
 type Check = { check: string; ok: boolean; detail?: string }
@@ -92,7 +93,7 @@ async function main(): Promise<number> {
   const entryDir = join(appBundle, 'Contents', 'Resources', 'app', 'bun')
 
   // Keep Core's socket paths short: macOS limits them to about 100 bytes.
-  const root = mkdtempSync(join(tmpdir(), 'adea-pts-'))
+  const root = mkdtempSync(join(socketSafeTempBase() as string, 'adea-pts-'))
   mkdirSync(join(root, 'run'), { mode: 0o700 })
   const worktree = join(root, 'worktree')
   mkdirSync(worktree)
@@ -117,7 +118,26 @@ async function main(): Promise<number> {
     // provenance + startup
     const first = open()
     await timed('coreStartupMs', async () => {
-      await first.ready
+      // A Core that cannot start (a socket path that is too long, say) loops "reconnecting"
+      // instead of refusing; say what it reported rather than hang.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          first.ready,
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => {
+              const state = first.state()
+              reject(
+                new Error(
+                  `Herdr Core did not become ready in 30 s (${state.status}${'message' in state ? `: ${state.message}` : ''})`
+                )
+              )
+            }, 30_000)
+          }),
+        ])
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
     })
     const hello = first.connection().hello
     ok =

@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 // @ts-expect-error the staging script is plain ESM without declarations
-import { coreTarget, stageHerdrCore } from '../../scripts/herdr-core.mjs'
+import { coreTarget, socketSafeTempBase, stageHerdrCore } from '../../scripts/herdr-core.mjs'
 import { connectCore } from '../../shell/src/herdr-core/connection'
 import { createCoreHost, type CoreHost } from '../../shell/src/herdr-core/host'
 import pin from '../../shell/src/herdr-core/pin.json' with { type: 'json' }
@@ -74,7 +74,7 @@ export function writeStdinRecorder(directory: string): { shell: string; log: str
 export async function startTestCore(options: { shell?: string } = {}): Promise<TestCore> {
   const binary = await stagedCoreBinary()
   // Unix socket paths are short-limited: keep the tree directly under tmp.
-  const root = mkdtempSync(join(tmpdir(), 'hc-'))
+  const root = mkdtempSync(join(socketSafeTempBase() as string, 'hc-'))
   mkdirSync(join(root, 'run'), { mode: 0o700 })
   const env = {
     PATH: process.env.PATH ?? '/usr/bin:/bin',

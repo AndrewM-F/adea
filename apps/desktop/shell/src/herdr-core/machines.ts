@@ -17,7 +17,7 @@
 // handed to ssh must be free of whitespace; that is checked, not assumed.
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 
 import { CoreError } from './connection'
 import type { CoreHost } from './host'
@@ -130,8 +130,21 @@ const SAFE_PATH = /^\/[A-Za-z0-9_./@+-]*$/
 const KEY_TYPES = ['ssh-ed25519', 'ecdsa-sha2-nistp256', 'ecdsa-sha2-nistp384', 'ssh-rsa']
 
 /** Whether a path can be handed to ssh through Core's whitespace-split `--via` command. */
-export function isSshSafePath(path: string): boolean {
+function isSshSafePath(path: string): boolean {
   return SAFE_PATH.test(path)
+}
+
+/**
+ * Where Adea's known hosts file lives. Core splits its ssh command on
+ * whitespace, so the file must sit at a path with none: the data directory
+ * when it qualifies, otherwise `~/.adea/ssh` (macOS "Application Support"
+ * has a space). Undefined when neither qualifies; SSH machines are then off.
+ */
+export function chooseKnownHostsPath(dataDir: string, home: string): string | undefined {
+  const inDataDir = join(dataDir, 'dev-runtime', 'ssh', 'known_hosts')
+  if (isSshSafePath(inDataDir)) return inDataDir
+  const fallback = join(home, '.adea', 'ssh', 'known_hosts')
+  return isSshSafePath(fallback) ? fallback : undefined
 }
 
 function invalid(message: string): never {

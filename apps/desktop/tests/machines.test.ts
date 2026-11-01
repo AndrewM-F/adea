@@ -28,6 +28,7 @@ import {
   type MachineRoots,
 } from '../shell/src/herdr-core/machine-roots'
 import {
+  chooseKnownHostsPath,
   createMachines,
   MachineError,
   parseKeyScan,
@@ -835,5 +836,25 @@ suite('approved roots on a machine', () => {
       'gitdir_unproven',
       'toplevel above the root'
     )
+  })
+})
+
+describe('known hosts location', () => {
+  test('uses the data directory when its path has no whitespace', () => {
+    expect(chooseKnownHostsPath('/var/lib/adea', '/home/me')).toBe(
+      '/var/lib/adea/dev-runtime/ssh/known_hosts'
+    )
+  })
+
+  test('falls back to the home directory when the data directory path has a space', () => {
+    expect(chooseKnownHostsPath('/Users/me/Library/Application Support/Adea', '/Users/me')).toBe(
+      '/Users/me/.adea/ssh/known_hosts'
+    )
+  })
+
+  test('turns SSH machines off when neither location is free of whitespace', () => {
+    expect(
+      chooseKnownHostsPath('/Users/a b/Application Support/Adea', '/Users/a b')
+    ).toBeUndefined()
   })
 })
