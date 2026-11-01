@@ -133,7 +133,7 @@ const u16 = (value: number) => [value & 0xff, (value >>> 8) & 0xff]
 const u32 = (value: number) => [...u16(value & 0xffff), ...u16(value >>> 16)]
 
 /** A zip with stored (uncompressed) entries, enough to stand in for the Windows release archive. */
-function storedZip(files: Record<string, string>): Uint8Array {
+function storedZip(files: Record<string, string>): Uint8Array<ArrayBuffer> {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
     let c = n
     for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
