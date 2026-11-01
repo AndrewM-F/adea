@@ -207,6 +207,24 @@ export default defineConfig(({ command }) => ({
       optimizeDeps: { exclude: ['@adea-ai/ui'] },
     },
     client: {
+      // The signed-in app imports these packages only from lazily loaded
+      // modules. Left to discovery, a cold dev server finds each one after the
+      // page is already interactive, re-optimizes, and full-reloads the page,
+      // which destroys the execution context of a test that is mid-way through
+      // its first signed-in session. Pre-bundling them at server start means
+      // the first page load sees one stable dependency graph.
+      optimizeDeps: {
+        include: [
+          '@adea-ai/contracts',
+          '@adea-ai/runtime-gateway-protocol/content-key',
+          '@adea-ai/runtime-gateway-protocol/device-relay',
+          '@adea-ai/runtime-gateway-protocol/device-sync',
+          '@tanstack/solid-query',
+          'solid-js',
+          'solid-js/store',
+          'solid-js/web',
+        ],
+      },
       build: {
         rolldownOptions: {
           output: {
