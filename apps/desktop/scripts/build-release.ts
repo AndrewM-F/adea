@@ -39,6 +39,12 @@ await stageShellBuildInputs()
 run('node', [join(repositoryRoot, 'scripts', 'verify-release-toolchain.mjs')], shellRoot)
 
 const env = { ...process.env }
+if (process.platform === 'darwin' && !env.ELECTROBUN_DEVELOPER_ID?.trim()) {
+  // Hutch's built-in release signer accepts `-` for an ad-hoc seal. Keep an
+  // explicitly configured Developer ID unchanged; this lane needs no Apple
+  // credentials.
+  env.ELECTROBUN_DEVELOPER_ID = '-'
+}
 if (process.platform === 'win32') {
   // Git for Windows supplies GNU tar, which otherwise treats D: as a remote host.
   const tar = spawnSync('tar', ['--version'], { encoding: 'utf8' })

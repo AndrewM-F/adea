@@ -65,6 +65,11 @@ export default {
     },
     mac: {
       ...cef.build.mac,
+      // Electrobun signs the finalized stable payload before it archives it.
+      // The release builder supplies an ad-hoc identity unless a Developer ID
+      // was explicitly configured; ordinary builds without an identity stay
+      // unsigned.
+      codesign: Boolean(process.env.ELECTROBUN_DEVELOPER_ID?.trim()),
       // The release build (apps/desktop/scripts/build-release.ts) creates the
       // DMG with the framework's sized disk image; local builds keep Hutch's.
       createDmg: process.env.ADEA_RELEASE_EXTERNAL_DMG !== '1',
