@@ -2361,10 +2361,8 @@ export class AgentHqApiClient {
     })
   }
 
-  /** Sends one authenticated request and returns the raw response, whatever its status. */
-  private async send(path: string, init: RequestInit = {}, accept = 'application/json') {
-    const headers = new Headers(init.headers)
-    headers.set('Accept', accept)
+  /** The sign-in headers of this client, as every Adea API request carries them. */
+  private authHeaders(headers = new Headers()): Headers {
     if (this.client === 'desktop') headers.set('X-Adea-Client', 'desktop')
     const desktopSession = this.getDesktopSession?.()
     const token = this.getAccessToken?.()
@@ -2374,6 +2372,29 @@ export class AgentHqApiClient {
       headers.set('X-Adea-Desktop-Session', desktopSession.sessionId)
     } else if (token) headers.set('Authorization', `Bearer ${token}`)
     else if (temporaryCredential) headers.set('Authorization', `Temporary ${temporaryCredential}`)
+    return headers
+  }
+
+  /**
+   * What device sync needs to call Adea's sync route as this signed-in client: its fetch, API
+   * base and sign-in headers. The headers go to Adea only, never to the object store.
+   */
+  syncTransport(): Readonly<{
+    fetch: typeof fetch
+    baseUrl: string
+    authHeaders: () => HeadersInit
+  }> {
+    return {
+      fetch: this.fetchImpl,
+      baseUrl: this.baseUrl,
+      authHeaders: () => this.authHeaders(),
+    }
+  }
+
+  /** Sends one authenticated request and returns the raw response, whatever its status. */
+  private async send(path: string, init: RequestInit = {}, accept = 'application/json') {
+    const headers = this.authHeaders(new Headers(init.headers))
+    headers.set('Accept', accept)
 
     const requestUrl = /^https?:\/\//i.test(this.baseUrl)
       ? new URL(path.replace(/^\//, ''), `${this.baseUrl.replace(/\/$/, '')}/`).toString()

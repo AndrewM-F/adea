@@ -51,6 +51,11 @@
       "development": "./src/device-sync.ts",
       "import": "./dist/device-sync.js"
     },
+    "./synced-library": {
+      "types": "./dist/synced-library.d.ts",
+      "development": "./src/synced-library.ts",
+      "import": "./dist/synced-library.js"
+    },
     "./relay-lead-turn": {
       "types": "./dist/relay-lead-turn.d.ts",
       "development": "./src/relay-lead-turn.ts",

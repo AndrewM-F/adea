@@ -413,3 +413,21 @@ test('a kept command opens after a reload, holds nothing readable, and opens und
   stranger.record = { ...stranger.record!, primary: store.record!.primary }
   await expect(fresh.openKept(record, result)).rejects.toThrow()
 })
+
+test('a session offers its own signing key for requests it signs outside the relay', async () => {
+  const session = createRelaySession({
+    request: async () => {
+      throw new Error('no request expected')
+    },
+    workspaceId: adeaWorkspaceId,
+    store: memoryStore(),
+    now,
+  })
+  const identity = await session.identity()
+  const key = await session.signingKey()
+  expect(key.keyId).toBe(identity.keyId)
+  expect(key.publicKey).toBe(identity.publicKey)
+  // The private half is a non-extractable CryptoKey: signing works, export does not.
+  expect(key.privateKey.extractable).toBe(false)
+  expect(key.privateKey.usages).toContain('sign')
+})

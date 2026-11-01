@@ -282,6 +282,14 @@ export function createRelaySession(options: {
     },
 
     /**
+     * This session's signing key, for the requests it signs outside the relay, such as device
+     * sync. The private key is a non-extractable `CryptoKey`; it never leaves the browser.
+     */
+    async signingKey(): Promise<RelaySessionKey> {
+      return (await record()).key
+    },
+
+    /**
      * The workspace content key versions the pinned primary device wrapped to this session, newest
      * first. A wrap the primary did not sign, or one for another session, is skipped.
      */
