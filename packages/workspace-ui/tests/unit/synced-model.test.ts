@@ -39,7 +39,6 @@ const item = (id: string, kind: SyncedItem['kind'], authorKeyId: string): Synced
   modifiedAt: '2026-11-01T09:12:00.000Z',
   authorKeyId,
   conflict: false,
-  object: { objectId: id, dataKey: {} as never, plaintextSha256: 'a'.repeat(64) },
 })
 
 const snapshot: SyncedSnapshot = {

@@ -184,3 +184,18 @@ export function syncedDownloadName(name: string): string {
     .trim()
   return cleaned === '' || cleaned === '.' || cleaned === '..' ? 'download' : cleaned
 }
+
+/** What the section says while this machine cannot read the log: sync is off, or still starting. */
+export function syncedUnavailableCopy(reason: 'off' | 'starting'): SyncedNotice {
+  return reason === 'off'
+    ? {
+        tone: 'info',
+        title: 'Device sync is off',
+        body: 'Turn on Device sync in Settings to open synced items here. They stay end-to-end encrypted.',
+      }
+    : {
+        tone: 'info',
+        title: 'Device sync is starting',
+        body: 'Synced items open here as soon as this machine finishes starting sync. Try again in a moment.',
+      }
+}

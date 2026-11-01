@@ -29,9 +29,10 @@ export type SyncedItem = Readonly<{
   authorKeyId: string
   /** The losing version of a file two devices changed at once; both are kept. */
   conflict: boolean
-  /** What `open` needs; opaque to the view. */
-  object: DeviceSyncObjectRef
 }>
+
+/** An item with what the library that folded it needs to open it; never leaves the library. */
+type FoldedItem = SyncedItem & Readonly<{ object: DeviceSyncObjectRef }>
 
 export type SyncedSnapshot = Readonly<{
   /** Newest first. Deleted items are not listed. */
@@ -64,6 +65,27 @@ export type SyncedSource = Readonly<{
   getObject(ref: DeviceSyncObjectRef): Promise<Uint8Array>
   usage?(): Promise<Readonly<{ usedBytes: number; quotaBytes: number }>>
 }>
+
+/** What the keyring says each author key is: a machine (with its relay device id) or a session. */
+export function authorsFromKeyring(
+  keyring: Readonly<{
+    entries: readonly Readonly<{
+      senderKeyId: string
+      kind: 'device' | 'session'
+      deviceId?: string | undefined
+    }>[]
+  }>
+): Record<string, SyncedAuthor> {
+  return Object.fromEntries(
+    keyring.entries.map((entry) => [
+      entry.senderKeyId,
+      {
+        kind: entry.kind,
+        ...(entry.deviceId === undefined ? {} : { deviceId: entry.deviceId }),
+      },
+    ])
+  )
+}
 
 /** What the library cannot read from the log: who the author keys are, and which one is this. */
 export type SyncedContext = Readonly<{
@@ -122,7 +144,7 @@ function viewOf(
   kind: SyncedKind,
   version: SyncItemVersion,
   state: Readonly<{ conflict: boolean }>
-): SyncedItem {
+): FoldedItem {
   const { name, folder } = splitPath(version.path)
   const modifiedAt = isoOf(version)
   return Object.freeze({
@@ -144,8 +166,8 @@ function viewOf(
 }
 
 /** Lists the folded items for a view: current versions and the losing versions beside them. */
-export function syncedItemsOf(states: Iterable<SyncItemState>): SyncedItem[] {
-  const items: SyncedItem[] = []
+export function syncedItemsOf(states: Iterable<SyncItemState>): FoldedItem[] {
+  const items: FoldedItem[] = []
   for (const state of states) {
     if (state.current) items.push(viewOf(state.namespace, state.current, { conflict: false }))
     for (const loser of state.conflicts)
@@ -193,6 +215,14 @@ export function previewKind(
  */
 export function createSyncedLibrary(source: SyncedSource, context?: SyncedContext) {
   const opened = new Map<string, OpenedSyncEntry>()
+  // The items the last refresh listed, with what opens each. The view holds ids, never keys, and
+  // what an item is (its name and type) is read here, not taken from the caller.
+  let listed = new Map<string, FoldedItem>()
+  const listedItem = (item: Pick<SyncedItem, 'id'>): FoldedItem => {
+    const found = listed.get(item.id)
+    if (!found) throw new Error('SYNCED_ITEM_UNKNOWN')
+    return found
+  }
   let cursor = 0
   let rejected = 0
   let waitingForKey = false
@@ -211,8 +241,10 @@ export function createSyncedLibrary(source: SyncedSource, context?: SyncedContex
         context?.selfKeyId().catch(() => undefined),
         source.usage?.().catch(() => undefined),
       ])
+      const folded = syncedItemsOf(source.fold(opened.values()).values())
+      listed = new Map(folded.map((item) => [item.id, item]))
       return Object.freeze({
-        items: Object.freeze(syncedItemsOf(source.fold(opened.values()).values())),
+        items: Object.freeze(folded.map(({ object: _object, ...item }) => Object.freeze(item))),
         waitingForKey,
         rejected,
         lastWrite: Object.freeze(lastWriteByAuthor(opened.values())),
@@ -223,12 +255,13 @@ export function createSyncedLibrary(source: SyncedSource, context?: SyncedContex
     },
 
     /** The whole item as bytes, checked against the hash its entry recorded, for saving. */
-    async download(item: SyncedItem): Promise<Uint8Array> {
-      return source.getObject(item.object)
+    async download(item: Pick<SyncedItem, 'id'>): Promise<Uint8Array> {
+      return source.getObject(listedItem(item).object)
     },
 
     /** Downloads and opens one item, checked against the hash its entry recorded. */
-    async open(item: SyncedItem): Promise<SyncedContent> {
+    async open(requested: Pick<SyncedItem, 'id'>): Promise<SyncedContent> {
+      const item = listedItem(requested)
       const bytes = await source.getObject(item.object)
       const kind = previewKind(item)
       const contentType = item.contentType ?? 'application/octet-stream'

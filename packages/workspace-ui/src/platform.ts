@@ -1,5 +1,6 @@
 import type { CortanaAddOnLibraryService, CortanaMemoryProposalService } from './cortana-add-on'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
+import type { SyncedSnapshot } from '@adea-ai/api-client/synced-library'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
 import type {
   MigrationSnapshotSection,
@@ -488,6 +489,27 @@ export type DeviceSyncService = Readonly<{
   revealFolder?(): Promise<void>
   /** Runs a sync round now. */
   syncNow?(): Promise<DeviceSyncStatus>
+  /**
+   * Agent view's Synced section on this machine, read by the shell with this device's own key. The
+   * renderer holds item ids and what it may draw, never a key; bytes cross as base64 only for an
+   * item it asks to open or save.
+   */
+  synced?: SyncedBridge
+}>
+
+export type SyncedBridgeContent =
+  | Readonly<{ kind: 'text'; text: string; truncated: boolean }>
+  | Readonly<{ kind: 'image' | 'download'; contentType: string; bytes: string }>
+
+export type SyncedBridge = Readonly<{
+  /** The log's items, or why this machine cannot read it yet. */
+  refresh(): Promise<
+    | Readonly<{ available: false; reason: 'off' | 'starting' }>
+    | Readonly<{ available: true; snapshot: SyncedSnapshot }>
+  >
+  open(id: string): Promise<SyncedBridgeContent>
+  /** The whole item, for saving. */
+  download(id: string): Promise<Readonly<{ bytes: string }>>
 }>
 
 /** Asks the desktop shell to show an app icon colourway in the Dock. */

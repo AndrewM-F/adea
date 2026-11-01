@@ -16,6 +16,7 @@ GlobalRegistrator.register()
 
 const { render } = await import('solid-js/web')
 const { SyncedSurface } = await import('../../src/synced-surface')
+const { SyncedUnavailableError } = await import('../../src/synced-bridge')
 
 const disposers: Array<() => void> = []
 
@@ -56,7 +57,6 @@ const item = (id: string, over: Partial<SyncedItem> = {}): SyncedItem => ({
   modifiedAt: new Date().toISOString(),
   authorKeyId: 'k-mac',
   conflict: false,
-  object: { objectId: id, dataKey: {} as never, plaintextSha256: 'a'.repeat(64) },
   ...over,
 })
 
@@ -221,6 +221,21 @@ describe('Synced section', () => {
     fail = false
     button('Try again')!.click()
     await waitFor(() => !text().includes('Could not read the log'), 'the recovery')
+  })
+
+  test('a machine with Device sync off says how to turn it on, and starting says to try again', async () => {
+    let reason: 'off' | 'starting' = 'off'
+    mount(
+      fakeLibrary(async () => {
+        throw new SyncedUnavailableError(reason)
+      }).library
+    )
+    await waitFor(() => text().includes('Device sync is off'), 'the off note')
+    expect(text()).toContain('Turn on Device sync in Settings')
+    expect(text()).not.toContain('Could not read the log')
+    reason = 'starting'
+    button('Try again')!.click()
+    await waitFor(() => text().includes('Device sync is starting'), 'the starting note')
   })
 
   test('an empty tab says what will appear there', async () => {

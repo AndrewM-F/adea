@@ -109,7 +109,7 @@ async function syncedLibraryFor(input: {
   controlPlaneWorkspaceId: string
   session: MachineRelaySession
 }) {
-  const [{ createDeviceSync }, { createSyncedLibrary }] = await Promise.all([
+  const [{ createDeviceSync }, { authorsFromKeyring, createSyncedLibrary }] = await Promise.all([
     import('@adea-ai/api-client/device-sync'),
     import('@adea-ai/api-client/synced-library'),
   ])
@@ -129,15 +129,7 @@ async function syncedLibraryFor(input: {
     authors: async () => {
       const current = await input.session.approval()
       if (current.state !== 'approved') return {}
-      return Object.fromEntries(
-        current.keyring.entries.map((entry) => [
-          entry.senderKeyId,
-          {
-            kind: entry.kind,
-            ...(entry.deviceId === undefined ? {} : { deviceId: entry.deviceId }),
-          },
-        ])
-      )
+      return authorsFromKeyring(current.keyring)
     },
     selfKeyId: async () => (await input.session.identity()).keyId,
   })

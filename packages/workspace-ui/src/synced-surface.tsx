@@ -31,6 +31,7 @@ import {
 } from 'solid-js'
 
 import { formatSyncBytes } from './device-sync-settings'
+import { SyncedUnavailableError } from './synced-bridge'
 import {
   SYNCED_TABS,
   syncedAuthorLabel,
@@ -42,6 +43,7 @@ import {
   syncedItemsFor,
   syncedNotice,
   syncedStorage,
+  syncedUnavailableCopy,
   syncedWhen,
   type SyncedPresence,
 } from './synced-model'
@@ -55,6 +57,7 @@ const PRIVACY_NOTE =
 
 type Load =
   | Readonly<{ state: 'loading' }>
+  | Readonly<{ state: 'unavailable'; reason: 'off' | 'starting' }>
   | Readonly<{ state: 'ready'; snapshot: SyncedSnapshot }>
   | Readonly<{ state: 'failed'; snapshot?: SyncedSnapshot }>
 
@@ -354,7 +357,9 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
 
   const snapshot = (): SyncedSnapshot | undefined => {
     const current = load()
-    return current.state === 'loading' ? undefined : current.snapshot
+    return current.state === 'loading' || current.state === 'unavailable'
+      ? undefined
+      : current.snapshot
   }
 
   const refresh = async () => {
@@ -365,7 +370,12 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
     try {
       const next = await library.refresh()
       if (attempt === generation) setLoad({ state: 'ready', snapshot: next })
-    } catch {
+    } catch (error) {
+      if (attempt !== generation) return
+      if (error instanceof SyncedUnavailableError) {
+        setLoad({ state: 'unavailable', reason: error.reason })
+        return
+      }
       // A failed read keeps what the last one showed: the items still open.
       if (attempt === generation)
         setLoad({ state: 'failed', ...(snapshot() ? { snapshot: snapshot()! } : {}) })
@@ -444,6 +454,24 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
           </Alert>
         }
       >
+        <Show
+          when={(() => {
+            const current = load()
+            return current.state === 'unavailable' ? current : undefined
+          })()}
+        >
+          {(current) => (
+            <Alert role="status" variant="info">
+              <AlertTitle>{syncedUnavailableCopy(current().reason).title}</AlertTitle>
+              <AlertDescription>{syncedUnavailableCopy(current().reason).body}</AlertDescription>
+              <AlertAction>
+                <Button type="button" variant="secondary" size="sm" onClick={() => void refresh()}>
+                  Try again
+                </Button>
+              </AlertAction>
+            </Alert>
+          )}
+        </Show>
         <Show when={load().state === 'failed'}>
           <Alert variant="destructive">
             <AlertTitle>Could not read the log</AlertTitle>

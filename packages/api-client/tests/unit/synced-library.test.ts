@@ -57,7 +57,10 @@ function remove(itemId: string, parents: string[], wallMs: number): OpenedSyncEn
   } as OpenedSyncEntry
 }
 
-function source(pages: Partial<DeviceSyncPull>[], objects: Record<string, Uint8Array> = {}) {
+function source(
+  pages: Partial<DeviceSyncPull>[],
+  objects: Record<string, Uint8Array> | ((objectId: string) => Uint8Array | undefined) = {}
+) {
   const asked: number[] = []
   const queue = [...pages]
   const value: SyncedSource = {
@@ -74,7 +77,7 @@ function source(pages: Partial<DeviceSyncPull>[], objects: Record<string, Uint8A
     },
     fold: (entries) => foldSyncItems(entries),
     async getObject(ref) {
-      const bytes = objects[ref.objectId]
+      const bytes = typeof objects === 'function' ? objects(ref.objectId) : objects[ref.objectId]
       if (!bytes) throw new Error('missing object')
       return bytes
     },
@@ -223,18 +226,33 @@ describe('synced library', () => {
   })
 })
 
-const item = (name: string, contentType?: string): SyncedItem =>
-  ({
-    id: 'sen_1',
-    kind: 'files',
-    name,
-    size: 1,
+const item = (name: string, contentType?: string): SyncedItem => ({
+  id: 'sen_1',
+  kind: 'files',
+  name,
+  size: 1,
+  ...(contentType === undefined ? {} : { contentType }),
+  modifiedAt: '2026-11-01T00:00:00.000Z',
+  authorKeyId: 'dpk_a',
+  conflict: false,
+})
+
+/** A library that has listed one file, and that file as the view sees it. */
+async function listedFile(
+  path: string,
+  contentType: string | undefined,
+  objects: (objectId: string) => Uint8Array | undefined
+) {
+  const entry = put({
+    itemId: 'only',
+    path,
+    wallMs: Date.parse('2026-11-01T00:00:00Z'),
     ...(contentType === undefined ? {} : { contentType }),
-    modifiedAt: '2026-11-01T00:00:00.000Z',
-    authorKeyId: 'dpk_a',
-    conflict: false,
-    object: { objectId: 'sob_1', dataKey: seal, plaintextSha256: sha(1) },
-  }) as SyncedItem
+  })
+  const library = createSyncedLibrary(source([{ entries: [entry], cursor: 1 }], objects).value)
+  const [listed] = (await library.refresh()).items
+  return { library, listed: listed! }
+}
 
 describe('opening an item', () => {
   test('text, Markdown and JSON open as text; unknown types and HTML download', () => {
@@ -254,23 +272,24 @@ describe('opening an item', () => {
 
   test('reads the bytes and returns what the view can draw', async () => {
     const bytes = new TextEncoder().encode('## Q3 plan')
-    const { value } = source([], { sob_1: bytes })
-    const library = createSyncedLibrary(value)
-    expect(await library.open(item('Q3 plan.md', 'text/markdown'))).toEqual({
+    const plan = await listedFile('Q3 plan.md', 'text/markdown', () => bytes)
+    expect(await plan.library.open(plan.listed)).toEqual({
       kind: 'text',
       text: '## Q3 plan',
       truncated: false,
     })
-    expect(await library.open(item('archive.zip', 'application/zip'))).toMatchObject({
+    const zip = await listedFile('archive.zip', 'application/zip', () => bytes)
+    expect(await zip.library.open(zip.listed)).toMatchObject({
       kind: 'download',
       contentType: 'application/zip',
     })
+    expect(await zip.library.download(zip.listed)).toEqual(bytes)
   })
 
   test('a long text is cut for the preview and says so', async () => {
     const long = new Uint8Array(300 * 1024).fill(97)
-    const { value } = source([], { sob_1: long })
-    const opened = await createSyncedLibrary(value).open(item('big.txt', 'text/plain'))
+    const { library, listed } = await listedFile('big.txt', 'text/plain', () => long)
+    const opened = await library.open(listed)
     expect(opened.kind).toBe('text')
     if (opened.kind === 'text') {
       expect(opened.truncated).toBe(true)
@@ -278,8 +297,20 @@ describe('opening an item', () => {
     }
   })
 
+  test('an item the library never listed does not open', async () => {
+    const { library } = await listedFile('a.txt', 'text/plain', () => new Uint8Array(1))
+    await expect(library.open(item('a.txt', 'text/plain'))).rejects.toThrow('SYNCED_ITEM_UNKNOWN')
+    await expect(library.download(item('a.txt'))).rejects.toThrow('SYNCED_ITEM_UNKNOWN')
+  })
+
+  test('a listed item carries no key or object reference to the view', async () => {
+    const { listed } = await listedFile('a.txt', 'text/plain', () => new Uint8Array(1))
+    expect(Object.keys(listed)).not.toContain('object')
+    expect(JSON.stringify(listed)).not.toMatch(/dataKey|objectId/)
+  })
+
   test('a failed download is a failure, not an empty file', async () => {
-    const { value } = source([], {})
-    await expect(createSyncedLibrary(value).open(item('a.txt', 'text/plain'))).rejects.toThrow()
+    const { library, listed } = await listedFile('a.txt', 'text/plain', () => undefined)
+    await expect(library.open(listed)).rejects.toThrow('missing object')
   })
 })

@@ -197,6 +197,101 @@ describe('device sync settings in the shell', () => {
     }
   })
 
+  test('Synced items are read by the shell, and the renderer only names an item by id', async () => {
+    const opened: string[] = []
+    const snapshot = {
+      items: [
+        {
+          id: 'sen_1',
+          kind: 'files',
+          name: 'plan.md',
+          size: 3,
+          modifiedAt: '2026-11-01T09:00:00.000Z',
+          authorKeyId: 'dpk_a',
+          conflict: false,
+        },
+      ],
+      waitingForKey: false,
+      rejected: 0,
+      lastWrite: {},
+      authors: {},
+    }
+    const library = {
+      refresh: async () => snapshot,
+      open: async (item: { id: string }) => {
+        opened.push(item.id)
+        return item.id === 'img'
+          ? { kind: 'image', contentType: 'image/png', bytes: new Uint8Array([1, 2]) }
+          : { kind: 'text', text: 'hello', truncated: false }
+      },
+      download: async (item: { id: string }) => {
+        opened.push(`download:${item.id}`)
+        return new Uint8Array([3, 4, 5])
+      },
+    }
+    const h = harness({
+      reconcile: async () => undefined,
+      running: () => ({
+        root: `${HOME_DIR}/Adea/Synced`,
+        handle: { stop: () => undefined, synced: () => library as never },
+      }),
+    })
+    try {
+      // Sync off: nothing is read, and the renderer is told why.
+      expect(await h.invoke('device_sync_synced_refresh')).toEqual({
+        ok: true,
+        value: { available: false, reason: 'off' },
+      })
+      expect(await h.invoke('device_sync_synced_open', { id: 'sen_1' })).toEqual({
+        ok: false,
+        error: 'device_sync_off',
+      })
+      await h.invoke('device_sync_set_enabled', { enabled: true })
+      expect(await h.invoke('device_sync_synced_refresh')).toEqual({
+        ok: true,
+        value: { available: true, snapshot },
+      })
+      expect(await h.invoke('device_sync_synced_open', { id: 'sen_1' })).toEqual({
+        ok: true,
+        value: { kind: 'text', text: 'hello', truncated: false },
+      })
+      expect(await h.invoke('device_sync_synced_open', { id: 'img' })).toEqual({
+        ok: true,
+        value: { kind: 'image', contentType: 'image/png', bytes: 'AQI=' },
+      })
+      expect(await h.invoke('device_sync_synced_download', { id: 'sen_1' })).toEqual({
+        ok: true,
+        value: { bytes: 'AwQF' },
+      })
+      expect(opened).toEqual(['sen_1', 'img', 'download:sen_1'])
+      // Only a plain id is accepted: no path, no object, no empty value.
+      for (const bad of [undefined, {}, { id: '' }, { id: 7 }, { id: 'x'.repeat(201) }])
+        expect(await h.invoke('device_sync_synced_open', bad as never)).toEqual({
+          ok: false,
+          error: 'invalid synced item',
+        })
+    } finally {
+      h.cleanup()
+    }
+  })
+
+  test('a machine whose sync engine has not started yet says so', async () => {
+    const h = harness({ reconcile: async () => undefined, running: () => undefined })
+    try {
+      await h.invoke('device_sync_set_enabled', { enabled: true })
+      expect(await h.invoke('device_sync_synced_refresh')).toEqual({
+        ok: true,
+        value: { available: false, reason: 'starting' },
+      })
+      expect(await h.invoke('device_sync_synced_download', { id: 'sen_1' })).toEqual({
+        ok: false,
+        error: 'device_sync_starting',
+      })
+    } finally {
+      h.cleanup()
+    }
+  })
+
   test('shows folders under home with ~', () => {
     expect(displaySyncFolder('/Users/me/Adea/Synced', HOME)).toBe('~/Adea/Synced')
     expect(displaySyncFolder('/Users/me', HOME)).toBe('~')
@@ -214,6 +309,9 @@ describe('device sync settings in the shell', () => {
         'device_sync_choose_folder',
         'device_sync_reveal',
         'device_sync_now',
+        'device_sync_synced_refresh',
+        'device_sync_synced_open',
+        'device_sync_synced_download',
       ])
         expect(await bare(command)).toEqual({ ok: false, error: 'device_sync_unavailable' })
     } finally {

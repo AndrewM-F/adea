@@ -4,8 +4,14 @@
 import { hostname } from 'node:os'
 
 import { relaySigningKeyPairFromSeed } from '@adea-ai/runtime-gateway-protocol/device-relay'
+import type { SyncHlc } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 import { createDeviceSync } from '@adea-ai/api-client/device-sync'
+import {
+  authorsFromKeyring,
+  createSyncedLibrary,
+  type SyncedLibrary,
+} from '@adea-ai/api-client/synced-library'
 import { desktopHeaders, requestRelayDeviceApproval, type KeyringInput } from '../relay-keyring'
 import { syncContentKeys } from './content-keys'
 import { codeOf, createPiSyncEngine, type PiSyncEngineOptions } from './engine'
@@ -27,6 +33,7 @@ export type PiDeviceSyncInput = KeyringInput &
 export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle {
   const log = input.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
   let engine: ReturnType<typeof createPiSyncEngine> | undefined
+  let library: SyncedLibrary | undefined
   let stopped = false
   const headers = () => desktopHeaders(input)
   void (async () => {
@@ -45,7 +52,25 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       headers,
       ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
     })
+    const syncClient = (hlc?: SyncHlc) =>
+      createDeviceSync({
+        ...(input.fetchImpl ? { fetch: input.fetchImpl } : {}),
+        baseUrl: `${input.cloudOrigin}/api`,
+        authHeaders: headers,
+        workspaceId: input.workspaceId,
+        controlPlaneWorkspaceId: input.pairing.controlPlaneWorkspaceId,
+        signingKey: () => signingKey,
+        keyring,
+        contentKeys,
+        ...(hlc ? { hlc } : {}),
+      })
     if (stopped) return
+    // Synced items open from the same log with this device's own key, whether or not a folder
+    // round is running; the renderer is only ever handed ids and what it may draw.
+    library = createSyncedLibrary(syncClient(), {
+      authors: async () => authorsFromKeyring(await keyring()),
+      selfKeyId: async () => signingKey.keyId,
+    })
     engine = createPiSyncEngine({
       ...input.engine,
       root: input.root,
@@ -58,18 +83,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
           ? asked
           : { fingerprint: asked.fingerprint, expiresAt: asked.expiresAt }
       },
-      client: (hlc) =>
-        createDeviceSync({
-          ...(input.fetchImpl ? { fetch: input.fetchImpl } : {}),
-          baseUrl: `${input.cloudOrigin}/api`,
-          authHeaders: headers,
-          workspaceId: input.workspaceId,
-          controlPlaneWorkspaceId: input.pairing.controlPlaneWorkspaceId,
-          signingKey: () => signingKey,
-          keyring,
-          contentKeys,
-          ...(hlc ? { hlc } : {}),
-        }),
+      client: (hlc) => syncClient(hlc),
     })
     engine.start()
   })().catch((error: unknown) => log(codeOf(error)))
@@ -80,6 +94,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
     },
     status: () => engine?.status() ?? { state: stopped ? 'stopped' : 'starting', conflicts: 0 },
     usage: async () => engine?.usage(),
+    synced: () => library,
     async syncNow() {
       if (!engine) return { state: stopped ? 'stopped' : 'starting', conflicts: 0 }
       await engine.syncOnce()

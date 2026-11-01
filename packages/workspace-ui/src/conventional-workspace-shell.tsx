@@ -2,6 +2,7 @@ import { createApiClient } from '@adea-ai/api-client'
 import { AlertTriangle, X } from 'lucide-solid'
 import {
   createEffect,
+  createMemo,
   createSignal,
   lazy,
   on,
@@ -18,6 +19,7 @@ import { ArtifactDetail } from './artifact-detail'
 import { ConversationSurface } from './conversation-surface'
 import { createMachineConnection } from './machine-connection'
 import { machineSelection, syncedLibrary } from './machine-selection'
+import { syncedLibraryFromBridge } from './synced-bridge'
 import { TaskBoardSurface } from './task-board-surface'
 import { useWorkspaceController } from './use-workspace-controller'
 import { AgentSidebar, type WorkspaceNavHost } from './agent-sidebar'
@@ -129,6 +131,12 @@ export function ConventionalWorkspaceShell(props: {
     workspaceStore.getState().setActiveSurface(surface)
     if (props.taskBoardOnly) props.onViewChange?.('agent')
   }
+  // On the desktop the shell reads the sync log with this machine's own key; the browser reads it
+  // with its approved relay session.
+  const desktopSynced = createMemo(() => {
+    const bridge = props.services?.deviceSync?.synced
+    return bridge ? syncedLibraryFromBridge(bridge) : undefined
+  })
   const globalPanel = useWorkspaceState((state) => state.globalPanel)
   const drafts = useWorkspaceState((state) => state.drafts)
   const mobileSidebarOpen = useWorkspaceState((state) => state.mobileSidebarOpen)
@@ -507,7 +515,9 @@ export function ConventionalWorkspaceShell(props: {
                             >
                               <Suspense fallback={<WorkspaceSkeleton label="Opening Synced" />}>
                                 <SyncedSurface
-                                  library={syncedLibrary(controller.workspaceId!)}
+                                  library={
+                                    desktopSynced() ?? syncedLibrary(controller.workspaceId!)
+                                  }
                                   machines={
                                     machineSelection(controller.workspaceId!)?.machines ?? []
                                   }

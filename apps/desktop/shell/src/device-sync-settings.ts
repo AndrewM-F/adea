@@ -11,6 +11,8 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, sep } from 'node:path'
 
+import type { SyncedSnapshot } from '@adea-ai/api-client/synced-library'
+
 import {
   defaultPiSyncRoot,
   type PiDeviceSyncHandle,
@@ -42,6 +44,17 @@ export type DeviceSyncStatusReply = Readonly<{
   usage?: PiSyncUsage
 }>
 
+/**
+ * Synced items cross the shell bridge as base64 inside one reply, so the largest item the renderer
+ * may open or save this way is bounded. A larger one is refused, not cut.
+ */
+const SYNCED_BRIDGE_MAX_BYTES = 64 * 1000 * 1000
+
+/** What `device_sync_synced_refresh` answers: the log's items, or why this machine cannot read it. */
+export type DeviceSyncedRefreshReply =
+  | Readonly<{ available: false; reason: 'off' | 'starting' }>
+  | Readonly<{ available: true; snapshot: SyncedSnapshot }>
+
 /** How long a storage reading is reused: it is a signed network call, and the panel polls. */
 const DEVICE_SYNC_USAGE_TTL_MS = 60_000
 
@@ -67,6 +80,18 @@ function writeDeviceSyncSetting(stateDir: string, setting: DeviceSyncSetting): v
   const temporary = `${path}.${process.pid}.tmp`
   writeFileSync(temporary, JSON.stringify(setting), { mode: 0o600 })
   renameSync(temporary, path)
+}
+
+/** The id of a synced item the renderer asks for; it names an item the log listed, nothing else. */
+function syncedItemId(args: Record<string, unknown> | undefined): string {
+  const id = args?.id
+  if (typeof id !== 'string' || id === '' || id.length > 200) throw new Error('invalid synced item')
+  return id
+}
+
+function encodeBridgeBytes(bytes: Uint8Array): string {
+  if (bytes.byteLength > SYNCED_BRIDGE_MAX_BYTES) throw new Error('synced_item_too_large')
+  return Buffer.from(bytes).toString('base64')
 }
 
 /** The folder as the panel shows it: under the home folder, `~/…`. */
@@ -171,6 +196,14 @@ export function createDeviceSyncSettings(
     return status()
   }
 
+  /** The running engine's reader, or a refusal while sync is off or still starting. */
+  function syncedLibrary() {
+    if (!setting().enabled) throw new Error('device_sync_off')
+    const library = options.running()?.handle.synced?.()
+    if (!library) throw new Error('device_sync_starting')
+    return library
+  }
+
   const handlers: Record<string, (args?: Record<string, unknown>) => unknown> = {
     device_sync_status: () => status(),
     device_sync_set_enabled: (args) => {
@@ -190,6 +223,26 @@ export function createDeviceSyncSettings(
       mkdirSync(folder, { recursive: true })
       return (options.reveal ?? revealFolderInFileManager)(folder).then(() => null)
     },
+    // Agent view's Synced section on this machine: the shell reads the log with its own key and the
+    // renderer is handed names, sizes and times, then bytes only for an item it asks to open.
+    device_sync_synced_refresh: async (): Promise<DeviceSyncedRefreshReply> => {
+      if (!setting().enabled) return { available: false, reason: 'off' }
+      const library = options.running()?.handle.synced?.()
+      if (!library) return { available: false, reason: 'starting' }
+      return { available: true, snapshot: await library.refresh() }
+    },
+    device_sync_synced_open: async (args) => {
+      const content = await syncedLibrary().open({ id: syncedItemId(args) })
+      if (content.kind === 'text') return content
+      return {
+        kind: content.kind,
+        contentType: content.contentType,
+        bytes: encodeBridgeBytes(content.bytes),
+      }
+    },
+    device_sync_synced_download: async (args) => ({
+      bytes: encodeBridgeBytes(await syncedLibrary().download({ id: syncedItemId(args) })),
+    }),
     device_sync_now: async () => {
       const running = options.running()
       if (setting().enabled && running?.handle.syncNow) await running.handle.syncNow()

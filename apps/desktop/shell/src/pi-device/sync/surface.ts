@@ -1,6 +1,7 @@
 // What the shell reads about the synced folder without loading the sync engine (whose protocol
 // module the shell loads only once a folder is configured): where the folder lives by default and
 // the shape of the engine's status.
+import type { SyncedLibrary } from '@adea-ai/api-client/synced-library'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -52,4 +53,9 @@ export type PiDeviceSyncHandle = Readonly<{
   usage?(): Promise<PiSyncUsage | undefined>
   /** Runs a round now. */
   syncNow?(): Promise<PiSyncStatus>
+  /**
+   * This machine's reader of the encrypted sync log (Agent view's Synced section): files, artifacts
+   * and session history, opened with this device's own key. Undefined until the engine exists.
+   */
+  synced?(): SyncedLibrary | undefined
 }>

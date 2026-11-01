@@ -8,6 +8,8 @@ import type {
   CapabilitySnapshot,
   DeviceSyncService,
   DeviceSyncStatus,
+  SyncedBridge,
+  SyncedBridgeContent,
   WorkspacePreferences,
   WorkspaceSettingsProvider,
 } from '@adea-ai/workspace-ui/platform'
@@ -50,6 +52,12 @@ export const desktopDeviceSyncService: DeviceSyncService = Object.freeze({
     await invoke('device_sync_reveal')
   },
   syncNow: () => invoke<DeviceSyncStatus>('device_sync_now'),
+  synced: Object.freeze({
+    refresh: () =>
+      invoke<Awaited<ReturnType<SyncedBridge['refresh']>>>('device_sync_synced_refresh'),
+    open: (id: string) => invoke<SyncedBridgeContent>('device_sync_synced_open', { id }),
+    download: (id: string) => invoke<{ bytes: string }>('device_sync_synced_download', { id }),
+  }),
 })
 
 type DesktopPreferencesRequest = (

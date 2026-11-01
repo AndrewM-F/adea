@@ -145,6 +145,9 @@ const DEVICE_SYNC_COMMANDS = [
   'device_sync_choose_folder',
   'device_sync_reveal',
   'device_sync_now',
+  'device_sync_synced_refresh',
+  'device_sync_synced_open',
+  'device_sync_synced_download',
 ] as const
 
 /** The Device sync commands: the injected ones, or refusals where this shell has none. */
