@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -122,6 +123,105 @@ describe('pin staging', () => {
           fetchImpl: async () => new Response(new Uint8Array([1, 2, 3])),
         })
       ).rejects.toThrow('does not match its pinned sha256')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
+const u16 = (value: number) => [value & 0xff, (value >>> 8) & 0xff]
+const u32 = (value: number) => [...u16(value & 0xffff), ...u16(value >>> 16)]
+
+/** A zip with stored (uncompressed) entries, enough to stand in for the Windows release archive. */
+function storedZip(files: Record<string, string>): Uint8Array {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+    return c >>> 0
+  })
+  const crc32 = (bytes: Uint8Array) => {
+    let c = 0xffffffff
+    for (const byte of bytes) c = crcTable[(c ^ byte) & 0xff]! ^ (c >>> 8)
+    return (c ^ 0xffffffff) >>> 0
+  }
+  const parts: Uint8Array[] = []
+  const central: Uint8Array[] = []
+  let offset = 0
+  for (const [name, content] of Object.entries(files)) {
+    const nameBytes = text.encode(name)
+    const data = text.encode(content)
+    const crc = crc32(data)
+    const common = [...u16(20), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(crc)]
+    const sizes = [...u32(data.length), ...u32(data.length)]
+    const local = Uint8Array.from([
+      ...u32(0x04034b50),
+      ...common,
+      ...sizes,
+      ...u16(nameBytes.length),
+      ...u16(0),
+      ...nameBytes,
+    ])
+    central.push(
+      Uint8Array.from([
+        ...u32(0x02014b50),
+        ...u16(20),
+        ...common,
+        ...sizes,
+        ...u16(nameBytes.length),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0),
+        ...u16(0),
+        ...u32(0),
+        ...u32(offset),
+        ...nameBytes,
+      ])
+    )
+    parts.push(local, data)
+    offset += local.length + data.length
+  }
+  const centralSize = central.reduce((total, entry) => total + entry.length, 0)
+  const end = Uint8Array.from([
+    ...u32(0x06054b50),
+    ...u16(0),
+    ...u16(0),
+    ...u16(central.length),
+    ...u16(central.length),
+    ...u32(centralSize),
+    ...u32(offset),
+    ...u16(0),
+  ])
+  return new Uint8Array(Buffer.concat([...parts, ...central, end]))
+}
+
+describe('windows archive staging', () => {
+  test('unpacks the zip with the console host files that must stay beside the binary', async () => {
+    const archive = storedZip({
+      'herdr-core.exe': 'MZ not really',
+      'conpty/conpty.dll': 'dll',
+      'conpty/x64/OpenConsole.exe': 'console host',
+    })
+    const windowsPin = {
+      ...pin,
+      targets: {
+        ...pin.targets,
+        'windows-x86_64': createHash('sha256').update(archive).digest('hex'),
+      },
+    }
+    const directory = mkdtempSync(join(tmpdir(), 'adea-core-win-'))
+    try {
+      const staged = await stageHerdrCore({
+        pin: windowsPin,
+        target: 'windows-x86_64',
+        directory,
+        fetchImpl: async () => new Response(archive),
+      })
+      expect(staged).toBe(join(directory, 'herdr-core.exe'))
+      expect(readFileSync(staged, 'utf8')).toBe('MZ not really')
+      expect(existsSync(join(directory, 'conpty', 'conpty.dll'))).toBe(true)
+      expect(readFileSync(join(directory, 'conpty', 'x64', 'OpenConsole.exe'), 'utf8')).toBe(
+        'console host'
+      )
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }

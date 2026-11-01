@@ -73,8 +73,19 @@ export async function stageHerdrCore({ pin, target = coreTarget(), directory, fe
   try {
     const archivePath = join(scratch, `core.${extension}`)
     writeFileSync(archivePath, archive)
-    const unpack = spawnSync('tar', ['-xf', archivePath, '-C', directory], { stdio: 'inherit' })
-    if (unpack.status !== 0) throw new Error('Unpacking the Herdr Core archive failed')
+    // bsdtar (macOS, Windows) reads both formats; GNU tar (Linux) cannot read the Windows zip, so a
+    // zip falls back to unzip. Output is quiet unless every unpacker fails.
+    const unpackers =
+      extension === 'zip'
+        ? [
+            ['tar', ['-xf', archivePath, '-C', directory]],
+            ['unzip', ['-q', '-o', archivePath, '-d', directory]],
+          ]
+        : [['tar', ['-xf', archivePath, '-C', directory]]]
+    const unpacked = unpackers.some(
+      ([command, args]) => spawnSync(command, args, { stdio: 'ignore' }).status === 0
+    )
+    if (!unpacked) throw new Error('Unpacking the Herdr Core archive failed')
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
