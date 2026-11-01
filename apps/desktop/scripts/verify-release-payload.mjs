@@ -42,6 +42,13 @@ export function verifyReleasePayload(platform, archive) {
     // record: without them the app has no terminal backend.
     `${resources}/app/herdr-core/herdr-core${platform === 'windows-x64' ? '.exe' : ''}`,
     `${resources}/app/herdr-core/herdr-core.json`,
+    // On Windows Core opens terminals through the console host that ships beside it.
+    ...(platform === 'windows-x64'
+      ? [
+          `${resources}/app/herdr-core/conpty/conpty.dll`,
+          `${resources}/app/herdr-core/conpty/x64/OpenConsole.exe`,
+        ]
+      : []),
     // The framework's post-exit update helper; in-app updates cannot apply without it.
     `${resources}/app/update-helper.js`,
     ...(mac

@@ -320,6 +320,8 @@ Issue: [#398](https://github.com/adea-ai/adea/issues/398)
 
 ## Terminal and sidecar (#396)
 
+> **Superseded.** Terminals now run only on the bundled, pinned Herdr Core (`apps/desktop/shell/src/herdr-core`, `docs/specs/dev-runtime.md` "Terminal backend"). The Bun PTY adapter, the detached sidecar, replay buffering and checkpoints described below were removed with no compatibility layer; git history is the record. Kept as the original implementation plan.
+
 Issue: [#396](https://github.com/adea-ai/adea/issues/396)
 
 ### Reuse stack

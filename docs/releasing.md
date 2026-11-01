@@ -72,8 +72,8 @@ The framework assets workflow runs these `apps/desktop` scripts on matching
 GitHub-hosted runners:
 
 - `bun run build:release` (`scripts/build-release.ts`): builds the release client
-  for the hosted origin, stages the terminal sidecar and the framework's update
-  helper, verifies the pinned toolchain (official Electrobun with its paired
+  for the hosted origin, stages the pinned Herdr Core (every terminal runs on it) and the
+  framework's update helper, verifies the pinned toolchain (official Electrobun with its paired
   Hutch; the Linux build runs the Hutch/Cottontail preflight, the Windows build
   rebuilds the pinned extractor), then builds the stable Electrobun bundle and,
   on macOS, the framework's disk image. It then builds the `adea` CLI for the same
@@ -84,8 +84,9 @@ GitHub-hosted runners:
   archive (`commandArtifacts.cli` in `release-config.json`).
 - `release:inspect` checks the staged files, that the installer embeds the staged
   archive, and Adea's contents gate (`scripts/verify-release-payload.mjs`: the
-  client and its release build target, the sidecar, the update helper, the
-  bundled managed agent archive, the CEF framework and icon on macOS, and no
+  client and its release build target, the pinned Herdr Core and its provenance
+  record (plus the console host files beside it on Windows), the update helper,
+  the bundled managed agent archive, the CEF framework and icon on macOS, and no
   Agent Sim payload).
 - `release:qualify` first qualifies the staged CLI archive: the framework extracts
   it into a clean location with its own home and data directories, requires

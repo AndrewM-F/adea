@@ -4128,7 +4128,7 @@ backend: there is no second PTY implementation, no detached Adea sidecar, and no
 fallback. The build stages the pinned release archive after verifying its
 digest and records the extracted binary's SHA-256 next to it
 (`Resources/app/herdr-core/herdr-core.json`); the app refuses a binary whose
-digest or version differs, and the release-payload verifiers require both files.
+digest or version differs, and the release-payload verifiers require both files. On Windows the archive also carries a `conpty/` directory (the console host Core uses to open terminals) that must stay beside `herdr-core.exe`; the staging copies the whole directory and the payload verifier requires `conpty/conpty.dll` and `conpty/x64/OpenConsole.exe`.
 
 The app talks to Core through one connection in its own Core session (`adea`):
 `herdr-core connect` carries JSON-RPC over stdio and starts the core if none is

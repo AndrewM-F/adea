@@ -77,7 +77,7 @@ approval, cancellation, or durable-task authority.
 | Shared contract   | `packages/types/src/dev-runtime.ts`                                                                         |
 | Desktop adapter   | `apps/web/src/lib/desktop-dev-runtime.ts`                                                                   |
 | Privileged host   | `apps/desktop/shell/src/dev-runtime/**` behind M10                                                          |
-| Terminal          | Bun 1.4 runtime PTY adapter in a detached, versioned sidecar; Bun remains outside the app bundler role      |
+| Terminal          | Pinned Herdr Core (sole backend; superseded the Bun PTY sidecar); Bun remains outside the app bundler role  |
 | Terminal renderer | `@xterm/xterm`, lazy WebGL, DOM fallback                                                                    |
 | Editor            | CodeMirror 6 with a thin Solid owner                                                                        |
 | Search            | supervised argv-only `rg`, bounded fallback                                                                 |
@@ -235,7 +235,7 @@ must fail closed.
 | pane visibility/size/focus, selected IDs | local UI                                    | V2 preferences scoped through runtimeSessionId |
 | project/repo/worktree/session projection | authorized Dev Runtime provider             | typed query/event projection                   |
 | project/repo/worktree/session lifecycle  | execution host + Control Plane read model   | host durable store/events                      |
-| terminal bytes/checkpoints               | terminal sidecar                            | owner-only bounded runtime data                |
+| terminal bytes/checkpoints               | Herdr Core (terminal state)                 | Core's own state dir; credentials never in it  |
 | canonical events                         | execution host/Control Plane event contract | bounded append log                             |
 | credentials/cookies                      | M10 vault/local-content authority           | never UI/localStorage                          |
 | browser profiles                         | execution host                              | owner-only lane directories                    |

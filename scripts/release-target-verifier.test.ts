@@ -12,7 +12,7 @@ const RELEASE = '{"mode":"release","cloudOrigin":"https://octy.ink"}'
 const LOCAL = '{"mode":"local","cloudOrigin":"http://localhost:3000"}'
 const HOSTED_DEV = '{"mode":"hosted-dev","cloudOrigin":"https://octy.ink"}'
 
-type Platform = 'macos-arm64' | 'linux-x64'
+type Platform = 'macos-arm64' | 'linux-x64' | 'windows-x64'
 
 function archive(
   directory: string,
@@ -20,12 +20,19 @@ function archive(
   options: { target?: string | null; omit?: string; extra?: string } = {}
 ) {
   const mac = platform === 'macos-arm64'
+  const windows = platform === 'windows-x64'
   const top = mac ? 'Adea.app' : 'Adea'
   const resources = mac ? 'Contents/Resources' : 'Resources'
   const files: Record<string, string> = {
     [`${resources}/app/client/index.html`]: '<html></html>',
-    [`${resources}/app/herdr-core/herdr-core`]: '//',
+    [`${resources}/app/herdr-core/herdr-core${windows ? '.exe' : ''}`]: '//',
     [`${resources}/app/herdr-core/herdr-core.json`]: '{}',
+    ...(windows
+      ? {
+          [`${resources}/app/herdr-core/conpty/conpty.dll`]: 'dll',
+          [`${resources}/app/herdr-core/conpty/x64/OpenConsole.exe`]: 'console host',
+        }
+      : {}),
     [`${resources}/app/update-helper.js`]: '//',
     [`${resources}/app/managed-pi/managed-pi-0.1.42.archive`]: 'pi',
     ...(mac
@@ -65,7 +72,7 @@ function withArchive<T>(
 }
 
 describe('verifyReleasePayload', () => {
-  for (const platform of ['macos-arm64', 'linux-x64'] as const) {
+  for (const platform of ['macos-arm64', 'linux-x64', 'windows-x64'] as const) {
     test(`passes a release-built ${platform} archive`, () => {
       const result = withArchive(platform, {}, (path) => verifyReleasePayload(platform, path))
       expect(result.cloudOrigin).toBe('https://octy.ink')
@@ -84,8 +91,11 @@ describe('verifyReleasePayload', () => {
     test(`rejects a ${platform} archive missing a bundled component`, () => {
       for (const omit of [
         'app/update-helper.js',
-        'app/herdr-core/herdr-core',
+        `app/herdr-core/herdr-core${platform === 'windows-x64' ? '.exe' : ''}`,
         'app/herdr-core/herdr-core.json',
+        ...(platform === 'windows-x64'
+          ? ['app/herdr-core/conpty/conpty.dll', 'app/herdr-core/conpty/x64/OpenConsole.exe']
+          : []),
         'app/managed-pi/managed-pi-0.1.42.archive',
       ])
         withArchive(platform, { omit }, (path) =>

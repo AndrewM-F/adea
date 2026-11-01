@@ -236,7 +236,7 @@ same commit as the update to this page (see `.github/CONTRIBUTING.md`).
 - `apps/desktop/tests/release-config.test.ts`: release identity, installer asset
   names, and the offline-launch evidence installer qualification checks.
 - `scripts/release-target-verifier.test.ts`: the app archive contents gate
-  (bundled update helper, sidecar, managed agent archive, release build target).
+  (bundled update helper, Herdr Core, managed agent archive, release build target).
 - `scripts/desktop-ipc-boundary.test.ts`: the `desktop_update_*` command
   surface and its grant.
 - `scripts/desktop-origin-boundary.test.ts` and
