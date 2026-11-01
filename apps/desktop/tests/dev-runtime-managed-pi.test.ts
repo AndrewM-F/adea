@@ -113,9 +113,8 @@ function writeCache(installRoot: string, bytes: Uint8Array): string {
 function makeFixtureAppBundle(): string {
   const bundle = join(mkdtempSync(join(tmpdir(), 'adea-manifest-fixture-')), 'Adea-fixture.app')
   const appDir = join(bundle, 'Contents/Resources/app')
-  mkdirSync(join(appDir, 'dev-runtime-sidecar'), { recursive: true })
+  mkdirSync(appDir, { recursive: true })
   mkdirSync(join(bundle, 'Contents/MacOS'), { recursive: true })
-  writeFileSync(join(appDir, 'dev-runtime-sidecar/entry.js'), 'export const sidecar = true\n')
   writeFileSync(join(bundle, 'Contents/MacOS/bun'), '#!/bin/sh\n')
   writeFileSync(join(bundle, 'Contents/MacOS/launcher'), 'launcher-bytes')
   writeFileSync(
@@ -801,19 +800,14 @@ test('the packaged shell composition opts into the managed Pi boot warm', () => 
 // code path, which is what the driver treats disk exhaustion as).
 describe('install matrix (#185): partial install and failure atomicity', () => {
   /** A staged bundle with every label the packaged resolver expects. */
-  function stagedBundle(omit?: 'sidecar' | 'bun' | 'launcher'): string {
+  function stagedBundle(omit?: 'bun' | 'launcher'): string {
     const bundle = join(tempDir(), 'Adea.app')
-    mkdirSync(join(bundle, 'Contents/Resources/app/dev-runtime-sidecar'), { recursive: true })
+    mkdirSync(join(bundle, 'Contents/Resources/app'), { recursive: true })
     mkdirSync(join(bundle, 'Contents/MacOS'), { recursive: true })
     writeFileSync(
       join(bundle, 'Contents/Resources/version.json'),
       JSON.stringify({ version: '1.2.3', channel: 'dev' })
     )
-    if (omit !== 'sidecar')
-      writeFileSync(
-        join(bundle, 'Contents/Resources/app/dev-runtime-sidecar/entry.js'),
-        '// sidecar'
-      )
     if (omit !== 'bun') writeFileSync(join(bundle, 'Contents/MacOS/bun'), '// bun')
     if (omit !== 'launcher') writeFileSync(join(bundle, 'Contents/MacOS/launcher'), '// launcher')
     return bundle
@@ -830,19 +824,17 @@ describe('install matrix (#185): partial install and failure atomicity', () => {
   })
 
   test('a partial install is a typed resolution failure naming the missing artifact', () => {
-    for (const omitted of ['sidecar', 'bun', 'launcher'] as const) {
-      const bundle = stagedBundle(omitted)
-      expect(() => resolvePackagedComponents(bundle)).toThrow(
-        /packaged install-location resolution failed/
-      )
-      try {
-        resolvePackagedComponents(bundle)
-      } catch (error) {
-        const message = error instanceof Error ? error.message : ''
-        // The failure names WHICH artifact is missing and why, so a support
-        // report can act on it without guessing.
-        expect(message).toContain('no packaged artifact at')
-      }
+    const bundle = stagedBundle('launcher')
+    expect(() => resolvePackagedComponents(bundle)).toThrow(
+      /packaged install-location resolution failed/
+    )
+    try {
+      resolvePackagedComponents(bundle)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : ''
+      // The failure names WHICH artifact is missing and why, so a support
+      // report can act on it without guessing.
+      expect(message).toContain('no packaged artifact at')
     }
   })
 

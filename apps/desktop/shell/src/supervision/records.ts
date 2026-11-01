@@ -16,7 +16,7 @@ import { join } from 'node:path'
 
 import type { ComponentId } from './component-manifest'
 
-export const RECORDS_FILE = 'records.jsonl'
+const RECORDS_FILE = 'records.jsonl'
 const CORRUPT_FILE = 'records.corrupt.jsonl'
 /** The production retention cap. Inject a smaller `maxRecords` in tests so
  *  prune semantics are provable without a four-thousand-append wall-clock

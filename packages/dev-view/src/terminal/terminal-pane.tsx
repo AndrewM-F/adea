@@ -503,9 +503,12 @@ export function TerminalPane(props: TerminalPaneProps) {
     // the dev-view-terminal-pane Playwright lane, #538).
     observer.observe(element)
     fitAndReportResize()
+    // The display stream is the raw Core stream, so the renderer is the only
+    // place a program's OSC reaches. A program may never write the clipboard:
+    // OSC 52 is swallowed and not forwarded to any handler.
+    terminal.parser.registerOscHandler(52, () => true)
     // OSC 7 and standard OSC 133 arrive in the display stream only when the
-    // user's own shell emits them (the Adea wrapper's frames are verified and
-    // stripped server-side). They feed the cwd hint and the integration
+    // user's own shell emits them. They feed the cwd hint and the integration
     // detector — never command blocks.
     terminal.parser.registerOscHandler(7, (data) => {
       const parsed = parseOsc7Cwd(data)

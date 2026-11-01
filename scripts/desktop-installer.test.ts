@@ -684,7 +684,8 @@ test('payload-free or wrong-platform archives cannot qualify', () => {
     'Adea/Resources/build.json',
     'Adea/Resources/app/client/index.html',
     'Adea/Resources/app/client/adea-desktop-target.json',
-    'Adea/Resources/app/dev-runtime-sidecar/entry.js',
+    'Adea/Resources/app/herdr-core/herdr-core',
+    'Adea/Resources/app/herdr-core/herdr-core.json',
     'Adea/Resources/app/managed-pi/managed-pi-1.archive',
   ]
   expect(() => verifyPayloadEntries('linux-x64', entries)).not.toThrow()
@@ -823,7 +824,8 @@ async function exerciseWindowsQualification(mode: 'shortcut' | 'full' | 'unconfi
     'Adea/Resources/build.json',
     'Adea/Resources/app/client/index.html',
     'Adea/Resources/app/client/adea-desktop-target.json',
-    'Adea/Resources/app/dev-runtime-sidecar/entry.js',
+    'Adea/Resources/app/herdr-core/herdr-core.exe',
+    'Adea/Resources/app/herdr-core/herdr-core.json',
     'Adea/Resources/app/managed-pi/managed-pi-1.archive',
   ]
   const installerEntries = [
@@ -1100,7 +1102,8 @@ test('installer orchestration binds the installed Linux bytes and renderer recei
     'Adea/Resources/build.json',
     'Adea/Resources/app/client/index.html',
     'Adea/Resources/app/client/adea-desktop-target.json',
-    'Adea/Resources/app/dev-runtime-sidecar/entry.js',
+    'Adea/Resources/app/herdr-core/herdr-core',
+    'Adea/Resources/app/herdr-core/herdr-core.json',
     'Adea/Resources/app/managed-pi/managed-pi-1.archive',
   ]
   const processEnv = {

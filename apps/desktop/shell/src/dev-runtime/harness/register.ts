@@ -143,6 +143,14 @@ export type HarnessRuntimeInput = {
    */
   observeTerminalExit?: TerminalExitSubscription
   /**
+   * Program-REPORTED status (OSC 7501) of terminals. The register moves a
+   * bound run's state only from what the program itself reported; nothing is
+   * inferred from output, and a run that ended is never reopened.
+   */
+  observeTerminalStatus?: TerminalStatusSubscription
+  /** The last report of one terminal, so a run bound after the program reported still sees it. */
+  readTerminalStatus?: (terminalId: string) => TerminalStatusNotice | undefined
+  /**
    * ADR 0012 workspace memory: compiles the bounded launch preamble for ONE
    * workspace's active entries (undefined when injection is off or there is
    * nothing to inject). The launch transaction always passes the session's
@@ -199,6 +207,18 @@ type TerminalExitNotice = Readonly<{
   generation: number
   exitCode: number | null
 }>
+
+type TerminalStatusNotice = Readonly<{
+  terminalId: string
+  generation: number
+  status: Readonly<{
+    state: 'idle' | 'working' | 'done' | 'blocked' | 'error'
+    kind?: 'permission' | 'question' | 'auth'
+    message?: string
+  }>
+}>
+
+type TerminalStatusSubscription = (cb: (notice: TerminalStatusNotice) => void) => () => void
 
 type TerminalExitSubscription = (cb: (notice: TerminalExitNotice) => void) => () => void
 
@@ -867,6 +887,87 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
   }
 
   /**
+   * Maps a program-reported OSC 7501 state onto the bound run: working →
+   * working, idle/done → awaiting_input, blocked(permission) →
+   * awaiting_approval, other blocked → awaiting_input. `error` is the
+   * program's own report of a problem, not an end of the run, so it moves
+   * nothing; the run ends only through the observed exit. A report that is not
+   * a legal edge from the run's current state, or that names another
+   * generation, is ignored.
+   */
+  function observeBoundRunStatus(run: HarnessRun, session: RuntimeSession): void {
+    if (!input.observeTerminalStatus || run.terminalId === undefined) return
+    const apply = (notice: TerminalStatusNotice): void => {
+      if (notice.terminalId !== run.terminalId) return
+      if (notice.generation !== run.terminalGeneration) return
+      const current = runs.get(run.id)
+      if (!current || RUN_TERMINAL_STATES.includes(current.state)) {
+        unsubscribeStatus()
+        return
+      }
+      const { state, kind } = notice.status
+      const desired: HarnessRunState | undefined =
+        state === 'working'
+          ? 'working'
+          : state === 'idle' || state === 'done'
+            ? 'awaiting_input'
+            : state === 'blocked'
+              ? kind === 'permission'
+                ? 'awaiting_approval'
+                : 'awaiting_input'
+              : undefined
+      if (!desired || desired === current.state || !canTransitionRun(current.state, desired)) return
+      const detail = `program reported ${state}${kind ? ` (${kind})` : ''} over OSC 7501`
+      let next: HarnessRun
+      try {
+        next = runs.observe({
+          runId: run.id,
+          to: desired,
+          source: 'terminal_fallback',
+          observedAt: iso(),
+          detail,
+        })
+      } catch {
+        return // an illegal edge can no longer be applied; the record stays truthful
+      }
+      const live = input.resolveSession(session.id) ?? session
+      const eventKind = runEventKind(desired)
+      if (eventKind) {
+        appendEventFact({
+          session: live,
+          harnessRunId: run.id,
+          kind: eventKind,
+          payload: {
+            harnessRunId: run.id,
+            from: current.state,
+            to: desired,
+            source: 'terminal_fallback',
+            reported: state,
+            ...(kind ? { reportedKind: kind } : {}),
+            ...(notice.status.message ? { reportedMessage: notice.status.message } : {}),
+          },
+          sourceEventId: `host:run-status:${run.id}:${next.version}:${desired}`,
+        })
+      }
+      publish('run.status', {
+        harnessRunId: run.id,
+        runtimeSessionId: session.id,
+        from: current.state,
+        to: desired,
+      })
+    }
+    const unsubscribeStatus = input.observeTerminalStatus(apply)
+    const reported = input.readTerminalStatus?.(run.terminalId)
+    if (reported) apply(reported)
+    // The subscription ends with the terminal's process.
+    const unsubscribeExit = input.observeTerminalExit?.((exit: TerminalExitNotice) => {
+      if (exit.terminalId !== run.terminalId) return
+      unsubscribeStatus()
+      unsubscribeExit?.()
+    })
+  }
+
+  /**
    * ADR 0012: the launch's memory preamble for the session's own workspace
    * (`session.scope.workspaceId`, which the register already proved equals
    * the authenticated scope) — never another workspace's entries. A store
@@ -973,7 +1074,10 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       generation: 1,
     })
     runs.append(run)
-    if (spawned) observeBoundRunExit(run, params.session)
+    if (spawned) {
+      observeBoundRunExit(run, params.session)
+      observeBoundRunStatus(run, params.session)
+    }
     const nextSession = applySession(params.session, {
       activeHarnessRunId: run.id,
       lifecycle: 'active',

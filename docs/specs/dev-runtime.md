@@ -4119,202 +4119,115 @@ is added. The integration handoff lists the shared aggregation conflicts in
 
 ## Terminal protocol
 
-### PTY adapter
+### Terminal backend: Herdr Core
 
-The adapter uses Bun 1.4 as an execution-runtime API and emits `Uint8Array`;
-this does not alter ADR 0008's Vite/Rolldown application build path. Host code
-MUST NOT decode before storage or transport. Tests cover fragmented and invalid UTF-8 plus a data callback that
-fires before the process wrapper assignment. Renderer decoding is incremental
-and preserves split code points without replacing source bytes.
+Every terminal runs in Herdr Core (`hc`), pinned in
+`apps/desktop/shell/src/herdr-core/pin.json` (release version, protocol
+generation, and the per-platform archive SHA-256). Core is the sole terminal
+backend: there is no second PTY implementation, no detached Adea sidecar, and no
+fallback. The build stages the pinned release archive after verifying its
+digest and records the extracted binary's SHA-256 next to it
+(`Resources/app/herdr-core/herdr-core.json`); the app refuses a binary whose
+digest or version differs, and the release-payload verifiers require both files.
 
-Spawn takes validated `argv`, `cwd`, dimensions, and sanitized environment.
-The adapter exposes byte output, write, resize, signal, exit, and capability.
-Unsupported platforms return `unsupported_capability`; no silent library or
-shell fallback is selected.
+The app talks to Core through one connection in its own Core session (`adea`):
+`herdr-core connect` carries JSON-RPC over stdio and starts the core if none is
+running. After `hello` the connection switches to Core's framed mode
+(`[channel u32][kind u8][len u32][payload]`, 16 MiB maximum payload; channel 0
+is JSON-RPC, other channels carry attached terminals and the event stream). On
+connect the app checks the protocol generation, the exact pinned version, that
+every method Adea calls is present, and that framed streams and attach are
+offered; anything else is a typed `incompatible` that leaves the terminal lane
+unavailable (not retried). A missing binary is likewise permanent
+(`binary_missing`); a dropped connection reconnects with backoff (500 ms
+doubling to 8 s) and rebuilds its terminal mirror from a fresh snapshot, then
+applies events after the snapshot sequence. The raw Core API is never exposed
+to renderer code: the renderer sees only the `dev.terminal.*` operations and
+`terminal-bytes-v1` streams below, each authorized and scope-bound by the Dev
+Runtime.
 
-### Output and replay
+Core owns the PTYs, programs, screens, scrollback and process recovery. Adea
+owns what Core does not know: the account/workspace/runtime-node scope, the
+runtime session and worktree a terminal belongs to, and the
+`(terminalId, generation)` identity the rest of the Dev Runtime binds to. That
+binding lives in the terminal's Core labels (`adea.account`, `adea.workspace`,
+`adea.node`, `adea.session`, `adea.worktree`, `adea.process`, `adea.profile`,
+`adea.generation`, `adea.pid`) and its Core name (the terminal UUID without
+hyphens), so it survives an app restart: a terminal found in Core is visible
+only to the scope whose labels it carries, and is never visible to another
+workspace on the same machine. Core is not a sandbox; path validation,
+authorization and credential handling remain Dev Runtime responsibilities.
+
+**Generation.** A terminal's generation increases when Core gives it a
+different program: a kept terminal whose program died is replaced by a fresh
+shell, and Adea sees a different pid than it last recorded (in memory, or in
+`adea.pid` when the replacement happened while Adea was closed). The new
+generation is persisted in `adea.generation`, streams and write grants of the
+old generation end with `stale_generation`, and the old program is never
+presented as surviving. An app restart, a closed window, or a Core server
+restart does not change the generation: Core keeps programs in holder processes,
+so they outlive both the app and the Core server. A reboot or a killed holder
+ends the program; Core's recovery then starts a new shell, which is a new
+generation.
+
+### Output
 
 ```ts
-type TerminalChunk = {
-  terminalId: string
-  generation: number
-  seq: string
-  emittedAt: string
-  bytes: Uint8Array
-}
+type TerminalChunk = { terminalId: string; generation: number; seq: string; bytes: Uint8Array }
 ```
 
-`TerminalChunk` is an in-memory/stream value, not JSON. Durable sidecar history
-stores the same bytes in a versioned length-prefixed binary segment with
-terminal ID/generation/sequence/timestamp metadata and a segment checksum;
-indexes store offsets and lengths, never base64 payloads. Replay reads raw bytes
-into `data` frames, preserving every value including invalid UTF-8.
+A read stream starts with Core's first paint (the screen as it stands) and then
+carries the program's raw bytes, untouched and unsplit by Adea, so invalid UTF-8
+survives. `seq` counts chunks of one read session from `0` at the first paint;
+it is not a byte offset and is not stable across sessions. Core cannot replay
+from a cursor, so an attach whose `fromSequence` is not `0` receives
+`resync { reason: 'checkpoint_required', checkpointSequence: '0' }` and the
+stream closes with `backpressure`: the client restarts from the first paint.
+Core's credit-based flow control paces a slow viewer (256 KiB initial window,
+replenished by the app as bytes are consumed); output is never dropped to catch
+a viewer up. The history the product searches (`dev.terminal.search`) is the
+screen and scrollback Core retains, read through `terminal.read`.
+`dev.terminal.checkpoint` and `dev.terminal.historyDelete` are not served
+(typed unavailable): Adea keeps no terminal history of its own.
 
-Defaults:
+The host emits a canonical heartbeat on each read stream every 15 seconds,
+carrying the latest chunk sequence (the empty-stream anchor is `0`) and only
+while the terminal's generation is current. A read-grant client sends only ACK
+frames and MUST NOT send heartbeat frames. The generic 30-second SSE keepalive
+is not terminal liveness.
 
-- maximum source chunk before splitting: 64 KiB;
-- memory ring: 4 MiB and 10,000 chunks/session, whichever comes first;
-- durable terminal data: 256 MiB/session and 2 GiB/workspace, oldest eligible
-  session first after retention protection; 4,096 sealed segments/session;
-- subscribers: 8/session;
-- queued input: 1 MiB/session, then reject with `backpressure`;
-- per-subscriber high-water: 1 MiB; a slow subscriber receives
-  `resync_required` and the newest checkpoint;
-- heartbeat every 15 seconds; unhealthy after 45 seconds;
-- reconnect backoff: 250 ms exponential with jitter, capped at 30 seconds;
-- checkpoint at most every 5 seconds and at least every 1 MiB while active;
-- owner-only directories/files, atomic metadata/checkpoint rename, checksum,
-  quarantine on corruption.
+### Input and signals
 
-For `terminal-bytes-v1` read streams, the host emits a canonical heartbeat only
-after the authenticated sidecar answers a current terminal snapshot probe for
-the same terminal generation. At most one probe may be outstanding per read
-stream; close, resync, exit, generation change, sidecar disconnect, and runtime
-disposal cancel its timer. The heartbeat cursor is the latest output chunk
-sequence (the empty-stream anchor is `0`); it is not a byte offset and does not
-claim that the PTY process is healthy. A read-grant client receives these host
-heartbeats and sends only ACK frames; it MUST NOT send heartbeat frames on the
-read grant. The generic 30-second SSE keepalive is not terminal liveness.
+Core accepts input only through an attached viewer channel. The backend writes
+through the newest attached viewer, or through a silent, drained attach it opens
+for the purpose, so prompt delivery works with no window open. Every write is
+fenced by the terminal's input authority (one writer at a time; a displaced
+writer's later chunks are inert). `interrupt` presses the program's stop key;
+`terminate` and `kill` both end the program with Core's escalation. Core has
+no per-signal delivery, so the contract's finer signals map to those two.
 
-Attach supplies `sinceSeq`. Covered data replays exactly once in order. When
-the memory ring cannot cover `sinceSeq`, a contiguous durable checkpoint chain
-that bridges the gap to the ring replays seamlessly (also exactly once, in
-order, with subscriber flow-control credit intact); a span that exists nowhere
-— retention-pruned or quarantined segments included — never replays partially:
-the reply is a resync anchored at the oldest covered sequence, deterministically
-derived from live coverage, and the same anchor on every retry. Backpressure
-never blocks draining the PTY itself.
+### Launching harnesses and credentials
 
-The anchor rule covers live streams too: a subscriber that crosses the
-per-subscriber high-water mid-stream — or whose cursor the ring has pruned
-past — receives a `resync` notice on its live connection (sidecar control
-frame `resync { terminalId, subscriberId, checkpointSequence }`; shell stream
-frame `resync { reason: 'checkpoint_required', checkpointSequence }`), routed
-to the connection that owns the subscriber, sequenced after the last chunk
-that subscriber received, and emitted exactly once per gap (the subscriber is
-latched until it re-attaches, so fresh credit or new output never produces
-duplicate resync storms). The notice is an optimization hint, not a
-correctness dependency: it never fabricates bytes, and a client that misses it
-still recovers through the durable replay contract above — its next attach
-resolves coverage or returns the current anchor exactly as attach time does.
-Pinned by `apps/desktop/tests/terminal-manager.test.ts`,
-`apps/desktop/tests/terminal-sidecar.test.ts`, and
-`apps/desktop/tests/terminal-channel.test.ts`.
+A harness launched into a terminal is started by Core with the host-resolved
+executable identity as argv in the authorized worktree root; renderer input
+never contributes argv. Core persists the `env` a terminal is started with in
+its own state (to restart it), so **no credential travels in `env`**: a launch
+that carries a provider key starts a minimal launcher that reads the value from
+an owner-only (mode 600) FIFO under the runtime root, exports it, and `exec`s
+the harness. Core's recorded argv holds only the FIFO path, the variable name
+and the executable. Delivery has a 10-second timeout. This uses `mkfifo` and
+`/bin/sh`, so it is not available on Windows yet.
 
-### Checkpoint retention and GC
-
-The durable budgets are enforced by explicit GC at durable-write time, not
-passive growth. After each atomic segment commit the sink runs one retention
-pass: the per-session budget (256 MiB) and the sealed-segment count cap
-(4,096/session, the M12 initial default — the byte cap cannot see degenerate
-tiny-segment accumulation) evict the oldest sealed segments first, and the
-per-scope budget (2 GiB/workspace) evicts the oldest eligible session whole
-after retention protection. Caps are named constants exported for tests; a
-tightening is allowed, a relaxation requires a spec change.
-
-Eviction preserves the replay contract by construction. Sealed segments
-partition a contiguous sequence range, eviction is oldest-first only, and the
-newest surviving sealed segment is never removed, so the chain stays
-contiguous from its oldest surviving segment forward; a span retention pruned
-resolves through the deterministic resync above — the same anchor on every
-retry — never a partial replay. A live replay window is protected: the
-sidecar reserves the bridge span from `sinceSeq` while a durable bridge
-replay is delivering, and a segment covering a live reservation (and
-everything newer) is never evicted; eviction is oldest-first or nothing, so
-a fully protected scope may stay over budget truthfully instead of breaking
-a window.
-
-Deletion is atomic per segment — re-prove containment in the session
-directory, rename to a same-directory tombstone, then unlink — so a crash
-between rename and unlink leaves a swept tombstone, never a half-visible
-segment, and quarantined bytes under the session's `corrupt/` directory are
-never GC'd (corruption recovery keeps its raw evidence). Pinned by
-`apps/desktop/tests/terminal-retention.test.ts`.
-
-### Sidecar transport writes
-
-The framed unix-socket stream between the shell and the sidecar is a byte
-stream: the framing tolerates no lost, duplicated, or reordered byte. Bun unix
-`write()` accepts only what fits the kernel send buffer and silently discards
-the remainder (it does not queue it), and `socket.buffered` is unusable on
-unix sockets — a fire-and-forget write path therefore loses every burst larger
-than the buffer and misaligns the framed stream (the M12 packaged evidence
-lane reproduced this: 19,838 of 20,000 framed writes lost). Both directions of
-the transport consequently write through one serialized, drain-aware pump per
-connection:
-
-- writes are FIFO and exactly-once. A write that is not fully accepted
-  requeues its unaccepted remainder and pauses until the socket reports
-  `drain`, with a bounded polling fallback so a missed wakeup can never stall
-  the stream;
-- an idle socket writes through synchronously: keystroke-sized interactive
-  traffic takes no queueing path and its latency is unchanged;
-- the pending queue is bounded (8 MiB per connection by default; the kernel
-  send buffer is additional). Exhaustion is explicit, never a silent
-  mid-stream drop — that would corrupt the framing: the writer stops
-  accepting, reports `queue_overflow`, and closes the connection so the peer
-  sees a clean close and can reconnect and resync from durable history;
-- the wire format is unchanged. This is write scheduling, not framing;
-  existing clients and hosts interoperate byte for byte.
-
-Regression coverage (zero loss, exact order under multi-megabyte floods on the
-real socket pair, on both the dev and packaged entries, plus the explicit
-overflow behavior) is pinned by
-`apps/desktop/tests/terminal-transport-backpressure.test.ts`.
-
-### Sidecar adoption
-
-The sidecar has an owner-only endpoint file containing protocol version,
-executable identity, PID/start identity, and an endpoint credential. Adoption
-requires credential authentication, expected signed/bundled executable,
-protocol compatibility, account/workspace/node binding, nonce freshness, and
-session generation. A PID/port file alone grants nothing.
-
-Version handshake chooses exactly one:
-
-- `adopt` for compatible versions;
-- `drain_upgrade` for a compatible migration, retaining current sessions until
-  detached/exited;
-- `incompatible` with user remediation.
-
-The shell's terminal lane adopts its sidecar through one typed seam
-(`adoptShellTerminalSidecar` in
-`apps/desktop/shell/src/bun/boot-supervision.ts`, plan in
-`boot-sidecar-plan.ts`). A packaged boot's spawn belongs to the supervision
-engine: the packaged manifest's sidecar command (the bundled Bun runtime
-executing the bundled entry) is the engine adapter's argv, so the launch
-journal records it for the next boot's reconcile, and the adoption verdict is
-the engine's `evaluateAdoption` (name-and-major against the wire protocol).
-A repo dev run keeps the dev fallback — the source-tree entry on the repo
-toolchain in a positive-allowlist environment. A packaged boot never falls
-back to a dev spawn: an unresolvable packaged command leaves the terminal
-lane typed-unavailable, truthfully.
-
-Restart loops allow 5 failures in 10 minutes, then stop and surface
-`crash_loop`. Window/app close detaches; explicit termination signals only the
-owned process group after start-identity recheck.
-
-Entry-side ownership belt (test-infra hardening): a boot on a data dir whose
-endpoint record names a live process with the same executable identity and a
-matching `ps` start identity supersedes that predecessor — SIGTERM, bounded
-grace, then SIGKILL — before binding, and unlinks the stale endpoint and
-socket. A record naming a dead, recycled, or replaced process is unlinked and
-never signalled. A signalled entry force-exits if its graceful checkpoint
-flush exceeds a bounded grace (segment writes are atomic), and a live entry
-whose endpoint file disappears (data dir removed under it — the unrecoverable
-case: no future adoption can target it, and production cleanup never deletes
-a live sidecar's data location) exits through the same graceful path, so a
-leaked lane cannot park an unadoptable process — and its PTY children —
-behind the test runner's end-of-run child reaping. The packaged macOS test
-lanes rely on this belt: `bun test` runs every file on one shared thread, so
-a real-process lane must bound its own readiness windows and never leave its
-child behind.
+OSC sequences in the stream are unauthenticated hints from the program. The
+renderer ignores OSC 52 (a program may not write the clipboard); cwd and
+prompt-marker hints only improve display and never carry authority. Agent
+status comes from OSC 7501 as reported by Core, never from guessed output.
 
 ### Local stack supervision
 
 The desktop shell is the one supervisor for the bundled local stack (M10
 #185): Control Plane, managed Pi, optional Cortana, local drivers, and the
-Dev Runtime sidecar all register with the lifecycle below; M12 adapters never
+and local drivers register with the lifecycle below; M12 adapters never
 supervise their own processes and M12 adds no second supervisor. The
 bundled **component manifest** records, per component, the exact product
 version, platform/architecture, artifact digest and signature, app-version
@@ -4371,7 +4284,7 @@ Supervision rules:
   components (Cortana) may fail or be removed without breaking it;
 - the registration protocol handshake chooses exactly `adopt`,
   `drain_upgrade` (same major version drift; current sessions are retained
-  until detached), or `sidecar_incompatible`; there is no PID/port adoption
+  until detached), or `incompatible`; there is no PID/port adoption
   fallback;
 - launch/exit records persist owner-only under the supervisor's data
   location; corrupt or torn lines are quarantined with raw bytes retained,
@@ -4437,7 +4350,7 @@ absent-manifest truthfulness, fail-closed install-resolution failures).
 The boot reconciles. After the composition holds the engine, the shell entry
 reconciles the durable launch journal (`reconcileSupervisionAtBoot` in
 `apps/desktop/shell/src/bun/boot-supervision.ts`, serialized across
-recompositions): a sidecar launch persisted by a previous app run is ADOPTED
+recompositions): a component launch persisted by a previous app run is ADOPTED
 through the full ownership re-proof — PID start identity, executable
 identity, and the observable process group, never clobbering a launch the
 engine already owns — or journaled as an unadoptable expected exit so no
@@ -5136,8 +5049,8 @@ second answers `get` for the bound host only, from child-only
 `ADEA_GIT_CONNECTION_*` variables; `gh` children receive `GH_TOKEN`
 (`GH_ENTERPRISE_TOKEN` + `GH_HOST` for an enterprise host) and `glab` children
 `GITLAB_TOKEN` + `GITLAB_HOST`, keyed by each argv's `--hostname`. Harness
-launches deliver the profile's key through the terminal sidecar's
-launch-credential allowlist (see the launch transaction below). The repo
+launches deliver the profile's key through the terminal runtime's
+owner-only launch pipe and credential allowlist (see the launch transaction below). The repo
 registry's offline-safe `ls-remote` probe and ACP lane spawns stay on the
 device default in this slice.
 
@@ -5901,11 +5814,12 @@ Launch transaction:
 3. idempotently create/attach the canonical `RuntimeSession` and acquire leases;
 4. wait for authenticated shell readiness;
 5. launch argv/cwd/sanitized environment; a bound harness account adds its
-   one provider key (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, the sidecar's
-   launch-credential allowlist — any other key is refused before spawn) read
-   from the vault at this step only, and `run.created` records
+   one provider key (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, the launch-
+   credential allowlist — any other key is refused before spawn) read from the
+   vault at this step only and handed to the harness through an owner-only
+   pipe, never through Core's persisted `env`, and `run.created` records
    `accountConnection` plus `accountProfileId`/`accountProfileVersion`,
-   never the secret. A sidecar older than protocol 1.1 refuses the launch
+   never the secret. A platform with no launch pipe refuses the launch
    (`spawn_failed`) rather than dropping the credential;
 6. attach native/ACP, else authenticated hook, else mark terminal fallback;
 7. compile the session workspace's memory preamble (ADR 0012) and deliver it
@@ -5930,9 +5844,9 @@ the spawn and the process; the harness register only binds and observes:
 
 - **Spawn** happens at launch step 5, BEFORE the run record and its
   `run.starting` fact exist: the terminal runtime's harness spawn seam creates
-  a NEW terminal bound to the session — the same sidecar `terminal.create`
+  a NEW terminal bound to the session — the same Core terminal-create
   path, worktree-resolved cwd, registry and input-authority registration as
-  `dev.terminal.create` — whose PTY child is the host-resolved installation
+  `dev.terminal.create` — whose process is the host-resolved installation
   executable identity alone (`argv[0]` with no extra arguments; never
   renderer-supplied argv, never shell interpolation). The spawned harness is
   therefore a first-class terminal process: listed by `dev.terminal.list`,
@@ -5947,8 +5861,8 @@ the spawn and the process; the harness register only binds and observes:
   with no terminal runtime refuses `capability_unavailable` before any
   record exists. The launch remains idempotent: a repeat launch of the same
   installation/profile returns the live run and spawns nothing.
-- **Exit observation** derives later run status ONLY from sidecar-OBSERVED
-  terminations (the exited notice). The first notice naming the bound
+- **Exit observation** derives later run status ONLY from Core-OBSERVED
+  terminations (the finished event). The first notice naming the bound
   terminal is the consumed observation — a terminal exits exactly once;
   notices for other terminals never move the run or consume the
   subscription, and a notice carrying a foreign generation is consumed
@@ -8387,7 +8301,7 @@ Required adversarial cases include:
 - cookie partial failure and secret logging;
 - malicious PR/check/issue and plugin/theme manifests;
 - disk full, permission loss, watcher overflow, runtime disconnect/revoke,
-  sidecar incompatibility/crash loop, sleep/wake, app update/rollback.
+  Core incompatibility/crash loop, sleep/wake, app update/rollback.
 
 ## Consolidated limits registry
 
@@ -8447,7 +8361,7 @@ ADR waiver changes them:
 
 ## Compatibility, migrations, and waivers
 
-- Wire, durable-record, layout, appearance, sidecar, hook, and checkpoint formats
+- Wire, durable-record, layout, appearance, Core protocol, hook, and checkpoint formats
   each carry an independent integer version. A decoder accepts only versions it
   names; new optional fields require backward tests, while removed/renamed or
   semantic fields require a new version and migration.
@@ -8455,9 +8369,10 @@ ADR waiver changes them:
   retain the original record until the migrated replacement commits. Failure
   returns `corrupt_state`/`unsupported_version` plus export/reset remediation;
   it never silently rewrites or deletes the input.
-- Sidecar protocol compatibility is an explicit matrix in the packaged app.
-  Compatible old sessions drain; incompatible versions return
-  `sidecar_incompatible`; no PID/port adoption fallback exists.
+- Core compatibility is the pinned release: the app checks the exact version,
+  protocol generation and required methods on every connect. A Core outside
+  the pin is refused as `incompatible`; terminals it holds are untouched. No
+  PID/port adoption fallback exists.
 - Runtime-node or credential rotation invalidates channels/tokens but not durable
   user data. Reconnect reauthorizes and resynchronizes by cursor/generation.
 - A limit, performance, or platform waiver requires an owner-accepted issue and
@@ -8478,9 +8393,9 @@ Required layers:
 1. decoder/property tests for IDs, envelopes, versions, paths, state machines;
 2. pure reducer tests for layout, status, event precedence, plans;
 3. host unit tests with injected filesystem/process/network clocks;
-4. disposable-repo and fake-PTY integration tests;
-5. packaged macOS tests for M10 channel authorization, real Bun PTY, CEF/CDP,
-   sidecar adoption/update;
+4. disposable-repo and real-Core integration tests;
+5. packaged macOS tests for M10 channel authorization, real Herdr Core terminals, CEF/CDP,
+   Core start, reconnect and update;
 6. Playwright owner journey across 320/768/1280/1920 px and 80/100/200% zoom;
 7. WCAG 2.2 AA keyboard, screen-reader, focus, separator, reduced-motion and
    reduced-transparency checks;
@@ -8500,45 +8415,27 @@ settled frame; baseline regeneration stays a single owner-run pass on the
 final merged tree.
 
 `test:packaged` is the packaged macOS evidence lane: it builds the
-Electrobun `.app` (including the **bundled terminal sidecar component**,
-staged by the packaging lane at `Contents/Resources/app/dev-runtime-sidecar/`
-from the same source entry), then runs the packaged proof suite against the
+Electrobun `.app` (including the **bundled pinned Herdr Core**, staged by the
+packaging lane at `Contents/Resources/app/herdr-core/` from the checksum-
+verified release archive), then runs the packaged proof suite against the
 real bundled layout and retains one JSON artifact per proof under
 git-ignored `artifacts/packaged/`:
 
 1. **Install-location resolution + supervision proofs** (`supervision-smoke`):
    every packaged component's manifest label resolves inside the `.app` with
-   its real SHA-256 digest (the sidecar on the bundled Bun runtime
-   `Contents/MacOS/bun`, the launcher resolution-only), the four
-   supervision proofs run with the sidecar launched from the bundled layout,
-   and proof 0 additionally exercises the production composition path: the
-   shell entry's own manifest loader (`loadPackagedManifestForEntry`) must
-   resolve the same components with the same digests from the bundled entry
-   directory, so the install-location proofs run against the exact boot path
-   the shipped composition is fed from. A missing bundle is a labeled dev
-   fallback, never packaged evidence.
-2. **Terminal replay across a host restart** (`packaged-terminal-smoke`): a
-   packaged sidecar boot, a separate host process creating a real PTY
-   session with a durable checkpoint history exceeding the memory ring
-   (eviction), the host exiting, and a fresh host re-adopting the same live
-   sidecar — durable search serves the new host, the ring replays its
-   covered window exactly once in order, and live delivery continues.
-   The flood's durable total is read from the session's checksummed
-   segment files, not summed from checkpoint footers: the sink auto-flushes
-   its open buffer every `checkpointIntervalBytes` (1 MiB), so most of the
-   flood never passes through a host-visible footer. The below-ring
-   durable-bridge replay is proven on this lane: an attach at `sinceSeq 0`
-   (strictly beyond the 4 MiB memory ring) is served by the durable
-   checkpoints bridging `[0, ringOldest)` plus the whole live ring —
-   exactly once, contiguous, in order, byte-faithful — and after a seeded,
-   bounded retention-GC eviction (`evictOldestSealedSegments`, the same GC
-   the write-time pass runs) removes the bridge floor, the same attach
-   resyncs to the deterministic live-ring anchor, the SAME anchor on every
-   retry, with zero data frames — never a partial replay. The historical
-   socket write-drop defect it was once blocked on is fixed by the
-   serialized drain-aware writer (the "Sidecar transport writes"
-   contract); the `packaged-transport-defect-probe` stays only as a
-   finding recorder.
+   its real SHA-256 digest (the launcher resolution-only, managed Pi by its
+   data-dir label), and proof 0 additionally exercises the production
+   composition path: the shell entry's own manifest loader
+   (`loadPackagedManifestForEntry`) must resolve the same components with the
+   same digests from the bundled entry directory. A missing bundle is a
+   labeled dev fallback, never packaged evidence.
+2. **Terminals on the bundled Core** (`packaged-terminal-smoke`): the bundled
+   binary passes the app's provenance and compatibility checks and runs a
+   real terminal through the production backend; the terminal survives the
+   app connection dropping and is re-found by its own scope only, repaints
+   its earlier output on reattach, and — when its program is killed — is
+   replaced by a fresh shell under a new generation. Startup, create, first
+   paint, input-to-output and recovery times are retained as evidence.
 3. **Worktree digest containment** (`packaged-worktree-smoke`): worktree
    creation through the production registrar over the M10 gate, dependency-
    template promotion and per-file CoW materialization into a registrar-
@@ -8605,6 +8502,21 @@ explicit spawn timeout for the same reason.
 Post-baseline contract changes are recorded here so issue mirrors and audits
 can distinguish intentional spec evolution from drift:
 
+- **2026-11-01 — Terminals run on Herdr Core.** Herdr Core (pinned release,
+  bundled in the app) is the sole terminal backend. The Bun PTY adapter, the
+  detached terminal sidecar and its socket protocol and adoption, the memory
+  ring, durable checkpoints and retention, the shell-integration wrapper, and
+  the sidecar boot plan were removed with no compatibility layer; git history
+  is the recovery path. "Terminal protocol" is rewritten as the Core contract
+  (see "Terminal backend: Herdr Core"): terminals are bound to Adea scope by
+  Core labels and re-found after an app restart by their own scope only;
+  generation changes when Core gives a terminal a different program; reads
+  start from Core's first paint and cannot resume from a cursor; credentials
+  reach harnesses through an owner-only pipe because Core persists a
+  terminal's `env`. `dev.terminal.checkpoint` and `dev.terminal.historyDelete`
+  stay in the registry but are not served (typed unavailable) until a contract
+  revision removes them. Entries below that mention the sidecar, the ring, or
+  checkpoints describe the system as it was when they were written.
 - **2026-10-31 — Agent view and the Dev session surface.** Chat view is
   Agent view: its sidebar and Virtual's list only conversations (Octy first)
   and their right sidebar is the conversation's Threads. Projects, worktrees

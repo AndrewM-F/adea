@@ -6,7 +6,7 @@
 import type { CoreTransport } from './connection'
 
 /** The Core session Adea owns: separate terminals and state from a user's own `hc`. */
-export const ADEA_CORE_SESSION = 'adea'
+const ADEA_CORE_SESSION = 'adea'
 
 export function spawnCoreTransport(options: {
   binary: string

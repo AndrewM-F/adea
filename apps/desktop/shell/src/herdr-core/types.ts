@@ -5,7 +5,7 @@
 
 export const CORE_PROTOCOL_GENERATION = 1
 
-export type CoreInfo = Readonly<{ id: string; name: string }>
+type CoreInfo = Readonly<{ id: string; name: string }>
 
 export type HelloResult = Readonly<{
   core: CoreInfo
@@ -16,11 +16,11 @@ export type HelloResult = Readonly<{
   version: string
 }>
 
-export type TerminalState = 'live' | 'finished'
+type TerminalState = 'live' | 'finished'
 
-export type ProgramStatus = Readonly<{ state: string } & Record<string, unknown>>
+type ProgramStatus = Readonly<{ state: string } & Record<string, unknown>>
 
-export type Foreground = Readonly<{
+type Foreground = Readonly<{
   pid: number
   name: string
   argv: readonly string[]
@@ -51,35 +51,6 @@ export type CoreTerminal = Readonly<{
   status?: ProgramStatus | null
   title: string
   turn: number
-}>
-
-export type CoreMachine = Readonly<{
-  name: string
-  target?: string | null
-  via?: string | null
-  temporary?: boolean
-  state?: string
-  version?: string | null
-  error?: string | null
-}> &
-  Readonly<Record<string, unknown>>
-
-export type ExecResult = Readonly<{
-  exit_code: number | null
-  stdout: string
-  stderr: string
-}> &
-  Readonly<Record<string, unknown>>
-
-export type FileReadResult = Readonly<{ content: string }> & Readonly<Record<string, unknown>>
-
-export type ReadResult = Readonly<{ text: string }> & Readonly<Record<string, unknown>>
-
-/** `events.subscribe`'s reply: the matching terminals and where the stream begins. */
-export type SubscribeResult = Readonly<{
-  seq: number
-  terminals: readonly CoreTerminal[]
-  channel?: number
 }>
 
 export type CoreEvent =

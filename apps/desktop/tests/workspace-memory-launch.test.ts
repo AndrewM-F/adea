@@ -1,7 +1,7 @@
 // Workspace memory → harness launch acceptance (ADR 0012, "Memory").
 //
 // Wires the shared memory store into the real Dev Runtime composition (real
-// channel gate, in-process sidecar, fake PTY) and pins the launch contract:
+// channel gate, a real Herdr Core running a shell that records its input) and pins the launch contract:
 // the session workspace's ACTIVE entries compile newest first into one
 // bounded preamble that leads the initial prompt in ONE guarded delivery; the
 // disabled switch, an empty store, and pending proposals inject nothing;
@@ -10,7 +10,7 @@
 // `dev.memory.propose` lands session-scoped pending proposals, deny-by-default.
 import { describe, expect, test } from 'bun:test'
 import { createCipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -32,18 +32,7 @@ import {
 } from '../shell/src/dev-runtime/channel/identity'
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
-import {
-  connectSidecarClient,
-  type SidecarClient,
-} from '../shell/src/dev-runtime/terminal/sidecar/client'
-import {
-  createSidecarService,
-  newSidecarCredential,
-} from '../shell/src/dev-runtime/terminal/sidecar/service'
-import type { ByteDuplex } from '../shell/src/dev-runtime/terminal/sidecar/protocol'
-import { TERMINAL_LIMITS } from '../shell/src/dev-runtime/terminal/limits'
-import { createFakePtyAdapter } from './fixtures/fake-pty'
-import { createLoopbackPair } from './fixtures/loopback-duplex'
+import { startTestCore, writeStdinRecorder, type TestCore } from './fixtures/real-core'
 import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 import { createMemoryStore, type MemoryStore } from '../shell/src/memory/store'
@@ -74,6 +63,7 @@ const SESSION = {
 }
 
 const PINNED_ARCHIVE = new TextEncoder().encode('adea-managed-pi-placeholder-archive-v1')
+const WORKTREE_ROOT = join(tmpdir(), 'adea-memory-worktree')
 const WORKTREE_ID = '00000000-0000-4000-8000-0000000000bb'
 const PROJECT_ID = '00000000-0000-4000-8000-0000000000aa'
 const REPO_ID = '00000000-0000-4000-8000-0000000000ab'
@@ -95,7 +85,7 @@ const fakeWorktreeService = {
     scope,
     projectId: PROJECT_ID,
     repoId: REPO_ID,
-    canonicalRoot: '/tmp/adea-memory-worktree',
+    canonicalRoot: WORKTREE_ROOT,
     rootIdentity: { device: '1', inode: '2', mtimeNs: '3', size: '4' },
     generation: 1,
     lifecycle: 'ready',
@@ -132,27 +122,9 @@ async function boot() {
   })
   await identity.bind({ session: SESSION, claimed: SCOPE_A })
 
-  const credential = newSidecarCredential()
-  const fake = createFakePtyAdapter()
-  const service = createSidecarService({
-    runtimeRoot: join(dataDir, 'dev-runtime'),
-    ptyAdapter: fake.adapter,
-    sidecarVersion: '1.0.0-test',
-    credential,
-    executableIdentity: 'sidecar@memory-test',
-    pidStartIdentity: 'memory-test-identity',
-    managerLimits: { ...TERMINAL_LIMITS, ringMaxBytes: 65_536, subscriberHighWaterBytes: 1024 },
-  })
-  const [clientSide, serverSide]: [ByteDuplex, ByteDuplex] = createLoopbackPair()
-  service.handleConnection(serverSide)
-  const connected = await connectSidecarClient({
-    duplex: clientSide,
-    scope: SCOPE_A,
-    credential: Buffer.from(credential).toString('base64url'),
-    nonce: randomUUID(),
-  })
-  if (!connected.ok) throw new Error('sidecar connect failed')
-  const sidecar: SidecarClient = connected.client
+  mkdirSync(WORKTREE_ROOT, { recursive: true })
+  const recorder = writeStdinRecorder(dataDir)
+  const core: TestCore = await startTestCore({ shell: recorder.shell })
 
   // Deterministic clock: each memory write is one second newer.
   let clock = Date.parse('2026-10-01T00:00:00.000Z')
@@ -171,7 +143,7 @@ async function boot() {
     identity,
     approvalVerifier: createOwnerApprovalVerifier({ dataDir }),
     runtimeRoot: join(dataDir, 'dev-runtime', 'runtime'),
-    sidecar,
+    core: core.host,
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
@@ -188,7 +160,8 @@ async function boot() {
     host: (): DevRuntimeHost => host,
     memory: (): MemoryStore => memory,
     dataDir,
-    ptyProcesses: () => fake.processes,
+    stdinLog: recorder.log,
+    stop: () => core.stop(),
     async openChannel() {
       const handshakeReply = authority.handshake(
         {
@@ -287,6 +260,12 @@ async function sessionReady(shell: Shell, channel: Channel) {
       })
     )
   )
+  // The recording shell has put its terminal in raw mode once its log exists.
+  const deadline = Date.now() + 5_000
+  while (!existsSync(shell.stdinLog)) {
+    if (Date.now() > deadline) throw new Error('the recording shell never started')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
   return created
 }
 
@@ -313,10 +292,16 @@ async function launch(
   )
 }
 
-function ptyText(shell: Shell): string {
-  const processes = shell.ptyProcesses()
-  if (processes.length === 0) return ''
-  return Buffer.concat(processes[0]!.written.map((chunk) => Buffer.from(chunk))).toString('utf8')
+/** Everything the terminal's process received, once input has stopped arriving. */
+async function ptyText(shell: Shell): Promise<string> {
+  const read = () => (existsSync(shell.stdinLog) ? readFileSync(shell.stdinLog, 'utf8') : '')
+  let last = read()
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    const next = read()
+    if (next === last) return next
+    last = next
+  }
 }
 
 function hostEvents(shell: Shell, sessionId: string, prefix: string) {
@@ -343,7 +328,7 @@ describe('workspace memory launch injection (ADR 0012)', () => {
       const run = okValue(await launch(shell, channel, session, 'ship the change'))
       expect(run.diagnostics).toBeUndefined()
 
-      expect(ptyText(shell)).toBe(
+      expect(await ptyText(shell)).toBe(
         `${MEMORY_PREAMBLE_HEADER}\n- newest note\n- middle note\n  with a second line\n- oldest note\n\nship the change\n`
       )
       const delivered = hostEvents(shell, session.id, 'host:prompt:')
@@ -359,6 +344,7 @@ describe('workspace memory launch injection (ADR 0012)', () => {
       expect(serialized).not.toContain('foreign workspace note')
       expect(hostEvents(shell, session.id, 'host:memory:')).toHaveLength(0)
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
@@ -370,8 +356,9 @@ describe('workspace memory launch injection (ADR 0012)', () => {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
       okValue(await launch(shell, channel, session))
-      expect(ptyText(shell)).toBe(`${MEMORY_PREAMBLE_HEADER}\n- only memory\n`)
+      expect(await ptyText(shell)).toBe(`${MEMORY_PREAMBLE_HEADER}\n- only memory\n`)
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
@@ -383,7 +370,7 @@ describe('workspace memory launch injection (ADR 0012)', () => {
       const session = await sessionReady(shell, channel)
       // Empty store, no prompt: nothing at all reaches the PTY.
       const first = okValue(await launch(shell, channel, session))
-      expect(ptyText(shell)).toBe('')
+      expect(await ptyText(shell)).toBe('')
       expect(hostEvents(shell, session.id, 'host:prompt:')).toHaveLength(0)
       okValue(
         await channel.execute(
@@ -410,9 +397,10 @@ describe('workspace memory launch injection (ADR 0012)', () => {
           'prompt only'
         )
       )
-      expect(ptyText(shell)).toBe('prompt only\n')
+      expect(await ptyText(shell)).toBe('prompt only\n')
       expect(shell.memory().list(SCOPE_A.workspaceId).entries).toHaveLength(1)
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
@@ -450,13 +438,14 @@ describe('workspace memory launch injection (ADR 0012)', () => {
       expect(facts[0]).toMatchObject({ kind: 'capability.degraded' })
       expect(facts[0]!.payload).toMatchObject(diagnostic)
 
-      const text = ptyText(shell)
+      const text = await ptyText(shell)
       expect(new TextEncoder().encode(text).byteLength).toBeLessThan(16 * 1024 + 8)
       // Newest (9) first; the two oldest (0, 1) are the omitted ones.
       const order = [...text.matchAll(/^- (\d)x/gm)].map((match) => match[1])
       expect(order).toEqual(['9', '8', '7', '6', '5', '4', '3', '2'])
       expect(text.endsWith('\n\ngo\n')).toBe(true)
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
@@ -512,6 +501,7 @@ describe('dev.memory.propose (ADR 0012 agent proposals)', () => {
       // A pending proposal is not injected.
       expect(shell.memory().preamble(SCOPE_A.workspaceId)).toBeUndefined()
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
@@ -578,6 +568,7 @@ describe('dev.memory.propose (ADR 0012 agent proposals)', () => {
       expect(shell.memory().list(SCOPE_A.workspaceId).entries).toHaveLength(0)
       expect(shell.memory().list(OTHER_WORKSPACE).entries).toHaveLength(0)
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
@@ -596,6 +587,7 @@ describe('dev.memory.propose (ADR 0012 agent proposals)', () => {
         'limit_exceeded'
       )
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)

@@ -4,30 +4,21 @@
 // descriptor/listener/memory accumulation. Exits nonzero on the first failing
 // round, after writing its retained summary artifact.
 //
-// #538 extends the lane with parameterized durations and a real-sidecar
+// #538 extends the lane with parameterized durations and a real-Core
 // terminal phase:
 // - ADEA_DEV_RUNTIME_SOAK_DURATION_MS (0..86400000, default 0) bounds the
 //   whole lane by wall clock instead of round count. When set, the unit-suite
 //   phase uses at most a quarter of the budget (or its round cap) and the
-//   real-sidecar terminal soak receives the remaining wall clock through
+//   real-Core terminal soak receives the remaining wall clock through
 //   ADEA_DEV_RUNTIME_TERMINAL_SOAK_DURATION_MS.
-// - scripts/dev-runtime-terminal-soak.mjs drives PTY floods, checkpoint
-//   churn, resize storms, attach/detach churn, and crash/restart replay
-//   through the real sidecar process; see that file for its parameters.
+// - scripts/dev-runtime-terminal-soak.mjs drives output floods, resize storms,
+//   attach/detach churn, and Core/holder crashes through the pinned Core
+//   binary; see that file for its parameters.
 
 import { spawnSync } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 
 import { writeLaneSummary } from './dev-runtime-lane-report.mjs'
-import { createCheckpointSink } from '../apps/desktop/shell/src/dev-runtime/terminal/checkpoints.ts'
-import {
-  CHECKPOINT_RETENTION,
-  listSealedSegments,
-} from '../apps/desktop/shell/src/dev-runtime/terminal/retention.ts'
 import {
   createMetricsHistory,
   HISTORY_WINDOW_MS,
@@ -45,65 +36,6 @@ if (!Number.isInteger(rounds) || rounds < 1 || rounds > 1000) {
 if (!Number.isFinite(durationMs) || durationMs < 0 || durationMs > 86_400_000) {
   console.error('ADEA_DEV_RUNTIME_SOAK_DURATION_MS must be a number from 0 to 86400000')
   process.exit(2)
-}
-
-/** Terminal checkpoint retention at the REAL per-session cap: feed more than
- * 256 MiB through the production sink (real checksummed segments, atomic
- * renames, per-write retention passes) and measure what survived on disk —
- * the bound must hold in measured bytes, not just in named constants. */
-function probeCheckpointRetention() {
-  const probeStart = performance.now()
-  const runtimeRoot = mkdtempSync(join(tmpdir(), 'adea-soak-storage-'))
-  try {
-    const terminalId = randomUUID()
-    const sink = createCheckpointSink({ runtimeRoot, terminalId, generation: 1 })
-    const chunk = new Uint8Array(64 * 1024)
-    chunk.fill(0x5a)
-    const bytesToFeed = CHECKPOINT_RETENTION.maxBytesPerSession + 8 * 1024 * 1024
-    let fedBytes = 0
-    let seq = 0
-    while (fedBytes < bytesToFeed) {
-      seq += 1
-      sink.append({ seq: String(seq), emittedAt: new Date(1_000).toISOString(), bytes: chunk })
-      fedBytes += chunk.byteLength
-    }
-    const flushed = sink.checkpoint()
-    if (!flushed.ok) throw new Error(`checkpoint flush failed: ${flushed.error.message}`)
-    const segments = listSealedSegments(join(runtimeRoot, terminalId))
-    const bytesOnDisk = segments.reduce((total, segment) => total + segment.size, 0)
-    if (bytesOnDisk > CHECKPOINT_RETENTION.maxBytesPerSession)
-      throw new Error(
-        `checkpoint retention exceeded the ${CHECKPOINT_RETENTION.maxBytesPerSession}-byte session cap: ${bytesOnDisk} bytes on disk`
-      )
-    if (bytesOnDisk >= fedBytes)
-      throw new Error(
-        `checkpoint storage is not bounded: ${bytesOnDisk} bytes retained for ${fedBytes} bytes fed`
-      )
-    if (segments.length === 0 || sink.latestSequence() === '0')
-      throw new Error('retention left no durable anchor; replay would be empty')
-    const tail = sink.read(sink.latestSequence())
-    if (tail.length === 0) throw new Error('durable replay after retention returned no chunks')
-    console.log(
-      `soak storage probe passed: fed ${(fedBytes / 1024 / 1024).toFixed(0)}MiB through the ` +
-        `checkpoint sink, ${(bytesOnDisk / 1024 / 1024).toFixed(1)}MiB survived on disk ` +
-        `(${segments.length} segments, cap ${(
-          CHECKPOINT_RETENTION.maxBytesPerSession /
-          1024 /
-          1024
-        ).toFixed(0)}MiB), replay tail ${tail.length} chunks`
-    )
-    return {
-      capBytesPerSession: CHECKPOINT_RETENTION.maxBytesPerSession,
-      fedBytes,
-      bytesOnDiskAfter: bytesOnDisk,
-      retainedSegments: segments.length,
-      newestDurableSequence: sink.latestSequence(),
-      replayTailChunks: tail.length,
-      probeMs: Number((performance.now() - probeStart).toFixed(0)),
-    }
-  } finally {
-    rmSync(runtimeRoot, { recursive: true, force: true })
-  }
 }
 
 /** Metrics history bounds at the named constants: push one owner far past
@@ -172,10 +104,7 @@ const laneStarted = performance.now()
 let storage = {}
 let probeFailure = null
 try {
-  storage = {
-    checkpoint: probeCheckpointRetention(),
-    metrics: probeMetricsHistoryBound(),
-  }
+  storage = { metrics: probeMetricsHistoryBound() }
 } catch (error) {
   probeFailure = error instanceof Error ? error.message : String(error)
   console.error(`soak storage probe failed: ${probeFailure}`)
@@ -203,7 +132,7 @@ for (let round = 1; round <= rounds; round += 1) {
   }
 }
 
-// Real-sidecar terminal soak phase (#538). ADEA_DEV_RUNTIME_SOAK_SKIP_TERMINAL=1
+// Real-Core terminal soak phase (#538). ADEA_DEV_RUNTIME_SOAK_SKIP_TERMINAL=1
 // opts out for a unit-rounds-only run; the named lane still reports the skip.
 let terminalExitCode = 0
 let terminalSkipped = false

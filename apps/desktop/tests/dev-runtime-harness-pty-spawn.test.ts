@@ -4,7 +4,7 @@
 // intent spawns the host-resolved harness executable as the PTY child of a
 // NEW terminal bound to the runtime session (argv spawn pre-`starting`, the
 // terminal register's own spawn patterns), binds the run to the terminal
-// id/generation, and derives later status ONLY from sidecar-OBSERVED
+// id/generation, and derives later status ONLY from Core-OBSERVED
 // terminations:
 // - a spawn failure refuses the launch typed before any run record exists;
 // - an attachTerminal launch on a host without a terminal runtime refuses
@@ -14,12 +14,12 @@
 //   exit status), never overwrites a terminal state, and demotes an illegal
 //   edge to `disconnected` while preserving the observed code in the detail;
 // - a notice naming another terminal or generation never moves the run.
-// Full-stack tests run the real in-process sidecar over a fake PTY; the
-// register-level tests inject the exit subscription and the clock. No real
-// harness process is ever spawned.
+// Full-stack tests run a real Herdr Core and a real (stub) harness executable
+// that exits when told to; the register-level tests inject the exit
+// subscription and the clock. No real vendor harness is ever spawned.
 import { describe, expect, test } from 'bun:test'
 import { createCipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -47,18 +47,7 @@ import type {
   ManagedPiStatus,
 } from '../shell/src/dev-runtime/harness/managed-pi-driver'
 import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
-import {
-  connectSidecarClient,
-  type SidecarClient,
-} from '../shell/src/dev-runtime/terminal/sidecar/client'
-import {
-  createSidecarService,
-  newSidecarCredential,
-} from '../shell/src/dev-runtime/terminal/sidecar/service'
-import type { ByteDuplex } from '../shell/src/dev-runtime/terminal/sidecar/protocol'
-import { TERMINAL_LIMITS } from '../shell/src/dev-runtime/terminal/limits'
-import { createFakePtyAdapter } from './fixtures/fake-pty'
-import { createLoopbackPair } from './fixtures/loopback-duplex'
+import { startTestCore, type TestCore } from './fixtures/real-core'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 
 const SHELL_HOST = '127.0.0.1'
@@ -83,7 +72,7 @@ const DEFAULT_ARCHIVE = () => Promise.resolve(PINNED_ARCHIVE)
 const WORKTREE_ID = '00000000-0000-4000-8000-0000000000bb'
 const PROJECT_ID = '00000000-0000-4000-8000-0000000000aa'
 const REPO_ID = '00000000-0000-4000-8000-0000000000ab'
-const WORKTREE_ROOT = '/tmp/adea-pty-spawn-worktree'
+const WORKTREE_ROOT = join(tmpdir(), 'adea-pty-spawn-worktree')
 
 function fakeCloudVerifier(): DesktopIdentityVerifier {
   return {
@@ -110,14 +99,20 @@ const fakeWorktreeService = {
   }),
 } as unknown as WorktreeService
 
-/** Boots the full composition with a real in-process sidecar + fake PTY. */
-async function boot(options: { withSidecar?: boolean } = {}): Promise<{
+/** Boots the full composition on a real Herdr Core. */
+async function boot(options: { withCore?: boolean } = {}): Promise<{
   authority: ReturnType<typeof createChannelAuthority>
   host(): DevRuntimeHost
   dataDir: string
-  ptyProcesses(): ReturnType<typeof createFakePtyAdapter>['processes']
-  ptySpawnInputs(): ReturnType<typeof createFakePtyAdapter>['spawnInputs']
-  failNextSpawnWith(code: 'spawn_failed' | 'unsupported_capability', message: string): void
+  /** The Core terminals of this boot, newest state. */
+  coreTerminals(): Array<{ address: string; argv: string[]; cwd: string; state: string }>
+  /** Replaces the installed managed Pi with a stub that exits with the code written to `exit`. */
+  installStubHarness(executable: string): void
+  /** Tells the stub harness to exit with this code. */
+  exitHarnessWith(code: number): void
+  /** Makes the stub harness report this state over OSC 7501. */
+  reportHarnessState(state: string): void
+  stop(): Promise<void>
   openChannel(): Promise<{
     execute(command: DevCommand): Promise<DevReply>
   }>
@@ -148,30 +143,10 @@ async function boot(options: { withSidecar?: boolean } = {}): Promise<{
   })
   await identity.bind({ session: SESSION, claimed: SCOPE_A })
 
-  let sidecar: SidecarClient | undefined
-  const fake = createFakePtyAdapter()
-  if (options.withSidecar !== false) {
-    const credential = newSidecarCredential()
-    const service = createSidecarService({
-      runtimeRoot: join(dataDir, 'dev-runtime'),
-      ptyAdapter: fake.adapter,
-      sidecarVersion: '1.0.0-test',
-      credential,
-      executableIdentity: 'sidecar@ptyspawn-test',
-      pidStartIdentity: 'ptyspawn-test-identity',
-      managerLimits: { ...TERMINAL_LIMITS, ringMaxBytes: 4096, subscriberHighWaterBytes: 1024 },
-    })
-    const [clientSide, serverSide]: [ByteDuplex, ByteDuplex] = createLoopbackPair()
-    service.handleConnection(serverSide)
-    const connected = await connectSidecarClient({
-      duplex: clientSide,
-      scope: SCOPE_A,
-      credential: Buffer.from(credential).toString('base64url'),
-      nonce: randomUUID(),
-    })
-    if (!connected.ok) throw new Error('sidecar connect failed')
-    sidecar = connected.client
-  }
+  mkdirSync(WORKTREE_ROOT, { recursive: true })
+  const core: TestCore | undefined = options.withCore === false ? undefined : await startTestCore()
+  const exitFile = join(dataDir, 'harness-exit')
+  const reportFile = join(dataDir, 'harness-report')
 
   const host = createDevRuntimeHost({
     credentialStore: createInMemoryVaultKeyStore(),
@@ -182,7 +157,7 @@ async function boot(options: { withSidecar?: boolean } = {}): Promise<{
     identity,
     approvalVerifier: createOwnerApprovalVerifier({ dataDir }),
     runtimeRoot: join(dataDir, 'dev-runtime', 'runtime'),
-    ...(sidecar ? { sidecar } : {}),
+    ...(core ? { core: core.host } : {}),
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
@@ -198,9 +173,28 @@ async function boot(options: { withSidecar?: boolean } = {}): Promise<{
     authority,
     host: () => host,
     dataDir,
-    ptyProcesses: () => fake.processes,
-    ptySpawnInputs: () => fake.spawnInputs,
-    failNextSpawnWith: (code, message) => fake.failNextSpawnWith(code, message),
+    coreTerminals: () =>
+      core
+        ? [...core.host.terminals().values()].map((entry) => ({
+            address: entry.address,
+            argv: entry.argv,
+            cwd: entry.cwd,
+            state: entry.state,
+          }))
+        : [],
+    installStubHarness(executable) {
+      writeFileSync(
+        executable,
+        `#!/bin/sh\nwhile [ ! -e '${reportFile}' ] && [ ! -e '${exitFile}' ]; do sleep 0.05; done\n[ -e '${reportFile}' ] && printf '\\033]7501;state=%s\\007' "$(cat '${reportFile}')"\nwhile [ ! -e '${exitFile}' ]; do sleep 0.05; done\nexit "$(cat '${exitFile}')"\n`,
+        { mode: 0o755 }
+      )
+      chmodSync(executable, 0o755)
+    },
+    exitHarnessWith: (code) => writeFileSync(exitFile, String(code)),
+    reportHarnessState: (state) => writeFileSync(reportFile, state),
+    stop: async () => {
+      await core?.stop()
+    },
     async openChannel() {
       const handshakeReply = authority.handshake(
         {
@@ -295,9 +289,13 @@ async function sessionReady(
 }
 
 async function installManagedPi(
-  channel: Awaited<ReturnType<ReturnType<typeof boot>['openChannel']>>
+  channel: Awaited<ReturnType<ReturnType<typeof boot>['openChannel']>>,
+  shell?: Awaited<ReturnType<typeof boot>>
 ): Promise<void> {
   okValue(await channel.execute(commandFor('dev.harness.managedPiInstall', SCOPE_A, {})))
+  // The pinned archive is a placeholder: swap in a real executable that the
+  // test can end with a chosen exit code.
+  if (shell) shell.installStubHarness(shell.host().harness!.managedPi.status().executableIdentity!)
 }
 
 /** Re-fetches the canonical session (the launch bumps its generation).
@@ -343,7 +341,7 @@ function runEventsOf(shell: Awaited<ReturnType<typeof boot>>, sessionId: string)
     .filter((event) => event.sourceEventId.startsWith('host:run-'))
 }
 
-/** Bounded wait for a predicate; the sidecar exit path crosses several async hops. */
+/** Bounded wait for a predicate; the exit path crosses several async hops. */
 async function waitFor(predicate: () => boolean, timeoutMs = 5_000, stepMs = 25): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (!predicate()) {
@@ -352,13 +350,13 @@ async function waitFor(predicate: () => boolean, timeoutMs = 5_000, stepMs = 25)
   }
 }
 
-describe('harness-in-PTY spawn through the sidecar (#400 residue)', () => {
+describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
   test('an attachTerminal launch spawns the harness executable and binds the run to the terminal', async () => {
     const shell = await boot()
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await installManagedPi(channel)
+      await installManagedPi(channel, shell)
       const installationId = shell.host().harness!.managedPi.status().installationId!
 
       const launched = okValue(
@@ -370,18 +368,17 @@ describe('harness-in-PTY spawn through the sidecar (#400 residue)', () => {
         state: string
       }
       // The run was born bound to the terminal: the harness process IS the
-      // PTY child of a real terminal session.
+      // process of a real Core terminal.
       expect(launched.state).toBe('starting')
       expect(launched.terminalId).toBeString()
       expect(launched.terminalGeneration).toBe(1)
 
       // The spawned argv is the host-resolved executable identity in the
       // authorized worktree root — never renderer input, never a shell.
-      expect(shell.ptyProcesses()).toHaveLength(1)
-      const spawnInput = shell.ptySpawnInputs()[0]!
-      expect(spawnInput.shell).toBe(shell.host().harness!.managedPi.status().executableIdentity!)
-      expect(spawnInput.args).toEqual([])
-      expect(spawnInput.cwd).toBe(WORKTREE_ROOT)
+      expect(shell.coreTerminals()).toHaveLength(1)
+      const spawned = shell.coreTerminals()[0]!
+      expect(spawned.argv).toEqual([shell.host().harness!.managedPi.status().executableIdentity!])
+      expect(realpathSync(spawned.cwd)).toBe(realpathSync(WORKTREE_ROOT))
 
       // The run's terminal is a first-class terminal on the session.
       const terminals = okValue(
@@ -414,18 +411,19 @@ describe('harness-in-PTY spawn through the sidecar (#400 residue)', () => {
         )
       ) as unknown as { id: string }
       expect(relaunched.id).toBe(launched.id)
-      expect(shell.ptyProcesses()).toHaveLength(1)
+      expect(shell.coreTerminals()).toHaveLength(1)
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
 
-  test('a sidecar-observed zero exit completes the working run', async () => {
+  test('a Core-observed zero exit completes the working run', async () => {
     const shell = await boot()
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await installManagedPi(channel)
+      await installManagedPi(channel, shell)
       const installationId = shell.host().harness!.managedPi.status().installationId!
       const launched = okValue(
         await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
@@ -452,8 +450,8 @@ describe('harness-in-PTY spawn through the sidecar (#400 residue)', () => {
         )
       )
 
-      // The sidecar OBSERVES the harness process exiting zero.
-      shell.ptyProcesses()[0]!.exit(0)
+      // Core OBSERVES the harness process exiting zero.
+      shell.exitHarnessWith(0)
       await waitFor(() => {
         const run = shell.host().harness!.history.get(launched.id)
         return run?.state === 'completed'
@@ -479,45 +477,76 @@ describe('harness-in-PTY spawn through the sidecar (#400 residue)', () => {
       )
       expect(sessionExit).toMatchObject({ kind: 'session.completed' })
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
 
-  test('a sidecar-observed non-zero exit fails the run; a spawn failure refuses the launch', async () => {
+  test('a state the harness reports over OSC 7501 moves the run; nothing else does', async () => {
     const shell = await boot()
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await installManagedPi(channel)
+      await installManagedPi(channel, shell)
+      const installationId = shell.host().harness!.managedPi.status().installationId!
+      const launched = okValue(
+        await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
+      ) as unknown as { id: string }
+      const stateOf = () => shell.host().harness!.history.get(launched.id)?.state
+      // The harness runs, says nothing, and the run stays where the launch put it.
+      await Bun.sleep(400)
+      expect(stateOf()).toBe('starting')
+      // The program itself reports working; Core parses it and Adea follows.
+      shell.reportHarnessState('working')
+      await waitFor(() => stateOf() === 'working')
+      const event = shell
+        .host()
+        .harness!.events.read(session.id)
+        .find((entry) => entry.sourceEventId.startsWith(`host:run-status:${launched.id}`))
+      expect(event!.payload).toMatchObject({ source: 'terminal_fallback', reported: 'working' })
+    } finally {
+      await shell.stop()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('a Core-observed non-zero exit fails the run; a spawn failure refuses the launch', async () => {
+    const shell = await boot()
+    try {
+      const channel = await shell.openChannel()
+      const session = await sessionReady(shell, channel)
+      await installManagedPi(channel, shell)
       const installationId = shell.host().harness!.managedPi.status().installationId!
       const launched = okValue(
         await channel.execute(launchCommand(session, installationId, { attachTerminal: true }))
       ) as unknown as { id: string }
 
       // Non-zero observed exit while still starting: failed is a legal edge.
-      shell.ptyProcesses()[0]!.exit(1)
+      shell.exitHarnessWith(1)
       await waitFor(() => {
         const run = shell.host().harness!.history.get(launched.id)
         return run?.state === 'failed'
       })
 
-      // A sidecar spawn failure refuses the launch typed and fabricates NO
-      // run record: nothing observable ever existed.
+      // A spawn failure refuses the launch typed and fabricates NO run
+      // record: nothing observable ever existed. Core cannot start an
+      // executable that is gone.
       const live = await currentSession(channel, session.id)
       const before = shell.host().harness!.history.list().length
-      shell.failNextSpawnWith('spawn_failed', 'the pty backend refused the harness')
+      rmSync(shell.host().harness!.managedPi.status().executableIdentity!)
       const failed = errorOf(
         await channel.execute(launchCommand(live, installationId, { attachTerminal: true }))
       )
       expect(failed.code).toBe('spawn_failed')
       expect(shell.host().harness!.history.list().length).toBe(before)
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
 
   test('an attachTerminal launch without a terminal runtime refuses capability_unavailable', async () => {
-    const shell = await boot({ withSidecar: false })
+    const shell = await boot({ withCore: false })
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
@@ -530,7 +559,7 @@ describe('harness-in-PTY spawn through the sidecar (#400 residue)', () => {
       expect(refused.code).toBe('capability_unavailable')
       // No run record, no PTY: the refusal preceded any fabrication.
       expect(shell.host().harness!.history.list()).toHaveLength(0)
-      expect(shell.ptyProcesses()).toHaveLength(0)
+      expect(shell.coreTerminals()).toHaveLength(0)
 
       // The same launch without the intent still succeeds (PTY-backed flow).
       const launched = okValue(
@@ -541,6 +570,7 @@ describe('harness-in-PTY spawn through the sidecar (#400 residue)', () => {
       expect(launched).toMatchObject({ state: 'starting' })
       expect((launched as { terminalId?: string }).terminalId).toBeUndefined()
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
@@ -550,10 +580,20 @@ describe('harness-in-PTY spawn through the sidecar (#400 residue)', () => {
 //    seams): the mapping rules that cannot be produced by the fake PTY ──────
 
 type ExitNotice = { terminalId: string; generation: number; exitCode: number | null }
+type StatusNotice = {
+  terminalId: string
+  generation: number
+  status: {
+    state: 'idle' | 'working' | 'done' | 'blocked' | 'error'
+    kind?: 'permission' | 'question' | 'auth'
+  }
+}
 
 function registerRig(
   options: {
     spawnOk?: boolean
+    /** What Core already holds as the program's last report when the run binds. */
+    alreadyReported?: StatusNotice
   } = {}
 ) {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-ptyspawn-rig-'))
@@ -574,7 +614,8 @@ function registerRig(
   }
   sessions.set(session.id, session)
   const spawnSeamInputs: Array<{ runtimeSessionId: string; worktreeId: string; shell: string }> = []
-  let exitObserver: ((notice: ExitNotice) => void) | undefined
+  const exitObservers = new Set<(notice: ExitNotice) => void>()
+  const statusObservers = new Set<(notice: StatusNotice) => void>()
   const managedPi: ManagedPiDriver = (() => {
     const status: ManagedPiStatus = {
       scope: SCOPE_A,
@@ -623,9 +664,16 @@ function registerRig(
       return { ok: true as const, terminalId: 'term-rig-1', terminalGeneration: 1 }
     },
     observeTerminalExit: (cb) => {
-      exitObserver = cb
+      exitObservers.add(cb)
       return () => {
-        exitObserver = undefined
+        exitObservers.delete(cb)
+      }
+    },
+    readTerminalStatus: () => options.alreadyReported,
+    observeTerminalStatus: (cb) => {
+      statusObservers.add(cb)
+      return () => {
+        statusObservers.delete(cb)
       }
     },
   })
@@ -674,7 +722,13 @@ function registerRig(
       return found
     },
     spawnSeamInputs,
-    emitExit: (notice: ExitNotice) => exitObserver?.(notice),
+    emitExit: (notice: ExitNotice) => {
+      for (const observer of exitObservers) observer(notice)
+    },
+    emitStatus: (notice: StatusNotice) => {
+      for (const observer of statusObservers) observer(notice)
+    },
+    statusObserverCount: () => statusObservers.size,
     call: (operation: DevOperation, body: Record<string, unknown>): unknown =>
       providers[operation]!(
         commandFor(operation, SCOPE_A, body, {
@@ -709,7 +763,7 @@ describe('observed-exit mapping discipline (#400 residue)', () => {
       })
       rig.advanceTime(5_000)
       rig.drive('working')
-      // exitCode null = the sidecar observed the process end by signal.
+      // exitCode null = Core observed the process end by signal.
       rig.emitExit({ terminalId: 'term-rig-1', generation: 1, exitCode: null })
       const observed = rig.registration.history.get(run.id)!
       expect(observed.state).toBe('disconnected')
@@ -806,6 +860,84 @@ describe('observed-exit mapping discipline (#400 residue)', () => {
       } finally {
         failing.cleanup()
       }
+    } finally {
+      rig.cleanup()
+    }
+  })
+})
+
+describe('program-reported status (OSC 7501) drives the bound run', () => {
+  const report = (
+    state: StatusNotice['status']['state'],
+    kind?: 'permission' | 'question' | 'auth',
+    generation = 1,
+    terminalId = 'term-rig-1'
+  ): StatusNotice => ({ terminalId, generation, status: { state, ...(kind ? { kind } : {}) } })
+
+  test('reported states move the run through the canonical machine, labelled as terminal-derived', async () => {
+    const rig = registerRig()
+    try {
+      const run = (await rig.launch(true)) as { id: string }
+      const state = () => rig.registration.history.get(run.id)!.state
+      expect(state()).toBe('starting')
+      rig.emitStatus(report('working'))
+      expect(state()).toBe('working')
+      rig.emitStatus(report('blocked', 'permission'))
+      expect(state()).toBe('awaiting_approval')
+      rig.emitStatus(report('working'))
+      expect(state()).toBe('working')
+      rig.emitStatus(report('blocked', 'question'))
+      expect(state()).toBe('awaiting_input')
+      rig.emitStatus(report('working'))
+      rig.emitStatus(report('idle'))
+      expect(state()).toBe('awaiting_input')
+      rig.emitStatus(report('done'))
+      expect(state()).toBe('awaiting_input')
+      const events = rig.registration.events
+        .read(rig.session.id)
+        .filter((event) => event.sourceEventId.startsWith('host:run-status:'))
+      expect(events.length).toBeGreaterThanOrEqual(6)
+      expect(events[0]!.payload).toMatchObject({ source: 'terminal_fallback', reported: 'working' })
+    } finally {
+      rig.cleanup()
+    }
+  })
+
+  test('a report made before the run bound to the terminal is still applied', async () => {
+    const rig = registerRig({ alreadyReported: report('blocked', 'permission') })
+    try {
+      const run = (await rig.launch(true)) as { id: string }
+      expect(rig.registration.history.get(run.id)!.state).toBe('awaiting_approval')
+    } finally {
+      rig.cleanup()
+    }
+  })
+
+  test('an error report, another terminal, or another generation moves nothing', async () => {
+    const rig = registerRig()
+    try {
+      const run = (await rig.launch(true)) as { id: string }
+      rig.emitStatus(report('working'))
+      rig.emitStatus(report('error'))
+      rig.emitStatus(report('blocked', 'permission', 1, 'term-other'))
+      rig.emitStatus(report('blocked', 'permission', 9))
+      expect(rig.registration.history.get(run.id)!.state).toBe('working')
+    } finally {
+      rig.cleanup()
+    }
+  })
+
+  test('a report never reopens an ended run, and the subscription ends with the terminal', async () => {
+    const rig = registerRig()
+    try {
+      const run = (await rig.launch(true)) as { id: string }
+      rig.emitStatus(report('working'))
+      expect(rig.statusObserverCount()).toBe(1)
+      rig.emitExit({ terminalId: 'term-rig-1', generation: 1, exitCode: 0 })
+      expect(rig.registration.history.get(run.id)!.state).toBe('completed')
+      expect(rig.statusObserverCount()).toBe(0)
+      rig.emitStatus(report('working'))
+      expect(rig.registration.history.get(run.id)!.state).toBe('completed')
     } finally {
       rig.cleanup()
     }

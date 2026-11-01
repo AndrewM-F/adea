@@ -414,7 +414,8 @@ export function verifyPayloadEntries(platform, entries) {
     `${resources}/build.json`,
     `${resources}/app/client/index.html`,
     `${resources}/app/client/adea-desktop-target.json`,
-    `${resources}/app/dev-runtime-sidecar/entry.js`,
+    `${resources}/app/herdr-core/herdr-core${suffix}`,
+    `${resources}/app/herdr-core/herdr-core.json`,
   ]) {
     if (!names.includes(path)) throw new Error(`Payload missing ${path}`)
   }

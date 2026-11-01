@@ -38,9 +38,10 @@ export function verifyReleasePayload(platform, archive) {
     // The single-UI client and the build target recorded beside it.
     `${resources}/app/client/index.html`,
     `${resources}/app/client/adea-desktop-target.json`,
-    // The supervised terminal sidecar (M10 #185/#396): without it the packaged
-    // component manifest resolves nothing and the shell boots unsupervised.
-    `${resources}/app/dev-runtime-sidecar/entry.js`,
+    // The pinned Herdr Core, which runs every terminal, and its provenance
+    // record: without them the app has no terminal backend.
+    `${resources}/app/herdr-core/herdr-core${platform === 'windows-x64' ? '.exe' : ''}`,
+    `${resources}/app/herdr-core/herdr-core.json`,
     // The framework's post-exit update helper; in-app updates cannot apply without it.
     `${resources}/app/update-helper.js`,
     ...(mac

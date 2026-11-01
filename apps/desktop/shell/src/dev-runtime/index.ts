@@ -590,6 +590,8 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           ? {
               spawnHarnessTerminal: terminal.spawnHarnessTerminal,
               observeTerminalExit: terminal.onTerminalExited,
+              observeTerminalStatus: terminal.onTerminalStatus,
+              readTerminalStatus: terminal.terminalStatus,
             }
           : {}),
       })

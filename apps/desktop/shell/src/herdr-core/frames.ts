@@ -3,8 +3,8 @@
 export const FRAME_KIND = { data: 0, credit: 1, close: 2, resize: 3, focus: 4, facts: 5 } as const
 export type FrameKind = (typeof FRAME_KIND)[keyof typeof FRAME_KIND]
 
-export const FRAME_HEADER_BYTES = 9
-export const FRAME_PAYLOAD_MAX = 16 * 1024 * 1024
+const FRAME_HEADER_BYTES = 9
+const FRAME_PAYLOAD_MAX = 16 * 1024 * 1024
 
 export type Frame = Readonly<{ channel: number; kind: FrameKind; payload: Uint8Array }>
 

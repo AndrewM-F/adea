@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs'
 import { describe, expect, test } from 'bun:test'
 
 const bundlePath = new URL(
-  '../shell/build/dev-macos-arm64/Adea-dev.app/Contents/Resources/app/dev-runtime-sidecar/entry.js',
+  '../shell/build/dev-macos-arm64/Adea-dev.app/Contents/Resources/app/herdr-core/herdr-core',
   import.meta.url
 ).pathname
 

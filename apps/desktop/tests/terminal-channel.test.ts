@@ -4,9 +4,17 @@
 // on uncovered sequences, and fail-closed refusals for wrong resource
 // bindings, stale generations, and unauthorized worktree roots. The
 // WebSocket plumbing itself is pinned by shell-channel.test.ts.
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { createHmac, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -24,18 +32,10 @@ import {
 import { createChannelAuthority } from '../shell/src/dev-runtime/channel/authority'
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { registerTerminalRuntime } from '../shell/src/dev-runtime/terminal/register'
-import {
-  connectSidecarClient,
-  type SidecarClient,
-} from '../shell/src/dev-runtime/terminal/sidecar/client'
-import {
-  createSidecarService,
-  newSidecarCredential,
-} from '../shell/src/dev-runtime/terminal/sidecar/service'
-import type { ByteDuplex, ByteFrameMeta } from '../shell/src/dev-runtime/terminal/sidecar/protocol'
+import type { CoreHost } from '../shell/src/herdr-core'
+import { createTerminalBackend } from '../shell/src/dev-runtime/terminal/core-terminals'
 import { TERMINAL_LIMITS } from '../shell/src/dev-runtime/terminal/limits'
-import { createFakePtyAdapter } from './fixtures/fake-pty'
-import { createLoopbackPair } from './fixtures/loopback-duplex'
+import { startTestCore, type TestCore } from './fixtures/real-core'
 
 const SHELL_HOST = '127.0.0.1:4789'
 const SHELL_ORIGIN = 'http://127.0.0.1:4789'
@@ -48,7 +48,12 @@ const otherScope: Scope = { ...scope, workspaceId: '00000000-0000-4000-8000-0000
 const worktreeId = '00000000-0000-4000-8000-0000000000b0'
 const runtimeSessionId = '00000000-0000-4000-8000-0000000000c0'
 
+const WORKTREE_ROOT = join(tmpdir(), 'adea-terminal-channel-worktree')
 const dataDirs: string[] = []
+const cores: TestCore[] = []
+afterEach(async () => {
+  for (const core of cores.splice(0)) await core.stop()
+})
 afterAll(() => {
   for (const dir of dataDirs) rmSync(dir, { recursive: true, force: true })
 })
@@ -63,9 +68,18 @@ function resourceFor(operation: string, body: Record<string, unknown>): DevComma
   }
 }
 
+/** Shell scripts the tests run as the machine's shell (Core runs `$SHELL` for a terminal with no program). */
+function writeShell(directory: string, name: string, body: string): string {
+  const path = join(directory, name)
+  writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  chmodSync(path, 0o755)
+  return path
+}
+
 async function makeHarness(
-  platform: NodeJS.Platform = 'darwin',
   options: {
+    /** The body of the shell script Core runs; default is a cooked-mode echo (`cat`). */
+    shell?: (paths: { dir: string; flag: string; log: string }) => string
     now?: () => number
     scheduleHeartbeat?: (tick: () => void, intervalMs: number) => () => void
   } = {}
@@ -74,6 +88,16 @@ async function makeHarness(
   dataDirs.push(dataDir)
   const runtimeRoot = join(dataDir, 'dev-runtime')
   mkdirSync(runtimeRoot, { recursive: true, mode: 0o700 })
+  mkdirSync(WORKTREE_ROOT, { recursive: true })
+  const flag = join(dataDir, 'flag')
+  const log = join(dataDir, 'log')
+  const shellPath = writeShell(
+    dataDir,
+    'shell.sh',
+    options.shell?.({ dir: dataDir, flag, log }) ?? 'exec cat'
+  )
+  const core = await startTestCore({ shell: shellPath })
+  cores.push(core)
 
   const authority = createChannelAuthority({ shellHost: SHELL_HOST, shellOrigin: SHELL_ORIGIN })
   // The gateway dependency is a registration seam; the WS plumbing is
@@ -87,39 +111,13 @@ async function makeHarness(
     },
   }
 
-  const credential = newSidecarCredential()
-  const fake = createFakePtyAdapter(platform)
-  const service = createSidecarService({
-    runtimeRoot,
-    ptyAdapter: fake.adapter,
-    sidecarVersion: '1.0.0-test',
-    credential,
-    executableIdentity: 'sidecar@test',
-    pidStartIdentity: 'test-identity',
-    managerLimits: {
-      ...TERMINAL_LIMITS,
-      ringMaxBytes: 128,
-      subscriberHighWaterBytes: 48,
-    },
-  })
-  const [clientSide, serverSide]: [ByteDuplex, ByteDuplex] = createLoopbackPair()
-  service.handleConnection(serverSide)
-  const connected = await connectSidecarClient({
-    duplex: clientSide,
-    scope,
-    credential: Buffer.from(credential).toString('base64url'),
-    nonce: randomUUID(),
-  })
-  if (!connected.ok) throw new Error('sidecar connect failed')
-  const sidecar: SidecarClient = connected.client
-
   const registration = registerTerminalRuntime({
     authority,
     gateway: gateway as never,
-    sidecar,
+    core: core.host,
     scope,
     runtimeRoot,
-    resolveWorktreeRoot: (id) => (id === worktreeId ? '/tmp/adea-test-worktree' : null),
+    resolveWorktreeRoot: (id) => (id === worktreeId ? WORKTREE_ROOT : null),
     now: options.now,
     scheduleHeartbeat: options.scheduleHeartbeat,
   })
@@ -210,25 +208,14 @@ async function makeHarness(
     frames: DevStreamFrame[]
     send: (frame: DevStreamFrame) => void
     closes: string[]
-    meta: ByteFrameMeta[]
   } {
     const frames: DevStreamFrame[] = []
     const closes: string[] = []
-    const meta: ByteFrameMeta[] = []
     const decoded = decodeDevStreamGrant(grant)
     const session = {
       grant: decoded,
       inbound: { accept: () => ({ ok: true }), markClosed: () => {} },
       send: (frame: DevStreamFrame) => {
-        if (frame.type === 'data')
-          meta.push({
-            kind: 'terminal.data',
-            terminalId: decoded.resource.id,
-            generation: decoded.resource.generation,
-            seq: frame.sequence,
-            emittedAt: '',
-            byteLength: frame.bytes.byteLength,
-          })
         frames.push(frame)
       },
       close: (code: string, reason?: string) => closes.push(`${code}: ${reason ?? ''}`),
@@ -239,7 +226,6 @@ async function makeHarness(
     return {
       frames,
       closes,
-      meta,
       send: (frame) => session.onFrame?.(frame),
     }
   }
@@ -247,9 +233,9 @@ async function makeHarness(
   return {
     authority,
     registration,
-    service,
-    sidecar,
-    fake,
+    core,
+    flag,
+    log,
     runtimeRoot,
     identity,
     secret,
@@ -260,24 +246,85 @@ async function makeHarness(
   }
 }
 
+async function until<T>(read: () => T | undefined | false, what: string, timeoutMs = 5_000) {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = read()
+    if (value !== undefined && value !== false) return value
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
+    await Bun.sleep(10)
+  }
+}
+
+const text = new TextDecoder()
+const encoder = new TextEncoder()
+
+function dataBytes(frames: DevStreamFrame[]): Uint8Array {
+  const parts = frames.flatMap((frame) => (frame.type === 'data' ? [frame.bytes] : []))
+  const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0))
+  let offset = 0
+  for (const part of parts) {
+    joined.set(part, offset)
+    offset += part.byteLength
+  }
+  return joined
+}
+
+function contains(haystack: Uint8Array, needle: number[]): boolean {
+  outer: for (let start = 0; start + needle.length <= haystack.length; start += 1) {
+    for (let index = 0; index < needle.length; index += 1)
+      if (haystack[start + index] !== needle[index]) continue outer
+    return true
+  }
+  return false
+}
+
+async function readGrant(
+  harness: Awaited<ReturnType<typeof makeHarness>>,
+  terminalId: string,
+  fromSequence = '0'
+) {
+  const reply = await harness.execute('dev.terminal.attach', {
+    terminalId,
+    expectedGeneration: 1,
+    direction: 'read',
+    fromSequence,
+  })
+  if (!reply.ok) throw new Error(`attach failed: ${JSON.stringify(reply.error)}`)
+  return decodeDevStreamGrant(reply.value)
+}
+
+async function writeGrant(harness: Awaited<ReturnType<typeof makeHarness>>, terminalId: string) {
+  const reply = await harness.execute('dev.terminal.input', {
+    terminalId,
+    expectedGeneration: 1,
+    direction: 'write',
+  })
+  if (!reply.ok) throw new Error(`input grant failed: ${JSON.stringify(reply.error)}`)
+  return decodeDevStreamGrant(reply.value)
+}
+
+const RECORD_INPUT = (paths: { log: string }) => `stty raw -echo\nexec cat > '${paths.log}'`
+
 describe('terminal runtime over the m10 gate', () => {
-  test('shell profiles advertise installed content-addressed wrappers', async () => {
+  test('shell profiles advertise the installed login shells', async () => {
     const harness = await makeHarness()
     const reply = await harness.execute('dev.terminal.shellProfiles', {})
     expect(reply.ok).toBe(true)
-    if (reply.ok) {
-      devOperationDecoders['dev.terminal.shellProfiles'].reply(reply)
-      const page = reply.value as {
-        items: Array<{ label: string; builtin: boolean; argv: string[] }>
-      }
-      // zsh and bash are guaranteed on the pinned macOS lane; anything else
-      // present is host truth (e.g. an installed fish).
-      expect(page.items.map((profile) => profile.label)).toContain('zsh')
-      expect(page.items.map((profile) => profile.label)).toContain('bash')
-      for (const profile of page.items) {
-        expect(profile.builtin).toBe(true)
-        expect(profile.argv).toHaveLength(2)
-      }
+    if (!reply.ok) return
+    devOperationDecoders['dev.terminal.shellProfiles'].reply(reply)
+    const page = reply.value as {
+      items: Array<{ label: string; builtin: boolean; argv: string[] }>
+    }
+    // Only shells that exist on this host are offered; each runs as a login shell.
+    const installed = (['zsh', 'bash', 'fish'] as const).filter((name) =>
+      ['/bin/', '/usr/local/bin/'].some((prefix) => existsSync(`${prefix}${name}`))
+    )
+    expect(page.items.map((profile) => profile.label).toSorted()).toEqual(installed.toSorted())
+    for (const profile of page.items) {
+      expect(profile.builtin).toBe(true)
+      expect(profile.argv).toHaveLength(2)
+      expect(profile.argv[1]).toBe('-l')
     }
   })
 
@@ -285,7 +332,7 @@ describe('terminal runtime over the m10 gate', () => {
     const harness = await makeHarness()
     const profilesReply = await harness.execute('dev.terminal.shellProfiles', {})
     if (!profilesReply.ok) throw new Error('shell profiles unavailable')
-    const profiles = (profilesReply.value as { items: Array<{ id: string }> }).items
+    const profiles = (profilesReply.value as { items: Array<{ id: string; argv: string[] }> }).items
     expect(profiles.length).toBeGreaterThan(0)
     const chosen = profiles.at(-1)!
 
@@ -297,12 +344,17 @@ describe('terminal runtime over the m10 gate', () => {
       shellProfileId: chosen.id,
     })
     expect(explicit.ok).toBe(true)
-    if (explicit.ok) {
-      devOperationDecoders['dev.terminal.create'].reply(explicit)
-      expect((explicit.value as { shellProfileId?: string }).shellProfileId).toBe(chosen.id)
-    }
+    if (!explicit.ok) return
+    devOperationDecoders['dev.terminal.create'].reply(explicit)
+    const explicitId = (explicit.value as { id: string; shellProfileId?: string }).id
+    expect((explicit.value as { shellProfileId?: string }).shellProfileId).toBe(chosen.id)
+    // The profile's own shell is what Core runs.
+    const ran = [...harness.core.host.terminals().values()].find(
+      (entry) => entry.name === explicitId.replaceAll('-', '')
+    )
+    expect(ran?.argv).toEqual(chosen.argv)
 
-    // Without a profile the host default (first advertised profile) runs.
+    // Without a profile Core runs the machine's own shell.
     const implicit = await harness.execute('dev.terminal.create', {
       runtimeSessionId,
       worktreeId,
@@ -311,7 +363,7 @@ describe('terminal runtime over the m10 gate', () => {
     })
     expect(implicit.ok).toBe(true)
     if (implicit.ok) {
-      expect((implicit.value as { shellProfileId?: string }).shellProfileId).toBe(profiles[0]!.id)
+      expect((implicit.value as { shellProfileId?: string }).shellProfileId).toBeUndefined()
     }
 
     const listReply = await harness.execute('dev.terminal.list', { worktreeId })
@@ -332,8 +384,10 @@ describe('terminal runtime over the m10 gate', () => {
     if (!unknown.ok) expect(unknown.error.code).toBe('not_found')
   })
 
-  test('create, list, resize, signal, and detach round-trip through the sidecar', async () => {
-    const harness = await makeHarness()
+  test('create, list, resize, interrupt, and terminate round-trip through Core', async () => {
+    const harness = await makeHarness({
+      shell: ({ log }) => `trap 'echo interrupted >> "${log}"' INT\nwhile :; do sleep 0.05; done`,
+    })
     const terminalId = await harness.createTerminal()
     const listReply = await harness.execute('dev.terminal.list', { worktreeId })
     if (listReply.ok) {
@@ -345,6 +399,9 @@ describe('terminal runtime over the m10 gate', () => {
       expect(items[0]!.state).toBe('running')
       expect(items[0]!.worktreeId).toBe(worktreeId)
     }
+    // The size Core applies is the viewer's: attach, then resize.
+    const stream = harness.openStream(await readGrant(harness, terminalId))
+    await until(() => stream.frames.length > 0 || undefined, 'first paint')
     const resizeReply = await harness.execute('dev.terminal.resize', {
       terminalId,
       expectedGeneration: 1,
@@ -352,21 +409,34 @@ describe('terminal runtime over the m10 gate', () => {
       rows: 40,
     })
     expect(resizeReply.ok).toBe(true)
-    expect(harness.fake.processes[0]!.resizes).toEqual([{ cols: 120, rows: 40 }])
-    harness.fake.processes[0]!.ignoreSignals = true
+    const name = terminalId.replaceAll('-', '')
+    await until(() => {
+      const entry = [...harness.core.host.terminals().values()].find((e) => e.name === name)
+      return entry?.cols === 120 && entry.rows === 40 ? entry : undefined
+    }, 'Core to apply the resize')
+
     const signalReply = await harness.execute('dev.terminal.signal', {
       terminalId,
       expectedGeneration: 1,
       signal: 'interrupt',
     })
     expect(signalReply.ok).toBe(true)
-    expect(harness.fake.processes[0]!.kills).toEqual(['SIGINT'])
+    // The program saw a real interrupt.
+    await until(
+      () => existsSync(harness.log) && readFileSync(harness.log, 'utf8').includes('interrupted'),
+      'the program to see the interrupt'
+    )
+
     const terminateReply = await harness.execute('dev.terminal.terminate', {
       terminalId,
       expectedGeneration: 1,
       confirmationId: 'user-requested',
     })
     expect(terminateReply.ok).toBe(true)
+    await until(() => {
+      const entry = [...harness.core.host.terminals().values()].find((e) => e.name === name)
+      return entry?.state === 'finished' || entry?.pid === undefined ? true : undefined
+    }, 'the program to end')
   })
 
   test('create fails closed for unauthorized worktrees and foreign scopes', async () => {
@@ -384,6 +454,8 @@ describe('terminal runtime over the m10 gate', () => {
       { scope: otherScope }
     )
     expect(foreign).toMatchObject({ ok: false, error: { code: 'workspace_unavailable' } })
+    // Neither refusal left a process behind.
+    expect(harness.core.host.terminals().size).toBe(0)
   })
 
   test('resource bindings are enforced: wrong id, kind, and stale generation', async () => {
@@ -416,7 +488,7 @@ describe('terminal runtime over the m10 gate', () => {
     expect(wrongKind).toMatchObject({ ok: false, error: { code: 'invalid_state' } })
   })
 
-  test('terminate without an explicit confirmation id is refused', async () => {
+  test('terminate without an explicit confirmation id is refused and ends nothing', async () => {
     const harness = await makeHarness()
     const terminalId = await harness.createTerminal()
     const reply = await harness.execute('dev.terminal.terminate', {
@@ -425,6 +497,8 @@ describe('terminal runtime over the m10 gate', () => {
       confirmationId: 'no',
     })
     expect(reply).toMatchObject({ ok: false, error: { code: 'invalid_state' } })
+    const entry = [...harness.core.host.terminals().values()][0]!
+    expect(entry.state).toBe('live')
   })
 
   test('attach returns a single-use read grant bound to the channel and scope', async () => {
@@ -469,42 +543,53 @@ describe('terminal runtime over the m10 gate', () => {
     )
   })
 
-  test('the stream provider routes byte-preserving data frames and resyncs uncovered sequences', async () => {
-    const harness = await makeHarness()
-    const terminalId = await harness.createTerminal()
-    const attachReply = await harness.execute('dev.terminal.attach', {
-      terminalId,
-      expectedGeneration: 1,
-      direction: 'read',
-      fromSequence: '0',
+  test('the stream starts with the screen and then carries the program bytes untouched', async () => {
+    const harness = await makeHarness({
+      // Waits for the test, then prints bytes that are not valid UTF-8.
+      shell: ({ flag }) =>
+        `printf 'ready\\n'\nwhile [ ! -e '${flag}' ]; do sleep 0.02; done\nprintf 'a\\377b\\n'\nexec cat`,
     })
-    if (!attachReply.ok) throw new Error('attach failed')
-    const grant = decodeDevStreamGrant(attachReply.value)
-    const stream = harness.openStream(grant)
-    await Bun.sleep(20)
-    // Output flows sidecar → provider → session as raw data frames.
-    harness.fake.processes[0]!.emit(new Uint8Array([0x68, 0xff, 0x69]))
-    await Bun.sleep(15)
-    const dataFrames = stream.frames.filter((frame) => frame.type === 'data')
-    expect(dataFrames).toHaveLength(1)
-    if (dataFrames[0]!.type === 'data') {
-      expect([...dataFrames[0]!.bytes]).toEqual([0x68, 0xff, 0x69])
-      expect(dataFrames[0]!.sequence).toBe('0')
-    }
-    // Ack credit flows back to the sidecar subscriber.
-    stream.send({ type: 'ack', throughSequence: '0', availableCreditBytes: 3 })
-    await Bun.sleep(10)
-    harness.fake.processes[0]!.emit(new Uint8Array([0x62, 0x79, 0x65]))
-    await Bun.sleep(15)
-    expect(stream.frames.filter((frame) => frame.type === 'data')).toHaveLength(2)
+    const terminalId = await harness.createTerminal()
+    const stream = harness.openStream(await readGrant(harness, terminalId))
+    // The first paint carries what the program had already printed.
+    await until(
+      () => text.decode(dataBytes(stream.frames)).includes('ready') || undefined,
+      'first paint'
+    )
+    const firstSequences = stream.frames.flatMap((f) => (f.type === 'data' ? [f.sequence] : []))
+    expect(firstSequences[0]).toBe('0')
+    writeFileSync(harness.flag, '1')
+    await until(
+      () => contains(dataBytes(stream.frames), [0x61, 0xff, 0x62]) || undefined,
+      'raw program output'
+    )
+    // Sequences are consecutive chunk counters from the first paint.
+    const sequences = stream.frames.flatMap((f) => (f.type === 'data' ? [Number(f.sequence)] : []))
+    expect(sequences).toEqual(sequences.map((_, index) => index))
+    expect(stream.closes).toEqual([])
   })
 
-  test('read heartbeat probes a live sidecar snapshot and reports the output chunk cursor', async () => {
+  test('a reader resuming from a cursor is told to restart from the first paint', async () => {
+    const harness = await makeHarness()
+    const terminalId = await harness.createTerminal()
+    const stream = harness.openStream(await readGrant(harness, terminalId, '41'))
+    await until(() => stream.closes.length > 0 || undefined, 'the stream to close')
+    // Core repaints the screen; it cannot replay from a cursor, and says so.
+    expect(stream.frames).toEqual([
+      { type: 'resync', reason: 'checkpoint_required', checkpointSequence: '0' },
+    ])
+    expect(stream.closes[0]).toContain('backpressure')
+    // Restarting from the first paint works.
+    const restarted = harness.openStream(await readGrant(harness, terminalId))
+    await until(() => restarted.frames.some((f) => f.type === 'data') || undefined, 'first paint')
+  })
+
+  test('read heartbeat reports the output chunk cursor and stops with the registration', async () => {
     let tick: (() => void) | undefined
     let stopped = false
     let scheduledInterval = 0
     const fixedNow = Date.parse('2026-09-27T15:30:00.000Z')
-    const harness = await makeHarness('darwin', {
+    const harness = await makeHarness({
       now: () => fixedNow,
       scheduleHeartbeat: (callback, intervalMs) => {
         tick = callback
@@ -515,411 +600,230 @@ describe('terminal runtime over the m10 gate', () => {
       },
     })
     const terminalId = await harness.createTerminal()
-    const reply = await harness.execute('dev.terminal.attach', {
-      terminalId,
-      expectedGeneration: 1,
-      direction: 'read',
-      fromSequence: '0',
-    })
-    if (!reply.ok) throw new Error('attach failed')
-    const stream = harness.openStream(decodeDevStreamGrant(reply.value))
-    await Bun.sleep(20)
-
+    const stream = harness.openStream(await readGrant(harness, terminalId))
+    await until(() => tick, 'the heartbeat to be scheduled')
     expect(scheduledInterval).toBe(TERMINAL_LIMITS.heartbeatIntervalMs)
-    expect(tick).toBeFunction()
+    await until(() => stream.frames.some((f) => f.type === 'data') || undefined, 'first paint')
+    const chunks = stream.frames.filter((f) => f.type === 'data').length
     tick!()
-    await Bun.sleep(15)
-    expect(stream.frames.filter((frame) => frame.type === 'heartbeat')).toEqual([
+    expect(stream.frames.filter((f) => f.type === 'heartbeat')).toEqual([
       {
         type: 'heartbeat',
         observedAt: '2026-09-27T15:30:00.000Z',
-        throughSequence: '0',
+        throughSequence: String(chunks - 1),
       },
     ])
-
-    harness.fake.processes[0]!.emit(new Uint8Array([1]))
-    await Bun.sleep(8)
-    harness.fake.processes[0]!.emit(new Uint8Array([2]))
-    await Bun.sleep(20)
-    expect(stream.frames.filter((frame) => frame.type === 'data')).toHaveLength(2)
-    tick!()
-    await Bun.sleep(15)
-
-    expect(
-      stream.frames
-        .filter((frame) => frame.type === 'heartbeat')
-        .map((frame) => (frame.type === 'heartbeat' ? frame.throughSequence : null))
-    ).toEqual(['0', '1'])
-
     harness.registration.dispose()
     expect(stopped).toBe(true)
     const frameCount = stream.frames.length
     tick!()
-    await Bun.sleep(5)
     expect(stream.frames).toHaveLength(frameCount)
   })
 
-  test('heartbeat probe retires a read stream when the live snapshot changes generation', async () => {
+  test('a terminal Core gave a fresh process bumps its generation and retires old streams', async () => {
     let tick: (() => void) | undefined
-    let stopped = false
-    const harness = await makeHarness('darwin', {
+    const harness = await makeHarness({
       scheduleHeartbeat: (callback) => {
         tick = callback
-        return () => {
-          stopped = true
-        }
+        return () => undefined
       },
     })
     const terminalId = await harness.createTerminal()
-    const reply = await harness.execute('dev.terminal.attach', {
-      terminalId,
-      expectedGeneration: 1,
-      direction: 'read',
-      fromSequence: '0',
-    })
-    if (!reply.ok) throw new Error('attach failed')
-    const stream = harness.openStream(decodeDevStreamGrant(reply.value))
-    await Bun.sleep(20)
-    harness.sidecar.list = async () => ({
-      ok: true,
-      value: {
-        terminals: [
-          {
-            terminalId,
-            lifecycle: 'running',
-            health: 'healthy',
-            nextSeq: '0',
-            generation: 2,
-            subscriberCount: 1,
-          },
-        ],
-      },
-    })
-
-    tick!()
-    await Bun.sleep(5)
-
-    expect(stream.frames.at(-1)).toMatchObject({
-      type: 'error',
-      error: { code: 'stale_generation', retryable: false },
-    })
-    expect(stream.closes).toContain('stale_generation: terminal snapshot changed')
-    expect(stopped).toBe(true)
-    harness.registration.dispose()
+    const stream = harness.openStream(await readGrant(harness, terminalId))
+    // A write grant minted for generation 1, not yet opened.
+    const staleWriteGrant = await writeGrant(harness, terminalId)
+    await until(() => tick, 'the heartbeat to be scheduled')
+    const name = terminalId.replaceAll('-', '')
+    const before = [...harness.core.host.terminals().values()].find((e) => e.name === name)!
+    // The program dies from outside; the kept terminal gets a fresh shell.
+    process.kill(before.pid!, 'SIGKILL')
+    await until(() => {
+      const entry = [...harness.core.host.terminals().values()].find((e) => e.name === name)
+      return (entry?.state === 'live' && entry.pid != null && entry.pid !== before.pid) || undefined
+    }, 'Core to replace the program')
+    const generation = await (async () => {
+      const deadline = Date.now() + 5_000
+      for (;;) {
+        const listed = await harness.execute('dev.terminal.list', { worktreeId })
+        if (!listed.ok) throw new Error('list failed')
+        const value = (listed.value as { items: Array<{ generation: number }> }).items[0]!
+          .generation
+        if (value !== 1 || Date.now() > deadline) return value
+        await Bun.sleep(10)
+      }
+    })()
+    expect(generation).toBe(2)
+    // Core ended the old process's stream, and the old generation's grants are refused.
+    await until(() => stream.closes.length > 0 || undefined, 'the old stream to end')
+    void tick
+    const staleWrite = harness.openStream(staleWriteGrant)
+    expect(staleWrite.closes.join(' ')).toContain('stale_generation')
   })
 
-  test('heartbeat probes do not overlap and a failed probe closes with a typed timeout', async () => {
-    let tick: (() => void) | undefined
-    let stopped = false
-    let resolveList: ((result: Awaited<ReturnType<SidecarClient['list']>>) => void) | undefined
-    let listCalls = 0
-    const harness = await makeHarness('darwin', {
-      scheduleHeartbeat: (callback) => {
-        tick = callback
-        return () => {
-          stopped = true
-        }
-      },
-    })
+  test('a terminal found in Core after an app restart is adopted by its own scope only', async () => {
+    const harness = await makeHarness()
     const terminalId = await harness.createTerminal()
-    const reply = await harness.execute('dev.terminal.attach', {
-      terminalId,
-      expectedGeneration: 1,
-      direction: 'read',
-      fromSequence: '0',
+    // A new app run: a fresh host on the same core, with nothing in memory.
+    const restarted = harness.core.openAnotherHost()
+    await restarted.ready
+    const same = createTerminalBackend({ core: restarted, scope })
+    const adopted = same.list()
+    expect(adopted.map((entry) => entry.terminalId)).toEqual([terminalId])
+    expect(adopted[0]).toMatchObject({
+      runtimeSessionId,
+      worktreeId,
+      generation: 1,
+      scope,
     })
-    if (!reply.ok) throw new Error('attach failed')
-    const stream = harness.openStream(decodeDevStreamGrant(reply.value))
-    await Bun.sleep(20)
-    harness.sidecar.list = () => {
-      listCalls += 1
-      return new Promise((resolve) => {
-        resolveList = resolve
+    // Another workspace on the same machine never sees or reaches it.
+    const foreign = createTerminalBackend({ core: restarted, scope: otherScope })
+    expect(foreign.list()).toEqual([])
+    expect(foreign.get(terminalId)).toBeUndefined()
+    await expect(foreign.kill(terminalId)).rejects.toMatchObject({ kind: 'not_found' })
+  })
+
+  test('a program Core replaced while Adea was closed is a new generation on return', async () => {
+    const harness = await makeHarness()
+    const terminalId = await harness.createTerminal()
+    const name = terminalId.replaceAll('-', '')
+    const find = (host: CoreHost) => [...host.terminals().values()].find((e) => e.name === name)
+    // The pid label is written asynchronously after create; wait for it.
+    await until(() => find(harness.core.host)?.labels['adea.pid'] || undefined, 'the pid label')
+    const before = find(harness.core.host)!.pid!
+    // Adea goes away entirely; while it is gone the program dies and Core
+    // gives the kept terminal a fresh shell.
+    harness.registration.dispose()
+    harness.core.host.close()
+    const away = harness.core.openAnotherHost()
+    await away.ready
+    process.kill(before, 'SIGKILL')
+    await until(() => {
+      const entry = find(away)
+      return (entry?.state === 'live' && entry.pid != null && entry.pid !== before) || undefined
+    }, 'Core to replace the program')
+    // A restarted Adea adopts it and does not call the new shell the old program.
+    const returned = harness.core.openAnotherHost()
+    await returned.ready
+    const backend = createTerminalBackend({ core: returned, scope })
+    expect(backend.get(terminalId)?.generation).toBe(2)
+  })
+
+  test('a program that reports its state over OSC 7501 is observed, and a plain program reports nothing', async () => {
+    const harness = await makeHarness({
+      shell: ({ flag }) =>
+        `while [ ! -e '${flag}' ]; do sleep 0.05; done\n` +
+        `printf '\\033]7501;state=working:app=probe\\007'\n` +
+        `sleep 0.3\n` +
+        `printf '\\033]7501;state=blocked:kind=permission\\007'\n` +
+        `sleep 30`,
+    })
+    const backend = createTerminalBackend({ core: harness.core.host, scope })
+    const seen: Array<{ terminalId: string; generation: number; state: string; kind?: string }> = []
+    backend.onStatus((notice) =>
+      seen.push({
+        terminalId: notice.terminalId,
+        generation: notice.generation,
+        state: notice.status.state,
+        ...(notice.status.kind ? { kind: notice.status.kind } : {}),
       })
-    }
-
-    tick!()
-    tick!()
-    expect(listCalls).toBe(1)
-    resolveList?.({
-      ok: true,
-      value: {
-        terminals: [
-          {
-            terminalId,
-            lifecycle: 'running',
-            health: 'healthy',
-            nextSeq: '0',
-            generation: 1,
-            subscriberCount: 1,
-          },
-        ],
-      },
-    })
-    await Bun.sleep(5)
-    expect(stream.frames.filter((frame) => frame.type === 'heartbeat')).toHaveLength(1)
-
-    harness.sidecar.list = async () => ({
-      ok: false,
-      code: 'timeout',
-      message: 'sidecar probe timeout',
-    })
-    tick!()
-    await Bun.sleep(5)
-    expect(stream.frames.at(-1)).toMatchObject({
-      type: 'error',
-      error: { code: 'timeout', retryable: true },
-    })
-    expect(stream.frames.filter((frame) => frame.type === 'heartbeat')).toHaveLength(1)
-    expect(stopped).toBe(true)
-    harness.registration.dispose()
-  })
-
-  test('sidecar disconnect retires read heartbeat and late close observers run once', async () => {
-    let tick: (() => void) | undefined
-    let stopped = false
-    const harness = await makeHarness('darwin', {
-      scheduleHeartbeat: (callback) => {
-        tick = callback
-        return () => {
-          stopped = true
-        }
-      },
-    })
-    const terminalId = await harness.createTerminal()
-    const reply = await harness.execute('dev.terminal.attach', {
-      terminalId,
-      expectedGeneration: 1,
-      direction: 'read',
-      fromSequence: '0',
-    })
-    if (!reply.ok) throw new Error('attach failed')
-    const stream = harness.openStream(decodeDevStreamGrant(reply.value))
-    await Bun.sleep(20)
-    harness.sidecar.close()
-    expect(stopped).toBe(true)
-    expect(stream.frames.at(-1)).toMatchObject({
-      type: 'error',
-      error: { code: 'unavailable', retryable: false },
-    })
-    const frameCount = stream.frames.length
-    tick!()
-    await Bun.sleep(5)
-    expect(stream.frames).toHaveLength(frameCount)
-
-    let closeCount = 0
-    const lateObserver = () => {
-      closeCount += 1
-    }
-    harness.sidecar.setEvents({ onClose: lateObserver })
-    harness.sidecar.setEvents({ onClose: lateObserver })
-    expect(closeCount).toBe(1)
-    harness.registration.dispose()
-  })
-
-  test('an attach below the ring replays the durable bridge exactly once in order', async () => {
-    const harness = await makeHarness()
-    const terminalId = await harness.createTerminal()
-    // Push enough output through the small ring (fake limits keep this fast)
-    // so early sequences leave the ring; the durable checkpoints still hold
-    // every chunk, so coverage is bridged rather than resynced.
-    for (let batch = 0; batch < 12; batch += 1) {
-      harness.fake.processes[0]!.emit(new Uint8Array(24).fill(0x61))
-      await Bun.sleep(6)
-    }
-    const attachReply = await harness.execute('dev.terminal.attach', {
-      terminalId,
-      expectedGeneration: 1,
-      direction: 'read',
-      fromSequence: '0',
-    })
-    if (!attachReply.ok) throw new Error('attach failed')
-    const grant = decodeDevStreamGrant(attachReply.value)
-    const stream = harness.openStream(grant)
-    await Bun.sleep(40)
-    const dataFrames = stream.frames.filter((frame) => frame.type === 'data')
-    expect(stream.frames.filter((frame) => frame.type === 'resync')).toEqual([])
-    expect(dataFrames).toHaveLength(12)
-    expect(dataFrames.map((frame) => (frame.type === 'data' ? frame.sequence : ''))).toEqual(
-      Array.from({ length: 12 }, (_, index) => String(index))
     )
+    const terminalId = await harness.createTerminal()
+    // Nothing has been reported yet: nothing is observed, whatever the screen says.
+    await Bun.sleep(300)
+    expect(seen).toEqual([])
+    writeFileSync(harness.flag, '1')
+    await until(() => seen.some((entry) => entry.state === 'blocked') || undefined, 'the report')
+    expect(
+      seen.map((entry) => [entry.terminalId, entry.generation, entry.state, entry.kind])
+    ).toEqual([
+      [terminalId, 1, 'working', undefined],
+      [terminalId, 1, 'blocked', 'permission'],
+    ])
   })
 
-  test('a genuinely unavailable span resyncs from the deterministic ring anchor', async () => {
+  test('a terminal operation while Core is unavailable fails typed', async () => {
     const harness = await makeHarness()
     const terminalId = await harness.createTerminal()
-    for (let batch = 0; batch < 12; batch += 1) {
-      harness.fake.processes[0]!.emit(new Uint8Array(24).fill(0x61))
-      await Bun.sleep(6)
-    }
-    // Flush the pending buffer to segments, then remove the oldest segment:
-    // the retention-boundary shape where history before the survivor genuinely
-    // no longer exists anywhere.
-    await harness.execute('dev.terminal.checkpoint', {
-      terminalId,
-      expectedGeneration: 1,
+    harness.core.host.close()
+    const created = await harness.execute('dev.terminal.create', {
+      runtimeSessionId,
+      worktreeId,
+      cols: 80,
+      rows: 24,
     })
-    const sessionDir = join(harness.runtimeRoot, terminalId)
-    const segments = readdirSync(sessionDir)
-      .filter((name) => name.startsWith('seg-'))
-      .toSorted()
-    expect(segments.length).toBeGreaterThan(0)
-    rmSync(join(sessionDir, segments[0]!))
-    const attachReply = await harness.execute('dev.terminal.attach', {
-      terminalId,
-      expectedGeneration: 1,
-      direction: 'read',
-      fromSequence: '0',
-    })
-    if (!attachReply.ok) throw new Error('attach failed')
-    const grant = decodeDevStreamGrant(attachReply.value)
-    const stream = harness.openStream(grant)
-    await Bun.sleep(30)
-    // The anchor is the ring's oldest covered sequence — no fabricated
-    // partial history, and the same anchor on every retry.
-    expect(stream.frames).toEqual([
-      { type: 'resync', reason: 'checkpoint_required', checkpointSequence: expect.any(String) },
-    ])
-    const firstAnchor = (stream.frames[0] as { checkpointSequence: string }).checkpointSequence
-    const retry = harness.openStream(grant)
-    await Bun.sleep(20)
-    expect(retry.frames).toEqual([
-      { type: 'resync', reason: 'checkpoint_required', checkpointSequence: firstAnchor },
-    ])
-    expect(stream.closes[0]).toContain('backpressure')
-  })
-
-  test('a live stream past the mid-stream high-water resyncs once, anchored like attach time', async () => {
-    const harness = await makeHarness()
-    const terminalId = await harness.createTerminal()
-    const attachReply = await harness.execute('dev.terminal.attach', {
-      terminalId,
-      expectedGeneration: 1,
-      direction: 'read',
-      fromSequence: '0',
-    })
-    if (!attachReply.ok) throw new Error('attach failed')
-    const grant = decodeDevStreamGrant(attachReply.value)
-    const stream = harness.openStream(grant)
-    await Bun.sleep(20)
-    // Inject the fault past the live attach: chunks flow with no ack credit
-    // ever returned, so the subscriber crosses the mid-stream high-water (the
-    // third pending chunk trips it; two alone never leave undelivered work).
-    for (let index = 0; index < 3; index += 1) {
-      harness.fake.processes[0]!.emit(new Uint8Array(24).fill(0x61 + index))
-      await Bun.sleep(8)
-    }
-    await Bun.sleep(20)
-    // The client-visible event: the data chunks before the pause, then ONE
-    // resync carrying the same deterministic anchor the attach-time path
-    // returns (the ring's oldest covered sequence), then the backpressure
-    // close. Bytes are never fabricated: each frame holds its exact chunk.
-    const dataFrames = stream.frames.filter((frame) => frame.type === 'data')
-    expect(dataFrames.map((frame) => (frame.type === 'data' ? frame.sequence : ''))).toEqual([
-      '0',
-      '1',
-    ])
-    expect(dataFrames.map((frame) => (frame.type === 'data' ? [...frame.bytes] : []))).toEqual([
-      Array.from(new Uint8Array(24).fill(0x61)),
-      Array.from(new Uint8Array(24).fill(0x62)),
-    ])
-    const coverage = harness.service.manager.coverage(terminalId)
-    expect(coverage).toBeDefined()
-    if (!coverage) return
-    expect(stream.frames.filter((frame) => frame.type === 'resync')).toEqual([
-      { type: 'resync', reason: 'checkpoint_required', checkpointSequence: coverage.oldestSeq },
-    ])
-    expect(stream.closes[0]).toContain('backpressure')
-    // One notice per gap: further output and fresh credit never re-notice the
-    // latched subscriber, and no further data is delivered on the old stream.
-    harness.fake.processes[0]!.emit(new Uint8Array(24).fill(0x64))
-    stream.send({ type: 'ack', throughSequence: '1', availableCreditBytes: 48 })
-    await Bun.sleep(15)
-    expect(stream.frames.filter((frame) => frame.type === 'resync')).toHaveLength(1)
-    expect(stream.frames.filter((frame) => frame.type === 'data')).toHaveLength(2)
+    expect(created).toMatchObject({ ok: false, error: { code: 'unavailable' } })
+    const stream = harness.openStream(await readGrant(harness, terminalId))
+    await until(() => stream.closes.length > 0 || undefined, 'the attach to fail')
+    expect(stream.frames.at(-1)).toMatchObject({ type: 'error' })
   })
 
   test('two concurrent writers cannot both write: the displaced fence is inert', async () => {
-    const harness = await makeHarness()
+    const harness = await makeHarness({ shell: RECORD_INPUT })
     const terminalId = await harness.createTerminal()
-    const first = await harness.execute('dev.terminal.input', {
-      terminalId,
-      expectedGeneration: 1,
-      direction: 'write',
-    })
-    const second = await harness.execute('dev.terminal.input', {
-      terminalId,
-      expectedGeneration: 1,
-      direction: 'write',
-    })
-    if (!first.ok || !second.ok) throw new Error('grants failed')
-    const streamA = harness.openStream(decodeDevStreamGrant(first.value))
-    const encoder = new TextEncoder()
-    // A owns the terminal and writes.
-    streamA.send({
-      type: 'input',
-      sequence: '1',
-      generation: 1,
-      bytes: encoder.encode('from-a-1\n'),
-    })
-    await Bun.sleep(15)
-    // B's grant admits a new fence; A's chunks are inert from this point.
-    const streamB = harness.openStream(decodeDevStreamGrant(second.value))
+    await until(() => existsSync(harness.log), 'the recording shell')
+    const first = await writeGrant(harness, terminalId)
+    const second = await writeGrant(harness, terminalId)
+    const streamA = harness.openStream(first)
+    const streamB = harness.openStream(second)
+    // B's grant admitted the newer fence the moment it opened: A is inert.
+    streamA.send({ type: 'input', sequence: '1', generation: 1, bytes: encoder.encode('from-a\n') })
     streamB.send({ type: 'input', sequence: '1', generation: 1, bytes: encoder.encode('from-b\n') })
-    await Bun.sleep(15)
-    streamA.send({
-      type: 'input',
-      sequence: '2',
-      generation: 1,
-      bytes: encoder.encode('from-a-2\n'),
-    })
-    await Bun.sleep(20)
-    expect(
-      harness.fake.processes[0]!.written.map((bytes) => new TextDecoder().decode(bytes))
-    ).toEqual(['from-a-1\n', 'from-b\n'])
+    await until(
+      () => readFileSync(harness.log, 'utf8').includes('from-b') || undefined,
+      'the owner write'
+    )
+    await Bun.sleep(100)
+    expect(readFileSync(harness.log, 'utf8')).toBe('from-b\n')
     expect(streamA.closes.join(' ')).toContain('stale_generation')
     expect(streamB.closes).toEqual([])
   })
 
-  test('write grants carry generation-stamped input to the PTY', async () => {
-    const harness = await makeHarness()
+  test('write grants carry generation-stamped input to the program', async () => {
+    const harness = await makeHarness({ shell: RECORD_INPUT })
     const terminalId = await harness.createTerminal()
-    const reply = await harness.execute('dev.terminal.input', {
-      terminalId,
-      expectedGeneration: 1,
-      direction: 'write',
-    })
-    expect(reply.ok).toBe(true)
-    if (!reply.ok) return
-    const grant = decodeDevStreamGrant(reply.value)
+    await until(() => existsSync(harness.log), 'the recording shell')
+    const grant = await writeGrant(harness, terminalId)
     expect(grant.direction).toBe('write')
     const stream = harness.openStream(grant)
-    const payload = new TextEncoder().encode('cargo test\n')
+    const payload = encoder.encode('cargo test\n')
     stream.send({ type: 'input', sequence: '1', generation: 1, bytes: payload })
-    await Bun.sleep(20)
-    expect(
-      harness.fake.processes[0]!.written.map((bytes) => new TextDecoder().decode(bytes))
-    ).toEqual(['cargo test\n'])
+    await until(
+      () => readFileSync(harness.log, 'utf8') === 'cargo test\n' || undefined,
+      'the program to receive the input'
+    )
     // A stale-generation input frame is inert and closes the stream.
     stream.send({ type: 'input', sequence: '2', generation: 99, bytes: payload })
-    await Bun.sleep(10)
-    expect(
-      harness.fake.processes[0]!.written.map((bytes) => new TextDecoder().decode(bytes))
-    ).toHaveLength(1)
+    await Bun.sleep(100)
+    expect(readFileSync(harness.log, 'utf8')).toBe('cargo test\n')
+    expect(stream.closes.join(' ')).toContain('stale_generation')
   })
 
-  test('provider-typed failures surface their contract code, not a generic 500', async () => {
+  test('the replaced history operations are not served', async () => {
     const harness = await makeHarness()
     const terminalId = await harness.createTerminal()
-    const reply = await harness.execute('dev.terminal.checkpoint', {
-      terminalId,
-      expectedGeneration: 1,
-    })
-    expect(reply.ok).toBe(true)
-    if (reply.ok) {
-      devOperationDecoders['dev.terminal.checkpoint'].reply(reply)
-      const checkpoint = reply.value as { terminalId: string; throughSequence: string }
-      expect(checkpoint.terminalId).toBe(terminalId)
+    for (const operation of ['dev.terminal.checkpoint', 'dev.terminal.historyDelete'] as const) {
+      const reply = await harness.execute(operation, { terminalId, expectedGeneration: 1 })
+      expect(reply.ok).toBe(false)
+    }
+  })
+
+  test('terminal search reads the screen and scrollback Core keeps', async () => {
+    const harness = await makeHarness({ shell: () => `printf 'needle-in-scrollback\\n'\nexec cat` })
+    const terminalId = await harness.createTerminal()
+    const deadline = Date.now() + 5_000
+    for (;;) {
+      const reply = await harness.execute('dev.terminal.search', {
+        terminalId,
+        expectedGeneration: 1,
+        query: 'needle-in-scrollback',
+      })
+      if (reply.ok && (reply.value as { items: unknown[] }).items.length > 0) {
+        const match = (reply.value as { items: Array<{ preview: string }> }).items[0]!
+        expect(match.preview).toContain('needle-in-scrollback')
+        return
+      }
+      if (Date.now() > deadline) throw new Error('search never found the program output')
+      await Bun.sleep(20)
     }
   })
 })

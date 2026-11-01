@@ -8,10 +8,11 @@
 // are rejected before the PTY), with auditable provenance as canonical host
 // events (`turn.user_input` on delivery, `capability.degraded` naming the
 // typed reason otherwise), while a live ACP lane defers delivery to its own
-// adapter. Real in-process sidecar + fake PTY only — no real harness runs.
+// adapter. A real Herdr Core runs a stub shell that records the bytes it receives
+// — no real vendor harness runs.
 import { describe, expect, test } from 'bun:test'
 import { createCipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -37,18 +38,7 @@ import type { CheckpointRestoreAdapter } from '../shell/src/dev-runtime/harness/
 import { createChannelGateway, type StreamProvider } from '../shell/src/dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
 import { registerTerminalRuntime } from '../shell/src/dev-runtime/terminal/register'
-import {
-  connectSidecarClient,
-  type SidecarClient,
-} from '../shell/src/dev-runtime/terminal/sidecar/client'
-import {
-  createSidecarService,
-  newSidecarCredential,
-} from '../shell/src/dev-runtime/terminal/sidecar/service'
-import type { ByteDuplex } from '../shell/src/dev-runtime/terminal/sidecar/protocol'
-import { TERMINAL_LIMITS } from '../shell/src/dev-runtime/terminal/limits'
-import { createFakePtyAdapter } from './fixtures/fake-pty'
-import { createLoopbackPair } from './fixtures/loopback-duplex'
+import { startTestCore, writeStdinRecorder, type TestCore } from './fixtures/real-core'
 import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
 import type {
   AcpLaneDriver,
@@ -58,6 +48,7 @@ import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service
 import { createMemoryStore } from '../shell/src/memory/store'
 import { projectTranscriptEvents } from '../../../packages/dev-view/src/chat/presentation'
 
+const WORKTREE_ROOT = join(tmpdir(), 'adea-prompt-worktree')
 const SHELL_HOST = '127.0.0.1'
 const SHELL_PORT = 4801
 const SHELL_ORIGIN = `http://${SHELL_HOST}:${SHELL_PORT}`
@@ -99,7 +90,7 @@ const fakeWorktreeService = {
     scope,
     projectId: PROJECT_ID,
     repoId: REPO_ID,
-    canonicalRoot: '/tmp/adea-prompt-worktree',
+    canonicalRoot: WORKTREE_ROOT,
     rootIdentity: { device: '1', inode: '2', mtimeNs: '3', size: '4' },
     generation: 1,
     lifecycle: 'ready',
@@ -156,7 +147,7 @@ function scriptedHandoffDriver(
   }
 }
 
-/** Boots the full composition with a real in-process sidecar + fake PTY. */
+/** Boots the full composition on a real Herdr Core whose shell records its input. */
 async function boot(
   options: {
     acpDriver?: AcpLaneDriver
@@ -168,7 +159,13 @@ async function boot(
   authority: ReturnType<typeof createChannelAuthority>
   host(): DevRuntimeHost
   dataDir: string
-  ptyProcesses(): ReturnType<typeof createFakePtyAdapter>['processes']
+  /** The Core terminals of this boot. */
+  coreTerminals(): Array<{ address: string }>
+  /** Every byte the terminal's process has received so far. */
+  stdin(): Buffer
+  /** Resolves once the recording shell is running and its terminal is raw. */
+  terminalReady(): Promise<void>
+  stop(): Promise<void>
   openWriter(grant: DevStreamGrant): { input(text: string): void; closed(): string | undefined }
   openChannel(): Promise<{
     execute(command: DevCommand): Promise<DevReply>
@@ -208,27 +205,9 @@ async function boot(
   }
   await identity.bind({ session: SESSION, claimed: SCOPE_A })
 
-  const credential = newSidecarCredential()
-  const fake = createFakePtyAdapter()
-  const service = createSidecarService({
-    runtimeRoot: join(dataDir, 'dev-runtime'),
-    ptyAdapter: fake.adapter,
-    sidecarVersion: '1.0.0-test',
-    credential,
-    executableIdentity: 'sidecar@prompt-test',
-    pidStartIdentity: 'prompt-test-identity',
-    managerLimits: { ...TERMINAL_LIMITS, ringMaxBytes: 4096, subscriberHighWaterBytes: 1024 },
-  })
-  const [clientSide, serverSide]: [ByteDuplex, ByteDuplex] = createLoopbackPair()
-  service.handleConnection(serverSide)
-  const connected = await connectSidecarClient({
-    duplex: clientSide,
-    scope: SCOPE_A,
-    credential: Buffer.from(credential).toString('base64url'),
-    nonce: randomUUID(),
-  })
-  if (!connected.ok) throw new Error('sidecar connect failed')
-  const sidecar: SidecarClient = connected.client
+  mkdirSync(WORKTREE_ROOT, { recursive: true })
+  const recorder = writeStdinRecorder(dataDir)
+  const core: TestCore = await startTestCore({ shell: recorder.shell })
 
   const memory = createMemoryStore({ contentDir: dataDir, key: () => deviceKey })
   if (options.memoryText) memory.create(SCOPE_A.workspaceId, { text: options.memoryText })
@@ -242,7 +221,7 @@ async function boot(
     identity,
     approvalVerifier: createOwnerApprovalVerifier({ dataDir }),
     runtimeRoot: join(dataDir, 'dev-runtime', 'runtime'),
-    sidecar,
+    core: core.host,
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
@@ -261,7 +240,11 @@ async function boot(
     authority,
     host: () => host,
     dataDir,
-    ptyProcesses: () => fake.processes,
+    coreTerminals: () =>
+      [...core.host.terminals().values()].map((entry) => ({ address: entry.address })),
+    stdin: () => (existsSync(recorder.log) ? readFileSync(recorder.log) : Buffer.alloc(0)),
+    terminalReady: () => waitFor(() => existsSync(recorder.log)),
+    stop: () => core.stop(),
     openWriter(grant) {
       let closed: string | undefined
       const stream = {
@@ -376,7 +359,17 @@ async function sessionReady(
   return created
 }
 
+/** Bounded wait for a predicate; Core and the stub process answer asynchronously. */
+async function waitFor(predicate: () => boolean, timeoutMs = 5_000, stepMs = 10): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error('timed out waiting for condition')
+    await new Promise((resolve) => setTimeout(resolve, stepMs))
+  }
+}
+
 async function createTerminal(
+  shell: Awaited<ReturnType<typeof boot>>,
   channel: Awaited<ReturnType<ReturnType<typeof boot>['openChannel']>>,
   runtimeSessionId: string
 ): Promise<{ id: string; generation: number }> {
@@ -390,6 +383,7 @@ async function createTerminal(
       })
     )
   ) as unknown as { id: string; generation: number }
+  await shell.terminalReady()
   return record
 }
 
@@ -426,7 +420,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await createTerminal(channel, session.id)
+      await createTerminal(shell, channel, session.id)
       const installation = shell.host().harness!.managedPi.status().installationId!
       okValue(
         await channel.execute(
@@ -449,12 +443,12 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
         .host()
         .harness!.events.history(session.id, { generation: records[0]!.generation })
       expect(JSON.stringify(page)).not.toContain('private memory context')
-      const delivered = Buffer.concat(
-        shell.ptyProcesses()[0]!.written.map((chunk) => Buffer.from(chunk))
-      ).toString('utf8')
+      await waitFor(() => shell.stdin().includes('password=hunter2'))
+      const delivered = shell.stdin().toString('utf8')
       expect(delivered).toContain('private memory context')
       expect(delivered).toContain('password=hunter2')
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   })
@@ -463,7 +457,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
     try {
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      const terminal = await createTerminal(channel, session.id)
+      const terminal = await createTerminal(shell, channel, session.id)
       const installationId = shell.host().harness!.managedPi.status().installationId!
 
       const launched = okValue(
@@ -472,11 +466,9 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
       expect(launched).toMatchObject({ state: 'starting' })
 
       // The prompt reached the PTY verbatim with exactly one Enter terminator.
-      expect(shell.ptyProcesses()).toHaveLength(1)
-      const written = shell.ptyProcesses()[0]!.written
-      expect(written.length).toBeGreaterThan(0)
-      const bytes = Buffer.concat(written.map((chunk) => Buffer.from(chunk)))
-      expect(bytes.toString('utf8')).toBe('ship the residue\n')
+      expect(shell.coreTerminals()).toHaveLength(1)
+      await waitFor(() => shell.stdin().length >= 'ship the residue\n'.length)
+      expect(shell.stdin().toString('utf8')).toBe('ship the residue\n')
 
       // Successful delivery carries a filtered, explicit user-text projection.
       const events = promptEventsOf(shell, session.id)
@@ -506,12 +498,11 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
         )
       )
       expect(relaunched.id).toBe(launched.id)
-      const writtenAfterRelaunch = Buffer.concat(
-        shell.ptyProcesses()[0]!.written.map((chunk) => Buffer.from(chunk))
-      )
-      expect(writtenAfterRelaunch.toString('utf8')).toBe('ship the residue\n')
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect(shell.stdin().toString('utf8')).toBe('ship the residue\n')
       expect(promptEventsOf(shell, session.id)).toHaveLength(1)
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
@@ -527,7 +518,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
       )
       expect(launched).toMatchObject({ state: 'starting' })
       // No PTY exists; the delivery fact is the typed non-delivery.
-      expect(shell.ptyProcesses()).toHaveLength(0)
+      expect(shell.coreTerminals()).toHaveLength(0)
       const events = promptEventsOf(shell, session.id)
       expect(events).toHaveLength(1)
       expect(events[0]).toMatchObject({
@@ -539,6 +530,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
       const runs = okValue(await channel.execute(commandFor('dev.harness.runs', SCOPE_A, {})))
       expect((runs.items as Array<{ id: string }>)[0]!.id).toBe(launched.id)
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
@@ -587,7 +579,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
       )
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      const terminal = await createTerminal(channel, session.id)
+      const terminal = await createTerminal(shell, channel, session.id)
 
       // The ACP lane connects to the SAME canonical session: from here the
       // lane adapter owns prompt delivery (the explicit transport split).
@@ -619,8 +611,8 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
       // delivery seam, so the typed handoff refused: the host records the
       // degraded fact naming the driver gap — never a silent skip, never a
       // fabricated turn event over the lane's own tier.
-      expect(shell.ptyProcesses()).toHaveLength(1)
-      expect(shell.ptyProcesses()[0]!.written).toHaveLength(0)
+      expect(shell.coreTerminals()).toHaveLength(1)
+      expect(shell.stdin()).toHaveLength(0)
       const events = promptEventsOf(shell, session.id)
       expect(events).toHaveLength(1)
       expect(events[0]).toMatchObject({ kind: 'capability.degraded', source: 'host' })
@@ -629,6 +621,7 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
       expect(payload.reason).toContain('does not implement structured prompt delivery')
       void terminal
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
@@ -709,7 +702,7 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
       await seedAcpInstallation(shell, installationId)
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await createTerminal(channel, session.id)
+      await createTerminal(shell, channel, session.id)
       const connection = await connectLane(channel, session, installationId)
 
       const launched = okValue(
@@ -723,7 +716,7 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
         prompt: 'handoff prompt',
         harnessRunId: launched.id,
       })
-      expect(shell.ptyProcesses()[0]!.written).toHaveLength(0)
+      expect(shell.stdin()).toHaveLength(0)
 
       // The host recorded the handoff as provenance: ONE host turn.user_input
       // event, transport acp, lane identity and original user text.
@@ -758,6 +751,7 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
       expect(driver.deliveries).toHaveLength(1)
       expect(promptEventsOf(shell, session.id)).toHaveLength(1)
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
@@ -822,14 +816,14 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
       await seedAcpInstallation(shell, installationId)
       const channel = await shell.openChannel()
       const session = await sessionReady(shell, channel)
-      await createTerminal(channel, session.id)
+      await createTerminal(shell, channel, session.id)
       await connectLane(channel, session, installationId)
       const launched = okValue(
         await channel.execute(launchCommand(session, installationId, 'refused prompt'))
       )
       expect(launched).toMatchObject({ state: 'starting' })
       expect(driver.deliveries).toHaveLength(1)
-      expect(shell.ptyProcesses()[0]!.written).toHaveLength(0)
+      expect(shell.stdin()).toHaveLength(0)
       const events = promptEventsOf(shell, session.id)
       expect(events).toHaveLength(1)
       expect(events[0]).toMatchObject({ kind: 'capability.degraded', source: 'host' })
@@ -838,6 +832,7 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
       expect(payload.reason).toBe('unsupported_version: lane refused the prompt')
       expect(JSON.stringify(events[0]!.payload)).not.toContain('refused prompt')
     } finally {
+      await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   }, 60_000)
@@ -853,6 +848,7 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
       const dataDir = mkdtempSync(join(tmpdir(), 'adea-prompt-fence-'))
       const runtimeRoot = join(dataDir, 'dev-runtime')
       mkdirSync(runtimeRoot, { recursive: true, mode: 0o700 })
+      let core: TestCore | undefined
       try {
         const authority = createChannelAuthority({
           shellHost: SHELL_HOST,
@@ -872,26 +868,11 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
             if (protocol === 'terminal-bytes-v1') writeProvider = provider as never
           },
         }
-        const credential = newSidecarCredential()
-        const fake = createFakePtyAdapter()
-        const service = createSidecarService({
-          runtimeRoot,
-          ptyAdapter: fake.adapter,
-          sidecarVersion: '1.0.0-test',
-          credential,
-          executableIdentity: 'sidecar@fence-test',
-          pidStartIdentity: 'fence-test-identity',
-          managerLimits: { ...TERMINAL_LIMITS, ringMaxBytes: 4096, subscriberHighWaterBytes: 1024 },
-        })
-        const [clientSide, serverSide]: [ByteDuplex, ByteDuplex] = createLoopbackPair()
-        service.handleConnection(serverSide)
-        const connected = await connectSidecarClient({
-          duplex: clientSide,
-          scope: SCOPE_A,
-          credential: Buffer.from(credential).toString('base64url'),
-          nonce: randomUUID(),
-        })
-        if (!connected.ok) throw new Error('sidecar connect failed')
+        mkdirSync(WORKTREE_ROOT, { recursive: true })
+        const recorder = writeStdinRecorder(dataDir)
+        core = await startTestCore({ shell: recorder.shell })
+        const stdin = () =>
+          existsSync(recorder.log) ? readFileSync(recorder.log) : Buffer.alloc(0)
 
         const registration = registerTerminalRuntime({
           authority,
@@ -899,10 +880,10 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
             if (restorePending) throw { code: 'delivery_ambiguous' }
           },
           gateway: gateway as never,
-          sidecar: connected.client,
+          core: core.host,
           scope: SCOPE_A,
           runtimeRoot,
-          resolveWorktreeRoot: (id) => (id === WORKTREE_ID ? '/tmp/adea-prompt-worktree' : null),
+          resolveWorktreeRoot: (id) => (id === WORKTREE_ID ? WORKTREE_ROOT : null),
         })
         const channel = await (async () => {
           const handshakeReply = authority.handshake(
@@ -955,6 +936,8 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
           )
         ) as unknown as { id: string; generation: number }
 
+        await waitFor(() => existsSync(recorder.log))
+
         // A user writer owns the terminal through its write grant…
         const scriptedSession = {
           grant: {
@@ -997,7 +980,7 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
           await expect(
             registration.deliverPrompt({ runtimeSessionId, prompt: 'also fenced' })
           ).rejects.toMatchObject({ code: 'delivery_ambiguous' })
-          expect(fake.processes[0]!.written).toHaveLength(0)
+          expect(stdin()).toHaveLength(0)
           restorePending = false
         }
 
@@ -1007,8 +990,7 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
           prompt: 'fenced prompt',
         })
         expect(delivered).toMatchObject({ ok: true, terminalGeneration: terminal.generation })
-        const bytes = Buffer.concat(fake.processes[0]!.written.map((chunk) => Buffer.from(chunk)))
-        expect(bytes.toString('utf8')).toBe('fenced prompt\n')
+        await waitFor(() => stdin().toString('utf8') === 'fenced prompt\n')
 
         // …and the superseded writer's chunk is rejected before the PTY.
         scriptedSession.onFrame?.({
@@ -1018,7 +1000,8 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
           bytes: new TextEncoder().encode('user typing'),
         })
         expect(scriptedSession.closed).toMatchObject({ code: 'stale_generation' })
-        expect(bytes.toString('utf8')).toBe('fenced prompt\n')
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        expect(stdin().toString('utf8')).toBe('fenced prompt\n')
 
         // Delivery into a session without a terminal is a typed non-delivery.
         const missing = await registration.deliverPrompt({
@@ -1027,6 +1010,7 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
         })
         expect(missing).toMatchObject({ ok: false })
       } finally {
+        await core?.stop()
         rmSync(dataDir, { recursive: true, force: true })
       }
     },
@@ -1070,7 +1054,7 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
       try {
         const channel = await shell.openChannel()
         const session = await sessionReady(shell, channel)
-        const terminal = await createTerminal(channel, session.id)
+        const terminal = await createTerminal(shell, channel, session.id)
         installationId = shell.host().harness!.managedPi.status().installationId!
         okValue(await channel.execute(launchCommand(session, installationId)))
         const launchedSession = shell.host().projectSession!.getSession(session.id)!
@@ -1130,22 +1114,19 @@ describe('prompt delivery fences the terminal input authority (#400 residue)', (
         oldWriter.input('old-authority')
         await new Promise((resolve) => setImmediate(resolve))
         expect(oldWriter.closed()).toBe('stale_generation')
-        expect(shell.ptyProcesses()[0]!.written).toHaveLength(0)
+        expect(shell.stdin()).toHaveLength(0)
         const oldUnattached = shell.openWriter(unusedOldGrant)
         oldUnattached.input('old-unused-grant')
         expect(oldUnattached.closed()).toBe('stale_generation')
-        expect(shell.ptyProcesses()[0]!.written).toHaveLength(0)
+        expect(shell.stdin()).toHaveLength(0)
         const renewed = shell.openWriter(await mintWriter())
         renewed.input('new-authority')
         await new Promise((resolve) => setImmediate(resolve))
         expect(renewed.closed()).toBeUndefined()
-        expect(
-          Buffer.concat(
-            shell.ptyProcesses()[0]!.written.map((chunk) => Buffer.from(chunk))
-          ).toString()
-        ).toBe('new-authority')
+        await waitFor(() => shell.stdin().toString() === 'new-authority')
       } finally {
         release()
+        await shell.stop()
         rmSync(shell.dataDir, { recursive: true, force: true })
       }
     },

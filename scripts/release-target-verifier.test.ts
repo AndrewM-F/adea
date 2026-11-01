@@ -24,7 +24,8 @@ function archive(
   const resources = mac ? 'Contents/Resources' : 'Resources'
   const files: Record<string, string> = {
     [`${resources}/app/client/index.html`]: '<html></html>',
-    [`${resources}/app/dev-runtime-sidecar/entry.js`]: '//',
+    [`${resources}/app/herdr-core/herdr-core`]: '//',
+    [`${resources}/app/herdr-core/herdr-core.json`]: '{}',
     [`${resources}/app/update-helper.js`]: '//',
     [`${resources}/app/managed-pi/managed-pi-0.1.42.archive`]: 'pi',
     ...(mac
@@ -83,7 +84,8 @@ describe('verifyReleasePayload', () => {
     test(`rejects a ${platform} archive missing a bundled component`, () => {
       for (const omit of [
         'app/update-helper.js',
-        'app/dev-runtime-sidecar/entry.js',
+        'app/herdr-core/herdr-core',
+        'app/herdr-core/herdr-core.json',
         'app/managed-pi/managed-pi-0.1.42.archive',
       ])
         withArchive(platform, { omit }, (path) =>

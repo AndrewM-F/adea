@@ -96,7 +96,7 @@ function lastDataRow(stdout: string, valid: (tokens: string[]) => boolean): stri
 
 /** Observe the OS identity of `pid`, or null when nothing lives there (or the
  *  observation cannot be parsed — never guess an identity). */
-export function observeIdentity(pid: number): CurrentProcessIdentity | null {
+function observeIdentity(pid: number): CurrentProcessIdentity | null {
   const started = Bun.spawnSync(['ps', '-o', 'lstart=', '-p', String(pid)])
   const startLine = lastDataRow(started.stdout.toString(), (tokens) => {
     const joined = tokens.join(' ')

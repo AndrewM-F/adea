@@ -56,7 +56,7 @@ export type CoreAttachStream = {
   detach(): void
 }
 
-export type CoreStreamHandlers = Readonly<{
+type CoreStreamHandlers = Readonly<{
   /** Raw program output, first paint first. Return before the next chunk is needed; credit is automatic unless `manualCredit`. */
   onData: (bytes: Uint8Array) => void
   onClose: (close: CoreStreamClose) => void
@@ -97,7 +97,7 @@ type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => vo
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-export function compatibilityError(hello: HelloResult, pinnedVersion: string): string | undefined {
+function compatibilityError(hello: HelloResult, pinnedVersion: string): string | undefined {
   if (hello.generation !== CORE_PROTOCOL_GENERATION)
     return `Herdr Core speaks protocol generation ${hello.generation}; Adea needs ${CORE_PROTOCOL_GENERATION}`
   if (hello.version !== pinnedVersion)

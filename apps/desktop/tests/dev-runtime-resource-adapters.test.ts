@@ -9,7 +9,7 @@
 // git command leaves that fact absent (never a fabricated zero), and the
 // cleanup-policy predicates fail closed over absent facts.
 import { describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -28,9 +28,6 @@ const SCOPE: Scope = {
   workspaceId: '00000000-0000-4000-8000-000000000002',
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
-
-const TERMINAL_ID = 'a0000000-0000-4000-8000-000000000001'
-const NOT_A_TERMINAL_ID = '../escape'
 
 function screenshotRef(overrides: Partial<ScreenshotRef> = {}): ScreenshotRef {
   return {
@@ -150,41 +147,6 @@ describe('process sampler', () => {
 })
 
 describe('retained-data projection', () => {
-  test('accounts terminal checkpoint segments under the runtime root', () => {
-    const root = mkdtempSync(join(tmpdir(), 'adea-retained-'))
-    try {
-      const sessionDir = join(root, TERMINAL_ID)
-      mkdirSync(sessionDir, { recursive: true, mode: 0o700 })
-      writeFileSync(join(sessionDir, 'seg-1-0-9.adt'), Buffer.alloc(100))
-      writeFileSync(join(sessionDir, 'seg-1-10-19.adt'), Buffer.alloc(50))
-      writeFileSync(join(sessionDir, 'unrelated.txt'), Buffer.alloc(10))
-      // A non-terminal directory is never reported.
-      mkdirSync(join(root, NOT_A_TERMINAL_ID), { recursive: true })
-      writeFileSync(join(root, NOT_A_TERMINAL_ID, 'seg-1-0-9.adt'), Buffer.alloc(9_999))
-      const project = createRetainedDataProjection({
-        scope: SCOPE,
-        runtimeRoot: root,
-        randomId: (() => {
-          let n = 0
-          return () => `id-${(n += 1)}`
-        })(),
-        now: () => 1_000,
-      })
-      const records = project()
-      expect(records).toHaveLength(1)
-      expect(records[0]).toMatchObject({
-        id: 'id-1',
-        ownerId: TERMINAL_ID,
-        kind: 'terminal',
-        byteLength: '150',
-        protected: true,
-        observedAt: new Date(1_000).toISOString(),
-      })
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
-  })
-
   test('accounts screenshot retention and dependency-template records read-only', () => {
     const root = mkdtempSync(join(tmpdir(), 'adea-retained-'))
     try {
@@ -247,7 +209,6 @@ describe('retained-data projection', () => {
       let throwingStore = true
       const project = createRetainedDataProjection({
         scope: SCOPE,
-        runtimeRoot: join(root, 'missing-runtime-root'),
         screenshots: {
           list: () => {
             if (throwingStore) throw new Error('store closed')

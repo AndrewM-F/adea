@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -268,6 +268,33 @@ describe('real Herdr Core', () => {
     const survivor = await until(() => host.terminals().get(created.address), 'resynced mirror')
     expect(survivor.state).toBe('live')
     await host.connection().request('terminal.kill', { terminal: created.address })
+  })
+
+  test('Core persists the env a terminal is started with, which is why credentials never travel in it', async () => {
+    // Positive control for the credential canary in dev-runtime-connections-launch:
+    // an env value handed to terminal.run lands in Core's own state files.
+    const connection = await openSession(scratch)
+    const secret = `canary-${crypto.randomUUID()}`
+    const created = await connection.request<CoreTerminal>('terminal.run', {
+      argv: ['sleep', '30'],
+      name: 'env-persisted',
+      keep: true,
+      env: { ADEA_CANARY: secret },
+    })
+    await Bun.sleep(200)
+    const files: string[] = []
+    const walk = (directory: string) => {
+      for (const entry of readdirSync(directory)) {
+        const path = join(directory, entry)
+        const stats = statSync(path)
+        if (stats.isDirectory()) walk(path)
+        else if (stats.isFile()) files.push(readFileSync(path).toString('latin1'))
+      }
+    }
+    walk(scratch)
+    expect(files.join('\n')).toContain(secret)
+    await connection.request('terminal.kill', { terminal: created.address })
+    connection.close()
   })
 
   test('a core that is not the pinned version leaves the host permanently unavailable', async () => {

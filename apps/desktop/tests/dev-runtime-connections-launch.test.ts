@@ -1,11 +1,13 @@
 // Workspace connections through the full composition (ADR 0012).
 //
-// Pins, over the real M10 channel, the real composition, the real in-process
-// terminal sidecar, and a fake PTY:
+// Pins, over the real M10 channel, the real composition and a real Herdr Core
+// that runs a stub harness which records its own environment:
 // - a harness launch with `attachTerminal` resolves the workspace's account
 //   profile for its family and delivers exactly that profile's vaulted key
-//   into the PTY child's sanitized environment — and nowhere else: not the
-//   run record, not an event, not the audit trail, not any persisted file;
+//   into the harness process's sanitized environment — and nowhere else: not the
+//   run record, not an event, not the audit trail, not any persisted file,
+//   not Core's own state (Core persists a terminal's launch argv and env, so
+//   the key travels through an owner-only pipe instead);
 // - run provenance records the resolved profile id and `accountConnection`;
 // - an unbound workspace launches on `device_default` with no credential env;
 // - a bound-but-revoked account refuses the launch (fails closed);
@@ -14,6 +16,8 @@
 import { describe, expect, test } from 'bun:test'
 import { createCipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -45,15 +49,7 @@ import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runt
 import type { GhRunner } from '../shell/src/dev-runtime/github/register'
 import type { HarnessDiscoverySource } from '../shell/src/dev-runtime/discovery/types'
 import { createManagedPiDriver } from '../shell/src/dev-runtime/harness/managed-pi-driver'
-import { connectSidecarClient } from '../shell/src/dev-runtime/terminal/sidecar/client'
-import {
-  createSidecarService,
-  newSidecarCredential,
-} from '../shell/src/dev-runtime/terminal/sidecar/service'
-import type { ByteDuplex } from '../shell/src/dev-runtime/terminal/sidecar/protocol'
-import { TERMINAL_LIMITS } from '../shell/src/dev-runtime/terminal/limits'
-import { createFakePtyAdapter } from './fixtures/fake-pty'
-import { createLoopbackPair } from './fixtures/loopback-duplex'
+import { startTestCore, type TestCore } from './fixtures/real-core'
 import type { WorktreeService } from '../shell/src/dev-runtime/worktrees/service'
 
 const SHELL_HOST = '127.0.0.1'
@@ -73,7 +69,34 @@ const PINNED_ARCHIVE = new TextEncoder().encode('adea-managed-pi-placeholder-arc
 const WORKTREE_ID = '00000000-0000-4000-8000-0000000000bb'
 const PROJECT_ID = '00000000-0000-4000-8000-0000000000aa'
 const REPO_ID = '00000000-0000-4000-8000-0000000000ab'
-const WORKTREE_ROOT = '/tmp/adea-connections-worktree'
+const WORKTREE_ROOT = join(tmpdir(), 'adea-connections-worktree')
+/** Where a stub harness writes the environment it was started with. */
+const ENV_DUMP = join(tmpdir(), `adea-connections-env-${randomUUID()}`)
+
+/** A harness that records its environment and then stays alive. */
+function writeEnvStub(executable: string): void {
+  writeFileSync(
+    executable,
+    `#!/bin/sh\nenv > '${ENV_DUMP}.tmp' && mv '${ENV_DUMP}.tmp' '${ENV_DUMP}'\nexec sleep 300\n`,
+    { mode: 0o755 }
+  )
+  chmodSync(executable, 0o755)
+}
+
+/** The environment the harness process received, once it has started. */
+async function harnessEnv(): Promise<Record<string, string>> {
+  const deadline = Date.now() + 5_000
+  while (!existsSync(ENV_DUMP)) {
+    if (Date.now() > deadline) throw new Error('the stub harness never started')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  const env: Record<string, string> = {}
+  for (const line of readFileSync(ENV_DUMP, 'utf8').split('\n')) {
+    const at = line.indexOf('=')
+    if (at > 0) env[line.slice(0, at)] = line.slice(at + 1)
+  }
+  return env
+}
 const API_SECRET = `sk-ant-${randomBytes(16).toString('hex')}`
 const OTHER_SECRET = `sk-ant-${randomBytes(16).toString('hex')}`
 const GH_SECRET = `ghp_${randomBytes(16).toString('hex')}`
@@ -161,26 +184,9 @@ async function boot(
   })
   await identity.bind({ session: SESSION, claimed: SCOPE_A })
 
-  const fake = createFakePtyAdapter()
-  const credential = newSidecarCredential()
-  const service = createSidecarService({
-    runtimeRoot: join(dataDir, 'dev-runtime'),
-    ptyAdapter: fake.adapter,
-    sidecarVersion: '1.0.0-test',
-    credential,
-    executableIdentity: 'sidecar@connections-test',
-    pidStartIdentity: 'connections-test-identity',
-    managerLimits: { ...TERMINAL_LIMITS, ringMaxBytes: 4096, subscriberHighWaterBytes: 1024 },
-  })
-  const [clientSide, serverSide]: [ByteDuplex, ByteDuplex] = createLoopbackPair()
-  service.handleConnection(serverSide)
-  const connected = await connectSidecarClient({
-    duplex: clientSide,
-    scope: SCOPE_A,
-    credential: Buffer.from(credential).toString('base64url'),
-    nonce: randomUUID(),
-  })
-  if (!connected.ok) throw new Error('sidecar connect failed')
+  mkdirSync(WORKTREE_ROOT, { recursive: true })
+  rmSync(ENV_DUMP, { force: true })
+  const core: TestCore = await startTestCore()
 
   const approvalVerifier = createOwnerApprovalVerifier({ dataDir })
   const host: DevRuntimeHost = createDevRuntimeHost({
@@ -192,7 +198,7 @@ async function boot(
     identity,
     approvalVerifier,
     runtimeRoot: join(dataDir, 'dev-runtime', 'runtime'),
-    sidecar: connected.client,
+    core: core.host,
     runLsof: () => Promise.resolve(''),
     resolveDns: () => Promise.resolve([]),
     worktreeService: fakeWorktreeService,
@@ -276,9 +282,11 @@ async function boot(
     execute,
     enroll,
     persistedText,
-    spawnInputs: () => fake.spawnInputs,
-    dispose: () => {
-      connected.client.close()
+    coreTerminals: () => [...core.host.terminals().values()],
+    /** Everything Core persisted, to prove a key never reached it. */
+    corePersistedText: () => core.persistedState(),
+    dispose: async () => {
+      await core.stop()
       rmSync(dataDir, { recursive: true, force: true })
     },
   }
@@ -304,6 +312,8 @@ async function readySession(shell: Shell): Promise<{ id: string; generation: num
     )
   ) as unknown as { id: string; generation: number }
   okValue(await shell.execute(commandFor('dev.harness.managedPiInstall', {})))
+  // The pinned archive is a placeholder: run a real stub in its place.
+  writeEnvStub(shell.host.harness!.managedPi.status().executableIdentity!)
   return session
 }
 
@@ -368,10 +378,12 @@ describe('workspace harness accounts at launch', () => {
 
       const run = okValue(await launch(shell, session))
       expect(run.state).toBe('starting')
-      const spawn = shell.spawnInputs()[0]!
-      expect(spawn.env.ANTHROPIC_API_KEY).toBe(API_SECRET)
-      expect(spawn.env.OPENAI_API_KEY).toBeUndefined()
-      expect(Object.values(spawn.env)).not.toContain(OTHER_SECRET)
+      const env = await harnessEnv()
+      expect(env.ANTHROPIC_API_KEY).toBe(API_SECRET)
+      expect(env.OPENAI_API_KEY).toBeUndefined()
+      expect(Object.values(env)).not.toContain(OTHER_SECRET)
+      // Core records a terminal's launch argv; it must name no secret.
+      expect(JSON.stringify(shell.coreTerminals())).not.toContain(API_SECRET)
       // The run reply carries no secret.
       expect(JSON.stringify(run)).not.toContain(API_SECRET)
 
@@ -386,8 +398,11 @@ describe('workspace harness accounts at launch', () => {
       })
       // Never persisted, never logged: no file under the data dir holds it.
       expect(shell.persistedText()).not.toContain(API_SECRET)
+      // Core persists a terminal's env to restart it; the key never went there.
+      expect(shell.corePersistedText()).not.toContain(API_SECRET)
+      expect(shell.corePersistedText()).not.toContain(OTHER_SECRET)
     } finally {
-      shell.dispose()
+      await shell.dispose()
     }
   })
 
@@ -396,16 +411,16 @@ describe('workspace harness accounts at launch', () => {
     try {
       const session = await readySession(shell)
       okValue(await launch(shell, session))
-      const spawn = shell.spawnInputs()[0]!
-      expect(spawn.env.ANTHROPIC_API_KEY).toBeUndefined()
-      expect(spawn.env.OPENAI_API_KEY).toBeUndefined()
+      const env = await harnessEnv()
+      expect(env.ANTHROPIC_API_KEY).toBeUndefined()
+      expect(env.OPENAI_API_KEY).toBeUndefined()
       const created = shell.host
         .harness!.events.read(session.id)
         .find((event) => event.kind === 'run.created')
       expect(created?.payload).toMatchObject({ accountConnection: 'device_default' })
       expect(created?.payload).not.toHaveProperty('accountProfileId')
     } finally {
-      shell.dispose()
+      await shell.dispose()
     }
   })
 
@@ -420,9 +435,9 @@ describe('workspace harness accounts at launch', () => {
         expectedVersion: ref.version,
       })
       expect(errorOf(await launch(shell, session)).code).toBe('auth_required')
-      expect(shell.spawnInputs()).toHaveLength(0)
+      expect(shell.coreTerminals()).toHaveLength(0)
     } finally {
-      shell.dispose()
+      await shell.dispose()
     }
   })
 })
@@ -430,6 +445,8 @@ describe('workspace harness accounts at launch', () => {
 describe('device default launch with a workspace account', () => {
   const OPENAI_SECRET = `sk-${randomBytes(16).toString('hex')}`
   // Codex is installed but its own login is missing.
+  const CODEX_STUB = join(tmpdir(), `adea-connections-codex-${randomUUID()}`)
+  writeEnvStub(CODEX_STUB)
   const loggedOutCodex: HarnessDiscoverySource = {
     driverId: 'test-local',
     driverVersion: '1',
@@ -440,7 +457,7 @@ describe('device default launch with a workspace account', () => {
           family: 'codex',
           displayName: 'Codex',
           provenance: 'user_managed' as const,
-          executableIdentity: '/opt/test/bin/codex',
+          executableIdentity: CODEX_STUB,
           executableLabel: 'codex (path)',
           protocol: 'native' as const,
           acpAvailability: 'unavailable' as const,
@@ -490,9 +507,9 @@ describe('device default launch with a workspace account', () => {
       await discoverAndDefaultToCodex(shell)
       const refused = await launchDefault(shell, session)
       expect(errorOf(refused).code).toBe('capability_unavailable')
-      expect(shell.spawnInputs()).toHaveLength(0)
+      expect(shell.coreTerminals()).toHaveLength(0)
     } finally {
-      shell.dispose()
+      await shell.dispose()
     }
   })
 
@@ -523,10 +540,11 @@ describe('device default launch with a workspace account', () => {
       )
       const run = okValue(await launchDefault(shell, session))
       expect(run.state).toBe('starting')
-      expect(shell.spawnInputs()[0]!.env.OPENAI_API_KEY).toBe(OPENAI_SECRET)
+      expect((await harnessEnv()).OPENAI_API_KEY).toBe(OPENAI_SECRET)
+      expect(shell.corePersistedText()).not.toContain(OPENAI_SECRET)
       expect(JSON.stringify(run)).not.toContain(OPENAI_SECRET)
     } finally {
-      shell.dispose()
+      await shell.dispose()
     }
   })
 })
@@ -559,7 +577,7 @@ describe('workspace git hosting through the gh provider', () => {
       expect(calls[1]!.args).toContain('github.com')
       expect(shell.persistedText()).not.toContain(GH_SECRET)
     } finally {
-      shell.dispose()
+      await shell.dispose()
     }
   })
 })
@@ -611,7 +629,7 @@ describe('connection operations through the channel', () => {
         expect(errorOf(foreign).code).toBe('channel_unauthorized')
       }
     } finally {
-      shell.dispose()
+      await shell.dispose()
     }
   })
 })

@@ -24,13 +24,14 @@ const LABEL = {
   worktree: 'adea.worktree',
   generation: 'adea.generation',
   process: 'adea.process',
+  pid: 'adea.pid',
   profile: 'adea.profile',
 } as const
 
 const NAME_PATTERN = /^[0-9a-f]{32}$/
 
 /** The Core name of an Adea terminal id (a UUID without its hyphens: Core names are at most 32 characters). */
-export function coreNameFor(terminalId: string): string {
+function coreNameFor(terminalId: string): string {
   return terminalId.replaceAll('-', '')
 }
 
@@ -38,7 +39,7 @@ function terminalIdFor(name: string): string {
   return `${name.slice(0, 8)}-${name.slice(8, 12)}-${name.slice(12, 16)}-${name.slice(16, 20)}-${name.slice(20)}`
 }
 
-export type TerminalBinding = Readonly<{
+type TerminalBinding = Readonly<{
   runtimeSessionId: string
   worktreeId: string
   processRecordId: string
@@ -49,14 +50,54 @@ export type TerminalBinding = Readonly<{
 export type AdeaTerminal = TerminalBinding &
   Readonly<{ terminalId: string; scope: Scope; generation: number; core: CoreTerminal }>
 
-export type TerminalExit = Readonly<{
+const AGENT_STATES = ['idle', 'working', 'done', 'blocked', 'error'] as const
+const BLOCK_KINDS = ['permission', 'question', 'auth'] as const
+
+/**
+ * What a program reported about itself over OSC 7501 (Core parses and holds
+ * it). It is the program's own claim, never Adea's inference: nothing here is
+ * derived from output text, timing or process state.
+ */
+type AgentStatus = Readonly<{
+  state: (typeof AGENT_STATES)[number]
+  kind?: (typeof BLOCK_KINDS)[number]
+  message?: string
+  title?: string
+  app?: string
+}>
+
+export type TerminalStatusNotice = Readonly<{
+  terminalId: string
+  generation: number
+  status: AgentStatus
+}>
+
+function agentStatusFrom(raw: Readonly<Record<string, unknown>>): AgentStatus | undefined {
+  const state = AGENT_STATES.find((candidate) => candidate === raw.state)
+  if (!state) return undefined
+  const kind = BLOCK_KINDS.find((candidate) => candidate === raw.kind)
+  const text = (value: unknown): string | undefined =>
+    typeof value === 'string' && value.length > 0 ? value.slice(0, 500) : undefined
+  const message = text(raw.msg)
+  const title = text(raw.title)
+  const app = text(raw.app)
+  return {
+    state,
+    ...(kind ? { kind } : {}),
+    ...(message ? { message } : {}),
+    ...(title ? { title } : {}),
+    ...(app ? { app } : {}),
+  }
+}
+
+type TerminalExit = Readonly<{
   terminalId: string
   generation: number
   /** The observed exit code; null when the process ended by signal. */
   exitCode: number | null
 }>
 
-export type ViewerHandlers = Readonly<{
+type ViewerHandlers = Readonly<{
   onData: (bytes: Uint8Array) => void
   onClose: (close: CoreStreamClose) => void
 }>
@@ -93,6 +134,10 @@ export type TerminalBackend = {
   /** The screen and up to `lines` lines of history, as text. */
   read(terminalId: string, lines: number): Promise<string>
   onExit(callback: (exit: TerminalExit) => void): () => void
+  /** The state the program last reported over OSC 7501, if it ever did. */
+  status(terminalId: string): AgentStatus | undefined
+  /** A program in a terminal reported its state over OSC 7501 (only reported states, never inferred ones). */
+  onStatus(callback: (notice: TerminalStatusNotice) => void): () => void
   /** A terminal got a new process (a kept shell replaced a lost program): old-generation work must stop. */
   onGenerationChange(callback: (terminalId: string, generation: number) => void): () => void
   dispose(): void
@@ -122,6 +167,7 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
   const { core, scope } = input
   const generations = new Map<string, number>()
   const exitObservers = new Set<(exit: TerminalExit) => void>()
+  const statusObservers = new Set<(notice: TerminalStatusNotice) => void>()
   const generationObservers = new Set<(terminalId: string, generation: number) => void>()
   const viewers = new Map<string, Set<{ stream: CoreAttachStream; cols: number; rows: number }>>()
   const silent = new Map<string, Promise<CoreAttachStream>>()
@@ -163,35 +209,57 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     }
   }
 
-  function bumpGeneration(terminal: AdeaTerminal): void {
-    const generation = terminal.generation + 1
-    generations.set(terminal.terminalId, generation)
-    // Persist so a restarted Adea reads the same generation back from Core.
+  function labelRequest(terminal: AdeaTerminal, labels: Record<string, string>): void {
     void core
       .connection()
-      .request('terminal.label', {
-        terminal: coreNameFor(terminal.terminalId),
-        labels: { [LABEL.generation]: String(generation) },
-      })
+      .request('terminal.label', { terminal: terminal.core.address, labels })
       .catch(() => undefined)
+  }
+
+  function bumpGeneration(terminal: AdeaTerminal, pid: number): void {
+    const generation = terminal.generation + 1
+    generations.set(terminal.terminalId, generation)
+    // Persist both, so a restarted Adea reads the same generation back from
+    // Core and can tell a process Core replaced while Adea was closed.
+    labelRequest(terminal, { [LABEL.generation]: String(generation), [LABEL.pid]: String(pid) })
     for (const observer of generationObservers) observer(terminal.terminalId, generation)
   }
 
-  // A new pid on a terminal we already knew means Core gave it a fresh process.
+  // A different pid than the one Adea last saw means Core gave the terminal a
+  // fresh process: the old program did not survive. Adea last saw it in memory
+  // or, across an app restart, in the terminal's `adea.pid` label.
   function observeProcesses(): void {
     for (const record of core.terminals().values()) {
       const terminal = adopt(record)
       if (!terminal) continue
-      const known = pids.get(terminal.terminalId)
       const pid = record.pid
-      if (record.state === 'live' && pid != null) {
-        if (known != null && known !== pid) bumpGeneration(terminal)
-        pids.set(terminal.terminalId, pid)
-      }
+      if (record.state !== 'live' || pid == null) continue
+      const stored = Number(record.labels[LABEL.pid])
+      const known =
+        pids.get(terminal.terminalId) ?? (Number.isSafeInteger(stored) ? stored : undefined)
+      if (known != null && known !== pid) bumpGeneration(terminal, pid)
+      else if (known == null) labelRequest(terminal, { [LABEL.pid]: String(pid) })
+      pids.set(terminal.terminalId, pid)
     }
   }
   const stopMirror = core.onTerminals(observeProcesses)
+  observeProcesses()
   const stopEvents = core.onEvent((event) => {
+    if (event.type === 'status') {
+      if (!event.data.reported || !event.data.status) return
+      const status = agentStatusFrom(event.data.status)
+      const record = core.terminals().get(event.terminal)
+      const terminal = record && adopt(record)
+      if (!status || !terminal) return
+      for (const observer of statusObservers) {
+        try {
+          observer({ terminalId: terminal.terminalId, generation: terminal.generation, status })
+        } catch {
+          /* an observer's failure never breaks the terminal runtime */
+        }
+      }
+      return
+    }
     if (event.type !== 'finished') return
     const record = core.terminals().get(event.terminal)
     const terminal = record && adopt(record)
@@ -233,7 +301,7 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         .connection()
         .attach(
           {
-            terminal: coreNameFor(terminal.terminalId),
+            terminal: terminal.core.address,
             ...(sizes.get(terminal.terminalId) ?? {
               cols: terminal.core.cols,
               rows: terminal.core.rows,
@@ -277,9 +345,12 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
       })
       generations.set(spec.terminalId, 1)
       sizes.set(spec.terminalId, { cols: spec.cols, rows: spec.rows })
-      if (record.pid != null) pids.set(spec.terminalId, record.pid)
       const terminal = adopt(record)
       if (!terminal) throw new CoreError('invalid_params', 'Core did not return the new terminal')
+      if (record.pid != null) {
+        pids.set(spec.terminalId, record.pid)
+        labelRequest(terminal, { [LABEL.pid]: String(record.pid) })
+      }
       // The new terminal's size is the viewer's, applied when the first viewer attaches.
       return terminal
     },
@@ -292,8 +363,12 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
       return terminals
     },
     get: (terminalId) => {
-      const record = core.terminals().get(coreNameFor(terminalId))
-      return record && adopt(record)
+      // The mirror is keyed by Core's address; the Adea id is the Core name.
+      const name = coreNameFor(terminalId)
+      for (const record of core.terminals().values()) {
+        if (record.name === name) return adopt(record)
+      }
+      return undefined
     },
     async attach(terminalId, handlers) {
       const terminal = requireTerminal(terminalId)
@@ -304,7 +379,7 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
         rows: number
       }
       const attached = await core.connection().attach(
-        { terminal: coreNameFor(terminal.terminalId), cols: view.cols, rows: view.rows },
+        { terminal: terminal.core.address, cols: view.cols, rows: view.rows },
         {
           onData: handlers.onData,
           onClose: (close) => {
@@ -345,29 +420,36 @@ export function createTerminalBackend(input: { core: CoreHost; scope: Scope }): 
     },
     async interrupt(terminalId) {
       const terminal = requireTerminal(terminalId)
+      // Core watches the program for a reaction for up to 10 s by default; the
+      // key press itself is immediate and the screen shows the effect, so the
+      // caller is not held for the watch.
       await core
         .connection()
-        .request('terminal.interrupt', { terminal: coreNameFor(terminal.terminalId) })
+        .request('terminal.interrupt', { terminal: terminal.core.address, timeout: 0 })
     },
     async kill(terminalId) {
       const terminal = requireTerminal(terminalId)
-      await core
-        .connection()
-        .request('terminal.kill', { terminal: coreNameFor(terminal.terminalId) })
+      await core.connection().request('terminal.kill', { terminal: terminal.core.address })
     },
     async read(terminalId, lines) {
       const terminal = requireTerminal(terminalId)
-      const result = await core
-        .connection()
-        .request<{ text: string }>('terminal.read', {
-          terminal: coreNameFor(terminal.terminalId),
-          lines,
-        })
+      const result = await core.connection().request<{ text: string }>('terminal.read', {
+        terminal: terminal.core.address,
+        lines,
+      })
       return result.text
     },
     onExit: (callback) => {
       exitObservers.add(callback)
       return () => exitObservers.delete(callback)
+    },
+    status: (terminalId) => {
+      const record = backend.get(terminalId)?.core
+      return record?.reported && record.status ? agentStatusFrom(record.status) : undefined
+    },
+    onStatus: (callback) => {
+      statusObservers.add(callback)
+      return () => statusObservers.delete(callback)
     },
     onGenerationChange: (callback) => {
       generationObservers.add(callback)

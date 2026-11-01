@@ -27,6 +27,7 @@ import {
   mapCoreError,
   type AdeaTerminal,
   type TerminalBackend,
+  type TerminalStatusNotice,
   type TerminalViewer,
 } from './core-terminals'
 import { createInputAuthority, fencedWrite, type InputFence } from './input-authority'
@@ -103,6 +104,13 @@ export type TerminalRuntimeRegistration = {
   onTerminalExited(
     cb: (notice: { terminalId: string; generation: number; exitCode: number | null }) => void
   ): () => void
+  /**
+   * Subscribes to what programs report about themselves over OSC 7501 (a
+   * reported state only; nothing is inferred from output). Returns the unsubscribe.
+   */
+  onTerminalStatus(cb: (notice: TerminalStatusNotice) => void): () => void
+  /** What a terminal's program last reported, for a subscriber that started after the report. */
+  terminalStatus(terminalId: string): TerminalStatusNotice | undefined
   /**
    * #424 read-only live census: one entry per terminal bound to this scope
    * whose process is still running. A Core failure THROWS rather than
@@ -230,7 +238,7 @@ export function registerTerminalRuntime(
   // A kept terminal that got a fresh shell is a new generation: the old
   // generation's streams end and its late events are dropped.
   backend.onGenerationChange((terminalId, generation) => {
-    for (const state of [...readSessions.values()]) {
+    for (const state of readSessions.values()) {
       if (state.terminalId !== terminalId || state.generation === generation) continue
       stopReadSession(state, {
         close: { code: 'stale_generation', reason: 'terminal generation changed' },
@@ -249,12 +257,23 @@ export function registerTerminalRuntime(
     (notice: { terminalId: string; generation: number; exitCode: number | null }) => void
   >()
   backend.onExit((notice) => {
-    for (const state of [...readSessions.values()]) {
+    for (const state of readSessions.values()) {
       if (state.terminalId === notice.terminalId)
         stopReadSession(state, { close: { code: 'normal', reason: 'terminal exited' } })
     }
     closeWriteSessions(notice.terminalId, 'terminal exited')
     for (const observer of exitObservers) {
+      try {
+        observer(notice)
+      } catch {
+        /* an observer's failure never breaks the terminal runtime */
+      }
+    }
+  })
+
+  const statusObservers = new Set<(notice: TerminalStatusNotice) => void>()
+  backend.onStatus((notice) => {
+    for (const observer of statusObservers) {
       try {
         observer(notice)
       } catch {
@@ -934,6 +953,21 @@ export function registerTerminalRuntime(
     }
   }
 
+  function terminalStatus(terminalId: string): TerminalStatusNotice | undefined {
+    const entry = backend.get(terminalId)
+    const status = entry && backend.status(terminalId)
+    return entry && status
+      ? { terminalId: entry.terminalId, generation: entry.generation, status }
+      : undefined
+  }
+
+  function onTerminalStatus(cb: (notice: TerminalStatusNotice) => void): () => void {
+    statusObservers.add(cb)
+    return () => {
+      statusObservers.delete(cb)
+    }
+  }
+
   function onTerminalExited(
     cb: (notice: { terminalId: string; generation: number; exitCode: number | null }) => void
   ): () => void {
@@ -965,9 +999,11 @@ export function registerTerminalRuntime(
     deliverPrompt,
     spawnHarnessTerminal,
     onTerminalExited,
+    onTerminalStatus,
+    terminalStatus,
     census,
     dispose() {
-      for (const state of [...readSessions.values()]) {
+      for (const state of readSessions.values()) {
         stopReadSession(state, {
           close: { code: 'normal', reason: 'terminal runtime detached' },
         })

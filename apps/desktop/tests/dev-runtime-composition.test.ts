@@ -34,6 +34,8 @@ import {
 } from '../shell/src/dev-runtime/channel/identity'
 import { createChannelGateway } from '../shell/src/dev-runtime/channel/server'
 import { createDevRuntimeHost, type DevRuntimeHost } from '../shell/src/dev-runtime'
+import type { CoreHost } from '../shell/src/herdr-core'
+import { startTestCore } from './fixtures/real-core'
 import {
   decodeComponentManifest,
   type ComponentManifest,
@@ -131,7 +133,7 @@ type Boot = {
 async function boot(
   options: {
     verifier?: DesktopIdentityVerifier
-    sidecar?: unknown
+    core?: CoreHost
     publish?: (event: string, payload: unknown) => void
     /** Fresh-install boot: no binding exists before composition. */
     unbound?: boolean
@@ -215,7 +217,7 @@ async function boot(
       spawnFailed: false,
     }),
     ...(options.publish ? { publish: options.publish } : {}),
-    ...(options.sidecar ? { sidecar: options.sidecar as never } : {}),
+    ...(options.core ? { core: options.core } : {}),
     ...(options.componentManifest ? { componentManifest: options.componentManifest } : {}),
     ...(options.supervisionAdapter ? { supervisionAdapter: options.supervisionAdapter } : {}),
     ...(options.sampleProcesses ? { sampleProcesses: options.sampleProcesses } : {}),
@@ -303,19 +305,16 @@ function commandFor(
  *  actual bundled bytes exactly as the production shell entry does at boot
  *  (`bun/index.ts` → `loadPackagedManifestForEntry(import.meta.dir)`). */
 function makeFixtureAppBundle(
-  options: { omit?: 'bun' | 'launcher'; sidecarIsDirectory?: boolean } = {}
+  options: { omit?: 'bun' | 'launcher'; launcherIsDirectory?: boolean } = {}
 ): string {
   const bundle = join(mkdtempSync(join(tmpdir(), 'adea-fixture-app-')), 'Adea-fixture.app')
   const appDir = join(bundle, 'Contents/Resources/app')
-  mkdirSync(join(appDir, 'dev-runtime-sidecar'), { recursive: true })
+  mkdirSync(appDir, { recursive: true })
   mkdirSync(join(bundle, 'Contents/MacOS'), { recursive: true })
-  if (options.sidecarIsDirectory) {
-    mkdirSync(join(appDir, 'dev-runtime-sidecar/entry.js'), { recursive: true })
-  } else {
-    writeFileSync(join(appDir, 'dev-runtime-sidecar/entry.js'), 'export const sidecar = true\n')
-  }
   if (options.omit !== 'bun') writeFileSync(join(bundle, 'Contents/MacOS/bun'), '#!/bin/sh\n')
-  if (options.omit !== 'launcher') {
+  if (options.launcherIsDirectory) {
+    mkdirSync(join(bundle, 'Contents/MacOS/launcher'), { recursive: true })
+  } else if (options.omit !== 'launcher') {
     writeFileSync(join(bundle, 'Contents/MacOS/launcher'), 'launcher-bytes')
   }
   writeFileSync(
@@ -336,7 +335,7 @@ function scriptedSupervisionAdapter(): SupervisionAdapter {
         identity: {
           pid: 4711,
           pidStartIdentity: 'start-4711',
-          executableIdentity: '/exe/sidecar',
+          executableIdentity: '/exe/component',
         },
         processGroup: 'pg-4711',
       }
@@ -346,7 +345,7 @@ function scriptedSupervisionAdapter(): SupervisionAdapter {
       return {
         pid,
         pidStartIdentity: 'start-4711',
-        executableIdentity: '/exe/sidecar',
+        executableIdentity: '/exe/component',
         processGroup: 'pg-4711',
       }
     },
@@ -479,7 +478,7 @@ describe('dev runtime composition', () => {
       expect(typedUnavailable.some((operation) => operation.startsWith('dev.cleanupPolicy.'))).toBe(
         false
       )
-      // No sidecar: terminal stays typed-unavailable, not unknown.
+      // No Core: terminal stays typed-unavailable, not unknown.
       expect(typedUnavailable.some((operation) => operation.startsWith('dev.terminal.'))).toBe(true)
       // #31/#32: the harness substrate registers on a verified scope, and a
       // clean desktop reports truthful managed-Pi absence (no fabricated
@@ -496,34 +495,20 @@ describe('dev runtime composition', () => {
     }
   })
 
-  test('terminal operations register when the sidecar is present', async () => {
-    const sidecar = {
-      welcome: { pidStartIdentity: 'sidecar-test-identity' },
-      setEvents: () => undefined,
-      list: () => Promise.resolve({ ok: false, code: 'unavailable', message: 'not running' }),
-      create: () => Promise.resolve({ ok: false, code: 'unavailable', message: 'not running' }),
-      resize: () => Promise.resolve({ ok: false, code: 'unavailable', message: 'not running' }),
-      signal: () => Promise.resolve({ ok: false, code: 'unavailable', message: 'not running' }),
-      terminate: () => Promise.resolve({ ok: false, code: 'unavailable', message: 'not running' }),
-      checkpoint: () => Promise.resolve({ ok: false, code: 'unavailable', message: 'not running' }),
-      search: () => Promise.resolve({ ok: false, code: 'unavailable', message: 'not running' }),
-      deleteHistory: () =>
-        Promise.resolve({ ok: false, code: 'unavailable', message: 'not running' }),
-      attach: () => Promise.resolve({ ok: false, code: 'unavailable', message: 'not running' }),
-      detach: () => Promise.resolve({ ok: true, value: null }),
-      acknowledge: () => Promise.resolve({ ok: true, value: null }),
-      writeInput: () => Promise.resolve({ ok: false, code: 'unavailable', message: 'not running' }),
-    }
-    const shell = await boot({ sidecar })
+  test('terminal operations register when Core is composed', async () => {
+    const core = await startTestCore()
+    const shell = await boot({ core: core.host })
     try {
       expect(shell.currentHost().terminal).toBeDefined()
       const { providers, typedUnavailable } = shell.currentHost().registration
       expect(providers).toContain('dev.terminal.create')
       expect(providers).toContain('dev.terminal.list')
-      expect(typedUnavailable.some((operation) => operation.startsWith('dev.terminal.'))).toBe(
-        false
+      // Core keeps the history; the replaced checkpoint operations are not served.
+      expect(typedUnavailable.filter((operation) => operation.startsWith('dev.terminal.'))).toEqual(
+        ['dev.terminal.checkpoint', 'dev.terminal.historyDelete']
       )
     } finally {
+      await core.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })
     }
   })
@@ -563,16 +548,16 @@ describe('dev runtime composition', () => {
       schemaVersion: 1,
       components: [
         {
-          id: 'dev-runtime-sidecar',
-          product: 'Dev Runtime sidecar (test)',
+          id: 'test-component',
+          product: 'Test component',
           version: '1.0.0',
           platform: 'universal',
           arch: 'universal',
           digestSha256: 'a'.repeat(64),
           signature: 'test-signature',
           compatibility: { minAppVersion: '0.0.1', maxAppVersion: '99.0.0' },
-          installLocation: 'Resources/app/dev-runtime-sidecar',
-          dataLocation: 'dev-runtime-sidecar',
+          installLocation: 'Resources/app/test-component',
+          dataLocation: 'test-component',
           startupPhase: 0,
           dependsOn: [],
           healthProbe: { kind: 'process', intervalMs: 15_000, unhealthyAfterMs: 45_000 },
@@ -593,7 +578,7 @@ describe('dev runtime composition', () => {
           identity: {
             pid: 4711,
             pidStartIdentity: 'start-4711',
-            executableIdentity: '/exe/sidecar',
+            executableIdentity: '/exe/component',
           },
           processGroup: 'pg-4711',
         }
@@ -604,7 +589,7 @@ describe('dev runtime composition', () => {
         return {
           pid,
           pidStartIdentity: 'start-4711',
-          executableIdentity: '/exe/sidecar',
+          executableIdentity: '/exe/component',
           processGroup: 'pg-4711',
         }
       },
@@ -639,7 +624,7 @@ describe('dev runtime composition', () => {
       // The engine starts the component through its adapter; the durable
       // journal records the launch under the composition's data dir.
       const started = await host.supervision!.start({
-        componentId: 'dev-runtime-sidecar',
+        componentId: 'test-component',
         idempotencyKey: 'composition-test',
       })
       expect(started).toMatchObject({ ok: true })
@@ -731,17 +716,17 @@ describe('dev runtime composition', () => {
       expect(loaded.ok).toBe(true)
       if (!loaded.ok) return
       expect(loaded.appBundle).toBe(bundle)
-      const sidecar = loaded.manifest.components.find((c) => c.id === 'dev-runtime-sidecar')
-      expect(sidecar).toBeDefined()
+      const shellComponent = loaded.manifest.components.find((c) => c.id === 'app-shell')
+      expect(shellComponent).toBeDefined()
       // Strict decode over real bundled bytes: the manifest digest is the
       // artifact's actual SHA-256, and the version identity comes from the
       // bundle's own version.json.
-      expect(sidecar?.digestSha256).toBe(
+      expect(shellComponent?.digestSha256).toBe(
         createHash('sha256')
-          .update(readFileSync(join(bundle, 'Contents/Resources/app/dev-runtime-sidecar/entry.js')))
+          .update(readFileSync(join(bundle, 'Contents/MacOS/launcher')))
           .digest('hex')
       )
-      expect(sidecar?.version).toBe('9.9.9')
+      expect(shellComponent?.version).toBe('9.9.9')
 
       // The composition, built exactly as bun/index.ts wires it with the
       // loaded manifest, holds the engine and serves the listing from its
@@ -757,7 +742,7 @@ describe('dev runtime composition', () => {
         expect(host.supervision).toBeDefined()
         expect(host.supervisionRecords).toBeDefined()
         const started = await host.supervision!.start({
-          componentId: 'dev-runtime-sidecar',
+          componentId: 'app-shell',
           idempotencyKey: 'fixture-boot',
         })
         expect(started).toMatchObject({ ok: true })
@@ -824,7 +809,7 @@ describe('dev runtime composition', () => {
     })
 
     // An install label resolving to a directory is not an artifact either.
-    const directoryBundle = makeFixtureAppBundle({ sidecarIsDirectory: true })
+    const directoryBundle = makeFixtureAppBundle({ launcherIsDirectory: true })
     const directory = loadPackagedManifestForEntry(join(directoryBundle, 'Contents/Resources/app'))
     expect(directory.ok).toBe(false)
     if (!directory.ok) expect(directory.reason).toContain('is not a regular file')

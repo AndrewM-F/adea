@@ -7,7 +7,7 @@ import { CoreError, type CoreConnection } from './connection'
 import { applyEvent, mirrorFromSnapshot, type TerminalMirror } from './mirror'
 import type { CoreEvent, CoreTerminal } from './types'
 
-export type CoreHostState =
+type CoreHostState =
   | Readonly<{ status: 'starting' }>
   | Readonly<{ status: 'ready'; version: string; coreId: string }>
   /** The connection dropped; the host is dialing again. Terminals keep running in the core. */
