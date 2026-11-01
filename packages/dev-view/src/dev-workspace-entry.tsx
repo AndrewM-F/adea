@@ -267,6 +267,12 @@ const SourceControlPane = lazy(() =>
 const CodeEditor = lazy(() =>
   import('./editor/code-editor').then((module) => ({ default: module.CodeEditor }))
 )
+const LocationFilesPane = lazy(() =>
+  import('./locations/folder-panel').then((module) => ({ default: module.LocationFilesPane }))
+)
+const LocationChangesPane = lazy(() =>
+  import('./locations/folder-panel').then((module) => ({ default: module.LocationChangesPane }))
+)
 const LocationTerminalPane = lazy(() =>
   import('./locations/location-terminal-pane').then((module) => ({
     default: module.LocationTerminalPane,
@@ -1257,6 +1263,8 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             runtime={props.runtime}
             runtimeSessionId={selectedSession() || undefined}
             sessionWorktreeId={selectedSessionWorktreeId()}
+            location={selectedLocation()}
+            scope={activeScope()}
             openPath={openEditorPathFor(selectedSessionWorktreeId())}
             capabilityOf={capabilityOf}
             onShow={showPane}
@@ -1533,6 +1541,12 @@ function FileSourceControlSlot(props: {
    */
   sessionWorktreeId: string | undefined
   /**
+   * An approved folder on an SSH machine, when one is selected: Files and Source Control then show
+   * that folder, read only, instead of the session's worktree.
+   */
+  location: DevNavLocationTarget | undefined
+  scope: Scope | undefined
+  /**
    * The open editor file's relative path, when it belongs to the session's
    * worktree — the Files tree marks that row as selected.
    */
@@ -1569,6 +1583,33 @@ function FileSourceControlSlot(props: {
     props.panes.some((item) => item.pane === 'files') &&
     props.panes.some((item) => item.pane === 'source_control')
   const paneBody = (pane: DevUtilityPane) => {
+    const folder = props.location
+    const scope = props.scope
+    if (runtimeReady() && folder && scope && (pane === 'files' || pane === 'source_control')) {
+      const label = `${folder.machine}: ${folder.root.label}`
+      return (
+        <Suspense fallback={<p class="dev-pane-state__line">Loading…</p>}>
+          <Show
+            when={pane === 'files'}
+            fallback={
+              <LocationChangesPane
+                runtime={props.runtime}
+                scope={scope}
+                rootId={folder.root.id}
+                label={label}
+              />
+            }
+          >
+            <LocationFilesPane
+              runtime={props.runtime}
+              scope={scope}
+              rootId={folder.root.id}
+              label={label}
+            />
+          </Show>
+        </Suspense>
+      )
+    }
     if (pane === 'files') {
       return runtimeReady() ? (
         <FilesPane

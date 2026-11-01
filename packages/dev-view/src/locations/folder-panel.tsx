@@ -1,6 +1,8 @@
 /*
- * Files and changes of an approved folder on an SSH machine, read only: directories open in place,
- * a file or a change shows its text. Nothing here writes; the terminal is where work happens.
+ * The Files and Source Control panes for an approved folder on an SSH machine, read only:
+ * directories open in place, a file or a change shows its text. They stand in for the worktree
+ * panes while a folder is the selected location. Nothing here writes; the terminal is where work
+ * happens.
  */
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -20,130 +22,38 @@ function changeLabel(index: string, worktree: string): string {
   return 'Changed'
 }
 
-export function FolderPanel(props: {
-  runtime: DevRuntimeService
-  scope: Scope
-  rootId: string
-  disabled?: boolean
-}) {
-  const folder = createFolderController({
+type FolderController = ReturnType<typeof createFolderController>
+
+function createController(props: { runtime: DevRuntimeService; scope: Scope; rootId: string }) {
+  return createFolderController({
     runtime: props.runtime,
     scope: () => props.scope,
     rootId: () => props.rootId,
   })
-  const changes = () => {
-    const status = folder.git()
-    return status && status !== 'not_git' ? status.entries : []
-  }
+}
 
+function FolderText(props: { folder: FolderController }) {
   return (
-    <details class="px-3 pb-2" aria-label="Files and changes">
-      <summary class="cursor-pointer text-sm">
-        Files and changes
-        <Show when={changes().length > 0}>
-          <span class="ms-1 text-xs text-muted-foreground">{changes().length} changed</span>
-        </Show>
-      </summary>
-      <div class="mt-2 grid gap-3 md:grid-cols-2">
-        <section aria-label="Files">
-          <div class="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>/{folder.directory()}</span>
-            <Show when={folder.directory() !== ''}>
-              <Button type="button" size="sm" variant="ghost" onClick={() => void folder.up()}>
-                Up
-              </Button>
-            </Show>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={props.disabled}
-              onClick={() => void folder.refresh()}
-            >
-              Refresh
-            </Button>
-          </div>
-          <ul class="max-h-48 overflow-auto text-sm">
-            <For each={folder.entries()}>
-              {(entry) => (
-                <li>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    disabled={entry.kind === 'symlink' || entry.kind === 'other'}
-                    title={KIND_LABEL[entry.kind]}
-                    onClick={() => void folder.open(entry.name, entry.kind)}
-                  >
-                    {entry.kind === 'directory' ? `${entry.name}/` : entry.name}
-                  </Button>
-                </li>
-              )}
-            </For>
-          </ul>
-          <Show when={!folder.loading() && folder.entries().length === 0 && !folder.error()}>
-            <p class="text-xs text-muted-foreground">This folder is empty.</p>
-          </Show>
-        </section>
-
-        <section aria-label="Changes">
-          <Show
-            when={folder.git() !== 'not_git'}
-            fallback={
-              <p class="text-xs text-muted-foreground">This folder is not a git repository.</p>
-            }
-          >
-            <Show when={typeof folder.git() === 'object'}>
-              <p class="text-xs text-muted-foreground">
-                Branch {(folder.git() as { branch: string | null }).branch ?? 'detached'}
-              </p>
-            </Show>
-            <ul class="max-h-48 overflow-auto text-sm">
-              <For each={changes()}>
-                {(entry) => (
-                  <li>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() =>
-                        void folder.showChange(
-                          entry.path,
-                          entry.index !== ' ' && entry.index !== '?'
-                        )
-                      }
-                    >
-                      <span class="me-1 text-xs text-muted-foreground">
-                        {changeLabel(entry.index, entry.worktree)}
-                      </span>
-                      {entry.path}
-                    </Button>
-                  </li>
-                )}
-              </For>
-            </ul>
-            <Show when={typeof folder.git() === 'object' && changes().length === 0}>
-              <p class="text-xs text-muted-foreground">No changes.</p>
-            </Show>
-          </Show>
-        </section>
-      </div>
-
-      <Show when={folder.error()}>
-        <p role="alert" class="mt-2 text-xs">
-          {folder.error()}
+    <>
+      <Show when={props.folder.error()}>
+        <p role="alert" class="px-3 pt-2 text-xs">
+          {props.folder.error()}
         </p>
       </Show>
-
-      <Show when={folder.preview()}>
+      <Show when={props.folder.preview()}>
         {(preview) => (
-          <div class="mt-2">
+          <div class="px-3 pt-2">
             <div class="flex items-center gap-2 text-xs">
               <strong>{preview().title}</strong>
               <Show when={preview().note}>
                 <span class="text-muted-foreground">{preview().note}</span>
               </Show>
-              <Button type="button" size="sm" variant="ghost" onClick={() => folder.closePreview()}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => props.folder.closePreview()}
+              >
                 Close
               </Button>
             </div>
@@ -156,6 +66,113 @@ export function FolderPanel(props: {
           </div>
         )}
       </Show>
-    </details>
+    </>
+  )
+}
+
+/** Files: the folder's directories and files; a file opens as read-only text. */
+export function LocationFilesPane(props: {
+  runtime: DevRuntimeService
+  scope: Scope
+  rootId: string
+  label: string
+}) {
+  const folder = createController(props)
+  return (
+    <section class="dev-pane-state" aria-label={`Files in ${props.label}`}>
+      <div class="flex items-center gap-2 px-3 pt-2 text-xs text-muted-foreground">
+        <span>
+          {props.label} /{folder.directory()}
+        </span>
+        <Show when={folder.directory() !== ''}>
+          <Button type="button" size="sm" variant="ghost" onClick={() => void folder.up()}>
+            Up
+          </Button>
+        </Show>
+        <Button type="button" size="sm" variant="ghost" onClick={() => void folder.refresh()}>
+          Refresh
+        </Button>
+      </div>
+      <ul class="px-1 text-sm">
+        <For each={folder.entries()}>
+          {(entry) => (
+            <li>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={entry.kind === 'symlink' || entry.kind === 'other'}
+                title={KIND_LABEL[entry.kind]}
+                onClick={() => void folder.open(entry.name, entry.kind)}
+              >
+                {entry.kind === 'directory' ? `${entry.name}/` : entry.name}
+              </Button>
+            </li>
+          )}
+        </For>
+      </ul>
+      <Show when={!folder.loading() && folder.entries().length === 0 && !folder.error()}>
+        <p class="px-3 text-xs text-muted-foreground">This folder is empty.</p>
+      </Show>
+      <FolderText folder={folder} />
+    </section>
+  )
+}
+
+/** Source control: the branch and changed files; a change opens as a read-only diff. */
+export function LocationChangesPane(props: {
+  runtime: DevRuntimeService
+  scope: Scope
+  rootId: string
+  label: string
+}) {
+  const folder = createController(props)
+  const status = () => {
+    const git = folder.git()
+    return git && git !== 'not_git' ? git : undefined
+  }
+  return (
+    <section class="dev-pane-state" aria-label={`Changes in ${props.label}`}>
+      <Show
+        when={folder.git() !== 'not_git'}
+        fallback={
+          <p class="px-3 pt-2 text-xs text-muted-foreground">
+            {props.label} is not a git repository.
+          </p>
+        }
+      >
+        <div class="flex items-center gap-2 px-3 pt-2 text-xs text-muted-foreground">
+          <Show when={status()}>{(git) => <span>Branch {git().branch ?? 'detached'}</span>}</Show>
+          <Button type="button" size="sm" variant="ghost" onClick={() => void folder.refresh()}>
+            Refresh
+          </Button>
+        </div>
+        <ul class="px-1 text-sm">
+          <For each={status()?.entries ?? []}>
+            {(entry) => (
+              <li>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    void folder.showChange(entry.path, entry.index !== ' ' && entry.index !== '?')
+                  }
+                >
+                  <span class="me-1 text-xs text-muted-foreground">
+                    {changeLabel(entry.index, entry.worktree)}
+                  </span>
+                  {entry.path}
+                </Button>
+              </li>
+            )}
+          </For>
+        </ul>
+        <Show when={status() && status()!.entries.length === 0}>
+          <p class="px-3 text-xs text-muted-foreground">No changes.</p>
+        </Show>
+      </Show>
+      <FolderText folder={folder} />
+    </section>
   )
 }
