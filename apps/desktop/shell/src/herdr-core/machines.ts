@@ -178,7 +178,13 @@ export type Machines = {
   remove(name: string): Promise<void>
   exec(
     name: string,
-    request: { argv: readonly string[]; cwd?: string; timeoutSeconds?: number; input?: string }
+    request: {
+      argv: readonly string[]
+      cwd?: string
+      timeoutSeconds?: number
+      input?: string
+      env?: Readonly<Record<string, string>>
+    }
   ): Promise<ExecOutcome>
   readFile(
     name: string,
@@ -424,6 +430,7 @@ export function createMachines(input: {
         on: name,
         argv: run.argv,
         ...(run.cwd !== undefined ? { cwd: run.cwd } : {}),
+        ...(run.env !== undefined ? { env: run.env } : {}),
         ...(run.timeoutSeconds !== undefined ? { timeout: run.timeoutSeconds } : {}),
         ...(run.input !== undefined
           ? { input: Buffer.from(run.input, 'utf8').toString('base64') }

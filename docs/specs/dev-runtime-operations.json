@@ -1040,6 +1040,60 @@
       "body": "{ name: string(1..32); host: string(1..253); port?: integer(1..65535); user: string(1..32); identityFile?: string(1..4096); install?: boolean; temporary?: boolean }",
       "reply": "Machine"
     },
+    "dev.machine.fileList": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ rootId: string; path?: string(0..4096) }",
+      "reply": "Page<MachineFileEntry>"
+    },
+    "dev.machine.fileRead": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ rootId: string; path: string(1..4096) }",
+      "reply": "MachineFileContent"
+    },
+    "dev.machine.fileWrite": {
+      "capabilities": ["dev.machine.write"],
+      "resource": null,
+      "body": "{ rootId: string; path: string(1..4096); text: string(0..1048576) }",
+      "reply": "MachineFileWriteResult"
+    },
+    "dev.machine.gitDiff": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ rootId: string; path?: string(0..4096); file?: string(1..4096); staged?: boolean }",
+      "reply": "MachineGitDiff"
+    },
+    "dev.machine.gitStatus": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ rootId: string; path?: string(0..4096) }",
+      "reply": "MachineGitStatus"
+    },
+    "dev.machine.rootAdd": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ machine: string(1..32); path: string(1..4096); label?: string(1..128) }",
+      "reply": "MachineRoot"
+    },
+    "dev.machine.rootRemove": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ rootId: string }",
+      "reply": "MachineRoot"
+    },
+    "dev.machine.roots": {
+      "capabilities": ["dev.machine.read"],
+      "resource": null,
+      "body": "{ machine?: string(1..32); cursor?: string; limit?: integer(1..500) }",
+      "reply": "Page<MachineRoot>"
+    },
+    "dev.machine.terminalCreate": {
+      "capabilities": ["dev.machine.manage"],
+      "resource": null,
+      "body": "{ runtimeSessionId: string; rootId: string; path?: string(0..4096); cols: integer(1..1000); rows: integer(1..1000) }",
+      "reply": "TerminalRecord"
+    },
     "dev.machine.list": {
       "capabilities": ["dev.machine.read"],
       "resource": null,

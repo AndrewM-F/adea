@@ -4253,10 +4253,34 @@ trust are Adea's:
 - A machine's state is Core's: `connecting`, `connected`, `needs_login` or
   `unreachable`, with Core's reason. `dev.machine.reconnect` dials now.
 
-Remote file and git access today is argv-only `machine.exec` and Core's
-`file.read|write|edit` on explicit remote paths; the worktree model (root
-identity, containment, git safety checks) is local, so a remote path is not a
-worktree and gets none of its guarantees yet.
+#### Approved roots
+
+A remote directory is reachable only through a **root** a person approved on
+a machine (`dev.machine.rootAdd`, stored canonically in the data directory).
+The same containment and git-safety rules as local worktrees apply, with no
+weaker mode:
+
+- Every remote path is a root id plus a path relative to it. The path is
+  resolved on the machine itself: `..` and absolute paths are `path_escape`;
+  every component that exists must not be a symlink (`symlink_rejected`); the
+  root is re-resolved on each use and must still be the directory that was
+  approved (`identity_mismatch` when it was swapped). The whole filesystem
+  cannot be a root.
+- `dev.machine.fileList|fileRead|fileWrite` act only on paths proven that way.
+  Core never receives a remote path that was not.
+- `dev.machine.gitStatus|gitDiff` run git on the machine against the proven
+  directory with hooks, fsmonitor, pagers, external diff and textconv off, and
+  only when both the top level and the git directory lie inside the root
+  (`gitdir_unproven` otherwise, e.g. a `.git` file pointing out of the root, a
+  repository above the root; `not_git_repo` when there is none).
+- `dev.machine.terminalCreate` starts a terminal on the machine in a directory
+  proven under a root; it is labelled with the root as its worktree and is
+  adopted after an app restart for its own scope only.
+- Stated limit: the check and the use are separate remote calls, so a process
+  on that machine that swaps a directory for a link between them can still win
+  that race. Locally the worktree service holds file descriptors; over ssh
+  there is nothing to hold. Remote harness launch (scoped to a machine and
+  root) is not built yet.
 
 ### Local stack supervision
 
@@ -8539,7 +8563,10 @@ can distinguish intentional spec evolution from drift:
 
 - **2026-11-01 — SSH machines.** Seven `dev.machine.*` operations (`list`,
   `scanHostKeys`, `trustHostKey`, `add`, `reconnect`, `rename`, `remove`) let a
-  runtime node reach ssh machines through Herdr Core. Host keys are approved by
+  runtime node reach ssh machines through Herdr Core. Nine more
+  (`roots`, `rootAdd`, `rootRemove`, `fileList`, `fileRead`, `fileWrite`,
+  `gitStatus`, `gitDiff`, `terminalCreate`) reach remote files, git and
+  terminals only under person-approved roots. Host keys are approved by
   a person and stored in an Adea-owned known_hosts; Core's ssh is strict and
   never prompts; installing Core on a machine is an explicit flag. See "SSH
   machines".

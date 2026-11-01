@@ -21,6 +21,7 @@ import {
   type MachineErrorCode,
   type Machines,
 } from '../../herdr-core/machines'
+import { RootError, type MachineRoots, type RootErrorCode } from '../../herdr-core/machine-roots'
 import type { ChannelAuthority } from '../channel/authority'
 
 export type MachinesRuntimeRegistration = Readonly<{
@@ -42,15 +43,36 @@ const ERROR_CODE: Record<MachineErrorCode, DevError['code']> = {
   unknown_machine: 'not_found',
 }
 
+const ROOT_ERROR_CODE: Record<RootErrorCode, DevError['code']> = {
+  unknown_root: 'not_found',
+  root_missing: 'not_found',
+  root_changed: 'identity_mismatch',
+  path_escape: 'path_escape',
+  symlink_rejected: 'symlink_rejected',
+  not_a_directory: 'invalid_state',
+  not_a_file: 'invalid_state',
+  not_git_repo: 'not_git_repo',
+  gitdir_unproven: 'gitdir_unproven',
+  unavailable: 'remote_unavailable',
+}
+
 function devError(code: DevError['code'], message: string, retryable = false): DevError {
   return { code, retryable, message }
 }
 
-function failure(error: unknown): never {
+/** The typed refusal a machine or root error stands for; anything else is returned as it is. */
+export function toDevError(error: unknown): unknown {
   if (error instanceof MachineError) {
-    throw devError(ERROR_CODE[error.code], error.message, error.code === 'unreachable')
+    return devError(ERROR_CODE[error.code], error.message, error.code === 'unreachable')
   }
-  throw error
+  if (error instanceof RootError) {
+    return devError(ROOT_ERROR_CODE[error.code], error.message, error.code === 'unavailable')
+  }
+  return error
+}
+
+function failure(error: unknown): never {
+  throw toDevError(error)
 }
 
 function sameScope(left: Scope, right: Scope): boolean {
@@ -74,6 +96,7 @@ export function registerMachinesRuntime(input: {
   authority: Pick<ChannelAuthority, 'registerCommandProvider'>
   scope: Scope
   machines: Machines
+  roots: MachineRoots
   now?: () => number
 }): MachinesRuntimeRegistration {
   const now = input.now ?? Date.now
@@ -185,6 +208,74 @@ export function registerMachinesRuntime(input: {
       })
     },
   }
+
+  Object.assign(handlers, {
+    'dev.machine.roots': async (command: DevCommand) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.roots'].request(command.body)
+      return page(input.roots.roots(body.machine as string | undefined))
+    },
+
+    'dev.machine.rootAdd': async (command: DevCommand) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.rootAdd'].request(command.body)
+      // Only a machine that is added (and so has an approved host key) can hold a root.
+      return guarded(async () => {
+        const machine = body.machine as string
+        if (!(await input.machines.list()).some((known) => known.name === machine))
+          throw new MachineError('unknown_machine', `no machine named ${machine}`)
+        return input.roots.add(machine, body.path as string, body.label as string | undefined)
+      })
+    },
+
+    'dev.machine.rootRemove': async (command: DevCommand) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.rootRemove'].request(command.body)
+      return guarded(async () => input.roots.remove(body.rootId as string))
+    },
+
+    'dev.machine.fileList': async (command: DevCommand) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.fileList'].request(command.body)
+      return guarded(async () =>
+        page(await input.roots.listDirectory(body.rootId as string, (body.path as string) ?? ''))
+      )
+    },
+
+    'dev.machine.fileRead': async (command: DevCommand) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.fileRead'].request(command.body)
+      return guarded(() => input.roots.readFile(body.rootId as string, body.path as string))
+    },
+
+    'dev.machine.fileWrite': async (command: DevCommand) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.fileWrite'].request(command.body)
+      return guarded(async () => {
+        await input.roots.writeFile(body.rootId as string, body.path as string, body.text as string)
+        return { path: body.path as string, bytes: Buffer.byteLength(body.text as string) }
+      })
+    },
+
+    'dev.machine.gitStatus': async (command: DevCommand) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.gitStatus'].request(command.body)
+      return guarded(() =>
+        input.roots.gitStatus(body.rootId as string, (body.path as string) ?? '')
+      )
+    },
+
+    'dev.machine.gitDiff': async (command: DevCommand) => {
+      requireScope(command)
+      const body = devOperationDecoders['dev.machine.gitDiff'].request(command.body)
+      return guarded(() =>
+        input.roots.gitDiff(body.rootId as string, (body.path as string) ?? '', {
+          staged: body.staged === true,
+          ...(body.file !== undefined ? { path: body.file as string } : {}),
+        })
+      )
+    },
+  })
 
   for (const [operation, handler] of Object.entries(handlers)) {
     input.authority.registerCommandProvider(operation as DevOperation, handler)

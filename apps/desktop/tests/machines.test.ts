@@ -7,10 +7,26 @@
 // (validated structured fields only), and that failures are typed.
 // Skipped, loudly, where no sshd binary exists.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import {
+  createMachineRoots,
+  RootError,
+  type MachineRoots,
+} from '../shell/src/herdr-core/machine-roots'
 import {
   createMachines,
   MachineError,
@@ -19,7 +35,8 @@ import {
   type SshTarget,
 } from '../shell/src/herdr-core/machines'
 import type { DevCommand } from '../../../packages/types/src/dev-runtime'
-import { registerMachinesRuntime } from '../shell/src/dev-runtime/machines/register'
+import { registerTerminalRuntime } from '../shell/src/dev-runtime/terminal/register'
+import { registerMachinesRuntime, toDevError } from '../shell/src/dev-runtime/machines/register'
 import { createTerminalBackend } from '../shell/src/dev-runtime/terminal/core-terminals'
 import { startTestCore, type TestCore } from './fixtures/real-core'
 import { sshdBinary, startTestSshd, type TestSshd } from './fixtures/real-sshd'
@@ -283,6 +300,8 @@ suite('dev.machine.* operations', () => {
   let sshd: TestSshd
   let core: TestCore
   let work: string
+  let machines: Machines
+  let roots: MachineRoots
   const providers = new Map<string, (command: DevCommand) => unknown>()
   let clock = 1_000_000
 
@@ -290,6 +309,9 @@ suite('dev.machine.* operations', () => {
     sshd = await startTestSshd()
     core = await startTestCore()
     work = mkdtempSync(join(tmpdir(), 'adea-machine-ops-'))
+    mkdirSync(join(work, 'runtime'), { recursive: true, mode: 0o700 })
+    machines = createMachines({ core: core.host, knownHostsPath: join(work, 'known_hosts') })
+    roots = createMachineRoots({ machines, storePath: join(work, 'roots.json') })
     registerMachinesRuntime({
       authority: {
         registerCommandProvider: (operation, handler) => {
@@ -297,8 +319,31 @@ suite('dev.machine.* operations', () => {
         },
       },
       scope,
-      machines: createMachines({ core: core.host, knownHostsPath: join(work, 'known_hosts') }),
+      machines,
+      roots,
       now: () => clock,
+    })
+    registerTerminalRuntime({
+      authority: {
+        registerCommandProvider: (operation: string, handler: unknown) => {
+          providers.set(operation, handler as (command: DevCommand) => unknown)
+        },
+      } as never,
+      gateway: { registerStreamHandler: () => undefined } as never,
+      core: core.host,
+      scope,
+      runtimeRoot: join(work, 'runtime'),
+      resolveWorktreeRoot: () => null,
+      resolveSessionGeneration: () => undefined,
+      assertSessionInputAvailable: () => undefined,
+      resolveMachineRoot: async (rootId: string, path: string) => {
+        try {
+          const resolved = await roots.resolve(rootId, path)
+          return { machine: resolved.root.machine, cwd: resolved.path }
+        } catch (error) {
+          throw toDevError(error)
+        }
+      },
     })
   })
 
@@ -331,13 +376,22 @@ suite('dev.machine.* operations', () => {
   })
 
   test('every machine operation is served', () => {
-    expect([...providers.keys()].toSorted()).toEqual([
+    expect([...providers.keys()].filter((op) => op.startsWith('dev.machine.')).toSorted()).toEqual([
       'dev.machine.add',
+      'dev.machine.fileList',
+      'dev.machine.fileRead',
+      'dev.machine.fileWrite',
+      'dev.machine.gitDiff',
+      'dev.machine.gitStatus',
       'dev.machine.list',
       'dev.machine.reconnect',
       'dev.machine.remove',
       'dev.machine.rename',
+      'dev.machine.rootAdd',
+      'dev.machine.rootRemove',
+      'dev.machine.roots',
       'dev.machine.scanHostKeys',
+      'dev.machine.terminalCreate',
       'dev.machine.trustHostKey',
     ])
   })
@@ -428,10 +482,265 @@ suite('dev.machine.* operations', () => {
     })
   }, 120_000)
 
+  test('roots, files, git and terminals are reached only through an approved root', async () => {
+    // The machine from the earlier test was removed; add it again for this one.
+    await call('dev.machine.scanHostKeys', { host: '127.0.0.1', port: sshd.port })
+    expect(await call('dev.machine.add', addBody({ install: true }))).toMatchObject({ ok: true })
+    const proj = join(realpathSync(sshd.remoteHome), 'opsproj')
+    mkdirSync(join(proj, 'src'), { recursive: true })
+    symlinkSync('/etc', join(proj, 'etc-link'))
+    writeFileSync(join(proj, 'src', 'a.txt'), 'hello\n')
+
+    expect(await call('dev.machine.rootAdd', { machine: 'nope', path: proj })).toMatchObject({
+      ok: false,
+      error: { code: 'not_found' },
+    })
+    const added = await call('dev.machine.rootAdd', { machine: 'box', path: proj, label: 'ops' })
+    expect(added).toMatchObject({ ok: true, value: { machine: 'box', path: proj, label: 'ops' } })
+    const rootId = (added as any).value.id as string
+    expect((await call('dev.machine.roots', { machine: 'box' })) as any).toMatchObject({
+      value: { items: [{ id: rootId }] },
+    })
+
+    const read = await call('dev.machine.fileRead', { rootId, path: 'src/a.txt' })
+    expect(read).toMatchObject({ ok: true, value: { text: 'hello\n', lines: 1 } })
+    const written = await call('dev.machine.fileWrite', { rootId, path: 'src/b.txt', text: 'x\n' })
+    expect(written).toMatchObject({ ok: true, value: { path: 'src/b.txt', bytes: 2 } })
+    expect(readFileSync(join(proj, 'src/b.txt'), 'utf8')).toBe('x\n')
+    const listed = await call('dev.machine.fileList', { rootId, path: 'src' })
+    expect((listed as any).value.items.map((entry: { name: string }) => entry.name)).toEqual([
+      'a.txt',
+      'b.txt',
+    ])
+
+    // The refusals are typed and nothing outside the root is touched.
+    expect(await call('dev.machine.fileRead', { rootId, path: '../x' })).toMatchObject({
+      ok: false,
+      error: { code: 'path_escape' },
+    })
+    expect(await call('dev.machine.fileRead', { rootId, path: 'etc-link/passwd' })).toMatchObject({
+      ok: false,
+      error: { code: 'symlink_rejected' },
+    })
+    expect(await call('dev.machine.fileRead', { rootId: 'nope', path: 'a' })).toMatchObject({
+      ok: false,
+      error: { code: 'not_found' },
+    })
+    expect(await call('dev.machine.gitStatus', { rootId })).toMatchObject({
+      ok: false,
+      error: { code: 'not_git_repo' },
+    })
+
+    // A remote terminal starts in a directory proven under the root.
+    const created = await call('dev.machine.terminalCreate', {
+      runtimeSessionId: '00000000-0000-4000-8000-0000000000c0',
+      rootId,
+      path: 'src',
+      cols: 90,
+      rows: 30,
+    })
+    expect(created).toMatchObject({ ok: true })
+    const terminalId = (created as any).value.id as string
+    const entry = [...core.host.terminals().values()].find(
+      (candidate) => candidate.name === terminalId.replaceAll('-', '')
+    )
+    expect(entry?.address.startsWith('box/')).toBe(true)
+    expect(entry?.cwd).toBe(join(proj, 'src'))
+    expect(
+      await call('dev.machine.terminalCreate', {
+        runtimeSessionId: '00000000-0000-4000-8000-0000000000c0',
+        rootId,
+        path: 'etc-link',
+        cols: 90,
+        rows: 30,
+      })
+    ).toMatchObject({ ok: false, error: { code: 'symlink_rejected' } })
+
+    expect(await call('dev.machine.rootRemove', { rootId })).toMatchObject({ ok: true })
+    expect(await call('dev.machine.fileRead', { rootId, path: 'src/a.txt' })).toMatchObject({
+      ok: false,
+      error: { code: 'not_found' },
+    })
+  }, 120_000)
+
   test('an invalid target is refused as invalid state, not passed to ssh', async () => {
     expect(await call('dev.machine.add', addBody({ host: '-oProxyCommand=x' }))).toMatchObject({
       ok: false,
       error: { code: 'invalid_state' },
     })
+  })
+})
+
+suite('approved roots on a machine', () => {
+  let sshd: TestSshd
+  let core: TestCore
+  let work: string
+  let machines: Machines
+  let roots: MachineRoots
+  let storePath: string
+  let home: string
+  let proj: string
+  let outside: string
+
+  const sh = (script: string) => {
+    const result = spawnSync('/bin/sh', ['-c', script], { encoding: 'utf8' })
+    if (result.status !== 0) throw new Error(`${script}: ${result.stderr}`)
+    return result.stdout
+  }
+  const rejects = async (run: () => Promise<unknown>, code: string, label: string) => {
+    const failure = await run().then(
+      () => undefined,
+      (error: unknown) => error
+    )
+    expect(failure, label).toBeInstanceOf(RootError)
+    expect((failure as RootError).code, label).toBe(code)
+  }
+
+  beforeAll(async () => {
+    sshd = await startTestSshd()
+    core = await startTestCore()
+    work = mkdtempSync(join(tmpdir(), 'adea-roots-'))
+    machines = createMachines({ core: core.host, knownHostsPath: join(work, 'known_hosts') })
+    const offer = (await machines.scanHostKeys({ host: '127.0.0.1', port: sshd.port })).find(
+      (entry) => entry.keyType === 'ssh-ed25519'
+    )!
+    machines.trustHostKey(offer)
+    await machines.add(
+      {
+        name: 'lab',
+        host: '127.0.0.1',
+        port: sshd.port,
+        user: sshd.user,
+        identityFile: sshd.identityFile,
+      },
+      { install: true }
+    )
+    storePath = join(work, 'roots.json')
+    roots = createMachineRoots({ machines, storePath })
+    home = realpathSync(sshd.remoteHome)
+    proj = join(home, 'proj')
+    outside = join(home, 'outside')
+    mkdirSync(join(proj, 'src'), { recursive: true })
+    mkdirSync(outside, { recursive: true })
+    writeFileSync(join(proj, 'src', 'a.txt'), 'inside\n')
+    writeFileSync(join(outside, 'secret.txt'), 'SECRET\n')
+    symlinkSync(outside, join(proj, 'escape'))
+    symlinkSync(join(outside, 'secret.txt'), join(proj, 'src', 'link.txt'))
+  }, 120_000)
+
+  afterAll(async () => {
+    await core.stop()
+    await sshd.stop()
+    rmSync(work, { recursive: true, force: true })
+  })
+
+  test('only an absolute directory that exists can be approved, and it is stored canonically', async () => {
+    await rejects(() => roots.add('lab', 'proj'), 'path_escape', 'relative')
+    await rejects(() => roots.add('lab', '/'), 'path_escape', 'filesystem root')
+    await rejects(() => roots.add('lab', join(proj, 'src', 'a.txt')), 'not_a_directory', 'file')
+    await rejects(() => roots.add('lab', join(home, 'nope')), 'root_missing', 'missing')
+    // A path through a link is approved as the directory it really is.
+    const viaLink = await roots.add('lab', join(proj, 'escape'), 'out')
+    expect(viaLink.path).toBe(outside)
+    roots.remove(viaLink.id)
+    const root = await roots.add('lab', proj, 'proj')
+    expect(root).toMatchObject({ machine: 'lab', path: proj, label: 'proj' })
+    expect((await roots.add('lab', proj)).id).toBe(root.id)
+    // Approvals survive a restart.
+    expect(createMachineRoots({ machines, storePath }).roots('lab')).toEqual([root])
+  })
+
+  test('paths stay in the root: dot-dot, absolute paths and links are refused', async () => {
+    const root = roots.roots('lab')[0]!
+    for (const [label, relative] of [
+      ['dot-dot', '../outside/secret.txt'],
+      ['hidden dot-dot', 'src/../../outside'],
+      ['absolute', '/etc/passwd'],
+      ['control character', 'src/a\nb'],
+      ['backslash', 'src\\a.txt'],
+    ] as const)
+      await rejects(() => roots.resolve(root.id, relative), 'path_escape', label)
+    await rejects(
+      () => roots.readFile(root.id, 'escape/secret.txt'),
+      'symlink_rejected',
+      'link dir'
+    )
+    await rejects(() => roots.readFile(root.id, 'src/link.txt'), 'symlink_rejected', 'link file')
+    await rejects(() => roots.listDirectory(root.id, 'escape'), 'symlink_rejected', 'list link')
+    await rejects(
+      () => roots.writeFile(root.id, 'escape/planted.txt', 'x'),
+      'symlink_rejected',
+      'write through link'
+    )
+    expect(existsSync(join(outside, 'planted.txt'))).toBe(false)
+    await rejects(() => roots.readFile('not-a-root', 'src/a.txt'), 'unknown_root', 'unknown root')
+  })
+
+  test('files inside the root are listed, read and written', async () => {
+    const root = roots.roots('lab')[0]!
+    expect(
+      (await roots.listDirectory(root.id, '')).map((entry) => `${entry.kind}:${entry.name}`)
+    ).toEqual(['symlink:escape', 'directory:src'])
+    expect((await roots.listDirectory(root.id, 'src')).map((entry) => entry.name)).toEqual([
+      'a.txt',
+      'link.txt',
+    ])
+    expect((await roots.readFile(root.id, 'src/a.txt')).text).toBe('inside\n')
+    await roots.writeFile(root.id, 'src/new/dir/b.txt', 'made\n')
+    expect(readFileSync(join(proj, 'src/new/dir/b.txt'), 'utf8')).toBe('made\n')
+    await rejects(() => roots.writeFile(root.id, 'src', 'x'), 'not_a_file', 'write over dir')
+    await rejects(() => roots.readFile(root.id, 'src'), 'not_a_file', 'read dir')
+  })
+
+  test('a root that was swapped for another directory is refused', async () => {
+    const swapped = join(home, 'swap')
+    mkdirSync(swapped)
+    const root = await roots.add('lab', swapped, 'swap')
+    sh(`rm -r '${swapped}' && ln -s '${outside}' '${swapped}'`)
+    await rejects(() => roots.readFile(root.id, 'secret.txt'), 'root_changed', 'swapped root')
+    roots.remove(root.id)
+  })
+
+  test('git reads run in the root with hooks and configured programs off', async () => {
+    const root = roots.roots('lab')[0]!
+    const marker = join(home, 'ran-marker')
+    sh(
+      `cd '${proj}' && git init -q . && git config user.email a@b && git config user.name n ` +
+        `&& git add src/a.txt && git commit -q -m init ` +
+        `&& git config core.fsmonitor "touch '${marker}'" ` +
+        `&& git config diff.external "sh -c 'touch ${marker}'" ` +
+        `&& printf 'changed\\n' >> src/a.txt && printf 'new\\n' > untracked.txt`
+    )
+    const status = await roots.gitStatus(root.id, '')
+    expect(status.branch).toBeTruthy()
+    expect(
+      status.entries.map((entry) => `${entry.index}${entry.worktree} ${entry.path}`).toSorted()
+    ).toEqual(
+      [' M src/a.txt', '?? escape', '?? src/link.txt', '?? src/new/', '?? untracked.txt'].toSorted()
+    )
+    const diff = await roots.gitDiff(root.id, '', { path: 'src/a.txt' })
+    expect(diff.diff).toContain('+changed')
+    expect(existsSync(marker)).toBe(false)
+  })
+
+  test('a repository whose git directory or top level is outside the root is refused', async () => {
+    const root = roots.roots('lab')[0]!
+    const nested = join(proj, 'linked')
+    const real = join(outside, 'real.git')
+    sh(`git init -q --separate-git-dir '${real}' '${nested}'`)
+    await rejects(
+      () => roots.gitStatus(root.id, 'linked'),
+      'gitdir_unproven',
+      'gitdir file outside'
+    )
+    const plain = join(proj, 'plain')
+    mkdirSync(plain)
+    const second = await roots.add('lab', plain, 'plain')
+    sh(`cd '${home}' && git init -q . 2>/dev/null; true`)
+    await rejects(
+      () => roots.gitStatus(second.id, ''),
+      'gitdir_unproven',
+      'toplevel above the root'
+    )
   })
 })

@@ -52,8 +52,9 @@ import type { MemoryStore } from '../memory/store'
 import type { MemoryAgentTrace } from '../memory/provenance'
 import type { ManagedPiDriver } from './harness/managed-pi-driver'
 import { registerTerminalRuntime, type TerminalRuntimeRegistration } from './terminal/register'
+import { createMachineRoots, RootError } from '../herdr-core/machine-roots'
 import { createMachines, isSshSafePath } from '../herdr-core/machines'
-import { registerMachinesRuntime } from './machines/register'
+import { registerMachinesRuntime, toDevError } from './machines/register'
 import type { CoreHost } from '../herdr-core'
 import { registerResourcesRuntime, type ResourcesSupervisionView } from './resources/register'
 import type { ResourceSample } from './resources/metrics'
@@ -535,6 +536,36 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
       })
     : undefined
 
+  // SSH machines: Adea owns which host keys are trusted and which remote
+  // directories are approved roots; Core owns the connections. Core's ssh
+  // command line is split on whitespace, so the known hosts file lives where
+  // its path has none (the data directory on macOS does: "Application Support").
+  const machineRoots =
+    input.core && input.scope
+      ? (() => {
+          const inDataDir = join(input.dataDir, 'dev-runtime', 'ssh', 'known_hosts')
+          const knownHostsPath = isSshSafePath(inDataDir)
+            ? inDataDir
+            : join(homedir(), '.adea', 'ssh', 'known_hosts')
+          if (!isSshSafePath(knownHostsPath)) return undefined
+          const machines = createMachines({ core: input.core, knownHostsPath })
+          return {
+            machines,
+            roots: createMachineRoots({
+              machines,
+              storePath: join(input.dataDir, 'dev-runtime', 'ssh', 'roots.json'),
+            }),
+          }
+        })()
+      : undefined
+  if (machineRoots && input.scope)
+    registerMachinesRuntime({
+      authority: input.authority,
+      scope: input.scope,
+      machines: machineRoots.machines,
+      roots: machineRoots.roots,
+    })
+
   // #400 residue: the terminal runtime composes before the harness runtime so
   // the launch transaction can deliver initial prompts through its guarded
   // input-authority seam (PTY-backed launches only; ACP lanes deliver through
@@ -550,25 +581,22 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           scope: input.scope,
           runtimeRoot: input.runtimeRoot,
           resolveWorktreeRoot: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot ?? null,
+          ...(machineRoots
+            ? {
+                resolveMachineRoot: async (rootId: string, path: string) => {
+                  try {
+                    const resolved = await machineRoots.roots.resolve(rootId, path)
+                    if (resolved.kind !== 'directory')
+                      throw new RootError('not_a_directory', 'a terminal starts in a directory')
+                    return { machine: resolved.root.machine, cwd: resolved.path }
+                  } catch (error) {
+                    throw toDevError(error)
+                  }
+                },
+              }
+            : {}),
         })
       : undefined
-
-  // SSH machines: Adea owns which host keys are trusted; Core owns the
-  // connections. Core's ssh command line is split on whitespace, so the known
-  // hosts file lives where its path has none (the data directory on macOS
-  // does: "Application Support").
-  if (input.core && input.scope) {
-    const inDataDir = join(input.dataDir, 'dev-runtime', 'ssh', 'known_hosts')
-    const knownHostsPath = isSshSafePath(inDataDir)
-      ? inDataDir
-      : join(homedir(), '.adea', 'ssh', 'known_hosts')
-    if (isSshSafePath(knownHostsPath))
-      registerMachinesRuntime({
-        authority: input.authority,
-        scope: input.scope,
-        machines: createMachines({ core: input.core, knownHostsPath }),
-      })
-  }
 
   // The shell event bus fans out to the host publisher AND the harness
   // event-log ingester, so the canonical stream carries the register's

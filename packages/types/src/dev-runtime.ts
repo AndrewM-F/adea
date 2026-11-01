@@ -1563,6 +1563,31 @@ export type Machine = Readonly<{
   sinceMs?: number
 }>
 
+/** A directory on a machine that a person approved; remote paths are reached only under one. */
+export type MachineRoot = Readonly<{
+  id: string
+  machine: string
+  path: string
+  label: string
+  addedAt: string
+}>
+
+export type MachineFileEntry = Readonly<{
+  name: string
+  kind: 'file' | 'directory' | 'symlink' | 'other'
+}>
+
+export type MachineFileContent = Readonly<{ text: string; lines: number }>
+
+export type MachineFileWriteResult = Readonly<{ path: string; bytes: number }>
+
+export type MachineGitStatus = Readonly<{
+  branch: string | null
+  entries: readonly Readonly<{ index: string; worktree: string; path: string }>[]
+}>
+
+export type MachineGitDiff = Readonly<{ diff: string; truncated: boolean }>
+
 /** A host key as a machine presents it: shown to the person, trusted only on their approval. */
 export type HostKeyOffer = Readonly<{
   host: string
@@ -4263,6 +4288,59 @@ function namedType(name: string, value: unknown, path: string): unknown {
     if (item.sinceMs !== undefined) integerValue(item.sinceMs, `${path}.sinceMs`, 0)
     return value
   }
+  if (name === 'MachineRoot') {
+    const item = record(value, path)
+    exactKeys(item, ['id', 'machine', 'path', 'label', 'addedAt'], [], path)
+    stringValue(item.id, `${path}.id`, 1, 64)
+    stringValue(item.machine, `${path}.machine`, 1, 32)
+    stringValue(item.path, `${path}.path`, 1, 4096)
+    stringValue(item.label, `${path}.label`, 1, 128)
+    timestamp(item.addedAt, `${path}.addedAt`)
+    return value
+  }
+  if (name === 'MachineFileEntry') {
+    const item = record(value, path)
+    exactKeys(item, ['name', 'kind'], [], path)
+    stringValue(item.name, `${path}.name`, 1, 4096)
+    if (!['file', 'directory', 'symlink', 'other'].includes(item.kind as string))
+      fail(`${path}.kind`, 'expected a file kind')
+    return value
+  }
+  if (name === 'MachineFileContent') {
+    const item = record(value, path)
+    exactKeys(item, ['text', 'lines'], [], path)
+    stringValue(item.text, `${path}.text`, 0, 8 * 1024 * 1024)
+    integerValue(item.lines, `${path}.lines`, 0)
+    return value
+  }
+  if (name === 'MachineFileWriteResult') {
+    const item = record(value, path)
+    exactKeys(item, ['path', 'bytes'], [], path)
+    stringValue(item.path, `${path}.path`, 1, 4096)
+    integerValue(item.bytes, `${path}.bytes`, 0)
+    return value
+  }
+  if (name === 'MachineGitStatus') {
+    const item = record(value, path)
+    exactKeys(item, ['branch', 'entries'], [], path)
+    if (item.branch !== null) stringValue(item.branch, `${path}.branch`, 1, 512)
+    if (!Array.isArray(item.entries)) fail(`${path}.entries`, 'expected an array')
+    for (const [index, entry] of (item.entries as unknown[]).entries()) {
+      const row = record(entry, `${path}.entries[${index}]`)
+      exactKeys(row, ['index', 'worktree', 'path'], [], `${path}.entries[${index}]`)
+      stringValue(row.index, `${path}.entries[${index}].index`, 1, 1)
+      stringValue(row.worktree, `${path}.entries[${index}].worktree`, 1, 1)
+      stringValue(row.path, `${path}.entries[${index}].path`, 1, 4096)
+    }
+    return value
+  }
+  if (name === 'MachineGitDiff') {
+    const item = record(value, path)
+    exactKeys(item, ['diff', 'truncated'], [], path)
+    stringValue(item.diff, `${path}.diff`, 0, 2 * 1024 * 1024)
+    if (typeof item.truncated !== 'boolean') fail(`${path}.truncated`, 'expected boolean')
+    return value
+  }
   if (name === 'HostKeyOffer') {
     const item = record(value, path)
     exactKeys(item, ['host', 'port', 'keyType', 'fingerprint'], [], path)
@@ -4485,6 +4563,13 @@ export function decodeMachine(value: unknown): Machine {
   namedType('Machine', value, 'machine')
   return value as Machine
 }
+
+const machineDecoder =
+  <T>(name: string) =>
+  (value: unknown): T => {
+    namedType(name, value, name)
+    return value as T
+  }
 
 export function decodeHostKeyOffer(value: unknown): HostKeyOffer {
   namedType('HostKeyOffer', value, 'hostKeyOffer')
@@ -4996,6 +5081,19 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
     ),
   // Terminal slice (#396): attach/input return single-use stream grants.
   'dev.machine.add': (value) => decodeMachine(value),
+  'dev.machine.fileList': (value) =>
+    decodeDevRuntimePage(machineDecoder<MachineFileEntry>('MachineFileEntry'), value),
+  'dev.machine.fileRead': (value) =>
+    machineDecoder<MachineFileContent>('MachineFileContent')(value),
+  'dev.machine.fileWrite': (value) =>
+    machineDecoder<MachineFileWriteResult>('MachineFileWriteResult')(value),
+  'dev.machine.gitDiff': (value) => machineDecoder<MachineGitDiff>('MachineGitDiff')(value),
+  'dev.machine.gitStatus': (value) => machineDecoder<MachineGitStatus>('MachineGitStatus')(value),
+  'dev.machine.rootAdd': (value) => machineDecoder<MachineRoot>('MachineRoot')(value),
+  'dev.machine.rootRemove': (value) => machineDecoder<MachineRoot>('MachineRoot')(value),
+  'dev.machine.roots': (value) =>
+    decodeDevRuntimePage(machineDecoder<MachineRoot>('MachineRoot'), value),
+  'dev.machine.terminalCreate': (value) => decodeTerminalRecord(value),
   'dev.machine.list': (value) => decodeDevRuntimePage(decodeMachine, value),
   'dev.machine.reconnect': (value) => decodeMachine(value),
   'dev.machine.remove': (value) => decodeMachine(value),

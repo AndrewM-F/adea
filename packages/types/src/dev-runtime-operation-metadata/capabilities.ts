@@ -23,6 +23,7 @@ export const devOperationCapabilities = Object.freeze([
   'dev.harness.read',
   'dev.machine.manage',
   'dev.machine.read',
+  'dev.machine.write',
   'dev.memory.propose',
   'dev.project.manage',
   'dev.project.read',

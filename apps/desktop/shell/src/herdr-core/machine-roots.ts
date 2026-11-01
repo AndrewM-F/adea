@@ -1,0 +1,359 @@
+// Approved project roots on SSH machines, and the only way a remote path is
+// reached.
+//
+// A person approves a root (a directory on one machine) explicitly. Every
+// later remote path is a root id plus a relative path, resolved ON THE REMOTE
+// through the machine's own exec, and must stay under the root as that machine
+// sees it: `..` is refused, and every component that exists must not be a
+// symlink (a link inside a root is never followed out of it). The root itself
+// is re-resolved each time and must still be the directory that was approved.
+// Git reads run remotely against the resolved directory with hooks, fsmonitor,
+// pagers and external diff programs off, and only when the repository's git
+// directory lies inside the root.
+//
+// Limit stated plainly: the check and the use are separate remote calls, so a
+// process on the machine that swaps a directory for a link between them can
+// still win that race. The local worktree service has no such window because it
+// holds file descriptors; over ssh there is nothing to hold.
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
+
+import type { Machines } from './machines'
+
+type MachineRoot = Readonly<{
+  id: string
+  machine: string
+  /** The canonical directory on the machine. */
+  path: string
+  label: string
+  addedAt: string
+}>
+
+export type RootErrorCode =
+  | 'unknown_root'
+  | 'root_missing'
+  | 'root_changed'
+  | 'path_escape'
+  | 'symlink_rejected'
+  | 'not_a_directory'
+  | 'not_a_file'
+  | 'not_git_repo'
+  | 'gitdir_unproven'
+  | 'unavailable'
+
+export class RootError extends Error {
+  readonly code: RootErrorCode
+  constructor(code: RootErrorCode, message: string) {
+    super(message)
+    this.name = 'RootError'
+    this.code = code
+  }
+}
+
+type RemoteEntry = Readonly<{
+  name: string
+  kind: 'file' | 'directory' | 'symlink' | 'other'
+}>
+
+type RemoteGitStatus = Readonly<{
+  branch: string | null
+  entries: readonly { index: string; worktree: string; path: string }[]
+}>
+
+export type MachineRoots = {
+  roots(machine?: string): readonly MachineRoot[]
+  add(machine: string, path: string, label?: string): Promise<MachineRoot>
+  remove(rootId: string): MachineRoot
+  /** The canonical absolute path of `relative` under the root, proven on the machine. */
+  resolve(
+    rootId: string,
+    relative: string
+  ): Promise<{ root: MachineRoot; path: string; kind: 'file' | 'directory' | 'other' | 'missing' }>
+  listDirectory(rootId: string, relative: string): Promise<readonly RemoteEntry[]>
+  readFile(rootId: string, relative: string): Promise<{ text: string; lines: number }>
+  writeFile(rootId: string, relative: string, text: string): Promise<void>
+  gitStatus(rootId: string, relative: string): Promise<RemoteGitStatus>
+  gitDiff(
+    rootId: string,
+    relative: string,
+    options?: { staged?: boolean; path?: string }
+  ): Promise<{ diff: string; truncated: boolean }>
+}
+
+const DIFF_LIMIT = 1024 * 1024
+
+// $1 = root as approved, $2 = path under it. Prints: R <canonical root>,
+// then either E <reason> or K <kind> for the deepest part that exists.
+const RESOLVE_SCRIPT = `
+root=$1; rel=$2
+case $root in /*) ;; *) echo "E bad_root"; exit 0;; esac
+cd -P -- "$root" 2>/dev/null || { if [ -e "$root" ]; then echo "E not_dir"; else echo "E root_missing"; fi; exit 0; }
+cur=$(pwd -P)
+printf 'R %s\\n' "$cur"
+IFS=/
+set -f
+for part in $rel; do
+  case $part in ''|.) continue;; ..) echo "E dotdot"; exit 0;; esac
+  cur="$cur/$part"
+  if [ -L "$cur" ]; then echo "E symlink"; exit 0; fi
+  if [ ! -e "$cur" ]; then echo "K missing"; exit 0; fi
+done
+if [ -d "$cur" ]; then echo "K dir"; elif [ -f "$cur" ]; then echo "K file"; else echo "K other"; fi
+`
+
+const LIST_SCRIPT = `
+dir=$1
+for f in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+  if [ -L "$f" ]; then k=l; elif [ -e "$f" ]; then
+    if [ -d "$f" ]; then k=d; elif [ -f "$f" ]; then k=f; else k=o; fi
+  else continue; fi
+  printf '%s\\t%s\\0' "$k" "\${f##*/}"
+done
+`
+
+const GIT_SAFE = [
+  '--no-pager',
+  '--no-optional-locks',
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'core.hooksPath=/dev/null',
+  '-c',
+  'core.pager=cat',
+  '-c',
+  'diff.external=',
+  '-c',
+  'protocol.allow=never',
+]
+
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/
+
+function checkedRelative(relative: string): string {
+  if (relative.length > 4096) throw new RootError('path_escape', 'the path is too long')
+  if (relative.startsWith('/'))
+    throw new RootError('path_escape', 'the path must be relative to the root')
+  if (CONTROL.test(relative) || relative.includes('\\'))
+    throw new RootError('path_escape', 'the path has characters a path may not have')
+  const parts = relative.split('/').filter((part) => part !== '' && part !== '.')
+  if (parts.includes('..')) throw new RootError('path_escape', 'the path leaves the root')
+  return parts.join('/')
+}
+
+export function createMachineRoots(input: { machines: Machines; storePath: string }): MachineRoots {
+  const { machines } = input
+  let roots: MachineRoot[] = []
+  if (existsSync(input.storePath)) {
+    try {
+      const parsed = JSON.parse(readFileSync(input.storePath, 'utf8')) as {
+        schemaVersion?: number
+        roots?: MachineRoot[]
+      }
+      if (parsed.schemaVersion === 1 && Array.isArray(parsed.roots)) roots = parsed.roots
+    } catch {
+      roots = []
+    }
+  }
+
+  function persist(): void {
+    mkdirSync(dirname(input.storePath), { recursive: true, mode: 0o700 })
+    const temporary = `${input.storePath}.${process.pid}.tmp`
+    writeFileSync(temporary, JSON.stringify({ schemaVersion: 1, roots }, null, 2), { mode: 0o600 })
+    renameSync(temporary, input.storePath)
+  }
+
+  function rootFor(rootId: string): MachineRoot {
+    const found = roots.find((candidate) => candidate.id === rootId)
+    if (!found) throw new RootError('unknown_root', 'that root is not approved')
+    return found
+  }
+
+  async function prove(
+    machine: string,
+    root: string,
+    relative: string
+  ): Promise<{ canonicalRoot: string; kind: 'file' | 'directory' | 'other' | 'missing' }> {
+    const checked = checkedRelative(relative)
+    const result = await machines.exec(machine, {
+      argv: ['/bin/sh', '-c', RESOLVE_SCRIPT, 'sh', root, checked],
+      timeoutSeconds: 20,
+    })
+    if (result.code !== 0)
+      throw new RootError(
+        'unavailable',
+        `the machine could not resolve the path (${result.stderr.trim() || result.code})`
+      )
+    let canonicalRoot = ''
+    let kind: 'file' | 'directory' | 'other' | 'missing' | undefined
+    for (const line of result.stdout.split('\n')) {
+      const tag = line.slice(0, 2)
+      const rest = line.slice(2)
+      if (tag === 'R ') canonicalRoot = rest
+      else if (tag === 'E ') {
+        if (rest === 'symlink')
+          throw new RootError('symlink_rejected', 'a link inside the root is not followed')
+        if (rest === 'dotdot') throw new RootError('path_escape', 'the path leaves the root')
+        if (rest === 'not_dir') throw new RootError('not_a_directory', 'a root must be a directory')
+        if (rest === 'root_missing')
+          throw new RootError('root_missing', 'the root is not there any more')
+        throw new RootError('path_escape', 'the root is not a usable absolute path')
+      } else if (tag === 'K ')
+        kind = rest === 'dir' ? 'directory' : (rest as 'file' | 'other' | 'missing')
+    }
+    if (!canonicalRoot || !kind)
+      throw new RootError('unavailable', 'the machine answered unexpectedly')
+    return { canonicalRoot, kind }
+  }
+
+  const store: MachineRoots = {
+    roots: (machine) => roots.filter((root) => machine === undefined || root.machine === machine),
+
+    async add(machine, path, label) {
+      if (!path.startsWith('/') || CONTROL.test(path) || path.length > 4096)
+        throw new RootError('path_escape', 'a root is an absolute directory path')
+      const proven = await prove(machine, path, '')
+      if (proven.kind !== 'directory')
+        throw new RootError('not_a_directory', 'a root must be a directory')
+      if (proven.canonicalRoot === '/')
+        throw new RootError('path_escape', 'the whole filesystem cannot be a root')
+      const existing = roots.find(
+        (root) => root.machine === machine && root.path === proven.canonicalRoot
+      )
+      if (existing) return existing
+      const root: MachineRoot = {
+        id: randomUUID(),
+        machine,
+        path: proven.canonicalRoot,
+        label: label ?? proven.canonicalRoot.split('/').pop() ?? proven.canonicalRoot,
+        addedAt: new Date().toISOString(),
+      }
+      roots = [...roots, root]
+      persist()
+      return root
+    },
+
+    remove(rootId) {
+      const root = rootFor(rootId)
+      roots = roots.filter((candidate) => candidate.id !== rootId)
+      persist()
+      return root
+    },
+
+    async resolve(rootId, relative) {
+      const root = rootFor(rootId)
+      const proven = await prove(root.machine, root.path, relative)
+      if (proven.canonicalRoot !== root.path)
+        throw new RootError('root_changed', 'the approved root is no longer the same directory')
+      const checked = checkedRelative(relative)
+      return {
+        root,
+        path: checked === '' ? root.path : `${root.path}/${checked}`,
+        kind: proven.kind,
+      }
+    },
+
+    async listDirectory(rootId, relative) {
+      const resolved = await store.resolve(rootId, relative)
+      if (resolved.kind !== 'directory')
+        throw new RootError('not_a_directory', 'that is not a directory')
+      const result = await machines.exec(resolved.root.machine, {
+        argv: ['/bin/sh', '-c', LIST_SCRIPT, 'sh', resolved.path],
+        timeoutSeconds: 20,
+      })
+      if (result.code !== 0) throw new RootError('unavailable', 'the directory could not be listed')
+      const kinds = { d: 'directory', f: 'file', l: 'symlink', o: 'other' } as const
+      return result.stdout
+        .split('\0')
+        .filter((entry) => entry !== '')
+        .flatMap((entry) => {
+          const tab = entry.indexOf('\t')
+          const kind = kinds[entry.slice(0, tab) as keyof typeof kinds]
+          return tab > 0 && kind ? [{ name: entry.slice(tab + 1), kind }] : []
+        })
+        .toSorted((left, right) => left.name.localeCompare(right.name))
+    },
+
+    async readFile(rootId, relative) {
+      const resolved = await store.resolve(rootId, relative)
+      if (resolved.kind !== 'file') throw new RootError('not_a_file', 'that is not a file')
+      return machines.readFile(resolved.root.machine, resolved.path)
+    },
+
+    async writeFile(rootId, relative, text) {
+      const resolved = await store.resolve(rootId, relative)
+      if (resolved.kind === 'directory' || resolved.kind === 'other')
+        throw new RootError('not_a_file', 'that is not a file')
+      if (checkedRelative(relative) === '') throw new RootError('not_a_file', 'that is the root')
+      await machines.writeFile(resolved.root.machine, resolved.path, text)
+    },
+
+    async gitStatus(rootId, relative) {
+      const { root, directory } = await gitDirectory(rootId, relative)
+      const result = await git(root.machine, directory, [
+        'status',
+        '--porcelain=v1',
+        '-z',
+        '--branch',
+      ])
+      const fields = result.stdout.split('\0').filter((field) => field !== '')
+      let branch: string | null = null
+      const entries: { index: string; worktree: string; path: string }[] = []
+      for (const field of fields) {
+        if (field.startsWith('## ')) branch = field.slice(3).split('...')[0]!.split(' ')[0] ?? null
+        else if (field.length > 3)
+          entries.push({ index: field[0]!, worktree: field[1]!, path: field.slice(3) })
+      }
+      return { branch, entries }
+    },
+
+    async gitDiff(rootId, relative, options = {}) {
+      const { root, directory } = await gitDirectory(rootId, relative)
+      const pathspec = options.path === undefined ? [] : ['--', checkedRelative(options.path)]
+      const result = await git(root.machine, directory, [
+        'diff',
+        ...(options.staged ? ['--cached'] : []),
+        '--no-ext-diff',
+        '--no-textconv',
+        '--no-color',
+        ...pathspec,
+      ])
+      return result.stdout.length > DIFF_LIMIT
+        ? { diff: result.stdout.slice(0, DIFF_LIMIT), truncated: true }
+        : { diff: result.stdout, truncated: false }
+    },
+  }
+
+  function git(machine: string, directory: string, argv: readonly string[]) {
+    return machines.exec(machine, {
+      argv: ['git', '-C', directory, ...GIT_SAFE, ...argv],
+      timeoutSeconds: 30,
+      env: { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+    })
+  }
+
+  async function gitDirectory(rootId: string, relative: string) {
+    const resolved = await store.resolve(rootId, relative)
+    if (resolved.kind !== 'directory')
+      throw new RootError('not_a_directory', 'that is not a directory')
+    const probe = await git(resolved.root.machine, resolved.path, [
+      'rev-parse',
+      '--show-toplevel',
+      '--absolute-git-dir',
+    ])
+    if (probe.code !== 0)
+      throw new RootError('not_git_repo', 'that directory is not in a git repository')
+    const [toplevel, gitDir] = probe.stdout.split('\n')
+    const within = (candidate: string | undefined) =>
+      candidate !== undefined &&
+      (candidate === resolved.root.path || candidate.startsWith(`${resolved.root.path}/`))
+    if (!within(toplevel) || !within(gitDir))
+      throw new RootError(
+        'gitdir_unproven',
+        'the repository or its git directory is outside the approved root'
+      )
+    return { root: resolved.root, directory: resolved.path }
+  }
+
+  return store
+}

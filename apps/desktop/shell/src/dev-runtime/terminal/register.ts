@@ -50,6 +50,8 @@ export type RegisterTerminalRuntimeInput = {
    * registry is bound, create fails closed rather than guessing a cwd.
    */
   resolveWorktreeRoot: (worktreeId: string) => string | null
+  /** An approved root on an SSH machine, proven on the machine: where a remote terminal may run. */
+  resolveMachineRoot?: (rootId: string, path: string) => Promise<{ machine: string; cwd: string }>
   now?: () => number
   /** Test seam for the normative 15s read-stream heartbeat scheduler. */
   scheduleHeartbeat?: (tick: () => void, intervalMs: number) => () => void
@@ -130,6 +132,10 @@ type TerminalCensusEntry = {
 
 function devError(code: DevError['code'], message: string, retryable = false): DevError {
   return { code, retryable, message }
+}
+
+function isDevError(value: unknown): value is DevError {
+  return typeof value === 'object' && value !== null && 'code' in value && 'retryable' in value
 }
 
 function coreFailure(error: unknown): DevError {
@@ -365,6 +371,49 @@ export function registerTerminalRuntime(
       items: builtinShellProfiles(),
       observedAt: new Date(now()).toISOString(),
     }),
+
+    'dev.machine.terminalCreate': async (command) => {
+      const body = devOperationDecoders['dev.machine.terminalCreate'].request(command.body)
+      if (command.resource !== undefined)
+        throw devError(
+          'identity_mismatch',
+          'dev.machine.terminalCreate carries no resource binding'
+        )
+      if (
+        command.scope.accountId !== input.scope.accountId ||
+        command.scope.workspaceId !== input.scope.workspaceId ||
+        command.scope.runtimeNodeId !== input.scope.runtimeNodeId
+      )
+        throw devError('workspace_unavailable', 'terminal creation is bound to this runtime node')
+      if (!input.resolveMachineRoot)
+        throw devError('capability_unavailable', 'machines are not available on this host')
+      const terminalId = randomUUID()
+      try {
+        // The directory is proven on the machine under the approved root; Core never sees a path that was not.
+        const target = await input.resolveMachineRoot(
+          body.rootId as string,
+          (body.path as string) ?? ''
+        )
+        const created = await backend.create({
+          terminalId,
+          binding: {
+            runtimeSessionId: body.runtimeSessionId as string,
+            worktreeId: body.rootId as string,
+            processRecordId: randomUUID(),
+          },
+          cwd: target.cwd,
+          argv: [],
+          cols: body.cols as number,
+          rows: body.rows as number,
+          keep: true,
+          machine: target.machine,
+        })
+        inputAuthorityFor(terminalId)
+        return recordFor(backend.get(terminalId) ?? created)
+      } catch (error) {
+        throw isDevError(error) ? error : coreFailure(error)
+      }
+    },
 
     'dev.terminal.create': async (command) => {
       const body = devOperationDecoders['dev.terminal.create'].request(command.body)
