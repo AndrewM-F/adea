@@ -34,21 +34,21 @@ const tempObjects = (client: FixtureSql) =>
   client`select (select count(*)::int from pg_class where relname = 'content_replicas' and relnamespace = pg_my_temp_schema()) as tables, (select count(*)::int from pg_type where typname in ('content_replica_kind', 'content_replica_availability') and typnamespace = pg_my_temp_schema()) as types`
 
 describe.skipIf(!connectionUrl)('dropping the legacy content-replica table', () => {
-  test('0075 refuses while any replica row remains and never deletes one', async () => {
+  test('0075 deletes the replica rows with the table and drops both enums', async () => {
     await withFixtureSession(directFixtureUrl(), async (client) => {
       const namespace = client(fixtureSchema)
       await replicasBeforeDrop(client)
-      const replicaId = crypto.randomUUID()
-      await client`insert into ${namespace}.content_replicas (id, replica_kind, availability, ciphertext) values (${replicaId}, 'agent_hq_e2ee_sync', 'available', 'AAAAAAAAAAAAAAAAAAAAAA')`
+      await client`create temporary table unrelated_rows (id uuid primary key)`
+      const unrelatedId = crypto.randomUUID()
+      await client`insert into ${namespace}.unrelated_rows (id) values (${unrelatedId})`
+      await client`insert into ${namespace}.content_replicas (id, replica_kind, availability, ciphertext) values (${crypto.randomUUID()}, 'agent_hq_e2ee_sync', 'available', 'AAAAAAAAAAAAAAAAAAAAAA'), (${crypto.randomUUID()}, 'local_authority', 'deleted', 'BBBBBBBBBBBBBBBBBBBBBB')`
 
-      await expect(apply(client, '0075_drop_content_replicas.sql')).rejects.toThrow(
-        'content_replicas still holds 1 rows; decide what to do with them before dropping the table'
-      )
-      // The refusal rolls the whole migration back: the row, the table and both enums remain.
-      expect(await client`select id, ciphertext from ${namespace}.content_replicas`).toEqual([
-        { ciphertext: 'AAAAAAAAAAAAAAAAAAAAAA', id: replicaId },
+      // No refusal: the migration runs to the end with rows present.
+      await apply(client, '0075_drop_content_replicas.sql')
+      expect(await tempObjects(client)).toEqual([{ tables: 0, types: 0 }])
+      expect(await client`select id from ${namespace}.unrelated_rows`).toEqual([
+        { id: unrelatedId },
       ])
-      expect(await tempObjects(client)).toEqual([{ tables: 1, types: 2 }])
     })
   })
 
