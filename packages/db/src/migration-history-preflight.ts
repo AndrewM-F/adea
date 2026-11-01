@@ -9,6 +9,16 @@ type AppliedMigration = {
   id: number
 }
 
+/**
+ * 0073 to 0076 (ledger rows 74 to 77) were rewritten in place before any release applied them.
+ * A development database that ran the earlier versions cannot match; say how to recover.
+ */
+function rewrittenMigrationHint(rowId: number): string {
+  return rowId >= 74 && rowId <= 77
+    ? ' (migrations 0073 to 0076 were rewritten before release: reset your dev DB and migrate again)'
+    : ''
+}
+
 /** Read the existing ledger without mutation, then validate it against Drizzle's parsed files. */
 export async function assertDatabaseMigrationHistoryCompatible(
   connection: DatabaseConnection,
@@ -31,7 +41,7 @@ export async function assertDatabaseMigrationHistoryCompatible(
  * skip an unapplied migration or when an applied SQL file moved in the journal.
  * Drizzle's ledger has no tag column, so ambiguous hashes fail closed.
  */
-function assertMigrationHistoryCompatible(
+export function assertMigrationHistoryCompatible(
   applied: readonly AppliedMigration[],
   candidate: readonly Pick<MigrationMeta, 'folderMillis' | 'hash'>[]
 ): void {
@@ -75,7 +85,7 @@ function assertMigrationHistoryCompatible(
     const match = candidateByHash.get(row.hash)
     if (!match) {
       throw new Error(
-        `Migration history preflight failed: applied ledger row ${row.id} does not match a candidate migration`
+        `Migration history preflight failed: applied ledger row ${row.id} does not match a candidate migration${rewrittenMigrationHint(row.id)}`
       )
     }
     if (match.folderMillis !== createdAt) {
