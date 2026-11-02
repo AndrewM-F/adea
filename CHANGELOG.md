@@ -1,5 +1,278 @@
 # Changelog
 
+## 0.113.0 (2026-11-02)
+
+### Breaking changes
+
+* **spatial:** remove the legacy engine manifest helpers and types from the root export: `agentSimEngineManifestUrl`, `isLocalDevHost`, `isOfficialAgentSimWebOrigin`, `parseAgentSimEngineManifest`, `OFFICIAL_AGENT_SIM_WEB_HOSTS`, `AgentSimEngineManifest` and `AgentSimEngineSurface`. Hosted Agent Sim integrations use the frame bridge through `@adea-ai/spatial/sim-bridge`; consumers of the removed APIs must migrate before upgrading.
+* **spatial:** add the bounded workspace scene snapshot/diff channel, acknowledgements, refusals and performance messages for the hosted frame.
+
+### Changes since 0.112.0
+
+* fix(desktop): retain the Windows Cortana executable suffix (#1881)
+* feat: prepare release versions locally (#1885)
+* chore(deps): move app-framework to 0.25.0
+* Format the AI Elements coverage matrix
+* Measure the location pane as its own bundle route and ratchet what is left
+* build(db): add a root db:verify script so release-local.sh web-db can run it
+* Record the closing Agent view evidence for #1383: matrix refresh, screenshots, budgets
+* Keep the provider usage text private to the provider command
+* Add adea provider: put a Pi provider key on a headless machine
+* feat(desktop): verify the files that ship beside Core, not only its binary
+* refactor(types): remove the terminal checkpoint and history-delete operations Core replaced
+* feat(desktop): hand a stored provider key to a Windows harness over a user-only named pipe
+* test(desktop): type the stored zip as an ArrayBuffer-backed array so it is a valid Response body
+* test(desktop): use pkill, which the repo's knip config lists, to stop an sshd test machine's Cores
+* build(desktop): require Core's console host files in the Windows release payload; retire sidecar wording in live docs
+* test(desktop): stop the Cores a test installed on its sshd machine when the machine stops
+* fix(desktop): unpack the Windows Core archive on hosts whose tar cannot read zip
+* feat(dev-view): Files and Source Control follow the selected machine folder
+* feat(dev-view): browse an approved machine folder's files and git changes from its location pane
+* test(desktop): run the real-Core and sshd fixtures on macOS and cover the known hosts fallback
+* feat(dev-view): list approved machine folders as locations in the sidebar and open their terminals
+* chore: unexport locationSessionId
+* feat(desktop): give an approved root a location session and report what a terminal's program says about itself
+* test(web): keep the settled reading position, not the number written
+* test(web): regenerate the -linux workspace visual baselines
+* feat(workspace-ui): carry the Cost, Balanced or Latency preference into Dev launch
+* fix(workspace-ui): show each model's price and speed under its picker
+* feat(workspace-ui): order Customize's model pickers by Cost, Balanced or Latency
+* fix(web): let the browser bundle the device-sync wire schemas
+* feat(desktop): read Synced items on the desktop through the shell
+* feat(workspace-ui): add the Synced section to Agent view
+* feat(api-client): read the encrypted sync log into a synced library for Agent view
+* feat(workspace-ui): give the lead composer an Auto and Customize Mode
+* feat(workspace-ui): order Agent view conversations by last activity and say an admitted turn waits for its machine
+* feat(db): carry last activity on the conversation read state
+* feat(desktop): launch known harnesses in remote terminals under approved roots
+* feat(dev-view): add the Machines section to the Agents pane
+* feat(desktop): reach remote files, git and terminals only under person-approved machine roots
+* fix(desktop): retry a transient scope refusal and report a host that could not compose
+* fix(cli): run a headless machine's Pi host as a vps and stop serving once the minimum version or a revocation reaches it
+* test(desktop): finish the ACP update-seam test on the Core migration
+* fix(web): a view that rendered before the shell scope settled no longer stays on "runtime unavailable"
+* test(desktop): pin the Pi seam on a real Core: key canary on every observable surface, identity and prompt once across reconnects
+* fix(desktop): seal unsigned macOS app bundles (#1884)
+* test: align the packaged-proof count and the typed-unavailable allowlist with Core terminals
+* feat(desktop): reach ssh machines through Herdr Core with person-approved host keys
+* feat(desktop): finish the Herdr Core terminal migration with real-Core tests, packaged smoke, soak and OSC 7501 run status
+* feat(desktop): run terminals on Herdr Core, remove the PTY sidecar
+* refactor(api-client): drop managed_cloud from the runtime connection type
+* fix(web): point the mount chunk at the framework's appearance modules
+* test: cover one member-scoped conversation list for 1:1 and group, with unread and non-member denial
+* docs: record Resolve & launch and its Model Selector binding in the AI Elements matrix
+* fix(desktop): pin the decision route's contract version, objective bound and id shapes
+* test(db): run the dev-DB reset hint test in the integration lane
+* feat(db): tell a dev database that applied the earlier 0073 to 0076 to reset
+* feat(web): send the composer's Mode as decisionMode in the lead intent evidence
+* fix(desktop): install the Electrobun CEF bridges only in the main frame
+* feat(virtual): connect the workspace machine from Virtual view itself
+* test(desktop): port the native acceptance patch to Electrobun 2.0.5
+* feat(db): delete artifacts stored on a removed remote host in 0076
+* feat(db): delete remote host rows in 0076 instead of refusing
+* feat(db): delete content replica rows in 0075 instead of refusing
+* feat(db): delete plaintext chat bodies in 0073 instead of refusing
+* test(web): scope the execution-path guard to the API in home-readiness-real
+* test(web): open the Permissions tab from the keyboard in the permissions e2e
+* fix(web): pre-bundle the Dev terminal's xterm packages in the dev server
+* fix(web): pre-bundle the lazily discovered client dependencies in the dev server
+* chore: pin published @adea-ai/ui 0.149.7 integrity in bun.lock
+* chore(deps): adopt UI 0.149.7 with distinct update-dialog close names
+* fix(desktop): declare subscribeUpdates on the ACP lane type
+* chore(desktop): drop the unused ACP update type
+* chore(desktop): keep the ACP producer's types module-private
+* feat(desktop): record ACP tool calls and usage in the runtime event log from the harness's own updates
+* feat(dev): resolve and launch a new session from the Dev composer
+* fix(web): pre-bundle the lazily discovered client dependencies in the dev server
+* refactor(db): keep the journal tag lookup in its own module so the unit lane covers it
+* test(desktop): re-pin the acceptance shell source after the Pi spend, enrollment and update-required wiring
+* feat(desktop): ask the main machine to approve a new device and show the code
+* feat(desktop): refuse to pair a device older than 0.112.0 and tell its person to update
+* feat(desktop): tell the person when Pi spend reaches the alert line
+* feat(db): stop db:verify at a journal tag with DATABASE_MIGRATION_TARGET
+* refactor: finish dropping the remote host and cloud location vocabulary
+* test(desktop): re-pin the acceptance shell source after local launch decisions
+* feat(virtual): connect the workspace machine from Virtual view itself
+* feat(workspace-ui): open a lead's child job in Dev from Threads
+* ci(release): qualify the packaged CLI's sessions command from a clean home
+* test(web): scope the execution-path guard to the API in home-readiness-real
+* test(web): open the Permissions tab from the keyboard in the permissions e2e
+* feat(desktop): resolve launch decisions on this machine's Control Plane
+* perf(app-library): load the Cortana add-on card lazily to keep the route under its byte budget
+* test(desktop): port the native acceptance patch to Electrobun 2.0.5
+* fix(addons): report interrupted release downloads (#1883)
+* fix(desktop): terminate children when identity observation throws (#1882)
+* perf(desktop): bound Cortana artifact hashing memory (#1880)
+* fix(sim): acknowledge only the bounded transmitted scene (#1879)
+* fix(sim): split scene snapshots by their encoded byte budget (#1878)
+* feat(desktop): trust the published Cortana add-on release key in the desktop gate
+* test: register spread device sync commands and drive the draft guard with EVENT_DRAFT and the timeline
+* chore(desktop): pin pi-host workspace-v7.1.0
+* feat(app-library): trust the published Cortana add-on release key
+* test(desktop): give the device sync harness a writable home
+* chore(deps): adopt the published Control Plane packages (sdk 3.1.0, contracts 3.1.0, runtime-sdk 1.24.0)
+* feat(desktop): install the Cortana add-on from the App Library
+* feat(desktop): name the machine and hand the Pi host its Cortana token on stdin
+* feat(desktop): install, supervise and remove the Cortana add-on from the desktop host
+* feat(desktop): read Pi lead and child sessions in Dev from the Pi host
+* test(certification): drive the gate runner's command line from its tests
+* docs(certification): add the workspace scene benchmark to the live rows, drop the retired replica test
+* feat(dev-view): consume decision-resolution v1.1 and resolve session starts on the Control API
+* docs(certification): record the offline rehearsal of the final gate lane
+* test(certification): refuse a test row that ran no test
+* test(certification): one evidence map and offline lane for the final adea gates
+* test(web): find appearance row triggers by label now that names carry the choice
+* feat(web): open Octy's lead and child sessions in Dev as a read-only view
+* fix(ci): sync draft guard permissions and readiness checks
+* build(deps): update app-framework to 0.24.1
+* test(e2e): one RuntimeSession across Agent view and Dev view
+* style(docs): format the content-replica prune doc edits
+* feat(app-library): trust the Cortana add-on release key and pin its contract versions
+* feat(workspace-ui): review Cortana memory proposals in Threads while the add-on is active
+* feat(app-library): record Cortana as an opt-in App Library add-on and add its Adea-side contract
+* feat(sim): forward the workspace scene channel to the hosted engine
+* chore(deps): lock the published Control Plane 7.0.2 packages (rgp 1.16.1, sdk 3.0.1)
+* refactor(db)!: drop remote_host, the cloud location and the exchange credentials with guarded migration 0076
+* refactor(db)!: remove the legacy content-replica substrate
+* chore(device-sync): keep settings helpers module-private
+* chore(device-sync): pin the 7.0.2 Control Plane packages and use the api-client package
+* feat(desktop): ask the primary device to approve a new machine for sync
+* feat: add the Device sync settings panel
+* feat(desktop): sync a folder across devices end to end encrypted
+* feat(api-client): add the encrypted device-sync client
+* feat(web): add signed encrypted device-sync routes
+* test(dev-view): judge terminal liveness on a test-owned clock and wait on conditions
+* test(web): read the opt-in fixture's outcome from JUnit, not console titles
+* test(desktop): seed the publication-witness pages in one durable write
+* test(evidence): serve the wrong-root identity check from this repository, not the network
+* test(desktop): drop the checks on the retired Windows shortcut workflow
+* feat(virtual): message Octy from the map, style the selected area, and feed the scene to Agent Sim
+* test(virtual): prove Virtual and Agent view stay in sync and set the scene budget
+* feat(virtual): draw Agent view's workspace as a spatial map in Virtual view
+* feat(workspace-ui): decide a lead's governed effect from the Lead thread in Threads
+* docs(evidence): credit the late-key row fix for the empty-body flake
+* docs(evidence): note the machine picker and the fixed empty-body flake
+* feat(workspace-ui): choose the machine that runs Octy from Threads, and say when it is offline
+* docs(evidence): record Agent view qualification for #1383 and #1824
+* fix(workspace-ui): load the relay session only when Threads reads it, and open Workspace connections
+* test(e2e): cover Threads with real lead turns, a failed read and an empty conversation
+* feat(workspace-ui): say in Threads when this browser waits on the main machine for history
+* test(e2e): run the Home and lead readiness journeys in CI, and automate before-key and revoke no-fallback
+* chore(ci): retire completed Windows shortcut task workflow
+* chore(toolchain): pair Code Foundry 1.53.11 with cache contracts
+* fix(renovate): advance first-party dependency range floors
+* test(scripts): cover the inherited native lease checks and their refusals
+* feat(relay): the workspace owner approves or denies a lead's governed effect from web or mobile
+* fix(relay): bound only the queue wait with the relay intent lifetime
+* feat(relay): queue a lead turn for an offline machine; keep queued answers across a reload
+* fix(workspace-ui): say which machine a turn is bound to on a machine mismatch
+* docs: name Node 24.22.2 as the pinned runtime
+* chore(deps): bump Node 24.22.2, Java 21.0.13 and vite-plus 1.4.0
+* refactor(db)!: stop exporting and restoring execution attempts
+* fix(api-client): keep the relay encryption key sealed in browser storage
+* test(desktop): re-pin the acceptance shell source after the relay approval queue
+* style(workspace-ui): format thread-panel.tsx with oxfmt 0.75
+* test(relay): carry the request kind through the approval queue and commands
+* refactor(relay): keep the approval queue and commands generic over request kinds
+* Answer members' relay session requests in the app instead of a native box
+* test(types): measure the device lead profile pin in the coverage lane
+* feat(desktop): pin pi-host workspace-v7.0.2 and load it from adea.dev releases
+* refactor!: select only the member's machines and drop the remote host probe
+* refactor!: remove the self-hosted server pane and remote host registration
+* feat(cli): revoke an approved relay session with adea sessions revoke
+* test(desktop): reland native acceptance credential isolation (#1664)
+* fix(workspace-ui): show a sealed body that opens after its row rendered
+* feat(relay): choose the machine that runs Octy; offline queue and presence
+* chore(deps): hold toolchain pins and remap the Lucide music icons
+* style: apply oxfmt 0.75 formatting
+* chore(deps): update @adea-ai/contracts and @adea-ai/sdk to 3.0.0
+* chore(deps): update external non-major dependencies
+* chore(deps): adopt UI 0.149.5 with the Lucide and Solid cascade
+* chore(ci): retire completed native registrar qualification lane (#1877)
+* fix(workspace-ui): open sealed history as soon as the relay is approved
+* Revert #1664 and its knip follow-up: acceptance pins break on current main
+* chore(lint): keep the native acceptance guards exported for the generated entry
+* test(db): hold the sealed body fixture contract in the unit lane
+* fix(auth): update Better Auth dependency (#1681)
+* perf(ci): run the Start host lane as one required job
+* fix(sim): run the allowlist operator against workspace sources
+* test(cli): read adea update releases from the R2 feed
+* chore: pin Bun references to 1.4.4 (#1876)
+* test(db): bind each export test seal to its own message and one workspace
+* fix(cli): give adea update's release trust the R2 feed and the 2026b key
+* fix(ui): size the approval count badge with the published --text-2xs step
+* build(deps): pin app-framework 0.24.0 from c8c0113
+* test(db): seal the paged conversation's bodies
+* Merge Pi Durable octy stack (cc14ac98) keeping its shas
+* docs(evidence): refresh the M18 evidence map for today's Pi work
+* chore: retire obsolete CI and operations scaffolding (#1848)
+* chore(dev-view): keep chat terminal style types and a fixture constant module-private
+* chore(cli): stop exporting update constants and the manifest check that only update.ts uses
+* feat(pi): say when this machine can't run the lead's profile
+* test(web): prove authorized export and end-to-end residency (M18.02.2)
+* feat: migrate placeholder leads to the device Octy pin and prune the placeholder
+* feat: pin the workspace lead to the built-in device Octy profile
+* feat(conversations): load a conversation's newest messages first and page older history
+* chore(lint): run knip in the lint step and clear what it finds
+* feat(install): install releases from adea.dev instead of GitHub Releases
+* docs(cli): guide running Octy headless on a VPS, and pin that enrollment sends no secret
+* feat(cli): add adea update through the signed release policy
+* feat(relay): announce a content key rotation once its wraps are kept
+* feat(relay): approve another of the member's machines into the keyring
+* feat: stream Pi lead-turn events to Agent view and gate the desktop on pi-host readiness (#1853)
+* test(e2e): scroll to the approval in the 320px chat canvas before checking it
+* perf(ci): run E2E in four duration-balanced shards (#1874)
+* feat(sim): point production at the Agent Sim frame and add the allowlist workflow (#1855)
+* Pin the device Pi host to workspace-v7.0.0 (#1862)
+* ci: move to Code Foundry 1.53.10 (#1863)
+* chore(deps): update @adea-ai/app-framework to 0.23.1 (#1861)
+* feat(cli): run the Pi host on the Bun a packaged adea ships (#1860)
+* feat: stream Pi lead-turn events to Agent view and gate the desktop on pi-host readiness (#1853)
+* feat(release): publish, qualify and install the adea CLI artifact (#1841)
+* feat(content): refuse plaintext chat bodies on the server (#1858)
+* chore(deps): update app framework to 0.23.0 (#1857)
+* refactor!: drop the Cloudflare harness from model execution targets (#1856)
+* fix(marketplace): follow the Control Plane installation cursor in catalog reads (#1847)
+* ci: update Code Foundry to 1.53.9 (#1852)
+* feat(content): seal every chat body and search on the reader's device (#1821)
+* chore!: remove the stale Neon endpoint guard (#1850)
+* feat(sim): serve the frame Worker's authority over a Service Binding (#1851)
+* feat(web): Agent view, Threads sidebar and Dev session Terminal/Chat flip (#1815)
+* chore(deps): update app framework to 0.22.1 (#1849)
+* feat(cli): build the adea CLI artifact for the host platform (#1836)
+* refactor!: keep provider keys on the machine and remove the hosted lead-management and key vault paths (#1838)
+* refactor(sim): prune the legacy in-process Agent Sim loader and pack guard (#1833)
+* ci: update Code Foundry to 1.53.7 (#1846)
+* refactor!: remove the job-outbound path and drop its dead tables (#1845)
+* feat(cli): add adea service install and uninstall (#1835)
+* feat(app-core): map the Agent view model to a Virtual view scene graph (#1842)
+* chore(renovate): prioritise vulnerability fixes and stop workflow-file updates (#1843)
+* chore: clean up stale runtime fixtures and build documentation (#1827)
+* refactor!: remove the unused Postgres task-submission and command relay (#1839)
+* feat(cli): add the headless adea CLI with serve, status, login and workspace pairing (#1832)
+* ci: update Code Foundry to 1.53.6 (#1837)
+* docs(decisions): record remote execution reuse under local-first Pi (#1568) (#1828)
+* perf(ci): rebalance E2E shards from 13 recent hosted runs (#1830)
+* fix(desktop): build the Windows extractor for a baseline CPU (#1826)
+* feat(desktop)!: run pi-host 6.1.0 with only the relay and this machine's key (#1822)
+* docs: prune unreferenced historical acceptance reports (#1820)
+* fix(ci): derive qualification cache identity from toolchain manifests (#1819)
+* refactor(relay)!: remove the hosted lead paths; read a channel's recent lead turns (#1818)
+* feat(desktop): version dev and daily releases from Release Please (#1817)
+* feat(content): seal Octy's prompt, answer and child conclusions end to end (#1814)
+* feat(relay): drive every lead call and child job on the main machine (#1813)
+* chore: remove dead exports, unused dependencies and an orphaned barrel (#1812)
+* feat(relay): attested lead turns, machine model connections and session content keys (#1811)
+* feat(relay): let a browser or phone drive a lead turn on its machine (#1806)
+* feat(relay): let the primary device approve browser and phone sessions (#1805)
+* feat(relay): give the device Pi host its relay keys and sign the first sender keyring (#1804)
+* fix(deploy): align Wrangler with declarative Durable Object exports (#1803)
+* chore(deps): update app-framework to 0.21.9 (#1799)
+* chore(auth): prepare production Worker credential cutover (#1802)
+* feat(desktop): pin the device Pi host to workspace-v2.0.0 (#1801)
+* feat(relay): carry sealed end-to-end envelopes and the sender keyring to the machine (#1798)
+* fix(renovate): isolate workflow updates from package batches (#1797)
+
 ## [0.112.0](https://github.com/adea-ai/adea/compare/v0.111.0...v0.112.0) (2026-10-30)
 
 
