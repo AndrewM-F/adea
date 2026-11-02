@@ -35,6 +35,16 @@ tighten a limit safely; relaxing one or changing user-visible behavior requires
 an owner-reviewed spec/test update in the same commit. “Configurable” never
 means unbounded.
 
+## Pi host public-envelope version
+
+The desktop Pi session resolver sends public Control API contract 4.0 for
+`sessions` and `session-events` reads, matching the local credential/decision
+producers and lead relay clients. Workspace ownership and existing assertion
+scopes remain unchanged. The nested event-page contract remains version 1.
+The packaged Pi host must independently support public contract 4 before these
+consumers are deployed; changing source envelope constants is not evidence that
+the pinned host artifact or an installed desktop has been upgraded.
+
 ## Normative language
 
 **MUST**, **MUST NOT**, **SHOULD**, and **MAY** have their RFC 2119 meanings.

@@ -128,7 +128,7 @@ test('nothing is read until a launch is resolved; then Auto sends the stored mod
   const parameters = sent[0]!.parameters as Record<string, any>
   expect(sent[0]).toMatchObject({
     operation: 'decision.resolve',
-    contractVersion: { major: 3, minor: 0 },
+    contractVersion: { major: 4, minor: 0 },
   })
   expect(parameters.availableRuntimes[0].harnessIds).toEqual(['pi', 'claude-code'])
   expect(parameters.projectDefaults).toEqual({ model: { modelId: 'gpt-x' } })

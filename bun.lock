@@ -35,7 +35,7 @@
         "@adea-ai/app-framework": "0.25.0",
         "@adea-ai/auth": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
-        "@adea-ai/runtime-gateway-protocol": "1.16.1",
+        "@adea-ai/runtime-gateway-protocol": "1.17.0",
       },
     },
     "apps/mobile": {
@@ -61,12 +61,12 @@
         "@adea-ai/app-ui": "workspace:*",
         "@adea-ai/audio": "workspace:*",
         "@adea-ai/auth": "workspace:*",
-        "@adea-ai/contracts": "3.1.0",
+        "@adea-ai/contracts": "4.0.0",
         "@adea-ai/data": "workspace:*",
         "@adea-ai/db": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
-        "@adea-ai/runtime-gateway-protocol": "1.16.1",
-        "@adea-ai/sdk": "3.1.0",
+        "@adea-ai/runtime-gateway-protocol": "1.17.0",
+        "@adea-ai/sdk": "4.0.0",
         "@adea-ai/spatial": "workspace:*",
         "@adea-ai/state": "workspace:*",
         "@adea-ai/types": "workspace:*",
@@ -99,7 +99,7 @@
       "name": "@adea-ai/api-client",
       "version": "0.113.0",
       "dependencies": {
-        "@adea-ai/runtime-gateway-protocol": "1.16.1",
+        "@adea-ai/runtime-gateway-protocol": "1.17.0",
         "@adea-ai/types": "workspace:*",
       },
     },
@@ -312,7 +312,7 @@
 
     "@adea-ai/config": ["@adea-ai/config@workspace:packages/config"],
 
-    "@adea-ai/contracts": ["@adea-ai/contracts@3.1.0", "", { "dependencies": { "zod": "4.6.6" } }, "sha512-Fg9+5tbjTnwzLGiElPjfjxGfRUumyCEolxDZ3uRZ/iu+//l9jOT2t7uN2mxIndNNCWFVwRUPmRbjslyLrnEYdQ=="],
+    "@adea-ai/contracts": ["@adea-ai/contracts@4.0.0", "", { "dependencies": { "zod": "4.6.6" } }, "sha512-iARmvprrNCaFu0cF6yEyzn1ptyN9//fE83tl5xh7zw4gUxxrbz4DKkD1aG7qLi+kuuvKVdG2/f06JxzHfslIzg=="],
 
     "@adea-ai/data": ["@adea-ai/data@workspace:packages/data"],
 
@@ -326,11 +326,11 @@
 
     "@adea-ai/remote-content": ["@adea-ai/remote-content@workspace:packages/remote-content"],
 
-    "@adea-ai/runtime-gateway-protocol": ["@adea-ai/runtime-gateway-protocol@1.16.1", "", { "dependencies": { "@adea-ai/contracts": "^3.0.1", "@hpke/core": "1.9.0", "@hpke/dhkem-x25519": "1.8.0", "zod": "4.6.6" } }, "sha512-gGa0KWmY8u2VOqWlDTVFBp2oBgllcUY/p5TdUG2SL5P9GYMvNzg9fNPOf0Qle0GfRs40AdD6qM1uejFw+z8Oag=="],
+    "@adea-ai/runtime-gateway-protocol": ["@adea-ai/runtime-gateway-protocol@1.17.0", "", { "dependencies": { "@adea-ai/contracts": "^4.0.0", "@hpke/core": "1.9.0", "@hpke/dhkem-x25519": "1.8.0", "zod": "4.6.6" } }, "sha512-dC8Ku4dyCHEWkpcQZ+PYHbll8IHmyE6FCkSDPH+MsdHkUAuETI0lycHLsmg7ICkItThbV+8lEwl43NksnVZDVQ=="],
 
-    "@adea-ai/runtime-sdk": ["@adea-ai/runtime-sdk@1.24.0", "", { "dependencies": { "@adea-ai/contracts": "^3.1.0", "zod": "4.6.6" } }, "sha512-25hv/EeNeCmIrOiJqNyL0fmx376Knw0H416bt7DhxNZKKQJITsdeaek+pOC33P7jMeIbDK9zvUkADb4ZDiLE9g=="],
+    "@adea-ai/runtime-sdk": ["@adea-ai/runtime-sdk@2.0.0", "", { "dependencies": { "@adea-ai/contracts": "^4.0.0", "zod": "4.6.6" } }, "sha512-2PRtRaUoHXw/qUSpXKeDIM5wQrcxvTLmyJnMmEjO141xl3USsIw9526WVSjRb+g3V3HsG8Q/V/DJ9Pk6J0rfpg=="],
 
-    "@adea-ai/sdk": ["@adea-ai/sdk@3.1.0", "", { "dependencies": { "@adea-ai/contracts": "^3.1.0", "@adea-ai/runtime-sdk": "^1.24.0", "zod": "4.6.6" } }, "sha512-hY05hOuJpY5mQhZCstjnifF9T2pAYcGDA9JqG/2aNXNKKz+IKCxNnmKDnt+DeMcMklT+qeatXX0CSUpl+P95kQ=="],
+    "@adea-ai/sdk": ["@adea-ai/sdk@4.0.0", "", { "dependencies": { "@adea-ai/contracts": "^4.0.0", "@adea-ai/runtime-sdk": "^2.0.0", "zod": "4.6.6" } }, "sha512-kgqOrpNHjf/17tDXsxoZVHeOQ+72UWMO+ElAgG/0G4D/VUNcw23Wia6xskE8zmNPqW80/qWbCGQibBvznBTRnQ=="],
 
     "@adea-ai/spatial": ["@adea-ai/spatial@workspace:packages/spatial"],
 
@@ -1697,8 +1697,6 @@
     "yuku-parser": ["yuku-parser@0.19.0", "", { "dependencies": { "@yuku-toolchain/types": "^0.19.0", "yuku-core": "0.19.0" } }, "sha512-XrBh9ZiQK5mJVRxZBAvD6LwRyAYrK3MFtH3+onyuxFL5hFD44EC3QOmIC1FjTj6H2MMwq46/NAI+NZxLZPZgxg=="],
 
     "zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
-
-    "@adea-ai/runtime-gateway-protocol/@adea-ai/contracts": ["@adea-ai/contracts@3.0.1", "", { "dependencies": { "zod": "4.6.6" } }, "sha512-iqSV4Fx0s79F6FxyFevmCqzfgRse2oZI7QYO2lHJsIv4GsjDlGYHmsqTI6PPeUB5eEK26uPUpptprHDD8oMmAQ=="],
 
     "@babel/helper-module-imports/@babel/types": ["@babel/types@7.29.8", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.7", "@babel/helper-validator-identifier": "^7.29.7" } }, "sha512-Vj1jF3cPfxg7OAfoI7QnVKLoILlm2JF9pnVHrX8qx7AHMiYWT+NDAA7jChlNgRS4WTLc/fD1lXLmPixluj+3Gg=="],
 

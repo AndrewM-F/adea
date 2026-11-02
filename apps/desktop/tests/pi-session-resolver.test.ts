@@ -246,6 +246,7 @@ describe('Pi sessions in the desktop Dev runtime', () => {
     expect(calls).toHaveLength(1)
     expect(calls[0]!.path).toBe('/v3/pi-durable/lead-dispatches/sessions')
     expect(calls[0]!.body).toMatchObject({
+      contractVersion: { major: 4, minor: 0 },
       operation: 'pi-durable.lead.sessions',
       workspaceId: cpWorkspace,
       caller: { servicePrincipalId: 'svc_agent-hq' },

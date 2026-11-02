@@ -165,6 +165,7 @@ describe('provider keys stay on the machine', () => {
     const [call] = h.hostCalls
     expect(call!.path).toBe('/v1/credentials/create')
     expect(call!.body.payload.secret).toBe(SECRET)
+    expect(call!.body.contractVersion).toEqual({ major: 4, minor: 0 })
     expect(call!.body.workspaceId).toBe(CP_WORKSPACE)
     expect(call!.body.payloadHash).toBe(
       createHash('sha256')

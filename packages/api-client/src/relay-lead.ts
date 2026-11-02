@@ -243,9 +243,9 @@ export type LeadApprovalAnswerResult = Readonly<{
 
 /** Every relay command runs on the machine as this in-process principal. */
 const RELAY_PRINCIPAL_ID = 'svc_pi-relay'
-const CONTRACT_VERSION = Object.freeze({ major: 3, minor: 0 })
+const CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
 /** The child-target read that names a child's remote owner, as Adea reads it. */
-const CHILD_TARGET_CONTRACT_VERSION = Object.freeze({ major: 3, minor: 3 })
+const CHILD_TARGET_CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
 const LEAD = '/v3/pi-durable/lead-dispatches'
 const INTENT_PATH = '/v1/relay/lead-intents'
 /** A queued prepare needs at least this long before the intent expires to be worth keeping. */

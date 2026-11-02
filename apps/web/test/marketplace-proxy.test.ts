@@ -131,6 +131,7 @@ describe('marketplace Control Plane proxy', () => {
 
     expect(requests).toHaveLength(3)
     for (const request of requests) {
+      expect(request.contractVersion).toEqual({ major: 4, minor: 0 })
       expect(request.workspaceId).toBe(scope)
     }
     expect(requests[0]?.parameters).toMatchObject({

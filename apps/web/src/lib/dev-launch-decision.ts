@@ -248,7 +248,7 @@ export function createDevLaunchDecision(input: ConsumerInput): Readonly<{
   const factsFor = async () => (loaded ??= await input.loadFacts())
   const client = createControlPlaneDecisionLayerClient({
     transport: (_path, envelope) => input.client.resolveDecision(input.workspaceId, envelope),
-    apiContractVersion: { major: 3, minor: 0 },
+    apiContractVersion: { major: 4, minor: 0 },
   })
   return {
     // The composer asks for the request synchronously. This one only carries the user's input

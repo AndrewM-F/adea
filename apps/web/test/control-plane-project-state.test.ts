@@ -79,6 +79,7 @@ describe('Control Plane project-state initialization (ADR 0013)', () => {
       workspaceIds: [workspaceScope],
     })
     expect(hop?.body).toMatchObject({
+      contractVersion: { major: 4, minor: 0 },
       caller: { servicePrincipalId: 'svc_agent-hq' },
       idempotencyKey: `project-state-init:${projectScope}`,
       operation: 'project-state.initialize',

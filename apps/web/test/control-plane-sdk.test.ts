@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 
-import { postControlPlane, readEnvelope } from '../src/server/control-plane-client'
+import { commandEnvelope, postControlPlane, readEnvelope } from '../src/server/control-plane-client'
 
 const requestId = 'req_01JABCDEF0123456789ABCDEFG'
 const traceId = 'trc_01JABCDEF0123456789ABCDEFG'
@@ -21,7 +21,7 @@ afterEach(() => restoreLog())
 const request = () =>
   readEnvelope(credential, { requestId, traceId }, operation, { limit: 100 }, Date.UTC(2026, 9, 7))
 const response = () => ({
-  contractVersion: { major: 3, minor: 0 },
+  contractVersion: { major: 4, minor: 0 },
   requestId,
   correlation: { traceId },
   data: { items: [], page: {} },
@@ -36,6 +36,21 @@ function hop(answer: () => Response, origin = 'https://control-plane.example') {
 }
 
 describe('published SDK administration boundary', () => {
+  test('emits contract 4 for both reads and commands without changing scope', () => {
+    expect(request().contractVersion).toEqual({ major: 4, minor: 0 })
+    const command = commandEnvelope(
+      credential,
+      { requestId, traceId },
+      {
+        operation: 'catalog.skill.publish',
+        idempotencyKey: 'test-cp4',
+        payload: {},
+        now: Date.UTC(2026, 9, 7),
+      }
+    )
+    expect(command.contractVersion).toEqual({ major: 4, minor: 0 })
+    expect(command.workspaceId).toBe(credential.workspaceId)
+  })
   test('carries request and trace identity with a bounded, nonredirecting service hop', async () => {
     let sent: RequestInit | undefined
     const dependencies = hop(() => Response.json(response()))
@@ -55,6 +70,7 @@ describe('published SDK administration boundary', () => {
 
   test('rejects incompatible, malformed, and miscorrelated success responses', async () => {
     for (const invalid of [
+      { ...response(), contractVersion: { major: 3, minor: 0 } },
       { ...response(), contractVersion: { major: 99, minor: 0 } },
       { ...response(), data: { items: 'not-an-array', page: {} } },
       { ...response(), requestId: 'req_01JABCDEF0123456789ABCDEFH' },
@@ -160,6 +176,42 @@ describe('published SDK administration boundary', () => {
     }
     expect(logged.join(' ')).not.toContain(secret)
     expect(logged.join(' ')).not.toContain(credential.token)
+  })
+
+  test('refuses a major-3 error instead of forwarding its otherwise valid rejection', async () => {
+    const rejected = {
+      ...response(),
+      contractVersion: { major: 3, minor: 0 },
+      data: undefined,
+      error: {
+        class: 'authorization',
+        code: 'CATALOG_ITEM_READ_ONLY',
+        message: 'inert-legacy-error',
+        retryable: false,
+        source: 'policy',
+      },
+    }
+    await expect(
+      postControlPlane(
+        credential,
+        path,
+        request(),
+        hop(() => Response.json(rejected, { status: 403 })),
+        operation
+      )
+    ).rejects.toMatchObject({ code: 'CONTROL_PLANE_UNAVAILABLE', status: 503 })
+    await expect(
+      postControlPlane(
+        credential,
+        path,
+        request(),
+        hop(() =>
+          Response.json({ ...rejected, contractVersion: { major: 4, minor: 0 } }, { status: 403 })
+        ),
+        operation
+      )
+    ).rejects.toMatchObject({ code: 'CATALOG_ITEM_READ_ONLY', status: 403 })
+    expect(logged.join(' ')).not.toContain('inert-legacy-error')
   })
 
   test('aborts a stalled service request at the configured deadline', async () => {

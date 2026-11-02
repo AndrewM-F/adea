@@ -107,8 +107,6 @@ export async function listNodeRuntimeConnections(
         !model.node ||
         model.node.runtimeNodeRefId !== node.controlPlaneRuntimeNodeRefId ||
         model.node.location !== node.kind ||
-        model.connectionType === 'managed_cloud' ||
-        model.location === 'agent_hq_cloud' ||
         identities.has(model.runtimeConnectionId)
       )
         throw unavailable()

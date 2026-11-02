@@ -12,6 +12,31 @@ The production signer was provisioned on 2026-10-06 with key id
 removed from the code (step 6). Run the commands below only as the owner,
 against the environment you mean to change.
 
+## Contract 4 consumer boundary
+
+The SDK administration, marketplace, project-state, Dev launch decision and local
+lead relay requests now use public contract 4.0. The desktop local provider-key,
+decision and Pi-session producers use the same outer version. Runtime gateway protocol 1.17.0
+retains the buffered device-sync APIs used here. Runtime discovery accepts only
+machine-owned `local_device` connections (`managed_local` or `external_local`);
+the pinned SDK rejects retired cloud/remote-host vocabulary before projection.
+Major-3 SDK responses fail closed rather than silently falling back. The separate
+execution-event delivery and lead event-page schema remain version 1; these are
+not public request-envelope versions. Signing claims, scopes and credential
+storage are unchanged. Deploy these consumers only against a Control Plane and
+local Pi hosts supporting contract 4; no production deployment is performed by
+this source migration.
+
+The desktop build now pins `workspace-v8.0.0`, built from Control Plane commit
+`696b1853a7a0ff54b7598dc6ba7c92b2fd206d6c`. Its published bundle has SHA-256
+`19baed98faec0537dd1a1052abf671936f13b1ecdf3cd8990b9e06c548f7c1a0`;
+[release metadata](https://adea.dev/releases/control-plane/workspace-v8.0.0/release.json)
+and [qualification](https://adea.dev/releases/control-plane/workspace-v8.0.0/qualification.json)
+record the source, toolchain and tests. The standalone bundle accepts signed
+contract-4 session reads through SDK4. This verifies the published JavaScript
+host, not native desktop installation or production backend readiness. The local
+build has recorded hashes, not a GitHub OIDC provenance attestation.
+
 ## How it works
 
 - **Mapping.** Each workspace has `workspaces.control_plane_workspace_id`
@@ -77,7 +102,7 @@ against the environment you mean to change.
   first use. No project-scoped call exists yet.
 
 - **Workspace Skills.** The catalog routes (Workspace settings › Skills)
-  speak contract major 3 (`/v1/catalog/{skills,profiles}/*`) and, like every
+  speak contract major 4 (`/v1/catalog/{skills,profiles}/*`) and, like every
   Control Plane route, run only under a signed credential for the caller's
   own mapped workspace. Any member may read; publish, deprecate and revoke
   need `workspace.update` (owners and admins). Proxy failures log one
@@ -93,8 +118,8 @@ against the environment you mean to change.
   manage the workspace. A provider the host cannot use is refused, never
   forwarded.
 
-  The administration hop uses the published `@adea-ai/sdk` **1.11.0** and
-  `@adea-ai/contracts` **1.14.0**, pinned exactly in the web manifest and Bun
+  The administration hop uses the published `@adea-ai/sdk` **4.0.0** and
+  `@adea-ai/contracts` **4.0.0**, pinned exactly in the web manifest and Bun
   lockfile. The SDK owns request and response validation and contract-version
   compatibility. The repository pins Node 24.22.2 to meet both packages' runtime
   requirement. Adea also verifies response request/trace identity, sends

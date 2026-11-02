@@ -1,7 +1,7 @@
 /**
  * The shared hop for workspace-scoped Control Plane metadata APIs
  * (ADR 0013): the workspace catalog (`/v1/catalog/*`) and the credential
- * vault (`/v1/credentials/*`) and runtime discovery. They speak contract major 3 and name
+ * vault (`/v1/credentials/*`) and runtime discovery. They speak contract major 4 and name
  * exactly one envelope workspace, so a request may only ever run under a
  * per-request signed credential minted for the caller's own mapped `wsp_`.
  *
@@ -24,8 +24,8 @@ import {
   type ControlPlaneServiceScope,
 } from './control-plane-credential'
 
-/** Catalog and credential administration are additive in contract major 3. */
-const CONTROL_PLANE_ADMIN_CONTRACT_VERSION = Object.freeze({ major: 3, minor: 0 })
+/** Catalog and credential administration use the pinned public SDK contract major 4. */
+const CONTROL_PLANE_ADMIN_CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
 
 const CROCKFORD_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const OPAQUE_ID_PATTERN = /^[a-z]{3}_[0-9A-HJKMNP-TV-Z]{26}$/u

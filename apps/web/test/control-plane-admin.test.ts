@@ -254,7 +254,7 @@ describe('workspace skills proxy', () => {
     })
     expect(hop?.body).toMatchObject({
       caller: { servicePrincipalId: 'svc_agent-hq' },
-      contractVersion: { major: 3, minor: 0 },
+      contractVersion: { major: 4, minor: 0 },
       operation: 'catalog.skill.list',
       parameters: { limit: 100 },
       workspaceId: WSP,

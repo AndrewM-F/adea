@@ -26,7 +26,7 @@ const TRACE_ID = /^trc_[0-9A-HJKMNP-TV-Z]{26}$/
 /** The Control Plane refuses a longer objective; the full text rides the launch, not the decision. */
 const MAX_OBJECTIVE_CHARS = 4096
 /** The Control API version this machine speaks. */
-const API_CONTRACT_VERSION = Object.freeze({ major: 3, minor: 0 })
+const API_CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
 const DIAGNOSTIC = /^[A-Z][A-Z0-9_]{0,63}$/
 
 /**

@@ -8,7 +8,7 @@ import {
   type ControlPlaneServiceScope,
 } from './control-plane-credential'
 
-const contractVersion = { major: 2, minor: 0 } as const
+const contractVersion = { major: 4, minor: 0 } as const
 // The service principal the Control Plane registered for this shell. One
 // spelling; a mismatch makes the Control Plane reject marketplace calls.
 const servicePrincipalId = CONTROL_PLANE_SERVICE_PRINCIPAL_ID

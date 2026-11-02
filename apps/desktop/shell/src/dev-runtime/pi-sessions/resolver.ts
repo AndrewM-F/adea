@@ -29,7 +29,7 @@ import { DevAuthorityError } from '../authority'
 
 const SESSIONS_PATH = '/v3/pi-durable/lead-dispatches/sessions'
 const SESSION_EVENTS_PATH = '/v3/pi-durable/lead-dispatches/session-events'
-const CONTRACT_VERSION = Object.freeze({ major: 3, minor: 1 })
+const CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
 const CREDENTIAL_LIFETIME_MS = 60_000
 const HOST_TIMEOUT_MS = 10_000
 /** `PI_DURABLE_LEAD_EVENTS_MAX_PAGE`. */

@@ -27,7 +27,7 @@ export const PI_DEVICE_CREDENTIAL_PROVIDERS: ReadonlySet<string> = new Set(['ope
 export const PI_DEVICE_LOCAL_KEY_ID = 'pi-device-local-v1'
 
 export const CONTROL_PLANE_AUDIENCE = 'control-plane'
-const CONTRACT_VERSION = Object.freeze({ major: 3, minor: 0 })
+const CONTRACT_VERSION = Object.freeze({ major: 4, minor: 0 })
 export const CREDENTIAL_LIFETIME_MS = 60_000
 export const HOST_TIMEOUT_MS = 10_000
 export const MAX_BODY_BYTES = 128 * 1024

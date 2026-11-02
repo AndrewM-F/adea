@@ -131,7 +131,7 @@ describe('launch decisions on this machine', () => {
     // The window's caller, workspace and project never reach the Control Plane.
     expect(call.body.caller).toEqual({ servicePrincipalId: 'svc_agent-hq' })
     expect(call.body.workspaceId).toBe(CP_WORKSPACE)
-    expect(call.body.contractVersion).toEqual({ major: 3, minor: 0 })
+    expect(call.body.contractVersion).toEqual({ major: 4, minor: 0 })
     expect('projectId' in call.body).toBe(false)
     expect(call.body.parameters).toEqual({ objective: 'Fix the failing test', mode: 'auto' })
     const token = call.headers.get('authorization')!.replace('Bearer ', '')

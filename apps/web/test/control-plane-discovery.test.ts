@@ -94,6 +94,7 @@ describe('published runtime discovery boundary', () => {
     })
     expect(result.nextCursor).toBe('cur_abcd')
     expect(deps.requests[0]).toMatchObject({
+      contractVersion: { major: 4, minor: 0 },
       operation: 'runtime-connection.list',
       parameters: { runtimeNodeRefId: node.controlPlaneRuntimeNodeRefId },
       workspaceId: `wsp_${suffix}`,

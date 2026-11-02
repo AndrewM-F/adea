@@ -112,7 +112,7 @@ test('answers are sealed under the newest key, bound to the turn message and the
   )
   expect(body).toMatchObject({
     caller: { servicePrincipalId: 'svc_pi-relay' },
-    contractVersion: { major: 3, minor: 0 },
+    contractVersion: { major: 4, minor: 0 },
     operation: 'pi-durable.lead.question-answer',
     idempotencyKey: `lead-question-answer:${dispatchId}:${requestId}`,
     issuedAt: result.issuedAt,
