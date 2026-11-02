@@ -182,7 +182,12 @@ export const CLIENT_BUNDLE_BUDGETS = {
   // raw and the aggregate to 3,501,615 raw / 1,080,564 gzip across 171 files;
   // raw ratchets to 3,572,000, gzip to 1,077 KiB (~2% each) and file count
   // to 176 (5-file step).
-  total: { rawBytes: 3_572_000, gzipBytes: 1077 * 1024, fileCount: 176 },
+  // Growth since the last rebaseline across the Machines section, the approved-folder location
+  // pane and other Dev and Agent view work (2026-11-02): the aggregate measures 3,627,892 raw /
+  // 1,126,094 gzip across 185 files on main 1907dbff, over the 3,572,000 / 1,077 KiB / 176 caps.
+  // The two Herdr panes are about 25 KB of it; the rest is spread over many small commits and no
+  // single chunk. Raw ratchets to 3,704,000, gzip to 1,121 KiB and file count to 188 (~2% each).
+  total: { rawBytes: 3_704_000, gzipBytes: 1121 * 1024, fileCount: 188 },
   // Startup measured 732,351 raw / 239,561 gzip on the same build; raw had
   // 0.67% headroom. Raw ratchets to 730 KiB; gzip to 239 KiB (~2% each).
   // Re-measured for the account-wide directory and inbox (#1174): the
@@ -435,7 +440,13 @@ export const CLIENT_BUNDLE_BUDGETS = {
     // Repository registry on library Collapsible, Item and Alert (#1317, #1318
     // harness pane): the shared utility open route measures 181,693 raw,
     // 1,469 bytes over the 176 KiB cap. Raw ratchets to 181 KiB (~2% headroom).
-    devUtilityPanes: { rawBytes: 181 * 1024, gzipBytes: 61 * 1024 },
+    // Machines section (2026-11-02, 871f0cf2): the Agents pane loads it on demand as its own 11 KB
+    // chunk, and the route charges every nested lazy pane, so it adds its full weight here (and to
+    // the shared utility open route, which stays inside this cap). The approved-folder location
+    // pane and its folder view are measured as their own route below, not here. On main 1907dbff
+    // the route measures 193,220 raw / 63,308 gzip, over the 181 / 61 KiB caps; both ratchet to
+    // the next whole KiB with ~2% headroom: 192 KiB raw, 63 KiB gzip.
+    devUtilityPanes: { rawBytes: 192 * 1024, gzipBytes: 63 * 1024 },
     // xterm 6.0.0 (2026-10-01, #883) ships a larger terminal core than 5.5:
     // the route measures 197,372 gzip (raw stays well under the cap). 197 KiB
     // carries ~2.2% headroom instead of leaving the cap pinned to the build.
@@ -505,6 +516,11 @@ export const CLIENT_BUNDLE_BUDGETS = {
     // 147 bytes of headroom. Raw ratchets to 695 KiB (~2%); gzip holds at
     // 210 KiB (~7% headroom, worth re-tightening on the next re-measure).
     devEditor: { rawBytes: 695 * 1024, gzipBytes: 210 * 1024 },
+    // Approved-folder location pane (2026-11-02, Herdr Core): the pane and its read-only folder
+    // Files and Source Control view, measured as the route it adds to the Dev shell. It hosts the
+    // runtime terminal, which stays the Dev terminal route's weight. 14,314 raw / 5,573 gzip across
+    // 2 files on main 1907dbff.
+    devLocationPane: { rawBytes: 15 * 1024, gzipBytes: 6 * 1024 },
   },
 }
 
@@ -784,6 +800,16 @@ export function inspectClientBundle(input) {
     'repo-registry-panel-',
     'Dev repository registry panel'
   )
+  // The approved-folder location pane is a terminal route of its own: the runtime terminal pane
+  // is its center and its Files and Source Control view is nested inside it. It is measured as
+  // that route, like the runtime terminal pane and the code editor, not charged to the utility
+  // panes. Absent only in fixtures; a real build always has it.
+  const locationPane = chunks.find(({ file }) =>
+    chunkName(file).startsWith('location-terminal-pane-')
+  )
+  // The folder's read-only Files and Source Control view loads from those panes when a location
+  // is the selected one, so it belongs to this route and not to the panes' own weight.
+  const locationFolderPanel = chunks.find(({ file }) => chunkName(file).startsWith('folder-panel-'))
   // The Dev sidebar's on-demand dialogs and mutations (ADR 0011) load from
   // the Dev entry like the repository registry panel they open: sidebar
   // actions, not utility panes. Matched by name; a build may inline either.
@@ -821,6 +847,7 @@ export function inspectClientBundle(input) {
           runtimeTerminalPane.file,
           codeEditor.file,
           repoRegistryPanel.file,
+          ...(locationPane ? [locationPane.file] : []),
           ...devSidebarOnDemand.map((chunk) => chunk.file),
         ].includes(file)
     ),
@@ -899,6 +926,7 @@ export function inspectClientBundle(input) {
       new Set([
         ...staticClosure([devEntry, devLayout, terminalPane, runtimeTerminalPane], chunksByFile),
         ...staticClosure([devEntry, devLayout, codeEditor, editorMirror, fileStream], chunksByFile),
+        ...(locationFolderPanel ? [locationFolderPanel.file] : []),
       ])
     ),
     // Chat and Virtual open this host from the workspace shell. Count the
@@ -922,6 +950,19 @@ export function inspectClientBundle(input) {
       startupFiles,
       chunksByFile
     ),
+    // What opening a location adds beyond the Dev shell: the pane, its folder files and changes
+    // view and anything only they load. The terminal it hosts is the Dev terminal route above.
+    ...(locationPane
+      ? {
+          devLocationPane: asyncRouteDelta(
+            'Dev location pane',
+            [locationPane, ...(locationFolderPanel ? [locationFolderPanel] : [])],
+            startupFiles,
+            chunksByFile,
+            staticClosure([devEntry, devLayout, terminalPane, runtimeTerminalPane], chunksByFile)
+          ),
+        }
+      : {}),
   }
 
   const total = measure(new Set(chunks.map(({ file }) => file)), chunksByFile)
@@ -970,6 +1011,13 @@ export function assertClientBundleBudgets(report) {
     report.views.devTerminal,
     CLIENT_BUNDLE_BUDGETS.views.devTerminal
   )
+  if (report.views.devLocationPane) {
+    assertByteBudget(
+      'Dev location pane',
+      report.views.devLocationPane,
+      CLIENT_BUNDLE_BUDGETS.views.devLocationPane
+    )
+  }
   assertByteBudget(
     'Dev code editor route',
     report.views.devEditor,

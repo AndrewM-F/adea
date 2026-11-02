@@ -58,7 +58,7 @@ function fixture(): ClientChunk[] {
     chunk('input-library.js', 'export const input = true;', 2, 1),
     chunk(
       'src-dev.js',
-      'import "./shared-shell.js"; import "./dev-helper.js"; import "./utility-host-main.js"; import("./layout-view.js"); import("./other-pane.js"); import("./runtime-terminal-pane-main.js"); import("./code-editor-main.js"); import("./repo-registry-panel-main.js"); const a = "Developer workspace panes"; const b = "No runtime projects available.";',
+      'import "./shared-shell.js"; import "./dev-helper.js"; import "./utility-host-main.js"; import("./layout-view.js"); import("./other-pane.js"); import("./runtime-terminal-pane-main.js"); import("./code-editor-main.js"); import("./repo-registry-panel-main.js"); import("./location-terminal-pane-main.js"); const a = "Developer workspace panes"; const b = "No runtime projects available.";',
       20,
       10
     ),
@@ -112,6 +112,13 @@ function fixture(): ClientChunk[] {
       5,
       3
     ),
+    chunk(
+      'location-terminal-pane-main.js',
+      'import "./shared-shell.js"; import "./folder-helper.js"; import("./runtime-terminal-pane-main.js"); export const location = true;',
+      9,
+      5
+    ),
+    chunk('folder-helper.js', 'export const folder = true;', 3, 2),
     chunk('editor-mirror-main.js', 'export const mirror = true;', 30, 15),
     chunk('file-stream-main.js', 'export const stream = true;', 8, 5),
   ]
@@ -386,4 +393,19 @@ test('counts a lazy standalone utility host once with its nested panes', () => {
     report.views.devUtilityPanes.files.filter((file) => file === 'utility-host-main.js')
   ).toHaveLength(1)
   expect(report.views.devUtilityPanes.files).toContain('browser-deep-pane.js')
+})
+
+test('measures an approved-folder location pane as its own route, not as a utility pane', () => {
+  const report = inspectClientBundle(fixture())
+
+  expect(report.views.devLocationPane.files).toEqual([
+    'folder-helper.js',
+    'location-terminal-pane-main.js',
+  ])
+  expect(report.views.devLocationPane).toMatchObject({ rawBytes: 12, gzipBytes: 7 })
+  for (const file of report.views.devLocationPane.files) {
+    expect(report.views.devUtilityPanes.files).not.toContain(file)
+  }
+  // The terminal it hosts stays the Dev terminal route's weight, not the pane's.
+  expect(report.views.devLocationPane.files).not.toContain('runtime-terminal-pane-main.js')
 })
