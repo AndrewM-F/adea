@@ -4216,7 +4216,34 @@ that carries a provider key starts a minimal launcher that reads the value from
 an owner-only (mode 600) FIFO under the runtime root, exports it, and `exec`s
 the harness. Core's recorded argv holds only the FIFO path, the variable name
 and the executable. Delivery has a 10-second timeout. This uses `mkfifo` and
-`/bin/sh`, so it is not available on Windows yet.
+`/bin/sh`.
+
+#### Windows credential handoff
+
+Windows has no FIFO, so the same guarantee is built from a single-use named
+pipe (`apps/desktop/shell/src/dev-runtime/terminal/launch-credential-windows.ts`).
+Adea starts a short-lived Windows PowerShell helper (`-EncodedCommand`, no
+profile) that creates `\\.\pipe\adea-launch-<uuid>` with one instance and a DACL
+that grants only the current user, then prints `ready`; creating the pipe first
+means a name already taken, or any ACL failure, ends the helper before any
+secret exists to send. Adea then writes the secret to the helper's own stdin as
+one base64 line, once. The terminal's child is a PowerShell launcher that
+connects (10-second timeout), reads that line, sets the variable in its own
+process environment only, clears its copies, and runs the harness; it exits 1
+without running the harness when the secret does not arrive. Core's recorded
+argv holds the encoded launcher, which names the pipe, the variable and the
+executable, never the secret. The scripts take only validated values (a
+generated pipe name, an `[A-Z][A-Z0-9_]*` variable name) or a PowerShell
+single-quoted literal in which all five quote characters are doubled and
+control characters are refused. Every failure path (helper missing, pipe not
+created, no reader in time, helper exiting non-zero) kills the helper and
+refuses the launch with `spawn_failed`.
+
+Evidence and its limit: the unit tests prove the construction (no secret in any
+script or command line, one stdin write, quoting, every failure path). The DACL
+and the end-to-end handoff only exist on Windows and have not been run there;
+that run is a release check, as is confirming that no other local user can open
+the pipe.
 
 OSC sequences in the stream are unauthenticated hints from the program. The
 renderer ignores OSC 52 (a program may not write the clipboard); cwd and

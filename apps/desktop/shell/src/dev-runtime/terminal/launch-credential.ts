@@ -3,12 +3,15 @@
 // launch environment in its state directory, so a secret passed as `env` would
 // be written to disk. Instead the child is a tiny launcher that reads the
 // secret from an owner-only named pipe, exports it, and execs the harness; the
-// secret travels only through the pipe and the child's own process memory.
+// secret travels only through the pipe and the child's own process memory. Windows has the same
+// shape over a user-only named pipe (launch-credential-windows.ts).
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, openSync, closeSync, constants, rmSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { join } from 'node:path'
+
+import { prepareWindowsCredentialLaunch } from './launch-credential-windows'
 
 const ENV_KEY = /^[A-Z][A-Z0-9_]{0,63}$/
 const LAUNCHER = 'IFS= read -r v < "$1" || exit 1; export "$2=$v"; unset v; exec "$3"'
@@ -29,7 +32,7 @@ export async function prepareCredentialLaunch(input: {
   executable: string
 }): Promise<CredentialLaunch> {
   if (process.platform === 'win32')
-    throw new Error('credential launch needs named pipes, which this platform does not provide')
+    return prepareWindowsCredentialLaunch({ envKey: input.envKey, executable: input.executable })
   if (!ENV_KEY.test(input.envKey)) throw new Error('the credential environment key is not valid')
   const directory = join(input.runtimeRoot, 'launch')
   mkdirSync(directory, { recursive: true, mode: 0o700 })
