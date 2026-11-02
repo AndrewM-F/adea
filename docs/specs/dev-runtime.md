@@ -2358,7 +2358,7 @@ type DevOperation =
   | `dev.repo.${'list' | 'inspect' | 'refresh' | 'authorize' | 'adopt' | 'remove' | 'credentialRefs'}`
   | `dev.connections.${'get' | 'setGitHosting' | 'setHarnessAccount'}`
   | `dev.worktree.${'list' | 'create' | 'retryBootstrap' | 'lease' | 'releaseLease' | 'mergePlan' | 'mergeCommit' | 'archive' | 'unarchive' | 'cleanupPlan' | 'cleanupCommit' | 'cleanupResume' | 'cleanupJobs'}`
-  | `dev.terminal.${'create' | 'attach' | 'detach' | 'input' | 'resize' | 'signal' | 'terminate' | 'checkpoint' | 'search' | 'historyDelete' | 'list' | 'shellProfiles'}`
+  | `dev.terminal.${'create' | 'attach' | 'detach' | 'input' | 'resize' | 'signal' | 'terminate' | 'search' | 'list' | 'shellProfiles'}`
   | `dev.session.${'create' | 'get' | 'list' | 'launchDefault' | 'launchHarness' | 'resumeHarness' | 'restoreCheckpoint' | 'cancelHarness' | 'events' | 'transferInput' | 'archive' | 'unarchive'}`
   | `dev.harness.${'managedPiStatus' | 'managedPiInstall' | 'acpConnect' | 'acpConnections' | 'acpClose' | 'preferences' | 'preferenceUpdate' | 'preferenceReset' | 'runStatus' | 'runs'}`
   | `dev.harness.accountProfiles.${'list' | 'create' | 'delete'}`
@@ -2799,7 +2799,7 @@ audit classification, and deny-by-default tests in the same change.
 | `dev.repo`                   | `list`, `inspect`, `refresh`, `authorize`, `adopt`, `remove`, `credentialRefs`                                                                                                                                                                                                                                         |
 | `dev.connections`            | `get`, `setGitHosting`, `setHarnessAccount`                                                                                                                                                                                                                                                                            |
 | `dev.worktree`               | `list`, `create`, `retryBootstrap`, `lease`, `releaseLease`, `mergePlan`, `mergeCommit`, `archive`, `unarchive`, `rename`, `diffSummary`, `cleanupPlan`, `cleanupCommit`, `cleanupResume`, `cleanupJobs`                                                                                                               |
-| `dev.terminal`               | `create`, `attach`, `detach`, `input`, `resize`, `signal`, `terminate`, `checkpoint`, `search`, `historyDelete`, `list`, `shellProfiles`                                                                                                                                                                               |
+| `dev.terminal`               | `create`, `attach`, `detach`, `input`, `resize`, `signal`, `terminate`, `search`, `list`, `shellProfiles`                                                                                                                                                                                                              |
 | `dev.session`                | `attachmentUpload`, `attachmentOpen`, `attachmentRemove`, `create`, `get`, `list`, `launchDefault`, `launchHarness`, `resumeHarness`, `cancelHarness`, `events`, `transferInput`, `archive`, `unarchive`                                                                                                               |
 | `dev.summary`                | `workspaces`                                                                                                                                                                                                                                                                                                           |
 | `dev.harness`                | `managedPiStatus`, `managedPiInstall`, `acpConnect`, `acpConnections`, `acpClose`, `preferences`, `preferenceUpdate`, `preferenceReset`, `runStatus`, `runs`, `accountProfiles.list`, `accountProfiles.create`, `accountProfiles.delete`                                                                               |
@@ -4187,8 +4187,9 @@ Core's credit-based flow control paces a slow viewer (256 KiB initial window,
 replenished by the app as bytes are consumed); output is never dropped to catch
 a viewer up. The history the product searches (`dev.terminal.search`) is the
 screen and scrollback Core retains, read through `terminal.read`.
-`dev.terminal.checkpoint` and `dev.terminal.historyDelete` are not served
-(typed unavailable): Adea keeps no terminal history of its own.
+Adea keeps no terminal history of its own, so there are no checkpoint or
+history-delete operations (`dev.terminal.checkpoint` and
+`dev.terminal.historyDelete` were removed from the contract).
 
 The host emits a canonical heartbeat on each read stream every 15 seconds,
 carrying the latest chunk sequence (the empty-stream anchor is `0`) and only
@@ -8621,8 +8622,7 @@ can distinguish intentional spec evolution from drift:
   start from Core's first paint and cannot resume from a cursor; credentials
   reach harnesses through an owner-only pipe because Core persists a
   terminal's `env`. `dev.terminal.checkpoint` and `dev.terminal.historyDelete`
-  stay in the registry but are not served (typed unavailable) until a contract
-  revision removes them. Entries below that mention the sidecar, the ring, or
+  were removed from the contract. Entries below that mention the sidecar, the ring, or
   checkpoints describe the system as it was when they were written.
 - **2026-10-31 — Agent view and the Dev session surface.** Chat view is
   Agent view: its sidebar and Virtual's list only conversations (Octy first)

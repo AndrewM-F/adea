@@ -1530,18 +1530,6 @@ export type TerminalAgentStatus = Readonly<{
   kind?: 'permission' | 'question' | 'auth'
 }>
 
-export type TerminalCheckpoint = Readonly<{
-  id: string
-  terminalId: string
-  generation: number
-  /** Canonical unsigned decimal: checkpoint covers through this sequence. */
-  throughSequence: string
-  segmentSha256: string
-  /** Canonical unsigned decimal byte length. */
-  byteLength: string
-  createdAt: string
-}>
-
 export type TerminalSearchMatch = Readonly<{
   terminalId: string
   generation: number
@@ -4236,34 +4224,6 @@ function namedType(name: string, value: unknown, path: string): unknown {
     return value
   }
   if (name === 'TerminalRecord') return decodeTerminalRecordAt(value, path)
-  if (name === 'TerminalCheckpoint') {
-    const item = record(value, path)
-    exactKeys(
-      item,
-      [
-        'id',
-        'terminalId',
-        'generation',
-        'throughSequence',
-        'segmentSha256',
-        'byteLength',
-        'createdAt',
-      ],
-      [],
-      path
-    )
-    if (!uuidPattern.test(stringValue(item.id, `${path}.id`)))
-      fail(`${path}.id`, 'expected lowercase UUID')
-    if (!uuidPattern.test(stringValue(item.terminalId, `${path}.terminalId`)))
-      fail(`${path}.terminalId`, 'expected lowercase UUID')
-    integerValue(item.generation, `${path}.generation`, 0)
-    uint64String(item.throughSequence, `${path}.throughSequence`)
-    if (!sha256Pattern.test(stringValue(item.segmentSha256, `${path}.segmentSha256`)))
-      fail(`${path}.segmentSha256`, 'expected sha256')
-    uint64String(item.byteLength, `${path}.byteLength`)
-    timestamp(item.createdAt, `${path}.createdAt`)
-    return value
-  }
   if (name === 'TerminalSearchMatch') {
     const item = record(value, path)
     exactKeys(item, ['terminalId', 'generation', 'sequence', 'byteOffset', 'preview'], [], path)
@@ -4568,12 +4528,6 @@ function validateType(type: string, value: unknown, path: string): unknown {
   }
   if (trimmed === 'uint64') return integerValue(value, path, 0)
   return namedType(trimmed, value, path)
-}
-
-/** Strict decoder for the durable terminal checkpoint record. */
-export function decodeTerminalCheckpoint(value: unknown): TerminalCheckpoint {
-  namedType('TerminalCheckpoint', value, 'terminalCheckpoint')
-  return value as TerminalCheckpoint
 }
 
 /** Strict decoder for a bounded durable-history search match. */
@@ -5139,11 +5093,9 @@ const devReplyValueDecoders: Partial<Record<DevOperation, (value: unknown) => un
   'dev.terminal.resize': (value) => decodeTerminalRecord(value),
   'dev.terminal.signal': (value) => decodeTerminalRecord(value),
   'dev.terminal.terminate': (value) => decodeTerminalRecord(value),
-  'dev.terminal.historyDelete': (value) => decodeTerminalRecord(value),
   'dev.terminal.list': (value) => decodeDevRuntimePage(decodeTerminalRecord, value),
   'dev.terminal.search': (value) => decodeDevRuntimePage(decodeTerminalSearchMatch, value),
   'dev.terminal.shellProfiles': (value) => decodeDevRuntimePage(decodeShellProfile, value),
-  'dev.terminal.checkpoint': (value) => decodeTerminalCheckpoint(value),
   // #422 browser/device lanes. Page replies decode through the same strict
   // named-type validators the registry bodies use.
   'dev.browser.annotate': (value) => namedType('BrowserAnnotation', value, 'reply.value'),

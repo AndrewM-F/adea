@@ -801,15 +801,6 @@ describe('terminal runtime over the m10 gate', () => {
     expect(stream.closes.join(' ')).toContain('stale_generation')
   })
 
-  test('the replaced history operations are not served', async () => {
-    const harness = await makeHarness()
-    const terminalId = await harness.createTerminal()
-    for (const operation of ['dev.terminal.checkpoint', 'dev.terminal.historyDelete'] as const) {
-      const reply = await harness.execute(operation, { terminalId, expectedGeneration: 1 })
-      expect(reply.ok).toBe(false)
-    }
-  })
-
   test('terminal search reads the screen and scrollback Core keeps', async () => {
     const harness = await makeHarness({ shell: () => `printf 'needle-in-scrollback\\n'\nexec cat` })
     const terminalId = await harness.createTerminal()

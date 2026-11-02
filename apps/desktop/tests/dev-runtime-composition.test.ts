@@ -503,9 +503,9 @@ describe('dev runtime composition', () => {
       const { providers, typedUnavailable } = shell.currentHost().registration
       expect(providers).toContain('dev.terminal.create')
       expect(providers).toContain('dev.terminal.list')
-      // Core keeps the history; the replaced checkpoint operations are not served.
+      // Core keeps the history; the checkpoint operations it replaced are gone from the contract.
       expect(typedUnavailable.filter((operation) => operation.startsWith('dev.terminal.'))).toEqual(
-        ['dev.terminal.checkpoint', 'dev.terminal.historyDelete']
+        []
       )
     } finally {
       await core.stop()

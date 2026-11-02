@@ -1498,12 +1498,6 @@
         "direction": "read"
       }
     },
-    "dev.terminal.checkpoint": {
-      "capabilities": ["dev.terminal.attach"],
-      "resource": "terminal:required",
-      "body": "{ terminalId: string; expectedGeneration: integer; throughSequence?: uint64-string }",
-      "reply": "TerminalCheckpoint"
-    },
     "dev.terminal.create": {
       "capabilities": ["dev.terminal.manage"],
       "resource": null,
@@ -1514,12 +1508,6 @@
       "capabilities": ["dev.terminal.attach"],
       "resource": "terminal:required",
       "body": "{ terminalId: string; expectedGeneration: integer }",
-      "reply": "TerminalRecord"
-    },
-    "dev.terminal.historyDelete": {
-      "capabilities": ["dev.terminal.manage"],
-      "resource": "terminal:required",
-      "body": "{ terminalId: string; expectedGeneration: integer; beforeSequence?: uint64-string; confirmationId: string }",
       "reply": "TerminalRecord"
     },
     "dev.terminal.input": {

@@ -1695,13 +1695,6 @@ export const devOperationDefinitions = {
     resource: { kind: 'terminal', idField: 'terminalId' },
     stream: { protocol: 'terminal-bytes-v1', direction: 'read' },
   },
-  'dev.terminal.checkpoint': {
-    body: '{ terminalId: string; expectedGeneration: integer; throughSequence?: uint64-string }',
-    capabilities: ['dev.terminal.attach'],
-    reply: 'TerminalCheckpoint',
-    resource: { kind: 'terminal', idField: 'terminalId' },
-    stream: null,
-  },
   'dev.terminal.create': {
     body: '{ runtimeSessionId: string; worktreeId: string; cols: integer(1..1000); rows: integer(1..1000); shellProfileId?: string }',
     capabilities: ['dev.terminal.manage'],
@@ -1712,13 +1705,6 @@ export const devOperationDefinitions = {
   'dev.terminal.detach': {
     body: '{ terminalId: string; expectedGeneration: integer }',
     capabilities: ['dev.terminal.attach'],
-    reply: 'TerminalRecord',
-    resource: { kind: 'terminal', idField: 'terminalId' },
-    stream: null,
-  },
-  'dev.terminal.historyDelete': {
-    body: '{ terminalId: string; expectedGeneration: integer; beforeSequence?: uint64-string; confirmationId: string }',
-    capabilities: ['dev.terminal.manage'],
     reply: 'TerminalRecord',
     resource: { kind: 'terminal', idField: 'terminalId' },
     stream: null,
