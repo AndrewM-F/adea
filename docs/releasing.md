@@ -36,6 +36,19 @@ root CHANGELOG.md (`release.yml`), and its draft release `v<version>` is what th
 schedule builds as the daily. The tag's version is stamped into the build
 (`ADEA_APP_RELEASE_VERSION`).
 
+When the Release Please workflow is unavailable, prepare its source version
+change locally from a clean branch created at the exact current `origin/main`
+commit. Run `bun run release:prepare-version -- <x.y.z>` first; this is a dry
+run. After reviewing the source SHA, proposed version and file list, pass
+`--apply` to update the root manifest, every package version in
+`release-please-config.json`, and the changelog. The command verifies the remote
+main SHA and both local and remote version-tag refs before writing. A malformed
+changelog heading fails before any version files are written. It does not
+create a tag or publish. Commit the prepared files and open a draft PR to `main`
+for the usual review and merge protections. After merge, the normal local
+release-cut and asset steps still require their signing, upload and qualification
+gates.
+
 Promotion takes the batch of qualified dailies published since the last stable;
 once its oldest member has soaked for 96 hours, the newest qualified member is
 marked stable and GitHub Latest. Setting the `STABLE_PROMOTION_HELD` repository

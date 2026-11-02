@@ -25,6 +25,7 @@
     "db:health": "node scripts/database-health.mjs",
     "db:verify": "bun run --cwd packages/db db:verify",
     "evidence:manifest": "node scripts/evidence-manifest.mjs",
+    "release:prepare-version": "node scripts/prepare-local-release-version.mjs",
     "test:e2e": "bun scripts/e2e-run.mjs",
     "test:e2e:dev-view-terminal": "bun scripts/e2e-setup.mjs && PLAYWRIGHT_HEADLESS=1 playwright test --config=playwright.config.ts apps/web/e2e/dev-view-terminal.spec.ts apps/web/e2e/dev-view-runtime-terminal.spec.ts",
     "test:e2e:visual": "playwright test --config=playwright.config.ts apps/web/e2e/conventional-workspace.spec.ts",
