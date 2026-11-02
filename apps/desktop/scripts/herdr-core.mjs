@@ -10,12 +10,13 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
 
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
@@ -33,6 +34,24 @@ export function coreTarget(platform = process.platform, arch = process.arch) {
  */
 export function socketSafeTempBase() {
   return process.platform === 'darwin' && existsSync('/private/tmp') ? '/private/tmp' : tmpdir()
+}
+
+/** sha256 of every staged file but the binary and the record, keyed by `/`-separated relative path. */
+export function stagedCompanionDigests(directory, binaryName) {
+  const found = {}
+  const walk = (current) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const path = join(current, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else if (entry.isFile()) {
+        const name = relative(directory, path).split(sep).join('/')
+        if (name !== binaryName && name !== 'herdr-core.json')
+          found[name] = digest(readFileSync(path))
+      }
+    }
+  }
+  walk(directory)
+  return Object.fromEntries(Object.entries(found).toSorted(([a], [b]) => a.localeCompare(b)))
 }
 
 export function coreBinaryName(target) {
@@ -55,7 +74,9 @@ export async function stageHerdrCore({ pin, target = coreTarget(), directory, fe
       staged.version === pin.version &&
       staged.target === target &&
       staged.archiveSha256 === archiveDigest &&
-      digest(readFileSync(binary)) === staged.binarySha256
+      digest(readFileSync(binary)) === staged.binarySha256 &&
+      JSON.stringify(staged.files) ===
+        JSON.stringify(stagedCompanionDigests(directory, coreBinaryName(target)))
     )
       return binary
   }
@@ -100,6 +121,8 @@ export async function stageHerdrCore({ pin, target = coreTarget(), directory, fe
         target,
         archiveSha256: archiveDigest,
         binarySha256: digest(readFileSync(binary)),
+        // Files that ship beside the binary and run with it (the Windows console host).
+        files: stagedCompanionDigests(directory, coreBinaryName(target)),
       },
       null,
       2

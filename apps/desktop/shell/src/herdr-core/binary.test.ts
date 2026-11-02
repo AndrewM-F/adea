@@ -1,0 +1,114 @@
+// The staged Core is trusted only when its record, the pinned version and every digest agree:
+// the binary and the files that ship beside it (the Windows console host runs with it).
+import { afterEach, describe, expect, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+
+// @ts-expect-error the staging script is plain ESM without declarations
+import { stagedCompanionDigests } from '../../../scripts/herdr-core.mjs'
+import { PINNED_CORE_VERSION, verifyStagedCore } from './binary'
+import { CoreError } from './connection'
+
+const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+const roots: string[] = []
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+function stage(platform: 'win32' | 'linux', overrides: { version?: string } = {}) {
+  const directory = mkdtempSync(join(tmpdir(), 'adea-core-verify-'))
+  roots.push(directory)
+  const name = platform === 'win32' ? 'herdr-core.exe' : 'herdr-core'
+  const files: Record<string, string> = { [name]: 'core', LICENSE: 'license' }
+  if (platform === 'win32') {
+    files['conpty/conpty.dll'] = 'dll'
+    files['conpty/x64/OpenConsole.exe'] = 'console host'
+  }
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(directory, path)), { recursive: true })
+    writeFileSync(join(directory, path), text)
+  }
+  writeFileSync(
+    join(directory, 'herdr-core.json'),
+    JSON.stringify({
+      version: overrides.version ?? PINNED_CORE_VERSION,
+      target: platform === 'win32' ? 'windows-x86_64' : 'linux-x86_64',
+      archiveSha256: 'a'.repeat(64),
+      binarySha256: sha('core'),
+      files: stagedCompanionDigests(directory, name),
+    })
+  )
+  return { directory, name }
+}
+
+const refusal = (run: () => unknown) => {
+  try {
+    run()
+  } catch (error) {
+    return error as CoreError
+  }
+  throw new Error('expected a refusal')
+}
+
+describe('verifyStagedCore', () => {
+  test('digests every file beside the binary, by relative path', () => {
+    const { directory, name } = stage('win32')
+    expect(stagedCompanionDigests(directory, name)).toEqual({
+      LICENSE: sha('license'),
+      'conpty/conpty.dll': sha('dll'),
+      'conpty/x64/OpenConsole.exe': sha('console host'),
+    })
+  })
+
+  test('accepts an intact stage on each platform and nothing when nothing is staged', () => {
+    for (const platform of ['win32', 'linux'] as const) {
+      const { directory, name } = stage(platform)
+      expect(verifyStagedCore(directory, platform)).toBe(join(directory, name))
+    }
+    const empty = mkdtempSync(join(tmpdir(), 'adea-core-empty-'))
+    roots.push(empty)
+    expect(verifyStagedCore(empty, 'linux')).toBeUndefined()
+  })
+
+  test('refuses a changed console host file, a missing one, and a changed binary', () => {
+    const changed = stage('win32')
+    writeFileSync(join(changed.directory, 'conpty', 'x64', 'OpenConsole.exe'), 'swapped')
+    expect(refusal(() => verifyStagedCore(changed.directory, 'win32')).message).toContain(
+      'conpty/x64/OpenConsole.exe'
+    )
+
+    const missing = stage('win32')
+    rmSync(join(missing.directory, 'conpty', 'conpty.dll'))
+    expect(refusal(() => verifyStagedCore(missing.directory, 'win32')).message).toContain(
+      'conpty/conpty.dll'
+    )
+
+    const binary = stage('linux')
+    writeFileSync(join(binary.directory, binary.name), 'swapped')
+    expect(refusal(() => verifyStagedCore(binary.directory, 'linux')).message).toContain(
+      'binary does not match'
+    )
+  })
+
+  test('refuses another version and an unreadable record', () => {
+    const other = stage('linux', { version: '0.0.1' })
+    expect(refusal(() => verifyStagedCore(other.directory, 'linux')).message).toContain('pins')
+    const broken = stage('linux')
+    writeFileSync(join(broken.directory, 'herdr-core.json'), '{')
+    expect(refusal(() => verifyStagedCore(broken.directory, 'linux')).message).toContain(
+      'unreadable'
+    )
+    const old = stage('linux')
+    writeFileSync(
+      join(old.directory, 'herdr-core.json'),
+      JSON.stringify({
+        version: PINNED_CORE_VERSION,
+        target: 'linux-x86_64',
+        binarySha256: sha('core'),
+      })
+    )
+    expect(refusal(() => verifyStagedCore(old.directory, 'linux')).message).toContain('restage')
+  })
+})

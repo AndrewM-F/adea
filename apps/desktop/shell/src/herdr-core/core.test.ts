@@ -222,6 +222,11 @@ describe('windows archive staging', () => {
       expect(readFileSync(join(directory, 'conpty', 'x64', 'OpenConsole.exe'), 'utf8')).toBe(
         'console host'
       )
+      // The record digests the console host files too, so a later swap is caught at startup.
+      expect(JSON.parse(readFileSync(join(directory, 'herdr-core.json'), 'utf8')).files).toEqual({
+        'conpty/conpty.dll': createHash('sha256').update('dll').digest('hex'),
+        'conpty/x64/OpenConsole.exe': createHash('sha256').update('console host').digest('hex'),
+      })
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
