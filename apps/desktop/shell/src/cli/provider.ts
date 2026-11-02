@@ -39,7 +39,7 @@ export type ProviderCommandInput = Readonly<{
 const CREDENTIAL_ID = /^crd_[0-9A-HJKMNP-TV-Z]{26}$/
 const PROVIDER = /^[a-z][a-z0-9.-]{0,127}$/
 
-export const PROVIDER_USAGE = `adea provider list
+const PROVIDER_USAGE = `adea provider list
   adea provider add [provider]       reads the key without echo, or from piped standard input
   adea provider rotate <id>          replaces a key's secret the same way
   adea provider revoke <id>`
