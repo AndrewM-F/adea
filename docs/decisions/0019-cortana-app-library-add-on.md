@@ -70,7 +70,8 @@ holds accounts, configuration, and relay brokering only.
   `https://adea.dev/releases/cortana/<tag>/cortana-addon-<tag>-<platform>` and `….addon.json`.
 - The desktop host (`apps/desktop/shell/src/cortana-add-on/`) verifies the
   signed release (an Ed25519 manifest signature under a compiled release key,
-  then the artifact's SHA-256), installs it under `addons/cortana` with
+  then the artifact's SHA-256), installs its executable as `bin/cortana.exe` on
+  Windows and `bin/cortana` on macOS/Linux under `addons/cortana` with
   owner-only permissions, writes Cortana's install record, `config.toml` and
   `state/lane.json` (one agent and one Agent HQ approver principal per
   workspace), and supervises `cortana serve --addon-root` as the optional

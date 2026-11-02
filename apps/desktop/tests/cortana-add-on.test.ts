@@ -268,7 +268,7 @@ describe('verifying a signed Cortana release', () => {
 })
 
 describe('installing, running and removing the add-on', () => {
-  test('install is the opt-in: approved permissions only, files under addons/cortana', () => {
+  test('install is the opt-in: approved permissions only, files under addons/cortana', async () => {
     const release = fakeRelease()
     const dataDir = tempRoot()
     const { host: cortana } = host(dataDir, release.key)
@@ -306,6 +306,16 @@ describe('installing, running and removing the add-on', () => {
       ok: false,
       code: 'already_installed_different_version',
     })
+
+    const windows = host(tempRoot(), release.key, { platform: 'win32', arch: 'x64' })
+    expect(windows.host.install({ ...release, approvedPermissions: ALL_PERMISSIONS }).ok).toBe(true)
+    expect(windows.host.paths.executable).toBe(join(windows.host.paths.root, 'bin', 'cortana.exe'))
+    try {
+      expect((await windows.host.activate({ lanes: [LANE] })).ok).toBe(true)
+      expect(windows.adapter.launched[0]!.argv[0]).toBe(windows.host.paths.executable)
+    } finally {
+      await windows.host.stop()
+    }
   })
 
   test('activate provisions the lane and supervises cortana serve --addon-root', async () => {

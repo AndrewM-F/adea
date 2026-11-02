@@ -78,12 +78,15 @@ export type CortanaAddOnPaths = Readonly<{
   supervision: string
 }>
 
-function cortanaAddOnPaths(dataDir: string): CortanaAddOnPaths {
+function cortanaAddOnPaths(
+  dataDir: string,
+  platform: ComponentSpec['platform']
+): CortanaAddOnPaths {
   const root = join(dataDir, CORTANA_ADD_ON_DATA_LOCATION)
   const state = join(root, 'state')
   return {
     root,
-    executable: join(root, 'bin', 'cortana'),
+    executable: join(root, 'bin', platform === 'win32' ? 'cortana.exe' : 'cortana'),
     signedManifest: join(root, 'manifest.json'),
     install: join(root, 'install.json'),
     config: join(root, 'config.toml'),
@@ -276,7 +279,7 @@ function cortanaComponentManifest(
         digestSha256: verified.signed.manifest.artifact_digest,
         signature: verified.signed.signature,
         compatibility: { minAppVersion: input.appVersion, maxAppVersion: input.appVersion },
-        installLocation: `${CORTANA_ADD_ON_DATA_LOCATION}/bin/cortana`,
+        installLocation: `${CORTANA_ADD_ON_DATA_LOCATION}/bin/${input.platform === 'win32' ? 'cortana.exe' : 'cortana'}`,
         installKind: 'managed-data-dir',
         dataLocation: `${CORTANA_ADD_ON_DATA_LOCATION}/store`,
         startupPhase: 2,
@@ -316,7 +319,10 @@ export function createCortanaAddOnHost(
     watchIntervalMs?: number
   }>
 ) {
-  const paths = cortanaAddOnPaths(input.dataDir)
+  const platform =
+    input.platform ??
+    (process.platform === 'win32' ? 'win32' : process.platform === 'darwin' ? 'darwin' : 'linux')
+  const paths = cortanaAddOnPaths(input.dataDir, platform)
   const trustedKeys = input.trustedKeys ?? CORTANA_RELEASE_KEYS
   const now = input.now ?? (() => new Date())
   const token = input.token ?? (() => randomBytes(32).toString('base64url'))
@@ -611,7 +617,7 @@ export function createCortanaAddOnHost(
     supervisor = createSupervisor({
       manifest: cortanaComponentManifest(verified, {
         appVersion: input.appVersion,
-        platform: input.platform ?? (process.platform === 'darwin' ? 'darwin' : 'linux'),
+        platform,
         arch: input.arch ?? (process.arch === 'arm64' ? 'arm64' : 'x64'),
       }),
       adapter,

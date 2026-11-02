@@ -1,10 +1,12 @@
-// The real (packaged-lane) SupervisionAdapter for macOS: turns the
+// The real (packaged-lane) SupervisionAdapter for desktop platforms: turns the
 // supervision engine's deterministic seam into actual process side effects —
 // spawn, observe, signal. `supervisor.ts` keeps every decision on the seam so
 // restart policy and PID-reuse races stay unit-testable; this adapter is the
 // only place real OS state enters (packaged smoke lane, M10 #185/#34).
 //
-// Identity observations use `ps` (the same source the terminal sidecar's
+// On Windows, a bounded CIM query observes creation-time ticks and the full
+// executable path from one process row; no process group is invented.
+// On POSIX, identity observations use `ps` (the same source the terminal sidecar's
 // self-recorded start identity uses):
 // - `lstart=` — process start time; a reused PID gets a new start identity.
 //   Resolution is one second, which is the same fidelity the sidecar records;
@@ -21,6 +23,7 @@
 //
 // No secrets, paths beyond the resolved command, or output content ever enter
 // the audit trail: the adapter returns identity facts only.
+import { observeWindowsProcessIdentity } from './windows-process-identity'
 import type { ComponentSpec } from './component-manifest'
 import type { ProcessIdentity } from './records'
 import type { CurrentProcessIdentity, SupervisionAdapter } from './supervisor'
@@ -94,9 +97,10 @@ function lastDataRow(stdout: string, valid: (tokens: string[]) => boolean): stri
   return null
 }
 
-/** Observe the OS identity of `pid`, or null when nothing lives there (or the
- *  observation cannot be parsed — never guess an identity). */
+/** Observe process identity. Windows query failures throw rather than claim
+ *  absence; POSIX retains its existing unparseable-observation null contract. */
 function observeIdentity(pid: number): CurrentProcessIdentity | null {
+  if (process.platform === 'win32') return observeWindowsProcessIdentity(pid)
   const started = Bun.spawnSync(['ps', '-o', 'lstart=', '-p', String(pid)])
   const startLine = lastDataRow(started.stdout.toString(), (tokens) => {
     const joined = tokens.join(' ')

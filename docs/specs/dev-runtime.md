@@ -4349,6 +4349,18 @@ version-window combinations fail before execution with an actionable reason;
 startup order is sequential by declared phase with dependency refinement, and
 a dependency cycle is `invalid_state`.
 
+The process adapter observes Windows identity from one `Win32_Process` CIM
+row using the system Windows PowerShell executable without profiles. The
+validated PID, UTC creation-time ticks and full executable path form the
+identity; Windows process-group membership is not invented. The query has a
+two-second timeout and bounded output. Only a successful query with no row
+counts as absence. Query failure, missing identity fields or malformed output
+raises an error, preserving the launch record instead of declaring an exit
+and spawning a duplicate. POSIX observation remains `ps`-based. Scripted
+Windows OS seams exercise the actual adapter and supervisor in
+`apps/desktop/tests/supervision-windows-identity.test.ts`; these cloud checks
+do not substitute for native Windows install, launch and teardown qualification.
+
 Supervision rules:
 
 - every start creates a launch record (`processRecordId`, PID start identity,
