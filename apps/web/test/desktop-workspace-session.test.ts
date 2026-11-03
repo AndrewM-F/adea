@@ -285,3 +285,29 @@ describe('authoritative local Home preparation', () => {
     expect(home).toBeUndefined()
   })
 })
+
+test('startup preserves the existing authorized device workspace instead of resetting it', async () => {
+  let reset = false
+  const scope = { accountId: 'account', runtimeNodeId: 'node', workspaceId: 'retained-workspace' }
+  const local = await prepareDeviceLocalWorkspace({
+    preserveCurrentScope: true,
+    requestIsCurrent: () => true,
+    selector: {
+      selectForStartup: async () => ({
+        ok: true,
+        scope,
+        workspaceId: scope.workspaceId,
+        kind: 'device',
+      }),
+      selectDeviceLocal: async () => {
+        reset = true
+        throw new Error('must not reset')
+      },
+    },
+    authorizeWorkspace: async () => undefined,
+    storedTemporaryCredential: null,
+  })
+  expect(local?.workspace.id).toBe(scope.workspaceId)
+  expect(local?.deviceLocal).toBe(true)
+  expect(reset).toBe(false)
+})

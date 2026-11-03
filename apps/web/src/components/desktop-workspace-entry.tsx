@@ -192,12 +192,14 @@ export function DesktopWorkspaceEntry(props: {
   const openDeviceLocalWorkspace = async (
     activeSession: DesktopSession | undefined,
     storedTemporaryCredential: string | null,
-    requestIsCurrent: () => boolean
+    requestIsCurrent: () => boolean,
+    startup = false
   ): Promise<boolean> => {
     try {
       if (!requestIsCurrent()) return true
       const local = await prepareDeviceLocalWorkspace({
         selector: devScope,
+        preserveCurrentScope: startup,
         requestIsCurrent,
         authorizeWorkspace: (workspaceId) => localContentAuthority.authorizeWorkspace(workspaceId),
         storedTemporaryCredential,
@@ -210,8 +212,12 @@ export function DesktopWorkspaceEntry(props: {
       setNativeInventoryAuthorizationContext(
         JSON.stringify([activeSession?.sessionId ?? null, null])
       )
-      setStatus('offline')
-      setMessage('Working on this Mac. Adea could not reach the workspace service.')
+      setStatus(startup ? 'guest' : 'offline')
+      setMessage(
+        startup
+          ? 'Working on this Mac.'
+          : 'Working on this Mac. Adea could not reach the workspace service.'
+      )
       return true
     } catch {
       return false
@@ -229,6 +235,13 @@ export function DesktopWorkspaceEntry(props: {
       activeSession ? 'Opening your saved workspace…' : 'Opening a private guest workspace…'
     )
     let storedTemporaryCredential = temporaryCredential
+    // A signed-out desktop opens its existing local authority immediately. Neither
+    // guest provisioning nor the legacy guest vault is on the launch critical path.
+    if (
+      !activeSession &&
+      (await openDeviceLocalWorkspace(undefined, storedTemporaryCredential, requestIsCurrent, true))
+    )
+      return
     try {
       if (!storedTemporaryCredential) {
         storedTemporaryCredential = await loadTemporaryWorkspaceCredential(
@@ -459,7 +472,7 @@ export function DesktopWorkspaceEntry(props: {
                 activeWorkspace={workspace()}
                 devScope={devScope}
                 devScopeWorkspaceId={workspaceId}
-                hostedWorkspaceReachable={status() !== 'offline'}
+                hostedWorkspaceReachable={!workspaceState()?.deviceLocal && status() !== 'offline'}
                 appVersion={appVersion()}
                 busy={busy()}
                 client={client()!}

@@ -519,3 +519,35 @@ describe('searching the local workspace', () => {
     expect(byAgent.body.results.some((result: any) => result.kind === 'agent')).toBe(true)
   })
 })
+
+test('real local store and API client reopen guest conversations without any network or account', async () => {
+  const { AgentHqApiClient } = await import('../../../packages/api-client/src/index')
+  const directory = tempDir()
+  const vault = createInMemoryVaultKeyStore()
+  let networkCalls = 0
+  const client = new AgentHqApiClient({
+    baseUrl: '/api',
+    client: 'desktop',
+    fetchImpl: async () => {
+      networkCalls++
+      throw new Error('network deliberately unavailable')
+    },
+  })
+  const first = agent(directory, vault)
+  client.useLocalAgent(WORKSPACE, first)
+  const workspace = await client.getWorkspace(WORKSPACE)
+  expect(workspace.workspace.id).toBe(WORKSPACE)
+  expect(workspace.agents).toHaveLength(1)
+  const created = await first.request({
+    method: 'POST',
+    path: `${base}/channels`,
+    body: { kind: 'direct_agent', agentId: workspace.agents[0]!.id, title: 'Retained guest chat' },
+    headers: { 'idempotency-key': 'guest-reopen-proof' },
+  })
+  expect(created.handled).toBe(true)
+  client.useLocalAgent(WORKSPACE, agent(directory, vault))
+  const channels = await client.listChannels(WORKSPACE)
+  expect(channels.some((channel) => channel.title === 'Retained guest chat')).toBe(true)
+  expect((await client.getWorkspace(WORKSPACE)).agents[0]!.id).toBe(workspace.agents[0]!.id)
+  expect(networkCalls).toBe(0)
+})

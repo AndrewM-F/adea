@@ -48,6 +48,8 @@ type DeviceLocalScopeSelection =
   | Readonly<{ ok: false; code: string; message: string }>
 
 export type DesktopDevScopeSelector = Readonly<{
+  /** Read the already-authorized local/device scope without changing persisted selection. */
+  selectForStartup(): Promise<DevScopeSelection>
   /** Explicit local-only selection; never consults the current cloud credential. */
   selectDeviceLocal(): Promise<DeviceLocalScopeSelection>
   /** Always asks the shell (a switch, a bootstrap, a credential change). */
@@ -139,6 +141,29 @@ export function createDesktopDevScopeSelector(options: {
 
   return {
     select,
+    async selectForStartup() {
+      const request = ++generation
+      latest = undefined
+      const value = await invoke<{ scope: Scope; kind: 'guest' | 'device' | 'cloud' }>(
+        'desktop_identity_startup_scope'
+      )
+      if (request !== generation) return superseded(value.scope.workspaceId)
+      if (value.kind === 'cloud')
+        return {
+          ok: false,
+          workspaceId: value.scope.workspaceId,
+          code: 'identity_mismatch',
+          message: 'a paired cloud binding requires its existing workspace flow',
+        }
+      const result = {
+        ok: true as const,
+        workspaceId: value.scope.workspaceId,
+        scope: value.scope,
+        kind: value.kind,
+      }
+      latest = { workspaceId: result.workspaceId, selection: Promise.resolve(result) }
+      return result
+    },
     async selectDeviceLocal(): Promise<DeviceLocalScopeSelection> {
       const request = ++generation
       latest = undefined

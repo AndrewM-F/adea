@@ -35,11 +35,12 @@ export interface LocalAgentPort {
   call(area: LocalAgentArea, method: string, args: readonly unknown[]): Promise<unknown>
 }
 
-const WORKSPACE_PATH = /^\/v1\/workspaces\/([^/?#]+)\//
+const WORKSPACE_PATH = /^\/v1\/workspaces\/([^/?#]+)(?:\/|[?#]|$)/
+const WORKSPACE_SUMMARY_PATH = /^\/workspaces\/([^/?#]+)\/?(?:[?#]|$)/
 
 /** The workspace a client path belongs to, or undefined for a route outside any workspace. */
 export function localAgentWorkspace(path: string): string | undefined {
-  const match = WORKSPACE_PATH.exec(path)
+  const match = WORKSPACE_PATH.exec(path) ?? WORKSPACE_SUMMARY_PATH.exec(path)
   return match ? decodeURIComponent(match[1]!) : undefined
 }
 

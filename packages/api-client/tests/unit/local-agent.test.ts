@@ -94,3 +94,27 @@ test('proxies the machine drivers to the shell', async () => {
     ['events', 'leadTurnEvents'],
   ])
 })
+
+test('local summary routing does not capture account settings or another workspace', async () => {
+  expect(localAgentWorkspace('/workspaces/wrk')).toBe('wrk')
+  expect(localAgentWorkspace('/workspaces/wrk?read=1')).toBe('wrk')
+  expect(localAgentWorkspace('/workspaces/wrk/settings')).toBeUndefined()
+  expect(localAgentWorkspace('/workspaces')).toBeUndefined()
+  const local = port({
+    handled: true,
+    status: 200,
+    body: { workspace: { id: 'wrk' }, agents: [], tasks: [] },
+  })
+  let network = 0
+  const client = new AgentHqApiClient({
+    baseUrl: '/api',
+    fetchImpl: async () => {
+      network++
+      return Response.json({ workspace: { id: 'other' }, agents: [], tasks: [] })
+    },
+  })
+  client.useLocalAgent('wrk', local.value)
+  expect((await client.getWorkspace('wrk')).workspace.id).toBe('wrk')
+  expect((await client.getWorkspace('other')).workspace.id).toBe('other')
+  expect(network).toBe(1)
+})

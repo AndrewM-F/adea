@@ -395,3 +395,16 @@ describe('selection generation fencing', () => {
     }
   )
 })
+
+test('startup refuses paired cloud identity and never clears its binding', async () => {
+  const calls: string[] = []
+  const selector = createDesktopDevScopeSelector({
+    credential: () => undefined,
+    invoke: async <T>(cmd: string) => {
+      calls.push(cmd)
+      return { scope: { ...local, workspaceId: WORKSPACE_A }, kind: 'cloud' } as T
+    },
+  })
+  expect(await selector.selectForStartup()).toMatchObject({ ok: false, code: 'identity_mismatch' })
+  expect(calls).toEqual(['desktop_identity_startup_scope'])
+})

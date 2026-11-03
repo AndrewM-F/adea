@@ -76,6 +76,18 @@ same commit as the update to this page (see `.github/CONTRIBUTING.md`).
 
 ## Device-local identity (guest mode)
 
+Signed-out launch first reads `desktop_identity_startup_scope` and opens the shell's
+already-authorized guest/device workspace without hosted guest provisioning or a
+network membership refresh. This read does not clear an existing device selection,
+so a still-authorized legacy guest workspace retains its project/session scope.
+The local Agent adapter also serves the workspace/lead summary, preventing
+onboarding from waiting on a hosted `getWorkspace` request. Local conversation
+storage and identity survive a restart independently of Adea credentials.
+
+This is not a migration of expired cloud-scoped data: existing membership expiry
+and paired-cloud binding rules remain enforced. A paired cloud scope stays on its
+existing flow. Hosted-only services are not made local by this startup change.
+
 Sign-in is an upgrade, never a gate. The shell mints a durable device-local
 identity on first boot — a guest scope triple (account, workspace, runtime
 node) of random UUIDs persisted owner-only at `dev-runtime/identity/local.json`

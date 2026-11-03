@@ -14,6 +14,7 @@ export type TemporaryWorkspaceVault = Readonly<{
 }>
 
 export type DesktopWorkspaceBootstrap = Readonly<{
+  deviceLocal?: boolean
   accountLabel: string | null
   temporary: boolean
   temporaryCredential: string | null
@@ -127,13 +128,18 @@ export async function bootstrapDesktopWorkspace({
  * Stale requests never authorize content or commit UI state. Paired cloud bindings
  * are not local identities and must remain unavailable here. */
 export async function prepareDeviceLocalWorkspace(options: {
-  selector: Pick<DesktopDevScopeSelector, 'selectDeviceLocal'>
+  selector: Pick<DesktopDevScopeSelector, 'selectDeviceLocal'> &
+    Partial<Pick<DesktopDevScopeSelector, 'selectForStartup'>>
+  preserveCurrentScope?: boolean
   requestIsCurrent(): boolean
   authorizeWorkspace(workspaceId: string): Promise<unknown>
   storedTemporaryCredential: string | null
 }): Promise<ReturnType<typeof deviceLocalWorkspace> | undefined> {
   if (!options.requestIsCurrent()) return undefined
-  const selected = await options.selector.selectDeviceLocal()
+  const selected =
+    options.preserveCurrentScope && options.selector.selectForStartup
+      ? await options.selector.selectForStartup()
+      : await options.selector.selectDeviceLocal()
   if (!options.requestIsCurrent() || !selected.ok) return undefined
   await options.authorizeWorkspace(selected.scope.workspaceId)
   if (!options.requestIsCurrent()) return undefined
@@ -165,6 +171,7 @@ export function deviceLocalWorkspace(
     version: 1,
   }
   return Object.freeze({
+    deviceLocal: true,
     accountLabel: null,
     temporary: true,
     temporaryCredential: storedTemporaryCredential,

@@ -26,6 +26,7 @@ export const IDENTITY_COMMANDS = [
   'desktop_identity_bind',
   'desktop_dev_runtime_status',
   'desktop_identity_scope',
+  'desktop_identity_startup_scope',
   'desktop_identity_select_workspace',
   'desktop_identity_use_device_local',
   'desktop_identity_unbind',
@@ -113,6 +114,23 @@ export function createIdentityCommandSurface(input: {
     // The device-local identity means this always answers: a signed-out
     // shell projects its guest scope, so the Dev View works with no account.
     desktop_identity_scope: () => identity.currentScope(),
+    // Read existing authority, without changing a saved guest workspace or dialing cloud.
+    desktop_identity_startup_scope: async () => {
+      const scope = identity.currentScope()
+      const kind = identity.identityKind()
+      // Device selection is retained after expiry for host consistency, but it
+      // is not eligible until refreshed. This check is local for guest/device;
+      // never perform a paired-cloud network recheck on the startup fast path.
+      if (kind !== 'cloud') await identity.ensureNodeEligible()
+      identity.assertCommandScope(scope)
+      if (kind !== identity.identityKind())
+        throw new ChannelRejection(
+          'identity_mismatch',
+          'the startup identity changed while being checked',
+          409
+        )
+      return { scope, kind }
+    },
     desktop_identity_select_workspace: (args) =>
       identity.selectWorkspace({
         workspaceId: args?.workspaceId as string,

@@ -569,19 +569,39 @@ export function createLocalAgent(options: LocalAgentOptions) {
   }
 
   // ---- routes ---------------------------------------------------------------------------------
-  const WORKSPACE_PATH = /^\/v1\/workspaces\/([^/]+)\/(.*)$/
+  const WORKSPACE_PATH = /^\/v1\/workspaces\/([^/]+)(?:\/(.*))?$/
+  const WORKSPACE_SUMMARY_PATH = /^\/workspaces\/([^/]+)\/?$/
 
   async function route(request: LocalAgentRequest): Promise<LocalAgentResponse> {
     const url = new URL(request.path, LOCAL_PATH_BASE)
-    const match = WORKSPACE_PATH.exec(url.pathname)
+    const match = WORKSPACE_PATH.exec(url.pathname) ?? WORKSPACE_SUMMARY_PATH.exec(url.pathname)
     if (!match) return { handled: false }
     const workspaceId = decodeURIComponent(match[1]!)
-    const segments = match[2]!.split('/').map(decodeURIComponent)
+    const segments = (match[2] ?? '').split('/').filter(Boolean).map(decodeURIComponent)
     const method = request.method.toUpperCase()
     const body = request.body
     const [head, second, third, fourth] = segments
 
     try {
+      // Local onboarding must not dial Adea just to discover this machine's lead.
+      if (segments.length === 0 && method === 'GET')
+        return ok(200, {
+          workspace: {
+            id: workspaceId,
+            name: 'Home',
+            scene: 'home',
+            isPersonal: true,
+            canArchive: false,
+            canDelete: false,
+            accent: null,
+            logo: { kind: 'home' },
+            sortOrder: 0,
+            updatedAt: iso(),
+            version: 1,
+          },
+          agents: [leadAgent(workspaceId)],
+          tasks: [],
+        })
       // search: names only, like Adea's; message text is searched on the reader's own device
       if (head === 'search' && segments.length === 1 && method === 'GET') {
         const term = (url.searchParams.get('q') ?? '').trim().toLocaleLowerCase()
