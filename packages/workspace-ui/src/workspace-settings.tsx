@@ -49,6 +49,9 @@ const AppearancePanel = lazy(() =>
   }))
 )
 
+/** Opaque 1rem on each side (the panel's padding); shadows add no scrollable overflow. */
+const BAND_SIDE_BLEED = '-1rem 0 0 var(--background), 1rem 0 0 var(--background)'
+
 /** Names the workspace a workspace-scoped section is configuring, with a way to pick another. */
 function WorkspaceTarget(props: { workspace: WorkspaceSummary; onChange: () => void }) {
   return (
@@ -59,7 +62,8 @@ function WorkspaceTarget(props: { workspace: WorkspaceSummary; onChange: () => v
     // negative side margin pushes the band past the tab panel that holds it and makes
     // the panel overflow horizontally.
     <div
-      class="sticky -top-4 z-10 -mt-4 bg-background pb-3 pt-4 shadow-[-1rem_0_0_var(--background),1rem_0_0_var(--background)]"
+      class="sticky -top-4 z-10 -mt-4 bg-background pb-3 pt-4"
+      style={{ 'box-shadow': BAND_SIDE_BLEED }}
       data-slot="settings-workspace-target-band"
     >
       <div
