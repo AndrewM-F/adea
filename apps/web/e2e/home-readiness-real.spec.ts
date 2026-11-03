@@ -358,7 +358,9 @@ test('without an approved machine the lead stays blocked before a key, with no h
   await expect(main.getByText('setup_ready')).toHaveCount(0)
   await expect(status).not.toHaveAttribute('data-state', 'setup_ready')
   await expect(main.getByTestId('lead-placement')).toHaveAttribute('data-state', 'unknown')
-  await expect(main.getByText(/Unknown: no execution target is bound/)).toBeVisible({
+  await expect(
+    main.getByText(/Not chosen yet: no device is set to run this workspace/)
+  ).toBeVisible({
     timeout: 60_000,
   })
   await page.screenshot({ path: testInfo.outputPath('home-lead-setup-blocked.png') })
