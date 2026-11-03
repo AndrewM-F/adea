@@ -49,21 +49,17 @@ const AppearancePanel = lazy(() =>
   }))
 )
 
-/** Opaque 1rem on each side (the panel's padding); shadows add no scrollable overflow. */
-const BAND_SIDE_BLEED = '-1rem 0 0 var(--background), 1rem 0 0 var(--background)'
-
 /** Names the workspace a workspace-scoped section is configuring, with a way to pick another. */
 function WorkspaceTarget(props: { workspace: WorkspaceSummary; onChange: () => void }) {
   return (
     // Pinned to the top of the scrolling settings panel so the workspace being
-    // edited stays in view. The band is opaque and bleeds through the panel's
-    // padding (1rem), so scrolled rows never show around or above the box. Upward it
-    // bleeds with a negative margin; sideways it bleeds with shadows, because a
+    // edited stays in view. The band is opaque and bleeds upward through the panel's
+    // padding (1rem) with a negative margin, so scrolled rows never show above the box.
+    // It does not bleed sideways: rows sit in the same content width as the band, and a
     // negative side margin pushes the band past the tab panel that holds it and makes
     // the panel overflow horizontally.
     <div
       class="sticky -top-4 z-10 -mt-4 bg-background pb-3 pt-4"
-      style={{ 'box-shadow': BAND_SIDE_BLEED }}
       data-slot="settings-workspace-target-band"
     >
       <div
