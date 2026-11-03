@@ -31,8 +31,7 @@ const HARNESSES: Readonly<Record<string, string>> = {
 
 const UNKNOWN_PLACEMENT: WorkspaceLeadPlacement = {
   state: 'unknown',
-  label:
-    'Unknown: no execution target is bound to this workspace. Placement is not inferred from model selection.',
+  label: 'Not chosen yet: no device is set to run this workspace’s lead.',
 }
 
 export function projectWorkspaceLeadPresentation(input: {
@@ -48,7 +47,7 @@ export function projectWorkspaceLeadPresentation(input: {
         ? {
             label: 'Visible to workspace members',
             detail:
-              'Each conversation keeps its own participants. Workspace membership alone does not grant topic history.',
+              'Each conversation keeps its own participants. Being in the workspace does not show you a conversation’s history.',
           }
         : {
             label: 'Not provisioned',

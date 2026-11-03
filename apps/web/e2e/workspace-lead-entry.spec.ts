@@ -451,9 +451,7 @@ test('without an approved machine the lead stays blocked before a key, with unkn
     }
   )
   await expect(main.getByTestId('lead-placement')).toHaveAttribute('data-state', 'unknown')
-  await expect(main.getByTestId('lead-placement')).toContainText(
-    'Placement is not inferred from model selection'
-  )
+  await expect(main.getByTestId('lead-placement')).toContainText('no device is set to run')
   await expect(main.getByTestId('lead-audience')).toContainText('Visible to workspace members')
 
   // Agent models in workspace settings are unavailable here, and no lead model can be chosen.

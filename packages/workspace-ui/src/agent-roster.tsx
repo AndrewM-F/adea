@@ -120,8 +120,6 @@ function AgentRosterCard(props: {
                   ? (props.projectById().get(agent().projectId!)?.name ?? 'Unavailable Project')
                   : 'Unassigned'}
               </PropertyValue>
-              <PropertyTerm>Profile state</PropertyTerm>
-              <PropertyValue>{agent().profile.state}</PropertyValue>
             </PropertyList>
             <Show when={agent().profile.state !== 'available'}>
               <p>{agentProfileStateNotice(agent().profile)}</p>
@@ -230,11 +228,12 @@ export function AgentRoster(props: Props) {
     <section class="conventional-directory" aria-labelledby="agent-roster-title">
       <header class="conventional-surface-header">
         <div>
-          <span>Durable identities</span>
           <Heading as="h1" size="title" id="agent-roster-title">
             Agents
           </Heading>
-          <p>Status reflects configuration only. Runtime availability arrives later.</p>
+          <p>
+            Each status shows how the agent is set up. Whether it is running is not reported yet.
+          </p>
         </div>
         <Button type="button" onClick={() => setCreating(true)}>
           <Plus aria-hidden="true" />
@@ -296,7 +295,7 @@ export function AgentRoster(props: Props) {
       <Show when={!props.agents.length}>
         <WorkspaceEmpty
           title="No Agents yet"
-          detail="Create a durable Agent identity, then start a direct conversation."
+          detail="Create an agent, then start a conversation with it."
         />
       </Show>
     </section>

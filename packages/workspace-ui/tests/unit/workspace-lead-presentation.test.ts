@@ -39,7 +39,7 @@ describe('lead placement from the host-supplied execution target only', () => {
       connections: available(null),
     })
     expect(placement.state).toBe('unknown')
-    expect(placement.label).toContain('Placement is not inferred from model selection')
+    expect(placement.label).toContain('no device is set to run')
   })
 
   test('an unavailable inventory is unknown placement', () => {
@@ -68,7 +68,7 @@ describe('lead audience from the membership-gated record', () => {
   test('a designated lead is visible to members, and topics keep their own participants', () => {
     const { audience } = projectWorkspaceLeadPresentation({ lead, connections: null })
     expect(audience.label).toBe('Visible to workspace members')
-    expect(audience.detail).toContain('Workspace membership alone does not grant topic history')
+    expect(audience.detail).toContain('does not show you a conversation’s history')
   })
 
   test('no lead is not provisioned; a failed read is unknown, not absent', () => {
