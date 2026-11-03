@@ -131,7 +131,12 @@ type ChannelRecord = {
   generation: number
   createdAt: number
   expiresAt: number
-  eventsToken?: { value: string; event: string; expiresAt: number; consumed: boolean }
+  /**
+   * Outstanding single-use event-stream tokens by token value. A page subscribes to several events
+   * at once, so each mint needs its own slot: one shared slot let every later mint overwrite the
+   * earlier ones, and those subscriptions were refused (401) and never delivered anything.
+   */
+  eventsTokens?: Map<string, { event: string; expiresAt: number }>
 }
 
 type GrantRecord = {
@@ -947,6 +952,9 @@ export function createChannelAuthority(options?: {
 
   // ── Events tokens (single-use, 60 s, for the SSE bridge) ─────────────────
 
+  /** Outstanding event tokens kept per channel, newest last; the oldest are dropped past this. */
+  const MAX_EVENT_TOKENS = 64
+
   function mintEventsToken(
     identity: ChannelIdentity,
     event: string
@@ -955,18 +963,27 @@ export function createChannelAuthority(options?: {
     if (event.length === 0 || event.length > 256) {
       throw new ChannelRejection('invalid_state', 'event name is malformed', 400)
     }
+    const tokens = (channel.eventsTokens ??= new Map())
+    const at = now()
+    for (const [value, minted] of tokens) if (minted.expiresAt < at) tokens.delete(value)
+    while (tokens.size >= MAX_EVENT_TOKENS) tokens.delete(tokens.keys().next().value!)
     const token = randomBytes(32).toString('base64url')
-    channel.eventsToken = { value: token, event, expiresAt: now() + 60_000, consumed: false }
-    return { token, expiresAt: iso(channel.eventsToken.expiresAt) }
+    const expiresAt = at + 60_000
+    tokens.set(token, { event, expiresAt })
+    return { token, expiresAt: iso(expiresAt) }
   }
 
   function consumeEventsToken(identity: ChannelIdentity, event: string, token: string): boolean {
     const channel = channelFor(identity)
-    const minted = channel.eventsToken
-    if (!minted || minted.consumed || minted.expiresAt < now()) return false
+    const minted = channel.eventsTokens?.get(token)
+    if (!minted) return false
+    if (minted.expiresAt < now()) {
+      channel.eventsTokens!.delete(token)
+      return false
+    }
+    // A token minted for one event cannot be spent on another, and that refusal does not use it up.
     if (minted.event !== event) return false
-    if (!constantTimeEqualString(minted.value, token)) return false
-    minted.consumed = true
+    channel.eventsTokens!.delete(token)
     return true
   }
 

@@ -897,6 +897,70 @@ describe('channel gateway', () => {
     expect(second.status).toBe(401)
   })
 
+  test('concurrent event subscriptions each keep their own token', async () => {
+    const { reply } = await handshake(bootstrap())
+    const identity = reply as unknown as {
+      channelId: string
+      clientCredentialId: string
+      clientSecret: string
+    }
+    const mint = async (event: string) => {
+      const body = JSON.stringify({ event })
+      const timestamp = String(Date.now())
+      const nonce = Buffer.from(randomUUID()).toString('base64url')
+      const bodySha256 = createHash('sha256').update(body, 'utf8').digest('hex')
+      const proof = createHmac('sha256', Buffer.from(identity.clientSecret, 'base64url'))
+        .update(
+          [
+            LEGACY_INVOKE_PROOF_CONTEXT,
+            identity.channelId,
+            identity.clientCredentialId,
+            nonce,
+            timestamp,
+            bodySha256,
+          ].join('\u001f')
+        )
+        .digest('base64url')
+      const response = await fetch(`${origin}/__adea/events-token`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-adea-channel': identity.channelId,
+          'x-adea-credential': identity.clientCredentialId,
+          'x-adea-nonce': nonce,
+          'x-adea-timestamp': timestamp,
+          'x-adea-proof': proof,
+          origin,
+        },
+        body,
+      })
+      return ((await response.json()) as { token: string }).token
+    }
+    const open = (event: string, token: string) =>
+      fetch(
+        `${origin}/__adea/events?event=${event}&channel=${identity.channelId}&credential=${identity.clientCredentialId}&token=${token}`,
+        { headers: { origin } }
+      )
+    // A page subscribes to several events at once, so every mint lands before any is used. One shared
+    // slot let the last mint overwrite the others and their subscriptions were refused.
+    const [a, b, c] = await Promise.all([
+      mint('desktop-auth-callback-ready'),
+      mint('git.statusInvalidated'),
+      mint('desktop-menu-open-settings'),
+    ])
+    for (const [event, token] of [
+      ['desktop-auth-callback-ready', a],
+      ['git.statusInvalidated', b],
+      ['desktop-menu-open-settings', c],
+    ] as const) {
+      const response = await open(event, token)
+      expect(response.status).toBe(200)
+      await response.body?.cancel()
+    }
+    // Each is still single use.
+    expect((await open('git.statusInvalidated', b)).status).toBe(401)
+  })
+
   test('carries handshake, execute, and stream frames over the full-duplex channel', async () => {
     gateway.registerStreamHandler('terminal-bytes-v1', (session) => {
       session.onFrame = (frame) => {
