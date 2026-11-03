@@ -44,6 +44,7 @@ registerDesktopWindowSurfaceMirror()
 import { desktopRuntime } from '../lib/desktop-runtime'
 import {
   bootstrapDesktopWorkspace,
+  desktopWorkspaceFailureMessage,
   createWorkspaceRequestGuard,
   loadTemporaryWorkspaceCredential,
   type DesktopWorkspaceBootstrap,
@@ -232,10 +233,10 @@ export function DesktopWorkspaceEntry(props: {
             ? 'You can use this workspace now. Sign in whenever you want to save it to an account.'
             : 'You can use this workspace now. Sign in before closing the app to save it to an account.'
       )
-    } catch {
+    } catch (error) {
       if (!requestIsCurrent()) return
       setStatus('offline')
-      setMessage('Adea could not reach the workspace service. Your local credentials are safe.')
+      setMessage(desktopWorkspaceFailureMessage(error))
     }
   }
 

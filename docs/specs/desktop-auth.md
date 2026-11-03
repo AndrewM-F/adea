@@ -195,6 +195,16 @@ parameters: `client=desktop`, `code_challenge_method=S256`,
 `refresh_token`, `session_token`, or `token` is rejected outright. A URL that
 carries a credential never reaches the browser.
 
+JSON API requests reject upstream HTML/XHTML responses, including a followed
+Cloudflare Access login redirect, as a stable 502 diagnostic instead of passing
+an apparent HTTP 200 to workspace bootstrap. The desktop distinguishes an
+unexpected access sign-in wall from a network outage; it asks for service
+configuration repair and retry, not registration or an access login. Redirect
+URLs, challenge bodies and cookies are never included in this diagnostic.
+Legitimate redirects that produce API JSON and explicitly requested HTML,
+event streams and binary responses retain their existing behavior. This
+diagnostic does not bypass or change the edge access policy.
+
 ## The callback
 
 The target shell contract registers the `adea://` scheme and accepts a callback only when its

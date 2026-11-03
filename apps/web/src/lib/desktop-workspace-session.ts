@@ -1,4 +1,8 @@
-import type { AgentHqApiClient, ApiWorkspaceBootstrapResponse } from '@adea-ai/api-client'
+import {
+  ApiClientError,
+  type AgentHqApiClient,
+  type ApiWorkspaceBootstrapResponse,
+} from '@adea-ai/api-client'
 import type { DesktopSession } from '@adea-ai/auth/desktop'
 
 type WorkspaceClient = Pick<AgentHqApiClient, 'bootstrapWorkspace' | 'claimTemporaryWorkspace'>
@@ -108,4 +112,15 @@ export async function bootstrapDesktopWorkspace({
     workspace: result.activeWorkspace,
     workspaces: result.workspaces,
   })
+}
+
+/** Stable diagnostics only: never render an upstream HTML body or redirect URL. */
+export function desktopWorkspaceFailureMessage(error: unknown): string {
+  if (error instanceof ApiClientError) {
+    if (error.code === 'cloud_access_required')
+      return 'A web access sign-in page is blocking Adea’s workspace service. This is a service configuration issue, not a request to register. Contact support, then retry. Your local credentials are safe.'
+    if (error.code === 'cloud_response_invalid')
+      return 'Adea’s workspace service returned a web page instead of data. Contact support, then retry. Your local credentials are safe.'
+  }
+  return 'Adea could not reach the workspace service. Your local credentials are safe.'
 }

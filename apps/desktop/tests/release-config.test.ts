@@ -6,6 +6,7 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { discoveryPolicies, parseReleaseConfig } from '@adea-ai/app-framework/release-config'
+import { desktopWorkspaceFailureMessage } from '../../web/src/lib/desktop-workspace-session'
 import releaseConfig from '../release-config.json'
 import shellConfig from '../shell/electrobun.config'
 import { MANAGED_PI_PINNED_ARCHIVE_URL } from '../shell/src/dev-runtime/harness/managed-pi-driver'
@@ -60,7 +61,10 @@ test('the offline marker and bootstrap path are the ones the client really uses'
     resolve(root, 'apps/web/src/components/desktop-workspace-entry.tsx'),
     'utf8'
   )
-  expect(entry).toContain(releaseConfig.offlinePolicy.marker)
+  expect(entry).toContain('setMessage(desktopWorkspaceFailureMessage(error))')
+  expect(desktopWorkspaceFailureMessage(new Error('offline'))).toContain(
+    releaseConfig.offlinePolicy.marker
+  )
   const client = readFileSync(resolve(root, 'packages/api-client/src/index.ts'), 'utf8')
   expect(client).toContain("options.baseUrl ?? '/api'")
   expect(client).toContain("'/workspaces/bootstrap', { method: 'POST' }")

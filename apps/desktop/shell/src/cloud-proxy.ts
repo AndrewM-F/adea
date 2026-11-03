@@ -114,6 +114,37 @@ export async function proxyCloudRequest(
       redirect: 'follow',
       signal: upstreamAbort.signal,
     })
+    // API clients request JSON. An edge sign-in page can follow a successful
+    // redirect and arrive as HTTP 200; never pass that HTML to JSON bootstrap.
+    // Do not expose its URL/query, challenge body, or authentication cookies.
+    const expectsJson = (request.headers.get('accept') ?? '')
+      .split(',')
+      .some((value) => value.trim().split(';')[0]?.toLowerCase() === 'application/json')
+    const mediaType = upstream.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase()
+    if (expectsJson && (mediaType === 'text/html' || mediaType === 'application/xhtml+xml')) {
+      let accessLogin = false
+      if (upstream.redirected && upstream.url) {
+        const destination = new URL(upstream.url)
+        accessLogin =
+          destination.hostname.endsWith('.cloudflareaccess.com') &&
+          destination.pathname.startsWith('/cdn-cgi/access/login/')
+      }
+      await upstream.body?.cancel().catch(() => undefined)
+      return Response.json(
+        accessLogin
+          ? {
+              code: 'cloud_access_required',
+              message:
+                'A web access sign-in page is blocking the workspace API. Contact your deployment administrator, then retry.',
+            }
+          : {
+              code: 'cloud_response_invalid',
+              message:
+                'The workspace API returned a web page instead of data. Contact your deployment administrator, then retry.',
+            },
+        { status: 502 }
+      )
+    }
     const responseHeaders = new Headers(upstream.headers)
     for (const name of DROPPED_RESPONSE_HEADERS) responseHeaders.delete(name)
     return new Response(upstream.body, { status: upstream.status, headers: responseHeaders })
