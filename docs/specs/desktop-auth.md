@@ -107,7 +107,10 @@ cloud scope and existing guest-keyed data stays device-local.
 
 Desktop startup always bootstraps the device's guest workspace first and never
 opens account sign-in or displays a sign-in action as a recovery gate. If the
-workspace service is unavailable, startup offers retry. Account sign-in remains
+workspace service is unavailable, startup opens the shell's device-local Home
+(the identity's workspace id, no hosted records) with a notice and a retry, so
+terminal, projects and source control work offline with no account. The start
+surface with retry remains only when the shell itself cannot answer. Account sign-in remains
 available from Settings → Account, where it upgrades the guest workspace for
 cross-device access.
 

@@ -44,6 +44,7 @@ registerDesktopWindowSurfaceMirror()
 import { desktopRuntime } from '../lib/desktop-runtime'
 import {
   bootstrapDesktopWorkspace,
+  deviceLocalWorkspace,
   desktopWorkspaceFailureMessage,
   createWorkspaceRequestGuard,
   loadTemporaryWorkspaceCredential,
@@ -175,6 +176,36 @@ export function DesktopWorkspaceEntry(props: {
       .catch(() => undefined)
   })
 
+  // The cloud could not be reached: open the shell's device-local Home so every local feature
+  // (terminal, projects, source control) works with no account and no network. Absent only when
+  // the shell itself cannot answer.
+  const openDeviceLocalWorkspace = async (
+    activeSession: DesktopSession | undefined,
+    storedTemporaryCredential: string | null,
+    requestIsCurrent: () => boolean
+  ): Promise<boolean> => {
+    try {
+      const scope = await invoke<{ workspaceId: string }>('desktop_identity_scope')
+      if (!scope?.workspaceId) return false
+      const local = deviceLocalWorkspace(scope, storedTemporaryCredential)
+      await localContentAuthority.authorizeWorkspace(scope.workspaceId).catch(() => undefined)
+      temporaryCredential = local.temporaryCredential
+      await devScope.select(scope.workspaceId, undefined)
+      // A newer open owns the window; leave it be, the caller must not report offline either.
+      if (!requestIsCurrent()) return true
+      workspaceStore.getState().switchWorkspace(scope.workspaceId)
+      setWorkspaceState(local)
+      setNativeInventoryAuthorizationContext(
+        JSON.stringify([activeSession?.sessionId ?? null, null])
+      )
+      setStatus('offline')
+      setMessage('Working on this Mac. Adea could not reach the workspace service.')
+      return true
+    } catch {
+      return false
+    }
+  }
+
   const openWorkspace = async (activeSession?: DesktopSession) => {
     const requestIsCurrent = workspaceRequestGuard.begin()
     // Drop captured output and abort an old read before changing app identity.
@@ -185,8 +216,8 @@ export function DesktopWorkspaceEntry(props: {
     setMessage(
       activeSession ? 'Opening your saved workspace…' : 'Opening a private guest workspace…'
     )
+    let storedTemporaryCredential = temporaryCredential
     try {
-      let storedTemporaryCredential = temporaryCredential
       if (!storedTemporaryCredential) {
         storedTemporaryCredential = await loadTemporaryWorkspaceCredential(
           runtime.temporaryVault.load
@@ -234,6 +265,11 @@ export function DesktopWorkspaceEntry(props: {
             : 'You can use this workspace now. Sign in before closing the app to save it to an account.'
       )
     } catch (error) {
+      if (!requestIsCurrent()) return
+      if (
+        await openDeviceLocalWorkspace(activeSession, storedTemporaryCredential, requestIsCurrent)
+      )
+        return
       if (!requestIsCurrent()) return
       setStatus('offline')
       setMessage(desktopWorkspaceFailureMessage(error))
@@ -341,6 +377,20 @@ export function DesktopWorkspaceEntry(props: {
             Workspace device cleanup is pending. Keep this device online and retry cleanup.
             <Button variant="outline" disabled={cleanupBusy()} onClick={() => void retryCleanup()}>
               Retry cleanup
+            </Button>
+          </AlertDescription>
+        </Alert>
+      </Show>
+      <Show when={status() === 'offline' && activeWorkspace()}>
+        <Alert role="status" data-desktop-offline-notice>
+          <AlertDescription>
+            {message()}
+            <Button
+              variant="outline"
+              disabled={busy()}
+              onClick={() => void openWorkspace(session())}
+            >
+              Try again
             </Button>
           </AlertDescription>
         </Alert>

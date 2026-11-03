@@ -5,6 +5,7 @@ import type { ApiWorkspaceBootstrapResponse } from '@adea-ai/api-client'
 import {
   bootstrapDesktopWorkspace,
   createWorkspaceRequestGuard,
+  deviceLocalWorkspace,
   loadTemporaryWorkspaceCredential,
 } from '../src/lib/desktop-workspace-session'
 
@@ -207,5 +208,26 @@ describe('desktop workspace session', () => {
     ).rejects.toThrow('workspace service unavailable')
 
     expect(claimed).toBeTrue()
+  })
+
+  test('opens the shell device-local Home with no account and no cloud', () => {
+    const local = deviceLocalWorkspace({ workspaceId: 'device-local-ws' }, null)
+    expect(local.workspace).toMatchObject({
+      id: 'device-local-ws',
+      name: 'Home',
+      isPersonal: true,
+      canDelete: false,
+    })
+    expect(local.workspaces).toEqual([local.workspace])
+    expect(local.accountLabel).toBeNull()
+    expect(local.temporaryCredential).toBeNull()
+    expect(local.temporaryCredentialPersisted).toBe(false)
+  })
+
+  test('keeps a stored guest credential so the cloud workspace returns once reachable', () => {
+    const stored = `adea_tmp_${'k'.repeat(43)}`
+    const local = deviceLocalWorkspace({ workspaceId: 'device-local-ws' }, stored)
+    expect(local.temporaryCredential).toBe(stored)
+    expect(local.temporaryCredentialPersisted).toBe(true)
   })
 })

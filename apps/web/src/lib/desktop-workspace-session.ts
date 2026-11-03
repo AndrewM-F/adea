@@ -122,6 +122,40 @@ export async function bootstrapDesktopWorkspace({
   })
 }
 
+/**
+ * The workspace this machine opens when the cloud cannot be reached: the shell's own
+ * device-local identity presented as Home. Nothing here is hosted, so it needs no account and
+ * no network. A stored guest credential is kept so the cloud workspace comes back on the next
+ * successful bootstrap.
+ */
+export function deviceLocalWorkspace(
+  scope: Readonly<{ workspaceId: string }>,
+  storedTemporaryCredential: string | null,
+  now: Date = new Date()
+): DesktopWorkspaceBootstrap {
+  const workspace: ApiWorkspaceBootstrapResponse['activeWorkspace'] = {
+    accent: null,
+    canArchive: false,
+    canDelete: false,
+    id: scope.workspaceId,
+    isPersonal: true,
+    logo: { kind: 'home' },
+    name: 'Home',
+    scene: 'home',
+    sortOrder: 0,
+    updatedAt: now.toISOString(),
+    version: 1,
+  }
+  return Object.freeze({
+    accountLabel: null,
+    temporary: true,
+    temporaryCredential: storedTemporaryCredential,
+    temporaryCredentialPersisted: Boolean(storedTemporaryCredential),
+    workspace,
+    workspaces: [workspace],
+  })
+}
+
 /** Stable diagnostics only: never render an upstream HTML body or redirect URL. */
 export function desktopWorkspaceFailureMessage(error: unknown): string {
   if (error instanceof ApiClientError) {
