@@ -1,0 +1,119 @@
+// The personal workspace's Agent view, served by the user's own machine instead of Adea.
+//
+// A desktop with no sign-in keeps its conversations in a store on the machine and runs each turn
+// on its own Pi host, so nothing here needs an account or a network. The desktop shell exposes
+// that over an authenticated bridge; this module is the client's side of it: a port the client
+// asks first for the workspace routes it owns, and the few machine drivers (content, lead turns,
+// events, model connections) as thin proxies to the same shell. No key and no plaintext lives in
+// the renderer beyond what the person is reading.
+import type { createRelayContent } from './relay-content.js'
+import type { createRelayLeadTurn } from './relay-lead-turn.js'
+import type { AgentHqModelConnectionsClient } from './model-connections.js'
+import type { LeadTurnEventsPage, LeadTurnEventsRequest } from './relay-lead.js'
+
+/** One workspace request, as the client would send it to Adea. */
+export type LocalAgentRequest = Readonly<{
+  method: string
+  /** Under `/v1/workspaces/<id>/...`, with any query. */
+  path: string
+  headers?: Readonly<Record<string, string>>
+  body?: unknown
+}>
+
+/** `handled: false` leaves the request to the network; any other answer is the machine's. */
+export type LocalAgentResponse =
+  | Readonly<{ handled: false }>
+  | Readonly<{ handled: true; status: number; body: unknown }>
+
+export type LocalAgentContentOp = 'seal' | 'open' | 'sealField' | 'openField'
+export type LocalAgentArea = 'turns' | 'events' | 'models'
+
+/** The bridge to the user's machine, as the desktop shell implements it. */
+export interface LocalAgentPort {
+  request(request: LocalAgentRequest): Promise<LocalAgentResponse>
+  content(op: LocalAgentContentOp, args: readonly unknown[]): Promise<unknown>
+  invoke(area: LocalAgentArea, method: string, args: readonly unknown[]): Promise<unknown>
+}
+
+const WORKSPACE_PATH = /^\/v1\/workspaces\/([^/?#]+)\//
+
+/** The workspace a client path belongs to, or undefined for a route outside any workspace. */
+export function localAgentWorkspace(path: string): string | undefined {
+  const match = WORKSPACE_PATH.exec(path)
+  return match ? decodeURIComponent(match[1]!) : undefined
+}
+
+/** A `Response` for an answer the machine gave, so the client reads it like Adea's. */
+export function localAgentResponse(answer: Extract<LocalAgentResponse, { handled: true }>) {
+  return new Response(answer.status === 204 ? null : JSON.stringify(answer.body), {
+    status: answer.status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+type Content = ReturnType<typeof createRelayContent>
+type Turns = ReturnType<typeof createRelayLeadTurn>
+type Events = Readonly<{
+  leadTurnEvents(request: LeadTurnEventsRequest): Promise<LeadTurnEventsPage>
+  answerQuestion(request: unknown): Promise<never>
+  answerApproval(request: unknown): Promise<never>
+}>
+
+export type LocalAgentDrivers = Readonly<{
+  content: Content
+  turns: Turns
+  events: Events
+  models: AgentHqModelConnectionsClient
+}>
+
+/** The machine drivers the client registers for a workspace whose turns run on this machine. */
+export function localAgentDrivers(port: LocalAgentPort): LocalAgentDrivers {
+  const turn =
+    (method: string) =>
+    (...args: unknown[]) =>
+      port.invoke('turns', method, args)
+  const content = {
+    seal: (messageId: string, field: 'body' | 'prompt', text: string) =>
+      port.content('seal', [messageId, field, text]),
+    sealField: (messageId: string, field: string, plaintext: string) =>
+      port.content('sealField', [messageId, field, plaintext]),
+    open: (body: unknown) => port.content('open', [body]),
+    openField: (messageId: string, field: string, seal: unknown) =>
+      port.content('openField', [messageId, field, seal]),
+  }
+  const events = {
+    leadTurnEvents: (request: LeadTurnEventsRequest) =>
+      port.invoke('events', 'leadTurnEvents', [request]),
+    answerQuestion: (request: unknown) => port.invoke('events', 'answerQuestion', [request]),
+    answerApproval: (request: unknown) => port.invoke('events', 'answerApproval', [request]),
+  }
+  // Every model-connection call names its workspace first, as the client's own calls do.
+  const models = new Proxy(
+    {},
+    {
+      get:
+        (_target, method) =>
+        (...args: unknown[]) =>
+          typeof method === 'string'
+            ? port.invoke('models', method, args)
+            : Promise.reject(new Error('local_agent_invalid')),
+    }
+  )
+  return {
+    content: content as unknown as Content,
+    turns: {
+      prepare: turn('prepare'),
+      queued: turn('queued'),
+      start: turn('start'),
+      status: turn('status'),
+      cancel: turn('cancel'),
+      progress: turn('progress'),
+      childTarget: turn('childTarget'),
+      publishChildren: turn('publishChildren'),
+      children: turn('children'),
+      childCancel: turn('childCancel'),
+    } as unknown as Turns,
+    events: events as unknown as Events,
+    models: models as AgentHqModelConnectionsClient,
+  }
+}

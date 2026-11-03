@@ -71,6 +71,8 @@ function mount(setup: () => void) {
 
 const client = {
   listWorkspaceMembers: async () => ({ members: [] }),
+  hasLocalAgent: () => false,
+  localAgentPort: () => undefined,
 } as unknown as AgentHqApiClient
 
 test('connects the workspace machine on its own and publishes what it resolved', async () => {
@@ -207,5 +209,50 @@ test('presence refreshes the picker without connecting again, unless the serving
   await new Promise((resolve) => setTimeout(resolve, 60))
   expect(connects).toBeGreaterThan(1)
   expect(machineSelection('ws-presence')?.choice?.machine?.name).toBe('Laptop')
+  dispose()
+})
+
+test('serves a workspace this machine hosts with no account, no relay and no presence', async () => {
+  const registered: Record<string, unknown> = {}
+  const port = {
+    request: async () => ({ handled: false }),
+    content: async () => 'x',
+    invoke: async () => ({}),
+  }
+  const local = {
+    ...client,
+    hasLocalAgent: () => true,
+    localAgentPort: () => port,
+    useMachineContent: (_id: string, value: unknown) => (registered.content = value),
+    useMachineLeadTurns: (_id: string, value: unknown) => (registered.turns = value),
+    useMachineLeadEvents: (_id: string, value: unknown) => (registered.events = value),
+    useMachineModelConnections: (_id: string, value: unknown) => (registered.models = value),
+  } as unknown as AgentHqApiClient
+  let relayCalls = 0
+  const { invalidated, dispose } = mount(() =>
+    createMachineConnection({
+      client: local,
+      workspaceId: () => 'ws-local',
+      userId: () => undefined,
+      deps: {
+        presenceMs: 1,
+        readMachineSelection: async () => {
+          relayCalls++
+          return null
+        },
+        connectMachine: async () => {
+          relayCalls++
+          return connection(deskId, 'Desk')
+        },
+      },
+    })
+  )
+  await settle()
+  expect(Object.keys(registered).toSorted()).toEqual(['content', 'events', 'models', 'turns'])
+  expect(machineSelection('ws-local')?.choice?.machine?.name).toBe('This computer')
+  expect(machineSelection('ws-local')?.choice?.reason).toBe('primary')
+  expect(invalidated).toEqual([['workspaces', 'ws-local', 'channels']])
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  expect(relayCalls).toBe(0)
   dispose()
 })

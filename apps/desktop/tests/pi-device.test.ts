@@ -74,6 +74,9 @@ function verifyToken(token: string) {
   }
 }
 
+/** The device-local principal is a derived user UUID, which the Pi host's intent contract requires. */
+const DEVICE_LOCAL_PRINCIPAL = /^user:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
 describe('Pi device identity', () => {
   test('mints the seed once, keeps it, and derives distinct keys deterministically', () => {
     const store = createInMemoryVaultKeyStore()
@@ -889,7 +892,7 @@ describe('Pi device manager', () => {
     expect(stopped).toEqual(['relay', 'host'])
     expect(started.filter((entry) => entry.startsWith('host'))).toHaveLength(2)
     expect(started.filter((entry) => entry.startsWith('relay'))).toHaveLength(1)
-    expect(instance.localHost()?.pairing.relay.principalId).toBe('user:device-local')
+    expect(instance.localHost()?.pairing.relay.principalId).toMatch(DEVICE_LOCAL_PRINCIPAL)
     expect(await instance.reconcile()).toBe('running')
     expect(started).toHaveLength(4)
   })
@@ -973,15 +976,16 @@ describe('Pi device manager', () => {
     // The hosted pairing ends; the agent carries on with the device-local host.
     expect(await instance.reconcile()).toBe('running')
     expect(stopped).toEqual(['relay', 'host'])
-    expect(instance.localHost()?.pairing.relay.principalId).toBe('user:device-local')
+    const localPrincipal = instance.localHost()?.pairing.relay.principalId
+    expect(localPrincipal).toMatch(DEVICE_LOCAL_PRINCIPAL)
     // A revoked machine ends its hosted pairing the same way.
     answer = 'ok'
     expect(await instance.reconcile()).toBe('running')
-    expect(instance.localHost()?.pairing.relay.principalId).not.toBe('user:device-local')
+    expect(instance.localHost()?.pairing.relay.principalId).not.toBe(localPrincipal)
     answer = 'revoked'
     clock += PAIRING_RECHECK_MS
     expect(await instance.reconcile()).toBe('running')
-    expect(instance.localHost()?.pairing.relay.principalId).toBe('user:device-local')
+    expect(instance.localHost()?.pairing.relay.principalId).toBe(localPrincipal)
     expect(stopped).toEqual(['relay', 'host', 'host', 'relay', 'host'])
   })
 
@@ -1152,7 +1156,7 @@ describe('Pi device manager', () => {
       expect(await instance.reconcile()).toBe('relay_primary_changed')
       // The untrusted relay never starts, but the agent keeps running on the device-local host.
       expect(started.filter((entry) => entry.startsWith('relay'))).toHaveLength(1)
-      expect(instance.localHost()?.pairing.relay.principalId).toBe('user:device-local')
+      expect(instance.localHost()?.pairing.relay.principalId).toMatch(DEVICE_LOCAL_PRINCIPAL)
     } finally {
       presentedRelay = relayPrimary
     }
@@ -1178,7 +1182,7 @@ describe('Pi device manager', () => {
     // No hosted workspace is not a reason to stop: the agent runs on the device-local pairing.
     expect(await guest.instance.reconcile()).toBe('running')
     expect(guest.started.filter((entry) => entry.startsWith('relay'))).toEqual([])
-    expect(guest.instance.localHost()?.pairing.relay.principalId).toBe('user:device-local')
+    expect(guest.instance.localHost()?.pairing.relay.principalId).toMatch(DEVICE_LOCAL_PRINCIPAL)
   })
 
   test('a development override names a bundle; a release build only runs the pinned one', () => {

@@ -67,6 +67,8 @@ const effectDigest = `sha256:${'a'.repeat(64)}`
 function fakeClient() {
   const reads: string[] = []
   const client = {
+    hasLocalAgent: () => false,
+    localAgentPort: () => undefined,
     bootstrapWorkspace: async () => ({
       workspaces: [workspace],
       activeWorkspace: workspace,

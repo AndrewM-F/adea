@@ -3,7 +3,16 @@
 // shell session bootstrap (guest credential, PKCE sign-in) and the start
 // surface; the workspace itself renders through the shared
 // `WorkspaceNavigation`.
-import { createEffect, createMemo, createSignal, lazy, onCleanup, onMount, Show } from 'solid-js'
+import {
+  createComputed,
+  createEffect,
+  createMemo,
+  createSignal,
+  lazy,
+  onCleanup,
+  onMount,
+  Show,
+} from 'solid-js'
 import type { AgentHqApiClient, ApiWorkspaceDeleteResponse } from '@adea-ai/api-client'
 import type { DesktopSession } from '@adea-ai/auth/desktop'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
@@ -25,6 +34,7 @@ import {
   type DesktopDevScopeSelector,
 } from '../lib/desktop-dev-scope'
 import { localContentAuthority } from '../lib/desktop-local-content'
+import { createDesktopLocalAgentPort } from '../lib/desktop-local-agent'
 import { desktopCortanaAddOn } from '../lib/desktop-cortana-add-on'
 import { useDesktopCortanaMemoryProposals } from '../lib/desktop-cortana-memory-proposals'
 import { desktopMemoryService } from '../lib/desktop-memory'
@@ -502,6 +512,20 @@ function DesktopWorkspace(props: {
   workspaces: readonly WorkspaceSummary[]
 }) {
   const signedIn = () => Boolean(props.session)
+  // Without an Adea account the workspace's conversations live on this machine: its own store and
+  // its own Pi host serve the Agent view, so nothing here waits on a sign-in. A signed-in session
+  // keeps using Adea's workspace. Registered while the component is built, so the surfaces below
+  // find the machine's port the first time they connect.
+  createComputed(() => {
+    const client = props.client
+    const workspaceId = props.activeWorkspace.id
+    if (signedIn()) {
+      client.useLocalAgent(workspaceId, null)
+      return
+    }
+    client.useLocalAgent(workspaceId, createDesktopLocalAgentPort())
+    onCleanup(() => client.useLocalAgent(workspaceId, null))
+  })
   const accountLabel = () => (signedIn() ? (props.accountLabel ?? 'Account') : 'Not signed in')
   // Invariant services are built once: rebuilding the object per evaluation
   // would also rebuild the dev runtime service on every busy/version update.

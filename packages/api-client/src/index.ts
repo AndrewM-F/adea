@@ -8,6 +8,7 @@ import type {
   LeadTurnEventsRequest,
 } from './relay-lead'
 import type { createRelayLeadTurn } from './relay-lead-turn'
+import { localAgentResponse, localAgentWorkspace, type LocalAgentPort } from './local-agent'
 import type {
   AgentHqModelConnectionsClient,
   ApiModelConnectionsResponse,
@@ -791,6 +792,7 @@ export class AgentHqApiClient {
   private readonly getAccessToken?: () => string | undefined
   private readonly getDesktopSession?: () => ApiDesktopSessionCredential | undefined
   private readonly getTemporaryCredential?: () => string | undefined
+  private readonly localAgents = new Map<string, LocalAgentPort>()
   private readonly machineModels = new Map<string, AgentHqModelConnectionsClient>()
   private readonly machineLeadTurns = new Map<string, RelayLeadTurn>()
   private readonly machineContent = new Map<string, RelayContent>()
@@ -1148,6 +1150,27 @@ export class AgentHqApiClient {
       ),
       input
     )
+  }
+
+  /**
+   * Serves a workspace's conversations from the user's own machine: its channels, messages, read
+   * state and lead turns are read and written there, with no account and no network, and the
+   * request goes to Adea only for what the machine does not own. Null serves the workspace from
+   * Adea again.
+   */
+  useLocalAgent(workspaceId: string, port: LocalAgentPort | null) {
+    if (port) this.localAgents.set(workspaceId, port)
+    else this.localAgents.delete(workspaceId)
+  }
+
+  /** Whether a workspace's conversations are served by this machine. */
+  hasLocalAgent(workspaceId: string): boolean {
+    return this.localAgents.has(workspaceId)
+  }
+
+  /** The port to a workspace's own machine, for the drivers that live beside the routes. */
+  localAgentPort(workspaceId: string): LocalAgentPort | undefined {
+    return this.localAgents.get(workspaceId)
   }
 
   /**
@@ -2391,8 +2414,39 @@ export class AgentHqApiClient {
     }
   }
 
+  /** The machine's answer to a workspace request it owns, or undefined to send it to Adea. */
+  private async askLocalAgent(path: string, init: RequestInit): Promise<Response | undefined> {
+    if (this.localAgents.size === 0) return undefined
+    const workspaceId = localAgentWorkspace(path)
+    const port = workspaceId ? this.localAgents.get(workspaceId) : undefined
+    if (!port) return undefined
+    let body: unknown
+    if (typeof init.body === 'string' && init.body.length > 0) {
+      try {
+        body = JSON.parse(init.body)
+      } catch {
+        return undefined
+      }
+    } else if (init.body !== undefined && init.body !== null) {
+      return undefined
+    }
+    const headers: Record<string, string> = {}
+    new Headers(init.headers).forEach((value, key) => {
+      headers[key] = value
+    })
+    const answer = await port.request({
+      method: (init.method ?? 'GET').toUpperCase(),
+      path,
+      headers,
+      ...(body !== undefined ? { body } : {}),
+    })
+    return answer.handled ? localAgentResponse(answer) : undefined
+  }
+
   /** Sends one authenticated request and returns the raw response, whatever its status. */
   private async send(path: string, init: RequestInit = {}, accept = 'application/json') {
+    const local = await this.askLocalAgent(path, init)
+    if (local) return local
     const headers = this.authHeaders(new Headers(init.headers))
     headers.set('Accept', accept)
 

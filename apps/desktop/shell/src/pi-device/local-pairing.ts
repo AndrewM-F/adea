@@ -56,7 +56,7 @@ export function deriveLocalPiDevicePairing(
     keyId: uuid(seed, 'key-id'),
     controlPlaneWorkspaceId: `wsp_${idBody(seed, 'workspace')}`,
     relay: Object.freeze({
-      principalId: 'user:device-local',
+      principalId: `user:${uuid(seed, 'principal')}`,
       primaryDeviceId: runtimeNodeRefId,
       primarySigningPublicKey: identity.signingPublicKey,
     }),

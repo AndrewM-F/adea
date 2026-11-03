@@ -1,0 +1,434 @@
+// This machine's own conversation store: channels, messages, lead turns and read state, in a
+// SQLite file under the app data directory. It is the source of truth for the personal workspace's
+// Agent view, so conversations work with no account and no network. Message bodies are stored only
+// sealed (under this machine's content key), exactly as the hosted store keeps them, so a signed-in
+// machine can later copy them to Adea without ever holding plaintext there.
+import { Database } from 'bun:sqlite'
+import { mkdirSync } from 'node:fs'
+import { dirname } from 'node:path'
+
+import type {
+  ChannelSummary,
+  ConversationParticipantRef,
+  MessageBodyStatus,
+  MessageSenderRef,
+  SealedMessageBody,
+} from '../../../../../packages/types/src/index'
+
+export type StoredChannel = Readonly<{
+  id: string
+  kind: ChannelSummary['kind']
+  title: string
+  agentId: string | null
+  version: number
+  lifecycleState: ChannelSummary['lifecycleState']
+  visibility: ChannelSummary['visibility']
+  sortOrder: number
+  createdAt: string
+  updatedAt: string
+  /** The key the creating request carried, so a repeat converges on one channel. */
+  idempotencyKey: string | null
+}>
+
+export type StoredMessage = Readonly<{
+  id: string
+  channelId: string
+  sequence: number
+  sender: MessageSenderRef
+  bodySealed: SealedMessageBody | null
+  bodyStatus: MessageBodyStatus | null
+  mentions: readonly ConversationParticipantRef[]
+  replyToMessageId: string | null
+  threadRootMessageId: string | null
+  version: number
+  deleted: boolean
+  deletedAt: string | null
+  editedAt: string | null
+  createdAt: string
+  updatedAt: string
+  idempotencyKey: string | null
+}>
+
+export type StoredLeadTurn = Readonly<{
+  intentId: string
+  channelId: string
+  messageId: string
+  /** The product projection the client reads (`ApiLeadTurnStatus`), kept as JSON. */
+  status: Record<string, unknown>
+  /** The requested model picks and Mode the turn was composed with, if any. */
+  requested: Record<string, unknown> | null
+  admittedAt: string
+}>
+
+export type StoredReadState = Readonly<{
+  channelId: string
+  lastReadSequence: number
+  manuallyUnread: boolean
+  readAt: string | null
+  updatedAt: string | null
+}>
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS channels (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  agent_id TEXT,
+  version INTEGER NOT NULL,
+  lifecycle_state TEXT NOT NULL,
+  visibility TEXT NOT NULL,
+  sort_order INTEGER NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  idempotency_key TEXT UNIQUE
+);
+CREATE TABLE IF NOT EXISTS messages (
+  id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL REFERENCES channels(id),
+  sequence INTEGER NOT NULL,
+  sender TEXT NOT NULL,
+  body_sealed TEXT,
+  body_status TEXT,
+  mentions TEXT NOT NULL,
+  reply_to_message_id TEXT,
+  thread_root_message_id TEXT,
+  version INTEGER NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  deleted_at TEXT,
+  edited_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  idempotency_key TEXT,
+  UNIQUE (channel_id, sequence),
+  UNIQUE (channel_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS messages_by_channel ON messages (channel_id, sequence);
+CREATE TABLE IF NOT EXISTS lead_turns (
+  intent_id TEXT PRIMARY KEY,
+  channel_id TEXT NOT NULL REFERENCES channels(id),
+  message_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  requested TEXT,
+  admitted_at TEXT NOT NULL,
+  created_seq INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lead_turns_by_channel ON lead_turns (channel_id, created_seq);
+CREATE TABLE IF NOT EXISTS read_state (
+  channel_id TEXT PRIMARY KEY REFERENCES channels(id),
+  last_read_sequence INTEGER NOT NULL,
+  manually_unread INTEGER NOT NULL DEFAULT 0,
+  read_at TEXT,
+  updated_at TEXT
+);
+`
+
+type Row = Record<string, unknown>
+
+const channelOf = (row: Row): StoredChannel => ({
+  id: row.id as string,
+  kind: row.kind as StoredChannel['kind'],
+  title: row.title as string,
+  agentId: (row.agent_id as string | null) ?? null,
+  version: row.version as number,
+  lifecycleState: row.lifecycle_state as StoredChannel['lifecycleState'],
+  visibility: row.visibility as StoredChannel['visibility'],
+  sortOrder: row.sort_order as number,
+  createdAt: row.created_at as string,
+  updatedAt: row.updated_at as string,
+  idempotencyKey: (row.idempotency_key as string | null) ?? null,
+})
+
+const messageOf = (row: Row): StoredMessage => ({
+  id: row.id as string,
+  channelId: row.channel_id as string,
+  sequence: row.sequence as number,
+  sender: JSON.parse(row.sender as string) as MessageSenderRef,
+  bodySealed: row.body_sealed ? (JSON.parse(row.body_sealed as string) as SealedMessageBody) : null,
+  bodyStatus: row.body_status ? (JSON.parse(row.body_status as string) as MessageBodyStatus) : null,
+  mentions: JSON.parse(row.mentions as string) as ConversationParticipantRef[],
+  replyToMessageId: (row.reply_to_message_id as string | null) ?? null,
+  threadRootMessageId: (row.thread_root_message_id as string | null) ?? null,
+  version: row.version as number,
+  deleted: row.deleted === 1,
+  deletedAt: (row.deleted_at as string | null) ?? null,
+  editedAt: (row.edited_at as string | null) ?? null,
+  createdAt: row.created_at as string,
+  updatedAt: row.updated_at as string,
+  idempotencyKey: (row.idempotency_key as string | null) ?? null,
+})
+
+const turnOf = (row: Row): StoredLeadTurn => ({
+  intentId: row.intent_id as string,
+  channelId: row.channel_id as string,
+  messageId: row.message_id as string,
+  status: JSON.parse(row.status as string) as Record<string, unknown>,
+  requested: row.requested
+    ? (JSON.parse(row.requested as string) as Record<string, unknown>)
+    : null,
+  admittedAt: row.admitted_at as string,
+})
+
+export class LocalStoreConflict extends Error {
+  constructor(readonly code: 'VERSION_CONFLICT' | 'NOT_FOUND') {
+    super(code)
+    this.name = 'LocalStoreConflict'
+  }
+}
+
+/** Opens (and creates) the store at `path`; `:memory:` keeps it in memory for tests. */
+export function openLocalAgentStore(path: string) {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const db = new Database(path)
+  db.exec('PRAGMA journal_mode = WAL')
+  db.exec('PRAGMA foreign_keys = ON')
+  db.exec(SCHEMA)
+
+  const one = (sql: string, ...params: (string | number | null)[]) =>
+    db.query(sql).get(...params) as Row | null
+  const all = (sql: string, ...params: (string | number | null)[]) =>
+    db.query(sql).all(...params) as Row[]
+
+  return {
+    close: () => db.close(),
+
+    // ---- channels -------------------------------------------------------------------------
+    listChannels(): StoredChannel[] {
+      return all(
+        'SELECT * FROM channels WHERE lifecycle_state = ? ORDER BY sort_order, created_at',
+        'active'
+      ).map(channelOf)
+    },
+    channel(id: string): StoredChannel | undefined {
+      const row = one('SELECT * FROM channels WHERE id = ?', id)
+      return row ? channelOf(row) : undefined
+    },
+    channelByKey(key: string): StoredChannel | undefined {
+      const row = one('SELECT * FROM channels WHERE idempotency_key = ?', key)
+      return row ? channelOf(row) : undefined
+    },
+    insertChannel(channel: StoredChannel): StoredChannel {
+      db.query(
+        `INSERT INTO channels (id, kind, title, agent_id, version, lifecycle_state, visibility,
+           sort_order, created_at, updated_at, idempotency_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        channel.id,
+        channel.kind,
+        channel.title,
+        channel.agentId,
+        channel.version,
+        channel.lifecycleState,
+        channel.visibility,
+        channel.sortOrder,
+        channel.createdAt,
+        channel.updatedAt,
+        channel.idempotencyKey
+      )
+      return channel
+    },
+    updateChannel(
+      id: string,
+      expectedVersion: number,
+      patch: Partial<Pick<StoredChannel, 'title' | 'visibility' | 'lifecycleState'>>,
+      now: string
+    ): StoredChannel {
+      const current = this.channel(id)
+      if (!current) throw new LocalStoreConflict('NOT_FOUND')
+      if (current.version !== expectedVersion) throw new LocalStoreConflict('VERSION_CONFLICT')
+      const next = { ...current, ...patch, version: current.version + 1, updatedAt: now }
+      db.query(
+        `UPDATE channels SET title = ?, visibility = ?, lifecycle_state = ?, version = ?,
+           updated_at = ? WHERE id = ?`
+      ).run(next.title, next.visibility, next.lifecycleState, next.version, next.updatedAt, id)
+      return next
+    },
+
+    // ---- messages -------------------------------------------------------------------------
+    messageByKey(channelId: string, key: string): StoredMessage | undefined {
+      const row = one(
+        'SELECT * FROM messages WHERE channel_id = ? AND idempotency_key = ?',
+        channelId,
+        key
+      )
+      return row ? messageOf(row) : undefined
+    },
+    message(id: string): StoredMessage | undefined {
+      const row = one('SELECT * FROM messages WHERE id = ?', id)
+      return row ? messageOf(row) : undefined
+    },
+    latestSequence(channelId: string): number {
+      return (
+        (one('SELECT MAX(sequence) AS s FROM messages WHERE channel_id = ?', channelId)?.s as
+          | number
+          | null) ?? 0
+      )
+    },
+    /** Appends a message at the channel's next sequence. */
+    appendMessage(
+      message: Omit<StoredMessage, 'sequence' | 'version' | 'deleted' | 'deletedAt' | 'editedAt'>
+    ): StoredMessage {
+      const sequence = this.latestSequence(message.channelId) + 1
+      db.query(
+        `INSERT INTO messages (id, channel_id, sequence, sender, body_sealed, body_status, mentions,
+           reply_to_message_id, thread_root_message_id, version, created_at, updated_at,
+           idempotency_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
+      ).run(
+        message.id,
+        message.channelId,
+        sequence,
+        JSON.stringify(message.sender),
+        message.bodySealed ? JSON.stringify(message.bodySealed) : null,
+        message.bodyStatus ? JSON.stringify(message.bodyStatus) : null,
+        JSON.stringify(message.mentions),
+        message.replyToMessageId,
+        message.threadRootMessageId,
+        message.createdAt,
+        message.updatedAt,
+        message.idempotencyKey
+      )
+      db.query('UPDATE channels SET updated_at = ? WHERE id = ?').run(
+        message.updatedAt,
+        message.channelId
+      )
+      return this.message(message.id)!
+    },
+    /** A page of a channel's messages, ascending: forward, backward from a sequence, or the tail. */
+    listMessages(
+      channelId: string,
+      page: Readonly<{
+        afterSequence?: number
+        beforeSequence?: number
+        tail?: boolean
+        limit: number
+        threadRootMessageId?: string
+      }>
+    ): Readonly<{ messages: StoredMessage[]; more: boolean }> {
+      const thread = page.threadRootMessageId
+      const threadSql = thread
+        ? 'AND (thread_root_message_id = ? OR id = ?)'
+        : 'AND thread_root_message_id IS NULL'
+      const threadParams = thread ? [thread, thread] : []
+      const take = page.limit + 1
+      let rows: Row[]
+      if (page.beforeSequence !== undefined || page.tail) {
+        rows = all(
+          `SELECT * FROM messages WHERE channel_id = ? ${threadSql} ${
+            page.beforeSequence !== undefined ? 'AND sequence < ?' : ''
+          } ORDER BY sequence DESC LIMIT ?`,
+          channelId,
+          ...threadParams,
+          ...(page.beforeSequence !== undefined ? [page.beforeSequence] : []),
+          take
+        )
+        const more = rows.length > page.limit
+        return { messages: rows.slice(0, page.limit).toReversed().map(messageOf), more }
+      }
+      rows = all(
+        `SELECT * FROM messages WHERE channel_id = ? ${threadSql} AND sequence > ?
+         ORDER BY sequence ASC LIMIT ?`,
+        channelId,
+        ...threadParams,
+        page.afterSequence ?? 0,
+        take
+      )
+      return { messages: rows.slice(0, page.limit).map(messageOf), more: rows.length > page.limit }
+    },
+    editMessage(
+      id: string,
+      expectedVersion: number,
+      bodySealed: SealedMessageBody,
+      now: string
+    ): StoredMessage {
+      const current = this.message(id)
+      if (!current) throw new LocalStoreConflict('NOT_FOUND')
+      if (current.version !== expectedVersion) throw new LocalStoreConflict('VERSION_CONFLICT')
+      db.query(
+        `UPDATE messages SET body_sealed = ?, version = version + 1, edited_at = ?, updated_at = ?
+         WHERE id = ?`
+      ).run(JSON.stringify(bodySealed), now, now, id)
+      return this.message(id)!
+    },
+    deleteMessage(id: string, expectedVersion: number, now: string): StoredMessage {
+      const current = this.message(id)
+      if (!current) throw new LocalStoreConflict('NOT_FOUND')
+      if (current.version !== expectedVersion) throw new LocalStoreConflict('VERSION_CONFLICT')
+      db.query(
+        `UPDATE messages SET deleted = 1, deleted_at = ?, body_sealed = NULL, body_status = NULL,
+           version = version + 1, updated_at = ? WHERE id = ?`
+      ).run(now, now, id)
+      return this.message(id)!
+    },
+
+    // ---- lead turns -----------------------------------------------------------------------
+    leadTurn(intentId: string): StoredLeadTurn | undefined {
+      const row = one('SELECT * FROM lead_turns WHERE intent_id = ?', intentId)
+      return row ? turnOf(row) : undefined
+    },
+    leadTurnForMessage(messageId: string): StoredLeadTurn | undefined {
+      const row = one('SELECT * FROM lead_turns WHERE message_id = ?', messageId)
+      return row ? turnOf(row) : undefined
+    },
+    /** The channel's turns, newest first. */
+    channelLeadTurns(channelId: string, limit: number): StoredLeadTurn[] {
+      return all(
+        'SELECT * FROM lead_turns WHERE channel_id = ? ORDER BY created_seq DESC LIMIT ?',
+        channelId,
+        limit
+      ).map(turnOf)
+    },
+    insertLeadTurn(turn: StoredLeadTurn): StoredLeadTurn {
+      const next = (one('SELECT MAX(created_seq) AS s FROM lead_turns')?.s as number | null) ?? 0
+      db.query(
+        `INSERT INTO lead_turns (intent_id, channel_id, message_id, status, requested, admitted_at,
+           created_seq) VALUES (?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        turn.intentId,
+        turn.channelId,
+        turn.messageId,
+        JSON.stringify(turn.status),
+        turn.requested ? JSON.stringify(turn.requested) : null,
+        turn.admittedAt,
+        next + 1
+      )
+      return turn
+    },
+    saveLeadTurnStatus(intentId: string, status: Record<string, unknown>): void {
+      db.query('UPDATE lead_turns SET status = ? WHERE intent_id = ?').run(
+        JSON.stringify(status),
+        intentId
+      )
+    },
+
+    // ---- read state -----------------------------------------------------------------------
+    readState(channelId: string): StoredReadState {
+      const row = one('SELECT * FROM read_state WHERE channel_id = ?', channelId)
+      return row
+        ? {
+            channelId,
+            lastReadSequence: row.last_read_sequence as number,
+            manuallyUnread: row.manually_unread === 1,
+            readAt: (row.read_at as string | null) ?? null,
+            updatedAt: (row.updated_at as string | null) ?? null,
+          }
+        : { channelId, lastReadSequence: 0, manuallyUnread: false, readAt: null, updatedAt: null }
+    },
+    saveReadState(state: StoredReadState): void {
+      db.query(
+        `INSERT INTO read_state (channel_id, last_read_sequence, manually_unread, read_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (channel_id) DO UPDATE SET last_read_sequence = excluded.last_read_sequence,
+           manually_unread = excluded.manually_unread, read_at = excluded.read_at,
+           updated_at = excluded.updated_at`
+      ).run(
+        state.channelId,
+        state.lastReadSequence,
+        state.manuallyUnread ? 1 : 0,
+        state.readAt,
+        state.updatedAt
+      )
+    },
+  }
+}
+
+export type LocalAgentStore = ReturnType<typeof openLocalAgentStore>

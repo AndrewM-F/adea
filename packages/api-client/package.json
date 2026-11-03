@@ -41,6 +41,11 @@
       "development": "./src/relay-lead.ts",
       "import": "./dist/relay-lead.js"
     },
+    "./local-agent": {
+      "types": "./dist/local-agent.d.ts",
+      "development": "./src/local-agent.ts",
+      "import": "./dist/local-agent.js"
+    },
     "./relay-content": {
       "types": "./dist/relay-content.d.ts",
       "development": "./src/relay-content.ts",

@@ -6,9 +6,35 @@ import type { connectMachine, readMachineSelection } from './machine-relay'
 import {
   chosenMachine,
   machineSelection,
+  type MachineSelection,
   publishMachineSelection,
   publishSyncedLibrary,
 } from './machine-selection'
+
+/** The one machine a local workspace runs on: this one, always the primary and always present. */
+const LOCAL_MACHINE_SELECTION: MachineSelection = {
+  machines: [
+    {
+      runtimeNodeId: 'local',
+      deviceId: 'local',
+      name: 'This computer',
+      primary: true,
+      state: 'online',
+      lastSeenAt: null,
+    },
+  ],
+  choice: {
+    machine: {
+      runtimeNodeId: 'local',
+      deviceId: 'local',
+      name: 'This computer',
+      primary: true,
+      state: 'online',
+      lastSeenAt: null,
+    },
+    reason: 'primary',
+  },
+}
 
 /** How often presence is read again for the machine picker and the map's machine state. */
 const MACHINE_PRESENCE_MS = 30_000
@@ -46,9 +72,31 @@ export function createMachineConnection(options: {
   const queryClient = useQueryClient()
   const [route, setRoute] = createSignal(0)
 
+  // A workspace served by this machine itself needs no account, no relay and no presence: its
+  // content key, turns, events and model connections are the machine's own, registered once.
+  createEffect(
+    on([options.workspaceId], ([workspaceId]) => {
+      if (!workspaceId) return
+      const port = options.client.localAgentPort(workspaceId)
+      if (!port) return
+      void import('@adea-ai/api-client/local-agent').then(({ localAgentDrivers }) => {
+        if (options.client.localAgentPort(workspaceId) !== port) return
+        const drivers = localAgentDrivers(port)
+        options.client.useMachineContent(workspaceId, drivers.content)
+        options.client.useMachineLeadTurns(workspaceId, drivers.turns)
+        options.client.useMachineLeadEvents(workspaceId, drivers.events)
+        options.client.useMachineModelConnections(workspaceId, drivers.models)
+        publishMachineSelection(workspaceId, LOCAL_MACHINE_SELECTION)
+        publishSyncedLibrary(workspaceId, null)
+        void queryClient.invalidateQueries({ queryKey: ['workspaces', workspaceId, 'channels'] })
+      })
+    })
+  )
+
   createEffect(
     on([options.workspaceId, options.userId], ([workspaceId, userId]) => {
       if (!workspaceId || !userId) return
+      if (options.client.hasLocalAgent(workspaceId)) return
       const timer = setInterval(() => {
         void readSelection({
           client: options.client,
@@ -81,6 +129,7 @@ export function createMachineConnection(options: {
       ],
       ([workspaceId, userId, chosenDeviceId]) => {
         if (!workspaceId || !userId) return
+        if (options.client.hasLocalAgent(workspaceId)) return
         const canManage = async () =>
           (await import('./project-share-model')).canManageSharing(
             (await options.client.listWorkspaceMembers(workspaceId)).members,

@@ -25,6 +25,7 @@ import { loadDeviceKey } from './device-key'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
 import type { CortanaAddOnHost, CortanaWorkspaceLane } from './cortana-add-on/host'
+import type { LocalAgent } from './local-agent/service'
 import type { RelayApprovalPrompt } from './pi-device/relay-approval-queue'
 import {
   MemoryStoreError,
@@ -193,6 +194,15 @@ function cortanaExportFile(folder: unknown, at: Date): string {
   return join(folder, `cortana-memory-${stamp}.json`)
 }
 
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every((entry) => typeof entry === 'string')
+  )
+}
+
 export function createCommandSurface(
   dataDir: string,
   options?: {
@@ -283,6 +293,12 @@ export function createCommandSurface(
     >
     /** The Cortana release feed seam; production downloads from adea.dev. */
     cortanaFeed?: CortanaReleaseFeed
+    /**
+     * This machine's own conversations (`local_agent_*`, local-agent/service.ts): the personal
+     * workspace's Agent view reads and writes them here, with no account. Absent, every
+     * `local_agent_*` command reports the local agent as unavailable.
+     */
+    localAgent?: LocalAgent
   }
 ) {
   const APP_VERSION = options?.appVersion ?? PACKAGE_VERSION
@@ -736,6 +752,46 @@ export function createCommandSurface(
       return null
     },
     pi_spend_alert: () => options?.piSpend?.alert() ?? null,
+    // The personal workspace's conversations, served by this machine (local-agent/service.ts).
+    local_agent_request: async (args) => {
+      const agent = options?.localAgent
+      if (!agent) return { handled: false }
+      const method = args?.method
+      const path = args?.path
+      if (typeof method !== 'string' || typeof path !== 'string' || path.length > 4096)
+        throw new Error('local_agent_invalid')
+      return agent.request({
+        method,
+        path,
+        ...(isStringRecord(args?.headers) ? { headers: args.headers } : {}),
+        ...(args?.body === undefined ? {} : { body: args.body }),
+      })
+    },
+    local_agent_content: async (args) => {
+      const agent = options?.localAgent
+      const op = args?.op
+      const input = Array.isArray(args?.args) ? args.args : []
+      if (!agent) throw new Error('local_agent_unavailable')
+      if (op !== 'seal' && op !== 'open' && op !== 'sealField' && op !== 'openField')
+        throw new Error('local_agent_invalid')
+      return (agent.content[op] as (...values: unknown[]) => Promise<unknown>)(...input)
+    },
+    local_agent_invoke: async (args) => {
+      const agent = options?.localAgent
+      const area = args?.area
+      const method = args?.method
+      if (!agent) throw new Error('local_agent_unavailable')
+      if (
+        (area !== 'turns' && area !== 'events' && area !== 'models') ||
+        typeof method !== 'string'
+      )
+        throw new Error('local_agent_invalid')
+      return agent.invoke(area, method, Array.isArray(args?.args) ? args.args : [])
+    },
+    local_agent_state: () => ({
+      available: options?.localAgent?.available() ?? false,
+      ...(options?.localAgent ? { workspaceId: options.localAgent.localWorkspaceId() } : {}),
+    }),
     // The Cortana add-on in the App Library: review, install, activate, deactivate, uninstall.
     cortana_add_on_state: () => {
       const workspaceId = options?.authorizedWorkspaceId?.()

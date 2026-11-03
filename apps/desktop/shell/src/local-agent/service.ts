@@ -1,0 +1,868 @@
+// The personal workspace's conversations, served from this machine. It answers the Adea workspace
+// routes the Agent view reads and writes (agents, channels, messages, read state, lead turns) from
+// the local store, and drives each lead turn on this machine's own Pi host through the in-process
+// relay session. No account, no network, no Adea: a signed-in machine may copy sealed bodies to
+// Adea later, but the conversation never depends on it.
+import { createHash } from 'node:crypto'
+
+import { createRelayLeadTurn } from '@adea-ai/api-client/relay-lead-turn'
+import { createRelayModelConnections } from '@adea-ai/api-client/relay-model-connections'
+import type { RelayLeadAnswer, RelayLeadIntent } from '@adea-ai/api-client/relay-lead'
+import {
+  deriveContentKey,
+  openContent,
+  sealContent,
+  type ContentKey,
+  type ContentSeal,
+} from '@adea-ai/runtime-gateway-protocol/content-key'
+
+import { DEVICE_LEAD_PROFILE_PIN } from '../../../../../packages/types/src/device-lead-profile'
+import type {
+  AgentSummary,
+  ChannelReadStateSummary,
+  ChannelSummary,
+  MessageSummary,
+  SealedMessageBody,
+} from '../../../../../packages/types/src/index'
+import type { PiDeviceIdentity } from '../pi-device/identity'
+import type { PiDevicePairing } from '../pi-device/pairing'
+import { openLocalHostSession, type LocalHostSession, type LocalHostTarget } from './host-session'
+import { progressOf, childrenOf, recordLeadStep } from './lead-record'
+import {
+  LocalStoreConflict,
+  type LocalAgentStore,
+  type StoredChannel,
+  type StoredMessage,
+} from './store'
+
+type Json = Record<string, unknown>
+const isRecord = (value: unknown): value is Json =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+export type LocalAgentRequest = Readonly<{
+  method: string
+  /** The path as the client sends it, under `/v1/workspaces/<id>/...`, with any query. */
+  path: string
+  headers?: Readonly<Record<string, string>>
+  body?: unknown
+}>
+
+/** `handled: false` leaves the request to the network; every other answer is this machine's. */
+export type LocalAgentResponse =
+  | Readonly<{ handled: false }>
+  | Readonly<{ handled: true; status: number; body: unknown }>
+
+/** The seed-derived scope the conversation store is sealed under, whatever host is running. */
+export type LocalContentScope = Readonly<{
+  identity: PiDeviceIdentity
+  /** The device-local pairing: its workspace id binds every stored seal. */
+  pairing: PiDevicePairing
+}>
+
+export type LocalAgentOptions = Readonly<{
+  store: LocalAgentStore
+  scope: () => LocalContentScope
+  /** The running Pi host, local or hosted-paired; absent while none is up. */
+  host: () => (LocalHostTarget & Readonly<{ ready(): boolean }>) | undefined
+  now?: () => Date
+  fetchImpl?: typeof fetch
+}>
+
+const LOCAL_WORKSPACE = 'local'
+const INTENT_LIFETIME_MS = 30 * 60_000
+const CKV = 1
+const MESSAGE_FIELDS = new Set(['body', 'prompt'])
+const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/
+
+class Refusal extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string
+  ) {
+    super(code)
+  }
+}
+
+const refuse = (status: number, code: string): never => {
+  throw new Refusal(status, code)
+}
+
+function uuidFrom(label: string): string {
+  const bytes = createHash('sha256').update(label).digest().subarray(0, 16)
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = bytes.toString('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+const messageSummary = (workspaceId: string, message: StoredMessage): MessageSummary => ({
+  artifactIds: [],
+  ...(message.bodySealed ? { bodySealed: message.bodySealed } : {}),
+  ...(message.bodyStatus ? { bodyStatus: message.bodyStatus } : {}),
+  channelId: message.channelId,
+  createdAt: message.createdAt,
+  deleted: message.deleted,
+  ...(message.deletedAt ? { deletedAt: message.deletedAt } : {}),
+  ...(message.editedAt ? { editedAt: message.editedAt } : {}),
+  id: message.id,
+  mentions: message.mentions,
+  ...(message.replyToMessageId ? { replyToMessageId: message.replyToMessageId } : {}),
+  sender: message.sender,
+  sequence: message.sequence,
+  ...(message.threadRootMessageId ? { threadRootMessageId: message.threadRootMessageId } : {}),
+  updatedAt: message.updatedAt,
+  version: message.version,
+  workspaceId,
+})
+
+const ok = (status: number, value: unknown): LocalAgentResponse => ({
+  handled: true,
+  status,
+  body: value,
+})
+
+function leadAdmission(turn: ReturnType<LocalAgentStore['leadTurn']>) {
+  return turn
+    ? {
+        leadTurn: {
+          schemaVersion: 'pi-lead-intent/v1',
+          intentId: turn.intentId,
+          messageId: turn.messageId,
+          dispatchKey: `lead-turn:${turn.intentId}`,
+          state: 'blocked',
+          reasonCode: 'ADMISSION_SERVICE_UNAVAILABLE',
+        },
+      }
+    : {}
+}
+
+export function createLocalAgent(options: LocalAgentOptions) {
+  const { store } = options
+  const now = options.now ?? (() => new Date())
+  const iso = () => now().toISOString()
+  const keys = new Map<string, Promise<ContentKey>>()
+
+  // ---- identity and content -------------------------------------------------------------------
+  const contentKey = (workspaceId: string, ckv: number) => {
+    const id = `${workspaceId}\u0000${ckv}`
+    let key = keys.get(id)
+    if (!key) {
+      key = deriveContentKey(
+        Buffer.from(options.scope().identity.contentKeySeed, 'base64url'),
+        workspaceId,
+        ckv
+      )
+      keys.set(id, key)
+    }
+    return key
+  }
+  const localWorkspace = () => options.scope().pairing.controlPlaneWorkspaceId
+  const principalId = () => options.scope().pairing.relay.principalId
+  const userId = () => principalId().replace(/^user:/, '')
+  const leadAgentId = () => uuidFrom(`octy-lead:${localWorkspace()}`)
+
+  const content = {
+    /** Seals a message field for this machine's store. */
+    async seal(
+      messageId: string,
+      field: 'body' | 'prompt',
+      text: string
+    ): Promise<SealedMessageBody> {
+      if (!SAFE_ID.test(messageId) || !MESSAGE_FIELDS.has(field)) refuse(400, 'invalid_request')
+      const binding = { workspaceId: localWorkspace(), messageId, field }
+      return {
+        ...binding,
+        ...(await sealContent(await contentKey(localWorkspace(), CKV), binding, text)),
+      }
+    },
+    async open(body: SealedMessageBody): Promise<string> {
+      if (body.workspaceId !== localWorkspace()) refuse(400, 'content_foreign')
+      const { ckv, nonce, ciphertext, ...binding } = body
+      return openContent(await contentKey(body.workspaceId, ckv), binding, {
+        ckv,
+        nonce,
+        ciphertext,
+      })
+    },
+    async sealField(messageId: string, field: string, plaintext: string): Promise<ContentSeal> {
+      return sealContent(
+        await contentKey(localWorkspace(), CKV),
+        { workspaceId: localWorkspace(), messageId, field },
+        plaintext
+      )
+    },
+    async openField(messageId: string, field: string, seal: ContentSeal): Promise<string> {
+      return openContent(
+        await contentKey(localWorkspace(), seal.ckv),
+        { workspaceId: localWorkspace(), messageId, field },
+        seal
+      )
+    },
+  }
+
+  /** The host's own content, bound to the workspace it serves (the same as ours until paired). */
+  const hostContent = (workspaceId: string) => ({
+    async sealField(messageId: string, field: string, plaintext: string): Promise<ContentSeal> {
+      return sealContent(
+        await contentKey(workspaceId, CKV),
+        { workspaceId, messageId, field },
+        plaintext
+      )
+    },
+    async openField(messageId: string, field: string, seal: ContentSeal): Promise<string> {
+      return openContent(
+        await contentKey(workspaceId, seal.ckv),
+        { workspaceId, messageId, field },
+        seal
+      )
+    },
+  })
+
+  // ---- the host -------------------------------------------------------------------------------
+  let opened: { key: string; session: Promise<LocalHostSession> } | undefined
+  async function session(): Promise<LocalHostSession> {
+    const host = options.host()
+    if (!host || !host.ready()) throw new Refusal(503, 'local_agent_unavailable')
+    const key = `${host.hostOrigin}\u0000${host.pairing.controlPlaneWorkspaceId}`
+    if (!opened || opened.key !== key) {
+      const next = openLocalHostSession(host, {
+        ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+        ...(options.now ? { now: options.now } : {}),
+        content: hostContent(host.pairing.controlPlaneWorkspaceId),
+      })
+      opened = { key, session: next }
+      next.catch(() => {
+        if (opened?.session === next) opened = undefined
+      })
+    }
+    try {
+      return await opened.session
+    } catch {
+      opened = undefined
+      throw new Refusal(503, 'local_agent_unavailable')
+    }
+  }
+
+  // ---- projections ----------------------------------------------------------------------------
+  const leadAgent = (workspaceId: string): AgentSummary => ({
+    isWorkspaceLead: true,
+    id: leadAgentId(),
+    name: 'Octy',
+    lifecycleState: 'active',
+    presentationMetadata: {},
+    profile: {
+      id: DEVICE_LEAD_PROFILE_PIN.profileId,
+      state: 'available',
+      version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+      revision: 1,
+      checkedAt: iso(),
+    },
+    revision: 1,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    workspaceId,
+  })
+
+  const channelSummary = (workspaceId: string, channel: StoredChannel): ChannelSummary => ({
+    ...(channel.agentId ? { agentId: channel.agentId } : {}),
+    createdAt: channel.createdAt,
+    id: channel.id,
+    isPrimaryProjectChannel: false,
+    kind: channel.kind,
+    lifecycleState: channel.lifecycleState,
+    participants: [
+      { kind: 'user', userId: userId() },
+      ...(channel.agentId ? [{ kind: 'agent' as const, agentId: channel.agentId }] : []),
+    ],
+    sortOrder: channel.sortOrder,
+    title: channel.title,
+    updatedAt: channel.updatedAt,
+    version: channel.version,
+    visibility: channel.visibility,
+    workspaceId,
+  })
+
+  function readStateSummary(workspaceId: string, channel: StoredChannel): ChannelReadStateSummary {
+    const state = store.readState(channel.id)
+    const latest = store.latestSequence(channel.id)
+    const { messages } = store.listMessages(channel.id, {
+      afterSequence: state.lastReadSequence,
+      limit: 100,
+    })
+    const unread = messages.filter(
+      (message) => !message.deleted && message.sender.kind !== 'user'
+    ).length
+    return {
+      channelId: channel.id,
+      lastReadSequence: state.lastReadSequence,
+      ...(latest > 0 ? { latestActivityAt: channel.updatedAt } : {}),
+      latestTopLevelSequence: latest,
+      manuallyUnread: state.manuallyUnread,
+      ...(state.readAt ? { readAt: state.readAt } : {}),
+      threadUnreadCount: 0,
+      threads: [],
+      topLevelUnreadCount: unread,
+      unread: state.manuallyUnread || unread > 0,
+      ...(state.updatedAt ? { updatedAt: state.updatedAt } : {}),
+      workspaceId,
+    }
+  }
+
+  // ---- lead turns -----------------------------------------------------------------------------
+  function turnStatus(intentId: string): Json {
+    const turn = store.leadTurn(intentId)
+    if (!turn) return refuse(404, 'not_found')
+    return turn.status
+  }
+
+  /** The intent this machine hands its own Pi host for a turn. */
+  async function relayIntent(intentId: string) {
+    const turn = store.leadTurn(intentId)
+    if (!turn) return refuse(404, 'not_found')
+    const message = store.message(turn.messageId)
+    const channel = store.channel(turn.channelId)
+    if (!message?.bodySealed || !channel) return refuse(404, 'not_found')
+    const host = await session()
+    const admitted = Date.parse(turn.admittedAt)
+    const expiresAt = new Date(admitted + INTENT_LIFETIME_MS)
+    if (expiresAt.getTime() <= now().getTime()) return refuse(410, 'intent_expired')
+    // The host opens the prompt under the workspace it serves. When that is not this machine's own
+    // (a signed-in pairing), the prompt is opened here and sealed again for it.
+    const { ckv, nonce, ciphertext } = message.bodySealed
+    const sealedPrompt =
+      host.workspaceId === localWorkspace()
+        ? { ckv, nonce, ciphertext }
+        : await hostContent(host.workspaceId).sealField(
+            message.id,
+            'prompt',
+            await content.open(message.bodySealed)
+          )
+    const requested = turn.requested ?? {}
+    const requestedModelSelections = requested.requestedModelSelections
+    const digest = createHash('sha256')
+      .update(
+        JSON.stringify([channel.id, channel.version, message.id, message.version, host.principalId])
+      )
+      .digest('hex')
+    const intent: RelayLeadIntent = {
+      schemaVersion: 'pi-lead-intent/v1',
+      intentId,
+      workspaceId: host.workspaceId,
+      projectId: null,
+      messageRef: `message:${message.id}`,
+      authorityRevision: channel.version,
+      principalRef: host.principalId,
+      canonicalActorPrincipalId: host.principalId,
+      scopeRef: `adea-product:sha256:${digest}`,
+      expiresAt: expiresAt.toISOString(),
+      sealedPrompt,
+      profileId: DEVICE_LEAD_PROFILE_PIN.profileId,
+      profileVersion: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+      profileRevision: 1,
+      ...(requestedModelSelections ? { requestedModelSelections } : {}),
+      decisionMode: requestedModelSelections ? 'customize' : 'auto',
+    }
+    return { intent, admittedAt: turn.admittedAt }
+  }
+
+  /** Stores the host's sealed answer as the agent's message, sealed under this machine's key. */
+  async function publishAnswer(
+    turn: NonNullable<ReturnType<LocalAgentStore['leadTurn']>>,
+    seal: Readonly<{ ckv: number; nonce: string; ciphertext: string }>,
+    hostWorkspaceId: string
+  ): Promise<string> {
+    const promptId = turn.messageId
+    let bodySealed: SealedMessageBody
+    if (hostWorkspaceId === localWorkspace())
+      bodySealed = { workspaceId: hostWorkspaceId, messageId: promptId, field: 'answer', ...seal }
+    else {
+      const text = await hostContent(hostWorkspaceId).openField(promptId, 'answer', seal)
+      const sealed = await sealContent(
+        await contentKey(localWorkspace(), CKV),
+        { workspaceId: localWorkspace(), messageId: promptId, field: 'answer' },
+        text
+      )
+      bodySealed = {
+        workspaceId: localWorkspace(),
+        messageId: promptId,
+        field: 'answer',
+        ...sealed,
+      }
+    }
+    const message = store.appendMessage({
+      id: crypto.randomUUID(),
+      channelId: turn.channelId,
+      sender: { kind: 'agent', agentId: leadAgentId() },
+      bodySealed,
+      bodyStatus: null,
+      mentions: [],
+      replyToMessageId: null,
+      threadRootMessageId: null,
+      createdAt: iso(),
+      updatedAt: iso(),
+      idempotencyKey: `answer:${turn.intentId}`,
+    })
+    return message.id
+  }
+
+  /** Applies one step's answers to the turn, the way the hosted record does for a signed-in session. */
+  async function recordStep(intentId: string, step: string, body: unknown) {
+    const turn = store.leadTurn(intentId)
+    if (!turn) return refuse(404, 'not_found')
+    const answers = (
+      isRecord(body) && Array.isArray(body.answers) ? body.answers : []
+    ) as RelayLeadAnswer[]
+    const host = options.host()
+    // A finished answer is published once; the sealed text is stored before the state says so.
+    let publishing: Promise<string> | undefined
+    const next = recordLeadStep(
+      step as Parameters<typeof recordLeadStep>[0],
+      turn.status as never,
+      answers,
+      {
+        now: iso,
+        publish: (seal) => {
+          const existing = store.message(`answer:${intentId}`)
+          if (existing) return existing.id
+          publishing = publishAnswer(
+            turn,
+            seal,
+            host?.pairing.controlPlaneWorkspaceId ?? localWorkspace()
+          )
+          return `pending:${intentId}`
+        },
+      }
+    )
+    let status = next as Json
+    if (publishing) {
+      try {
+        status = { ...status, publishedMessageId: await publishing }
+      } catch {
+        const { publishedMessageId: _pending, ...rest } = status
+        status = { ...rest, availability: 'unavailable', reasonCode: 'PUBLICATION_WITHHELD' }
+      }
+    }
+    store.saveLeadTurnStatus(intentId, status)
+    switch (step) {
+      case 'progress':
+        return {
+          leadTurn: status,
+          ...progressOf(
+            answers,
+            isRecord(body) && typeof body.afterSequence === 'number' ? body.afterSequence : 0
+          ),
+        }
+      case 'children':
+        return { leadTurn: status, childObservations: childrenOf(answers) }
+      case 'child-target':
+        return {
+          leadTurn: status,
+          childTarget: { availability: 'unavailable', reasonCode: 'UNAVAILABLE' },
+        }
+      case 'child-cancel':
+        return {
+          leadTurn: status,
+          childCancel: { availability: 'unavailable', reasonCode: 'OUTCOME_UNKNOWN' },
+        }
+      case 'child-publication':
+        return { published: 0 }
+      default:
+        return { leadTurn: status }
+    }
+  }
+
+  /** The turn driver the client calls, run against this store and this machine's host. */
+  let turnDriver:
+    | { lead: LocalHostSession['lead']; turns: ReturnType<typeof createRelayLeadTurn> }
+    | undefined
+  async function turns() {
+    const host = await session()
+    if (turnDriver?.lead !== host.lead)
+      turnDriver = {
+        lead: host.lead,
+        turns: createRelayLeadTurn({
+          workspaceId: LOCAL_WORKSPACE,
+          lead: host.lead,
+          now,
+          request: async <T>(path: string, init: RequestInit): Promise<T> => {
+            const answer = await route({
+              method: init.method ?? 'GET',
+              path,
+              ...(typeof init.body === 'string' ? { body: JSON.parse(init.body) as unknown } : {}),
+            })
+            if (!answer.handled || answer.status >= 400) throw new Error('LOCAL_TURN_RECORD_FAILED')
+            return answer.body as T
+          },
+        }),
+      }
+    return turnDriver.turns
+  }
+
+  // ---- routes ---------------------------------------------------------------------------------
+  const WORKSPACE_PATH = /^\/v1\/workspaces\/([^/]+)\/(.*)$/
+
+  async function route(request: LocalAgentRequest): Promise<LocalAgentResponse> {
+    const url = new URL(request.path, 'http://local.invalid')
+    const match = WORKSPACE_PATH.exec(url.pathname)
+    if (!match) return { handled: false }
+    const workspaceId = decodeURIComponent(match[1]!)
+    const segments = match[2]!.split('/').map(decodeURIComponent)
+    const method = request.method.toUpperCase()
+    const body = request.body
+    const [head, second, third, fourth] = segments
+
+    try {
+      // agents
+      if (head === 'agents') {
+        if (segments.length === 1 && method === 'GET') return ok(200, [leadAgent(workspaceId)])
+        if (second === 'lead' && segments.length === 2)
+          return method === 'GET' || method === 'POST'
+            ? ok(200, { lead: leadAgent(workspaceId) })
+            : ok(405, { code: 'method_not_allowed' })
+        if (second === leadAgentId() && segments.length === 2 && method === 'GET')
+          return ok(200, { agent: leadAgent(workspaceId) })
+        return { handled: false }
+      }
+
+      // channels
+      if (head === 'channels') {
+        if (segments.length === 1 && method === 'GET')
+          return ok(
+            200,
+            store.listChannels().map((channel) => channelSummary(workspaceId, channel))
+          )
+        if (segments.length === 1 && method === 'POST') {
+          const input = isRecord(body) ? body : {}
+          const key = request.headers?.['idempotency-key'] ?? request.headers?.['Idempotency-Key']
+          if (input.kind !== 'direct_agent' || input.agentId !== leadAgentId())
+            return { handled: false }
+          const existing = key && input.mode !== 'new_topic' ? store.channelByKey(key) : undefined
+          if (existing) return ok(200, { channel: channelSummary(workspaceId, existing) })
+          if (key && store.channelByKey(key))
+            return ok(200, { channel: channelSummary(workspaceId, store.channelByKey(key)!) })
+          const stamp = iso()
+          const created = store.insertChannel({
+            id: crypto.randomUUID(),
+            kind: 'direct_agent',
+            title:
+              typeof input.title === 'string' && input.title
+                ? input.title.slice(0, 200)
+                : 'Direct conversation',
+            agentId: leadAgentId(),
+            version: 1,
+            lifecycleState: 'active',
+            visibility: 'participants',
+            sortOrder: store.listChannels().length,
+            createdAt: stamp,
+            updatedAt: stamp,
+            idempotencyKey: key ?? null,
+          })
+          return ok(201, { channel: channelSummary(workspaceId, created) })
+        }
+        const channel = second ? store.channel(second) : undefined
+        if (!second || !channel) return second ? ok(404, { code: 'not_found' }) : { handled: false }
+        if (segments.length === 2) {
+          if (method === 'GET') return ok(200, { channel: channelSummary(workspaceId, channel) })
+          if (method === 'PATCH' || method === 'DELETE') {
+            const expected = Number(request.headers?.['if-match'] ?? request.headers?.['If-Match'])
+            if (!Number.isSafeInteger(expected)) return ok(428, { code: 'precondition_required' })
+            const input = isRecord(body) ? body : {}
+            const updated = store.updateChannel(
+              channel.id,
+              expected,
+              method === 'DELETE'
+                ? { lifecycleState: 'archived' }
+                : {
+                    ...(typeof input.title === 'string' && input.title.trim()
+                      ? { title: input.title.trim().slice(0, 200) }
+                      : {}),
+                    ...(input.visibility === 'workspace' || input.visibility === 'participants'
+                      ? { visibility: input.visibility }
+                      : {}),
+                  },
+              iso()
+            )
+            return ok(200, { channel: channelSummary(workspaceId, updated) })
+          }
+        }
+        if (third === 'messages' && segments.length === 3) {
+          if (method === 'GET') {
+            const number = (name: string) =>
+              url.searchParams.has(name) ? Number(url.searchParams.get(name)) : undefined
+            const limit = Math.min(
+              Math.max(Number(url.searchParams.get('limit') ?? 50) || 50, 1),
+              100
+            )
+            const afterSequence = number('afterSequence')
+            const beforeSequence = number('beforeSequence')
+            const thread = url.searchParams.get('threadRootMessageId') ?? undefined
+            const page = store.listMessages(channel.id, {
+              ...(afterSequence === undefined ? {} : { afterSequence }),
+              ...(beforeSequence === undefined ? {} : { beforeSequence }),
+              ...(url.searchParams.get('tail') === 'true' ? { tail: true } : {}),
+              ...(thread ? { threadRootMessageId: thread } : {}),
+              limit,
+            })
+            const first = page.messages[0]
+            const last = page.messages.at(-1)
+            const backward = beforeSequence !== undefined || url.searchParams.get('tail') === 'true'
+            return ok(200, {
+              messages: page.messages.map((message) => messageSummary(workspaceId, message)),
+              ...(page.more && !backward && last ? { nextAfterSequence: last.sequence } : {}),
+              ...(page.more && backward && first ? { nextBeforeSequence: first.sequence } : {}),
+            })
+          }
+          if (method === 'POST') return ok(...(await postMessage(workspaceId, channel, request)))
+        }
+        if (third === 'lead-turn' && method === 'GET') {
+          const [latest] = store.channelLeadTurns(channel.id, 1)
+          return ok(200, { leadTurn: latest?.status ?? null })
+        }
+        if (third === 'lead-turns' && method === 'GET') {
+          const limit = Math.min(
+            Math.max(Number(url.searchParams.get('limit') ?? 20) || 20, 1),
+            100
+          )
+          return ok(200, {
+            leadTurns: store.channelLeadTurns(channel.id, limit).map((turn) => turn.status),
+          })
+        }
+        return { handled: false }
+      }
+
+      // messages
+      if (head === 'messages' && second && segments.length === 2) {
+        const message = store.message(second)
+        if (!message) return ok(404, { code: 'not_found' })
+        if (method === 'GET') return ok(200, { message: messageSummary(workspaceId, message) })
+        const expected = Number(request.headers?.['if-match'] ?? request.headers?.['If-Match'])
+        if (!Number.isSafeInteger(expected)) return ok(428, { code: 'precondition_required' })
+        if (method === 'DELETE')
+          return ok(200, {
+            message: messageSummary(workspaceId, store.deleteMessage(message.id, expected, iso())),
+          })
+        if (method === 'PATCH') {
+          const sealed = isRecord(body) ? body.bodySealed : undefined
+          if (!isSealedFor(sealed, message.id, 'body')) return ok(400, { code: 'invalid_request' })
+          return ok(200, {
+            message: messageSummary(
+              workspaceId,
+              store.editMessage(message.id, expected, sealed, iso())
+            ),
+          })
+        }
+        return { handled: false }
+      }
+
+      // read state
+      if (head === 'read-state') {
+        if (segments.length === 1 && method === 'GET') return ok(200, readStates(workspaceId))
+        if (segments.length === 1 && method === 'POST') {
+          const stamp = iso()
+          for (const channel of store.listChannels())
+            store.saveReadState({
+              channelId: channel.id,
+              lastReadSequence: store.latestSequence(channel.id),
+              manuallyUnread: false,
+              readAt: stamp,
+              updatedAt: stamp,
+            })
+          return ok(200, readStates(workspaceId))
+        }
+        if (second === 'channels' && third && method === 'POST') {
+          const channel = store.channel(third)
+          if (!channel) return ok(404, { code: 'not_found' })
+          const input = isRecord(body) ? body : {}
+          const stamp = iso()
+          const latest = store.latestSequence(channel.id)
+          store.saveReadState(
+            input.action === 'unread'
+              ? {
+                  channelId: channel.id,
+                  lastReadSequence: Math.min(
+                    typeof input.lastReadSequence === 'number'
+                      ? input.lastReadSequence
+                      : Math.max(latest - 1, 0),
+                    latest
+                  ),
+                  manuallyUnread: true,
+                  readAt: null,
+                  updatedAt: stamp,
+                }
+              : {
+                  channelId: channel.id,
+                  lastReadSequence: Math.min(
+                    typeof input.lastReadSequence === 'number' ? input.lastReadSequence : latest,
+                    latest
+                  ),
+                  manuallyUnread: false,
+                  readAt: stamp,
+                  updatedAt: stamp,
+                }
+          )
+          return ok(200, readStates(workspaceId))
+        }
+        return { handled: false }
+      }
+
+      // lead turns
+      if (head === 'lead-turns' && second) {
+        if (segments.length === 2 && method === 'GET')
+          return ok(200, { leadTurn: turnStatus(second) })
+        if (third === 'relay-intent' && method === 'GET') return ok(200, await relayIntent(second))
+        if (third === 'relay' && fourth && method === 'POST')
+          return ok(200, await recordStep(second, fourth, body))
+        return { handled: false }
+      }
+    } catch (error) {
+      if (error instanceof Refusal) return ok(error.status, { code: error.code })
+      if (error instanceof LocalStoreConflict)
+        return ok(error.code === 'NOT_FOUND' ? 404 : 409, { code: error.code.toLowerCase() })
+      throw error
+    }
+    return { handled: false }
+  }
+
+  function readStates(workspaceId: string) {
+    return {
+      readState: store.listChannels().map((channel) => readStateSummary(workspaceId, channel)),
+    }
+  }
+
+  function isSealedFor(
+    value: unknown,
+    messageId: string,
+    field: string
+  ): value is SealedMessageBody {
+    return (
+      isRecord(value) &&
+      value.workspaceId === localWorkspace() &&
+      value.messageId === messageId &&
+      value.field === field &&
+      typeof value.ckv === 'number' &&
+      typeof value.nonce === 'string' &&
+      typeof value.ciphertext === 'string'
+    )
+  }
+
+  /** A person's message. Sealed bodies only: this store never holds a plaintext chat body. */
+  async function postMessage(
+    workspaceId: string,
+    channel: StoredChannel,
+    request: LocalAgentRequest
+  ): Promise<[number, unknown]> {
+    const input = isRecord(request.body) ? request.body : {}
+    const key = request.headers?.['idempotency-key'] ?? request.headers?.['Idempotency-Key'] ?? null
+    if (key) {
+      const existing = store.messageByKey(channel.id, key)
+      if (existing)
+        return [
+          200,
+          {
+            message: messageSummary(workspaceId, existing),
+            ...leadAdmission(store.leadTurnForMessage(existing.id)),
+          },
+        ]
+    }
+    const messageId = typeof input.messageId === 'string' ? input.messageId : undefined
+    const leadTurn = input.leadTurn === true
+    if (!messageId || !SAFE_ID.test(messageId) || store.message(messageId))
+      return [400, { code: 'invalid_request' }]
+    if (!isSealedFor(input.bodySealed, messageId, leadTurn ? 'prompt' : 'body'))
+      return [400, { code: 'body_must_be_sealed' }]
+    if (leadTurn && channel.kind !== 'direct_agent') return [400, { code: 'invalid_request' }]
+    const stamp = iso()
+    const message = store.appendMessage({
+      id: messageId,
+      channelId: channel.id,
+      sender: { kind: 'user', userId: userId() },
+      bodySealed: input.bodySealed,
+      bodyStatus: null,
+      mentions: [],
+      replyToMessageId: typeof input.replyToMessageId === 'string' ? input.replyToMessageId : null,
+      threadRootMessageId:
+        typeof input.threadRootMessageId === 'string' ? input.threadRootMessageId : null,
+      createdAt: stamp,
+      updatedAt: stamp,
+      idempotencyKey: key,
+    })
+    let turn: ReturnType<LocalAgentStore['leadTurn']>
+    if (leadTurn) {
+      const status = {
+        schemaVersion: 'adea-lead-turn/v1',
+        intentId: message.id,
+        messageId: message.id,
+        state: 'blocked',
+        availability: 'available',
+      }
+      turn = store.insertLeadTurn({
+        intentId: message.id,
+        channelId: channel.id,
+        messageId: message.id,
+        status,
+        requested: isRecord(input.requestedModelSelections)
+          ? { requestedModelSelections: input.requestedModelSelections }
+          : null,
+        admittedAt: stamp,
+      })
+    }
+    return [201, { message: messageSummary(workspaceId, message), ...leadAdmission(turn) }]
+  }
+
+  // ---- the machine drivers --------------------------------------------------------------------
+  const models = new Map<string, Promise<ReturnType<typeof createRelayModelConnections>>>()
+  async function modelConnections(workspaceId: string) {
+    const host = await session()
+    const key = `${workspaceId}\u0000${host.workspaceId}`
+    let client = models.get(key)
+    if (!client) {
+      client = Promise.resolve(
+        createRelayModelConnections({
+          call: host.call,
+          workspaceId: host.workspaceId,
+          adeaWorkspaceId: workspaceId,
+          canManage: true,
+        })
+      )
+      models.set(key, client)
+    }
+    return client
+  }
+
+  /** Calls one method of a machine driver by name, for the bridge. */
+  async function invoke(area: 'turns' | 'events' | 'models', method: string, args: unknown[]) {
+    if (area === 'turns') {
+      // Nothing queues on this machine: a turn runs now or says why it cannot.
+      if (method === 'queued') return false
+      const driver = (await turns()) as unknown as Record<string, (...input: unknown[]) => unknown>
+      if (typeof driver[method] !== 'function') throw new Refusal(400, 'invalid_request')
+      return driver[method]!(...args)
+    }
+    if (area === 'events') {
+      const host = await session()
+      const lead = host.lead as unknown as Record<string, (...input: unknown[]) => unknown>
+      if (!['leadTurnEvents', 'answerQuestion', 'answerApproval'].includes(method))
+        throw new Refusal(400, 'invalid_request')
+      return lead[method]!(...args)
+    }
+    const [workspaceId, ...rest] = args
+    if (typeof workspaceId !== 'string') throw new Refusal(400, 'invalid_request')
+    const client = (await modelConnections(workspaceId)) as unknown as Record<
+      string,
+      (...input: unknown[]) => unknown
+    >
+    if (typeof client[method] !== 'function') throw new Refusal(400, 'invalid_request')
+    return client[method]!(workspaceId, ...rest)
+  }
+
+  return {
+    request: route,
+    content,
+    invoke,
+    /** Whether this machine's agent can take a turn now: its host is up. */
+    available: () => Boolean(options.host()?.ready()),
+    localWorkspaceId: localWorkspace,
+  }
+}
+
+export type LocalAgent = ReturnType<typeof createLocalAgent>

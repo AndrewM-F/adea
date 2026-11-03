@@ -1,0 +1,51 @@
+// Wires this machine's conversation store to its device identity and its running Pi host.
+import { join } from 'node:path'
+
+import type { VaultKeyStore } from '../dev-runtime/vault'
+import { derivePiDeviceIdentity, loadPiDeviceSeed } from '../pi-device/identity'
+import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
+import type { LocalHostTarget } from './host-session'
+import { createLocalAgent, type LocalContentScope } from './service'
+import { openLocalAgentStore, type LocalAgentStore } from './store'
+
+export { createLocalAgent, type LocalAgent } from './service'
+
+/** Where the personal workspace's conversations live on this machine. */
+export const localAgentStorePath = (dataDir: string) =>
+  join(dataDir, 'local-agent', 'conversations.sqlite')
+
+/**
+ * The conversation store of this machine's Agent view. The seal scope comes from the device seed
+ * alone, so conversations open the same whether the Pi host runs on the device-local pairing or on
+ * a signed-in one, and whether or not it is up yet.
+ */
+export function createDeviceLocalAgent(
+  options: Readonly<{
+    dataDir: string
+    credentialStore: VaultKeyStore
+    host: () => (LocalHostTarget & Readonly<{ ready(): boolean }>) | undefined
+    storePath?: string
+  }>
+) {
+  let scope: LocalContentScope | undefined
+  let opened: LocalAgentStore | undefined
+  // Opened on first use, so a store that cannot open never stops the app from starting.
+  const store = new Proxy({} as LocalAgentStore, {
+    get(_target, key) {
+      opened ??= openLocalAgentStore(options.storePath ?? localAgentStorePath(options.dataDir))
+      return Reflect.get(opened, key, opened)
+    },
+  })
+  return createLocalAgent({
+    store,
+    scope: () => {
+      if (!scope) {
+        const seed = loadPiDeviceSeed(options.credentialStore)
+        const identity = derivePiDeviceIdentity(seed)
+        scope = { identity, pairing: deriveLocalPiDevicePairing(seed, identity) }
+      }
+      return scope
+    },
+    host: options.host,
+  })
+}

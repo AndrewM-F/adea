@@ -113,6 +113,19 @@ and no synced folder. Signing in and pairing successfully replaces it with the h
 adds the relay; a refused, revoked or unreachable pairing, or a relay primary key that changed,
 leaves the device-local host running.
 
+The Agent view's conversations follow it too. With no signed-in session the renderer registers
+this machine as the workspace's conversation server (`client.useLocalAgent`, fed by the
+`local_agent_request`, `local_agent_content`, `local_agent_invoke` and `local_agent_state`
+commands): channels, messages and read state live in a sealed SQLite store under
+`<dataDir>/local-agent/` (`local-agent/store.ts`), every body is sealed under a key derived from
+the device seed and never stored as plaintext, and a Direct Octy turn runs on the device's own Pi
+host. The shell signs those commands with the device key it already holds and posts them to the
+host's `/v1/relay/envelopes` in-process (`local-agent/host-session.ts`), so the host verifies
+them against the keyring the primary key signed exactly as it does a phone's. Nothing in this path
+needs an Adea account or the network. A signed-in session keeps using the hosted workspace and the
+relay for phone and browser access. Not served locally yet: lead approvals, child agents,
+workspace search, and import or mirror of conversations that already live on Adea.
+
 Desktop startup always bootstraps the device's guest workspace first and never
 opens account sign-in or displays a sign-in action as a recovery gate. If the
 workspace service is unavailable, startup opens the shell's device-local Home
@@ -367,6 +380,12 @@ boundary test bundles the real shell notification entry to check that graph.
 
 ## Pinned by
 
+- `apps/desktop/tests/local-agent.test.ts`: the local store and routes (sealed-only bodies,
+  idempotent creates and posts, restart keeps conversations), the lead recorder, and the
+  `local_agent_*` bridge commands.
+- `packages/api-client/tests/unit/local-agent.test.ts` and
+  `packages/workspace-ui/tests/unit/machine-connection.test.ts`: the client asks the machine first,
+  leaves what it does not own to Adea, and registers the local drivers with no account or relay.
 - `packages/auth/tests/unit`: origin allowlist, callback replay and credential
   rejection, single-use callback, vault validation for all three entries.
 - `apps/desktop/tests/desktop-auth-store.test.ts`: validation on read and write,

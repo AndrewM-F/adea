@@ -93,6 +93,7 @@ import {
 import { reconcileSupervisionAtBoot } from './boot-supervision'
 import { createAppCoreHost } from '../herdr-core'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
+import { createDeviceLocalAgent } from '../local-agent'
 import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
 import { createDeviceSyncSettings } from '../device-sync-settings'
 import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
@@ -353,8 +354,16 @@ const cortanaAddOn = createCortanaAddOnHost({
   appVersion: APP_VERSION,
   port: CORTANA_ADD_ON_DEFAULT_PORT,
 })
+// This machine's own conversations (local-agent/): the personal workspace's Agent view needs no
+// account. `piDevice` is declared below; the host is only read once a command runs.
+const localAgent = createDeviceLocalAgent({
+  dataDir: DATA_DIR,
+  credentialStore,
+  host: () => piDevice.localHost(),
+})
 const baseInvoke = createCommandSurface(DATA_DIR, {
   appVersion: APP_VERSION,
+  localAgent,
   relayApprovals,
   piSpend: { alert: () => piDevice.spendAlert() },
   cortana: cortanaAddOn,
