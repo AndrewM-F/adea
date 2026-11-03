@@ -1024,6 +1024,53 @@ describe('ChatConversationModel', () => {
     })
   })
 
+  test('with no input transport a message joins the follow-up queue and is delivered when the harness is ready', async () => {
+    const live = session({ archived: false, generation: 2, lifecycle: 'active' })
+    const operations: string[] = []
+    const bodies: Record<string, unknown>[] = []
+    let delivery: 'ready' | 'busy' = 'ready'
+    const snapshot = (version: number, items: unknown[] = []) => ({
+      schemaVersion: 1,
+      runtimeSessionId: live.id,
+      generation: 2,
+      version,
+      delivery,
+      items,
+    })
+    const service = fakeService(async (command) => {
+      const hierarchy = hierarchyReply(command.operation)
+      if (hierarchy) return hierarchy
+      operations.push(command.operation)
+      if (command.operation === 'dev.session.list')
+        return ok(command.operation, { items: [live], observedAt: '2026-09-22T10:00:00Z' })
+      if (command.operation === 'dev.session.followUps') {
+        bodies.push(command.body)
+        const action = command.body.action
+        if (action === 'read') return ok(command.operation, snapshot(3))
+        if (action === 'enqueue')
+          return ok(
+            command.operation,
+            snapshot(4, [
+              { id: command.body.messageId, text: command.body.text, bytes: 5, state: 'queued' },
+            ])
+          )
+        return ok(command.operation, snapshot(5))
+      }
+      throw new Error(`unexpected ${command.operation}`)
+    })
+    const model = createChatConversationModel(service, SCOPE)
+    await model.attach(live.id)
+    await model.send(live.id, '  hello  ')
+    expect(bodies.map((body) => body.action)).toEqual(['read', 'enqueue', 'deliver'])
+    expect(bodies[1]).toMatchObject({ expectedVersion: 3, text: 'hello' })
+    expect(bodies[2]).toMatchObject({ expectedVersion: 4 })
+    // While the harness is busy the message waits in the queue.
+    delivery = 'busy'
+    bodies.length = 0
+    await model.send(live.id, 'later')
+    expect(bodies.map((body) => body.action)).toEqual(['read', 'enqueue'])
+  })
+
   test('runtime event stream returns credit even when replay arrives during attach', async () => {
     const current = session()
     const firstEvent = event({ seq: '0' })

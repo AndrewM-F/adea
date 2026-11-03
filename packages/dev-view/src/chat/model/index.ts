@@ -20,7 +20,6 @@ import type {
   ChatConversation,
   ChatConversationProjection,
   ChatConversationStatus,
-  ChatInputTransport,
   ChatProjectProjection,
   ConversationCreateInput,
   ConversationModelOptions,
@@ -602,6 +601,7 @@ export function createChatConversationModel(
     await executeChatCommand(service, command)
     return refresh(runtimeSessionId)
   }
+  const followUps = createFollowUpQueuePort(service, scope, { now, randomId })
   const send = async (runtimeSessionId: string, text: string): Promise<void> => {
     const conversation = requireConversation(runtimeSessionId)
     if (conversation.archived || !['active', 'ready'].includes(conversation.status))
@@ -610,16 +610,27 @@ export function createChatConversationModel(
         retryable: false,
         message: 'Chat input is unavailable for this session state.',
       })
-    const sendInput: ChatInputTransport | undefined = options.sendInput
-    if (!sendInput)
-      throw new ChatRuntimeError({
-        code: 'capability_unavailable',
-        retryable: false,
-        message: 'Chat input transport is unavailable.',
-      })
-    await sendInput(
-      makeChatUserInput({ runtimeSessionId, generation: conversation.generation, text, now })
-    )
+    const input = makeChatUserInput({
+      runtimeSessionId,
+      generation: conversation.generation,
+      text,
+      now,
+    })
+    if (options.sendInput) {
+      await options.sendInput(input)
+      return
+    }
+    // No dedicated input transport: a message joins the session's follow-up queue and is handed
+    // over as soon as the harness is waiting for it; while it is busy the message stays queued.
+    const identity = { runtimeSessionId, generation: conversation.generation }
+    const queued = await followUps.read(identity)
+    const enqueued = await followUps.enqueue(identity, {
+      expectedVersion: queued.version,
+      messageId: `msg-${randomId()}`.replace(/[^\x21-\x7e]/g, '-').slice(0, 128),
+      text: input.text,
+    })
+    if (enqueued.delivery === 'ready')
+      await followUps.deliver(identity, { expectedVersion: enqueued.version })
   }
   const openTranscript = async (
     runtimeSessionId: string,
@@ -751,10 +762,7 @@ export function createChatConversationModel(
     archive,
     unarchive,
     send,
-    followUps: createFollowUpQueuePort(service, scope, {
-      now,
-      randomId,
-    }),
+    followUps,
     checkpointRestore: createCheckpointRestorePort(service, scope, { now, randomId }),
     attachments: createAttachmentPort(service, scope, { now, randomId }),
     openTranscript,
