@@ -644,7 +644,7 @@ test('settings notes keep the shared palette and sized marks', async ({ page }) 
   // page's `alert` count.
   const panelLocator = settingsPanel(page, 'Input & notifications')
   const noteLocator = panelLocator.getByRole('note').filter({
-    hasText: 'Notification clicks will use canonical Project',
+    hasText: 'Notifications are not delivered yet',
   })
   await expect(noteLocator).toBeVisible()
   await expect(noteLocator).toHaveAttribute('data-slot', 'alert')

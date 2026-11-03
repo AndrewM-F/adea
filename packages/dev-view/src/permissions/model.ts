@@ -81,7 +81,7 @@ export const PERMISSION_ROWS: readonly PermissionRowMeta[] = Object.freeze([
     id: 'automation_apple_events',
     title: 'Automation (Apple Events)',
     purpose:
-      'Lets Dev Runtime scripts control local apps (checked against Finder; macOS grants per target).',
+      'Lets Adea scripts control other apps on this Mac (checked against Finder; macOS grants this per app).',
     consequence: 'Scripts cannot control local apps with Apple Events.',
   },
   {
@@ -93,7 +93,8 @@ export const PERMISSION_ROWS: readonly PermissionRowMeta[] = Object.freeze([
 ] satisfies readonly PermissionRowMeta[])
 
 const UNAVAILABLE_HINTS: Readonly<Record<MacPermissionUnavailableReason, string>> = Object.freeze({
-  capability_unavailable: 'This lane has no probe for this permission — verify in System Settings.',
+  capability_unavailable:
+    'Adea cannot check this permission itself. Open System Settings to confirm it.',
   unsupported_platform: 'Not applicable: this host is not macOS.',
 })
 

@@ -85,7 +85,7 @@ describe('permissions page model', () => {
     )
     expect(unprobed.tone).toBe('unknown')
     expect(unprobed.label).toBe('Cannot check')
-    expect(unprobed.hint).toContain('no probe')
+    expect(unprobed.hint).toContain('cannot check')
 
     expect(
       presentPermission(report('microphone', 'unavailable', 'unsupported_platform')).hint

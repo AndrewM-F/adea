@@ -426,7 +426,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           {(notification) => (
             <SettingsRow
               label={notification.label}
-              description="Save the preference now; live event delivery arrives with M3."
+              description="Saved on this device. Notifications are not delivered yet, so this has no effect for now."
             >
               <Switch
                 checked={preferences()[notification.key]}
@@ -439,8 +439,8 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         </For>
         <Alert role="note" class="mt-4" icon={<Bell aria-hidden="true" />}>
           <AlertDescription>
-            Notification clicks will use canonical Project, Channel, Message, and Task identities
-            when live events are wired in M3.
+            Notifications are not delivered yet. Your choices are saved and will apply when they
+            are.
           </AlertDescription>
         </Alert>
       </Show>
@@ -457,7 +457,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         />
         <SettingsRow
           label="Private notification previews"
-          description="Off by default. Enabling is explicit authorization to show private plaintext in desktop notification previews once M3 delivery exists."
+          description="Off by default. When notifications are delivered, turning this on lets desktop previews show the text of private messages."
         >
           <Switch
             checked={preferences().privateNotificationPreviews}
@@ -480,8 +480,8 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           when={props.agents.length}
           fallback={
             <SettingsRow
-              label="No AgentProfile descriptors"
-              description="Create an Agent to establish an authoritative profile reference."
+              label="No agents yet"
+              description="Create an agent to see its profile here."
             />
           }
         >
@@ -489,7 +489,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             {(entry) => (
               <SettingsRow
                 label={`${entry.item().profile.id} v${entry.item().profile.version}`}
-                description={`AgentProfile reference for ${entry.item().name}; execution availability is not implied.`}
+                description={`Profile for ${entry.item().name}. Listing it here does not mean it can run on this device.`}
               />
             )}
           </For>
@@ -505,7 +505,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         </Show>
         <SettingsRow
           label="Plugin runtime connections"
-          description="Manage enabled plugins from the global Plugins menu. Runtime credentials and execution remain unavailable until an authoritative Control Plane provider is connected."
+          description="Turn plugins on or off from the Plugins menu. Their credentials and runs are not available here yet."
         />
       </Show>
       <Show when={props.section === 'permissions'}>

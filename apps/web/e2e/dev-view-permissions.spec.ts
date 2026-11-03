@@ -116,7 +116,7 @@ test('the permissions section is reachable and states typed statuses, never gues
   await expect(statuses.first()).toBeVisible()
   expect(await statuses.count()).toBeGreaterThan(1)
   await expect(pane.getByText('Cannot check').first()).toBeVisible()
-  await expect(pane.getByText(/no probe for this permission/i).first()).toBeVisible()
+  await expect(pane.getByText(/cannot check this permission itself/i).first()).toBeVisible()
 })
 
 test('every permission row offers the System Settings affordance', async ({ page }) => {

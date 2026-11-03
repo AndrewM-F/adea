@@ -44,13 +44,12 @@ const sectionDescriptions: Record<
   string
 > = {
   account: 'Session and installed product information.',
-  agents: 'Durable identity and explicit profile references.',
-  'input-notifications': 'Desktop dictation and bounded notification preferences.',
-  'privacy-data':
-    'Understand what this device can access without exposing cryptographic internals.',
+  agents: 'How agent sessions open on this device, and your agents.',
+  'input-notifications': 'Dictation, background music and notification preferences.',
+  'privacy-data': 'What this device can read, and what never leaves it.',
   'device-sync':
     'Keep your files reachable from your other devices, the web and your phone, even when this computer is off.',
-  integrations: 'Control Plane-owned descriptors, not a second plugin system.',
+  integrations: 'Agent profiles and the capabilities this device offers.',
   permissions: 'macOS capabilities this app is granted, with the system panes that control them.',
   workspaces: 'Pick the workspace you are working in, add another, or open one to customize it.',
 }
