@@ -14,9 +14,9 @@ async function mount(page: Page) {
   )
   await page.goto(WORKSPACE_LEAD_SETUP_HARNESS_PATH)
   await page.addScriptTag({ type: 'module', content: workspaceLeadSetupHarnessModuleSource() })
-  await expect(page.getByLabel('Workspace lead').getByRole('status').first()).toBeVisible({
-    timeout: 30_000,
-  })
+  // The first load must settle before a test switches workspaces: switching while it is still
+  // in flight races a cold dev server and reads the wrong workspace's state.
+  await expect(page.getByTestId('lead-setup-state')).toBeVisible({ timeout: 30_000 })
   return pageErrors
 }
 

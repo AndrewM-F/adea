@@ -198,6 +198,19 @@ const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<
 }
 
 const client = new AgentHqApiClient({ baseUrl: '/api', fetchImpl: fakeFetch as typeof fetch })
+// Model metadata is read from the workspace's own machine, not through the lead routes, so each
+// fixture workspace answers those reads from its inventory and defaults.
+const unused = () => Promise.reject(new Error('not used by the lead setup harness'))
+for (const [workspaceId, ws] of Object.entries(workspaces))
+  client.useMachineModelConnections(workspaceId, {
+    listModelConnections: async () => ws.inventory as never,
+    getWorkspaceModelDefaults: async () => ws.defaults as never,
+    createModelConnection: unused,
+    revokeModelConnection: unused,
+    setWorkspaceModelDefaults: unused,
+    resolveWorkspaceModelSelection: unused,
+    getModelSelectionFunding: unused,
+  })
 
 const facts: FirstRunFacts = {
   identity: 'signed_in',
