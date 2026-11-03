@@ -287,9 +287,8 @@ describe('recording a lead turn from the host answers', () => {
 })
 
 describe('the desktop bridge commands', () => {
-  test('say the local agent is unavailable and leave requests to Adea when there is none', async () => {
+  test('leave requests to Adea when there is no local agent', async () => {
     const invoke = createCommandSurface(tempDir())
-    expect(await invoke('local_agent_state')).toEqual({ ok: true, value: { available: false } })
     expect(
       await invoke('local_agent_request', { method: 'GET', path: `${base}/channels` })
     ).toEqual({ ok: true, value: { handled: false } })
@@ -323,7 +322,6 @@ describe('the desktop bridge commands', () => {
       ok: true,
       value: false,
     })
-    expect(await invoke('local_agent_state')).toMatchObject({ ok: true })
   })
 })
 

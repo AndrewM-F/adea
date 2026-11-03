@@ -21,7 +21,7 @@ function port(answer: Awaited<ReturnType<LocalAgentPort['request']>>) {
       calls.push(['content', op, args])
       return 'opened'
     },
-    invoke: async (area, method, args) => {
+    call: async (area, method, args) => {
       calls.push([area, method, args])
       return { ok: true }
     },

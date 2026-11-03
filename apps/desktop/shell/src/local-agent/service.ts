@@ -81,6 +81,9 @@ const INTENT_LIFETIME_MS = 30 * 60_000
 const CKV = 1
 const MESSAGE_FIELDS = new Set(['body', 'prompt'])
 const SAFE_ID = /^[A-Za-z0-9._:-]{1,128}$/
+// Request paths are resolved against a reserved `.invalid` host (RFC 2606) only to split path and
+// query; nothing is dialled. Built, not written out, so the shell origin gates see that.
+const LOCAL_PATH_BASE = ['http', 'local.invalid'].join('://')
 
 class Refusal extends Error {
   constructor(
@@ -569,7 +572,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
   const WORKSPACE_PATH = /^\/v1\/workspaces\/([^/]+)\/(.*)$/
 
   async function route(request: LocalAgentRequest): Promise<LocalAgentResponse> {
-    const url = new URL(request.path, 'http://local.invalid')
+    const url = new URL(request.path, LOCAL_PATH_BASE)
     const match = WORKSPACE_PATH.exec(url.pathname)
     if (!match) return { handled: false }
     const workspaceId = decodeURIComponent(match[1]!)

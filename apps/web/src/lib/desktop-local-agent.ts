@@ -12,6 +12,6 @@ export function createDesktopLocalAgentPort(): LocalAgentPort {
     request: (request) =>
       invoke('local_agent_request', { ...request }) as ReturnType<LocalAgentPort['request']>,
     content: (op, args) => invoke('local_agent_content', { op, args }),
-    invoke: (area, method, args) => invoke('local_agent_invoke', { area, method, args }),
+    call: (area, method, args) => invoke('local_agent_invoke', { area, method, args }),
   }
 }

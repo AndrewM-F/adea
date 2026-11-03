@@ -788,10 +788,6 @@ export function createCommandSurface(
         throw new Error('local_agent_invalid')
       return agent.invoke(area, method, Array.isArray(args?.args) ? args.args : [])
     },
-    local_agent_state: () => ({
-      available: options?.localAgent?.available() ?? false,
-      ...(options?.localAgent ? { workspaceId: options.localAgent.localWorkspaceId() } : {}),
-    }),
     // The Cortana add-on in the App Library: review, install, activate, deactivate, uninstall.
     cortana_add_on_state: () => {
       const workspaceId = options?.authorizedWorkspaceId?.()

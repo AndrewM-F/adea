@@ -32,7 +32,7 @@ export type LocalAgentArea = 'turns' | 'events' | 'models'
 export interface LocalAgentPort {
   request(request: LocalAgentRequest): Promise<LocalAgentResponse>
   content(op: LocalAgentContentOp, args: readonly unknown[]): Promise<unknown>
-  invoke(area: LocalAgentArea, method: string, args: readonly unknown[]): Promise<unknown>
+  call(area: LocalAgentArea, method: string, args: readonly unknown[]): Promise<unknown>
 }
 
 const WORKSPACE_PATH = /^\/v1\/workspaces\/([^/?#]+)\//
@@ -71,7 +71,7 @@ export function localAgentDrivers(port: LocalAgentPort): LocalAgentDrivers {
   const turn =
     (method: string) =>
     (...args: unknown[]) =>
-      port.invoke('turns', method, args)
+      port.call('turns', method, args)
   const content = {
     seal: (messageId: string, field: 'body' | 'prompt', text: string) =>
       port.content('seal', [messageId, field, text]),
@@ -83,9 +83,9 @@ export function localAgentDrivers(port: LocalAgentPort): LocalAgentDrivers {
   }
   const events = {
     leadTurnEvents: (request: LeadTurnEventsRequest) =>
-      port.invoke('events', 'leadTurnEvents', [request]),
-    answerQuestion: (request: unknown) => port.invoke('events', 'answerQuestion', [request]),
-    answerApproval: (request: unknown) => port.invoke('events', 'answerApproval', [request]),
+      port.call('events', 'leadTurnEvents', [request]),
+    answerQuestion: (request: unknown) => port.call('events', 'answerQuestion', [request]),
+    answerApproval: (request: unknown) => port.call('events', 'answerApproval', [request]),
   }
   // Every model-connection call names its workspace first, as the client's own calls do.
   const models = new Proxy(
@@ -95,7 +95,7 @@ export function localAgentDrivers(port: LocalAgentPort): LocalAgentDrivers {
         (_target, method) =>
         (...args: unknown[]) =>
           typeof method === 'string'
-            ? port.invoke('models', method, args)
+            ? port.call('models', method, args)
             : Promise.reject(new Error('local_agent_invalid')),
     }
   )
