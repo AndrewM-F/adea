@@ -91,7 +91,7 @@ export function proxyIdleTimeoutSeconds(request: Request): number {
  * page's events token is single use, the reconnect was refused (401) and the page never heard from
  * the shell again, which left a terminal on "connecting".
  */
-export const SHELL_EVENT_STREAM_PATH = '/__adea/events'
+const SHELL_EVENT_STREAM_PATH = '/__adea/events'
 
 /** Idle timeout in seconds for a shell route: none for the event stream, Bun's default otherwise. */
 export function shellRouteIdleTimeoutSeconds(pathname: string): number | undefined {
