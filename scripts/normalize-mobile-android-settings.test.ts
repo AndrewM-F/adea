@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { readFileSync } from 'node:fs'
-import { normalizeAndroidSettings } from './normalize-mobile-android-settings.mjs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  normalizeAndroidSettings,
+  normalizeMobileAndroidSettings,
+} from './normalize-mobile-android-settings.mjs'
 
 const stable =
   "project(':capacitor-android').projectDir = new File('../node_modules/@capacitor/android/capacitor')"
@@ -51,4 +56,20 @@ test('Android uses the supported ProGuard default without enabling minification'
   )
   expect(build).toContain("getDefaultProguardFile('proguard-android-optimize.txt')")
   expect(build).toContain('minifyEnabled false')
+})
+
+test('rewrites the settings file of a mobile package once and refuses a missing dependency', () => {
+  const root = mkdtempSync(join(tmpdir(), 'android-settings-'))
+  try {
+    mkdirSync(join(root, 'android'), { recursive: true })
+    const settings = join(root, 'android/capacitor.settings.gradle')
+    writeFileSync(settings, generated('../../../node_modules/.bun/x/capacitor'))
+    expect(() => normalizeMobileAndroidSettings(root)).toThrow('dependency is missing')
+    mkdirSync(join(root, 'node_modules/@capacitor/android/capacitor'), { recursive: true })
+    expect(normalizeMobileAndroidSettings(root)).toBe(true)
+    expect(readFileSync(settings, 'utf8')).toContain(stable)
+    expect(normalizeMobileAndroidSettings(root)).toBe(false)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

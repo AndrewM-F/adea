@@ -14,15 +14,19 @@ export function normalizeAndroidSettings(source) {
   )
 }
 
+/** Rewrite the generated Gradle settings of the mobile package at `root` in place when needed. */
+export function normalizeMobileAndroidSettings(root) {
+  const dependency = resolve(root, 'node_modules/@capacitor/android/capacitor')
+  if (!statSync(dependency, { throwIfNoEntry: false })?.isDirectory())
+    throw new Error('Capacitor Android dependency is missing')
+  const settings = resolve(root, 'android/capacitor.settings.gradle')
+  const source = readFileSync(settings, 'utf8')
+  const normalized = normalizeAndroidSettings(source)
+  if (source !== normalized) writeFileSync(settings, normalized)
+  return source !== normalized
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  if (process.env.CAPACITOR_PLATFORM_NAME === 'android') {
-    const root = resolve(import.meta.dirname, '../apps/mobile')
-    const dependency = resolve(root, 'node_modules/@capacitor/android/capacitor')
-    if (!statSync(dependency).isDirectory())
-      throw new Error('Capacitor Android dependency is missing')
-    const settings = resolve(root, 'android/capacitor.settings.gradle')
-    const source = readFileSync(settings, 'utf8')
-    const normalized = normalizeAndroidSettings(source)
-    if (source !== normalized) writeFileSync(settings, normalized)
-  }
+  if (process.env.CAPACITOR_PLATFORM_NAME === 'android')
+    normalizeMobileAndroidSettings(resolve(import.meta.dirname, '../apps/mobile'))
 }
