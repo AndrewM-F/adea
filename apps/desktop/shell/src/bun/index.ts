@@ -22,7 +22,11 @@ import {
   resolveCloudOrigin,
 } from '../cloud-proxy'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
-import { installStandardApplicationMenu } from '../native-menu'
+import {
+  DESKTOP_MENU_OPEN_SETTINGS_EVENT,
+  installStandardApplicationMenu,
+  OPEN_SETTINGS_MENU_ACTION,
+} from '../native-menu'
 import {
   DESKTOP_AUTH_CALLBACK_READY_EVENT,
   createDesktopAuthCallbackReceiver,
@@ -150,6 +154,12 @@ installStandardApplicationMenu({
   name: 'Adea',
   platform: process.platform,
   log: (line) => console.error(`desktop shell: ${line}`),
+  // Settings… is the page's: bring the window forward and tell it to open Settings.
+  onAction: (action) => {
+    if (action !== OPEN_SETTINGS_MENU_ACTION) return
+    presentDesktopShellWindow()
+    gateway.publish(DESKTOP_MENU_OPEN_SETTINGS_EVENT, null)
+  },
 })
 // The native window is created at the end of this module. A callback that
 // arrives before then still reaches the handoff; the reveal is best effort

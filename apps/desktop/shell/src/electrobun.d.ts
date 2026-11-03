@@ -56,6 +56,8 @@ declare module 'electrobun/bun' {
    */
   export const ApplicationMenu: {
     setApplicationMenu(menu: unknown[]): void
+    /** A non-role item was chosen; `event.data.action` is the item's `action`. */
+    on(name: 'application-menu-clicked', handler: (event: unknown) => void): void
   }
   export const Utils: {
     showNotification(request: { title: string; body: string }): void

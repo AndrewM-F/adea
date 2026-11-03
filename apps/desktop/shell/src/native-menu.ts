@@ -2,19 +2,26 @@
 // equivalents (Cmd+C, V, X, A, Z, Q, H, M, Ctrl+Cmd+F) through the application's
 // main menu; a process that never installs one has none of them, so the
 // window's text fields cannot copy or paste and the OS-level chords do nothing.
-// This menu is only the standard roles, so every item is handled natively and
-// none needs a command routed to the page: Settings keeps its in-page Cmd+, chord.
+// Every item is a standard role except Settings…, which the page owns: choosing it (or its Cmd+,
+// accelerator, which the menu takes before the page sees the key) tells the page to open Settings.
 //
 // The `ApplicationMenu` seam is injected so the desktop suite can check the
 // menu and the fail-open behaviour without an Electrobun runtime.
 export type NativeMenuItem =
   | Readonly<{ type: 'separator' }>
   | Readonly<{ label: string; submenu: readonly NativeMenuItem[] }>
-  | Readonly<{ role: string }>
+  | Readonly<{ role: string; label?: string }>
+  | Readonly<{ label: string; action: string; accelerator?: string }>
 
 export type NativeApplicationMenu = Readonly<{
   setApplicationMenu(menu: NativeMenuItem[]): void
+  on?(name: 'application-menu-clicked', handler: (event: unknown) => void): void
 }>
+
+/** The one menu item the page handles: it opens Settings. */
+export const OPEN_SETTINGS_MENU_ACTION = 'open-settings'
+/** The shell event the page listens for to open Settings from the native menu. */
+export const DESKTOP_MENU_OPEN_SETTINGS_EVENT = 'desktop-menu-open-settings'
 
 const separator = { type: 'separator' } as const
 
@@ -28,6 +35,10 @@ export function standardApplicationMenu(
     {
       label: name,
       submenu: [
+        { role: 'about', label: `About ${name}` },
+        separator,
+        { label: 'Settings…', action: OPEN_SETTINGS_MENU_ACTION, accelerator: 'Cmd+,' },
+        separator,
         { role: 'hide' },
         { role: 'hideOthers' },
         { role: 'showAll' },
@@ -66,12 +77,18 @@ export function installStandardApplicationMenu(options: {
   name: string
   platform: string
   log(line: string): void
+  /** Called with the action of a chosen non-role item, such as {@link OPEN_SETTINGS_MENU_ACTION}. */
+  onAction?(action: string): void
 }): boolean {
   const menu = standardApplicationMenu(options.name, options.platform)
   if (!menu) return false
   try {
     if (!options.applicationMenu) throw new Error('this Electrobun build has no application menu')
     options.applicationMenu.setApplicationMenu([...menu])
+    options.applicationMenu.on?.('application-menu-clicked', (event) => {
+      const action = (event as { data?: { action?: unknown } } | null)?.data?.action
+      if (typeof action === 'string' && action) options.onAction?.(action)
+    })
     return true
   } catch (error) {
     options.log(`application menu unavailable: ${String(error)}`)

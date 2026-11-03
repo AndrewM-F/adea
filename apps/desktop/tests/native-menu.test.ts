@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test'
 
 import {
   installStandardApplicationMenu,
+  OPEN_SETTINGS_MENU_ACTION,
   standardApplicationMenu,
   type NativeMenuItem,
 } from '../shell/src/native-menu'
@@ -28,15 +29,72 @@ describe('native application menu', () => {
     )
   })
 
-  test('every item is a role or a separator, so none needs a command routed to the page', () => {
+  test('every item is a role or a separator, except Settings… which the page handles', () => {
+    const actions: string[] = []
     const walk = (items: readonly NativeMenuItem[]): void => {
       for (const item of items) {
         if ('submenu' in item) walk(item.submenu)
+        else if ('action' in item) actions.push(item.action)
         else expect('type' in item || 'role' in item).toBe(true)
-        expect('action' in item).toBe(false)
       }
     }
     walk(standardApplicationMenu('Adea', 'darwin')!)
+    expect(actions).toEqual([OPEN_SETTINGS_MENU_ACTION])
+  })
+
+  test('the app menu has About and Settings… with the Cmd+, accelerator, ahead of Hide and Quit', () => {
+    const app = standardApplicationMenu('Adea', 'darwin')![0]!
+    const items = 'submenu' in app ? app.submenu : []
+    const names = items.map((item) =>
+      'role' in item ? item.role : 'action' in item ? item.action : 'separator'
+    )
+    expect(names).toEqual([
+      'about',
+      'separator',
+      OPEN_SETTINGS_MENU_ACTION,
+      'separator',
+      'hide',
+      'hideOthers',
+      'showAll',
+      'separator',
+      'quit',
+    ])
+    expect(items[0]).toEqual({ role: 'about', label: 'About Adea' })
+    expect(items[2]).toEqual({
+      label: 'Settings…',
+      action: OPEN_SETTINGS_MENU_ACTION,
+      accelerator: 'Cmd+,',
+    })
+  })
+
+  test('choosing Settings… reaches the handler; other clicks and a host without events do not', () => {
+    let click: ((event: unknown) => void) | undefined
+    const actions: string[] = []
+    installStandardApplicationMenu({
+      applicationMenu: {
+        setApplicationMenu: () => undefined,
+        on: (_name, handler) => void (click = handler),
+      },
+      name: 'Adea',
+      platform: 'darwin',
+      log: () => undefined,
+      onAction: (action) => void actions.push(action),
+    })
+    click?.({ data: { action: OPEN_SETTINGS_MENU_ACTION } })
+    click?.({ data: {} })
+    click?.(null)
+    click?.({ data: { action: '' } })
+    expect(actions).toEqual([OPEN_SETTINGS_MENU_ACTION])
+    // A host with no event hook still installs the menu.
+    expect(
+      installStandardApplicationMenu({
+        applicationMenu: { setApplicationMenu: () => undefined },
+        name: 'Adea',
+        platform: 'darwin',
+        log: () => undefined,
+        onAction: () => undefined,
+      })
+    ).toBe(true)
   })
 
   test('other platforms keep the window without a native menu', () => {

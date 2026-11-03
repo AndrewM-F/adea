@@ -291,6 +291,7 @@ export function DesktopWorkspaceEntry(props: {
   createEffect(() => {
     let disposed = false
     let unlisten: (() => void) | undefined
+    let unlistenSettings: (() => void) | undefined
 
     void runtime.sessionManager.restore().then((sessionState) => {
       if (disposed || authCallbackObserved) return
@@ -322,6 +323,14 @@ export function DesktopWorkspaceEntry(props: {
       }
     }
 
+    // The native Settings… item (and its Cmd+, accelerator) asks the page to open Settings.
+    void listen('desktop-menu-open-settings', () => {
+      window.location.hash = '#settings/account'
+    }).then((dispose) => {
+      if (disposed) return dispose()
+      unlistenSettings = dispose
+    })
+
     void listen('desktop-auth-callback-ready', () => void receiveCallback()).then((dispose) => {
       if (disposed) return dispose()
       unlisten = dispose
@@ -330,6 +339,7 @@ export function DesktopWorkspaceEntry(props: {
     return () => {
       disposed = true
       unlisten?.()
+      unlistenSettings?.()
     }
   })
 
