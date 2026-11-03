@@ -17,7 +17,7 @@ import { Show, type JSX } from 'solid-js'
 import { EmptyState } from '@adea-ai/ui/components/ui/empty'
 
 /** Why a center pane has no live terminal. */
-export type DevEmptyCircumstance =
+type DevEmptyCircumstance =
   /** The runtime has not reported a scope for this device yet. */
   | 'no-runtime'
   /** No project is selected, so there is no worktree to run in. */
@@ -36,7 +36,7 @@ export type DevEmptyCircumstance =
 type Copy = Readonly<{ icon: () => JSX.Element; title: string; detail: string }>
 
 /** Title, description and glyph for each circumstance. */
-export const devEmptyViewCopy: Readonly<Record<DevEmptyCircumstance, Copy>> = {
+const devEmptyViewCopy: Readonly<Record<DevEmptyCircumstance, Copy>> = {
   'no-runtime': {
     icon: () => <Plug aria-hidden="true" />,
     title: 'Terminal unavailable',

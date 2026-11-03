@@ -43,7 +43,7 @@ function refusalOf(workspaceId: string, error: unknown): DevScopeSelection {
   return { ok: false, workspaceId, code, message }
 }
 
-export type DeviceLocalScopeSelection =
+type DeviceLocalScopeSelection =
   | Readonly<{ ok: true; scope: Scope; kind: 'guest' }>
   | Readonly<{ ok: false; code: string; message: string }>
 
