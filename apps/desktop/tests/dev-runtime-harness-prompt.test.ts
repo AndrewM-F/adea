@@ -846,6 +846,13 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
       ])
       // After the reply the run is waiting, not working: a status event followed the result.
       expect(kinds.at(-1)).not.toBe('turn.result')
+      // The run went to working when the reply began and back to waiting when it finished.
+      const runStatus = shell
+        .host()
+        .harness!.events.read(session.id)
+        .filter((event) => event.kind === 'run.ready')
+        .map((event) => (event.payload as { to?: string }).to)
+      expect(runStatus).toEqual(['working', 'awaiting_input'])
     } finally {
       await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })

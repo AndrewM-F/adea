@@ -1,5 +1,7 @@
 import type {
   DevRuntimePage,
+  HarnessRun,
+  HarnessRunState,
   Project,
   RuntimeEvent,
   RuntimeSession,
@@ -261,6 +263,11 @@ export type ChatConversationModel = Readonly<{
   archive(runtimeSessionId: string, reason?: string): Promise<ChatConversation>
   unarchive(runtimeSessionId: string): Promise<ChatConversation>
   send(runtimeSessionId: string, text: string): Promise<void>
+  /**
+   * The state the host holds for the session's active harness run, or undefined when it has none.
+   * The session's lifecycle stays `active` while a run waits for the next message; this says which.
+   */
+  runState(runtimeSessionId: string): Promise<HarnessRunState | undefined>
   /** The authorized host follow-up queue (#1393). Reads and changes only what the host answers. */
   followUps: FollowUpQueuePort
   /** The host's checkpoint restore (`dev.session.restoreCheckpoint`); the host decides and answers. */
@@ -706,9 +713,24 @@ export function createChatConversationModel(
     return `paste-${pasteBlockSequence.toString(36)}`
   }
 
+  const runState = async (runtimeSessionId: string): Promise<HarnessRunState | undefined> => {
+    const active = sessions.get(runtimeSessionId)?.activeHarnessRunId
+    if (!active) return undefined
+    const page = await executeChatCommand<{ items: readonly HarnessRun[] }>(
+      service,
+      buildDevCommand({
+        operation: 'dev.harness.runs',
+        scope,
+        body: { runtimeSessionId, limit: 20 },
+      })
+    )
+    return page.items.find((run) => run.id === active)?.state
+  }
+
   return {
     create,
     attach,
+    runState,
     async list(listOptions = {}) {
       const sessionPage = await executeChatCommand<DevRuntimePage<RuntimeSession>>(
         service,

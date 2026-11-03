@@ -94,6 +94,7 @@ export type ChatViewProps = Readonly<{
         | 'setDraftIfCurrent'
         | 'createPasteBlockId'
         | 'followUps'
+        | 'runState'
         | 'checkpointRestore'
         | 'attachments'
       >
@@ -202,6 +203,28 @@ export function ChatView(props: ChatViewProps): JSX.Element {
   // would otherwise clear a new A action's busy state. All reset when the
   // selected session changes so one session's actions never leak into
   // another's.
+  // The session's lifecycle stays `active` while its run waits for the next message, so the
+  // host's own run state decides whether the "working" line shows.
+  const [runWaiting, setRunWaiting] = createSignal(false)
+  createEffect(() => {
+    const model = props.model
+    const runtimeSessionId = props.conversation.runtimeSessionId
+    // A new event, status or generation can change the run's state, so each one asks again.
+    void transcript().events.length
+    void props.conversation.status
+    void props.conversation.generation
+    if (!model?.runState) return setRunWaiting(false)
+    let current = true
+    onCleanup(() => {
+      current = false
+    })
+    model
+      .runState(runtimeSessionId)
+      .then((state) => {
+        if (current) setRunWaiting(state === 'awaiting_input')
+      })
+      .catch(() => undefined)
+  })
   const [handoffEpoch, setHandoffEpoch] = createSignal(0)
   const [handoffAction, setHandoffAction] = createSignal(initialHandoffActionState)
   // Earlier turns: the stream owns the history; this only mirrors whether more remain,
@@ -628,7 +651,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
               resetKey={scopeKey}
               projection={props.conversation.projection}
               transcript={transcript()}
-              running={props.conversation.status === 'active'}
+              running={props.conversation.status === 'active' && !runWaiting()}
               awaitingApproval={props.awaitingApproval}
               onResolveApproval={props.onResolveApproval}
               onResolveQuestion={props.onResolveQuestion}

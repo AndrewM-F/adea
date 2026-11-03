@@ -740,6 +740,30 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       // A finished prompt leaves the run waiting for the next message, not still working.
       const observeUpdate = (update: unknown): void => {
         producer.observe(update)
+        const kind =
+          typeof update === 'object' && update !== null
+            ? (update as { sessionUpdate?: unknown }).sessionUpdate
+            : undefined
+        // The harness started on a turn (a reply or a tool call): the run is working again.
+        if (kind === 'agent_message_chunk' || kind === 'tool_call') {
+          const current = runs.get(params.run.id)
+          if (
+            current &&
+            !RUN_TERMINAL_STATES.includes(current.state) &&
+            current.state !== 'working'
+          ) {
+            try {
+              applyRunTransition(
+                input.resolveSession(params.session.id) ?? params.session,
+                current,
+                'working',
+                'acp'
+              )
+            } catch {
+              // The run may have moved on; that state stands.
+            }
+          }
+        }
         if (
           typeof update === 'object' &&
           update !== null &&

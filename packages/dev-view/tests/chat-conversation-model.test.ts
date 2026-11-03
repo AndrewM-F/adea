@@ -1071,6 +1071,34 @@ describe('ChatConversationModel', () => {
     expect(bodies.map((body) => body.action)).toEqual(['read', 'enqueue'])
   })
 
+  test("reads the state of the session's active run from the host", async () => {
+    const live = session({
+      archived: false,
+      generation: 2,
+      lifecycle: 'active',
+      activeHarnessRunId: 'run-9',
+    })
+    const service = fakeService(async (command) => {
+      const hierarchy = hierarchyReply(command.operation)
+      if (hierarchy) return hierarchy
+      if (command.operation === 'dev.session.list')
+        return ok(command.operation, { items: [live], observedAt: '2026-09-22T10:00:00Z' })
+      if (command.operation === 'dev.harness.runs')
+        return ok(command.operation, {
+          items: [
+            { id: 'run-1', state: 'completed' },
+            { id: 'run-9', state: 'awaiting_input' },
+          ],
+        })
+      throw new Error(`unexpected ${command.operation}`)
+    })
+    const model = createChatConversationModel(service, SCOPE)
+    await model.attach(live.id)
+    expect(await model.runState(live.id)).toBe('awaiting_input')
+    model.remember({ ...live, activeHarnessRunId: undefined })
+    expect(await model.runState(live.id)).toBeUndefined()
+  })
+
   test('runtime event stream returns credit even when replay arrives during attach', async () => {
     const current = session()
     const firstEvent = event({ seq: '0' })
