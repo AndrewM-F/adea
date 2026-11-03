@@ -37,6 +37,7 @@ import {
   measureBytes,
   modifiedAtOf,
   parseWorktreePorcelain,
+  staleArtifactCandidates,
   trashDestinationName,
   worktreePathAllowed,
   type JanitorFs,
@@ -57,6 +58,7 @@ const SECTION_MAX_ITEMS: Readonly<Record<JanitorSectionKind, number>> = {
   derived_data: 150,
   xcode: 150,
   dev_cache: 150,
+  build_artifacts: 300,
   cache: 400,
   logs: 150,
   temp: 150,
@@ -72,12 +74,32 @@ const SEARCH_BUDGET_MS = 3_000
 const LIST_CONCURRENCY = 6
 const LIST_BUDGET_MS = 10_000
 const FACTS_CONCURRENCY = 6
+const ARTIFACT_BUDGET_MS = 6_000
+const ARTIFACT_PROJECT_LIMIT = 800
 const POINTER_READ_BYTES = 1024
 
 export type JanitorWorktreeFacts = Readonly<{
   changes: JanitorWorktreeChanges
   unpushedCommits?: number
 }>
+
+/** Fixed-argv, bounded, read-only: which of `relativePaths` Git ignores in
+ * the project at `root`. A git failure or timeout offers nothing. */
+export async function readJanitorIgnoredPaths(
+  root: string,
+  relativePaths: readonly string[]
+): Promise<readonly string[]> {
+  if (relativePaths.length === 0) return []
+  const result = await runGit(['check-ignore', '--', ...relativePaths], {
+    cwd: root,
+    timeoutMs: 5_000,
+  })
+  // Exit 0: some are ignored; 1: none are; anything else is a failure.
+  if (result.exitCode !== 0) return []
+  // A name Git has to quote (unusual characters) never matches, so it is
+  // simply not offered.
+  return result.stdout.split('\n').filter((entry) => entry.length > 0)
+}
 
 /** Fixed-argv, bounded, read-only: whether the checkout holds uncommitted work
  * (tracked changes or untracked files) and how many commits on its HEAD no
@@ -134,6 +156,10 @@ export type CreateJanitorAuthorityInput = Readonly<{
    * commits (`status --porcelain`, `rev-list --count HEAD --not --remotes`).
    * Absent leaves the facts unread. */
   gitWorktreeFacts?(path: string): Promise<JanitorWorktreeFacts>
+  /** Fixed-argv `git check-ignore -z -- <paths>` in one project: the subset of
+   * `relativePaths` Git ignores. Stale dependency and build folders are
+   * offered only through this proof; absent offers none. */
+  gitIgnoredPaths?(root: string, relativePaths: readonly string[]): Promise<readonly string[]>
   home?: string
   /** The shared temp root whose stale entries are offered; defaults to
    * `/private/tmp`. */
@@ -373,6 +399,8 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     // registered roots, and locked worktrees are never candidates).
     let repositoriesChecked = 0
     let searched = false
+    /** Project folders whose stale dependency/build folders are examined. */
+    const projects = new Set<string>()
     if (input.gitWorktreeList) {
       const repositories = new Set(input.scanRoots())
       if (input.searchRoots) {
@@ -421,6 +449,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
       for (const root of roots) {
         const stdout = listings.get(root)
         if (stdout === undefined) continue
+        if (!registered.includes(root)) projects.add(root)
         const candidates = janitorWorktreeCandidates({
           entries: parseWorktreePorcelain(stdout),
           root,
@@ -437,6 +466,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
             if (!presented || presented.isSymbolicLink || !presented.isDirectory) continue
             const pointer = fs.lstat(`${candidate.canonicalPath}/.git`)
             if (!pointer || pointer.isSymbolicLink || !pointer.isFile) continue
+            projects.add(candidate.canonicalPath)
           }
           const modifiedAt = presented ? modifiedAtOf(presented.mtimeMs, now) : undefined
           admit(
@@ -465,6 +495,60 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
           )
         }
       }
+    }
+
+    // Stale dependency and build-output folders of every project the search
+    // reached: primary checkouts and unregistered worktrees (Adea's registered
+    // roots keep their own lifecycle). A folder is offered only when it is old
+    // (and so is its project's activity) and Git proves it ignored.
+    if (input.gitIgnoredPaths && projects.size > 0) {
+      const ignored = input.gitIgnoredPaths
+      const queue = [...projects].toSorted().slice(0, ARTIFACT_PROJECT_LIMIT)
+      if (projects.size > ARTIFACT_PROJECT_LIMIT) truncated = true
+      const artifactDeadline = now() + ARTIFACT_BUDGET_MS
+      let artifactCursor = 0
+      await Promise.all(
+        Array.from({ length: Math.min(LIST_CONCURRENCY, queue.length) }, async () => {
+          while (artifactCursor < queue.length) {
+            if (now() > artifactDeadline) {
+              truncated = true
+              return
+            }
+            const root = queue[artifactCursor] as string
+            artifactCursor += 1
+            const candidates = staleArtifactCandidates(fs, root, now)
+            if (candidates.length === 0) continue
+            let proven: readonly string[]
+            try {
+              proven = await ignored(
+                root,
+                candidates.map((candidate) => candidate.relativePath)
+              )
+            } catch {
+              continue // Unproven is never offered.
+            }
+            const provenSet = new Set(proven)
+            const parts = root.split('/').filter((part) => part.length > 0)
+            const project = parts.slice(-2).join('/')
+            for (const candidate of candidates) {
+              if (!provenSet.has(candidate.relativePath)) continue
+              const lastUsed = modifiedAtOf(candidate.lastUsedMs, now)
+              admit({
+                id: janitorItemId(candidate.path),
+                section: 'build_artifacts',
+                canonicalPath: candidate.path,
+                pathLabel: janitorPathLabel(home, candidate.path),
+                label: `${project} · ${candidate.relativePath}`,
+                disposal: 'trash',
+                identity: candidate.identity,
+                ...(lastUsed ? { modifiedAt: lastUsed } : {}),
+                isDirectory: true,
+                scanMtimeMs: candidate.mtimeMs,
+              })
+            }
+          }
+        })
+      )
     }
 
     items = next
@@ -687,6 +771,11 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     }
     if (!identityMatches(presented, entry.identity, entry.isDirectory)) {
       return { itemId: entry.id, outcome: 'skipped', detail: 'changed on disk since the scan' }
+    }
+    // A stale dependency or build folder was offered because nothing touched
+    // it for weeks; something touching it since the scan means it is in use.
+    if (entry.scanMtimeMs !== undefined && presented.mtimeMs > entry.scanMtimeMs) {
+      return { itemId: entry.id, outcome: 'skipped', detail: 'used since the scan' }
     }
     if (entry.disposal === 'trash_empty') {
       // Only ever reached for entries discovered inside the Trash: the OS

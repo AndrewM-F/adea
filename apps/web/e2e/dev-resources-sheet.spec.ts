@@ -219,4 +219,72 @@ test.describe('machine-wide janitor', () => {
     ).toBeVisible()
     await expect(region.getByRole('button', { name: /Clean up \d+ item/ })).toBeDisabled()
   })
+
+  test('stale dependency and build folders show their size and last-used age', async ({ page }) => {
+    const region = await mountResourcesPane(page, '&janitor=fixture')
+    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    const stale = region.locator('section[aria-label="Stale dependencies & build output"]')
+    await expect(stale).toBeVisible()
+    const modules = stale.locator('.dev-resources__check-row', { hasText: 'node_modules' })
+    await expect(modules).toContainText('~/Developer/old-proj/node_modules')
+    await expect(modules).toContainText(/last used .* ago/)
+    await expect(modules).toContainText('2.00 GB')
+    await expect(stale.locator('.dev-resources__check-row', { hasText: 'dist' })).toContainText(
+      '5 MB'
+    )
+    await expect(region.getByText(/nothing in its project has changed for 30 days/)).toBeVisible()
+  })
+
+  test('flow: clean a stale folder through the same preview and confirmation', async ({ page }) => {
+    const region = await mountResourcesPane(page, '&janitor=fixture')
+    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    const stale = region.locator('section[aria-label="Stale dependencies & build output"]')
+    await stale.getByText('Developer/old-proj · node_modules', { exact: true }).click()
+    await region.getByRole('button', { name: 'Clean up 1 item…' }).click()
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog.getByText('~/Developer/old-proj/node_modules')).toBeVisible()
+    await expect(dialog.getByText('Moves to Trash')).toBeVisible()
+    await expect(dialog.getByText(/Total: about 2.00 GB/)).toBeVisible()
+    await dialog.getByRole('button', { name: 'Clean up 1 item' }).click()
+    await expect(region.getByRole('status')).toContainText('Cleaned 1 of 1 item.')
+    await expect(stale.getByText('Developer/old-proj · node_modules', { exact: true })).toHaveCount(
+      0
+    )
+    await expect(stale.getByText('Developer/old-proj · dist', { exact: true })).toBeVisible()
+  })
+
+  test('flow: add a folder to search, see what it surfaces, then stop searching it', async ({
+    page,
+  }) => {
+    const region = await mountResourcesPane(page, '&janitor=fixture')
+    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    const folders = region.locator('section[aria-label="Folders to search"]')
+    const worktrees = region.locator('section[aria-label="Git worktrees"]')
+    await expect(worktrees.getByText('proj-c · wip')).toHaveCount(0)
+    await expect(region.locator('[data-janitor-discovery]')).toContainText('7 Git repositories')
+
+    // Typing a path adds it; the search runs again and the new worktree appears.
+    await folders.getByLabel('Add a folder').fill('~/Documents')
+    await folders.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(folders.getByText('~/Documents', { exact: true })).toBeVisible()
+    await expect(worktrees.getByText('proj-c · wip')).toBeVisible()
+    await expect(region.locator('[data-janitor-discovery]')).toContainText('8 Git repositories')
+
+    // Removing it stops the search of that folder and its worktree leaves.
+    await folders.getByRole('button', { name: 'Stop searching ~/Documents' }).click()
+    await expect(folders.getByText('~/Documents', { exact: true })).toHaveCount(0)
+    await expect(worktrees.getByText('proj-c · wip')).toHaveCount(0)
+  })
+
+  test('the host folder picker fills the list when the host has one', async ({ page }) => {
+    const plain = await mountResourcesPane(page, '&janitor=fixture')
+    await plain.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    await expect(plain.getByRole('button', { name: 'Choose folder…' })).toHaveCount(0)
+    await page.reload()
+    const region = await mountResourcesPane(page, '&janitor=fixture&pick=1')
+    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    await region.getByRole('button', { name: 'Choose folder…' }).click()
+    const folders = region.locator('section[aria-label="Folders to search"]')
+    await expect(folders.getByText('/Users/fixture/Documents', { exact: true })).toBeVisible()
+  })
 })

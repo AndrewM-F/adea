@@ -90,6 +90,9 @@ export function preferencesInput(value: ResourcePreferences): ResourcePreference
     cleanup: value.cleanup,
     protectedExecutables: value.protectedExecutables,
     sampling: value.sampling,
+    ...(value.janitorSearchFolders !== undefined
+      ? { janitorSearchFolders: value.janitorSearchFolders }
+      : {}),
   }
 }
 

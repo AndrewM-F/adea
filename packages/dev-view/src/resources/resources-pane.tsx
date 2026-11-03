@@ -86,6 +86,9 @@ export type ResourcesPaneProps = {
   /** Opens a link outside the app (the desktop shell's external-link
    * handoff); without it the browser opens a new tab. */
   openExternal?: (url: string) => Promise<void> | void
+  /** The host's native folder picker (desktop only). With it the Junk &
+   * leftovers tab offers "Choose folder…" beside the typed path. */
+  pickFolder?: () => Promise<string | null | undefined>
   /** Focuses a runtime session in the Dev view; with it, server details
    * offer "Go to session". `projectId` is absent when the server's worktree
    * is not registered, and the Dev view then looks in the active project. */
@@ -361,9 +364,9 @@ export function ResourcesPane(props: ResourcesPaneProps) {
     clearTimeout(saveTimer)
     saveTimer = setTimeout(() => void saveSettings(next), 400)
   }
-  async function saveSettings(next: ResourcePreferencesInput): Promise<void> {
+  async function saveSettings(next: ResourcePreferencesInput): Promise<boolean> {
     const stored = storedPreferences()
-    if (!stored) return
+    if (!stored) return false
     setSavingSettings(true)
     try {
       const saved = await execute<ResourcePreferences>('dev.resources.preferencesUpdate', {
@@ -373,6 +376,7 @@ export function ResourcesPane(props: ResourcesPaneProps) {
       if (isResourcePreferences(saved)) setStoredPreferences(saved)
       setDraft(undefined)
       void refetchSnapshot()
+      return true
     } catch (error) {
       const failure = commandError(error)
       setSettingsError(
@@ -387,9 +391,22 @@ export function ResourcesPane(props: ResourcesPaneProps) {
       } catch {
         // Keep what is shown; the error explains why it did not save.
       }
+      return false
     } finally {
       setSavingSettings(false)
     }
+  }
+
+  /** Folders the owner asked the Junk & leftovers search to look through:
+   * saved right away, then the scan runs again so they take effect. */
+  async function changeSearchFolders(folders: readonly string[]): Promise<void> {
+    const saved = await saveSettings({ ...preferences(), janitorSearchFolders: folders })
+    if (!saved) {
+      setNotice(settingsError() ?? 'Could not save the search folders.')
+      return
+    }
+    setJanitorMeasured(new Map())
+    void refetchJanitor()
   }
 
   return (
@@ -740,6 +757,10 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                                 void refetchJanitor()
                               }}
                               onDone={(message) => setNotice(message)}
+                              searchFolders={preferences().janitorSearchFolders ?? []}
+                              canEditFolders={storedPreferences() !== undefined}
+                              onChangeFolders={(folders) => void changeSearchFolders(folders)}
+                              {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
                             />
                           </Suspense>
                         )}

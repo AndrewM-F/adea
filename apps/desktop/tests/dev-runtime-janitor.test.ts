@@ -34,8 +34,13 @@ import {
   janitorPlanDigest,
   janitorSectionRoots,
   janitorWorktreeCandidates,
+  expandSearchFolders,
   mainRepositoryOfGitFile,
   measureBytes,
+  normalizeSearchFolders,
+  projectActivityMs,
+  staleArtifactCandidates,
+  STALE_ARTIFACT_MS,
   parseWorktreePorcelain,
   trashDestinationName,
   worktreePathAllowed,
@@ -863,5 +868,153 @@ describe('janitor home-wide discovery', () => {
     expect(shared.result.outcomes[0]?.outcome).toBe('trashed')
     expect(shared.result.outcomes[0]?.detail).toContain('prune them separately')
     expect(shared.pruned).toEqual([])
+  })
+})
+
+describe('janitor stale artifacts and search folders', () => {
+  const DAY = 86_400_000
+  const at = (kind: 'dir' | 'file', agoDays: number): JanitorFsEntry => ({
+    isDirectory: kind === 'dir',
+    isFile: kind === 'file',
+    isSymbolicLink: false,
+    identity: { device: 'd', inode: `i-${agoDays}-${kind}` },
+    bytes: 1,
+    mtimeMs: NOW - agoDays * DAY,
+  })
+  /** project root with a .git dir; entries are `path -> [kind, days since change]`. */
+  function project(
+    entries: Record<string, readonly ['dir' | 'file', number]>,
+    children: Record<string, string[]> = {}
+  ) {
+    const fs: JanitorFs = {
+      lstat: (path) => {
+        const found = entries[path]
+        return found ? at(found[0], found[1]) : undefined
+      },
+      readdir: (path) => children[path] ?? [],
+      rename() {},
+      removeRecursive() {},
+      readText: () => undefined,
+    }
+    return fs
+  }
+  const root = '/Users/dev/code/app'
+
+  test('a project untouched for a month offers its old artifacts, monorepo children included', () => {
+    const fs = project(
+      {
+        [`${root}/.git`]: ['dir', 90],
+        [`${root}/.git/index`]: ['file', 60],
+        [`${root}/.git/HEAD`]: ['file', 70],
+        [root]: ['dir', 65],
+        [`${root}/node_modules`]: ['dir', 80],
+        [`${root}/dist`]: ['dir', 10], // changed recently: in use.
+        [`${root}/apps`]: ['dir', 90],
+        [`${root}/apps/web/node_modules`]: ['dir', 75],
+      },
+      { [`${root}/apps`]: ['web', '.hidden'] }
+    )
+    const found = staleArtifactCandidates(fs, root, () => NOW)
+    expect(found.map((item) => item.relativePath)).toEqual([
+      'node_modules',
+      'apps/web/node_modules',
+    ])
+    // Last used is the newer of the folder and the project, never the folder alone.
+    expect(Math.round((NOW - (found[0]?.lastUsedMs ?? 0)) / DAY)).toBe(60)
+  })
+
+  test('an active project, an unreadable one, or a symlinked folder offers nothing', () => {
+    const active = project({
+      [`${root}/.git`]: ['dir', 1],
+      [`${root}/.git/index`]: ['file', 2],
+      [`${root}/node_modules`]: ['dir', 200],
+    })
+    expect(staleArtifactCandidates(active, root, () => NOW)).toEqual([])
+    const unreadable = project({ [`${root}/node_modules`]: ['dir', 200] })
+    expect(projectActivityMs(unreadable, root)).toBeUndefined()
+    expect(staleArtifactCandidates(unreadable, root, () => NOW)).toEqual([])
+    const linked: JanitorFs = {
+      ...project({ [`${root}/.git`]: ['dir', 90], [`${root}/.git/index`]: ['file', 90] }),
+      lstat: (path) =>
+        path === `${root}/node_modules`
+          ? { ...at('dir', 90), isSymbolicLink: true }
+          : path === `${root}/.git`
+            ? at('dir', 90)
+            : path === `${root}/.git/index`
+              ? at('file', 90)
+              : undefined,
+    }
+    expect(staleArtifactCandidates(linked, root, () => NOW)).toEqual([])
+    expect(STALE_ARTIFACT_MS).toBe(30 * DAY)
+  })
+
+  test('search folders are stored home-abbreviated, bounded, deduplicated, and never unsafe', () => {
+    const stored = normalizeSearchFolders(
+      [
+        '~/Work',
+        '/Users/dev/Work/', // same folder, spelled absolute
+        '/Volumes/Data/code',
+        '../escape',
+        '/Users/dev/../other',
+        'relative/path',
+        '/',
+        '/Users', // an ancestor of the home
+        '/Volumes', // a single top-level folder
+        '~',
+        42,
+        'a\0b',
+      ],
+      HOME
+    )
+    expect(stored).toEqual(['~/Work', '/Volumes/Data/code', '~'])
+    expect(normalizeSearchFolders('nope', HOME)).toEqual([])
+    expect(
+      normalizeSearchFolders(
+        Array.from({ length: 40 }, (_, index) => `~/folder-${index}`),
+        HOME
+      )
+    ).toHaveLength(16)
+    expect(expandSearchFolders(stored, HOME)).toEqual([
+      '/Users/dev/Work',
+      '/Volumes/Data/code',
+      '/Users/dev',
+    ])
+  })
+
+  test('the new section and the folder preference decode; a malformed list fails closed', async () => {
+    const { report } = await scanned(junkMachine())
+    const item = { ...report.items[0]!, id: 'jn-ba', section: 'build_artifacts' }
+    expect(replyDecodes('dev.resources.janitorScan', { ...report, items: [item] })).toBe(true)
+    const prefs = {
+      coverage: 'machine',
+      includeAutomationApps: true,
+      recognizedHarnesses: ['Codex'],
+      portRange: { from: 1024, to: 65_535 },
+      alerts: {
+        residentBytesAbove: '1073741824',
+        growthBytes: '104857600',
+        growthWindowSeconds: 600,
+        notify: 'badge',
+        snoozeSeconds: 3600,
+      },
+      cleanup: {
+        mode: 'ask',
+        serverIdleSeconds: 14_400,
+        suggestMergedWorktreesAfterSeconds: 259_200,
+        quarantineRetentionSeconds: 604_800,
+        retainedDataRetentionSeconds: 1_209_600,
+      },
+      protectedExecutables: ['postgres'],
+      sampling: { visibleSeconds: 2, backgroundSeconds: 60 },
+      version: 1,
+      updatedAt: '2026-11-03T00:00:00.000Z',
+    }
+    expect(replyDecodes('dev.resources.preferences', prefs)).toBe(true)
+    expect(
+      replyDecodes('dev.resources.preferences', { ...prefs, janitorSearchFolders: ['~/Work'] })
+    ).toBe(true)
+    expect(() =>
+      replyDecodes('dev.resources.preferences', { ...prefs, janitorSearchFolders: [7] })
+    ).toThrow()
   })
 })

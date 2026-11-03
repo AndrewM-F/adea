@@ -1545,6 +1545,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
             <RuntimeResourcesControl
               runtime={props.services.devRuntime}
               openExternal={openExternal}
+              pickFolder={pickFolder}
               onOpenSession={openDevSession}
             />
           </Show>

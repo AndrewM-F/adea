@@ -72,7 +72,12 @@ import {
 } from './resources/foreign-stop'
 import { createMachineInventory, type MachineStats } from './resources/machine-inventory'
 import { createResourcePreferenceStore } from './resources/preferences'
-import { createJanitorAuthority, readJanitorWorktreeFacts } from './resources/janitor'
+import {
+  createJanitorAuthority,
+  readJanitorIgnoredPaths,
+  readJanitorWorktreeFacts,
+} from './resources/janitor'
+import { expandSearchFolders } from './resources/janitor-model'
 import { createWorktreeStorage } from './resources/worktree-storage'
 import { createRetainedDataProjection } from './resources/retained-data'
 import { createCleanupWorktreeFacts, type OwnedResourceRef } from './resources/cleanup-facts'
@@ -1015,8 +1020,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
             // Junk exists wherever it was made: besides the user's configured
             // project roots, a bounded read-only search of the home finds the
             // repositories whose worktrees Adea never created.
-            searchRoots: () => [homedir()],
+            searchRoots: () => [
+              homedir(),
+              // Folders the owner added in Junk & leftovers.
+              ...expandSearchFolders(
+                resourcePreferences.current().janitorSearchFolders ?? [],
+                homedir()
+              ),
+            ],
             gitWorktreeFacts: readJanitorWorktreeFacts,
+            gitIgnoredPaths: readJanitorIgnoredPaths,
             registeredRoots: () =>
               worktreeService
                 ?.listWorktrees({ scope: input.scope! })

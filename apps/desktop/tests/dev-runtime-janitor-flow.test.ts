@@ -24,6 +24,7 @@ import { join } from 'node:path'
 
 import {
   createJanitorAuthority,
+  readJanitorIgnoredPaths,
   readJanitorWorktreeFacts,
 } from '../shell/src/dev-runtime/resources/janitor'
 import { runGitChecked } from '../shell/src/dev-runtime/worktrees/git-run'
@@ -69,19 +70,20 @@ function populate(path: string, files: Record<string, string>): void {
   }
 }
 
-function authority() {
+function authority(extraSearchFolders: readonly string[] = []) {
   return createJanitorAuthority({
     scope: SCOPE,
     home,
     tmpRoot: join(home, 'tmp'),
     registeredRoots: () => [],
     scanRoots: () => [],
-    searchRoots: () => [home],
+    searchRoots: () => [home, ...extraSearchFolders],
     gitWorktreeList: (root) =>
       runGitChecked(['worktree', 'list', '--porcelain'], { cwd: root }).then((r) => r.stdout),
     gitWorktreePrune: (root) =>
       runGitChecked(['worktree', 'prune'], { cwd: root }).then(() => undefined),
     gitWorktreeFacts: readJanitorWorktreeFacts,
+    gitIgnoredPaths: readJanitorIgnoredPaths,
   })
 }
 
@@ -135,6 +137,42 @@ beforeAll(() => {
   })
   const old = new Date(Date.now() - 3 * 86_400_000)
   utimesSync(join(home, 'tmp', 'old-build'), old, old)
+
+  // An abandoned project: dependencies and build output Git ignores, plus a
+  // build folder it does NOT ignore. Everything, the project's own Git state
+  // included, is two months old.
+  const stale = join(home, 'Developer', 'old-proj')
+  initRepository(stale)
+  writeFileSync(join(stale, '.gitignore'), 'node_modules/\ndist/\n')
+  git(stale, 'add', '.gitignore')
+  git(stale, 'commit', '-q', '-m', 'ignore build output')
+  populate(stale, {
+    'node_modules/dep/index.js': 'x'.repeat(8192),
+    'dist/bundle.js': 'x'.repeat(2048),
+    'build/kept.txt': 'not ignored',
+    'apps/web/node_modules/dep/index.js': 'x'.repeat(1024),
+  })
+  const twoMonths = new Date(Date.now() - 60 * 86_400_000)
+  for (const path of [
+    'node_modules',
+    'dist',
+    'build',
+    'apps/web/node_modules',
+    'apps/web',
+    'apps',
+    '.git/index',
+    '.git/HEAD',
+    '.',
+  ]) {
+    utimesSync(join(stale, path), twoMonths, twoMonths)
+  }
+
+  // A busy project: same ignored folders, but its Git state is fresh.
+  const busy = join(home, 'Developer', 'busy-proj')
+  initRepository(busy)
+  writeFileSync(join(busy, '.gitignore'), 'node_modules/\n')
+  populate(busy, { 'node_modules/dep/index.js': 'x' })
+  utimesSync(join(busy, 'node_modules'), twoMonths, twoMonths)
 })
 
 afterAll(() => {
@@ -159,7 +197,7 @@ describe('janitor flow: junk anywhere, previewed, confirmed, recoverable', () =>
     expect(report.items.some((item) => item.pathLabel.includes('Documents'))).toBe(false)
     expect(worktrees.every((item) => item.disposal === 'trash')).toBe(true)
     expect(worktrees.find((item) => item.label === 'feature/a')?.worktree?.repoLabel).toBe('proj-a')
-    expect(report.discovery).toEqual({ repositoriesChecked: 2, truncated: false })
+    expect(report.discovery).toEqual({ repositoriesChecked: 4, truncated: false })
 
     expect(
       bySection(report.items, 'dev_cache')
@@ -270,5 +308,74 @@ describe('janitor flow: junk anywhere, previewed, confirmed, recoverable', () =>
     await expect(
       janitor.plan({ itemIds: ids, expectedGeneration: report.observationGeneration })
     ).rejects.toMatchObject({ code: 'invalid_state' })
+  })
+})
+
+describe('janitor flow: stale dependencies and build output', () => {
+  test('only old, Git-ignored folders of untouched projects are offered, with last-used age', async () => {
+    const report = await authority().scan()
+    const artifacts = bySection(report.items, 'build_artifacts')
+    expect(artifacts.map((item) => item.pathLabel).toSorted()).toEqual([
+      '~/Developer/old-proj/apps/web/node_modules',
+      '~/Developer/old-proj/dist',
+      '~/Developer/old-proj/node_modules',
+    ])
+    // `build` is not ignored by Git, and busy-proj's Git state is fresh.
+    expect(artifacts.some((item) => item.pathLabel.endsWith('/build'))).toBe(false)
+    expect(artifacts.some((item) => item.pathLabel.includes('busy-proj'))).toBe(false)
+    expect(artifacts.every((item) => item.disposal === 'trash')).toBe(true)
+    expect(artifacts[0]?.label).toContain('Developer/old-proj')
+    // Last used reads about two months ago, not "just now".
+    for (const item of artifacts) {
+      expect(Date.now() - Date.parse(item.modifiedAt as string)).toBeGreaterThan(59 * 86_400_000)
+    }
+    const janitor = authority()
+    const rescanned = await janitor.scan()
+    const page = await janitor.measure(
+      bySection(rescanned.items, 'build_artifacts').map((item) => item.id)
+    )
+    for (const item of page.items) expect(item.bytes).toBeDefined()
+  })
+
+  test('trashing a stale folder is recoverable; one used since the scan is skipped', async () => {
+    const janitor = authority()
+    const report = await janitor.scan()
+    const pick = (suffix: string) =>
+      bySection(report.items, 'build_artifacts').find((item) =>
+        item.pathLabel.endsWith(suffix)
+      ) as JanitorItem
+    const dist = pick('/old-proj/dist')
+    const modules = pick('/old-proj/node_modules')
+    const planned = await janitor.plan({
+      itemIds: [dist.id, modules.id],
+      expectedGeneration: report.observationGeneration,
+    })
+    // Something installs into node_modules between the plan and the confirm.
+    const now = new Date()
+    utimesSync(join(home, 'Developer', 'old-proj', 'node_modules'), now, now)
+    const result = await janitor.commit(
+      { planId: planned.plan.id, planDigest: planned.plan.digest },
+      planned.plan.resource
+    )
+    const outcome = (id: string) => result.outcomes.find((entry) => entry.itemId === id)
+    expect(outcome(dist.id)?.outcome).toBe('trashed')
+    expect(outcome(modules.id)).toMatchObject({ outcome: 'skipped', detail: 'used since the scan' })
+    expect(existsSync(join(home, 'Developer', 'old-proj', 'dist'))).toBe(false)
+    expect(existsSync(join(home, 'Developer', 'old-proj', 'node_modules', 'dep'))).toBe(true)
+    expect(readdirSync(join(home, '.Trash')).some((name) => name.includes('dist'))).toBe(true)
+    // Tracked source is untouched.
+    expect(existsSync(join(home, 'Developer', 'old-proj', '.gitignore'))).toBe(true)
+  })
+
+  test('a folder the owner adds is searched too, so its worktrees surface', async () => {
+    const before = await authority().scan()
+    expect(before.items.some((item) => item.pathLabel.includes('Documents'))).toBe(false)
+    const after = await authority([join(home, 'Documents')]).scan()
+    expect(bySection(after.items, 'worktree').map((item) => item.pathLabel)).toContain(
+      '~/Documents/wt-c'
+    )
+    expect(after.discovery?.repositoriesChecked).toBeGreaterThan(
+      before.discovery?.repositoriesChecked ?? 0
+    )
   })
 })

@@ -7495,6 +7495,8 @@ Junk exists regardless of origin: git worktrees no Adea register tracks,
 wherever they live (an owner's own `~/Developer/.worktrees`, an agent tool's
 `~/.codex/worktrees`, a repository nested several levels down), rebuildable
 developer-tool caches (npm, Bun, pnpm, Yarn, Cargo, Gradle, Maven, `~/.cache`),
+stale dependency and build folders (`node_modules`, `dist`, `build`, `target`,
+`.next`, `.venv`, `Pods`, and the like) of projects untouched for a month,
 Xcode DerivedData, archives and device-support leftovers, `~/Library/Caches`
 and `~/Library/Logs` entries, stale entries in the shared temp root, and the
 Trash itself. The janitor is an additional section of the resources sheet (the
@@ -7569,6 +7571,31 @@ Safety contract (non-negotiable, enforced by the provider design):
   a `.git` pointer file at scan time, and disposed through the same
   identity-re-proved move to Trash as the junk roots. The Trash name is
   `<repository>-<folder>`, never the branch label.
+- Stale dependency and build folders: for every project the search reached
+  (primary checkouts and unregistered worktrees; Adea's registered roots keep
+  their own lifecycle), a fixed set of names (`node_modules`, `.next`, `.nuxt`,
+  `.svelte-kit`, `.turbo`, `.parcel-cache`, `.gradle`, `.venv`, `venv`, `Pods`,
+  `dist`, `build`, `target`) at the project root, or one level under `apps`,
+  `packages`, `services` and `libs`, is offered only when ALL of these hold: a
+  real directory (never a symlink); its own change time and the project's
+  activity (the newer of its Git `index`/`HEAD` and its folder; a worktree
+  reads its admin directory through the `.git` pointer) are at least 30 days
+  old; and `git check-ignore` proves Git ignores it (so tracked source named
+  `build` is never offered, and an unreadable project offers nothing). The
+  item's `modifiedAt` is the last use (the newer of the folder and its
+  project), shown as "last used". The commit also skips a folder whose change
+  time moved after the scan (`used since the scan`), in addition to the
+  identity re-proof. The disposal is the usual Trash move; a reinstall or
+  rebuild restores it.
+- Extra search folders: `ResourcePreferencesInput.janitorSearchFolders` (at
+  most 16, stored home-abbreviated, normalized by the host: absolute or `~/`
+  only, no `.`/`..`, never `/`, an ancestor of the home, or a single top-level
+  folder, deduplicated) names more folders for the repository search, besides
+  the home and Adea's projects. The home-folder skip list (Library, Desktop,
+  Documents, Downloads, ...) applies only when searching the home itself, so a
+  folder the owner adds under Documents is searched on purpose. The tab edits
+  the list through `dev.resources.preferencesUpdate` (typed path, or the
+  desktop's native folder picker) and rescans.
 - A healthy worktree's safe preview rides the measure: `git status
   --porcelain` (`changes`: `clean`, `uncommitted`, or `unknown` when git
   failed or timed out — never `clean` by default) and `git rev-list --count
@@ -7715,6 +7742,8 @@ management and all resource settings live in this one sheet
   worktrees first, then Derived Data, Xcode archives & device support,
   Developer tool caches, Caches, Application logs, Old temporary files,
   Trash) with per-item size and modified time as the bounded measure lands,
+  a Stale dependencies & build output section (second, "last used" age),
+  a Folders to search block (chips, typed path, Choose folder… on desktop),
   per-item selection plus a per-section Select all / Clear (capped at 100
   items), worktree rows titled `repository · branch` with Uncommitted
   changes / N unpushed commits / Clean badges, a plan confirmation that names

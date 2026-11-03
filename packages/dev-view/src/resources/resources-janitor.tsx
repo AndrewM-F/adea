@@ -19,7 +19,7 @@ import type {
   JanitorPlan,
   JanitorScanReport,
 } from '@adea-ai/types/dev-runtime'
-import { Trash2 } from 'lucide-solid'
+import { FolderPlus, Trash2, X } from 'lucide-solid'
 import { createEffect, createMemo, createSignal, For, on, Show } from 'solid-js'
 import {
   AlertDialog,
@@ -35,6 +35,8 @@ import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
+import { FormField } from '@adea-ai/ui/components/ui/field'
+import { Input } from '@adea-ai/ui/components/ui/input'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 
@@ -42,7 +44,9 @@ import { commandError } from './resources-stop-dialog'
 import { sectionExpanded, toggleSection } from './resources-preview'
 import { formatAge, formatSize, listPreview } from './resources-view-model'
 import {
+  janitorAgeLabel,
   janitorDisposalLabel,
+  janitorFolderDraft,
   janitorItemTitle,
   janitorMeasureIds,
   janitorSections,
@@ -151,7 +155,7 @@ function SectionRows(props: {
                 <Show when={item.modifiedAt}>
                   {(modified) => (
                     <span class="dev-resources__row-detail">
-                      changed {formatAge(Date.now() - Date.parse(modified()))} ago
+                      {janitorAgeLabel(item)} {formatAge(Date.now() - Date.parse(modified()))} ago
                     </span>
                   )}
                 </Show>
@@ -199,7 +203,34 @@ export function JanitorTab(props: {
   onMeasure(ids: readonly string[]): void
   onRefresh(): void
   onDone(message: string): void
+  /** Extra folders the search looks through, as stored (`~/Work`). */
+  searchFolders: readonly string[]
+  /** False when the host cannot store settings; the folder controls are then read-only. */
+  canEditFolders: boolean
+  onChangeFolders(folders: readonly string[]): void
+  /** The host's native folder picker (desktop); typing a path always works. */
+  pickFolder?: () => Promise<string | null | undefined>
 }) {
+  const [typedFolder, setTypedFolder] = createSignal('')
+  const [picking, setPicking] = createSignal(false)
+  function addFolder(path: string): void {
+    const next = janitorFolderDraft(props.searchFolders, path)
+    if (next === undefined) return
+    props.onChangeFolders(next)
+    setTypedFolder('')
+  }
+  async function choose(): Promise<void> {
+    if (picking() || !props.pickFolder) return
+    setPicking(true)
+    try {
+      const picked = await props.pickFolder()
+      if (typeof picked === 'string' && picked.length > 0) addFolder(picked)
+    } catch {
+      // A failed pick leaves the typed path as the fallback.
+    } finally {
+      setPicking(false)
+    }
+  }
   const [selected, setSelected] = createSignal<ReadonlySet<string>>(new Set())
   const [plan, setPlan] = createSignal<JanitorPlan>()
   const [confirming, setConfirming] = createSignal(false)
@@ -326,7 +357,8 @@ export function JanitorTab(props: {
       <p class="dev-resources__note">
         Everything here is junk regardless of what created it, including worktrees and caches Adea
         never made. Nothing is removed until you select it and confirm; cleanup moves items to the
-        Trash so they stay recoverable.
+        Trash so they stay recoverable. A dependency or build folder is offered only when Git
+        ignores it and nothing in its project has changed for 30 days.
       </p>
 
       <Show
@@ -375,6 +407,79 @@ export function JanitorTab(props: {
           </Alert>
         )}
       </Show>
+
+      <section class="dev-resources__settings-group" aria-label="Folders to search">
+        <Text as="h3" variant="overline">
+          Folders to search
+        </Text>
+        <span class="dev-resources__row-detail">
+          Your home folder and Adea’s projects are always searched. Add a folder to look for
+          repositories, worktrees, and stale dependencies there too (for example one under
+          Documents).
+        </span>
+        <Show when={props.searchFolders.length > 0}>
+          <ul class="dev-resources__chips">
+            <For each={props.searchFolders}>
+              {(folder) => (
+                <li class="dev-resources__chip">
+                  <span class="dev-resources__code">{folder}</span>
+                  <ActionButton
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    tooltip={`Stop searching ${folder}`}
+                    aria-label={`Stop searching ${folder}`}
+                    disabled={!props.canEditFolders || busy()}
+                    onClick={() =>
+                      props.onChangeFolders(props.searchFolders.filter((entry) => entry !== folder))
+                    }
+                  >
+                    <X aria-hidden="true" />
+                  </ActionButton>
+                </li>
+              )}
+            </For>
+          </ul>
+        </Show>
+        <div class="dev-resources__add-row">
+          <FormField
+            label="Add a folder"
+            hint="An absolute path, or one starting with ~/"
+            controlId="dev-resources-janitor-folder"
+          >
+            <Input
+              id="dev-resources-janitor-folder"
+              value={typedFolder()}
+              disabled={!props.canEditFolders || busy()}
+              onInput={(event) => setTypedFolder(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') addFolder(typedFolder())
+              }}
+            />
+          </FormField>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!props.canEditFolders || busy()}
+            onClick={() => addFolder(typedFolder())}
+          >
+            Add
+          </Button>
+          <Show when={props.pickFolder}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!props.canEditFolders || busy() || picking()}
+              onClick={() => void choose()}
+            >
+              <FolderPlus aria-hidden="true" />
+              Choose folder…
+            </Button>
+          </Show>
+        </div>
+      </section>
 
       <div class="dev-resources__footer">
         <span class="dev-resources__row-main">

@@ -3,7 +3,9 @@ import { describe, expect, test } from 'bun:test'
 import type { JanitorItem } from '@adea-ai/types/dev-runtime'
 
 import {
+  janitorAgeLabel,
   janitorDisposalLabel,
+  janitorFolderDraft,
   janitorItemTitle,
   janitorMeasureIds,
   janitorSections,
@@ -148,5 +150,29 @@ describe('janitor view model', () => {
       }),
     ])
     expect(ids).toEqual(['wt-unread', 'cache'])
+  })
+
+  test('a stale folder reads last used, and sits second after worktrees', () => {
+    expect(janitorAgeLabel(item({ id: 'a', section: 'build_artifacts' }))).toBe('last used')
+    expect(janitorAgeLabel(item({ id: 'b', section: 'cache' }))).toBe('changed')
+    expect(JANITOR_SECTION_ORDER.slice(0, 2)).toEqual(['worktree', 'build_artifacts'])
+    expect(JANITOR_SECTION_TITLES.build_artifacts).toBe('Stale dependencies & build output')
+  })
+
+  test('a folder draft trims, requires an absolute or ~ path, and never duplicates or overflows', () => {
+    expect(janitorFolderDraft([], '  ~/Work  ')).toEqual(['~/Work'])
+    expect(janitorFolderDraft(['~/Work'], '/Volumes/Data/code')).toEqual([
+      '~/Work',
+      '/Volumes/Data/code',
+    ])
+    expect(janitorFolderDraft(['~/Work'], '~/Work')).toBeUndefined()
+    expect(janitorFolderDraft([], 'relative/path')).toBeUndefined()
+    expect(janitorFolderDraft([], '   ')).toBeUndefined()
+    expect(
+      janitorFolderDraft(
+        Array.from({ length: 16 }, (_, i) => `~/f${i}`),
+        '~/more'
+      )
+    ).toBeUndefined()
   })
 })

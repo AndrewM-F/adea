@@ -42,6 +42,7 @@ export type JanitorSectionKind =
   | 'derived_data'
   | 'xcode'
   | 'dev_cache'
+  | 'build_artifacts'
   | 'cache'
   | 'logs'
   | 'temp'
@@ -55,7 +56,10 @@ export type JanitorDisposal = 'trash' | 'trash_empty' | 'prune'
 export function janitorSectionRoots(
   home: string
 ): Readonly<
-  Record<Exclude<JanitorSectionKind, 'worktree' | 'xcode' | 'dev_cache' | 'temp'>, string>
+  Record<
+    Exclude<JanitorSectionKind, 'worktree' | 'xcode' | 'dev_cache' | 'temp' | 'build_artifacts'>,
+    string
+  >
 > {
   return {
     derived_data: `${home}/Library/Developer/Xcode/DerivedData`,
@@ -186,6 +190,9 @@ export type JanitorScanEntry = Readonly<{
   /** Entry stat facts available at discovery time. */
   modifiedAt?: string
   isDirectory: boolean
+  /** Modification time proven at discovery; a stale-artifact item is skipped
+   * at commit when the directory changed after it (something used it). */
+  scanMtimeMs?: number
   worktree?: Readonly<{
     branchLabel?: string
     prunableReason?: string
@@ -561,4 +568,144 @@ export function discoverRepositoryRoots(
     }
   }
   return { repositories: [...found].toSorted(), truncated }
+}
+
+/** An artifact is stale only after this long without any use. */
+export const STALE_ARTIFACT_MS = 30 * 86_400_000
+
+/** Dependency and build-output folders a project regenerates on demand. Each is
+ * offered only when Git ignores it (the host proves that) and the project has
+ * been untouched for `STALE_ARTIFACT_MS`. */
+const ARTIFACT_NAMES = [
+  'node_modules',
+  '.next',
+  '.nuxt',
+  '.svelte-kit',
+  '.turbo',
+  '.parcel-cache',
+  '.gradle',
+  '.venv',
+  'venv',
+  'Pods',
+  'dist',
+  'build',
+  'target',
+] as const
+
+/** Monorepo folders whose children carry their own artifacts. */
+const MONOREPO_PARENTS = ['apps', 'packages', 'services', 'libs'] as const
+const MONOREPO_CHILD_LIMIT = 200
+
+/** When the project was last worked in: the newer of its Git index (or HEAD)
+ * and its own folder. A linked worktree reads its admin directory through the
+ * `.git` pointer file. Unreadable reads as absent, never as old. */
+export function projectActivityMs(fs: JanitorFs, projectRoot: string): number | undefined {
+  const marker = fs.lstat(`${projectRoot}/.git`)
+  if (!marker || marker.isSymbolicLink) return undefined
+  let gitDir: string | undefined
+  if (marker.isDirectory) {
+    gitDir = `${projectRoot}/.git`
+  } else if (marker.isFile && fs.readText) {
+    const first = (fs.readText(`${projectRoot}/.git`) ?? '').split('\n', 1)[0] ?? ''
+    const pointed = first.startsWith('gitdir: ') ? first.slice('gitdir: '.length).trim() : ''
+    if (pointed.startsWith('/')) gitDir = pointed
+  }
+  if (gitDir === undefined) return undefined
+  const times = [`${gitDir}/index`, `${gitDir}/HEAD`, projectRoot]
+    .map((path) => fs.lstat(path))
+    .filter((entry): entry is JanitorFsEntry => entry !== undefined && !entry.isSymbolicLink)
+    .map((entry) => entry.mtimeMs)
+  return times.length > 0 ? Math.max(...times) : undefined
+}
+
+export type StaleArtifactCandidate = Readonly<{
+  path: string
+  /** Path relative to the project root (`node_modules`, `apps/web/dist`). */
+  relativePath: string
+  identity: JanitorIdentity
+  mtimeMs: number
+  /** The newer of the folder's own change time and the project's activity. */
+  lastUsedMs: number
+}>
+
+/** Dependency and build-output folders of one project that are old enough to
+ * offer: real directories (never symlinks) at the project root or one level
+ * under a monorepo parent, whose own change time and whose project's activity
+ * are both at least `STALE_ARTIFACT_MS` old. The caller still proves each
+ * path is Git-ignored. A project whose activity cannot be read offers
+ * nothing. */
+export function staleArtifactCandidates(
+  fs: JanitorFs,
+  projectRoot: string,
+  now: () => number
+): readonly StaleArtifactCandidate[] {
+  const activity = projectActivityMs(fs, projectRoot)
+  if (activity === undefined || now() - activity < STALE_ARTIFACT_MS) return []
+  const bases = [''] as string[]
+  for (const parent of MONOREPO_PARENTS) {
+    const listed = fs.lstat(`${projectRoot}/${parent}`)
+    if (!listed || listed.isSymbolicLink || !listed.isDirectory) continue
+    let children: readonly string[]
+    try {
+      children = fs.readdir(`${projectRoot}/${parent}`)
+    } catch {
+      continue
+    }
+    for (const child of children.slice(0, MONOREPO_CHILD_LIMIT)) {
+      if (!child.startsWith('.')) bases.push(`${parent}/${child}/`)
+    }
+  }
+  const found: StaleArtifactCandidate[] = []
+  for (const base of bases) {
+    for (const name of ARTIFACT_NAMES) {
+      const relativePath = `${base}${name}`
+      const path = `${projectRoot}/${relativePath}`
+      const presented = fs.lstat(path)
+      if (!presented || presented.isSymbolicLink || !presented.isDirectory) continue
+      if (now() - presented.mtimeMs < STALE_ARTIFACT_MS) continue
+      found.push({
+        path,
+        relativePath,
+        identity: presented.identity,
+        mtimeMs: presented.mtimeMs,
+        lastUsedMs: Math.max(presented.mtimeMs, activity),
+      })
+    }
+  }
+  return found
+}
+
+/** Folder preference values: the extra folders the user asked the janitor to
+ * search. Stored home-abbreviated (`~/Work`), never relative, never `.`/`..`,
+ * never the filesystem root or a single top-level folder, deduplicated and
+ * bounded. Anything unusable is dropped. */
+export function normalizeSearchFolders(value: unknown, home: string): readonly string[] {
+  if (!Array.isArray(value)) return []
+  const result: string[] = []
+  for (const raw of value) {
+    if (typeof raw !== 'string' || raw.length === 0 || raw.length > 512 || raw.includes('\0')) {
+      continue
+    }
+    let path = raw.trim()
+    if (path === '~') path = home
+    else if (path.startsWith('~/')) path = `${home}${path.slice(1)}`
+    path = path.replace(/\/+$/, '')
+    if (!path.startsWith('/') || path.split('/').some((part) => part === '.' || part === '..')) {
+      continue
+    }
+    if (path.split('/').filter((part) => part.length > 0).length < 2 && path !== home) continue
+    if (home.startsWith(`${path}/`)) continue // An ancestor of the home.
+    const stored =
+      path === home ? '~' : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path
+    if (!result.includes(stored)) result.push(stored)
+    if (result.length >= 16) break
+  }
+  return result
+}
+
+/** The absolute folders a stored preference names. */
+export function expandSearchFolders(stored: readonly string[], home: string): readonly string[] {
+  return stored.map((entry) =>
+    entry === '~' ? home : entry.startsWith('~/') ? `${home}${entry.slice(1)}` : entry
+  )
 }

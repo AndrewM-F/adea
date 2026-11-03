@@ -19,6 +19,8 @@ export function RuntimeResourcesControl(props: {
   runtime?: DevRuntimeService
   /** The desktop shell's external-link hand-off; the web opens a tab. */
   openExternal?: (url: string) => Promise<void>
+  /** The desktop shell's native folder picker, for adding a folder to search. */
+  pickFolder?: () => Promise<string | null | undefined>
   /** Focuses a runtime session in the Dev view, for a server's "Go to session". */
   onOpenSession?: (target: { runtimeSessionId: string; projectId?: string }) => void
 }) {
@@ -61,6 +63,7 @@ export function RuntimeResourcesControl(props: {
           runtime={props.runtime}
           runtimeSessionId={runtimeSessionId() || undefined}
           openExternal={props.openExternal}
+          pickFolder={props.pickFolder}
           onOpenSession={props.onOpenSession}
           onClose={close}
         />

@@ -45,6 +45,8 @@ export type ResourcesSheetProps = {
   runtimeSessionId?: string
   /** Opens a link outside the app; see `ResourcesPaneProps.openExternal`. */
   openExternal?: (url: string) => Promise<void> | void
+  /** The host's native folder picker; see `ResourcesPaneProps.pickFolder`. */
+  pickFolder?: () => Promise<string | null | undefined>
   /** Focuses a runtime session in Dev; the sheet closes first so the
    * session is visible. */
   onOpenSession?: (target: { runtimeSessionId: string; projectId?: string }) => void
@@ -83,6 +85,7 @@ export function ResourcesSheet(props: ResourcesSheetProps) {
           runtime={props.runtime ?? unavailableRuntime}
           runtimeSessionId={props.runtimeSessionId}
           openExternal={props.openExternal}
+          {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
           {...(props.onOpenSession
             ? {
                 onOpenSession: (target: { runtimeSessionId: string; projectId?: string }) => {

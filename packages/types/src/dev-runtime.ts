@@ -2021,6 +2021,7 @@ export type JanitorSection =
   | 'derived_data'
   | 'xcode'
   | 'dev_cache'
+  | 'build_artifacts'
   | 'cache'
   | 'logs'
   | 'temp'
@@ -2137,6 +2138,10 @@ export type ResourcePreferencesInput = Readonly<{
   }>
   protectedExecutables: readonly string[]
   sampling: Readonly<{ visibleSeconds: number; backgroundSeconds: number }>
+  /** Extra folders the Junk & leftovers search looks through for repositories
+   * and their worktrees, besides the home folder and Adea's projects. Stored
+   * home-abbreviated (`~/Work`); the host drops anything unusable. */
+  janitorSearchFolders?: readonly string[]
 }>
 
 export type ResourcePreferences = ResourcePreferencesInput &
@@ -2426,7 +2431,20 @@ function decodeResourcePreferenceFields(value: unknown, path: string, stored: bo
     'protectedExecutables',
     'sampling',
   ]
-  exactKeys(item, stored ? [...fields, 'version', 'updatedAt'] : fields, [], path)
+  exactKeys(
+    item,
+    stored ? [...fields, 'version', 'updatedAt'] : fields,
+    ['janitorSearchFolders'],
+    path
+  )
+  if (item.janitorSearchFolders !== undefined) {
+    if (!Array.isArray(item.janitorSearchFolders))
+      fail(`${path}.janitorSearchFolders`, 'expected array')
+    if (item.janitorSearchFolders.length > 16)
+      fail(`${path}.janitorSearchFolders`, 'expected at most 16 folders')
+    for (const [index, entry] of item.janitorSearchFolders.entries())
+      stringValue(entry, `${path}.janitorSearchFolders[${index}]`, 1, 512)
+  }
   literal(item.coverage, ['adea', 'machine'], `${path}.coverage`)
   if (typeof item.includeAutomationApps !== 'boolean')
     fail(`${path}.includeAutomationApps`, 'expected boolean')
@@ -3230,7 +3248,17 @@ function namedType(name: string, value: unknown, path: string): unknown {
     stringValue(item.id, `${path}.id`, 1, 128)
     literal(
       item.section,
-      ['derived_data', 'xcode', 'dev_cache', 'cache', 'logs', 'temp', 'trash', 'worktree'],
+      [
+        'derived_data',
+        'xcode',
+        'dev_cache',
+        'build_artifacts',
+        'cache',
+        'logs',
+        'temp',
+        'trash',
+        'worktree',
+      ],
       `${path}.section`
     )
     stringValue(item.label, `${path}.label`, 1, 256)

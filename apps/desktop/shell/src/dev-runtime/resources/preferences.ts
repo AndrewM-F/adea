@@ -6,6 +6,7 @@
 // bounded. A stored document that fails to decode is not rejected wholesale:
 // each field that cannot be read falls back to its default, so one bad value
 // never resets the user's other choices.
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 import type {
@@ -14,6 +15,7 @@ import type {
   ResourcePreferencesInput,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { createDurableJsonStore } from '../host-store'
+import { normalizeSearchFolders } from './janitor-model'
 import { HARNESS_EXECUTABLES } from './machine-inventory'
 
 const PREFERENCES_FILE = join('dev-runtime', 'resources', 'preferences.json')
@@ -59,6 +61,7 @@ export const DEFAULT_RESOURCE_PREFERENCES = Object.freeze<ResourcePreferencesInp
   },
   protectedExecutables: ['postgres', 'redis-server', 'mysqld', 'com.docker.*', 'ollama'],
   sampling: { visibleSeconds: 2, backgroundSeconds: MINUTE },
+  janitorSearchFolders: [],
 })
 
 function clampInteger(
@@ -184,6 +187,7 @@ export function normalizeResourcePreferences(value: unknown): ResourcePreference
       ),
     },
     protectedExecutables: labels(item.protectedExecutables, defaults.protectedExecutables),
+    janitorSearchFolders: normalizeSearchFolders(item.janitorSearchFolders, homedir()),
     sampling: {
       visibleSeconds: clampInteger(
         sampling.visibleSeconds,

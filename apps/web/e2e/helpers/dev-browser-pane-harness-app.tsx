@@ -85,6 +85,26 @@ const janitorFixtureItems = [
     observedAt: JANITOR_EPOCH,
   },
   {
+    id: 'jn-fix-stale-modules',
+    section: 'build_artifacts',
+    label: 'Developer/old-proj · node_modules',
+    pathLabel: '~/Developer/old-proj/node_modules',
+    state: 'discovered',
+    disposal: 'trash',
+    modifiedAt: new Date(Date.now() - 75 * 86_400_000).toISOString(),
+    observedAt: JANITOR_EPOCH,
+  },
+  {
+    id: 'jn-fix-stale-dist',
+    section: 'build_artifacts',
+    label: 'Developer/old-proj · dist',
+    pathLabel: '~/Developer/old-proj/dist',
+    state: 'discovered',
+    disposal: 'trash',
+    modifiedAt: new Date(Date.now() - 75 * 86_400_000).toISOString(),
+    observedAt: JANITOR_EPOCH,
+  },
+  {
     id: 'jn-fix-npm',
     section: 'dev_cache',
     label: 'npm cache',
@@ -126,6 +146,9 @@ const janitorFixtureBytes: Record<string, string> = {
   'jn-fix-wt-dirty': String(734_003_200),
   'jn-fix-wt-clean': String(209_715_200),
   'jn-fix-npm': String(1_610_612_736),
+  'jn-fix-stale-modules': String(2_147_483_648),
+  'jn-fix-stale-dist': String(5_242_880),
+  'jn-fix-docs-wt': String(104_857_600),
   'jn-fix-derived': String(52_428_800),
   'jn-fix-trash': String(90_000),
   ...Object.fromEntries(
@@ -148,20 +171,69 @@ function janitorFixtureWithFacts<T extends { id: string; worktree?: object }>(it
   return facts ? { ...item, worktree: { ...item.worktree, ...facts } } : { ...item }
 }
 
+/** The owner's added search folders (the fixture's stored preferences). A
+ * worktree under `~/Documents` only surfaces once that folder is searched. */
+let janitorFixtureFolders: readonly string[] = []
+let janitorFixtureVersion = 1
+const janitorFixtureDocsWorktree = {
+  id: 'jn-fix-docs-wt',
+  section: 'worktree',
+  label: 'wip',
+  pathLabel: '~/Documents/proj-c-wt',
+  state: 'discovered',
+  disposal: 'trash',
+  worktree: { registered: false, repoLabel: 'proj-c' },
+  observedAt: JANITOR_EPOCH,
+} as const
+
+function janitorFixtureAllItems() {
+  return janitorFixtureFolders.some((folder) => folder.includes('Documents'))
+    ? [...janitorFixtureItems, janitorFixtureDocsWorktree]
+    : [...janitorFixtureItems]
+}
+
+function janitorFixturePreferences() {
+  return {
+    coverage: 'machine',
+    includeAutomationApps: true,
+    recognizedHarnesses: ['Codex'],
+    portRange: { from: 1024, to: 65_535 },
+    alerts: {
+      residentBytesAbove: '2147483648',
+      growthBytes: '524288000',
+      growthWindowSeconds: 600,
+      notify: 'badge',
+      snoozeSeconds: 3600,
+    },
+    cleanup: {
+      mode: 'ask',
+      serverIdleSeconds: 14_400,
+      suggestMergedWorktreesAfterSeconds: 259_200,
+      quarantineRetentionSeconds: 604_800,
+      retainedDataRetentionSeconds: 1_209_600,
+    },
+    protectedExecutables: ['postgres'],
+    sampling: { visibleSeconds: 2, backgroundSeconds: 60 },
+    janitorSearchFolders: [...janitorFixtureFolders],
+    version: janitorFixtureVersion,
+    updatedAt: JANITOR_EPOCH,
+  }
+}
+
 function janitorFixtureReport() {
   return {
-    items: janitorFixtureItems
+    items: janitorFixtureAllItems()
       .filter((item) => !janitorFixtureCleaned.has(item.id))
       .map((item) => ({ ...item })),
-    observationGeneration: 4 + janitorFixtureCleaned.size,
-    discovery: { repositoriesChecked: 7, truncated: false },
+    observationGeneration: 4 + janitorFixtureCleaned.size + janitorFixtureVersion,
+    discovery: { repositoriesChecked: 7 + janitorFixtureFolders.length, truncated: false },
     observedAt: JANITOR_EPOCH,
   }
 }
 
 function janitorFixturePlan(itemIds: readonly string[]) {
   janitorFixtureLastPlan = itemIds
-  const items = janitorFixtureItems
+  const items = janitorFixtureAllItems()
     .filter((item) => itemIds.includes(item.id))
     .map((item) => ({ ...janitorFixtureWithFacts(item), bytes: janitorFixtureBytes[item.id] }))
   const total = itemIds.reduce((sum, id) => sum + Number(janitorFixtureBytes[id] ?? 0), 0)
@@ -173,7 +245,7 @@ function janitorFixturePlan(itemIds: readonly string[]) {
       resource: {
         kind: 'janitor_plan',
         id: '00000000-0000-4000-8000-0000000000f1',
-        generation: 4 + janitorFixtureCleaned.size,
+        generation: 4 + janitorFixtureCleaned.size + janitorFixtureVersion,
       },
       factVersions: { itemsDigest: 'f'.repeat(64) },
       steps: items.map((item, index) => ({
@@ -535,13 +607,24 @@ const runtime = {
           observedAt: new Date(0).toISOString(),
         } satisfies ResourceSnapshot)
       }
+      case 'dev.resources.preferences':
+        return reply(command, janitorFixturePreferences())
+      case 'dev.resources.preferencesUpdate': {
+        const body = command.body as {
+          expectedVersion?: number
+          preferences?: { janitorSearchFolders?: readonly string[] }
+        }
+        janitorFixtureFolders = [...(body.preferences?.janitorSearchFolders ?? [])]
+        janitorFixtureVersion += 1
+        return reply(command, janitorFixturePreferences())
+      }
       case 'dev.resources.janitorScan':
         return reply(command, janitorFixtureReport())
       case 'dev.resources.janitorMeasure':
         return reply(command, {
           items: ((command.body as { ids?: string[] }).ids ?? [])
-            .map((id) => janitorFixtureItems.find((item) => item.id === id))
-            .filter((item): item is (typeof janitorFixtureItems)[number] => item !== undefined)
+            .map((id) => janitorFixtureAllItems().find((item) => item.id === id))
+            .filter((item): item is NonNullable<typeof item> => item !== undefined)
             .map((item) => ({
               ...janitorFixtureWithFacts(item),
               state: 'measured',
@@ -557,7 +640,7 @@ const runtime = {
         )
       case 'dev.resources.janitorCommit':
         return reply(command, {
-          outcomes: janitorFixtureItems
+          outcomes: janitorFixtureAllItems()
             .filter((item) => janitorFixtureLastPlan.includes(item.id))
             .map((item) => {
               janitorFixtureCleaned.add(item.id)
@@ -901,7 +984,13 @@ dispose = render(() => {
         // scrolling body), so the harness mounts the same Sheet root the real
         // host uses.
         <Sheet open onOpenChange={() => {}}>
-          <ResourcesPane runtime={runtime} runtimeSessionId={lane.runtimeSessionId} />
+          <ResourcesPane
+            runtime={runtime}
+            runtimeSessionId={lane.runtimeSessionId}
+            {...(new URLSearchParams(window.location.search).get('pick') === '1'
+              ? { pickFolder: async () => '/Users/fixture/Documents' }
+              : {})}
+          />
         </Sheet>
       ) : (
         <BrowserPane context={utilityContext} />

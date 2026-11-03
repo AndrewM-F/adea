@@ -10,6 +10,7 @@ import type { JanitorItem } from '@adea-ai/types/dev-runtime'
 /** Worktrees lead: they are usually the largest, least visible leftovers. */
 export const JANITOR_SECTION_ORDER = [
   'worktree',
+  'build_artifacts',
   'derived_data',
   'xcode',
   'dev_cache',
@@ -23,6 +24,7 @@ export type JanitorSectionId = (typeof JANITOR_SECTION_ORDER)[number]
 
 export const JANITOR_SECTION_TITLES: Record<JanitorSectionId, string> = {
   worktree: 'Git worktrees',
+  build_artifacts: 'Stale dependencies & build output',
   derived_data: 'Xcode Derived Data',
   xcode: 'Xcode archives & device support',
   dev_cache: 'Developer tool caches',
@@ -48,6 +50,25 @@ export function janitorDisposalLabel(item: JanitorItem): string {
     return 'Moves to Trash and unregisters from Git'
   }
   return JANITOR_DISPOSAL_LABELS[item.disposal]
+}
+
+/** The change time reads "last used" for a stale dependency or build folder,
+ * whose age (and its project's) is the reason it is offered. */
+export function janitorAgeLabel(item: JanitorItem): string {
+  return item.section === 'build_artifacts' ? 'last used' : 'changed'
+}
+
+/** A folder the owner typed or picked, as the settings store it: home folders
+ * abbreviate to `~`. The host normalizes again; this only trims and dedupes. */
+export function janitorFolderDraft(
+  current: readonly string[],
+  typed: string
+): readonly string[] | undefined {
+  const folder = typed.trim()
+  if (folder.length === 0 || folder.length > 512) return undefined
+  if (!folder.startsWith('/') && !folder.startsWith('~')) return undefined
+  if (current.includes(folder) || current.length >= 16) return undefined
+  return [...current, folder]
 }
 
 /** Row title: a worktree reads `repository · branch`, anything else its name. */
