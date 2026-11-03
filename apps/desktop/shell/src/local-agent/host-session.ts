@@ -45,7 +45,7 @@ export type LocalHostTarget = Readonly<{
   identity: PiDeviceIdentity
 }>
 
-export class LocalHostError extends Error {
+class LocalHostError extends Error {
   constructor(
     readonly code: 'LOCAL_HOST_KEYRING_REFUSED' | 'LOCAL_HOST_PRIMARY_MISMATCH' | 'LOCAL_HOST_DOWN'
   ) {

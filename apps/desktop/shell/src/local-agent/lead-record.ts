@@ -23,9 +23,9 @@ const STATES = new Set([
 ])
 
 /** One decoded answer: the host's status and body. */
-export type DecodedAnswer = Readonly<{ status: number; body: unknown; deviceId?: string }>
+type DecodedAnswer = Readonly<{ status: number; body: unknown; deviceId?: string }>
 
-export function decodeAnswer(answer: RelayLeadAnswer): DecodedAnswer | undefined {
+function decodeAnswer(answer: RelayLeadAnswer): DecodedAnswer | undefined {
   try {
     const text = new TextDecoder().decode(Buffer.from(answer.plaintext, 'base64url'))
     const value = JSON.parse(text) as { status?: unknown; body?: unknown }
@@ -86,7 +86,7 @@ const available = (status: ApiLeadTurnStatus): ApiLeadTurnStatus => {
 }
 
 /** What publishing a finished answer needs from the service: the sealed answer, to store. */
-export type LeadAnswerSeal = Readonly<{ ckv: number; nonce: string; ciphertext: string }>
+type LeadAnswerSeal = Readonly<{ ckv: number; nonce: string; ciphertext: string }>
 
 export type RecordEffects = Readonly<{
   now: () => string
@@ -283,7 +283,7 @@ const iso = (value: unknown): value is string =>
   typeof value === 'string' && Number.isFinite(Date.parse(value))
 
 /** One child as the product exposes it: allowlisted fields only, or undefined if it is not sound. */
-export function projectChild(value: unknown): Json | undefined {
+function projectChild(value: unknown): Json | undefined {
   if (!isRecord(value)) return undefined
   const {
     delegationId,

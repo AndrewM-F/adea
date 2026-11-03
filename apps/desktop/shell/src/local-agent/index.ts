@@ -8,10 +8,8 @@ import type { LocalHostTarget } from './host-session'
 import { createLocalAgent, type LocalContentScope } from './service'
 import { openLocalAgentStore, type LocalAgentStore } from './store'
 
-export { createLocalAgent, type LocalAgent } from './service'
-
 /** Where the personal workspace's conversations live on this machine. */
-export const localAgentStorePath = (dataDir: string) =>
+const localAgentStorePath = (dataDir: string) =>
   join(dataDir, 'local-agent', 'conversations.sqlite')
 
 /**
