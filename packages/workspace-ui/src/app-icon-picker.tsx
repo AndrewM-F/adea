@@ -2,9 +2,10 @@ import {
   appIconLabels,
   appIconSrc,
   appIconVariants,
+  isAppIconVariant,
   type AppIconVariant,
 } from '@adea-ai/app-ui/lib/app-icon'
-import { RadioGroup, RadioGroupItem } from '@adea-ai/ui/components/ui/radio-group'
+import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { createSignal, For, Show } from 'solid-js'
@@ -47,22 +48,23 @@ export function AppIconSetting(props: {
       }
     >
       <div class="flex flex-col gap-2">
-        <RadioGroup
+        <ToggleGroup
           aria-label="App icon"
+          variant="outline"
           value={props.value}
-          onChange={(value) => void choose(value as AppIconVariant)}
+          // Pressing the selected icon again would clear the group; an icon always stays chosen.
+          onChange={(value: string | null) => {
+            if (isAppIconVariant(value)) void choose(value)
+          }}
         >
           <For each={appIconVariants}>
             {(variant) => (
-              <RadioGroupItem
-                value={variant}
-                variant="card"
-                label={appIconLabels[variant]}
-                media={<img src={appIconSrc(variant)} alt="" class="size-10 shrink-0" />}
-              />
+              <ToggleGroupItem value={variant} aria-label={appIconLabels[variant]} size="icon-2xl">
+                <img src={appIconSrc(variant)} alt="" class="size-10" />
+              </ToggleGroupItem>
             )}
           </For>
-        </RadioGroup>
+        </ToggleGroup>
         <Show when={outcome() === 'error'}>
           <Alert variant="destructive" role="alert">
             <AlertDescription>Could not save the app icon.</AlertDescription>

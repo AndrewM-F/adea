@@ -51,11 +51,10 @@ function mount(options: { save(variant: Variant): Promise<boolean>; applied?: bo
     )
   )
   const pick = (variant: Variant) => {
-    const radio = container.querySelector<HTMLInputElement>(
-      `input[type="radio"][value="${variant}"]`
-    )
-    if (!radio) throw new Error(`no ${variant} option`)
-    radio.click()
+    const label = variant[0]!.toUpperCase() + variant.slice(1)
+    const option = container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+    if (!option) throw new Error(`no ${variant} option`)
+    option.click()
   }
   return { container, applies, pick }
 }
