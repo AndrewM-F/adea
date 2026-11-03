@@ -6,6 +6,7 @@
 import { Database } from 'bun:sqlite'
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
+import type { Scope } from '../../../../../packages/types/src/dev-runtime'
 
 import type {
   ChannelSummary,
@@ -15,6 +16,8 @@ import type {
   ProjectSummary,
   SealedMessageBody,
 } from '../../../../../packages/types/src/index'
+
+export type ProjectChannelBinding = Readonly<{ scope: Scope; projectId: string; primary: boolean }>
 
 export type StoredChannel = Readonly<{
   id: string
@@ -90,6 +93,13 @@ CREATE TABLE IF NOT EXISTS channels (
   updated_at TEXT NOT NULL,
   idempotency_key TEXT UNIQUE
 );
+CREATE TABLE IF NOT EXISTS project_channel_bindings (
+  channel_id TEXT PRIMARY KEY REFERENCES channels(id),
+  workspace_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  binding TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS project_channel_owners ON project_channel_bindings (workspace_id, project_id);
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
   channel_id TEXT NOT NULL REFERENCES channels(id),
@@ -232,6 +242,38 @@ export function openLocalAgentStore(path: string) {
       db.query(
         'UPDATE projects SET summary = ?, deleted = ? WHERE workspace_id = ? AND id = ?'
       ).run(JSON.stringify(project), Number(deleted), project.workspaceId, project.id)
+    },
+
+    projectChannelBinding(channelId: string): ProjectChannelBinding | undefined {
+      const row = one(
+        'SELECT binding FROM project_channel_bindings WHERE channel_id = ?',
+        channelId
+      )
+      return row ? (JSON.parse(row.binding as string) as ProjectChannelBinding) : undefined
+    },
+    projectChannelOwner(workspaceId: string, projectId: string): Scope | undefined {
+      const row = one(
+        'SELECT binding FROM project_channel_bindings WHERE workspace_id = ? AND project_id = ? LIMIT 1',
+        workspaceId,
+        projectId
+      )
+      return row ? (JSON.parse(row.binding as string) as ProjectChannelBinding).scope : undefined
+    },
+    insertProjectChannel(channel: StoredChannel, binding: ProjectChannelBinding): StoredChannel {
+      return db.transaction(() => {
+        const owner = this.projectChannelOwner(binding.scope.workspaceId, binding.projectId)
+        if (
+          owner &&
+          (owner.accountId !== binding.scope.accountId ||
+            owner.runtimeNodeId !== binding.scope.runtimeNodeId)
+        )
+          throw new LocalStoreConflict('VERSION_CONFLICT')
+        this.insertChannel(channel)
+        db.query(
+          'INSERT INTO project_channel_bindings (channel_id, workspace_id, project_id, binding) VALUES (?, ?, ?, ?)'
+        ).run(channel.id, binding.scope.workspaceId, binding.projectId, JSON.stringify(binding))
+        return channel
+      })()
     },
 
     // ---- channels -------------------------------------------------------------------------

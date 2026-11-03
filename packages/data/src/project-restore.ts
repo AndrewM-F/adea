@@ -1,6 +1,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { type QueryClient, useMutation, useQueryClient } from '@tanstack/solid-query'
 import { projectQueryKeys } from './project-query-keys'
+import { channelQueryKeys, readStateQueryKeys } from './index'
 
 export const projectRestoreMutationOptions = {
   restore: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
@@ -13,7 +14,12 @@ export const projectRestoreMutationOptions = {
       variables: { projectId: string }
     ) => {
       queryClient.setQueryData(projectQueryKeys.detail(workspaceId, variables.projectId), result)
-      await queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) }),
+        // Local project writes have no hosted event stream to refresh their chats.
+        queryClient.invalidateQueries({ queryKey: channelQueryKeys.all(workspaceId) }),
+        queryClient.invalidateQueries({ queryKey: readStateQueryKeys.detail(workspaceId) }),
+      ])
     },
   }),
 }

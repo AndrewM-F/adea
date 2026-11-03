@@ -195,3 +195,10 @@ delivered pull request follows each item:
     flag);
 14. project sharing — #1050;
 15. remote-only projects — #1064.
+
+Local project metadata also exposes one durable primary project conversation.
+Additional project topics and their sealed messages use the same local store,
+with additive full native-scope ownership bindings and no hosted request. Core
+continues to own repository bindings, terminal sessions and harness runs. This
+product conversation projection does not create a parallel execution session or
+a new project-scoped Pi lead authority.

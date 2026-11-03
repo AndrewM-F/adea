@@ -815,7 +815,12 @@ export const projectMutationOptions = {
     mutationFn: (projectId: string) => client.archiveProject(workspaceId, projectId),
     onSuccess: async (_result: unknown, projectId: string) => {
       queryClient.removeQueries({ queryKey: projectQueryKeys.detail(workspaceId, projectId) })
-      await queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) }),
+        // Local project writes have no hosted event stream to refresh their chats.
+        queryClient.invalidateQueries({ queryKey: channelQueryKeys.all(workspaceId) }),
+        queryClient.invalidateQueries({ queryKey: readStateQueryKeys.detail(workspaceId) }),
+      ])
     },
   }),
   restore: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
@@ -830,7 +835,12 @@ export const projectMutationOptions = {
       variables: Readonly<{ projectId: string }>
     ) => {
       queryClient.setQueryData(projectQueryKeys.detail(workspaceId, variables.projectId), result)
-      await queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) }),
+        // Local project writes have no hosted event stream to refresh their chats.
+        queryClient.invalidateQueries({ queryKey: channelQueryKeys.all(workspaceId) }),
+        queryClient.invalidateQueries({ queryKey: readStateQueryKeys.detail(workspaceId) }),
+      ])
     },
   }),
   create: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
@@ -838,14 +848,24 @@ export const projectMutationOptions = {
       client.createProject(workspaceId, input),
     onSuccess: async (result: Awaited<ReturnType<AgentHqApiClient['createProject']>>) => {
       queryClient.setQueryData(projectQueryKeys.detail(workspaceId, result.project.id), result)
-      await queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) }),
+        // Local project writes have no hosted event stream to refresh their chats.
+        queryClient.invalidateQueries({ queryKey: channelQueryKeys.all(workspaceId) }),
+        queryClient.invalidateQueries({ queryKey: readStateQueryKeys.detail(workspaceId) }),
+      ])
     },
   }),
   delete: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({
     mutationFn: (projectId: string) => client.deleteProject(workspaceId, projectId),
     onSuccess: async (_result: unknown, projectId: string) => {
       queryClient.removeQueries({ queryKey: projectQueryKeys.detail(workspaceId, projectId) })
-      await queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: projectQueryKeys.all(workspaceId) }),
+        // Local project writes have no hosted event stream to refresh their chats.
+        queryClient.invalidateQueries({ queryKey: channelQueryKeys.all(workspaceId) }),
+        queryClient.invalidateQueries({ queryKey: readStateQueryKeys.detail(workspaceId) }),
+      ])
     },
   }),
   reorder: (client: AgentHqApiClient, queryClient: QueryClient, workspaceId: string) => ({

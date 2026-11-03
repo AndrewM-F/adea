@@ -1,8 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { QueryClient } from '@tanstack/solid-query'
+import { QueryClient, QueryObserver } from '@tanstack/solid-query'
 
-import { projectMutationOptions, projectQueryKeys, projectQueryOptions } from '../../src'
+import {
+  channelQueryKeys,
+  projectMutationOptions,
+  projectQueryKeys,
+  projectQueryOptions,
+  readStateQueryKeys,
+} from '../../src'
 import { projectRestoreMutationOptions } from '../../src/project-restore'
 
 const project = {
@@ -103,4 +109,50 @@ describe('archived project query', () => {
     await expect(options.queryFn()).resolves.toEqual([archived])
     expect(projectQueryOptions.archived(api, undefined).enabled).toBe(false)
   })
+})
+
+test('project lifecycles refresh mounted conversation and read-state caches without hosted events', async () => {
+  const cache = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  let active = false
+  const channels = new QueryObserver(cache, {
+    queryKey: channelQueryKeys.list('workspace-1'),
+    queryFn: async () => (active ? ['primary-project-chat'] : []),
+  })
+  const readState = new QueryObserver(cache, {
+    queryKey: readStateQueryKeys.detail('workspace-1'),
+    queryFn: async () => (active ? ['primary-project-read-state'] : []),
+  })
+  const stopChannels = channels.subscribe(() => {})
+  const stopReadState = readState.subscribe(() => {})
+  try {
+    await channels.refetch()
+    await readState.refetch()
+    expect(channels.getCurrentResult().data).toEqual([])
+    const api = client()
+    const created = await projectMutationOptions
+      .create(api, cache, 'workspace-1')
+      .mutationFn({ name: 'Project', iconKey: 'folder' })
+    active = true
+    await projectMutationOptions.create(api, cache, 'workspace-1').onSuccess(created)
+    expect(channels.getCurrentResult().data).toEqual(['primary-project-chat'])
+    expect(readState.getCurrentResult().data).toEqual(['primary-project-read-state'])
+    active = false
+    await projectMutationOptions.archive(api, cache, 'workspace-1').onSuccess({}, project.id)
+    expect(channels.getCurrentResult().data).toEqual([])
+    expect(readState.getCurrentResult().data).toEqual([])
+    active = true
+    await projectRestoreMutationOptions
+      .restore(api, cache, 'workspace-1')
+      .onSuccess(created, { projectId: project.id })
+    expect(channels.getCurrentResult().data).toEqual(['primary-project-chat'])
+    active = false
+    await projectMutationOptions.delete(api, cache, 'workspace-1').onSuccess({}, project.id)
+    expect(channels.getCurrentResult().data).toEqual([])
+  } finally {
+    stopChannels()
+    stopReadState()
+    cache.clear()
+  }
 })

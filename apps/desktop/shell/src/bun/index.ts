@@ -100,6 +100,7 @@ import { createAppCoreHost } from '../herdr-core'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
 import { createDeviceLocalAgent } from '../local-agent'
 import { createLocalProjectAuthorization } from '../local-agent/projects'
+import { createProjectConversationAuthorization } from '../local-agent/project-conversations'
 import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
 import { createDeviceSyncSettings } from '../device-sync-settings'
 import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
@@ -377,6 +378,9 @@ const localAgent = createDeviceLocalAgent({
     for (const project of projects) identity.assertCommandScope(project.scope)
     return projects
   },
+  authorizeProjectConversations: createProjectConversationAuthorization(identity, (workspaceId) =>
+    Boolean(workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }))
+  ),
   authorizeProjects: createLocalProjectAuthorization(identity, (workspaceId) =>
     Boolean(workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }))
   ),

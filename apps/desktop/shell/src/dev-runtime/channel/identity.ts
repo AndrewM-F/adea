@@ -184,6 +184,8 @@ export type DesktopIdentityAuthority = Readonly<{
    * with the active binding — a renderer-asserted scope never matches.
    */
   assertCommandScope(scope: Scope): void
+  /** Synchronous local-only eligibility fence. Paired cloud bindings are never admitted. */
+  assertLocalNodeEligible(): void
   /**
    * Re-proves runtime-node eligibility when the active binding is the cloud
    * one. Called by the gate for every privileged operation; a stale cache
@@ -549,6 +551,24 @@ export function createDesktopIdentityAuthority(options: {
     return activeIdentityOf(localScope, loadBinding(), loadSelection())
   }
 
+  function assertLocalNodeEligible(): void {
+    const active = activeIdentity()
+    if (active.kind === 'guest') return
+    if (active.kind === 'cloud')
+      throw new ChannelRejection(
+        'workspace_unavailable',
+        'a paired binding requires cloud eligibility',
+        503
+      )
+    if (!cachedMembership(active.selection.principal, active.selection.workspaceId))
+      throw new ChannelRejection(
+        'workspace_unavailable',
+        'the device workspace membership has lapsed and must be re-verified',
+        503,
+        true
+      )
+  }
+
   function notify(reason: 'bound' | 'unbound' | 'selected'): void {
     for (const listener of listeners) listener(reason)
   }
@@ -592,24 +612,11 @@ export function createDesktopIdentityAuthority(options: {
         )
       }
     },
+    assertLocalNodeEligible,
     async ensureNodeEligible() {
       const active = activeIdentity()
-      // The device-local node is the machine running the shell: the shell is
-      // the eligibility authority, and there is nothing to re-prove.
-      if (active.kind === 'guest') return
-      // A device workspace scope runs on that same node, so only its
-      // admitting membership is re-checked: a lapsed (expired, or refused by
-      // the cloud since) proof fails every command closed until the window
-      // re-selects the workspace and the cloud re-proves membership.
-      if (active.kind === 'device') {
-        if (!cachedMembership(active.selection.principal, active.selection.workspaceId)) {
-          throw new ChannelRejection(
-            'workspace_unavailable',
-            'the device workspace membership has lapsed and must be re-verified',
-            503,
-            true
-          )
-        }
+      if (active.kind !== 'cloud') {
+        assertLocalNodeEligible()
         return
       }
       // Every privileged operation re-proves eligibility: a node revoked at

@@ -335,6 +335,28 @@ cleanup completion. A prepare/pending timestamp never authorizes local ciphertex
 or memory removal. Native recovery cleanup requires fresh proof that a historical
 cloud root is already deleted; interrupted pending/restart/retry retains local data.
 
+## Local project conversation ownership
+
+The local conversation SQLite store adds `project_channel_bindings` without
+rewriting legacy direct chats or sealed bodies. Each new project chat binds to
+the native account/workspace/runtime-node triple plus project id. The first
+project conversation fixes that project's local conversation owner; another
+triple cannot adopt it even with the same workspace id. Native admission checks
+eligibility, cleanup state and the full current scope after awaits. All project
+chat projections and mutations check that binding and the retained active project
+metadata. Project archive/delete hides these chats without deleting their
+content; restoring the same project restores its existing primary chat.
+
+Message encryption and device-derived content keys are unchanged. Project chats
+do not acquire lead-turn execution rights or support sharing through this local
+adapter. Existing direct-chat ownership behavior is outside this change.
+
+Project content bridge reads also resolve each retained message's channel binding.
+Before returning plaintext after async decryption, they repeat native eligibility
+admission and recheck the original scope, cleanup fence and project lifecycle. An
+optimistic message that becomes project-owned during crypto fails closed and must
+retry under its new binding. Retained ciphertext alone grants no later access.
+
 ## Encrypted synced-folder change detection
 
 The Pi synced folder keeps its existing pairing, workspace key and signed/encrypted

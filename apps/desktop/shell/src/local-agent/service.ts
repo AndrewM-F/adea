@@ -29,6 +29,11 @@ import type { PiDeviceIdentity } from '../pi-device/identity'
 import type { PiDevicePairing } from '../pi-device/pairing'
 import type { Project } from '../../../../../packages/types/src/dev-runtime'
 import { localProjectRequest, type LocalProjectAuthorization } from './projects'
+import {
+  createProjectConversations,
+  type ProjectConversationAuthorization,
+  type ProjectConversationAccess,
+} from './project-conversations'
 import { openLocalHostSession, type LocalHostSession, type LocalHostTarget } from './host-session'
 import {
   childCancelOf,
@@ -76,6 +81,7 @@ export type LocalAgentOptions = Readonly<{
   host: () => (LocalHostTarget & Readonly<{ ready(): boolean }>) | undefined
   boundProjects?: () => readonly Project[]
   authorizeProjects?: LocalProjectAuthorization
+  authorizeProjectConversations?: ProjectConversationAuthorization
   now?: () => Date
   fetchImpl?: typeof fetch
 }>
@@ -153,6 +159,7 @@ function leadAdmission(turn: ReturnType<LocalAgentStore['leadTurn']>) {
 
 export function createLocalAgent(options: LocalAgentOptions) {
   const { store } = options
+  const projectConversations = createProjectConversations(store)
   const now = options.now ?? (() => new Date())
   const iso = () => now().toISOString()
   const keys = new Map<string, Promise<ContentKey>>()
@@ -176,6 +183,47 @@ export function createLocalAgent(options: LocalAgentOptions) {
   const userId = () => principalId().replace(/^user:/, '')
   const leadAgentId = () => uuidFrom(`octy-lead:${localWorkspace()}`)
 
+  // Ciphertext retained by a renderer must not bypass the project route boundary.
+  // Admission is repeated after crypto awaits, before returning any plaintext.
+  async function projectContentFence(messageId: string): Promise<() => void> {
+    const message = store.message(messageId)
+    const channel = message ? store.channel(message.channelId) : undefined
+    if (channel?.kind !== 'project')
+      return () => {
+        // An optimistic message may have been persisted while crypto was pending.
+        // Retry under its new project admission rather than retain a no-op fence.
+        const retained = store.message(messageId)
+        if (retained && store.channel(retained.channelId)?.kind === 'project')
+          refuse(403, 'content_unavailable')
+      }
+    const binding = store.projectChannelBinding(channel.id)
+    if (!binding) return refuse(403, 'content_unavailable')
+    const access = await options
+      .authorizeProjectConversations?.(binding.scope.workspaceId)
+      .catch(() => undefined)
+    const check = () => {
+      try {
+        if (!access || !projectConversations.visible(channel, access))
+          refuse(403, 'content_unavailable')
+      } catch {
+        refuse(403, 'content_unavailable')
+      }
+    }
+    check()
+    return check
+  }
+
+  async function finishProjectContent(messageId: string, original: () => void) {
+    original()
+    // Eligibility may expire or be revoked while crypto is in flight even when
+    // the retained scope triple is unchanged. Re-admit, then fence both epochs.
+    const current = await projectContentFence(messageId)
+    return () => {
+      original()
+      current()
+    }
+  }
+
   const content = {
     /** Seals a message field for this machine's store. */
     async seal(
@@ -184,34 +232,47 @@ export function createLocalAgent(options: LocalAgentOptions) {
       text: string
     ): Promise<SealedMessageBody> {
       if (!SAFE_ID.test(messageId) || !MESSAGE_FIELDS.has(field)) refuse(400, 'invalid_request')
+      const check = await projectContentFence(messageId)
       const binding = { workspaceId: localWorkspace(), messageId, field }
-      return {
-        ...binding,
-        ...(await sealContent(await contentKey(localWorkspace(), CKV), binding, text)),
-      }
+      const sealed = await sealContent(await contentKey(localWorkspace(), CKV), binding, text)
+      const finish = await finishProjectContent(messageId, check)
+      finish()
+      return { ...binding, ...sealed }
     },
     async open(body: SealedMessageBody): Promise<string> {
       if (body.workspaceId !== localWorkspace()) refuse(400, 'content_foreign')
+      const check = await projectContentFence(body.messageId)
       const { ckv, nonce, ciphertext, ...binding } = body
-      return openContent(await contentKey(body.workspaceId, ckv), binding, {
+      const plaintext = await openContent(await contentKey(body.workspaceId, ckv), binding, {
         ckv,
         nonce,
         ciphertext,
       })
+      const finish = await finishProjectContent(body.messageId, check)
+      finish()
+      return plaintext
     },
     async sealField(messageId: string, field: string, plaintext: string): Promise<ContentSeal> {
-      return sealContent(
+      const check = await projectContentFence(messageId)
+      const sealed = await sealContent(
         await contentKey(localWorkspace(), CKV),
         { workspaceId: localWorkspace(), messageId, field },
         plaintext
       )
+      const finish = await finishProjectContent(messageId, check)
+      finish()
+      return sealed
     },
     async openField(messageId: string, field: string, seal: ContentSeal): Promise<string> {
-      return openContent(
+      const check = await projectContentFence(messageId)
+      const plaintext = await openContent(
         await contentKey(localWorkspace(), seal.ckv),
         { workspaceId: localWorkspace(), messageId, field },
         seal
       )
+      const finish = await finishProjectContent(messageId, check)
+      finish()
+      return plaintext
     },
   }
 
@@ -282,7 +343,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
     ...(channel.agentId ? { agentId: channel.agentId } : {}),
     createdAt: channel.createdAt,
     id: channel.id,
-    isPrimaryProjectChannel: false,
+    isPrimaryProjectChannel: store.projectChannelBinding(channel.id)?.primary ?? false,
+    ...(store.projectChannelBinding(channel.id)
+      ? { projectId: store.projectChannelBinding(channel.id)!.projectId }
+      : {}),
     kind: channel.kind,
     lifecycleState: channel.lifecycleState,
     participants: [
@@ -587,6 +651,26 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const [head, second, third, fourth] = segments
 
     try {
+      let projectAccess: ProjectConversationAccess | undefined
+      if (['channels', 'messages', 'read-state', 'search', 'lead-turns'].includes(head ?? '')) {
+        const admitted = await options
+          .authorizeProjectConversations?.(workspaceId)
+          .catch(() => undefined)
+        if (admitted)
+          projectAccess = {
+            scope: admitted.scope,
+            assertCurrent: () => {
+              try {
+                admitted.assertCurrent()
+              } catch {
+                refuse(403, 'workspace_unavailable')
+              }
+            },
+          }
+      }
+      const visible = (channel: StoredChannel) =>
+        projectConversations.visible(channel, projectAccess)
+      const channels = () => store.listChannels().filter(visible)
       // Local onboarding must not dial Adea just to discover this machine's lead.
       if (segments.length === 0 && method === 'GET')
         return ok(200, {
@@ -630,8 +714,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         const offset = Math.min(Math.max(count('offset', 0), 0), 5_000)
         const lead = leadAgent(workspaceId)
         const found: WorkspaceSearchResult[] = [
-          ...store
-            .listChannels()
+          ...channels()
             .filter((channel) => channel.title.toLocaleLowerCase().includes(term))
             .map((channel) => ({
               id: channel.id,
@@ -679,20 +762,48 @@ export function createLocalAgent(options: LocalAgentOptions) {
 
       // channels
       if (head === 'channels') {
-        if (segments.length === 1 && method === 'GET')
+        if (segments.length === 1 && method === 'GET') {
+          if (projectAccess) projectConversations.ensurePrimary(projectAccess, iso())
           return ok(
             200,
-            store.listChannels().map((channel) => channelSummary(workspaceId, channel))
+            channels().map((channel) => channelSummary(workspaceId, channel))
           )
+        }
         if (segments.length === 1 && method === 'POST') {
           const input = isRecord(body) ? body : {}
           const key = request.headers?.['idempotency-key'] ?? request.headers?.['Idempotency-Key']
+          if (input.kind === 'project') {
+            if (!projectAccess) return ok(403, { code: 'workspace_unavailable' })
+            if (
+              typeof input.projectId !== 'string' ||
+              typeof input.title !== 'string' ||
+              !input.title.trim() ||
+              input.title.trim().length > 200 ||
+              typeof key !== 'string' ||
+              !key ||
+              key.length > 128 ||
+              input.taskId !== undefined
+            )
+              return ok(400, { code: 'invalid_request' })
+            const created = projectConversations.create(
+              projectAccess,
+              {
+                projectId: input.projectId,
+                title: input.title.trim(),
+                key: `topic:${key}`,
+              },
+              iso()
+            )
+            return created
+              ? ok(200, { channel: channelSummary(workspaceId, created) })
+              : ok(409, { code: 'project_channel_unavailable' })
+          }
           if (input.kind !== 'direct_agent' || input.agentId !== leadAgentId())
             return { handled: false }
-          const existing = key && input.mode !== 'new_topic' ? store.channelByKey(key) : undefined
+          const existing = key ? store.channelByKey(key) : undefined
+          if (existing && (existing.kind !== 'direct_agent' || !visible(existing)))
+            return ok(409, { code: 'channel_conflict' })
           if (existing) return ok(200, { channel: channelSummary(workspaceId, existing) })
-          if (key && store.channelByKey(key))
-            return ok(200, { channel: channelSummary(workspaceId, store.channelByKey(key)!) })
           const stamp = iso()
           const created = store.insertChannel({
             id: crypto.randomUUID(),
@@ -712,11 +823,14 @@ export function createLocalAgent(options: LocalAgentOptions) {
           })
           return ok(201, { channel: channelSummary(workspaceId, created) })
         }
-        const channel = second ? store.channel(second) : undefined
+        const candidate = second ? store.channel(second) : undefined
+        const channel = candidate && visible(candidate) ? candidate : undefined
         if (!second || !channel) return second ? ok(404, { code: 'not_found' }) : { handled: false }
         if (segments.length === 2) {
           if (method === 'GET') return ok(200, { channel: channelSummary(workspaceId, channel) })
           if (method === 'PATCH' || method === 'DELETE') {
+            if (method === 'DELETE' && store.projectChannelBinding(channel.id)?.primary)
+              return ok(409, { code: 'primary_project_channel_required' })
             const expected = Number(request.headers?.['if-match'] ?? request.headers?.['If-Match'])
             if (!Number.isSafeInteger(expected)) return ok(428, { code: 'precondition_required' })
             const input = isRecord(body) ? body : {}
@@ -780,13 +894,16 @@ export function createLocalAgent(options: LocalAgentOptions) {
             leadTurns: store.channelLeadTurns(channel.id, limit).map((turn) => turn.status),
           })
         }
-        return { handled: false }
+        return channel.kind === 'project'
+          ? ok(501, { code: 'local_operation_unavailable' })
+          : { handled: false }
       }
 
       // messages
       if (head === 'messages' && second && segments.length === 2) {
         const message = store.message(second)
-        if (!message) return ok(404, { code: 'not_found' })
+        const owner = message ? store.channel(message.channelId) : undefined
+        if (!message || !owner || !visible(owner)) return ok(404, { code: 'not_found' })
         if (method === 'GET') return ok(200, { message: messageSummary(workspaceId, message) })
         const expected = Number(request.headers?.['if-match'] ?? request.headers?.['If-Match'])
         if (!Number.isSafeInteger(expected)) return ok(428, { code: 'precondition_required' })
@@ -804,15 +921,18 @@ export function createLocalAgent(options: LocalAgentOptions) {
             ),
           })
         }
-        return { handled: false }
+        return owner.kind === 'project'
+          ? ok(501, { code: 'local_operation_unavailable' })
+          : { handled: false }
       }
 
       // read state
       if (head === 'read-state') {
-        if (segments.length === 1 && method === 'GET') return ok(200, readStates(workspaceId))
+        if (segments.length === 1 && method === 'GET')
+          return ok(200, readStates(workspaceId, visible))
         if (segments.length === 1 && method === 'POST') {
           const stamp = iso()
-          for (const channel of store.listChannels())
+          for (const channel of channels())
             store.saveReadState({
               channelId: channel.id,
               lastReadSequence: store.latestSequence(channel.id),
@@ -820,11 +940,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
               readAt: stamp,
               updatedAt: stamp,
             })
-          return ok(200, readStates(workspaceId))
+          return ok(200, readStates(workspaceId, visible))
         }
         if (second === 'channels' && third && method === 'POST') {
           const channel = store.channel(third)
-          if (!channel) return ok(404, { code: 'not_found' })
+          if (!channel || !visible(channel)) return ok(404, { code: 'not_found' })
           const input = isRecord(body) ? body : {}
           const stamp = iso()
           const latest = store.latestSequence(channel.id)
@@ -853,13 +973,16 @@ export function createLocalAgent(options: LocalAgentOptions) {
                   updatedAt: stamp,
                 }
           )
-          return ok(200, readStates(workspaceId))
+          return ok(200, readStates(workspaceId, visible))
         }
         return { handled: false }
       }
 
       // lead turns
       if (head === 'lead-turns' && second) {
+        const turn = store.leadTurn(second)
+        const owner = turn ? store.channel(turn.channelId) : undefined
+        if (!owner || !visible(owner)) return ok(404, { code: 'not_found' })
         if (segments.length === 2 && method === 'GET')
           return ok(200, { leadTurn: turnStatus(second) })
         if (third === 'relay-intent' && method === 'GET') return ok(200, await relayIntent(second))
@@ -876,9 +999,12 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return { handled: false }
   }
 
-  function readStates(workspaceId: string) {
+  function readStates(workspaceId: string, visible: (channel: StoredChannel) => boolean) {
     return {
-      readState: store.listChannels().map((channel) => readStateSummary(workspaceId, channel)),
+      readState: store
+        .listChannels()
+        .filter(visible)
+        .map((channel) => readStateSummary(workspaceId, channel)),
     }
   }
 

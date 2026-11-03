@@ -8,6 +8,7 @@ import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
 import type { LocalHostTarget } from './host-session'
 import { createLocalAgent, type LocalContentScope } from './service'
 import type { LocalProjectAuthorization } from './projects'
+import type { ProjectConversationAuthorization } from './project-conversations'
 import { openLocalAgentStore, type LocalAgentStore } from './store'
 
 /** Where the personal workspace's conversations live on this machine. */
@@ -26,6 +27,7 @@ export function createDeviceLocalAgent(
     host: () => (LocalHostTarget & Readonly<{ ready(): boolean }>) | undefined
     boundProjects?: () => readonly Project[]
     authorizeProjects?: LocalProjectAuthorization
+    authorizeProjectConversations?: ProjectConversationAuthorization
     storePath?: string
   }>
 ) {
@@ -51,5 +53,6 @@ export function createDeviceLocalAgent(
     host: options.host,
     boundProjects: options.boundProjects,
     authorizeProjects: options.authorizeProjects,
+    authorizeProjectConversations: options.authorizeProjectConversations,
   })
 }

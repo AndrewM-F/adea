@@ -107,6 +107,18 @@ workspace ids fail closed. Unknown project operations do not fall through to a
 hosted service. This does not migrate hosted project metadata, implement sharing
 or task storage, or change Core's session/harness ownership.
 
+Project conversations are stored locally alongside the project metadata. Listing
+channels creates a single primary chat per active local project; explicit topics
+are idempotent and retain sealed messages across restart. New project chats carry
+an immutable account/workspace/runtime-node binding. Native admission and the
+current full scope gate every project-chat read, search result, read state and
+mutation; a different owner cannot adopt a retained project chat. Expired, paired
+cloud, cleanup-paused and retired project scopes fail closed. Existing direct
+conversation rows are not migrated or erased. Unsupported project chat operations
+return a local refusal rather than falling through to the network. This adds no
+lead-turn or Core execution authority: project chats retain the existing product
+conversation contract, while Pi lead conversations remain direct-agent chats.
+
 Sign-in is an upgrade, never a gate. The shell mints a durable device-local
 identity on first boot — a guest scope triple (account, workspace, runtime
 node) of random UUIDs persisted owner-only at `dev-runtime/identity/local.json`
@@ -489,3 +501,10 @@ scope fields, including guest scopes. Offline Home explicitly selects the shell'
 device-local guest identity without consulting cloud credentials, and uses the
 returned workspace ID for content authorization and Home. A paired cloud identity
 is not presented as local Home. Superseded opens cannot commit Home UI state.
+
+`assertLocalNodeEligible` is the synchronous local-only eligibility fence used
+before releasing project-chat plaintext after async crypto. It applies the same
+guest/device membership-cache rules as `ensureNodeEligible` and rejects paired
+cloud bindings. The ordinary cloud verifier path is unchanged. This permits the
+final current-scope, expiry, cleanup and project checks to run adjacent to the
+plaintext return without an intervening await.

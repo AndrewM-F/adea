@@ -533,3 +533,9 @@ Visibility suspension preserves an already pending reconnect deadline. Showing
 or manually reconnecting before that deadline re-arms only the remaining delay,
 including the server retry floor; hidden time counts toward the deadline. An
 active stream aborted by hiding has no pending retry and resumes immediately.
+
+Local project lifecycle mutations have no hosted SSE to announce their primary
+conversations. Successful create, archive, restore and delete mutations therefore
+invalidate the affected workspace's channel and read-state queries alongside
+project queries. Mounted chat lists refresh without remounting; unrelated
+workspaces and task collections are not invalidated.
