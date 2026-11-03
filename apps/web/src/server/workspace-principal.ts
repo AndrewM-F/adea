@@ -67,20 +67,29 @@ export async function resolveWorkspacePrincipal(
   }
   const credential = readTemporaryCredential(request)
   let authentication: AuthResult | null = null
-  try {
-    // The framework request-context module evaluates client-gated framework
-    // entrypoints at import time, which keeps the whole server graph out of
-    // server-runtime tests. It is loaded here — inside the only branch that
-    // uses it — instead of at module scope: production behavior is identical
-    // (same factory, first account call), and non-account paths never
-    // evaluate the framework at all.
-    const { createStartRequestContext } = await import('./auth-request-context')
-    authentication = await createAuthServerAdapter(createStartRequestContext, undefined, {
-      registerCleanup: registerRequestCleanup,
-      databaseConnectionString: authDatabaseConnectionForRequest(),
-    }).getSession()
-  } catch {
-    // Account persistence is optional. A missing provider configuration must not block guests.
+  // A desktop guest presents `Authorization: Temporary <credential>` and no cookies (its shell proxy
+  // drops them), so there is no account session to read. Opening the account adapter anyway costs a
+  // database connection and a round trip on every guest request.
+  const guestHeaderOnly =
+    Boolean(credential) &&
+    Boolean(request.headers.get('authorization')) &&
+    !request.headers.get('cookie')
+  if (!guestHeaderOnly) {
+    try {
+      // The framework request-context module evaluates client-gated framework
+      // entrypoints at import time, which keeps the whole server graph out of
+      // server-runtime tests. It is loaded here — inside the only branch that
+      // uses it — instead of at module scope: production behavior is identical
+      // (same factory, first account call), and non-account paths never
+      // evaluate the framework at all.
+      const { createStartRequestContext } = await import('./auth-request-context')
+      authentication = await createAuthServerAdapter(createStartRequestContext, undefined, {
+        registerCleanup: registerRequestCleanup,
+        databaseConnectionString: authDatabaseConnectionForRequest(),
+      }).getSession()
+    } catch {
+      // Account persistence is optional. A missing provider configuration must not block guests.
+    }
   }
 
   if (authentication) {
