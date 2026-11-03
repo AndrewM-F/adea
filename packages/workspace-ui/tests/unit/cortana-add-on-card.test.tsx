@@ -29,6 +29,8 @@ const button = (text: string) =>
     (candidate) => candidate.textContent?.trim() === text
   )
 const text = () => document.body.textContent ?? ''
+const installButton = () =>
+  document.querySelector<HTMLButtonElement>('button[aria-label^="Install Cortana"]')
 
 const PERMISSIONS = [
   'context-read',
@@ -90,8 +92,8 @@ test('until the release key is published, Install is unavailable and says why', 
   })
   await mount(service)
   expect(text()).toContain("Not available yet: the release key isn't published.")
-  expect(button('Install')?.disabled).toBe(true)
-  button('Install')?.click()
+  expect(installButton()?.getAttribute('aria-disabled')).toBe('true')
+  installButton()?.click()
   await settle()
   expect(calls).toEqual([])
 })
@@ -103,7 +105,7 @@ test('Install shows the signed manifest’s permissions, then installs what the 
   })
   await mount(service)
   expect(text()).toContain('Not installed')
-  button('Install')!.click()
+  installButton()!.click()
   await settle()
   expect(text()).toContain('Cortana 1.2.3 will be able to:')
   const items = [...document.querySelectorAll('[aria-label="Cortana permissions"] li')].map(
@@ -131,7 +133,7 @@ test('a refused release is explained, and nothing is installed', async () => {
       }
     )
     await mount(service)
-    button('Install')!.click()
+    installButton()!.click()
     await settle()
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(copy)
     expect(button('Allow and install')).toBeUndefined()

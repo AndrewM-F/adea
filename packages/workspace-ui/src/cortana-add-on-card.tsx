@@ -1,4 +1,5 @@
-import { Badge } from '@adea-ai/ui/components/ui/badge'
+import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
+import { Brain, Download } from 'lucide-solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, For, Match, onMount, Show, Switch } from 'solid-js'
@@ -118,24 +119,49 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
       )
     })
 
+  const installLabel = () =>
+    state()?.releaseKeyPublished ? 'Install Cortana' : 'Install Cortana (not available yet)'
+
   return (
     <section
       aria-labelledby="cortana-add-on-title"
-      class="flex max-w-xl flex-col gap-3 rounded-lg border p-4"
+      class="flex max-w-4xl flex-col gap-3"
       data-add-on="cortana"
     >
-      <div class="flex items-center gap-2">
-        <Text as="h3" variant="label" id="cortana-add-on-title">
-          Cortana
-        </Text>
-        <Show when={availability()}>
-          {(current) => <Badge variant="outline">{STATUS[current()]}</Badge>}
-        </Show>
+      {/* Cortana is drawn exactly like the apps above it: the mark, the name under it and a
+          status caption. The install button takes the place of the apps' add button. */}
+      <div class="workspace-app-library__grid">
+        <div
+          class="workspace-app-library__tile"
+          data-tile="cortana"
+          data-enabled={installed() ? 'true' : 'false'}
+        >
+          <div class="workspace-app-library__tile-media">
+            <span class="workspace-app-library__tile-icon" aria-hidden="true">
+              <Brain />
+            </span>
+            <Show when={availability() === 'not_installed'}>
+              <ActionButton
+                variant="outline"
+                size="icon-xs"
+                class="absolute -top-1.5 -end-1.5"
+                aria-label={installLabel()}
+                tooltip="Context and memory for agents, from sources on this computer. Optional: agents work without it."
+                disabled={busy() || !state()?.releaseKeyPublished}
+                onClick={() => void review()}
+              >
+                <Download aria-hidden="true" />
+              </ActionButton>
+            </Show>
+          </div>
+          <span class="workspace-app-library__tile-name" id="cortana-add-on-title">
+            Cortana
+          </span>
+          <span class="workspace-app-library__tile-caption">
+            {availability() ? STATUS[availability()!] : 'Checking'}
+          </span>
+        </div>
       </div>
-      <Text variant="caption" tone="muted">
-        Context and memory for agents, from sources on this computer. Optional: agents work without
-        it.
-      </Text>
 
       <Show when={unreadable()}>
         <Text variant="caption" role="alert">
@@ -243,21 +269,8 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
             </div>
           )}
         </Match>
-        <Match when={availability() === 'not_installed'}>
-          <div class="flex flex-col gap-2">
-            <Show when={!state()?.releaseKeyPublished}>
-              <Text variant="caption">{KEY_NOT_PUBLISHED}</Text>
-            </Show>
-            <div>
-              <Button
-                size="sm"
-                disabled={busy() || !state()?.releaseKeyPublished}
-                onClick={() => void review()}
-              >
-                Install
-              </Button>
-            </div>
-          </div>
+        <Match when={availability() === 'not_installed' && !state()?.releaseKeyPublished}>
+          <Text variant="caption">{KEY_NOT_PUBLISHED}</Text>
         </Match>
         <Match when={installed()}>
           <div class="flex flex-col gap-2">

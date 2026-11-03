@@ -3,6 +3,8 @@ import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-iden
 import { AccentPicker } from '@adea-ai/ui/components/composites/accent-picker'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { IconPickerDropdown, isShellIconKey } from '@adea-ai/ui/components/composites/icon-picker'
+import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
+import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
@@ -26,6 +28,12 @@ export function WorkspaceIdentitySettings(props: {
   // A custom accent is stored as lowercase `#rrggbb` beside the six presets. The
   // preset swatches check nothing while one is set; the colour field and hex box
   // below show it and take a new one.
+  let colorPicker: HTMLInputElement | undefined
+  const openColorPicker = () => {
+    if (!colorPicker) return
+    if (typeof colorPicker.showPicker === 'function') colorPicker.showPicker()
+    else colorPicker.click()
+  }
   const customAccent = () => {
     const accent = props.workspace.accent
     return accent?.startsWith('#') ? accent : undefined
@@ -151,10 +159,25 @@ export function WorkspaceIdentitySettings(props: {
             }
           />
           <div class="flex flex-wrap items-center gap-2" data-slot="workspace-custom-accent">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!editable()}
+              aria-pressed={customAccent() !== undefined}
+              onClick={openColorPicker}
+            >
+              Custom
+            </Button>
             <Input
+              ref={(element) => {
+                colorPicker = element
+              }}
               type="color"
+              // `w-px` beats the Input's own `w-full` so the hidden field never sizes the panel.
+              class="sr-only w-px"
+              tabIndex={-1}
               aria-label="Custom accent color"
-              class="h-8 w-10 shrink-0 cursor-pointer p-1"
               value={customDraft() || '#7c3aed'}
               disabled={!editable()}
               onChange={(event) => commitCustom(event.currentTarget.value)}
@@ -163,7 +186,7 @@ export function WorkspaceIdentitySettings(props: {
               aria-label="Custom accent hex"
               aria-invalid={customError() ? true : undefined}
               aria-describedby={customError() ? 'workspace-custom-accent-error' : undefined}
-              class="w-28 font-mono"
+              class="w-28"
               placeholder="#7c3aed"
               maxLength={7}
               value={customDraft()}
@@ -178,20 +201,12 @@ export function WorkspaceIdentitySettings(props: {
                 }
               }}
             />
-            <Text variant="caption" tone="muted">
-              Custom color
-            </Text>
           </div>
           <Show when={customError()}>
             {(message) => (
-              <Text
-                variant="caption"
-                role="alert"
-                id="workspace-custom-accent-error"
-                class="text-destructive"
-              >
-                {message()}
-              </Text>
+              <Alert variant="destructive" id="workspace-custom-accent-error">
+                <AlertDescription>{message()}</AlertDescription>
+              </Alert>
             )}
           </Show>
         </div>

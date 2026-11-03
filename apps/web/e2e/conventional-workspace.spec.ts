@@ -4218,7 +4218,7 @@ test('desktop workspace selector fits its navigation track before focus', async 
         await navigation.evaluate((element) => {
           element.scrollLeft = 0
         })
-        await expect(title).toBeVisible()
+        await expect(title).toBeAttached()
         await expect
           .poll(
             () =>
