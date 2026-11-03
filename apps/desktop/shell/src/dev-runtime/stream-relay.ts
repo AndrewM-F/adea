@@ -19,7 +19,7 @@ import { Buffer } from 'node:buffer'
 
 import type { ChannelAuthority, ChannelIdentity } from './channel/authority'
 import type { StreamProvider } from './channel/server'
-import { createStreamInbound, type StreamCloseCode } from './channel/wire'
+import { createStreamInbound, streamOpenedSequence, type StreamCloseCode } from './channel/wire'
 import type {
   DevStreamVideoRelayChunk,
   DevError,
@@ -329,7 +329,7 @@ export function createFileStreamRelay(input: {
         type: 'opened',
         protocol: grant.protocol,
         generation: grant.resource.generation,
-        nextSequence: grant.fromSequence,
+        nextSequence: streamOpenedSequence(grant),
       })
       try {
         provider(session)

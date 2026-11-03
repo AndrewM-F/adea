@@ -106,7 +106,11 @@ function retention(
   // Both callers pass the canonical sequence-sorted accumulator window.
   const oldestSequence = events[0]?.seq
   const newestSequence = events.at(-1)?.seq
-  const bounded = oldestSequence !== undefined && sequence(requestedFrom) < sequence(oldestSequence)
+  // A log numbered from 1 starts at 1 when read from 0: that is its beginning, not a truncation.
+  const bounded =
+    oldestSequence !== undefined &&
+    sequence(requestedFrom) < sequence(oldestSequence) &&
+    !(sequence(requestedFrom) === 0n && sequence(oldestSequence) === 1n)
   const retentionReason = reason ?? (bounded ? ('retention' as const) : undefined)
   return {
     maxEvents: CHAT_EVENT_RETENTION_LIMIT,
@@ -246,25 +250,24 @@ export function acceptRuntimeStreamFrame(
       }
     const openedSequence = sequence(frame.nextSequence)
     const requested = sequence(state.fromSequence)
+    // A log numbered from 1 opens at 1 when asked for 0: that is its start, not a truncation.
+    const truncated = openedSequence > requested && !(requested === 0n && openedSequence === 1n)
     return {
       ...state,
       expectedSequence: frame.nextSequence,
-      assistantContextLost: openedSequence > requested || state.assistantContextLost === true,
-      availability:
-        openedSequence > requested
-          ? {
-              status: 'bounded',
-              reason: 'retention',
-              oldestSequence: frame.nextSequence,
-              requestedFromSequence: state.fromSequence,
-            }
-          : state.availability,
+      assistantContextLost: truncated || state.assistantContextLost === true,
+      availability: truncated
+        ? {
+            status: 'bounded',
+            reason: 'retention',
+            oldestSequence: frame.nextSequence,
+            requestedFromSequence: state.fromSequence,
+          }
+        : state.availability,
       retention: {
         ...state.retention,
-        complete: openedSequence <= requested,
-        ...(openedSequence > requested
-          ? { oldestSequence: frame.nextSequence, reason: 'retention' as const }
-          : {}),
+        complete: !truncated,
+        ...(truncated ? { oldestSequence: frame.nextSequence, reason: 'retention' as const } : {}),
       },
     }
   }

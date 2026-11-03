@@ -1270,6 +1270,28 @@ describe('runtime-events-v1 transcript projection', () => {
     ).toBeUndefined()
   })
 
+  test('a log numbered from 1 that opens at 1 when asked for 0 starts complete, with no gap', () => {
+    let state = createTranscriptAccumulator({
+      runtimeSessionId: session().id,
+      generation: 1,
+      fromSequence: '0',
+    })
+    state = acceptRuntimeStreamFrame(
+      state,
+      { type: 'opened', protocol: 'runtime-events-v1', generation: 1, nextSequence: '1' },
+      'host'
+    )
+    expect(state.retention.complete).toBe(true)
+    expect(state.availability).toEqual({ status: 'available' })
+    state = acceptRuntimeStreamFrame(
+      state,
+      { type: 'data', sequence: '1', bytes: encodeCbor(event({ seq: '1' })) },
+      'host'
+    )
+    expect(state.availability).toEqual({ status: 'available' })
+    expect(state.events.map((item) => item.seq)).toEqual(['1'])
+  })
+
   test('requires an explicit checkpoint before accepting a bounded replay floor', () => {
     let state = createTranscriptAccumulator({
       runtimeSessionId: session().id,

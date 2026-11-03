@@ -1414,3 +1414,13 @@ describe('stream inbound validator', () => {
     ).toMatchObject({ ok: false, closeCode: 'incompatible' })
   })
 })
+
+describe('stream opened sequence', () => {
+  test('a runtime event log numbered from 1 opens at 1 when read from the start', async () => {
+    const { streamOpenedSequence } = await import('../shell/src/dev-runtime/channel/wire')
+    const grant = (protocol: string, fromSequence: string) => ({ protocol, fromSequence }) as never
+    expect(streamOpenedSequence(grant('runtime-events-v1', '0'))).toBe('1')
+    expect(streamOpenedSequence(grant('runtime-events-v1', '7'))).toBe('7')
+    expect(streamOpenedSequence(grant('terminal-bytes-v1', '0'))).toBe('0')
+  })
+})

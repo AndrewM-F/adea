@@ -17,6 +17,7 @@ import {
   createStreamInbound,
   encodeStreamFrame,
   parseStreamFrame,
+  streamOpenedSequence,
   type StreamCloseCode,
 } from './wire'
 
@@ -316,7 +317,7 @@ export function createChannelGateway(input: {
         type: 'opened',
         protocol: grant.protocol,
         generation: grant.resource.generation,
-        nextSequence: grant.fromSequence,
+        nextSequence: streamOpenedSequence(grant),
       })
       const provider = streamHandlers.get(grant.protocol)
       if (provider) provider(session)

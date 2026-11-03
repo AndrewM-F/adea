@@ -19,6 +19,18 @@ import {
 
 const STREAM_CONTROL_MAX_BYTES = 64 * 1024
 
+/**
+ * The sequence a stream's `opened` frame announces as the next one to arrive. A runtime event log
+ * numbers its events from 1, so a request to read it from the start (`0`) is announced as `1`:
+ * announcing `0` made the reader expect an event that never exists and call the first one a gap.
+ * Other protocols number from 0 and announce the sequence that was asked for.
+ */
+export function streamOpenedSequence(grant: DevStreamGrant): string {
+  return grant.protocol === 'runtime-events-v1' && grant.fromSequence === '0'
+    ? '1'
+    : grant.fromSequence
+}
+
 const FRAME_TAGS = {
   opened: 0x01,
   data: 0x02,
