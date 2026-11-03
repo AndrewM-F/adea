@@ -23,7 +23,7 @@ import {
   shellRouteIdleTimeoutSeconds,
 } from '../cloud-proxy'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
-import { installStandardApplicationMenu, menuActionHandler } from '../native-menu'
+import { installStandardApplicationMenu, menuActionHandler, menuVariantFrom } from '../native-menu'
 import {
   DESKTOP_AUTH_CALLBACK_READY_EVENT,
   createDesktopAuthCallbackReceiver,
@@ -157,6 +157,7 @@ installStandardApplicationMenu({
   applicationMenu: ApplicationMenu,
   name: 'Adea',
   platform: process.platform,
+  variant: menuVariantFrom(process.env.ADEA_MENU_VARIANT),
   log: (line) => console.error(`desktop shell: ${line}`),
   // Settings… is the page's: bring the window forward and tell it to open Settings, after the
   // native menu callback has returned.

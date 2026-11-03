@@ -7,6 +7,7 @@ import {
   DESKTOP_MENU_OPEN_SETTINGS_EVENT,
   installStandardApplicationMenu,
   menuActionHandler,
+  menuVariantFrom,
   OPEN_SETTINGS_MENU_ACTION,
   SETTINGS_ACCELERATOR,
   standardApplicationMenu,
@@ -200,5 +201,31 @@ describe('native application menu', () => {
       'could not bring the window forward: Error: no window',
       DESKTOP_MENU_OPEN_SETTINGS_EVENT,
     ])
+  })
+
+  test('the bisect variants drop the accelerator, the item, or the whole menu', () => {
+    const find = (variant: 'full' | 'no-accelerator' | 'roles-only' | 'none') => {
+      const items: NativeMenuItem[] = []
+      const walk = (menu: readonly NativeMenuItem[]) => {
+        for (const item of menu) {
+          if ('action' in item) items.push(item)
+          if ('submenu' in item) walk(item.submenu)
+        }
+      }
+      walk(standardApplicationMenu('Adea', 'darwin', variant) ?? [])
+      return items
+    }
+    expect(find('full')).toEqual([
+      { label: 'Settings…', action: OPEN_SETTINGS_MENU_ACTION, accelerator: SETTINGS_ACCELERATOR },
+    ])
+    expect(find('no-accelerator')).toEqual([
+      { label: 'Settings…', action: OPEN_SETTINGS_MENU_ACTION },
+    ])
+    expect(find('roles-only')).toEqual([])
+    expect(standardApplicationMenu('Adea', 'darwin', 'none')).toBeUndefined()
+    expect(rolesOf(standardApplicationMenu('Adea', 'darwin', 'roles-only')!)).toContain('copy')
+    expect(menuVariantFrom('roles-only')).toBe('roles-only')
+    expect(menuVariantFrom('anything else')).toBe('full')
+    expect(menuVariantFrom(undefined)).toBe('full')
   })
 })

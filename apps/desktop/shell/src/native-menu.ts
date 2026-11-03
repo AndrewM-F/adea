@@ -30,24 +30,43 @@ export const SETTINGS_ACCELERATOR = ','
 
 const separator = { type: 'separator' } as const
 
+/**
+ * How much of the Settings… item the menu carries. `full` is the product; the others exist so a
+ * Mac build can be bisected without rebuilding (`ADEA_MENU_VARIANT`): `no-accelerator` keeps the
+ * item but not its key equivalent, `roles-only` drops the item, and `none` installs no menu.
+ */
+export type MenuVariant = 'full' | 'no-accelerator' | 'roles-only' | 'none'
+
+/** Reads a variant name; anything unknown is the product menu. */
+export function menuVariantFrom(value: string | undefined): MenuVariant {
+  return value === 'no-accelerator' || value === 'roles-only' || value === 'none' ? value : 'full'
+}
+
 /** The standard application, Edit, View and Window menus; `undefined` where the OS has none to fill. */
 export function standardApplicationMenu(
   name: string,
-  platform: string
+  platform: string,
+  variant: MenuVariant = 'full'
 ): readonly NativeMenuItem[] | undefined {
-  if (platform !== 'darwin') return undefined
+  if (platform !== 'darwin' || variant === 'none') return undefined
+  const settings: readonly NativeMenuItem[] =
+    variant === 'roles-only'
+      ? []
+      : [
+          {
+            label: 'Settings…',
+            action: OPEN_SETTINGS_MENU_ACTION,
+            ...(variant === 'full' ? { accelerator: SETTINGS_ACCELERATOR } : {}),
+          },
+          separator,
+        ]
   return [
     {
       label: name,
       submenu: [
         { role: 'about', label: `About ${name}` },
         separator,
-        {
-          label: 'Settings…',
-          action: OPEN_SETTINGS_MENU_ACTION,
-          accelerator: SETTINGS_ACCELERATOR,
-        },
-        separator,
+        ...settings,
         { role: 'hide' },
         { role: 'hideOthers' },
         { role: 'showAll' },
@@ -88,15 +107,21 @@ export function installStandardApplicationMenu(options: {
   log(line: string): void
   /** Called with the action of a chosen non-role item, such as {@link OPEN_SETTINGS_MENU_ACTION}. */
   onAction?(action: string): void
+  variant?: MenuVariant
 }): boolean {
-  const menu = standardApplicationMenu(options.name, options.platform)
+  const variant = options.variant ?? 'full'
+  if (variant !== 'full') options.log(`application menu variant: ${variant}`)
+  const menu = standardApplicationMenu(options.name, options.platform, variant)
   if (!menu) return false
   try {
     if (!options.applicationMenu) throw new Error('this Electrobun build has no application menu')
     options.applicationMenu.setApplicationMenu([...menu])
     options.applicationMenu.on?.('application-menu-clicked', (event) => {
       const action = (event as { data?: { action?: unknown } } | null)?.data?.action
-      if (typeof action === 'string' && action) options.onAction?.(action)
+      if (typeof action === 'string' && action) {
+        options.log(`application menu action: ${action}`)
+        options.onAction?.(action)
+      }
     })
     return true
   } catch (error) {
