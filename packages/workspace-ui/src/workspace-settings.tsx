@@ -54,9 +54,12 @@ function WorkspaceTarget(props: { workspace: WorkspaceSummary; onChange: () => v
   return (
     // Pinned to the top of the scrolling settings panel so the workspace being
     // edited stays in view. The band is opaque and bleeds through the panel's
-    // padding (1rem), so scrolled rows never show around or above the box.
+    // padding (1rem), so scrolled rows never show around or above the box. Upward it
+    // bleeds with a negative margin; sideways it bleeds with shadows, because a
+    // negative side margin pushes the band past the tab panel that holds it and makes
+    // the panel overflow horizontally.
     <div
-      class="sticky -top-4 z-10 -mx-4 -mt-4 bg-background px-4 pb-3 pt-4"
+      class="sticky -top-4 z-10 -mt-4 bg-background pb-3 pt-4 shadow-[-1rem_0_0_var(--background),1rem_0_0_var(--background)]"
       data-slot="settings-workspace-target-band"
     >
       <div
