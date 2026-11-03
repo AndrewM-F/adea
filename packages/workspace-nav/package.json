@@ -1,6 +1,6 @@
 {
   "name": "@adea-ai/workspace-nav",
-  "version": "0.114.1",
+  "version": "0.115.0",
   "private": true,
   "type": "module",
   "sideEffects": false,
@@ -65,12 +65,12 @@
   "dependencies": {
     "@adea-ai/app-ui": "workspace:*",
     "@adea-ai/types": "workspace:*",
-    "@adea-ai/ui": "0.149.8",
+    "@adea-ai/ui": "0.150.0",
     "lucide-solid": "^1.65.0",
     "solid-js": "^1.9.18"
   },
   "devDependencies": {
-    "vite": "^8.3.3",
+    "vite": "^8.3.5",
     "vite-plugin-solid": "^2.11.14"
   }
 }

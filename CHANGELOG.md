@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.115.0
+
+* Update shared UI to 0.150.0 and app-framework to 0.25.1 with compatible build-tool dependencies.
+
+* test(e2e): regenerate linux conventional-workspace baselines after the visual fixes
+* fix(web): open Settings when no workspace is reachable
+* test(desktop): re-pin the acceptance shell source after the standard macOS application menu
+* fix(desktop): install the standard macOS application menu
+* feat(settings): show the app icon choices as one row of selectable icons
+* feat(app-library): draw Cortana like the other apps; use shared custom-accent controls
+* feat(dev-view): one standard empty view; tidy top bar and right sidebar
+* fix(settings): pin the workspace box, add a custom accent, drop generic section lines
+
 ## 0.114.1
 
 * fix(desktop): open the device-local Home when the cloud is unreachable
