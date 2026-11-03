@@ -4,6 +4,8 @@
 // window's text fields cannot copy or paste and the OS-level chords do nothing.
 // Every item is a standard role except Settings…, which the page owns: choosing it (or its Cmd+,
 // accelerator, which the menu takes before the page sees the key) tells the page to open Settings.
+// An Electrobun accelerator is the bare key; the platform modifier (Cmd) is implied, which is how the
+// app framework's own menu writes it (`accelerator: ','`). A spelled-out `Cmd+,` is not that form.
 //
 // The `ApplicationMenu` seam is injected so the desktop suite can check the
 // menu and the fail-open behaviour without an Electrobun runtime.
@@ -23,6 +25,9 @@ export const OPEN_SETTINGS_MENU_ACTION = 'open-settings'
 /** The shell event the page listens for to open Settings from the native menu. */
 export const DESKTOP_MENU_OPEN_SETTINGS_EVENT = 'desktop-menu-open-settings'
 
+/** The Settings… key equivalent: Electrobun's bare-key form, Cmd implied on macOS. */
+export const SETTINGS_ACCELERATOR = ','
+
 const separator = { type: 'separator' } as const
 
 /** The standard application, Edit, View and Window menus; `undefined` where the OS has none to fill. */
@@ -37,7 +42,11 @@ export function standardApplicationMenu(
       submenu: [
         { role: 'about', label: `About ${name}` },
         separator,
-        { label: 'Settings…', action: OPEN_SETTINGS_MENU_ACTION, accelerator: 'Cmd+,' },
+        {
+          label: 'Settings…',
+          action: OPEN_SETTINGS_MENU_ACTION,
+          accelerator: SETTINGS_ACCELERATOR,
+        },
         separator,
         { role: 'hide' },
         { role: 'hideOthers' },
@@ -93,5 +102,38 @@ export function installStandardApplicationMenu(options: {
   } catch (error) {
     options.log(`application menu unavailable: ${String(error)}`)
     return false
+  }
+}
+
+/**
+ * Turns a chosen non-role menu item into what the shell does about it. The menu's click callback
+ * runs inside the native event loop, so it returns at once: bringing the window forward and telling
+ * the page happen on the next turn, never inside the callback, where a call back into the native
+ * layer can wait on the very loop that is waiting for the callback to return (the app freezes).
+ */
+export function menuActionHandler(options: {
+  /** Brings the app window forward. */
+  present(): void
+  /** Tells the page; the shell event bus. */
+  publish(event: string, payload: null): void
+  log(line: string): void
+  /** Runs `task` after the native callback has returned. */
+  defer?(task: () => void): void
+}): (action: string) => void {
+  const defer = options.defer ?? ((task: () => void) => void setTimeout(task, 0))
+  return (action) => {
+    if (action !== OPEN_SETTINGS_MENU_ACTION) return
+    defer(() => {
+      try {
+        options.present()
+      } catch (error) {
+        options.log(`could not bring the window forward: ${String(error)}`)
+      }
+      try {
+        options.publish(DESKTOP_MENU_OPEN_SETTINGS_EVENT, null)
+      } catch (error) {
+        options.log(`could not open Settings: ${String(error)}`)
+      }
+    })
   }
 }

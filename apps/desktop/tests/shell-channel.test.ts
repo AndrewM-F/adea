@@ -20,6 +20,12 @@ import {
   LEGACY_INVOKE_PROOF_CONTEXT,
 } from '../shell/src/dev-runtime/channel/authority'
 import { createChannelGateway, type BridgeResult } from '../shell/src/dev-runtime/channel/server'
+import {
+  DESKTOP_MENU_OPEN_SETTINGS_EVENT,
+  installStandardApplicationMenu,
+  menuActionHandler,
+  OPEN_SETTINGS_MENU_ACTION,
+} from '../shell/src/native-menu'
 import { createStreamInbound, encodeStreamFrame } from '../shell/src/dev-runtime/channel/wire'
 import { createCommandSurface } from '../shell/src/commands'
 import { createCleanupPolicyAuthority } from '../shell/src/dev-runtime/resources/policy'
@@ -959,6 +965,92 @@ describe('channel gateway', () => {
     }
     // Each is still single use.
     expect((await open('git.statusInvalidated', b)).status).toBe(401)
+  })
+
+  test('choosing Settings… in the native menu reaches a subscribed page after the click returns', async () => {
+    const { reply } = await handshake(bootstrap())
+    const identity = reply as unknown as {
+      channelId: string
+      clientCredentialId: string
+      clientSecret: string
+    }
+    const body = JSON.stringify({ event: DESKTOP_MENU_OPEN_SETTINGS_EVENT })
+    const timestamp = String(Date.now())
+    const nonce = Buffer.from(randomUUID()).toString('base64url')
+    const proof = createHmac('sha256', Buffer.from(identity.clientSecret, 'base64url'))
+      .update(
+        [
+          LEGACY_INVOKE_PROOF_CONTEXT,
+          identity.channelId,
+          identity.clientCredentialId,
+          nonce,
+          timestamp,
+          createHash('sha256').update(body, 'utf8').digest('hex'),
+        ].join('\u001f')
+      )
+      .digest('base64url')
+    const minted = await fetch(`${origin}/__adea/events-token`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-adea-channel': identity.channelId,
+        'x-adea-credential': identity.clientCredentialId,
+        'x-adea-nonce': nonce,
+        'x-adea-timestamp': timestamp,
+        'x-adea-proof': proof,
+        origin,
+      },
+      body,
+    })
+    const { token } = (await minted.json()) as { token: string }
+    // The page's stream, read the way its EventSource reads it.
+    const stream = await fetch(
+      `${origin}/__adea/events?event=${DESKTOP_MENU_OPEN_SETTINGS_EVENT}&channel=${identity.channelId}&credential=${identity.clientCredentialId}&token=${token}`,
+      { headers: { origin } }
+    )
+    expect(stream.status).toBe(200)
+    const reader = stream.body!.getReader()
+    const decoder = new TextDecoder()
+    let received = ''
+    const nextPayload = async (): Promise<unknown> => {
+      for (;;) {
+        const match = /data: (\{"payload":.*\})\n\n/.exec(received)
+        if (match) {
+          received = received.slice(match.index + match[0].length)
+          return (JSON.parse(match[1]!) as { payload: unknown }).payload
+        }
+        const chunk = await reader.read()
+        if (chunk.done) throw new Error('the event stream closed')
+        received += decoder.decode(chunk.value)
+      }
+    }
+
+    // The shell wiring, with the native menu standing in for Electrobun's.
+    let nativeClick: ((event: unknown) => void) | undefined
+    const order: string[] = []
+    installStandardApplicationMenu({
+      applicationMenu: {
+        setApplicationMenu: () => undefined,
+        on: (_name, handler) => void (nativeClick = handler),
+      },
+      name: 'Adea',
+      platform: 'darwin',
+      log: () => undefined,
+      onAction: menuActionHandler({
+        present: () => void order.push('present'),
+        publish: (event, payload) => {
+          order.push('publish')
+          gateway.publish(event, payload)
+        },
+        log: () => undefined,
+      }),
+    })
+    nativeClick!({ data: { action: OPEN_SETTINGS_MENU_ACTION } })
+    // The native callback has returned and nothing has happened yet: the shell never works inside it.
+    expect(order).toEqual([])
+    expect(await nextPayload()).toBeNull()
+    expect(order).toEqual(['present', 'publish'])
+    await reader.cancel()
   })
 
   test('carries handshake, execute, and stream frames over the full-duplex channel', async () => {

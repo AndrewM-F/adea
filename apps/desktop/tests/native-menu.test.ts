@@ -4,8 +4,11 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  DESKTOP_MENU_OPEN_SETTINGS_EVENT,
   installStandardApplicationMenu,
+  menuActionHandler,
   OPEN_SETTINGS_MENU_ACTION,
+  SETTINGS_ACCELERATOR,
   standardApplicationMenu,
   type NativeMenuItem,
 } from '../shell/src/native-menu'
@@ -63,7 +66,7 @@ describe('native application menu', () => {
     expect(items[2]).toEqual({
       label: 'Settings…',
       action: OPEN_SETTINGS_MENU_ACTION,
-      accelerator: 'Cmd+,',
+      accelerator: SETTINGS_ACCELERATOR,
     })
   })
 
@@ -148,5 +151,54 @@ describe('native application menu', () => {
       })
     ).toBe(false)
     expect(called).toBe(false)
+  })
+
+  test('Settings… uses the bare key Electrobun expects, with Cmd implied', () => {
+    // A spelled-out chord ("Cmd+,") is not the form the framework's own menu writes; the app froze on it.
+    expect(SETTINGS_ACCELERATOR).toBe(',')
+    const accelerators: unknown[] = []
+    const walk = (items: readonly NativeMenuItem[]) => {
+      for (const item of items) {
+        if ('accelerator' in item) accelerators.push(item.accelerator)
+        if ('submenu' in item) walk(item.submenu)
+      }
+    }
+    walk(standardApplicationMenu('Adea', 'darwin')!)
+    expect(accelerators).toEqual([','])
+  })
+
+  test('choosing Settings… returns to the native loop before anything is done about it', () => {
+    const calls: string[] = []
+    const queued: (() => void)[] = []
+    const handle = menuActionHandler({
+      present: () => void calls.push('present'),
+      publish: (event, payload) => void calls.push(`publish:${event}:${payload}`),
+      log: (line) => void calls.push(`log:${line}`),
+      defer: (task) => void queued.push(task),
+    })
+    handle('something-else')
+    expect(queued).toHaveLength(0)
+    handle(OPEN_SETTINGS_MENU_ACTION)
+    // Nothing has touched the window or the page while the native callback is still on the stack.
+    expect(calls).toEqual([])
+    expect(queued).toHaveLength(1)
+    queued[0]!()
+    expect(calls).toEqual(['present', `publish:${DESKTOP_MENU_OPEN_SETTINGS_EVENT}:null`])
+  })
+
+  test('a window that cannot be brought forward still tells the page', () => {
+    const calls: string[] = []
+    menuActionHandler({
+      present: () => {
+        throw new Error('no window')
+      },
+      publish: (event) => void calls.push(event),
+      log: (line) => void calls.push(line),
+      defer: (task) => task(),
+    })(OPEN_SETTINGS_MENU_ACTION)
+    expect(calls).toEqual([
+      'could not bring the window forward: Error: no window',
+      DESKTOP_MENU_OPEN_SETTINGS_EVENT,
+    ])
   })
 })
