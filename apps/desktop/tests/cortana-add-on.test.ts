@@ -403,7 +403,7 @@ describe('installing, running and removing the add-on', () => {
       port: 47100,
       pairing: {
         controlPlaneWorkspaceId: 'ws-1',
-        assertionIssuer: 'adea',
+        assertionIssuer: 'https://relay.example/rnr_test',
         runtimeNodeRefId: 'node',
         relay: { principalId: 'p', primaryDeviceId: 'd', primarySigningPublicKey: 'k' },
       } as never,
@@ -454,7 +454,7 @@ describe('installing, running and removing the add-on', () => {
     } as never
     const pairing = {
       controlPlaneWorkspaceId: 'ws-1',
-      assertionIssuer: 'adea',
+      assertionIssuer: 'https://relay.example/rnr_test',
       runtimeNodeRefId: 'node',
       relay: { principalId: 'p', primaryDeviceId: 'd', primarySigningPublicKey: 'k' },
     } as never
