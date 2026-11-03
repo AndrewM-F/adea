@@ -242,7 +242,8 @@ const RECOVERY_COPY: Record<DevSelectionReason, string> = {
     'That link points to an older session generation. The current session is selected.',
   cross_scope:
     'That link belongs to a different account, workspace, or runtime node. The active scope is selected.',
-  project_empty: 'This project has no live sessions. Restore one from Archived sessions.',
+  project_empty:
+    'This project has no live sessions. Start one with New session, or restore one from Archived sessions.',
 }
 
 // The standalone fallback uses the same lazy host as the global shell without
@@ -1311,7 +1312,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     if (!runtimeSessionId) {
                       const empty = (
                         <DevEmptyView
-                          circumstance="no-project"
+                          circumstance={selectedProject() ? 'no-session' : 'no-project'}
                           onAddProject={scope ? addProjectFromEmptyState : undefined}
                         />
                       )

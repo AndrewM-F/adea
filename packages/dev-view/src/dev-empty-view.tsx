@@ -22,6 +22,8 @@ type DevEmptyCircumstance =
   | 'no-runtime'
   /** No project is selected, so there is no worktree to run in. */
   | 'no-project'
+  /** A project is selected but has no live session, so there is no worktree to run in yet. */
+  | 'no-session'
   /** The selected session is not bound to a worktree. */
   | 'no-worktree'
   /** A project and session are selected but this pane has no terminal. */
@@ -47,6 +49,12 @@ const devEmptyViewCopy: Readonly<Record<DevEmptyCircumstance, Copy>> = {
     title: 'Select a project',
     detail:
       'Choose a project from the sidebar, or add one, to start a terminal in its session worktree.',
+  },
+  'no-session': {
+    icon: () => <GitBranch aria-hidden="true" />,
+    title: 'This project has no session yet',
+    detail:
+      'A terminal runs in a session worktree. Use New session next to the project in the sidebar to start one.',
   },
   'no-worktree': {
     icon: () => <GitBranch aria-hidden="true" />,
