@@ -2,6 +2,7 @@ import '../../src/start/globals.css'
 import { createSignal, Show, onCleanup, onMount } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
+import { Palette } from 'lucide-solid'
 import { render } from 'solid-js/web'
 import { ApplicationSettings, defineSettingsSections } from '@adea-ai/app-framework/app-settings'
 import {
@@ -391,6 +392,7 @@ function Harness() {
             id: 'appearance',
             label: 'Appearance',
             group: appearanceSettingsPlacement.group,
+            icon: <Palette aria-hidden="true" />,
             render: () => <WorkspaceSettingsPanel {...panelProps()} section="appearance" />,
           },
           ...adeaSections.slice(appearanceSettingsPlacement.position),
