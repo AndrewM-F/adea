@@ -21,7 +21,7 @@ import { join } from 'node:path'
 
 import { signReleaseDescriptor } from '@adea-ai/app-framework/signed-release'
 
-import { runCli, type CliIo } from '../shell/src/cli/main'
+import { CLI_VERSION, runCli, type CliIo } from '../shell/src/cli/main'
 import { readCliConfig } from '../shell/src/cli/state'
 import {
   checkArchiveListing,
@@ -448,13 +448,17 @@ describe.if(unix)('adea update', () => {
   })
 
   test('adea update reports the update, remembers --channel and names a service still on the old release', async () => {
+    // runCli reads the real package version, unlike the injected updateCli tests.
+    // Always offer a genuinely newer fixture when the package version advances.
+    const [major, minor, patch] = CLI_VERSION.split('-')[0]!.split('.').map(Number)
+    const nextVersion = `${major}.${minor}.${patch! + 1}`
     const { keys, privateKey } = keyPair()
     const server = releaseServer({
-      version: '0.113.0',
-      archive: buildArchive('0.113.0'),
+      version: nextVersion,
+      archive: buildArchive(nextVersion),
       privateKey,
     })
-    const { base, entryDir, environment } = installed()
+    const { base, entryDir, environment } = installed(CLI_VERSION)
     const dataDir = join(base, 'data')
     const home = join(base, 'home')
     mkdirSync(join(home, '.config', 'systemd', 'user'), { recursive: true })
@@ -475,10 +479,10 @@ describe.if(unix)('adea update', () => {
       updateKeys: keys,
     }
     expect(await runCli(['update', '--channel', 'stable'], io)).toBe(0)
-    expect(out.join('\n')).toContain('to 0.113.0')
-    expect(out.join('\n')).toContain('Run adea service install to move it to 0.113.0')
+    expect(out.join('\n')).toContain(`to ${nextVersion}`)
+    expect(out.join('\n')).toContain(`Run adea service install to move it to ${nextVersion}`)
     expect(readCliConfig(dataDir).updateChannel).toBe('stable')
-    expect(existsSync(join(base, 'releases', `adea-cli-v0.113.0-${PLATFORM}`))).toBe(true)
+    expect(existsSync(join(base, 'releases', `adea-cli-v${nextVersion}-${PLATFORM}`))).toBe(true)
   })
 })
 

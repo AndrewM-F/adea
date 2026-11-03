@@ -6,7 +6,7 @@
 // Adea's, Core's ssh is strict and never prompts), what may reach ssh
 // (validated structured fields only), and that failures are typed.
 // Skipped, loudly, where no sshd binary exists.
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import {
   existsSync,
@@ -309,7 +309,11 @@ suite('dev.machine.* operations', () => {
   const providers = new Map<string, (command: DevCommand) => unknown>()
   let clock = 1_000_000
 
-  beforeAll(async () => {
+  beforeEach(async () => {
+    // Every operation test owns its daemon and trust state. Repeated key scans
+    // otherwise accumulate OpenSSH unauthenticated-connection penalties.
+    providers.clear()
+    clock = 1_000_000
     sshd = await startTestSshd()
     core = await startTestCore()
     work = mkdtempSync(join(tmpdir(), 'adea-machine-ops-'))
@@ -348,7 +352,7 @@ suite('dev.machine.* operations', () => {
     })
   })
 
-  afterAll(async () => {
+  afterEach(async () => {
     await core.stop()
     await sshd.stop()
     rmSync(work, { recursive: true, force: true })
@@ -375,6 +379,19 @@ suite('dev.machine.* operations', () => {
     identityFile: sshd.identityFile,
     ...extra,
   })
+
+  const approveHost = async () => {
+    expect(
+      await call('dev.machine.scanHostKeys', { host: '127.0.0.1', port: sshd.port })
+    ).toMatchObject({ ok: true })
+    expect(
+      await call('dev.machine.trustHostKey', {
+        host: '127.0.0.1',
+        port: sshd.port,
+        fingerprint: sshd.hostKeyFingerprint,
+      })
+    ).toMatchObject({ ok: true })
+  }
 
   test('every machine operation is served', () => {
     expect([...providers.keys()].filter((op) => op.startsWith('dev.machine.')).toSorted()).toEqual([
@@ -453,6 +470,7 @@ suite('dev.machine.* operations', () => {
   })
 
   test('adding needs consent to install Core, then the machine is listed, renamed and removed', async () => {
+    await approveHost()
     expect(await call('dev.machine.add', addBody())).toMatchObject({
       ok: false,
       error: { code: 'capability_unavailable' },
@@ -486,8 +504,7 @@ suite('dev.machine.* operations', () => {
   }, 120_000)
 
   test('roots, files, git and terminals are reached only through an approved root', async () => {
-    // The machine from the earlier test was removed; add it again for this one.
-    await call('dev.machine.scanHostKeys', { host: '127.0.0.1', port: sshd.port })
+    await approveHost()
     expect(await call('dev.machine.add', addBody({ install: true }))).toMatchObject({ ok: true })
     const proj = join(realpathSync(sshd.remoteHome), 'opsproj')
     mkdirSync(join(proj, 'src'), { recursive: true })

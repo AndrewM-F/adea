@@ -590,16 +590,58 @@ describe('desktop synced folder', () => {
       debounceMs: 20,
       log: () => undefined,
     })
-    engine.start()
+    try {
+      engine.start()
+      const until = async (done: () => boolean) => {
+        for (let waited = 0; !done() && waited < 3_000; waited += 20) await Bun.sleep(20)
+      }
+      await until(() => existsSync(join(w.directory, 'watched.json')))
+      w.a.write('watched.txt', 'seen by the watcher')
+      await until(() => w.server.log.length === 1)
+      expect(w.server.log).toHaveLength(1)
+      engine.stop()
+      expect(await engine.syncOnce()).toEqual({ status: 'stopped' })
+    } finally {
+      engine.stop()
+    }
+  })
+
+  test('periodic fallback syncs real changes when native watching is disabled', async () => {
+    const w = await world()
+    const statePath = join(w.directory, 'polling.json')
+    const intervalMs = 100
+    const engine = createPiSyncEngine({
+      root: w.a.root,
+      statePath,
+      keyId: w.a.key.keyId,
+      client: () => w.rawA(),
+      intervalMs,
+      watch: false,
+      log: () => undefined,
+    })
     const until = async (done: () => boolean) => {
       for (let waited = 0; !done() && waited < 3_000; waited += 20) await Bun.sleep(20)
+      expect(done()).toBe(true)
     }
-    await until(() => existsSync(join(w.directory, 'watched.json')))
-    w.a.write('watched.txt', 'seen by the watcher')
-    await until(() => w.server.log.length === 1)
-    expect(w.server.log).toHaveLength(1)
-    engine.stop()
-    expect(await engine.syncOnce()).toEqual({ status: 'stopped' })
+    try {
+      engine.start()
+      // State is saved before the initial round scans files; wait for full completion.
+      await until(() => existsSync(statePath) && engine.status().state === 'synced')
+      expect(w.server.log).toHaveLength(0)
+      w.a.write('polled.txt', 'seen by the periodic fallback')
+      await until(() => w.server.log.length === 1)
+      // Stop cancels future scheduling, not a round already writing its state.
+      // Capture and drain that round before asserting that later changes stay local.
+      const draining = engine.syncOnce()
+      engine.stop()
+      await draining
+      expect(await engine.syncOnce()).toEqual({ status: 'stopped' })
+      w.a.write('after-stop.txt', 'must not sync')
+      await Bun.sleep(intervalMs * 3)
+      expect(w.server.log).toHaveLength(1)
+    } finally {
+      engine.stop()
+    }
   })
 
   test('no plaintext name, path or content reaches the server or a log line', async () => {
