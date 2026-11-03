@@ -657,7 +657,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const path = segments.map(encodeURIComponent).join('/')
     const headers = new Headers({ 'content-type': 'application/json', accept: 'application/json' })
     const answer = await handlePiDeviceCredentialRequest(
-      new Request(`http://local.invalid/api/workspaces/${running.workspaceId}/${path}`, {
+      new Request(`${LOCAL_PATH_BASE}/api/workspaces/${running.workspaceId}/${path}`, {
         method: request.method.toUpperCase(),
         headers,
         ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
