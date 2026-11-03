@@ -1370,6 +1370,22 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         : firstUnboundTerminalLeafId() === leaf.id
                           ? selectedSessionRecord()?.terminalId
                           : undefined
+                    // A session whose primary terminal does not exist yet (a new session starts
+                    // preparing with none) used to end on "No terminal is selected for this pane"
+                    // with nothing to press. It offers a new terminal instead.
+                    if (
+                      terminalId === undefined &&
+                      leaf.resourceId === undefined &&
+                      firstUnboundTerminalLeafId() === leaf.id
+                    )
+                      return (
+                        <DevEmptyView
+                          circumstance="no-terminal"
+                          onNewTerminal={canManageTerminal() ? openNewTerminal : undefined}
+                          newTerminalPending={newTerminalPending()}
+                          onAddProject={addProjectFromEmptyState}
+                        />
+                      )
 
                     return (
                       <Suspense fallback={<p class="dev-pane-state__line">Loading terminal…</p>}>
