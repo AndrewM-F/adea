@@ -27,6 +27,7 @@ export const IDENTITY_COMMANDS = [
   'desktop_dev_runtime_status',
   'desktop_identity_scope',
   'desktop_identity_select_workspace',
+  'desktop_identity_use_device_local',
   'desktop_identity_unbind',
   'desktop_identity_workspace_cleanup_prepare',
   'desktop_identity_workspace_cleanup_commit',
@@ -117,6 +118,9 @@ export function createIdentityCommandSurface(input: {
         workspaceId: args?.workspaceId as string,
         credential: args?.credential as WorkspaceMembershipCredential,
       }),
+    // The local-first fallback when the cloud cannot vouch for a workspace: the
+    // shell returns to its own device-local identity, which needs no credential.
+    desktop_identity_use_device_local: () => identity.useDeviceLocal(),
     desktop_identity_unbind: () => {
       identity.unbind('owner sign-out')
       return null

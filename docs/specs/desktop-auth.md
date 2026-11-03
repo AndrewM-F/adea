@@ -163,9 +163,18 @@ session is refused `unauthenticated`.
   a selection; it stays on disk for the owner.
 - **Failures.** Refusals reach the client as `<code>: <message>`; the active
   scope is unchanged. The web client selects before the store switches
-  workspaces (`onAuthorizeWorkspace`) and on bootstrap, never blocks the
-  workspace switch on a refusal, and keeps Dev unavailable whenever the
-  selection failed or the shell scope names another workspace.
+  workspaces (`onAuthorizeWorkspace`) and on bootstrap and never blocks the
+  workspace switch on a refusal. On any refusal (cloud unreachable, credential
+  not recognized, no credential) it calls `desktop_identity_use_device_local`,
+  which releases the device selection and returns to the device-local guest
+  identity, and Dev binds to that scope: local features never wait on the cloud
+  or an account. Dev stays unavailable only when the shell cannot return to the
+  device-local scope (a paired cloud binding for another workspace holds it) or
+  names another workspace's scope.
+- **Rotated guest credential.** When the cloud does not recognize the stored
+  guest credential it creates a new guest session and issues its credential in
+  the bootstrap reply. The client replaces the stored credential with the issued
+  one (and saves it), so later requests are not made with the dead one.
 
 ## One cloud origin
 

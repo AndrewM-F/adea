@@ -218,6 +218,15 @@ export type DesktopIdentityAuthority = Readonly<{
     workspaceId: string
     credential: WorkspaceMembershipCredential
   }): Promise<DeviceWorkspaceSelection>
+  /**
+   * Returns to the device-local identity by dropping the device workspace
+   * selection (a paired cloud binding is untouched and still wins). This is the
+   * local-first fallback for a workspace the cloud cannot vouch for right now
+   * (unreachable, or the guest credential was reset): the machine's own projects,
+   * terminals and source control stay available with no account and no cloud.
+   * An effective scope change notifies listeners like any other selection.
+   */
+  useDeviceLocal(): DeviceWorkspaceSelection
   onBindingChanged(listener: (reason: 'bound' | 'unbound' | 'selected') => void): void
 }>
 
@@ -726,6 +735,13 @@ export function createDesktopIdentityAuthority(options: {
       const next = activeIdentity()
       // An effective scope change drops every channel minted under the
       // previous scope; re-selecting the active workspace is a no-op.
+      if (!sameScope(previous, next.scope)) notify('selected')
+      return { scope: next.scope, kind: next.kind }
+    },
+    useDeviceLocal() {
+      const previous = activeIdentity().scope
+      if (loadSelection()) selectionStore.save([])
+      const next = activeIdentity()
       if (!sameScope(previous, next.scope)) notify('selected')
       return { scope: next.scope, kind: next.kind }
     },

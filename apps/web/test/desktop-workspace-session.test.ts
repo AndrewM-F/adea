@@ -117,6 +117,30 @@ describe('desktop workspace session', () => {
     expect(result.workspace.id).toBe('workspace-1')
   })
 
+  test('adopts and saves the credential the cloud issues when it did not recognize the stored one', async () => {
+    const stored = `adea_tmp_${'e'.repeat(43)}`
+    const issued = `adea_tmp_${'f'.repeat(43)}`
+    const saved: string[] = []
+    const result = await bootstrapDesktopWorkspace({
+      createClient: ({ temporaryCredential }) => {
+        expect(temporaryCredential).toBe(stored)
+        return {
+          bootstrapWorkspace: async () => bootstrap(true, issued),
+          claimTemporaryWorkspace: async () => ({ claimed: true as const }),
+        }
+      },
+      storedTemporaryCredential: stored,
+      temporaryVault: {
+        clear: async () => undefined,
+        save: async (credential) => void saved.push(credential),
+      },
+    })
+
+    expect(result.temporaryCredential).toBe(issued)
+    expect(result.temporaryCredentialPersisted).toBe(true)
+    expect(saved).toEqual([issued])
+  })
+
   test('claims the guest workspace after optional desktop sign-in', async () => {
     const stored = `adea_tmp_${'c'.repeat(43)}`
     const calls: string[] = []

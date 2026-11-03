@@ -2,8 +2,10 @@
  * Device workspace scope selection (ADR 0011): the client asks the shell to
  * select a workspace's Dev scope with the credential that proves membership,
  * and the Dev runtime reads the shell scope only AFTER that selection settles.
- * A refusal or a scope for another workspace keeps Dev unavailable (fail
- * closed) without throwing into the workspace switch.
+ * A refusal falls back to the shell's device-local scope, so local Dev needs no
+ * account or cloud. A shell scope for another workspace that is not the
+ * device-local one keeps Dev unavailable (fail closed) without throwing into
+ * the workspace switch.
  */
 import { afterEach, describe, expect, test } from 'bun:test'
 import { createEffect, createRoot } from 'solid-js'
@@ -18,10 +20,11 @@ const local = {
   accountId: '00000000-0000-4000-8000-000000000001',
   runtimeNodeId: '00000000-0000-4000-8000-000000000003',
 }
+const DEVICE_LOCAL_WORKSPACE = '00000000-0000-4000-8000-0000000000ff'
 const TEMPORARY = `adea_tmp_${'g'.repeat(43)}`
 
 /** A fake shell bridge that records call order and holds one active scope. */
-function fakeShell(options: { refuse?: string } = {}) {
+function fakeShell(options: { refuse?: string; deviceLocal?: 'guest' | 'cloud' | 'absent' } = {}) {
   const calls: string[] = []
   let active = { ...local, workspaceId: '00000000-0000-4000-8000-0000000000ff' }
   let releaseSelect: (() => void) | undefined
@@ -36,6 +39,11 @@ function fakeShell(options: { refuse?: string } = {}) {
       active = { ...local, workspaceId: String(args?.workspaceId) }
       calls.push('selected')
       return { scope: active, kind: 'device' }
+    }
+    if (cmd === 'desktop_identity_use_device_local') {
+      if (options.deviceLocal === 'absent') throw new Error('unknown command')
+      active = { ...local, workspaceId: DEVICE_LOCAL_WORKSPACE }
+      return { scope: active, kind: options.deviceLocal ?? 'guest' }
     }
     if (cmd === 'desktop_identity_scope') return active
     throw new Error(`unexpected ${cmd}`)
@@ -232,7 +240,7 @@ describe('desktop dev scope selection', () => {
     expect(runtime.state()).toEqual({ status: 'ready' })
   })
 
-  test('a refused selection keeps Dev unavailable and never reads the scope', async () => {
+  test('a refused selection falls back to the device-local scope with no account', async () => {
     const shell = fakeShell({ refuse: 'unauthorized' })
     install(shell.bridge)
     shell.release()
@@ -241,29 +249,48 @@ describe('desktop dev scope selection', () => {
       invoke: shell.invoke as never,
     })
     const selection = await selector.select(WORKSPACE_A)
-    expect(selection).toMatchObject({ ok: false, code: 'unauthorized', workspaceId: WORKSPACE_A })
+    expect(selection).toMatchObject({ ok: true, kind: 'guest', workspaceId: WORKSPACE_A })
 
     const runtime = createDesktopDevRuntimeService({
       scopeSelection: Promise.resolve(selection),
       expectedWorkspaceId: WORKSPACE_A,
     })
     await runtime.ready
-    expect(shell.calls).not.toContain('desktop_identity_scope')
-    expect(runtime.state()).toMatchObject({ status: 'unavailable' })
-    expect(runtime.preferenceScope?.()).toBeUndefined()
+    expect(runtime.state()).toEqual({ status: 'ready' })
+    expect(runtime.preferenceScope?.()).toEqual({ ...local, workspaceId: DEVICE_LOCAL_WORKSPACE })
   })
 
-  test('no credential resolves to a typed refusal without calling the shell', async () => {
+  test('a shell that cannot return to the device-local scope keeps the typed refusal', async () => {
+    for (const deviceLocal of ['absent', 'cloud'] as const) {
+      const shell = fakeShell({ refuse: 'unauthorized', deviceLocal })
+      install(shell.bridge)
+      shell.release()
+      const selector = createDesktopDevScopeSelector({
+        credential: () => ({ kind: 'temporary', credential: TEMPORARY }),
+        invoke: shell.invoke as never,
+      })
+      const selection = await selector.select(WORKSPACE_A)
+      expect(selection).toMatchObject({ ok: false, code: 'unauthorized', workspaceId: WORKSPACE_A })
+
+      const runtime = createDesktopDevRuntimeService({
+        scopeSelection: Promise.resolve(selection),
+        expectedWorkspaceId: WORKSPACE_A,
+      })
+      await runtime.ready
+      expect(shell.calls).not.toContain('desktop_identity_scope')
+      expect(runtime.state()).toMatchObject({ status: 'unavailable' })
+      expect(runtime.preferenceScope?.()).toBeUndefined()
+    }
+  })
+
+  test('no credential still opens the device-local scope', async () => {
     const shell = fakeShell()
     const selector = createDesktopDevScopeSelector({
       credential: () => undefined,
       invoke: shell.invoke as never,
     })
-    expect(await selector.select(WORKSPACE_A)).toMatchObject({
-      ok: false,
-      code: 'unauthenticated',
-    })
-    expect(shell.calls).toEqual([])
+    expect(await selector.select(WORKSPACE_A)).toMatchObject({ ok: true, kind: 'guest' })
+    expect(shell.calls).toEqual(['desktop_identity_use_device_local'])
   })
 
   test('a shell scope for another workspace keeps Dev unavailable', async () => {

@@ -2426,7 +2426,11 @@ local runtimeNodeId }`, kind `device`. Membership is proven against the cloud
 workspace listing and cached per credential digest for 24 hours, so offline
 selection reaches only already-verified workspaces; a non-member, an
 unverifiable workspace, or a lapsed membership fails closed with a typed error
-(`unauthorized`, `workspace_unavailable`). A scope change revokes every channel
+(`unauthorized`, `workspace_unavailable`). The refusal never strands the local
+runtime: the window then calls `desktop_identity_use_device_local`, which drops
+the device selection and returns the shell to its device-local identity (kind
+`guest`), and Dev binds to that scope, so projects, terminals and source control
+need neither an account nor the cloud. A scope change revokes every channel
 and the host recomposes under the new scope. A paired cloud bind takes
 precedence over the device selection until sign-out returns to the device
 selection or the device-local identity; the renderer can never self-assert any

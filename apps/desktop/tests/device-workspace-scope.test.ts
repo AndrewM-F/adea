@@ -304,6 +304,30 @@ describe('device workspace scope selection', () => {
     await identity.ensureNodeEligible()
   })
 
+  test('with no account and no cloud the shell returns to its device-local scope', async () => {
+    const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A] })
+    const identity = createDesktopIdentityAuthority({
+      dataDir: tempDir(),
+      verifier: cloud.verifier,
+    })
+    const local = identity.currentScope()
+    const reasons: string[] = []
+    identity.onBindingChanged((reason) => reasons.push(reason))
+
+    // Already on the device-local identity: nothing changes and nobody is notified.
+    expect(identity.useDeviceLocal()).toEqual({ scope: local, kind: 'guest' })
+    expect(reasons).toEqual([])
+
+    await identity.selectWorkspace({ workspaceId: WORKSPACE_A, credential: guest() })
+    expect(identity.identityKind()).toBe('device')
+
+    // The cloud dropped the guest: the device selection is released, channels are revoked, and
+    // the same persistent device-local identity is active again.
+    expect(identity.useDeviceLocal()).toEqual({ scope: local, kind: 'guest' })
+    expect(identity.currentScope()).toEqual(local)
+    expect(reasons).toEqual(['selected', 'selected'])
+  })
+
   test('a paired cloud binding takes precedence over device selection', async () => {
     const local = { accountId: randomUUID(), runtimeNodeId: randomUUID() }
     const bound: Scope = { ...local, workspaceId: WORKSPACE_A }

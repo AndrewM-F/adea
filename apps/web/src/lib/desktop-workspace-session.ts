@@ -89,17 +89,25 @@ export async function bootstrapDesktopWorkspace({
   })
   const result = await client.bootstrapWorkspace()
 
-  if (result.principal.temporary && !temporaryCredential) {
-    if (!result.temporaryCredential) {
+  if (result.principal.temporary) {
+    // The cloud issues a credential only when it created the guest session: either this device
+    // had none, or the one it presented was not recognized (expired, or the hosted record was
+    // reset). The issued credential must replace the stored one. Otherwise every later request
+    // keeps presenting the dead credential and fails as "signed out" while the bootstrap itself
+    // looked fine.
+    const issued = result.temporaryCredential
+    if (!temporaryCredential && !issued) {
       throw new Error('Desktop guest credential is unavailable')
     }
-    temporaryCredential = result.temporaryCredential
-    try {
-      await temporaryVault.save(result.temporaryCredential)
-      temporaryCredentialPersisted = true
-    } catch {
-      // A device vault failure must not prevent a guest from using this session.
-      temporaryCredentialPersisted = false
+    if (issued) {
+      temporaryCredential = issued
+      try {
+        await temporaryVault.save(issued)
+        temporaryCredentialPersisted = true
+      } catch {
+        // A device vault failure must not prevent a guest from using this session.
+        temporaryCredentialPersisted = false
+      }
     }
   }
 

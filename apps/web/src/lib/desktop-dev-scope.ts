@@ -4,9 +4,9 @@
 // signed-in desktop session or the guest's temporary workspace credential. The
 // shell verifies membership against the cloud (or, offline, an unexpired
 // cached verification by the same credential) and refuses fail-closed; the
-// client never asserts a scope. A refusal never throws here: it resolves to a
-// typed result so Chat and the rest of the workspace keep working while Dev
-// reports itself unavailable for that workspace.
+// client never asserts a scope. A refusal never throws here. When the cloud cannot
+// vouch for the workspace the shell returns to its device-local identity and Dev
+// runs on that, so local features need neither an account nor the cloud.
 import type { DesktopSession } from '@adea-ai/auth/desktop'
 import type { Scope } from '@adea-ai/types/dev-runtime'
 
@@ -59,6 +59,26 @@ export function createDesktopDevScopeSelector(options: {
   const invoke = options.invoke ?? bridgeInvoke
   let latest: { workspaceId: string; selection: Promise<DevScopeSelection> } | undefined
 
+  /** The cloud could not vouch for this workspace (unreachable, credential reset, no credential).
+   *  Local features never wait on it: the shell returns to its own device-local identity, which
+   *  needs no account, and Dev binds to that. A shell that cannot (older, or a paired cloud
+   *  binding for another workspace holds the scope) keeps the typed refusal. */
+  async function fallBackToDevice(
+    workspaceId: string,
+    refusal: DevScopeSelection
+  ): Promise<DevScopeSelection> {
+    try {
+      const value = await invoke<{ scope: Scope; kind: 'guest' | 'device' | 'cloud' }>(
+        'desktop_identity_use_device_local'
+      )
+      return value?.kind === 'guest'
+        ? { ok: true as const, workspaceId, scope: value.scope, kind: 'guest' as const }
+        : refusal
+    } catch {
+      return refusal
+    }
+  }
+
   function select(workspaceId: string, credential = options.credential()) {
     const selection: Promise<DevScopeSelection> = credential
       ? invoke<{ scope: Scope; kind: 'guest' | 'device' | 'cloud' }>(
@@ -68,15 +88,15 @@ export function createDesktopDevScopeSelector(options: {
           (value) =>
             value.scope.workspaceId === workspaceId
               ? { ok: true as const, workspaceId, scope: value.scope, kind: value.kind }
-              : {
+              : fallBackToDevice(workspaceId, {
                   ok: false as const,
                   workspaceId,
                   code: 'identity_mismatch',
                   message: 'the shell selected a different workspace scope',
-                },
-          (error: unknown) => refusalOf(workspaceId, error)
+                }),
+          (error: unknown) => fallBackToDevice(workspaceId, refusalOf(workspaceId, error))
         )
-      : Promise.resolve({
+      : fallBackToDevice(workspaceId, {
           ok: false as const,
           workspaceId,
           code: 'unauthenticated',

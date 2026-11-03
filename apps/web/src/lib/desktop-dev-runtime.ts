@@ -308,7 +308,14 @@ export function createDesktopDevRuntimeService(
       }
       const scope = await bridgeInvoke<Scope>('desktop_identity_scope')
       if (!scope) return undefined
-      if (options.expectedWorkspaceId && scope.workspaceId !== options.expectedWorkspaceId) {
+      // The device-local identity is the shell's own and needs no workspace match; every other
+      // scope must be the one the UI shows (fail closed against another workspace's data).
+      const deviceLocal = picked?.ok === true && picked.kind === 'guest'
+      if (
+        !deviceLocal &&
+        options.expectedWorkspaceId &&
+        scope.workspaceId !== options.expectedWorkspaceId
+      ) {
         bindRefusal = {
           code: 'identity_mismatch',
           message: 'the shell scope belongs to a different workspace',
