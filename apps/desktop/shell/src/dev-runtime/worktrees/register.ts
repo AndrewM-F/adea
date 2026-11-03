@@ -232,8 +232,10 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
    * host-derived worktree base directory must sit under an authorized root
    * and never inside the primary checkout. */
   function worktreeBaseDir(repoCanonicalRoot: string): string {
+    // Any active authorized folder above the repository covers it: the grant is the owner's, whether
+    // the folder is itself a repository or only holds them (a plain parent such as ~/Developer).
     const covering = input.roots
-      .list({ scope: input.scope, kind: 'repository' })
+      .list({ scope: input.scope })
       .items.filter(
         (entry) =>
           entry.state === 'active' &&

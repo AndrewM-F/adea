@@ -856,10 +856,11 @@ export function createWorktreeService(options: WorktreeServiceOptions) {
   }
 
   function assertBaseDirAuthorized(scope: DevScope, baseDir: string): void {
-    // The base directory must be covered by an active repository bookmark:
-    // its canonical root must be an ancestor of (or equal to) the base dir.
+    // The base directory must be covered by an active authorized root (a repository or a plain
+    // folder the owner authorized): its canonical root must be an ancestor of (or equal to) the
+    // base dir.
     const canonicalBase = realpathSync(baseDir)
-    const bookmarks = options.roots.list({ scope, kind: 'repository' })
+    const bookmarks = options.roots.list({ scope })
     const covering = bookmarks.items.find((entry) => {
       if (entry.state !== 'active') return false
       return (

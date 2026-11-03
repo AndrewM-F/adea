@@ -4,7 +4,7 @@
 // cleanup preflight/commit with journal recovery, and the fingerprint-gated
 // refresh.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -86,6 +86,44 @@ describe('repository registration', () => {
           })
         )
       ).toBe('unauthorized_root')
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('worktree base authorization', () => {
+  test('a plain authorized folder above the repository hosts its worktrees', async () => {
+    const f = fixture()
+    try {
+      // The app derives a root's kind from `.git`: a folder that only holds repositories is a
+      // `directory` root, and must still be able to cover the worktrees made beside them.
+      const parent = scratch('adea-plain-parent-')
+      const primary = initRepo(join(parent, 'primary'))
+      const bookmark = f.roots.mint({
+        scope,
+        label: 'Parent folder',
+        kind: 'directory',
+        absolutePath: parent,
+        approval: approved(),
+      })
+      const repo = await f.service.registerRepo({
+        scope,
+        projectId: projectIdA,
+        absolutePath: primary,
+        bookmarkId: bookmark.id,
+      })
+      const baseDir = join(parent, 'adea-worktrees', 'primary')
+      mkdirSync(baseDir, { recursive: true })
+      const result = await f.service.createWorktree({
+        scope,
+        repoId: repo.id,
+        projectId: projectIdA,
+        baseRef: 'main',
+        worktreeBaseDir: baseDir,
+      })
+      expect(existsSync(result.worktree.canonicalRoot)).toBe(true)
+      expect(result.worktree.canonicalRoot.startsWith(realpathSync(baseDir))).toBe(true)
     } finally {
       f.cleanup()
     }
