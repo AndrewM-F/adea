@@ -734,6 +734,8 @@ function DesktopWorkspace(props: {
                 const store = workspaceStore.getState()
                 store.setSelectedDevProjectId(conversation.projectId)
                 store.setSelectedRuntimeSessionId(conversation.runtimeSessionId)
+                // The new session is not in Dev's list yet; until it is, first run stays on screen.
+                void context.refresh()
               }}
             />
           ),
