@@ -10,6 +10,7 @@
 // A started host is available only while its GET /ready answers 200 (host.ts). Until then, and
 // whenever it stops answering, the status says so and the relay and the local key calls refuse
 // with pi_device_unavailable rather than reaching the host or falling back to the cloud.
+import { createServer } from 'node:net'
 import { join } from 'node:path'
 
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
@@ -67,6 +68,22 @@ export function readPiHostBundlePin(
 }
 
 export const PI_HOST_DEFAULT_PORT = 3210
+
+const listenOnLoopback = (candidate: number) =>
+  new Promise<number | undefined>((resolve) => {
+    const server = createServer()
+    server.once('error', () => resolve(undefined))
+    server.listen(candidate, '127.0.0.1', () => {
+      const address = server.address()
+      const bound = typeof address === 'object' && address ? address.port : undefined
+      server.close(() => resolve(bound))
+    })
+  })
+
+/** The preferred loopback port when it is free, otherwise one the system hands out. */
+export async function freeLoopbackPort(preferred: number): Promise<number> {
+  return (await listenOnLoopback(preferred)) ?? (await listenOnLoopback(0)) ?? preferred
+}
 
 export type PiDeviceStatus =
   | 'idle'
@@ -169,7 +186,9 @@ export function createPiDeviceManager(
   spendAlert(): PiHostSpendAlert | undefined
   stop(): void
 } {
-  const port = options.port ?? PI_HOST_DEFAULT_PORT
+  // The preferred port is taken by something else (another app's dev server, or a host a crashed
+  // shell left behind): the host then runs on a free loopback port instead of never starting.
+  let port = options.port ?? PI_HOST_DEFAULT_PORT
   const now = options.now ?? Date.now
   const startHost = options.start?.host ?? startPiHost
   const startRelay = options.start?.relay ?? startPiDeviceRelay
@@ -216,6 +235,7 @@ export function createPiDeviceManager(
   }
 
   const reconcileOnce = async (): Promise<PiDeviceStatus> => {
+    if (!running && options.port === undefined) port = await freeLoopbackPort(PI_HOST_DEFAULT_PORT)
     const session = options.readSession()
     const workspaceId = options.currentWorkspaceId()
     // No account is needed to run the agent: without a signed-in session on a hosted workspace the

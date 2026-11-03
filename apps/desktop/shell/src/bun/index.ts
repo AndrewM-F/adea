@@ -882,6 +882,10 @@ const piDevice = createPiDeviceManager({
   deviceSync: () => deviceSyncSettings.target(),
   cortanaLane: (workspaceId) => cortanaAddOn.access(workspaceId),
 })
+// A quit by signal (logout, Activity Monitor, `kill`) runs no 'exit' handler on its own, which left
+// the Pi host running with nothing to stop it. Stop it here, then exit the usual way.
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const)
+  process.on(signal, () => process.exit(0))
 process.on('exit', () => {
   piDevice.stop()
   cortanaAddOn.terminateOnExit()

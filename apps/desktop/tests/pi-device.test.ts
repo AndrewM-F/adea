@@ -23,6 +23,7 @@ import {
   PAIRING_RECHECK_MS,
   PI_HOST_BUNDLE_PIN,
   createPiDeviceManager,
+  freeLoopbackPort,
   readPiHostBundlePin,
   resolvePiHostBundle,
 } from '../shell/src/pi-device/index'
@@ -808,6 +809,8 @@ describe('Pi device manager', () => {
     const hostInputs: Array<Parameters<typeof startPiHost>[0]> = []
     const relayInputs: Array<Parameters<typeof startPiDeviceRelay>[0]> = []
     const instance = createPiDeviceManager({
+      // Fixed so the assertions do not depend on which loopback ports this machine has free.
+      port: 3210,
       dataDir: directory,
       cloudOrigin: 'https://octy.ink',
       shellOrigin: 'http://127.0.0.1:4789',
@@ -1353,5 +1356,22 @@ describe('Pi host spend alert', () => {
     emit!(line(metadata))
     expect(seen).toHaveLength(1)
     rmSync(directory, { recursive: true, force: true })
+  })
+})
+
+describe('freeLoopbackPort', () => {
+  test('keeps the preferred port while it is free and moves off it once something holds it', async () => {
+    const { createServer } = await import('node:net')
+    const probe = createServer()
+    await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+    const taken = (probe.address() as { port: number }).port
+    try {
+      const moved = await freeLoopbackPort(taken)
+      expect(moved).not.toBe(taken)
+      expect(moved).toBeGreaterThan(0)
+    } finally {
+      await new Promise((resolve) => probe.close(resolve))
+    }
+    expect(await freeLoopbackPort(taken)).toBe(taken)
   })
 })
