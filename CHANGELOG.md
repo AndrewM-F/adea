@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.114.0
+
+* test(desktop): isolate SSH fixtures and stabilize update coverage (#1890)
+* fix(desktop): distinguish access interception from workspace outages (#1888)
+* feat(web): add independent hosted document availability switch (#1889)
+
 ## 0.113.0 (2026-11-02)
 
 ### Breaking changes
