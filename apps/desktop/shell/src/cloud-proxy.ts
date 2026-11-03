@@ -84,6 +84,20 @@ export function proxyIdleTimeoutSeconds(request: Request): number {
   return streaming ? 0 : 120
 }
 
+/**
+ * The shell's own push-event stream. It carries every shell event the page listens for (git status,
+ * the sign-in callback, the native Settings item) and the terminal and file stream frames, so it is
+ * silent between events by design. Bun's default 10 second idle timeout cut it, and because the
+ * page's events token is single use, the reconnect was refused (401) and the page never heard from
+ * the shell again, which left a terminal on "connecting".
+ */
+export const SHELL_EVENT_STREAM_PATH = '/__adea/events'
+
+/** Idle timeout in seconds for a shell route: none for the event stream, Bun's default otherwise. */
+export function shellRouteIdleTimeoutSeconds(pathname: string): number | undefined {
+  return pathname === SHELL_EVENT_STREAM_PATH ? 0 : undefined
+}
+
 export function cloudProxyRequest(
   url: URL,
   incomingHeaders: Headers,

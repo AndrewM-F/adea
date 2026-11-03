@@ -20,6 +20,7 @@ import {
   proxyCloudRequest,
   proxyIdleTimeoutSeconds,
   resolveCloudOrigin,
+  shellRouteIdleTimeoutSeconds,
 } from '../cloud-proxy'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
 import {
@@ -942,6 +943,8 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
           // handshake, events, and the authenticated full-duplex channel —
           // is the M10 boundary's surface.
           if (url.pathname.startsWith('/__adea/')) {
+            const idleTimeout = shellRouteIdleTimeoutSeconds(url.pathname)
+            if (idleTimeout !== undefined) bunServer.timeout(request, idleTimeout)
             const response = await gateway.handle(request, (req, data) =>
               bunServer.upgrade(req, { data })
             )

@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { proxyCloudRequest, proxyIdleTimeoutSeconds } from '../shell/src/cloud-proxy'
+import {
+  proxyCloudRequest,
+  proxyIdleTimeoutSeconds,
+  shellRouteIdleTimeoutSeconds,
+} from '../shell/src/cloud-proxy'
 
 describe('cloud API interception', () => {
   async function proxy(upstream: Response, accept = 'application/json') {
@@ -121,4 +125,11 @@ test('a live event stream is never idle-closed and other forwarded calls get a g
   expect(proxyIdleTimeoutSeconds(request('text/event-stream, */*;q=0.1'))).toBe(0)
   expect(proxyIdleTimeoutSeconds(request('application/json'))).toBe(120)
   expect(proxyIdleTimeoutSeconds(request())).toBe(120)
+})
+
+test('the shell event stream is never idle-closed, and no other shell route changes', () => {
+  expect(shellRouteIdleTimeoutSeconds('/__adea/events')).toBe(0)
+  expect(shellRouteIdleTimeoutSeconds('/__adea/invoke')).toBeUndefined()
+  expect(shellRouteIdleTimeoutSeconds('/__adea/events-token')).toBeUndefined()
+  expect(shellRouteIdleTimeoutSeconds('/api/workspaces')).toBeUndefined()
 })
