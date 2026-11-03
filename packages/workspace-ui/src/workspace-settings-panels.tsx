@@ -6,7 +6,7 @@ import { Text } from '@adea-ai/ui/components/ui/typography'
 import { lazy, Show, Suspense } from 'solid-js'
 
 import type { WorkspacePlatformServices } from './platform'
-import type { WorkspaceSettingsSection } from './workspace-settings-section'
+import { isDeviceLocalWorkspace, type WorkspaceSettingsSection } from './workspace-settings-section'
 import { WorkspaceIdentitySettings } from './workspace-identity-settings'
 import { WorkspaceArchiveSettings } from './workspace-archive-settings'
 import { WorkspaceArchivedProjectsSettings } from './workspace-archived-projects-settings'
@@ -50,7 +50,12 @@ export function WorkspaceSettingsSectionBody(props: {
   services?: WorkspacePlatformServices
   workspace: WorkspaceSummary
 }) {
-  const apiClient = () => props.client ?? props.services?.client
+  // The stand-in workspace shown while no hosted one is reachable has no record to read or
+  // change, so its hosted rows (identity edits, export, restore, archive lists) stay out of
+  // view instead of failing when used.
+  const hosted = () => !isDeviceLocalWorkspace(props.workspace)
+  const deviceClient = () => props.client ?? props.services?.client
+  const apiClient = () => (hosted() ? deviceClient() : undefined)
   // Archive needs a client and an owner's non-Home workspace; the server repeats both checks.
   const archiveClient = () =>
     !props.workspace.isPersonal && props.workspace.canArchive ? apiClient() : undefined
@@ -59,7 +64,7 @@ export function WorkspaceSettingsSectionBody(props: {
       <Show when={props.section === 'general'}>
         <WorkspaceIdentitySettings
           workspace={props.workspace}
-          {...(props.onUpdateWorkspace ? { onUpdate: props.onUpdateWorkspace } : {})}
+          {...(props.onUpdateWorkspace && hosted() ? { onUpdate: props.onUpdateWorkspace } : {})}
         />
         <Show when={props.workspace.isPersonal}>
           <Text variant="caption" tone="muted" class="mt-4">
@@ -108,16 +113,16 @@ export function WorkspaceSettingsSectionBody(props: {
         </Suspense>
         <Suspense fallback={<p role="status">Loading execution hosts…</p>}>
           <RuntimeNodesPane
-            client={apiClient()}
+            client={deviceClient()}
             nativeSessionInventoryDiagnostics={props.services?.nativeSessionInventoryDiagnostics}
             workspaceId={props.workspace.id}
           />
         </Suspense>
         <Suspense fallback={<p role="status">Loading agent models…</p>}>
-          <LeadModelPane client={apiClient()} workspaceId={props.workspace.id} />
+          <LeadModelPane client={deviceClient()} workspaceId={props.workspace.id} />
         </Suspense>
         <Suspense fallback={<p role="status">Loading provider keys…</p>}>
-          <ProviderKeysPane client={apiClient()} workspaceId={props.workspace.id} />
+          <ProviderKeysPane client={deviceClient()} workspaceId={props.workspace.id} />
         </Suspense>
       </Show>
     </>

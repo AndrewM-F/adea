@@ -2,31 +2,19 @@ import { expect, test, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
 
 /**
- * The appearance editor lives in the settings dialog's Appearance section (the
- * toolbar also offers a live popover, #425/#757). This preserves the settings path a
- * user reaches it — account menu, Settings, then the section — rather than by
- * hash: the section is read from the hash on mount, and the app normalizes the
- * URL, so a hash navigation from an already-loaded page is not a path the app
- * promises to honour. The editor chunk is code-split, so a cold dev server can
+ * The appearance editor is the right-pane panel the top bar opens. Settings keeps an Appearance
+ * tab that only hands over to it, so the path a user takes from there (account menu, Settings,
+ * the tab) is covered here as well. The editor chunk is code-split, so a cold dev server can
  * outlive the default expect timeout and the whole path is retried.
  */
 async function openAppearance(page: Page) {
-  const settings = page.getByRole('dialog', { name: 'Settings' })
-  const panel = settings.getByRole('region', { name: 'Appearance', exact: true })
+  const panel = page.getByRole('dialog', { name: 'Appearance', exact: true })
   await expect(async () => {
-    // Idempotent on purpose: a test may ask again while the section is already
-    // on screen, and the account menu sits behind the open dialog.
+    // Idempotent on purpose: a test may ask again while the panel is already on screen.
     if (await panel.isVisible().catch(() => false)) return
-    if (!(await settings.isVisible().catch(() => false))) {
-      // Bounded on purpose: a reload after Save keeps the settings hash, and
-      // the app re-opens the dialog from it ~600ms into the mount, closing the
-      // account menu mid-sequence. An unbounded click would hang until the
-      // toPass budget runs out; a bounded one throws and the next iteration
-      // finds the restored dialog instead.
-      await page.getByRole('button', { name: 'User settings' }).click({ timeout: 5_000 })
-      await page.getByRole('menuitem', { name: 'Settings' }).click({ timeout: 5_000 })
-    }
-    await settings.getByRole('tab', { name: 'Appearance' }).click({ timeout: 5_000 })
+    await page.getByRole('button', { name: 'Appearance settings', exact: true }).click({
+      timeout: 5_000,
+    })
     await expect(panel).toBeVisible()
   }).toPass({ timeout: 30_000 })
   return panel
@@ -358,28 +346,23 @@ test.describe('appearance', () => {
     await expect(page.locator('html')).toHaveAttribute('data-reduce-transparency', 'true')
   })
 
-  test('Save stays disabled until the draft changes and re-arms after a revert', async ({
+  test('Save with nothing changed only dismisses the panel and writes nothing', async ({
     page,
   }) => {
     const panel = await openAppearance(page)
-    const save = panel.getByRole('button', { name: 'Save' })
+    // The panel always offers Save: with no edits, saving is dismissing.
+    await expect(panel.getByRole('button', { name: 'Save' })).toBeEnabled()
+    await expect(panel.getByText('No changes to save yet.')).toHaveCount(0)
+    await panel.getByRole('button', { name: 'Save' }).click()
+    await expect(panel).toBeHidden()
+    expect(await page.evaluate(() => window.localStorage.getItem('appearance'))).toBeNull()
 
-    // A fresh open has nothing to write: the action is disabled and says why.
-    // The published reason line is a name-from-author live region, so it is
-    // matched by its text rather than an accessible name.
-    await expect(save).toBeDisabled()
-    const saveReason = panel.getByText('No changes to save yet.')
-    await expect(saveReason).toBeVisible()
-
-    // The first edit enables Save and clears the reason.
-    await modeGroup(panel).getByText('Dark', { exact: true }).click()
-    await expect(save).toBeEnabled()
-    await expect(saveReason).toHaveCount(0)
-
-    // Reverting back to the opening snapshot disables Save again.
-    await modeGroup(panel).getByText('System', { exact: true }).click()
-    await expect(save).toBeDisabled()
-    await expect(saveReason).toBeVisible()
+    // An edit then Save writes it.
+    const reopened = await openAppearance(page)
+    await modeGroup(reopened).getByText('Dark', { exact: true }).click()
+    await reopened.getByRole('button', { name: 'Save' }).click()
+    await expect(reopened).toBeHidden()
+    expect(await page.evaluate(() => window.localStorage.getItem('appearance'))).not.toBeNull()
   })
 
   test('appearance is keyboard-operable with radiogroup arrow keys', async ({ page }) => {
@@ -434,7 +417,6 @@ test.describe('appearance', () => {
       else
         await library.locator('footer').getByRole('button', { name: 'Close', exact: true }).click()
       await expect(library).toBeHidden()
-      await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible()
       await expect(manage).toBeFocused()
       await expect(panel).toBeVisible()
       await expect(page.locator('html')).toHaveClass(/dark/)
@@ -607,8 +589,8 @@ test('cancel reverts the draft and the OS reduced-motion preference keeps the pa
   await modeGroup(panel).getByText('Dark', { exact: true }).click()
   await expect(page.locator('html')).toHaveClass(/dark/)
   await panel.getByRole('button', { name: 'Cancel' }).click()
-  // Reverting discards the draft; the section stays where it is.
-  await expect(panel).toBeVisible()
+  // Reverting discards the draft and closes the panel.
+  await expect(panel).toBeHidden()
   // Leaving the draft unsaved restores the pre-open appearance.
   await expect(page.locator('html')).not.toHaveClass(/dark/)
 

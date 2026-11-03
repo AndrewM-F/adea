@@ -3,13 +3,12 @@ import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-iden
 import { AccentPicker } from '@adea-ai/ui/components/composites/accent-picker'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { IconPickerDropdown, isShellIconKey } from '@adea-ai/ui/components/composites/icon-picker'
-import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createEffect, createSignal, Show } from 'solid-js'
-/** Example custom accent, six hex digits without the prefix (also accepted when typed). */
+import { createEffect, createSignal } from 'solid-js'
+/** The color the picker starts on before a custom accent is chosen. */
 const EXAMPLE_ACCENT_DIGITS = '7c3aed'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'conflict' | 'error'
@@ -28,8 +27,8 @@ export function WorkspaceIdentitySettings(props: {
   createEffect(() => setName(props.workspace.name))
 
   // A custom accent is stored as lowercase `#rrggbb` beside the six presets. The
-  // preset swatches check nothing while one is set; the colour field and hex box
-  // below show it and take a new one.
+  // preset swatches check nothing while one is set; the Custom button shows it and
+  // opens the native colour selector to take a new one.
   let colorPicker: HTMLInputElement | undefined
   const openColorPicker = () => {
     if (!colorPicker) return
@@ -40,26 +39,10 @@ export function WorkspaceIdentitySettings(props: {
     const accent = props.workspace.accent
     return accent?.startsWith('#') ? accent : undefined
   }
-  const [customDraft, setCustomDraft] = createSignal(customAccent() ?? '')
-  const [customError, setCustomError] = createSignal<string>()
-  createEffect(() => {
-    setCustomDraft(customAccent() ?? '')
-    setCustomError(undefined)
-  })
   const commitCustom = (raw: string) => {
-    const typed = raw.trim().toLowerCase()
-    if (!typed) {
-      setCustomDraft(customAccent() ?? '')
-      setCustomError(undefined)
-      return
-    }
-    const value = typed.startsWith('#') ? typed : `#${typed}`
-    if (!isWorkspaceAccent(value) || !value.startsWith('#')) {
-      setCustomError(`Enter a color as six hex digits, like ${EXAMPLE_ACCENT_DIGITS}.`)
-      return
-    }
-    setCustomError(undefined)
-    setCustomDraft(value)
+    const value = raw.trim().toLowerCase()
+    // The native color field only yields `#rrggbb`; anything else is ignored rather than saved.
+    if (!value.startsWith('#') || !isWorkspaceAccent(value)) return
     if (value !== customAccent()) void save({ accent: value })
   }
 
@@ -96,7 +79,9 @@ export function WorkspaceIdentitySettings(props: {
 
   const status = () =>
     ({
-      idle: editable() ? 'Changes save as you make them.' : '',
+      idle: editable()
+        ? 'Changes save as you make them.'
+        : 'Connect to your account to customize this workspace.',
       saving: 'Saving…',
       saved: 'Saved.',
       conflict: 'This workspace changed elsewhere. The latest settings are shown; try again.',
@@ -160,10 +145,10 @@ export function WorkspaceIdentitySettings(props: {
               void save({ accent: value && isWorkspaceAccent(value) ? value : null })
             }
           />
-          <div class="flex flex-wrap items-center gap-2" data-slot="workspace-custom-accent">
+          <div class="flex items-center gap-2" data-slot="workspace-custom-accent">
             <Button
               type="button"
-              variant="outline"
+              variant={customAccent() ? 'secondary' : 'outline'}
               size="sm"
               disabled={!editable()}
               aria-pressed={customAccent() !== undefined}
@@ -180,37 +165,11 @@ export function WorkspaceIdentitySettings(props: {
               class="sr-only w-px"
               tabIndex={-1}
               aria-label="Custom accent color"
-              value={customDraft() || `#${EXAMPLE_ACCENT_DIGITS}`}
+              value={customAccent() ?? `#${EXAMPLE_ACCENT_DIGITS}`}
               disabled={!editable()}
               onChange={(event) => commitCustom(event.currentTarget.value)}
             />
-            <Input
-              aria-label="Custom accent hex"
-              aria-invalid={customError() ? true : undefined}
-              aria-describedby={customError() ? 'workspace-custom-accent-error' : undefined}
-              class="w-28"
-              placeholder={EXAMPLE_ACCENT_DIGITS}
-              maxLength={7}
-              value={customDraft()}
-              disabled={!editable()}
-              onInput={(event) => setCustomDraft(event.currentTarget.value)}
-              onBlur={(event) => commitCustom(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') commitCustom(event.currentTarget.value)
-                if (event.key === 'Escape') {
-                  setCustomDraft(customAccent() ?? '')
-                  setCustomError(undefined)
-                }
-              }}
-            />
           </div>
-          <Show when={customError()}>
-            {(message) => (
-              <Alert variant="destructive" id="workspace-custom-accent-error">
-                <AlertDescription>{message()}</AlertDescription>
-              </Alert>
-            )}
-          </Show>
         </div>
       </SettingsRow>
       <SettingsRow label="Virtual world" help="The world the Virtual view opens in.">

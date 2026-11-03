@@ -160,12 +160,17 @@ test('a guest can use a workspace before opening the optional persistence flow',
   const signInButton = settings.getByRole('button', { name: 'Sign in', exact: true })
   await expect(signInButton).toBeVisible()
 
+  // The Appearance tab hands over to the right-pane panel, which holds the mode control.
   await settings.getByRole('tab', { name: 'Appearance' }).click()
-  // The section is the appearance editor now (the simple Theme toggle it
-  // replaced is gone, #425): its mode radiogroup is the control to expect.
+  await expect(settings).toBeHidden()
   await expect(
-    settings.getByRole('radiogroup', { name: 'Appearance mode', exact: true })
+    page
+      .getByRole('dialog', { name: 'Appearance', exact: true })
+      .getByRole('radiogroup', { name: 'Appearance mode', exact: true })
   ).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: 'User settings', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
   // The soundtrack moved out of Appearance (it is an input/notification
   // preference): it belongs to the Input & notifications tab now.
   await settings.getByRole('tab', { name: 'Input & notifications' }).click()

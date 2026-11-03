@@ -371,7 +371,7 @@ function Harness() {
         ? { transcription }
         : {}),
       ...(document.querySelector('#harness-root')?.hasAttribute('data-desktop-preferences')
-        ? { settings: desktopSettings }
+        ? { settings: desktopSettings, appIcon: { apply: async () => true } }
         : {}),
     },
   })
@@ -393,7 +393,8 @@ function Harness() {
             label: 'Appearance',
             group: appearanceSettingsPlacement.group,
             icon: <Palette aria-hidden="true" />,
-            render: () => <WorkspaceSettingsPanel {...panelProps()} section="appearance" />,
+            // The app forwards this tab to the right-pane panel, so it has no panel of its own.
+            render: () => <></>,
           },
           ...adeaSections.slice(appearanceSettingsPlacement.position),
         ]

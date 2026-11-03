@@ -11,3 +11,14 @@ export const workspaceSettingsSectionLabels: Readonly<Record<WorkspaceSettingsSe
   memory: 'Memory',
   connections: 'Connections',
 }
+
+/**
+ * The id of the stand-in Home workspace the app shows while no hosted workspace is reachable
+ * (no sign-in yet, or offline). It names no hosted record, so nothing about it can be saved.
+ */
+export const deviceLocalWorkspaceId = 'device-local'
+
+/** Whether a workspace is the stand-in with no hosted record behind it. */
+export function isDeviceLocalWorkspace(workspace: Readonly<{ id: string }>): boolean {
+  return workspace.id === deviceLocalWorkspaceId
+}

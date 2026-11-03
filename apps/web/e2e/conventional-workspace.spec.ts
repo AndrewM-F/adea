@@ -3145,19 +3145,6 @@ test('the top-bar switcher opens the Settings Workspaces sections for the select
   expect(pageErrors).toEqual([])
 })
 
-test('the appearance section keeps the ported Zeron composition', async ({ page }) => {
-  await mockWorkspace(page)
-  // The appearance editor is the settings section now (the rail entry is gone,
-  // #425), and the settings deep link is how the lane reaches a section.
-  await page.goto('/#settings/appearance')
-  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
-  const panel = page.getByRole('region', { name: 'Appearance', exact: true })
-  await expect(panel).toBeVisible()
-  // The three live mode cards: System renders the split light/dark miniature.
-  await expect(panel.locator('[data-theme-miniature]')).toHaveCount(4)
-  await expect(panel).toHaveScreenshot('appearance-panel-light.png', { animations: 'disabled' })
-})
-
 test('integrated chrome keeps the global rail while Virtual navigation collapses', async ({
   page,
 }) => {
@@ -4786,21 +4773,14 @@ test('themed shell and Library remain usable across desktop and narrow layouts',
   await expect(library).toBeVisible()
   const light = await toolbar.evaluate((element) => getComputedStyle(element).backgroundColor)
   await page.screenshot({ path: testInfo.outputPath('library-light-desktop.png') })
-  await page.getByRole('button', { name: 'User settings', exact: true }).click()
-  // Not `exact`: the shared account item appends the platform chord glyph
-  // (`⌘,` or `Ctrl+,`) to the accessible name, which workspace-guest.spec.ts
-  // asserts is displayed.
-  await page.getByRole('menuitem', { name: 'Settings' }).click()
-  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
-  await settings.getByRole('tab', { name: 'Appearance', exact: true }).click()
-  const appearance = settings.getByRole('region', { name: 'Appearance', exact: true })
+  await page.getByRole('button', { name: 'Appearance settings', exact: true }).click()
+  const appearance = page.getByRole('dialog', { name: 'Appearance', exact: true })
   await appearance
     .getByRole('radiogroup', { name: 'Appearance mode', exact: true })
     .getByText('Dark', { exact: true })
     .click()
   await appearance.getByRole('button', { name: 'Save', exact: true }).click()
-  await page.keyboard.press('Escape')
-  await expect(settings).toBeHidden()
+  await expect(appearance).toBeHidden()
   await expect(page.locator('html')).toHaveClass(/dark/)
   const dark = await toolbar.evaluate((element) => getComputedStyle(element).backgroundColor)
   expect(dark).not.toBe(light)
@@ -4892,22 +4872,15 @@ test('Chat conversation surface follows the shared light and dark theme backgrou
   const surface = page.locator('#workspace-main')
   await expect(surface).toBeVisible()
   for (const mode of ['Light', 'Dark']) {
-    await page.getByRole('button', { name: 'User settings', exact: true }).click()
-    await page.getByRole('menuitem', { name: 'Settings' }).click()
-    const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
-    await settings.getByRole('tab', { name: 'Appearance', exact: true }).click()
-    const appearance = settings.getByRole('region', { name: 'Appearance', exact: true })
+    await page.getByRole('button', { name: 'Appearance settings', exact: true }).click()
+    const appearance = page.getByRole('dialog', { name: 'Appearance', exact: true })
     await appearance
       .getByRole('radiogroup', { name: 'Appearance mode', exact: true })
       .getByText(mode, { exact: true })
       .click()
-    // Save persists only a dirty draft: the seeded appearance document pins light, so
-    // the Light iteration is already committed and leaves Save disabled with
-    // the mode already on the document; Dark is a real change and saves.
-    const save = appearance.getByRole('button', { name: 'Save', exact: true })
-    if (await save.isEnabled()) await save.click()
-    await page.keyboard.press('Escape')
-    await expect(settings).toBeHidden()
+    // Saving with nothing changed only dismisses the panel, so Save is always available.
+    await appearance.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(appearance).toBeHidden()
     await expect(page.locator('html')).toHaveAttribute('data-appearance', mode.toLowerCase())
     const colors = await surface.evaluate((element) => ({
       conversation: getComputedStyle(element).backgroundColor,

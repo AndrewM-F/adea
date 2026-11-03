@@ -117,19 +117,19 @@ test('every settings section survives missing desktop services and repeated navi
   expect(errors).toEqual([])
 })
 
-test('the Appearance section updates its host theme through the provider', async ({ page }) => {
-  const errors = await openSettingsHarness(page, undefined, false, false, false, true)
+test('the app icon choice sits in Account & app and saves from there', async ({ page }) => {
+  const errors = await openSettingsHarness(page, undefined, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
-  await dialog.getByRole('tab', { name: 'Appearance', exact: true }).click()
-  // The framework's appearance editor previews a mode on the host as soon as it is picked.
-  const modes = settingsPanel(page, 'Appearance').getByRole('radiogroup', {
-    name: 'Appearance mode',
-    exact: true,
-  })
-  await modes.getByText('Dark', { exact: true }).click()
-  await expect(page.locator('html')).toHaveClass(/dark/)
-  await modes.getByText('Light', { exact: true }).click()
-  await expect(page.locator('html')).not.toHaveClass(/dark/)
+  await dialog.getByRole('tab', { name: 'Account & app', exact: true }).click()
+  const panel = settingsPanel(page, 'Account & app')
+  const icons = panel.getByRole('group', { name: 'App icon', exact: true })
+  await expect(icons).toBeVisible()
+  const options = icons.getByRole('button')
+  const second = options.nth(1)
+  await expect(second).toHaveAttribute('aria-pressed', 'false')
+  await second.click()
+  await expect(second).toHaveAttribute('aria-pressed', 'true')
+  await expect(panel.getByText('Could not save the app icon.')).toHaveCount(0)
   expect(errors).toEqual([])
 })
 
@@ -444,25 +444,16 @@ test('General saves workspace identity changes as they are made', async ({ page 
     )
     .toMatchObject({ accent: null, version: 5 })
 
-  // A custom colour: a hex typed into the box saves as lowercase #rrggbb, no preset
-  // stays checked, and a malformed value is refused with a reason and saves nothing.
-  const hex = panel.getByRole('textbox', { name: 'Custom accent hex' })
-  await hex.fill('#3A7BD5')
-  await hex.press('Enter')
+  // A custom colour comes from the native color field behind the Custom button; no hex box.
+  // It saves as lowercase #rrggbb and no preset stays checked.
+  await expect(panel.getByRole('textbox', { name: 'Custom accent hex' })).toHaveCount(0)
+  await panel.locator('input[type="color"]').fill('#3a7bd5')
   await expect
     .poll(async () =>
       JSON.parse((await page.locator('#harness-root').getAttribute('data-workspace')) ?? '{}')
     )
     .toMatchObject({ accent: '#3a7bd5', version: 6 })
   await expect(accent.getByRole('radio', { checked: true })).toHaveCount(0)
-  await hex.fill('blue')
-  await hex.press('Enter')
-  await expect(panel.getByRole('alert')).toContainText('six hex digits')
-  await expect
-    .poll(async () =>
-      JSON.parse((await page.locator('#harness-root').getAttribute('data-workspace')) ?? '{}')
-    )
-    .toMatchObject({ accent: '#3a7bd5', version: 6 })
   expect(errors).toEqual([])
 })
 

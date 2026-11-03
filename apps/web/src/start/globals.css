@@ -18,6 +18,10 @@
 @source '../../../../packages/workspace-ui/src';
 @source '../../../../packages/workspace-nav/src';
 @source '../../../../packages/dev-view/src';
+/* The framework's Manage themes dialog names `max-w-104` in its published bundle, which the
+   source scan does not reach. Without the rule the dialog's class replaces the default width cap
+   and nothing caps it, so it fills the window. */
+@source inline('max-w-104');
 
 /* Adea's shell spacing is authored in rem against the historical 16px root.
    The published UI structural base intentionally defaults the document to

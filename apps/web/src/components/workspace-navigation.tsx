@@ -30,6 +30,8 @@ import {
 import { useWorkspaceEventStream } from '@adea-ai/data/provider'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { parseSimCharacterValue } from '@adea-ai/spatial/sim-bridge'
+import { Button } from '@adea-ai/ui/components/ui/button'
+import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -54,10 +56,12 @@ import {
 import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
 import {
   appearanceSettingsPlacement,
+  deviceLocalWorkspaceId,
   settingsSectionHash,
   workspaceSettingsSections,
   type SettingsSection,
 } from '@adea-ai/workspace-ui/workspace-settings-sections'
+import { requestAppearancePanel } from './workspace-appearance-control'
 import type { WorkspaceSettingsPanelProps } from '@adea-ai/workspace-ui/workspace-settings'
 import { createProjectShare, ProjectShareHost } from '@adea-ai/workspace-ui/project-share'
 import { updatePending } from '@adea-ai/workspace-ui/update-pending'
@@ -362,7 +366,7 @@ const unreachableWorkspace: WorkspaceSummary = {
   accent: null,
   canArchive: false,
   canDelete: false,
-  id: 'device-local',
+  id: deviceLocalWorkspaceId,
   isPersonal: true,
   logo: { kind: 'home' },
   name: 'Home',
@@ -519,6 +523,9 @@ function writeThreadsOpen(open: boolean): void {
 function applyLegacyDirectorySection(section: 'agents' | 'inbox') {
   workspaceStore.getState().setActiveSurface(section === 'agents' ? 'agents' : 'conversation')
 }
+
+/** The id the framework gives its Appearance tab in the Settings dialog. */
+const appearanceSectionId = 'appearance'
 
 /** Whether a location hash addresses Settings. */
 function isSettingsLink(hash: string): boolean {
@@ -1404,7 +1411,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   })
   // Settings never waits on a workspace: with none reachable it opens on a local placeholder, so
   // Appearance, Account and the rest of the device-local sections work with no account or cloud.
-  const settingsSectionPanel = (section: SettingsSection | 'appearance') => (
+  const settingsSectionPanel = (section: SettingsSection) => (
     <Show when={props.activeWorkspace ?? unreachableWorkspace}>
       {(workspace) => (
         <Suspense fallback={<p role="status">Loading settings…</p>}>
@@ -1441,6 +1448,30 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       )}
     </Show>
   )
+  // Appearance has one home, the right-pane panel from the top bar. Its Settings tab only
+  // forwards there: a click closes the dialog and opens the panel. Arrow keys select tabs as
+  // they move, so a keyboard pass over the tab list lands on a short note with a button instead
+  // of leaving Settings.
+  let lastRealSettingsSection = 'account'
+  const openAppearancePanel = () => {
+    setSettingsSection(lastRealSettingsSection)
+    closeSettings()
+    // After the dialog has released focus, so the panel keeps it.
+    setTimeout(requestAppearancePanel, 0)
+  }
+  createEffect(() => {
+    if (!settingsOpen()) return
+    // oxlint-disable-next-line unicorn/consistent-function-scoping
+    const onTabClick = (event: MouseEvent) => {
+      const tab = event.target instanceof Element ? event.target.closest('[role="tab"]') : null
+      if (!tab?.id.endsWith(`-trigger-${appearanceSectionId}`)) return
+      event.preventDefault()
+      event.stopPropagation()
+      openAppearancePanel()
+    }
+    document.addEventListener('click', onTabClick, { capture: true })
+    onCleanup(() => document.removeEventListener('click', onTabClick, { capture: true }))
+  })
   // One settings config for the frame's lifetime. The framework rebuilds its
   // section list whenever this prop is read again with new values, which remounts
   // the open panel, so the config is a stable object: the section list is built
@@ -1467,7 +1498,10 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       setHashSettingsOpen(true)
       workspaceStore.getState().setGlobalPanel('settings')
     },
-    onSectionChange: setSettingsSection,
+    onSectionChange: (id) => {
+      if (id !== appearanceSectionId) lastRealSettingsSection = id
+      setSettingsSection(id)
+    },
   }
   // The framework's account menu and the application dialogs it opens: About,
   // the Help Center, Settings (with Adea's sections) and Updates.
@@ -1508,7 +1542,16 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
         // Updates are desktop-only; the web menu leaves the item out.
         updates: props.platform === 'desktop' ? 'always' : 'updater',
       }}
-      appearance={settingsSectionPanel('appearance')}
+      appearance={
+        <SettingsRow
+          label="Appearance"
+          description="Theme, accent and fonts open in the side panel."
+        >
+          <Button type="button" onClick={openAppearancePanel}>
+            Open appearance
+          </Button>
+        </SettingsRow>
+      }
       settings={settingsConfig}
       help={{ links: workspaceHelpLinks, shortcuts: workspaceHelpShortcuts(view()), search: true }}
     />

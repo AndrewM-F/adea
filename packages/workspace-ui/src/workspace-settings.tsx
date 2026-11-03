@@ -7,7 +7,7 @@ import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
 import { Bell, EyeOff } from 'lucide-solid'
-import { createSignal, For, lazy, onCleanup, onMount, Show, Suspense } from 'solid-js'
+import { createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js'
 
 import { CapabilityList } from './capability-card'
 import { DeviceSyncSettings } from './device-sync-settings'
@@ -40,13 +40,6 @@ import {
 // section opens, never with the workspace chrome.
 const PermissionsPane = lazy(() =>
   import('@adea-ai/dev-view/permissions').then((module) => ({ default: module.PermissionsPane }))
-)
-
-// The framework's appearance editor over Adea's V2 appearance document.
-const AppearancePanel = lazy(() =>
-  import('@adea-ai/app-framework/appearance-surface').then((module) => ({
-    default: module.AppearancePanel,
-  }))
 )
 
 /** Names the workspace a workspace-scoped section is configuring, with a way to pick another. */
@@ -156,8 +149,8 @@ function WorkspaceDirectory(props: {
 
 /** What a Settings panel needs from the host that mounts the shared settings dialog. */
 export type WorkspaceSettingsPanelProps = {
-  /** The app-owned section to render, or the content of the framework's Appearance section. */
-  section: SettingsSection | 'appearance'
+  /** The app-owned section to render. */
+  section: SettingsSection
   accountAuthenticated: boolean
   accountLabel: string
   agents: readonly AgentSummary[]
@@ -313,17 +306,6 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           label={props.services?.app?.name ?? 'Adea'}
           description={`${props.services?.app?.platform === 'desktop' ? 'Desktop application' : 'Web application'}${props.services?.app?.version ? ` · v${props.services.app.version}` : ''}`}
         />
-        <SettingsRow
-          label="Virtual preview"
-          description="The 3D preview is display-only; it does not change workspace state."
-        >
-          <a href="/?view=virtual">Open preview</a>
-        </SettingsRow>
-      </Show>
-      <Show when={props.section === 'appearance'}>
-        <Suspense fallback={<p role="status">Loading appearance…</p>}>
-          <AppearancePanel />
-        </Suspense>
         <Show when={props.services?.settings && props.services.appIcon}>
           {(appIcon) => (
             <AppIconSetting
@@ -333,6 +315,12 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             />
           )}
         </Show>
+        <SettingsRow
+          label="Virtual preview"
+          description="The 3D preview is display-only; it does not change workspace state."
+        >
+          <a href="/?view=virtual">Open preview</a>
+        </SettingsRow>
       </Show>
       <Show when={props.section === 'agents'}>
         <SettingsRow
@@ -524,11 +512,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           onSwitch={props.onSwitchWorkspace}
         />
       </Show>
-      <Show
-        when={
-          props.section !== 'appearance' && isWorkspaceScopedSection(props.section) && props.section
-        }
-      >
+      <Show when={isWorkspaceScopedSection(props.section) && props.section}>
         {(scoped) => (
           <>
             <WorkspaceTarget
