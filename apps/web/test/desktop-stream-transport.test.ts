@@ -106,7 +106,7 @@ function fakeShell(grants: DevStreamGrant[], options?: FakeOptions) {
             bytes: toBase64(frame.bytes),
           }
         : frame
-    for (const listener of listeners) listener({ streamId, frame: relayFrame })
+    for (const listener of listeners) listener({ payload: { streamId, frame: relayFrame } })
   }
 
   function pump(grantId: string): void {
@@ -267,7 +267,7 @@ function fakeShell(grants: DevStreamGrant[], options?: FakeOptions) {
     },
     listenerCount: () => listeners.size,
     publishRelayFrame(streamId: string, frame: unknown): void {
-      for (const listener of listeners) listener({ streamId, frame })
+      for (const listener of listeners) listener({ payload: { streamId, frame } })
     },
   }
 }

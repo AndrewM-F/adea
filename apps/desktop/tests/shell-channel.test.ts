@@ -1155,6 +1155,28 @@ describe('channel gateway', () => {
     expect(resolved).toBe(true)
   })
 
+  test('the shell keep-alive never reaches a handler, real events do', async () => {
+    const sources: { onmessage: ((m: { data: string }) => void) | null }[] = []
+    const Source = class {
+      onopen: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onmessage: ((message: { data: string }) => void) | null = null
+      constructor() {
+        sources.push(this)
+        setTimeout(() => this.onopen?.(), 5)
+      }
+      close() {}
+    }
+    const received: unknown[] = []
+    const bridge = evaluate(Source)
+    await bridge.listen('desktop-menu-open-settings', (event) => void received.push(event))
+    sources[0]!.onmessage?.({ data: JSON.stringify({ at: Date.now() }) })
+    sources[0]!.onmessage?.({ data: 'not json' })
+    expect(received).toEqual([])
+    sources[0]!.onmessage?.({ data: JSON.stringify({ payload: null }) })
+    expect(received).toEqual([{ payload: null }])
+  })
+
   test('a subscription the shell refuses rejects instead of looking connected', async () => {
     const Source = class {
       onopen: (() => void) | null = null

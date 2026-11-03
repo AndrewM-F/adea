@@ -323,9 +323,12 @@ export function createDesktopStreamTransport(options: {
         .finally(() => release(pending))
     }
 
-    function onEvent(payload: unknown): void {
+    function onEvent(message: unknown): void {
       if (settled) return
-      const event = payload as { streamId?: unknown; frame?: RelayFrame } | undefined
+      // The bridge hands a listener {payload}: the relay's {streamId, frame} is the payload.
+      const event = (
+        message as { payload?: { streamId?: unknown; frame?: RelayFrame } } | undefined
+      )?.payload
       if (!event || event.streamId !== grant.grantId || !event.frame) return
       try {
         assertDevStreamRelayEnvelope({ streamId: event.streamId, frame: event.frame })

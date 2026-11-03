@@ -265,7 +265,13 @@ export function createBridgeScript(options: {
           }
           source.onmessage = function (message) {
             try {
-              handler({ payload: JSON.parse(message.data) })
+              var frame = JSON.parse(message.data)
+              // The shell's keep-alive (every 30 seconds) is {"at": ...} with no payload. It is for
+              // the connection, not an event, and must never reach a handler: with the stream held
+              // open it would fire every listener, such as opening Settings, every half minute.
+              if (!frame || typeof frame !== 'object' || !('payload' in frame)) return
+              // Handlers receive {payload}: the event's own payload, the envelope removed.
+              handler({ payload: frame.payload })
             } catch (_error) {
               /* a malformed frame is dropped, never trusted */
             }
