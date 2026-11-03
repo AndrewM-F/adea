@@ -523,11 +523,21 @@
   border-top: 1px solid var(--border);
 }
 
+/* A janitor row carries a size, a change time and up to a few badges (a
+   worktree adds what it holds); on a narrow sheet the meta wraps under the
+   label at the end edge instead of running off it. */
+.dev-resources__check-row:has(> .dev-resources__janitor-meta) {
+  flex-wrap: wrap;
+}
+
 .dev-resources__janitor-meta {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  justify-content: flex-end;
+  gap: 0.375rem 0.5rem;
+  margin-inline-start: auto;
 }
 
 /* The pinned clean-up band is the published SheetFooter (border, padding,

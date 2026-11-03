@@ -3,10 +3,14 @@ import { describe, expect, test } from 'bun:test'
 import type { JanitorItem } from '@adea-ai/types/dev-runtime'
 
 import {
+  janitorDisposalLabel,
+  janitorItemTitle,
   janitorMeasureIds,
   janitorSections,
   janitorSelectionSummary,
   JANITOR_DISPOSAL_LABELS,
+  janitorWorktreeIsClean,
+  janitorWorktreeWarnings,
   JANITOR_MEASURE_WINDOW,
   JANITOR_SECTION_ORDER,
   JANITOR_SECTION_TITLES,
@@ -31,9 +35,9 @@ describe('janitor view model', () => {
       item({ id: 'c', section: 'derived_data', bytes: '7' }),
       item({ id: 'd', section: 'worktree' as JanitorItem['section'], bytes: '1' }),
     ])
-    expect(sections.map((section) => section.id)).toEqual(['derived_data', 'worktree', 'trash'])
-    expect(sections[0]?.totalBytes).toBe(12)
-    expect(sections[1]?.title).toBe('Git worktrees')
+    expect(sections.map((section) => section.id)).toEqual(['worktree', 'derived_data', 'trash'])
+    expect(sections[1]?.totalBytes).toBe(12)
+    expect(sections[0]?.title).toBe('Git worktrees')
   })
 
   test('a section with any unmeasured item has no total, never a partial one', () => {
@@ -82,5 +86,67 @@ describe('janitor view model', () => {
     for (const disposal of Object.keys(JANITOR_DISPOSAL_LABELS)) {
       expect(JANITOR_DISPOSAL_LABELS[disposal as JanitorItem['disposal']]).toBeTruthy()
     }
+  })
+
+  test('a worktree reads repository · branch and states that Git forgets it too', () => {
+    const worktree = item({
+      id: 'w',
+      section: 'worktree',
+      label: 'feature/a',
+      worktree: { registered: false, repoLabel: 'proj-a' },
+    })
+    expect(janitorItemTitle(worktree)).toBe('proj-a · feature/a')
+    expect(janitorDisposalLabel(worktree)).toBe('Moves to Trash and unregisters from Git')
+    expect(janitorDisposalLabel(item({ id: 'c', section: 'cache' }))).toBe('Moves to Trash')
+  })
+
+  test('warnings name uncommitted work and unpushed commits, never infer from absence', () => {
+    const base = { id: 'w', section: 'worktree' as const }
+    const unread = item({ ...base, worktree: { registered: false } })
+    expect(janitorWorktreeWarnings(unread)).toEqual([])
+    expect(janitorWorktreeIsClean(unread)).toBe(false)
+
+    const risky = item({
+      ...base,
+      worktree: { registered: false, changes: 'uncommitted', unpushedCommits: 2 },
+    })
+    expect(janitorWorktreeWarnings(risky).map((warning) => warning.label)).toEqual([
+      'Uncommitted changes',
+      '2 unpushed commits',
+    ])
+    expect(
+      janitorWorktreeWarnings(
+        item({ ...base, worktree: { registered: false, changes: 'clean', unpushedCommits: 1 } })
+      ).map((warning) => warning.label)
+    ).toEqual(['1 unpushed commit'])
+
+    const clean = item({
+      ...base,
+      worktree: { registered: false, changes: 'clean', unpushedCommits: 0 },
+    })
+    expect(janitorWorktreeIsClean(clean)).toBe(true)
+    // Git could not say: neither a warning nor a clean badge.
+    const unknown = item({ ...base, worktree: { registered: false, changes: 'unknown' } })
+    expect(janitorWorktreeWarnings(unknown)).toEqual([])
+    expect(janitorWorktreeIsClean(unknown)).toBe(false)
+  })
+
+  test('measure ids follow display order and include worktrees whose facts are unread', () => {
+    const ids = janitorMeasureIds([
+      item({ id: 'cache', section: 'cache', state: 'discovered' }),
+      item({
+        id: 'wt-unread',
+        section: 'worktree',
+        state: 'measured',
+        worktree: { registered: false },
+      }),
+      item({
+        id: 'wt-read',
+        section: 'worktree',
+        state: 'measured',
+        worktree: { registered: false, changes: 'clean', unpushedCommits: 0 },
+      }),
+    ])
+    expect(ids).toEqual(['wt-unread', 'cache'])
   })
 })

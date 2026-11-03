@@ -7,15 +7,28 @@
  */
 import type { JanitorItem } from '@adea-ai/types/dev-runtime'
 
-export const JANITOR_SECTION_ORDER = ['derived_data', 'cache', 'logs', 'worktree', 'trash'] as const
+/** Worktrees lead: they are usually the largest, least visible leftovers. */
+export const JANITOR_SECTION_ORDER = [
+  'worktree',
+  'derived_data',
+  'xcode',
+  'dev_cache',
+  'cache',
+  'logs',
+  'temp',
+  'trash',
+] as const
 
 export type JanitorSectionId = (typeof JANITOR_SECTION_ORDER)[number]
 
 export const JANITOR_SECTION_TITLES: Record<JanitorSectionId, string> = {
+  worktree: 'Git worktrees',
   derived_data: 'Xcode Derived Data',
+  xcode: 'Xcode archives & device support',
+  dev_cache: 'Developer tool caches',
   cache: 'Caches',
   logs: 'Application logs',
-  worktree: 'Git worktrees',
+  temp: 'Old temporary files',
   trash: 'Trash',
 }
 
@@ -23,6 +36,57 @@ export const JANITOR_DISPOSAL_LABELS: Record<JanitorItem['disposal'], string> = 
   trash: 'Moves to Trash',
   trash_empty: 'Empties the Trash entry permanently',
   prune: 'Prunes Git’s stale registry entry',
+}
+
+/** The most items one cleanup plan names; the host refuses more. */
+export const JANITOR_MAX_SELECTION = 100
+
+/** How an item is disposed of, as the confirmation states it. A healthy
+ * worktree also leaves Git's registry, which the label says. */
+export function janitorDisposalLabel(item: JanitorItem): string {
+  if (item.section === 'worktree' && item.disposal === 'trash') {
+    return 'Moves to Trash and unregisters from Git'
+  }
+  return JANITOR_DISPOSAL_LABELS[item.disposal]
+}
+
+/** Row title: a worktree reads `repository · branch`, anything else its name. */
+export function janitorItemTitle(item: JanitorItem): string {
+  const repo = item.worktree?.repoLabel
+  return repo !== undefined && item.section === 'worktree' ? `${repo} · ${item.label}` : item.label
+}
+
+export type JanitorWarning = Readonly<{ kind: 'uncommitted' | 'unpushed'; label: string }>
+
+/** What a Trash move would carry away that Git alone would not keep safe:
+ * uncommitted work and commits no remote has. Empty until the host has read
+ * the worktree, and never inferred from absence. */
+export function janitorWorktreeWarnings(item: JanitorItem): readonly JanitorWarning[] {
+  const worktree = item.worktree
+  if (worktree === undefined || item.disposal !== 'trash') return []
+  const warnings: JanitorWarning[] = []
+  if (worktree.changes === 'uncommitted') {
+    warnings.push({ kind: 'uncommitted', label: 'Uncommitted changes' })
+  }
+  if (worktree.unpushedCommits !== undefined && worktree.unpushedCommits > 0) {
+    const count = worktree.unpushedCommits
+    warnings.push({
+      kind: 'unpushed',
+      label: `${count} unpushed ${count === 1 ? 'commit' : 'commits'}`,
+    })
+  }
+  return warnings
+}
+
+/** True once the host read a healthy worktree and found nothing at risk. */
+export function janitorWorktreeIsClean(item: JanitorItem): boolean {
+  const worktree = item.worktree
+  return (
+    worktree !== undefined &&
+    item.disposal === 'trash' &&
+    worktree.changes === 'clean' &&
+    worktree.unpushedCommits === 0
+  )
 }
 
 export type JanitorSectionView = Readonly<{
@@ -89,9 +153,22 @@ export function janitorSelectionSummary(items: readonly JanitorItem[]): JanitorS
  * host to size more than this many at once. */
 export const JANITOR_MEASURE_WINDOW = 64
 
+function sectionRank(item: JanitorItem): number {
+  return JANITOR_SECTION_ORDER.indexOf(item.section as JanitorSectionId)
+}
+
 export function janitorMeasureIds(items: readonly JanitorItem[]): readonly string[] {
+  // In display order, so the sections the sheet shows first are sized first.
   return items
-    .filter((item) => item.state === 'discovered' || item.state === 'stale')
+    .filter(
+      (item) =>
+        item.state === 'discovered' ||
+        item.state === 'stale' ||
+        (item.worktree !== undefined &&
+          item.disposal === 'trash' &&
+          item.worktree.changes === undefined)
+    )
+    .toSorted((left, right) => sectionRank(left) - sectionRank(right))
     .slice(0, JANITOR_MEASURE_WINDOW)
     .map((item) => item.id)
 }

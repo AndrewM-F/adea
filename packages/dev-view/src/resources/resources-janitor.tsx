@@ -2,8 +2,10 @@
  * Copyright (c) 2026 Adea contributors.
  *
  * Machine-wide janitor tab (#424 follow-up): junk regardless of origin —
- * derived data, caches, logs, unregistered git worktrees, and the Trash —
- * with bounded async sizing and an explicit, recoverable cleanup. The safety
+ * git worktrees anywhere on the machine, developer-tool caches, Xcode
+ * leftovers, derived data, caches, logs, stale temp files, and the Trash —
+ * with bounded async sizing, a safe preview of what a worktree holds
+ * (uncommitted work, unpushed commits), and an explicit, recoverable cleanup. The safety
  * contract is the host's; the tab only makes it legible: every item names its
  * disposal, nothing runs without a checked selection plus a plan confirmation
  * that names what will be removed and the total size, and the Trash (not a
@@ -13,6 +15,7 @@ import type {
   DevError,
   JanitorCommitResult,
   JanitorItem,
+  JanitorMeasurePage,
   JanitorPlan,
   JanitorScanReport,
 } from '@adea-ai/types/dev-runtime'
@@ -39,10 +42,15 @@ import { commandError } from './resources-stop-dialog'
 import { sectionExpanded, toggleSection } from './resources-preview'
 import { formatAge, formatSize, listPreview } from './resources-view-model'
 import {
+  janitorDisposalLabel,
+  janitorItemTitle,
   janitorMeasureIds,
   janitorSections,
   janitorSelectionSummary,
-  JANITOR_DISPOSAL_LABELS,
+  janitorWorktreeIsClean,
+  janitorWorktreeWarnings,
+  JANITOR_MAX_SELECTION,
+  JANITOR_MEASURE_WINDOW,
   type JanitorSectionView,
 } from './janitor-view-model'
 
@@ -62,11 +70,35 @@ function itemBytes(item: JanitorItem): number | undefined {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined
 }
 
+function ItemBadges(props: { item: JanitorItem }) {
+  return (
+    <>
+      <For each={janitorWorktreeWarnings(props.item)}>
+        {(warning) => (
+          <Badge variant="warning" size="sm" data-janitor-warning={warning.kind}>
+            {warning.label}
+          </Badge>
+        )}
+      </For>
+      <Show when={janitorWorktreeIsClean(props.item)}>
+        <Badge variant="outline" size="sm" data-janitor-warning="clean">
+          Clean
+        </Badge>
+      </Show>
+    </>
+  )
+}
+
 function SectionRows(props: {
   section: JanitorSectionView
   selected: ReadonlySet<string>
+  /** True when the selection already holds the most one plan can name. */
+  full: boolean
   busy: boolean
   onToggle(id: string, value: boolean): void
+  onSelectAll(ids: readonly string[]): void
+  onClear(ids: readonly string[]): void
+  onExpand(ids: readonly string[]): void
 }) {
   // Massive sections collapse to the first 8 rows, like the server lists.
   const preview = () =>
@@ -82,6 +114,23 @@ function SectionRows(props: {
         </span>
         <span class="dev-resources__spacer" />
         <span class="dev-resources__row-detail">{formatSize(props.section.totalBytes)}</span>
+        <Show when={props.section.items.length > 1}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={props.busy}
+            onClick={() => {
+              const ids = props.section.items.map((item) => item.id)
+              if (ids.every((id) => props.selected.has(id))) props.onClear(ids)
+              else props.onSelectAll(ids)
+            }}
+          >
+            {props.section.items.every((item) => props.selected.has(item.id))
+              ? 'Clear'
+              : 'Select all'}
+          </Button>
+        </Show>
       </div>
       <ul class="dev-resources__list">
         <For each={preview().visible}>
@@ -89,8 +138,8 @@ function SectionRows(props: {
             <li class="dev-resources__check-row">
               <Checkbox
                 checked={props.selected.has(item.id)}
-                disabled={props.busy}
-                label={item.label}
+                disabled={props.busy || (props.full && !props.selected.has(item.id))}
+                label={janitorItemTitle(item)}
                 description={
                   item.state === 'measured' || item.state === 'stale'
                     ? item.pathLabel
@@ -107,8 +156,9 @@ function SectionRows(props: {
                   )}
                 </Show>
                 <span class="dev-resources__server-memory">{formatSize(itemBytes(item))}</span>
+                <ItemBadges item={item} />
                 <Badge variant={item.disposal === 'trash' ? 'outline' : 'warning'} size="sm">
-                  {JANITOR_DISPOSAL_LABELS[item.disposal]}
+                  {janitorDisposalLabel(item)}
                 </Badge>
               </span>
             </li>
@@ -120,7 +170,10 @@ function SectionRows(props: {
           type="button"
           variant="ghost"
           size="sm"
-          onClick={() => toggleSection(`janitor:${props.section.id}`, true)}
+          onClick={() => {
+            toggleSection(`janitor:${props.section.id}`, true)
+            props.onExpand(props.section.items.map((item) => item.id))
+          }}
         >
           Show {preview().hidden} more
         </Button>
@@ -170,19 +223,52 @@ export function JanitorTab(props: {
   const chosen = createMemo(() => props.items.filter((item) => selected().has(item.id)))
   const summary = createMemo(() => janitorSelectionSummary(chosen()))
 
+  const full = createMemo(() => selected().size >= JANITOR_MAX_SELECTION)
+
   function toggle(id: string, value: boolean): void {
     setSelected((current) => {
       const next = new Set(current)
-      if (value) next.add(id)
-      else next.delete(id)
+      if (value && next.size < JANITOR_MAX_SELECTION) next.add(id)
+      else if (!value) next.delete(id)
       return next
     })
+  }
+
+  /** Selects a whole section, up to the most one plan can name. */
+  function selectAll(ids: readonly string[]): void {
+    setSelected((current) => {
+      const next = new Set(current)
+      for (const id of ids) {
+        if (next.size >= JANITOR_MAX_SELECTION) break
+        next.add(id)
+      }
+      return next
+    })
+  }
+
+  function clear(ids: readonly string[]): void {
+    setSelected((current) => {
+      const next = new Set(current)
+      for (const id of ids) next.delete(id)
+      return next
+    })
+  }
+
+  /** Reads the sizes and worktree facts of the items a plan is about to
+   * name, so the confirmation shows what each Trash move carries away. */
+  async function measureChosen(ids: readonly string[]): Promise<void> {
+    for (let start = 0; start < ids.length; start += JANITOR_MEASURE_WINDOW) {
+      await props.run<JanitorMeasurePage>('dev.resources.janitorMeasure', {
+        ids: ids.slice(start, start + JANITOR_MEASURE_WINDOW),
+      })
+    }
   }
 
   async function requestPlan(): Promise<void> {
     setError(undefined)
     setBusy(true)
     try {
+      await measureChosen([...chosen()].map((item) => item.id))
       const requested = await props.run<JanitorPlan>('dev.resources.janitorPlan', {
         itemIds: [...chosen()].map((item) => item.id),
         expectedGeneration: props.report.observationGeneration,
@@ -233,23 +319,51 @@ export function JanitorTab(props: {
   }
 
   const planned = () => plan()?.items ?? []
+  const atRisk = () => planned().filter((item) => janitorWorktreeWarnings(item).length > 0).length
 
   return (
     <div class="dev-resources__tab">
       <p class="dev-resources__note">
-        Everything here is junk regardless of what created it. Nothing is removed until you select
-        it and confirm; cleanup moves items to the Trash so they stay recoverable.
+        Everything here is junk regardless of what created it, including worktrees and caches Adea
+        never made. Nothing is removed until you select it and confirm; cleanup moves items to the
+        Trash so they stay recoverable.
       </p>
 
       <Show
         when={sections().length > 0}
-        fallback={<p class="dev-resources__note">No junk found in the well-known locations.</p>}
+        fallback={<p class="dev-resources__note">Nothing found in the usual places.</p>}
       >
         <For each={sections()}>
           {(section) => (
-            <SectionRows section={section} selected={selected()} busy={busy()} onToggle={toggle} />
+            <SectionRows
+              section={section}
+              selected={selected()}
+              full={full()}
+              busy={busy()}
+              onToggle={toggle}
+              onSelectAll={selectAll}
+              onClear={clear}
+              onExpand={(ids) =>
+                props.onMeasure(
+                  janitorMeasureIds(props.items.filter((item) => ids.includes(item.id)))
+                )
+              }
+            />
           )}
         </For>
+      </Show>
+
+      <Show when={props.report.discovery}>
+        {(discovery) => (
+          <p class="dev-resources__note" data-janitor-discovery>
+            Looked through {discovery().repositoriesChecked}{' '}
+            {discovery().repositoriesChecked === 1 ? 'Git repository' : 'Git repositories'} for
+            worktrees (your home folder, skipping Library, Desktop, Documents and Downloads).
+            {discovery().truncated
+              ? ' The search stopped early, so some items may be missing.'
+              : ''}
+          </p>
+        )}
       </Show>
 
       <Show when={error()}>
@@ -276,6 +390,7 @@ export function JanitorTab(props: {
             {summary().permanent
               ? 'Includes permanent steps: emptying Trash entries or pruning Git registry entries.'
               : 'Moves to the Trash — recoverable until the Trash is emptied.'}
+            {full() ? ` Up to ${JANITOR_MAX_SELECTION} items per cleanup.` : ''}
           </span>
         </span>
         <ActionButton
@@ -320,15 +435,28 @@ export function JanitorTab(props: {
                     <span class="dev-resources__row-title">
                       <span class="dev-resources__code">{item.pathLabel}</span>
                     </span>
-                    <span class="dev-resources__row-detail">
-                      {JANITOR_DISPOSAL_LABELS[item.disposal]}
-                    </span>
+                    <span class="dev-resources__row-detail">{janitorDisposalLabel(item)}</span>
+                    <Show when={janitorWorktreeWarnings(item).length > 0}>
+                      <span class="dev-resources__janitor-meta">
+                        <ItemBadges item={item} />
+                      </span>
+                    </Show>
                   </span>
                   <span class="dev-resources__server-memory">{formatSize(itemBytes(item))}</span>
                 </li>
               )}
             </For>
           </ul>
+          <Show when={atRisk() > 0}>
+            <Alert variant="warning" data-janitor-risk>
+              <AlertDescription>
+                {atRisk()} {atRisk() === 1 ? 'worktree has' : 'worktrees have'} uncommitted changes
+                or commits no remote has. {atRisk() === 1 ? 'It moves' : 'They move'} to the Trash
+                intact and the branches stay in their repositories, so nothing is lost until the
+                Trash is emptied.
+              </AlertDescription>
+            </Alert>
+          </Show>
           <p class="dev-resources__note">
             <Show
               when={plan()?.totalBytes !== undefined}

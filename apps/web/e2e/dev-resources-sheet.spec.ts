@@ -135,4 +135,88 @@ test.describe('machine-wide janitor', () => {
     await expect(region.getByRole('status')).toContainText('Cleaned 1 of 1 item.')
     await expect(dialog).toBeHidden()
   })
+
+  test('worktrees Adea never made lead the list, with a preview of what each holds', async ({
+    page,
+  }) => {
+    const region = await mountResourcesPane(page, '&janitor=fixture')
+    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+
+    // Worktrees come first, titled repository · branch, wherever they live.
+    const sections = region.locator('section[aria-label]').filter({ has: page.locator('h3') })
+    await expect(sections.first()).toHaveAttribute('aria-label', 'Git worktrees')
+    const worktrees = region.locator('section[aria-label="Git worktrees"]')
+    const dirty = worktrees.locator('.dev-resources__check-row', {
+      hasText: 'proj-a · feature/login',
+    })
+    await expect(dirty).toContainText('~/Developer/.worktrees/login-fix/proj-a')
+    await expect(
+      worktrees.locator('.dev-resources__check-row', { hasText: 'proj-b · scratch' })
+    ).toContainText('~/.codex/worktrees/a1b2/proj-b')
+
+    // The preview arrives with the size: unsaved work and unpushed commits are
+    // named, and a worktree with neither says it is clean.
+    await expect(dirty.getByText('Uncommitted changes')).toBeVisible()
+    await expect(dirty.getByText('2 unpushed commits')).toBeVisible()
+    await expect(dirty.getByText('Moves to Trash and unregisters from Git')).toBeVisible()
+    const clean = worktrees.locator('.dev-resources__check-row', { hasText: 'proj-b · scratch' })
+    await expect(clean.getByText('Clean', { exact: true })).toBeVisible()
+
+    // A stale Git entry is a prune, not a Trash move.
+    await expect(
+      worktrees.locator('.dev-resources__check-row', { hasText: 'old-spike' })
+    ).toContainText('Prunes Git’s stale registry entry')
+
+    // Developer-tool caches are junk too, and the search says how far it looked.
+    await expect(
+      region.locator('section[aria-label="Developer tool caches"]').getByText('npm cache')
+    ).toBeVisible()
+    await expect(region.locator('[data-janitor-discovery]')).toContainText(
+      'Looked through 7 Git repositories'
+    )
+  })
+
+  test('flow: select every worktree, review the risk, cancel, then confirm and rescan', async ({
+    page,
+  }) => {
+    const region = await mountResourcesPane(page, '&janitor=fixture')
+    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+    const worktrees = region.locator('section[aria-label="Git worktrees"]')
+    await expect(worktrees.getByText('2 unpushed commits')).toBeVisible()
+
+    await worktrees.getByRole('button', { name: 'Select all' }).click()
+    await expect(worktrees.getByRole('button', { name: 'Clear' })).toBeVisible()
+    const plan = region.getByRole('button', { name: 'Clean up 3 items…' })
+    await expect(plan).toBeEnabled()
+
+    // The confirmation names every path and its disposal, warns about the
+    // worktree that holds unsaved work, and totals the measured sizes.
+    await plan.click()
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog.getByText('Clean up 3 items?')).toBeVisible()
+    await expect(dialog.getByText('~/Developer/.worktrees/login-fix/proj-a')).toBeVisible()
+    await expect(dialog.getByText('~/.codex/worktrees/a1b2/proj-b')).toBeVisible()
+    await expect(dialog.getByText('~/Developer/.worktrees/old-spike')).toBeVisible()
+    await expect(dialog.getByText('Prunes Git’s stale registry entry')).toBeVisible()
+    await expect(dialog.locator('[data-janitor-risk]')).toContainText(
+      '1 worktree has uncommitted changes or commits no remote has'
+    )
+    await expect(dialog.getByText(/Total: about 900 MB/)).toBeVisible()
+
+    // Cancel runs nothing: every row is still listed and still selected.
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(worktrees.locator('.dev-resources__check-row')).toHaveCount(3)
+    await expect(region.getByRole('button', { name: 'Clean up 3 items…' })).toBeEnabled()
+
+    // Confirm: the outcome is reported and the rescan no longer lists them.
+    await region.getByRole('button', { name: 'Clean up 3 items…' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Clean up 3 items' }).click()
+    await expect(region.getByRole('status')).toContainText('Cleaned 3 of 3 items.')
+    await expect(region.locator('section[aria-label="Git worktrees"]')).toHaveCount(0)
+    await expect(
+      region.locator('section[aria-label="Developer tool caches"]').getByText('npm cache')
+    ).toBeVisible()
+    await expect(region.getByRole('button', { name: /Clean up \d+ item/ })).toBeDisabled()
+  })
 })

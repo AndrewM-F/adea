@@ -44,9 +44,55 @@ const scope = browserPaneFixtureScope
 const JANITOR_EPOCH = new Date(0).toISOString()
 
 /** `?janitor=fixture` turns the janitor tab into a deterministic fixture:
- * two Derived Data entries, ten cache entries (past the show-more window),
- * and one Trash entry. */
+ * three worktrees Adea never registered (their uncommitted-work and unpushed
+ * facts arrive with the measure, like the host), a developer-tool cache, one
+ * Derived Data entry, ten cache entries (past the show-more window), and one
+ * Trash entry. Cleaning up is stateful: what a commit trashes leaves the
+ * next scan. */
 const janitorFixtureItems = [
+  {
+    id: 'jn-fix-wt-dirty',
+    section: 'worktree',
+    label: 'feature/login',
+    pathLabel: '~/Developer/.worktrees/login-fix/proj-a',
+    state: 'discovered',
+    disposal: 'trash',
+    worktree: { registered: false, repoLabel: 'proj-a' },
+    observedAt: JANITOR_EPOCH,
+  },
+  {
+    id: 'jn-fix-wt-clean',
+    section: 'worktree',
+    label: 'scratch',
+    pathLabel: '~/.codex/worktrees/a1b2/proj-b',
+    state: 'discovered',
+    disposal: 'trash',
+    worktree: { registered: false, repoLabel: 'proj-b' },
+    observedAt: JANITOR_EPOCH,
+  },
+  {
+    id: 'jn-fix-wt-stale',
+    section: 'worktree',
+    label: 'old-spike',
+    pathLabel: '~/Developer/.worktrees/old-spike',
+    state: 'discovered',
+    disposal: 'prune',
+    worktree: {
+      registered: false,
+      repoLabel: 'proj-a',
+      prunableReason: 'gitdir file points to non-existent location',
+    },
+    observedAt: JANITOR_EPOCH,
+  },
+  {
+    id: 'jn-fix-npm',
+    section: 'dev_cache',
+    label: 'npm cache',
+    pathLabel: '~/.npm/_cacache',
+    state: 'discovered',
+    disposal: 'trash',
+    observedAt: JANITOR_EPOCH,
+  },
   {
     id: 'jn-fix-derived',
     section: 'derived_data',
@@ -77,6 +123,9 @@ const janitorFixtureItems = [
 ] as const
 
 const janitorFixtureBytes: Record<string, string> = {
+  'jn-fix-wt-dirty': String(734_003_200),
+  'jn-fix-wt-clean': String(209_715_200),
+  'jn-fix-npm': String(1_610_612_736),
   'jn-fix-derived': String(52_428_800),
   'jn-fix-trash': String(90_000),
   ...Object.fromEntries(
@@ -84,25 +133,48 @@ const janitorFixtureBytes: Record<string, string> = {
   ),
 }
 
+/** What the host reads from each healthy worktree with the measure. */
+const janitorFixtureFacts: Record<string, { changes: string; unpushedCommits: number }> = {
+  'jn-fix-wt-dirty': { changes: 'uncommitted', unpushedCommits: 2 },
+  'jn-fix-wt-clean': { changes: 'clean', unpushedCommits: 0 },
+}
+
+/** Ids a committed plan moved to the Trash; the next scan no longer lists them. */
+const janitorFixtureCleaned = new Set<string>()
+let janitorFixtureLastPlan: readonly string[] = []
+
+function janitorFixtureWithFacts<T extends { id: string; worktree?: object }>(item: T) {
+  const facts = janitorFixtureFacts[item.id]
+  return facts ? { ...item, worktree: { ...item.worktree, ...facts } } : { ...item }
+}
+
 function janitorFixtureReport() {
   return {
-    items: janitorFixtureItems.map((item) => ({ ...item })),
-    observationGeneration: 4,
+    items: janitorFixtureItems
+      .filter((item) => !janitorFixtureCleaned.has(item.id))
+      .map((item) => ({ ...item })),
+    observationGeneration: 4 + janitorFixtureCleaned.size,
+    discovery: { repositoriesChecked: 7, truncated: false },
     observedAt: JANITOR_EPOCH,
   }
 }
 
 function janitorFixturePlan(itemIds: readonly string[]) {
+  janitorFixtureLastPlan = itemIds
   const items = janitorFixtureItems
     .filter((item) => itemIds.includes(item.id))
-    .map((item) => ({ ...item }))
+    .map((item) => ({ ...janitorFixtureWithFacts(item), bytes: janitorFixtureBytes[item.id] }))
   const total = itemIds.reduce((sum, id) => sum + Number(janitorFixtureBytes[id] ?? 0), 0)
   return {
     plan: {
       id: '00000000-0000-4000-8000-0000000000f1',
       operation: 'dev.resources.janitorCommit',
       scope,
-      resource: { kind: 'janitor_plan', id: '00000000-0000-4000-8000-0000000000f1', generation: 4 },
+      resource: {
+        kind: 'janitor_plan',
+        id: '00000000-0000-4000-8000-0000000000f1',
+        generation: 4 + janitorFixtureCleaned.size,
+      },
       factVersions: { itemsDigest: 'f'.repeat(64) },
       steps: items.map((item, index) => ({
         id: `item-${index}`,
@@ -471,7 +543,7 @@ const runtime = {
             .map((id) => janitorFixtureItems.find((item) => item.id === id))
             .filter((item): item is (typeof janitorFixtureItems)[number] => item !== undefined)
             .map((item) => ({
-              ...item,
+              ...janitorFixtureWithFacts(item),
               state: 'measured',
               bytes: janitorFixtureBytes[item.id],
               modifiedAt: JANITOR_EPOCH,
@@ -485,14 +557,20 @@ const runtime = {
         )
       case 'dev.resources.janitorCommit':
         return reply(command, {
-          outcomes:
-            ((command.body as { planId?: string }).planId ?? '')
-              ? janitorFixtureItems.slice(0, 1).map((item) => ({
-                  itemId: item.id,
-                  outcome: 'trashed',
-                  detail: '~/.Trash/' + item.label,
-                }))
-              : [],
+          outcomes: janitorFixtureItems
+            .filter((item) => janitorFixtureLastPlan.includes(item.id))
+            .map((item) => {
+              janitorFixtureCleaned.add(item.id)
+              return {
+                itemId: item.id,
+                outcome: item.disposal === 'prune' ? 'pruned' : 'trashed',
+                ...(item.disposal === 'prune'
+                  ? {}
+                  : {
+                      detail: `~/.Trash/${item.label.replaceAll('/', '-')}${item.section === 'worktree' ? ' · unregistered from Git' : ''}`,
+                    }),
+              }
+            }),
           observedAt: JANITOR_EPOCH,
         })
       case 'dev.resources.usage':
