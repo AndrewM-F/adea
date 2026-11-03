@@ -213,3 +213,27 @@ test('a project-list refresh preserves an open detailed dialog and its typed dra
   await expect(page.getByTestId('created-names')).toHaveText('["Draft project"]')
   await expect(page.getByTestId('operations')).toHaveText('["dev.project.bookmarks"]')
 })
+
+test('project naming respects the metadata limit before any service call', async ({ page }) => {
+  await page.getByRole('button', { name: 'New project', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'New project in Fixture workspace' })
+  const input = dialog.getByRole('textbox', { name: 'Project name' })
+  await expect(input).toHaveAttribute('maxlength', '80')
+  // Programmatic input can bypass the native HTML length limit. Submission must
+  // still retain the naming step, not pretend the workspace service is offline.
+  await input.evaluate((element) => {
+    const field = element as HTMLInputElement
+    field.value = 'x'.repeat(81)
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  await dialog.locator('form').evaluate((form) => {
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+  })
+  await expect(dialog.getByRole('alert')).toContainText('80 characters or fewer')
+  await expect(page.getByTestId('created-names')).toHaveText('[]')
+  await expect(input).toBeVisible()
+  await input.fill('x'.repeat(80))
+  await dialog.getByRole('button', { name: 'Create project', exact: true }).click()
+  await expect(page.getByTestId('created-names')).toHaveText(JSON.stringify(['x'.repeat(80)]))
+  await expect(dialog.getByRole('button', { name: 'Skip for now' })).toBeVisible()
+})

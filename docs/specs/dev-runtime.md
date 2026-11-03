@@ -35,6 +35,13 @@ tighten a limit safely; relaxing one or changing user-visible behavior requires
 an owner-reviewed spec/test update in the same commit. “Configurable” never
 means unbounded.
 
+## Project naming
+
+The New Project dialog limits names to 80 characters, matching local and hosted
+project metadata validation. It validates submission before invoking the host,
+retaining an invalid draft with an inline error instead of treating it as a
+workspace connectivity failure and opening the folder-only fallback.
+
 ## Pi host public-envelope version
 
 The desktop Pi session resolver sends public Control API contract 4.0 for

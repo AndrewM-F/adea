@@ -355,6 +355,10 @@ export function DevNewProjectDialog(
             event.preventDefault()
             const value = name().trim()
             if (!value || busy() || !props.onCreateProject) return
+            if (value.length > 80) {
+              setError('Use a project name of 80 characters or fewer.')
+              return
+            }
             setBusy(true)
             setError(undefined)
             props
@@ -375,7 +379,7 @@ export function DevNewProjectDialog(
             <Input
               id={inputId}
               value={name()}
-              maxLength={120}
+              maxLength={80}
               autofocus
               onInput={(event) => setName(event.currentTarget.value)}
             />
