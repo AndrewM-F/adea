@@ -14,6 +14,7 @@ import { join } from 'node:path'
 
 import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import { buildComponentEnv } from '../supervision/process-adapter'
+import { piHostAssertionIssuer } from './assertion'
 import type { PiDeviceIdentity } from './identity'
 import { PI_DEVICE_LOCAL_KEY_ID } from './local-credentials'
 import type { PiDevicePairing } from './pairing'
@@ -74,7 +75,7 @@ export function piHostEnvironment(
     PI_HOST_SPEND_ALERT_USD,
     // Only this machine signs the calls its Pi host takes directly: the keys entered here. Every
     // other caller reaches it through the end-to-end relay.
-    CONTROL_PLANE_SERVICE_AUTH_ISSUER: pairing.assertionIssuer,
+    CONTROL_PLANE_SERVICE_AUTH_ISSUER: piHostAssertionIssuer(pairing),
     CONTROL_PLANE_SERVICE_AUTH_TRUSTED_KEYS: JSON.stringify([
       { keyId: PI_DEVICE_LOCAL_KEY_ID, publicKey: input.localServicePublicKey },
     ]),

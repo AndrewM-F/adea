@@ -23,7 +23,7 @@ import {
   decodeRuntimeSession,
   isPiRuntimeSessionId,
 } from '../../../../../../packages/types/src/dev-runtime'
-import { signPiDeviceAssertion } from '../../pi-device/assertion'
+import { piHostAssertionIssuer, signPiDeviceAssertion } from '../../pi-device/assertion'
 import { PI_DEVICE_LOCAL_KEY_ID, type PiDeviceLocalHost } from '../../pi-device/local-credentials'
 import { DevAuthorityError } from '../authority'
 
@@ -104,7 +104,7 @@ export function createPiSessionResolver(input: {
     const { token } = signPiDeviceAssertion({
       audience: 'control-plane',
       keyId: PI_DEVICE_LOCAL_KEY_ID,
-      issuer: host.pairing.assertionIssuer,
+      issuer: piHostAssertionIssuer(host.pairing),
       controlPlaneWorkspaceId: workspaceId,
       signingKey: host.identity.localServiceKey,
       scopes: ['execution:read'],

@@ -13,7 +13,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
 import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
-import { signPiDeviceAssertion } from './assertion'
+import { piHostAssertionIssuer, signPiDeviceAssertion } from './assertion'
 import type { PiDeviceIdentity } from './identity'
 import type { PiDevicePairing } from './pairing'
 
@@ -214,7 +214,7 @@ function hostClient(host: PiDeviceLocalHost, context: LocalCredentialContext) {
     const { token } = signPiDeviceAssertion({
       audience: CONTROL_PLANE_AUDIENCE,
       keyId: PI_DEVICE_LOCAL_KEY_ID,
-      issuer: host.pairing.assertionIssuer,
+      issuer: piHostAssertionIssuer(host.pairing),
       controlPlaneWorkspaceId: workspaceId,
       signingKey: host.identity.localServiceKey,
       scopes: [scope],

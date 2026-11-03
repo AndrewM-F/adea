@@ -592,7 +592,8 @@ describe('Pi device host', () => {
       PI_HOST_CHILD_WORKSPACE_ID: CP_WORKSPACE,
       PI_HOST_SPEND_CAP_USD: '25',
       PI_HOST_SPEND_ALERT_USD: '10',
-      CONTROL_PLANE_SERVICE_AUTH_ISSUER: ISSUER,
+      // The packaged host accepts only an origin-only issuer; the node issuer's path is for Adea.
+      CONTROL_PLANE_SERVICE_AUTH_ISSUER: 'https://runtime-nodes.adea.invalid/',
       PI_HOST_RELAY_WORKSPACE_ID: CP_WORKSPACE,
     })
     // Only this machine's own key signs calls its Pi host takes directly; Adea relays nothing.

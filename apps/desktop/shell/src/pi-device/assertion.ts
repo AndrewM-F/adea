@@ -4,6 +4,16 @@
 // paired to, for at most five minutes, and only while the node is paired and the key current.
 import { randomUUID, sign, type KeyObject } from 'node:crypto'
 
+/**
+ * The issuer the machine's own Pi host is configured with and every assertion this shell signs for
+ * it carries. The packaged host accepts only an https origin with no path, so a hosted pairing's
+ * node issuer (which names the node by a path, for Adea's relay) is reduced to its origin here.
+ * The relay connect credential keeps the full issuer: Adea verifies that one.
+ */
+export function piHostAssertionIssuer(pairing: Readonly<{ assertionIssuer: string }>): string {
+  return `${new URL(pairing.assertionIssuer).origin}/`
+}
+
 /** Adea's service principal: the Pi host acts for Adea, inside the node's own workspace. */
 export const PI_DEVICE_PRINCIPAL_ID = 'svc_agent-hq'
 

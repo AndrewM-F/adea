@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
+import { piHostAssertionIssuer } from '../shell/src/pi-device/assertion'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
 
@@ -43,5 +44,19 @@ describe('device-local Pi pairing', () => {
     const otherPairing = deriveLocalPiDevicePairing(other, derivePiDeviceIdentity(other))
     expect(otherPairing.controlPlaneWorkspaceId).not.toBe(again.controlPlaneWorkspaceId)
     expect(otherPairing.runtimeNodeRefId).not.toBe(again.runtimeNodeRefId)
+  })
+})
+
+describe('the issuer the packaged host is configured with', () => {
+  test('is the origin of a hosted node issuer, which names the node by a path for Adea', () => {
+    expect(
+      piHostAssertionIssuer({ assertionIssuer: 'https://runtime-nodes.adea.invalid/rnr_01ABC' })
+    ).toBe('https://runtime-nodes.adea.invalid/')
+  })
+
+  test('leaves an origin-only issuer, such as the device-local one, as it is', () => {
+    const seed = Buffer.alloc(32, 7)
+    const pairing = deriveLocalPiDevicePairing(seed, derivePiDeviceIdentity(seed))
+    expect(piHostAssertionIssuer(pairing)).toBe(pairing.assertionIssuer)
   })
 })

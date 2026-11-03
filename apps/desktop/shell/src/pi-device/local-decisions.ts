@@ -4,7 +4,7 @@
 // Plane's resolution or one of its diagnostics. Like provider keys, the call needs this machine's
 // own desktop session, and the host is reached with a short-lived assertion signed by this
 // machine's local key, with only the `decision:resolve` scope.
-import { PI_DEVICE_PRINCIPAL_ID, signPiDeviceAssertion } from './assertion'
+import { PI_DEVICE_PRINCIPAL_ID, piHostAssertionIssuer, signPiDeviceAssertion } from './assertion'
 import {
   CONTROL_PLANE_AUDIENCE,
   CREDENTIAL_LIFETIME_MS,
@@ -93,7 +93,7 @@ export async function handlePiDeviceDecisionRequest(
   const { token } = signPiDeviceAssertion({
     audience: CONTROL_PLANE_AUDIENCE,
     keyId: PI_DEVICE_LOCAL_KEY_ID,
-    issuer: host.pairing.assertionIssuer,
+    issuer: piHostAssertionIssuer(host.pairing),
     controlPlaneWorkspaceId: host.pairing.controlPlaneWorkspaceId,
     signingKey: host.identity.localServiceKey,
     scopes: ['decision:resolve'],

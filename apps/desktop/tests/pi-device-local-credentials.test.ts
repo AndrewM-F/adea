@@ -179,7 +179,8 @@ describe('provider keys stay on the machine', () => {
     expect(parsed.header.kid).toBe(PI_DEVICE_LOCAL_KEY_ID)
     expect(parsed.claims).toMatchObject({
       audience: 'control-plane',
-      issuer: pairing.assertionIssuer,
+      // Signed with the origin-only issuer the host is configured with.
+      issuer: new URL(pairing.assertionIssuer).origin + '/',
       keyId: PI_DEVICE_LOCAL_KEY_ID,
       principalId: 'svc_agent-hq',
       scopes: ['credential:write'],
