@@ -44,6 +44,24 @@
   text-align: start;
 }
 
+/* A dialog never outgrows the window. The published centred Dialog and
+   AlertDialog set no height limit, so content that grows (a long plan, a list)
+   ran off both edges with nothing to scroll. This is the fallback for any
+   centred modal that has not sized itself: it caps the panel at the viewport
+   and lets it scroll. A dialog that lays itself out (a settings shell, the
+   fitted add-repository flow) sets its own height and overflow, and those
+   utilities win because this rule sits in the components layer. Sheets carry
+   `data-variant`, and a popover's panel sits in a popper positioner; both
+   size themselves. */
+@layer components {
+  [role='alertdialog'],
+  [role='dialog']:not([data-variant], [data-popper-positioner] > *) {
+    max-height: calc(100dvh - 2rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
 /* shimmer */
 @property --shimmer-angle {
   syntax: '<angle>';

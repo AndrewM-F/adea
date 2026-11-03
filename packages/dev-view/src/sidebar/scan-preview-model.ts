@@ -61,33 +61,27 @@ export function scanPreviews(
   }))
 }
 
-/** One honest notice per scan-level diagnostic; unknown codes render as-is. */
+/**
+ * The scan-level diagnostics a member can act on. A partial scan or an
+ * unreadable root changes what the preview shows, so those say so; the
+ * remaining codes (manifest-less folders the walk passed, unsupported
+ * .gitignore negations) are scanner internals that explain nothing the member
+ * can fix, so they stay out of the dialog.
+ */
 export function scanNotice(diagnostics: readonly string[]): string | undefined {
-  if (diagnostics.length === 0) return undefined
   const notices: string[] = []
-  if (diagnostics.some((code) => code === 'budget_exhausted'))
-    notices.push('Scan stopped at its budget — results are partial.')
-  if (diagnostics.some((code) => code === 'cancelled'))
-    notices.push('Scan was cancelled — results are partial.')
-  if (diagnostics.some((code) => code.startsWith('gitignore_negation_unsupported')))
-    notices.push('Some .gitignore negation rules were not applied.')
-  if (diagnostics.some((code) => code === 'root_unreadable'))
-    notices.push('The authorized root could not be read.')
-  const unmentioned = diagnostics.filter(
-    (code) =>
-      code !== 'budget_exhausted' &&
-      code !== 'cancelled' &&
-      code !== 'root_unreadable' &&
-      !code.startsWith('gitignore_negation_unsupported')
-  )
-  if (unmentioned.length > 0) notices.push(...unmentioned.map((code) => `Scan note: ${code}.`))
+  if (diagnostics.includes('budget_exhausted'))
+    notices.push('The scan stopped early, so some packages may be missing from this list.')
+  if (diagnostics.includes('cancelled'))
+    notices.push('The scan was cancelled, so some packages may be missing from this list.')
+  if (diagnostics.includes('root_unreadable')) notices.push('This folder could not be read.')
   return notices.length > 0 ? notices.join(' ') : undefined
 }
 
 /**
- * The `dev.project.import` body for one confirmed preview row. The register
- * stores only the binding, keyed by the cloud project id; the row's name
- * belongs to the cloud project record, never to the import body.
+ * The `dev.project.import` body for a scanned root. The register stores only
+ * the binding, keyed by the cloud project id; a package's name belongs to the
+ * cloud project record, never to the import body.
  */
 export function importBodyFor(
   rootBookmarkId: string,
@@ -97,9 +91,4 @@ export function importBodyFor(
   rootBookmarkId: string
 } {
   return { projectId, rootBookmarkId }
-}
-
-/** A row is importable when it was confirmed and is not a known duplicate. */
-export function importableRows(rows: readonly ScanPreviewRow[]): ScanPreviewRow[] {
-  return rows.filter((row) => !row.duplicate)
 }

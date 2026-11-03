@@ -40,6 +40,9 @@ export type GitHubImportFormProps = Readonly<{
    * without a cloud project list falls back to one, like the folder path).
    */
   mintProjectId?: () => string
+  /** Renders a footer action that leaves the flow (the dialog's Cancel or Skip). */
+  onCancel?: () => void
+  cancelLabel?: string
 }>
 
 type ListingState =
@@ -112,83 +115,92 @@ export function GitHubImportForm(props: GitHubImportFormProps) {
   }
 
   return (
-    <div role="group" aria-label="Import a repository from GitHub" class="flex flex-col gap-2">
-      <Text as="p" variant="caption" tone="muted">
-        Pick one of your GitHub repositories. Adea clones it into its own managed storage and binds
-        it to this project — no folder on this machine is touched.
-      </Text>
-      <Show when={listing().status === 'loading'}>
-        <Text as="p" variant="caption" tone="muted" role="status">
-          Loading your GitHub repositories…
+    <div class="flex min-h-0 flex-1 flex-col gap-3">
+      <div role="group" aria-label="Import a repository from GitHub" class="dev-fitted-scroll">
+        <Text as="p" variant="caption" tone="muted">
+          Pick one of your GitHub repositories. Adea clones it into its own managed storage and
+          binds it to this project — no folder on this machine is touched.
         </Text>
-      </Show>
-      <Show when={listing().status === 'failed'}>
-        <Alert variant="destructive">
-          <AlertDescription>
-            {(listing() as { status: 'failed'; message: string }).message}
-          </AlertDescription>
-        </Alert>
-      </Show>
-      <Show when={readyListing()}>
-        <div class="flex flex-col gap-2">
-          <InputGroup class="w-full">
-            <InputGroupAddon>
-              <Search aria-hidden="true" />
-            </InputGroupAddon>
-            <InputGroupInput
-              type="search"
-              placeholder="Filter repositories"
-              aria-label="Filter GitHub repositories"
-              value={query()}
-              onInput={(event) => setQuery(event.currentTarget.value)}
-            />
-          </InputGroup>
-          <Show
-            when={filtered().length > 0}
-            fallback={
-              <Text as="p" variant="caption" tone="muted">
-                No repository matches this filter. Public, private, and internal repositories of the
-                authenticated gh account are listed.
+        <Show when={listing().status === 'loading'}>
+          <Text as="p" variant="caption" tone="muted" role="status">
+            Loading your GitHub repositories…
+          </Text>
+        </Show>
+        <Show when={listing().status === 'failed'}>
+          <Alert variant="destructive">
+            <AlertDescription>
+              {(listing() as { status: 'failed'; message: string }).message}
+            </AlertDescription>
+          </Alert>
+        </Show>
+        <Show when={readyListing()}>
+          <div class="flex flex-col gap-2">
+            <InputGroup class="w-full">
+              <InputGroupAddon>
+                <Search aria-hidden="true" />
+              </InputGroupAddon>
+              <InputGroupInput
+                type="search"
+                placeholder="Filter repositories"
+                aria-label="Filter GitHub repositories"
+                value={query()}
+                onInput={(event) => setQuery(event.currentTarget.value)}
+              />
+            </InputGroup>
+            <Show
+              when={filtered().length > 0}
+              fallback={
+                <Text as="p" variant="caption" tone="muted">
+                  No repository matches this filter. Public, private, and internal repositories of
+                  the authenticated gh account are listed.
+                </Text>
+              }
+            >
+              <div role="list" aria-label="GitHub repositories">
+                <For each={filtered()}>
+                  {(row) => (
+                    <div role="listitem">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        class="w-full justify-start"
+                        disabled={cloning() !== undefined}
+                        onClick={() => void importRepository(row)}
+                      >
+                        <span class="min-w-0 truncate">
+                          {cloning() === row.nameWithOwner
+                            ? `Cloning ${row.nameWithOwner}…`
+                            : row.nameWithOwner}
+                        </span>
+                        <Text variant="caption" tone="muted" class="ms-auto">
+                          {row.visibility}
+                          {row.isFork ? ' · fork' : ''}
+                        </Text>
+                      </Button>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+            <Show when={cloning()}>
+              <Text as="p" variant="caption" tone="muted" role="status">
+                Cloning {cloning()}… Large repositories can take a while.
               </Text>
-            }
-          >
-            <div class="max-h-64 overflow-y-auto" role="list" aria-label="GitHub repositories">
-              <For each={filtered()}>
-                {(row) => (
-                  <div role="listitem">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      class="w-full justify-start"
-                      disabled={cloning() !== undefined}
-                      onClick={() => void importRepository(row)}
-                    >
-                      <span class="min-w-0 truncate">
-                        {cloning() === row.nameWithOwner
-                          ? `Cloning ${row.nameWithOwner}…`
-                          : row.nameWithOwner}
-                      </span>
-                      <Text variant="caption" tone="muted" class="ms-auto">
-                        {row.visibility}
-                        {row.isFork ? ' · fork' : ''}
-                      </Text>
-                    </Button>
-                  </div>
-                )}
-              </For>
-            </div>
-          </Show>
-          <Show when={cloning()}>
-            <Text as="p" variant="caption" tone="muted" role="status">
-              Cloning {cloning()}… Large repositories can take a while.
-            </Text>
-          </Show>
-          <Show when={error() !== ''}>
-            <Alert variant="destructive">
-              <AlertDescription>{error()}</AlertDescription>
-            </Alert>
-          </Show>
+            </Show>
+            <Show when={error() !== ''}>
+              <Alert variant="destructive">
+                <AlertDescription>{error()}</AlertDescription>
+              </Alert>
+            </Show>
+          </div>
+        </Show>
+      </div>
+      <Show when={props.onCancel}>
+        <div class="dev-fitted-footer">
+          <Button type="button" variant="outline" onClick={() => props.onCancel?.()}>
+            {props.cancelLabel ?? 'Cancel'}
+          </Button>
         </div>
       </Show>
     </div>

@@ -19,6 +19,10 @@ const DevNewProjectDialog = lazy(() =>
 )
 
 /** The cloud project the dialog binds; the register never mints one itself. */
+/** How many workspace packages the fixture scan reports; a real monorepo lists dozens. */
+const scanPackageCount = () =>
+  (window as unknown as { fixtureScanPackages?: number }).fixtureScanPackages ?? 1
+
 const PROJECT_ID = '0d9e4f1a-1111-4000-8000-00000000c10d'
 
 function Harness() {
@@ -92,17 +96,15 @@ function Harness() {
       case 'dev.project.scan':
         value = {
           rootBookmarkId: command.body.rootBookmarkId === 'authorized' ? 'authorized' : 'root',
-          items: [
-            {
-              name: 'Fixture project',
-              relativeDir: 'apps/fixture',
-              manifestPath: 'apps/fixture/package.json',
-              packageManager: 'bun',
-              languages: ['typescript'],
-              suggestedScripts: [],
-              diagnostics: [],
-            },
-          ],
+          items: Array.from({ length: scanPackageCount() }, (_, index) => ({
+            name: index === 0 ? 'Fixture project' : `@fixture/package-${index}`,
+            relativeDir: index === 0 ? 'apps/fixture' : `packages/package-${index}`,
+            manifestPath: `${index === 0 ? 'apps/fixture' : `packages/package-${index}`}/package.json`,
+            packageManager: 'bun',
+            languages: ['typescript'],
+            suggestedScripts: [],
+            diagnostics: [],
+          })),
           diagnostics: [],
         }
         break

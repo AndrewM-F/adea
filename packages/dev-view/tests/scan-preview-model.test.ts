@@ -5,10 +5,8 @@ import type { ProjectScanPage } from '@adea-ai/types/dev-runtime'
 import {
   bookmarkRows,
   importBodyFor,
-  importableRows,
   scanNotice,
   scanPreviews,
-  type ScanPreviewRow,
 } from '../src/sidebar/scan-preview-model'
 
 const entry = (overrides: Partial<ProjectScanPage['items'][number]> = {}) => ({
@@ -54,23 +52,18 @@ describe('scan preview model (#398)', () => {
     expect(rows.map((row) => row.duplicate)).toEqual([true, true])
   })
 
-  test('scan notices describe partial results honestly', () => {
+  test('scan notices name only what the member can act on', () => {
     expect(scanNotice([])).toBeUndefined()
-    expect(scanNotice(['budget_exhausted'])).toContain('budget')
+    expect(scanNotice(['budget_exhausted'])).toContain('stopped early')
     expect(scanNotice(['cancelled'])).toContain('cancelled')
-    expect(scanNotice(['gitignore_negation_unsupported:.'])).toContain('negation')
     expect(scanNotice(['root_unreadable'])).toContain('could not be read')
-    // Unknown diagnostics are surfaced verbatim instead of swallowed.
-    expect(scanNotice(['mystery_code'])).toContain('mystery_code')
+    // Scanner internals are not shown: nothing in them is the member's to fix.
+    expect(scanNotice(['gitignore_negation_unsupported:.', 'no_manifest:apps/.bun/(none)'])).toBe(
+      undefined
+    )
   })
 
-  test('import plans build the import body and never offer duplicates', () => {
-    const rows: readonly ScanPreviewRow[] = scanPreviews(
-      { items: [entry(), entry({ name: 'dup', relativeDir: 'dup' })] },
-      ['dup']
-    )
-    const importable = importableRows(rows)
-    expect(importable.length).toBe(1)
+  test('the import body binds the scanned root to the project id', () => {
     expect(importBodyFor('bookmark', '00000000-0000-4000-8000-000000000020')).toEqual({
       projectId: '00000000-0000-4000-8000-000000000020',
       rootBookmarkId: 'bookmark',

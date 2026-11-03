@@ -1,11 +1,20 @@
 import { expect, test, type Page } from '@playwright/test'
 import { resolve } from 'node:path'
 
+import {
+  expectInsideWindow,
+  expectNoPageOverflow,
+  expectPressable,
+  expectReachableByScrolling,
+  MAC_WINDOWS,
+} from './helpers/window-fit'
+
 test.use({ headless: true })
 
 const formRequests = new WeakMap<Page, string[]>()
 
-test.beforeEach(async ({ page }) => {
+/** Mount the fixture app; `scanPackages` is how many workspace packages a scan reports. */
+const mountHarness = async (page: Page, scanPackages = 1) => {
   const requests: string[] = []
   formRequests.set(page, requests)
   page.on('request', (request) => {
@@ -18,6 +27,9 @@ test.beforeEach(async ({ page }) => {
     })
   )
   await page.goto('/__dev-add-project')
+  await page.evaluate((count) => {
+    ;(window as unknown as { fixtureScanPackages: number }).fixtureScanPackages = count
+  }, scanPackages)
   await page.evaluate(
     async (url) => {
       await import(url)
@@ -25,6 +37,10 @@ test.beforeEach(async ({ page }) => {
     '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/dev-add-project-harness-app.tsx')
   )
   await expect(page.getByTestId('ready')).toHaveText('ready')
+}
+
+test.beforeEach(async ({ page }) => {
+  await mountHarness(page)
 })
 
 const openDialog = (page: Page) =>
@@ -41,9 +57,7 @@ test('an unopened Add repository leaves its form and runtime requests unloaded',
   expect(formRequests.get(page)).toEqual([])
 })
 
-test('the dialog loads once and imports the confirmed entry under the project id', async ({
-  page,
-}) => {
+test('the dialog loads once and adds the scanned folder under the project id', async ({ page }) => {
   await openDialog(page)
   const dialog = page.getByRole('dialog', { name: 'Add a repository to Fixture project' })
   await expect(dialog).toBeVisible()
@@ -54,15 +68,14 @@ test('the dialog loads once and imports the confirmed entry under the project id
   await expect(root).toBeVisible()
   expect(formRequests.get(page)).toHaveLength(1)
   await expect(page.getByTestId('operations')).toHaveText('["dev.project.bookmarks"]')
+  // Nothing can be added until a folder has been scanned.
+  await expect(dialog.getByRole('button', { name: 'Add repository', exact: true })).toBeDisabled()
   await root.selectOption('root')
-  const confirmation = dialog.getByRole('checkbox', { name: 'Fixture project' })
-  await confirmation.focus()
-  await confirmation.press('Space')
-  await expect(confirmation).toBeChecked()
+  await expect(dialog.getByRole('list', { name: 'Detected packages' })).toBeVisible()
   // Projects are bound by cloud project id; the form offers no group choice.
   await expect(page.getByRole('textbox', { name: 'New group name' })).toHaveCount(0)
-  await dialog.getByRole('button', { name: 'Import confirmed packages' }).click()
-  await expect(page.getByTestId('announcement')).toHaveText('Imported 1 project.')
+  await dialog.getByRole('button', { name: 'Add repository', exact: true }).click()
+  await expect(page.getByTestId('announcement')).toHaveText('Added the repository to this project.')
   await expect(page.getByTestId('imports')).toHaveText('1')
   await expect(page.getByTestId('imported-ids')).toHaveText(
     '["0d9e4f1a-1111-4000-8000-00000000c10d"]'
@@ -76,6 +89,74 @@ test('the dialog loads once and imports the confirmed entry under the project id
   await expect(page.getByRole('dialog')).toBeVisible()
   expect(formRequests.get(page)).toHaveLength(1)
 })
+
+for (const windowSize of MAC_WINDOWS) {
+  test.describe(`at a ${windowSize.name} Mac window`, () => {
+    test.use({ viewport: { width: windowSize.width, height: windowSize.height } })
+
+    test('adding a monorepo stays inside the window, scrolls, and keeps its actions in reach', async ({
+      page,
+    }) => {
+      // A real monorepo reports dozens of workspace packages; the dialog used
+      // to grow with them past the window with nothing to scroll.
+      await page.reload()
+      await mountHarness(page, 60)
+      await openDialog(page)
+      const dialog = page.getByRole('dialog', { name: 'Add a repository to Fixture project' })
+      await expectInsideWindow(page, dialog)
+      await expectPressable(page, dialog.getByRole('button', { name: 'Cancel' }))
+      await expectPressable(page, dialog.getByRole('button', { name: 'Add repository' }))
+
+      await dialog.getByRole('textbox', { name: 'Folder path to authorize' }).fill('/srv/checkout')
+      await expectPressable(page, dialog.getByRole('button', { name: 'Authorize folder' }))
+      await dialog.getByRole('button', { name: 'Authorize folder' }).click()
+      const packages = dialog.getByRole('list', { name: 'Detected packages' })
+      await expect(packages).toBeVisible()
+      // The scan summary is short; every package is one click away, not a wall.
+      await expect(packages.getByRole('listitem')).toHaveCount(5)
+      await expectInsideWindow(page, dialog)
+
+      // Showing all 60 grows the body, never the dialog: it scrolls instead.
+      await dialog.getByRole('button', { name: 'Show all 60 packages' }).click()
+      await expect(packages.getByRole('listitem')).toHaveCount(60)
+      await expectInsideWindow(page, dialog)
+      await expectNoPageOverflow(page)
+      await expectReachableByScrolling(page, packages.getByRole('listitem').last())
+      // The actions are not part of the scrolled content: still pressable.
+      await expectPressable(page, dialog.getByRole('button', { name: 'Cancel' }))
+      const add = dialog.getByRole('button', { name: 'Add repository', exact: true })
+      await expectPressable(page, add)
+      await expect(add).toBeEnabled()
+      await add.click()
+      await expect(page.getByTestId('imports')).toHaveText('1')
+      // One folder is one import, however many packages it holds.
+      await expect(page.getByTestId('imported-ids')).toHaveText(
+        '["0d9e4f1a-1111-4000-8000-00000000c10d"]'
+      )
+      await expect(dialog).toHaveCount(0)
+    })
+
+    test('the new project flow fits its window on every tab', async ({ page }) => {
+      await page.reload()
+      await mountHarness(page, 60)
+      await page.getByRole('button', { name: 'New project', exact: true }).click()
+      const dialog = page.getByRole('dialog', { name: 'New project in Fixture workspace' })
+      await expectInsideWindow(page, dialog)
+      await dialog.getByRole('textbox', { name: 'Project name' }).fill('Cloud project')
+      await expectPressable(page, dialog.getByRole('button', { name: 'Create project' }))
+      await dialog.getByRole('button', { name: 'Create project', exact: true }).click()
+      await expectInsideWindow(page, dialog)
+      await expectPressable(page, dialog.getByRole('button', { name: 'Skip for now' }))
+      await dialog.getByRole('tab', { name: 'From GitHub' }).click()
+      await expectInsideWindow(page, dialog)
+      await expectPressable(page, dialog.getByRole('button', { name: 'Skip for now' }))
+      await dialog.getByRole('tab', { name: 'On this Mac' }).click()
+      await expectInsideWindow(page, dialog)
+      await expectPressable(page, dialog.getByRole('button', { name: 'Choose folder…' }))
+      await expectPressable(page, dialog.getByRole('button', { name: 'Add repository' }))
+    })
+  })
+}
 
 test('authorizing a folder mints a root, lists it, and scans it', async ({ page }) => {
   await openDialog(page)
@@ -94,7 +175,9 @@ test('authorizing a folder mints a root, lists it, and scans it', async ({ page 
   const root = page.getByRole('combobox', { name: 'Authorized root to scan', includeHidden: true })
   await expect(root).toBeVisible()
   await expect(root).toHaveValue('authorized')
-  await expect(page.getByRole('checkbox', { name: 'Fixture project' })).toBeVisible()
+  await expect(page.getByRole('list', { name: 'Detected packages' })).toContainText(
+    'Fixture project'
+  )
 })
 
 test('a refused authorization explains itself and keeps the draft path', async ({ page }) => {
@@ -131,7 +214,7 @@ test('the shared detailed flow can create a project without binding a repository
   await expect(page.getByTestId('operations')).toHaveText('["dev.project.bookmarks"]')
 })
 
-test('the native picker fills the local path while authorization and confirmation still gate import', async ({
+test('the native picker fills the local path while authorization and the Add button still gate import', async ({
   page,
 }) => {
   const dialog = await createProject(page)
@@ -141,13 +224,10 @@ test('the native picker fills the local path while authorization and confirmatio
   await expect(page.getByTestId('picker-calls')).toHaveText('1')
   await expect(page.getByTestId('operations')).toHaveText('["dev.project.bookmarks"]')
   await dialog.getByRole('button', { name: 'Authorize folder' }).click()
-  const confirmation = dialog.getByRole('checkbox', { name: 'Fixture project' })
-  await expect(confirmation).toBeVisible()
+  await expect(dialog.getByRole('list', { name: 'Detected packages' })).toBeVisible()
+  // Scanning previews the folder; only Add repository binds it.
   await expect(page.getByTestId('imports')).toHaveText('0')
-  await confirmation.focus()
-  await confirmation.press('Space')
-  await expect(confirmation).toBeChecked()
-  await dialog.getByRole('button', { name: 'Import confirmed packages' }).click()
+  await dialog.getByRole('button', { name: 'Add repository', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.getByTestId('imported-ids')).toHaveText(
     '["0d9e4f1a-1111-4000-8000-00000000c10d"]'

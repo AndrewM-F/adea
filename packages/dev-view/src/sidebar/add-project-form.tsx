@@ -2,15 +2,20 @@
  * Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
  * Licensed under the Apache License, Version 2.0.
  *
- * Add/search surface for binding a repository (#398, ADR 0011): recent authorized
- * roots, bounded monorepo scan previews, and a confirm-before-import flow.
- * Composition follows the add flows substantially translated from KiroCrew's
- * ChatSidebar and Orca's AddRepoDialog (donor audit #398), rebuilt for Solid,
- * Adea tokens, and the authority boundary: this component issues only
- * `dev.project.bookmarks`, `dev.project.authorizeRoot`, `dev.project.scan`,
- * and `dev.project.import` commands. Each import binds the cloud project id
- * the host supplies (`mintProjectId`). Scan results are previews requiring
- * confirmation; nothing here ever executes install/bootstrap commands.
+ * Add surface for binding a repository (#398, ADR 0011), in two steps: choose
+ * and authorize a folder (the scan follows on its own), then review what was
+ * found and add it. Composition follows the add flows substantially translated
+ * from KiroCrew's ChatSidebar and Orca's AddRepoDialog (donor audit #398),
+ * rebuilt for Solid, Adea tokens, and the authority boundary: this component
+ * issues only `dev.project.bookmarks`, `dev.project.authorizeRoot`,
+ * `dev.project.scan`, and `dev.project.import` commands. The import binds the
+ * authorized root to the cloud project id the host supplies (`mintProjectId`);
+ * the scan is a read-only preview of what the root contains, so the member
+ * confirms one thing — adding this folder — and nothing here ever executes
+ * install/bootstrap commands.
+ *
+ * The form lays itself out for a fitted dialog (see ./dialog-fit): its own
+ * scroll area for the steps and an action row that stays in view.
  */
 import type {
   DevCommand,
@@ -26,7 +31,6 @@ import { buildDevCommand } from '../browser/command'
 import {
   bookmarkRows,
   importBodyFor,
-  importableRows,
   scanNotice,
   scanPreviews,
   type ScanBookmarkRow,
@@ -36,11 +40,10 @@ import { createProjectFolderPicker } from './project-folder-picker'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Checkbox } from '@adea-ai/ui/components/ui/checkbox'
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { Label } from '@adea-ai/ui/components/ui/label'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
-import { Text } from '@adea-ai/ui/components/ui/typography'
+import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 
 export type AddProjectFormProps = Readonly<{
   scope: Scope
@@ -50,7 +53,7 @@ export type AddProjectFormProps = Readonly<{
   onImported(): void
   announce(message: string): void
   /**
-   * Supplies the cloud project id each import binds. The register keys every
+   * Supplies the cloud project id the import binds. The register keys every
    * binding by a cloud project id and never mints one itself; the Dev
    * sidebar passes the project being bound. The default mints a client UUID.
    */
@@ -69,6 +72,10 @@ export type AddProjectFormProps = Readonly<{
    * still goes through `dev.project.authorizeRoot` when the member authorizes it.
    */
   initialPath?: string
+  /** Renders a secondary action beside "Add repository" that leaves the flow. */
+  onCancel?: () => void
+  /** The secondary action's label; "Cancel" unless the caller says otherwise. */
+  cancelLabel?: string
 }>
 
 type ScanState =
@@ -81,6 +88,9 @@ type ScanState =
       rows: readonly ScanPreviewRow[]
       notice?: string
     }>
+
+/** Packages listed before the rest fold behind "Show all". */
+const COLLAPSED_PACKAGE_ROWS = 5
 
 export function AddProjectForm(props: AddProjectFormProps) {
   const [bookmarks, setBookmarks] = createSignal<readonly ScanBookmarkRow[]>([])
@@ -95,13 +105,22 @@ export function AddProjectForm(props: AddProjectFormProps) {
   const [authorizing, setAuthorizing] = createSignal(false)
   const [authorizeError, setAuthorizeError] = createSignal('')
   const [scan, setScan] = createSignal<ScanState>({ status: 'idle' })
-  const [confirmed, setConfirmed] = createSignal<ReadonlySet<string>>(new Set<string>())
+  const [showAllPackages, setShowAllPackages] = createSignal(false)
   const [importing, setImporting] = createSignal(false)
+  const [importError, setImportError] = createSignal('')
 
   /** Narrowed accessor for the ready scan; Show keys off its truthiness. */
   const readyScan = () => {
     const state = scan()
     return state.status === 'ready' ? state : undefined
+  }
+  const scannedRoot = () => {
+    const id = readyScan()?.rootBookmarkId
+    return bookmarks().find((bookmark) => bookmark.id === id)
+  }
+  const visiblePackages = () => {
+    const rows = readyScan()?.rows ?? []
+    return showAllPackages() ? rows : rows.slice(0, COLLAPSED_PACKAGE_ROWS)
   }
 
   const buildCommand = (operation: DevOperation, body: Record<string, unknown>): DevCommand =>
@@ -114,11 +133,11 @@ export function AddProjectForm(props: AddProjectFormProps) {
       () => undefined
     )
     if (!bookmarksReply) {
-      setBookmarksError('Authorized roots are unavailable on this runtime.')
+      setBookmarksError('Authorized folders are unavailable on this runtime.')
       return
     }
     if (!bookmarksReply.ok) {
-      setBookmarksError(`Authorized roots are unavailable: ${bookmarksReply.error.message}`)
+      setBookmarksError(`Authorized folders are unavailable: ${bookmarksReply.error.message}`)
       return
     }
     const page = bookmarksReply.value as { items: readonly Record<string, unknown>[] }
@@ -138,7 +157,7 @@ export function AddProjectForm(props: AddProjectFormProps) {
 
   /** Authorize one absolute host path as a project root, then scan it. The
    *  runtime proves owner consent host-side over the scope-bound channel;
-   *  this form only presents the path and the resulting previews. */
+   *  this form only presents the path and the resulting preview. */
   const authorizeFolder = async (): Promise<void> => {
     const absolutePath = picker.path().trim()
     if (absolutePath === '' || authorizing()) return
@@ -160,7 +179,8 @@ export function AddProjectForm(props: AddProjectFormProps) {
 
   const requestScan = async (rootBookmarkId: string) => {
     setScan({ status: 'scanning' })
-    setConfirmed(new Set<string>())
+    setShowAllPackages(false)
+    setImportError('')
     const reply = await run(buildCommand('dev.project.scan', { rootBookmarkId }))
     if (!reply.ok) {
       setScan({ status: 'failed', message: reply.error.message })
@@ -171,7 +191,11 @@ export function AddProjectForm(props: AddProjectFormProps) {
       items: readonly ProjectScanEntry[]
       diagnostics: readonly string[]
     }
-    const rows = scanPreviews({ items: page.items }, props.knownProjectNames)
+    // An entry without a manifest is a folder the scan walked past, not a package.
+    const rows = scanPreviews(
+      { items: page.items.filter((entry) => entry.packageManager !== 'unknown') },
+      props.knownProjectNames
+    )
     const notice = scanNotice(page.diagnostics ?? [])
     setScan({
       status: 'ready',
@@ -181,110 +205,92 @@ export function AddProjectForm(props: AddProjectFormProps) {
     })
   }
 
-  const toggleConfirmed = (relativeDir: string, checked: boolean) => {
-    setConfirmed((current) => {
-      const next = new Set(current)
-      if (checked) next.add(relativeDir)
-      else next.delete(relativeDir)
-      return next
-    })
-  }
-
-  const importConfirmed = async () => {
-    const state = scan()
-    if (state.status !== 'ready' || importing()) return
-    const rootBookmarkId = state.rootBookmarkId
-    const rows = importableRows(state.rows).filter((row) => confirmed().has(row.entry.relativeDir))
-    if (rows.length === 0) {
-      props.announce('No importable rows are confirmed.')
+  /** Bind the scanned root to the project. The scan only previews it, so there
+   *  is one import however many packages the root holds. */
+  const addRepository = async () => {
+    const state = readyScan()
+    if (!state || importing()) return
+    setImporting(true)
+    setImportError('')
+    const reply = await run(
+      buildCommand('dev.project.import', importBodyFor(state.rootBookmarkId, mintProjectId()))
+    ).catch(() => undefined)
+    setImporting(false)
+    if (!reply || !reply.ok) {
+      const message = reply?.ok === false ? reply.error.message : 'The runtime is unavailable.'
+      setImportError(`Could not add this repository: ${message}`)
+      props.announce(`Could not add this repository: ${message}`)
       return
     }
-    setImporting(true)
-    let imported = 0
-    const failures: string[] = []
-    for (const row of rows) {
-      const reply = await run(
-        buildCommand('dev.project.import', importBodyFor(rootBookmarkId, mintProjectId()))
-      )
-      if (reply.ok) imported += 1
-      else failures.push(`${row.entry.name}: ${reply.error.message}`)
-    }
-    setImporting(false)
-    if (failures.length > 0) props.announce(`Import finished with refusals: ${failures.join('; ')}`)
-    else props.announce(`Imported ${imported} project${imported === 1 ? '' : 's'}.`)
-    if (imported > 0) {
-      props.onImported()
-      setScan({ status: 'idle' })
-      setConfirmed(new Set<string>())
-    }
+    props.announce('Added the repository to this project.')
+    props.onImported()
+    setScan({ status: 'idle' })
   }
 
   return (
-    <div class="flex flex-col gap-2">
-      <div role="group" aria-label="Authorize a project folder" class="flex flex-col gap-2">
-        <Text as="p" variant="caption" tone="muted">
-          Authorize a folder on this machine, then import the projects found inside it.
-        </Text>
-        <div>
-          <Label class="w-full">
-            <span class="sr-only">Folder path to authorize</span>
-            <Input
-              type="text"
-              value={picker.path()}
-              placeholder="/absolute/path/to/project"
-              onInput={(event) => picker.setPath(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') void authorizeFolder()
-              }}
-            />
-          </Label>
-        </div>
-        <Show when={authorizeError()}>
-          <Alert variant="destructive">
-            <AlertDescription>{authorizeError()}</AlertDescription>
-          </Alert>
-        </Show>
-        <div class="flex flex-wrap items-center gap-2">
-          <Show when={props.pickFolder}>
+    <div class="flex min-h-0 flex-1 flex-col gap-3">
+      <div class="dev-fitted-scroll">
+        <section role="group" aria-label="Authorize a project folder" class="flex flex-col gap-2">
+          <Heading as="h3" size="subsection">
+            1. Choose the folder
+          </Heading>
+          <Text as="p" variant="caption" tone="muted">
+            Pick the folder on this Mac that holds the repository. Authorizing it lets Adea read the
+            folder; nothing is changed or run.
+          </Text>
+          <div class="flex items-center gap-2">
+            <Label class="min-w-0 flex-1">
+              <span class="sr-only">Folder path to authorize</span>
+              <Input
+                type="text"
+                value={picker.path()}
+                placeholder={
+                  props.pickFolder ? 'Choose a folder, or paste its path' : 'Paste the folder path'
+                }
+                onInput={(event) => picker.setPath(event.currentTarget.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') void authorizeFolder()
+                }}
+              />
+            </Label>
+            <Show when={props.pickFolder}>
+              <Button
+                type="button"
+                variant="outline"
+                class="shrink-0"
+                disabled={picker.picking()}
+                onClick={() => void chooseFolder()}
+              >
+                <FolderPlus aria-hidden="true" />
+                {picker.picking() ? 'Choosing…' : 'Choose folder…'}
+              </Button>
+            </Show>
+          </div>
+          <Show when={authorizeError()}>
+            <Alert variant="destructive">
+              <AlertDescription>{authorizeError()}</AlertDescription>
+            </Alert>
+          </Show>
+          <div>
             <Button
               type="button"
               variant="outline"
-              disabled={picker.picking()}
-              onClick={() => void chooseFolder()}
+              disabled={authorizing() || picker.path().trim() === ''}
+              onClick={() => void authorizeFolder()}
             >
-              <FolderPlus aria-hidden="true" />
-              {picker.picking() ? 'Choosing…' : 'Choose folder…'}
+              {authorizing() ? 'Authorizing…' : 'Authorize folder'}
             </Button>
+          </div>
+          <Show when={bookmarksError()}>
+            <Alert variant="destructive">
+              <AlertDescription>{bookmarksError()}</AlertDescription>
+            </Alert>
           </Show>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={authorizing() || picker.path().trim() === ''}
-            onClick={() => void authorizeFolder()}
-          >
-            <FolderPlus aria-hidden="true" />
-            {authorizing() ? 'Authorizing…' : 'Authorize folder'}
-          </Button>
-        </div>
-      </div>
-      <Show when={bookmarksError()}>
-        <Alert variant="destructive">
-          <AlertDescription>{bookmarksError()}</AlertDescription>
-        </Alert>
-      </Show>
-      <Show when={!bookmarksError()}>
-        <Show
-          when={bookmarks().length > 0}
-          fallback={
-            <Text as="p" variant="caption" tone="muted">
-              No authorized roots yet. An authorized folder is listed here for scanning.
-            </Text>
-          }
-        >
-          <div>
-            <Label>
-              <span class="sr-only">Authorized root to scan</span>
+          <Show when={!bookmarksError() && bookmarks().length > 0}>
+            <div class="flex flex-col gap-1">
+              <Label>Or use a folder you already authorized</Label>
               <NativeSelect
+                aria-label="Authorized root to scan"
                 value={selectedBookmarkId()}
                 onChange={(event) => {
                   const id = event.currentTarget.value
@@ -292,19 +298,20 @@ export function AddProjectForm(props: AddProjectFormProps) {
                   if (id !== '') void requestScan(id)
                 }}
                 options={[
-                  { value: '', label: 'Scan an authorized root…' },
+                  { value: '', label: 'Choose an authorized folder…' },
                   ...bookmarks().map((bookmark) => ({
                     value: bookmark.id,
                     label: `${bookmark.label} (${bookmark.kind})`,
                   })),
                 ]}
               />
-            </Label>
-          </div>
-        </Show>
+            </div>
+          </Show>
+        </section>
+
         <Show when={scan().status === 'scanning'}>
           <Text as="p" variant="caption" tone="muted" role="status">
-            Scanning under the authorized root…
+            Scanning the folder…
           </Text>
         </Show>
         <Show when={scan().status === 'failed'}>
@@ -315,28 +322,48 @@ export function AddProjectForm(props: AddProjectFormProps) {
           </Alert>
         </Show>
         <Show when={readyScan()}>
-          <div
-            role="group"
-            aria-label="Scan results requiring confirmation"
-            class="flex flex-col gap-2"
-          >
-            <Show when={readyScan()?.notice}>
-              <Text as="p" variant="caption" tone="muted" role="status">
-                {readyScan()?.notice}
+          {(ready) => (
+            <section role="group" aria-label="Scan results" class="flex flex-col gap-2">
+              <Heading as="h3" size="subsection">
+                2. Review what was found
+              </Heading>
+              <Text as="p" variant="label">
+                <Show when={scannedRoot()} fallback="This folder">
+                  {(root) => <>{root().label}</>}
+                </Show>{' '}
+                will be added to this project.
               </Text>
-            </Show>
-            <For each={readyScan()?.rows}>
-              {(row) => (
-                <div>
-                  <Checkbox
-                    class="w-full"
-                    disabled={row.duplicate}
-                    checked={confirmed().has(row.entry.relativeDir)}
-                    label={
-                      <>
-                        <span>{row.entry.name}</span>
+              <Show when={scannedRoot()}>
+                {(root) => (
+                  <Text as="p" variant="caption" tone="muted" class="break-all">
+                    {root().canonicalRoot}
+                  </Text>
+                )}
+              </Show>
+              <Show when={ready().notice}>
+                <Text as="p" variant="caption" tone="muted" role="status">
+                  {ready().notice}
+                </Text>
+              </Show>
+              <Show
+                when={ready().rows.length > 0}
+                fallback={
+                  <Text as="p" variant="caption" tone="muted">
+                    No workspace packages were detected; the folder is added as it is.
+                  </Text>
+                }
+              >
+                <Text as="p" variant="caption" tone="muted">
+                  {ready().rows.length === 1
+                    ? '1 workspace package detected'
+                    : `${ready().rows.length} workspace packages detected`}
+                </Text>
+                <ul class="flex flex-col" aria-label="Detected packages">
+                  <For each={visiblePackages()}>
+                    {(row) => (
+                      <li class="flex items-center gap-2 py-1 text-sm">
+                        <span class="min-w-0 truncate">{row.entry.name}</span>
                         <Show when={row.duplicate}>
-                          {' '}
                           <Badge
                             size="sm"
                             variant="warning"
@@ -345,25 +372,52 @@ export function AddProjectForm(props: AddProjectFormProps) {
                             dup
                           </Badge>
                         </Show>
-                      </>
-                    }
-                    description={row.entry.packageManager}
-                    onChange={(checked: boolean) => toggleConfirmed(row.entry.relativeDir, checked)}
-                  />
-                </div>
-              )}
-            </For>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={importing()}
-              onClick={() => void importConfirmed()}
-            >
-              Import confirmed packages
-            </Button>
-          </div>
+                        <Text variant="caption" tone="muted" class="ms-auto shrink-0">
+                          {row.entry.packageManager}
+                        </Text>
+                      </li>
+                    )}
+                  </For>
+                </ul>
+                <Show when={ready().rows.length > COLLAPSED_PACKAGE_ROWS}>
+                  <div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-expanded={showAllPackages()}
+                      onClick={() => setShowAllPackages((value) => !value)}
+                    >
+                      {showAllPackages()
+                        ? 'Show fewer'
+                        : `Show all ${ready().rows.length} packages`}
+                    </Button>
+                  </div>
+                </Show>
+              </Show>
+            </section>
+          )}
         </Show>
+      </div>
+      <Show when={importError()}>
+        <Alert variant="destructive" class="shrink-0">
+          <AlertDescription>{importError()}</AlertDescription>
+        </Alert>
       </Show>
+      <div class="dev-fitted-footer">
+        <Show when={props.onCancel}>
+          <Button type="button" variant="outline" onClick={() => props.onCancel?.()}>
+            {props.cancelLabel ?? 'Cancel'}
+          </Button>
+        </Show>
+        <Button
+          type="button"
+          disabled={readyScan() === undefined || importing()}
+          onClick={() => void addRepository()}
+        >
+          {importing() ? 'Adding…' : 'Add repository'}
+        </Button>
+      </div>
     </div>
   )
 }

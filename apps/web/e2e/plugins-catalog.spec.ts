@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
+import { expectInsideWindow } from './helpers/window-fit'
 
 test.use({
   hasTouch: true,
@@ -28,6 +29,7 @@ test('packed Plugins catalog keeps touch, failure, focus, and activation states 
   }, '/@fs' + entry)
 
   const dialog = page.getByRole('dialog', { name: 'Plugins', exact: true })
+  await expectInsideWindow(page, dialog)
   await expect(dialog.getByRole('region', { name: 'Plugin results', exact: true })).toHaveAttribute(
     'tabindex',
     '0'

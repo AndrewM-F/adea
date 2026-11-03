@@ -421,3 +421,44 @@
     display: none;
   }
 }
+
+/* Dialog bodies that keep themselves inside the window. The centred dialog has
+   no height limit of its own, so a body that grows (a monorepo scan, a long
+   repository list, a cleanup plan) used to run off both edges. The dialog opts
+   into `flex max-h-full flex-col overflow-hidden`, which caps its panel at the
+   window and keeps the title band in place; the body takes the rest of the
+   column, scrolls, and keeps its footer actions in view. */
+.dev-fitted-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+}
+
+/* The scrolling part. The negative margin and matching padding keep a focused
+   control's ring from being clipped at the scrollport's edge. */
+.dev-fitted-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1rem;
+  min-height: 0;
+  margin-inline: -0.25rem;
+  padding: 0.25rem;
+  overflow-y: auto;
+}
+
+.dev-fitted-scroll:empty {
+  display: none;
+}
+
+.dev-fitted-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid var(--border);
+}

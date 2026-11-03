@@ -6,6 +6,7 @@ import {
   workspaceSettingsSectionLabels,
   workspaceSettingsSections,
 } from '../../../packages/workspace-ui/src/settings-section'
+import { expectInsideWindow } from './helpers/window-fit'
 
 /** A section's panel in the shared Settings dialog, which names each panel by its tab. */
 const settingsPanel = (page: Page, label: string) =>
@@ -100,6 +101,8 @@ test('every settings section survives missing desktop services and repeated navi
       exact: true,
     })
     await tab.click()
+    // Every section keeps the dialog inside the window.
+    await expectInsideWindow(page, dialog)
     await expect(tab).toHaveAttribute('aria-selected', 'true')
     await expectTabControlsPanel(page, tab, settingsSectionLabels[section])
     await expect(dialog).toBeVisible()

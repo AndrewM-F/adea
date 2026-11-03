@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { resolve } from 'node:path'
+import { expectInsideWindow } from './helpers/window-fit'
 
 test.beforeEach(async ({ page }) => {
   const path = '/__workspace-form'
@@ -29,6 +30,7 @@ test('creation fields retain the published control appearance across themes and 
 }) => {
   await page.getByRole('button', { name: 'Open workspace', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'New workspace', exact: true })
+  await expectInsideWindow(page, dialog)
   const field = dialog.getByLabel('Workspace name', { exact: true })
   // The name field takes focus on open; compare its resting appearance.
   await field.evaluate((element) => (element as HTMLInputElement).blur())

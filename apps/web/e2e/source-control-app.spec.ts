@@ -17,6 +17,7 @@ import {
   sourceControlHarnessModuleSource,
 } from './helpers/source-control-harness'
 import { disableTransitions } from './helpers/visual'
+import { expectInsideWindow, expectPressable } from './helpers/window-fit'
 
 const SCREENSHOTS = process.env.SOURCE_CONTROL_SCREENSHOTS
 
@@ -135,6 +136,8 @@ test.describe('source control app', () => {
     await page.getByRole('button', { name: 'New pull request' }).click()
     const dialog = page.getByRole('dialog', { name: 'New pull request' })
     await expect(dialog.getByRole('textbox', { name: 'Title' })).toHaveValue('New feature')
+    await expectInsideWindow(page, dialog)
+    await expectPressable(page, dialog.getByRole('button', { name: 'Add labels' }))
     await page.evaluate(() =>
       window.sourceControlHarness.failReads('dev.github.labels', 'Labels temporarily unavailable')
     )
@@ -368,6 +371,7 @@ test.describe('source control app', () => {
       .click()
     const dialog = page.getByRole('alertdialog')
     await expect(dialog).toContainText('Squash and merge #912?')
+    await expectInsideWindow(page, dialog)
     await shot(page, '02-merge-confirm')
     await dialog.getByRole('button', { name: 'Squash and merge' }).click()
     await expect(dialog).toBeHidden()
@@ -545,6 +549,7 @@ test.describe('source control app', () => {
     await expect(page.getByText('Connect GitHub', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Connect account' }).first().click()
     const dialog = page.getByRole('dialog', { name: 'Git providers' })
+    await expectInsideWindow(page, dialog)
     await expect(dialog).toContainText('gh auth login')
     await expect(dialog).toContainText('never stores a GitHub token')
     await shot(page, '08-providers')

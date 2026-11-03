@@ -491,17 +491,15 @@ test('cert 3.3.1/3.3.2: the add-project form is keyboard-operable with labelled 
     ).toBeGreaterThan(0)
   }
 
-  // Scan, confirm, and import complete without a pointer.
+  // Scan and add complete without a pointer.
   await page
     .getByRole('combobox', { name: 'Authorized root to scan', includeHidden: true })
     .selectOption('authorized')
-  const confirm = page.getByRole('checkbox', { name: /Fixture project/ })
-  await expect(confirm).toBeVisible()
-  await confirm.focus()
-  await page.keyboard.press('Space')
-  await expect(confirm).toBeChecked()
-  await page.getByRole('button', { name: 'Import confirmed packages' }).click()
-  await expect(page.getByTestId('announcement')).toHaveText('Imported 1 project.')
+  await expect(page.getByRole('list', { name: 'Detected packages' })).toBeVisible()
+  const add = page.getByRole('button', { name: 'Add repository', exact: true })
+  await add.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('announcement')).toHaveText('Added the repository to this project.')
 })
 
 test('cert semantics: surfaces expose structured aria snapshots', async ({ page }) => {

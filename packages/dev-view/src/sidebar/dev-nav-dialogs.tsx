@@ -146,40 +146,42 @@ export function DevConfirmDialog(props: {
         if (!open) props.onClose()
       }}
     >
-      <AlertDialogContent>
+      <AlertDialogContent class="flex max-h-full flex-col overflow-hidden">
         <AlertDialogHeader>
           <AlertDialogTitle>{props.title}</AlertDialogTitle>
           <AlertDialogDescription>{props.description}</AlertDialogDescription>
         </AlertDialogHeader>
-        <Show when={(props.steps?.length ?? 0) > 0}>
-          <ol class="flex list-decimal flex-col gap-1 ps-5" aria-label="Planned steps">
-            <For each={props.steps}>
-              {(step) => (
-                <li>
-                  <Text variant="label">{step}</Text>
-                </li>
-              )}
-            </For>
-          </ol>
-        </Show>
-        <Show when={(props.consequences?.length ?? 0) > 0}>
-          <ul class="flex list-disc flex-col gap-1 ps-5" aria-label="Cleanup consequences">
-            <For each={props.consequences}>
-              {(consequence) => (
-                <li>
-                  <Text variant="label">{consequence}</Text>
-                </li>
-              )}
-            </For>
-          </ul>
-        </Show>
-        <Show when={blocked()}>
-          <Alert variant="destructive">
-            <AlertDescription>{props.blockers!.join(' ')}</AlertDescription>
-          </Alert>
-        </Show>
-        <ErrorAlert message={error()} />
-        <AlertDialogFooter>
+        <div class="dev-fitted-scroll">
+          <Show when={(props.steps?.length ?? 0) > 0}>
+            <ol class="flex list-decimal flex-col gap-1 ps-5" aria-label="Planned steps">
+              <For each={props.steps}>
+                {(step) => (
+                  <li>
+                    <Text variant="label">{step}</Text>
+                  </li>
+                )}
+              </For>
+            </ol>
+          </Show>
+          <Show when={(props.consequences?.length ?? 0) > 0}>
+            <ul class="flex list-disc flex-col gap-1 ps-5" aria-label="Cleanup consequences">
+              <For each={props.consequences}>
+                {(consequence) => (
+                  <li>
+                    <Text variant="label">{consequence}</Text>
+                  </li>
+                )}
+              </For>
+            </ul>
+          </Show>
+          <Show when={blocked()}>
+            <Alert variant="destructive">
+              <AlertDescription>{props.blockers!.join(' ')}</AlertDescription>
+            </Alert>
+          </Show>
+          <ErrorAlert message={error()} />
+        </div>
+        <AlertDialogFooter class="shrink-0">
           <AlertDialogCancel as={Button} type="button" variant="outline">
             Cancel
           </AlertDialogCancel>
@@ -236,9 +238,10 @@ export function DevAddRepositoryDialog(
       open
       onClose={props.onClose}
       title={`Add a repository to ${props.projectName}`}
-      description="Authorize a folder on this machine, then import the repository found inside it."
+      description="Link a folder on this Mac to this project."
+      class="flex max-h-full flex-col overflow-hidden"
     >
-      <div class="flex flex-col gap-3">
+      <div class="dev-fitted-body">
         <AddProjectForm
           scope={props.scope}
           execute={props.execute}
@@ -247,6 +250,7 @@ export function DevAddRepositoryDialog(
           {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
           {...(props.initialPath ? { initialPath: props.initialPath } : {})}
           mintProjectId={() => props.projectId}
+          onCancel={props.onClose}
           onImported={() => {
             props.onImported()
             props.onClose()
@@ -294,14 +298,15 @@ export function DevNewProjectDialog(
           : source() === 'github'
             ? 'Pick one of your GitHub repositories to clone into this project.'
             : localOnly()
-              ? 'The workspace service could not be reached, so this project is added on this Mac. Authorize a folder, then import the repository found inside it.'
-              : 'Authorize a folder on this machine, then import the repository found inside it.'
+              ? 'The workspace service could not be reached, so this project is added on this Mac. Choose the folder that holds its repository.'
+              : 'Link a folder on this Mac to the new project.'
       }
+      class="flex max-h-full flex-col overflow-hidden"
     >
       <Show
         when={naming()}
         fallback={
-          <div class="flex flex-col gap-3">
+          <div class="dev-fitted-body">
             <Tabs value={source()} onChange={(value) => setSource(value as 'local' | 'github')}>
               <TabsList appearance="segmented" aria-label="Repository source">
                 <TabsTrigger appearance="segmented" value="local">
@@ -322,6 +327,8 @@ export function DevNewProjectDialog(
                   announce={props.announce}
                   {...(props.pickFolder ? { pickFolder: props.pickFolder } : {})}
                   {...(projectId() ? { mintProjectId: () => projectId()! } : {})}
+                  onCancel={() => props.onClose()}
+                  cancelLabel={projectId() ? 'Skip for now' : 'Cancel'}
                   onImported={() => {
                     props.onImported(projectId())
                     props.onClose()
@@ -334,17 +341,13 @@ export function DevNewProjectDialog(
                 execute={props.execute}
                 announce={props.announce}
                 {...(projectId() ? { mintProjectId: () => projectId()! } : {})}
+                onCancel={() => props.onClose()}
+                cancelLabel={projectId() ? 'Skip for now' : 'Cancel'}
                 onImported={() => {
                   props.onImported(projectId())
                   props.onClose()
                 }}
               />
-            </Show>
-
-            <Show when={projectId()}>
-              <Button type="button" variant="outline" onClick={() => props.onClose()}>
-                Skip for now
-              </Button>
             </Show>
           </div>
         }
