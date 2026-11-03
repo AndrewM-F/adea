@@ -8,3 +8,8 @@ engine and are unavailable in this shell.
 Set `ADEA_WEB_URL` to the deployed web origin before running `bun run sync`
 or opening a native platform. Native plugins belong here as focused capability
 adapters; the web app remains the only owner of UI, state, and data.
+
+After Android sync or update, the Capacitor lifecycle hooks normalize the generated
+Gradle dependency path to the mobile package's node_modules entry. This keeps
+versioned Bun caches and machine-local cache paths out of the Android project.
+Run bun run sync after installing the frozen workspace lockfile.

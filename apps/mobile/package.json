@@ -10,7 +10,9 @@
     "add:android": "cap add android",
     "add:ios": "cap add ios",
     "lint": "oxlint",
-    "typecheck": "bun check -p tsconfig.json"
+    "typecheck": "bun check -p tsconfig.json",
+    "capacitor:sync:after": "node ../../scripts/normalize-mobile-android-settings.mjs",
+    "capacitor:update:after": "node ../../scripts/normalize-mobile-android-settings.mjs"
   },
   "dependencies": {
     "@capacitor/android": "8.6.0",
