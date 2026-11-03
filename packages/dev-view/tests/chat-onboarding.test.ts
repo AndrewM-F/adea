@@ -164,6 +164,7 @@ describe('first-run onboarding', () => {
         agentProfileId: 'profile-1',
         agentProfileVersion: 1,
         initialPrompt: 'Hello',
+        attachTerminal: true,
         idempotencyKey: 'create-1',
       },
     ])

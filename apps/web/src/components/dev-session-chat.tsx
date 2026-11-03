@@ -49,7 +49,11 @@ import {
   createFirstRunConversationHandler,
   type DesktopChatModelHost,
 } from '../lib/desktop-chat-host'
-import { resolveDesktopFirstRun, type DesktopFirstRunWorktree } from '../lib/desktop-first-run-chat'
+import {
+  deviceLeadAgent,
+  resolveDesktopFirstRun,
+  type DesktopFirstRunWorktree,
+} from '../lib/desktop-first-run-chat'
 import { readCostLatencyPreference } from '@adea-ai/workspace-ui/cost-latency-preference'
 import {
   createDevLaunchDecision,
@@ -602,6 +606,8 @@ export function DevFirstRun(
     Readonly<{
       fallback: JSX.Element
       onAddProject(): void
+      /** A project added or removed changes what first run can offer, so it reloads the facts. */
+      projectCount?: number
       onAttached(conversation: ChatConversation): void
     }>
 ): JSX.Element {
@@ -615,6 +621,7 @@ export function DevFirstRun(
     void props.runtime
     void props.temporary
     void props.workspaceId
+    void props.projectCount
     setState(undefined)
     const request = lifecycle.begin()
     void load(request).then((next) => {
@@ -640,16 +647,17 @@ export function DevFirstRun(
       const port = createFirstRunRuntimePort(runtime, scope, model)
       const [worktreePage, workspace, managedPi] = await Promise.all([
         readWorktrees(runtime, scope),
-        client.getWorkspace(workspaceId),
+        // The hosted workspace is optional: a machine with no account or no network launches as
+        // its own lead profile instead of showing no conversation at all.
+        client.getWorkspace(workspaceId).catch(() => undefined),
         port.readManagedPi(),
       ])
-      if (!workspace) return undefined
       const resolution = resolveDesktopFirstRun({
         temporary,
         managedPi,
         projection,
         worktrees: worktreePage.items,
-        agents: workspace.agents,
+        agents: workspace && workspace.agents.length > 0 ? workspace.agents : [deviceLeadAgent()],
       })
       return {
         facts: resolution.facts,

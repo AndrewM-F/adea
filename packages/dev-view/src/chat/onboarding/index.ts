@@ -257,6 +257,9 @@ export function createFirstRunRuntimePort(
       return model.create({
         ...context,
         initialPrompt: request.prompt,
+        // The agent runs in the session's terminal: without one the launch records a run that
+        // has no process, and the first message has nowhere to go.
+        attachTerminal: true,
         idempotencyKey: request.idempotencyKey,
       })
     },

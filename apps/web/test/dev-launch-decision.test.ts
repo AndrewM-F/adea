@@ -92,7 +92,66 @@ test('facts keep launchable families, pin the device profile for an integer vers
     pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000A',
   })
   expect(result.defaultModelId).toBe('gpt-x')
-  await expect(read([agent('pfv_01K8Z0CTYEAD0000000000000A')], [])).rejects.toThrow('agent profile')
+})
+
+test("without a readable workspace or a usable agent, this machine's own profile launches", async () => {
+  const unusable = await read([agent('pfv_01K8Z0CTYEAD0000000000000A')], [entry('a', 'pi')])
+  const offline = await readLaunchFacts({
+    client: {
+      getWorkspace: async () => {
+        throw new Error('offline')
+      },
+    },
+    runtime: runtimeWith([entry('a', 'pi')]),
+    scope,
+    workspaceId: scope.workspaceId,
+    readDefaultModel: async () => ({ kind: 'harness_default' }),
+  })
+  for (const result of [unusable, offline]) {
+    expect(result.agent).toEqual({
+      profileId: 'prf_01K8Z0CTYEAD0000000000000A',
+      profileVersion: 1,
+      pinId: 'prf_01K8Z0CTYEAD0000000000000A',
+      pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000A',
+    })
+  }
+})
+
+test('a machine that never scanned its harnesses scans once before saying none can launch', async () => {
+  const seen: string[] = []
+  let scanned = false
+  const runtime = {
+    execute: async (command: DevCommand) => {
+      seen.push(command.operation)
+      if (command.operation === 'dev.harness.inventoryRefresh') scanned = true
+      return {
+        schemaVersion: 1,
+        operation: command.operation,
+        requestId: command.requestId,
+        ok: true,
+        observedAt: '2026-11-01T00:00:00.000Z',
+        value: {
+          scope,
+          items: scanned ? [entry('a', 'claude-code')] : [],
+          freshness: [],
+          observedAt: '2026-11-01T00:00:00.000Z',
+        },
+      } as unknown as DevReply
+    },
+  } as unknown as DevRuntimeService
+  const result = await readLaunchFacts({
+    client: workspaceClient([agent('3')]),
+    runtime,
+    scope,
+    workspaceId: scope.workspaceId,
+    readDefaultModel: async () => ({ kind: 'harness_default' }),
+  })
+  expect(result.installations.map((item) => item.id)).toEqual(['a'])
+  expect(seen).toEqual([
+    'dev.harness.inventory',
+    'dev.harness.inventoryRefresh',
+    'dev.harness.inventory',
+  ])
 })
 
 const decide = (
@@ -153,6 +212,65 @@ test('Customize carries the user pins and a long objective is bounded', async ()
   expect(Array.from(parameters.objective)).toHaveLength(4096)
   const bare = decision.decisionRequest({ mode: 'customize', objective: 'x', explicitPins: {} })
   await expect(decision.decisionConsumer.client.resolve(bare)).rejects.toThrow('Choose a model')
+})
+
+test('when the Control Plane is not reached this machine picks the harness and model itself', async () => {
+  const decision = decide()
+  const auto = decision.decisionRequest({ mode: 'auto', objective: 'go', explicitPins: {} })
+  const local = (await decision.decisionConsumer.client.resolve(auto)) as any
+  expect(local.requestId).toBe(auto.requestId)
+  expect(local.resolution.harness).toEqual({ harnessId: 'pi' })
+  expect(local.resolution.model).toEqual({ modelId: 'gpt-x' })
+  expect(local.resolution.runtime.harnessIds).toEqual(['pi', 'claude-code'])
+  expect(local.diagnostics).toEqual([])
+  const pinned = decision.decisionRequest({
+    mode: 'customize',
+    objective: 'go',
+    explicitPins: { harness: { harnessId: 'claude-code' }, model: { modelId: 'sonnet' } },
+  })
+  const choice = (await decision.decisionConsumer.client.resolve(pinned)) as any
+  expect(choice.resolution.harness).toEqual({ harnessId: 'claude-code' })
+  expect(choice.resolution.model).toEqual({ modelId: 'sonnet' })
+})
+
+test('a machine deciding for itself leaves the model to the harness when none is named', async () => {
+  const created: Record<string, unknown>[] = []
+  const decision = decide({
+    loadFacts: async () => ({
+      local: true,
+      installations: [{ id: 'inst-claude', family: 'claude-code', name: 'Claude', models: [] }],
+      agent: facts().agent,
+    }),
+    model: {
+      create: async (input: Record<string, unknown>) => (
+        created.push(input),
+        { runtimeSessionId: 's' }
+      ),
+    } as never,
+  })
+  const request = decision.decisionRequest({ mode: 'auto', objective: 'go', explicitPins: {} })
+  const local = (await decision.decisionConsumer.client.resolve(request)) as any
+  expect(local.resolution.harness).toEqual({ harnessId: 'claude-code' })
+  expect(local.resolution.model).toEqual({ modelId: 'harness-default' })
+  await decision.decisionConsumer.onResolved(local, request)
+  expect(created).toHaveLength(1)
+  expect(created[0]).not.toHaveProperty('modelId')
+  expect(created[0]).toMatchObject({ harnessInstallationId: 'inst-claude', attachTerminal: true })
+})
+
+test('a Control Plane refusal is final: this machine does not override it', async () => {
+  const decision = decide({
+    client: {
+      resolveDecision: async () => ({
+        status: 422,
+        body: { error: { code: 'MODEL_ACCESS_NOT_ENTITLED' } },
+      }),
+    },
+  })
+  const auto = decision.decisionRequest({ mode: 'auto', objective: 'go', explicitPins: {} })
+  await expect(decision.decisionConsumer.client.resolve(auto)).rejects.toThrow(
+    'MODEL_ACCESS_NOT_ENTITLED'
+  )
 })
 
 test('the launch asks with the preference chosen when it was requested, Balanced by default', async () => {
@@ -216,6 +334,7 @@ test('a resolution launches exactly the chosen harness and model with the full p
       harnessInstallationId: 'inst-claude',
       modelId: 'sonnet',
       initialPrompt: 'y'.repeat(5000),
+      attachTerminal: true,
       idempotencyKey: request.requestId,
     },
   ])

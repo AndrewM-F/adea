@@ -81,6 +81,23 @@ describe('desktop first-run authority projection', () => {
     expect(withoutProfile.facts.agentProfileReady).toBe(false)
   })
 
+  test('a machine with no readable workspace launches as its own lead profile', async () => {
+    const { deviceLeadAgent } = await import('../src/lib/desktop-first-run-chat')
+    const resolved = resolveDesktopFirstRun({
+      temporary: true,
+      managedPi: { state: 'ready' },
+      projection,
+      worktrees: [worktree],
+      agents: [deviceLeadAgent()],
+    })
+
+    expect(resolved.facts.agentProfileReady).toBe(true)
+    expect(resolved.context).toMatchObject({
+      agentProfileId: 'prf_01K8Z0CTYEAD0000000000000A',
+      agentProfileVersion: 1,
+    })
+  })
+
   test('a guest traverses onboarding identically: BYOK is the model path, never a gate', () => {
     const resolved = resolveDesktopFirstRun({
       temporary: true,

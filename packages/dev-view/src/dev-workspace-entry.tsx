@@ -200,7 +200,7 @@ export type DevWorkspaceEntryProps = Readonly<{
    * `fallback` is Dev view's own empty state.
    */
   renderFirstRun?: (
-    context: Readonly<{ fallback: JSX.Element; onAddProject: () => void }>
+    context: Readonly<{ fallback: JSX.Element; onAddProject: () => void; projectCount: number }>
   ) => JSX.Element
 }>
 
@@ -1343,6 +1343,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                         ? props.renderFirstRun({
                             fallback: empty,
                             onAddProject: addProjectFromEmptyState,
+                            projectCount: projects().length,
                           })
                         : empty
                     }

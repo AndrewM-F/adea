@@ -459,6 +459,7 @@ export function DesktopWorkspaceEntry(props: {
                 activeWorkspace={workspace()}
                 devScope={devScope}
                 devScopeWorkspaceId={workspaceId}
+                hostedWorkspaceReachable={status() !== 'offline'}
                 appVersion={appVersion()}
                 busy={busy()}
                 client={client()!}
@@ -508,6 +509,8 @@ function DesktopWorkspace(props: {
   accountPrincipalId: () => string | null | undefined
   devScope: DesktopDevScopeSelector
   devScopeWorkspaceId: string
+  /** False while this Mac runs on its own: there is no hosted workspace to hold a stored default. */
+  hostedWorkspaceReachable: boolean
   plugins: ReturnType<typeof createDeferredPluginsProvider>
   characterDesigner: boolean
   roomDesigner: boolean
@@ -594,8 +597,11 @@ function DesktopWorkspace(props: {
     })
   })
   // A new launched conversation starts on the stored direct default; a failed read blocks it.
+  // On its own (no account or no network) there is no stored default to read: the harness's own
+  // model applies, and nothing is blocked for a service this Mac is not using.
   const chatModelHost = createDesktopChatModelHost(devRuntime, {
     initialModel: async () => {
+      if (!props.hostedWorkspaceReachable) return { kind: 'harness_default' }
       const { readDirectLaunchModel } = await import('@adea-ai/workspace-ui/direct-session-model')
       return readDirectLaunchModel(props.client, props.devScopeWorkspaceId)
     },
@@ -722,6 +728,7 @@ function DesktopWorkspace(props: {
               {...chatHost()}
               fallback={context.fallback}
               onAddProject={context.onAddProject}
+              projectCount={context.projectCount}
               onAttached={(conversation) => {
                 setSessionSurface(conversation.runtimeSessionId, 'chat')
                 const store = workspaceStore.getState()

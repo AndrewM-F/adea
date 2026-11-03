@@ -1,4 +1,4 @@
-import type { AgentSummary } from '@adea-ai/types'
+import { DEVICE_LEAD_PROFILE_PIN, type AgentSummary } from '@adea-ai/types'
 import type { FirstRunFacts, FirstRunLaunchContext } from '@adea-ai/dev-view/chat'
 import type { DevWorkspaceProjection } from '@adea-ai/dev-view/platform'
 
@@ -22,6 +22,18 @@ type ResolutionInput = Readonly<{
   worktrees: readonly DesktopFirstRunWorktree[]
   agents: readonly AgentSummary[]
 }>
+
+/**
+ * The agent a machine with no readable workspace (no account, no network) launches as: its own
+ * built-in lead profile, which the machine holds and which no catalog round trip admits.
+ */
+export function deviceLeadAgent(): AgentSummary {
+  return {
+    id: 'device-lead',
+    lifecycleState: 'active',
+    profile: { id: DEVICE_LEAD_PROFILE_PIN.profileId, version: '1', state: 'available' },
+  } as unknown as AgentSummary
+}
 
 /**
  * Projects the desktop's independent authorities into onboarding facts. Every

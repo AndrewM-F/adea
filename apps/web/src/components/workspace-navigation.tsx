@@ -437,7 +437,11 @@ export function createDeferredPluginsProvider(
  */
 type DevSessionChatSlots = Readonly<{
   renderSessionChat: (session: DevSessionChatTarget) => JSX.Element
-  renderFirstRun: (context: { fallback: JSX.Element; onAddProject: () => void }) => JSX.Element
+  renderFirstRun: (context: {
+    fallback: JSX.Element
+    onAddProject: () => void
+    projectCount: number
+  }) => JSX.Element
 }>
 
 type WorkspaceNavigationAccount = Readonly<{

@@ -5,6 +5,8 @@ import {
   createControlPlaneDecisionLayerClient,
   type ComposerCustomization,
   type ComposerDecisionConsumer,
+  DecisionLayerDeniedError,
+  type DecisionLayerResolution,
   type DecisionPins,
   type DecisionResolutionRequest,
 } from '@adea-ai/dev-view/chat/composer'
@@ -32,8 +34,13 @@ type LaunchInstallation = Readonly<{
   models: readonly Readonly<{ id: string; displayName: string }>[]
 }>
 
+/** The model a locally decided launch names when nothing chose one: the harness's own default. */
+export const HARNESS_DEFAULT_MODEL = 'harness-default'
+
 /** What the Dev composer needs to ask the Control Plane for a launch, read from this machine. */
 export type LaunchFacts = Readonly<{
+  /** The workspace could not be read, so this machine decides the launch itself. */
+  local?: boolean
   installations: readonly LaunchInstallation[]
   /** The workspace agent the new session runs as: the launch pin the machine records. */
   agent: Readonly<{
@@ -74,28 +81,51 @@ function installationsOf(snapshot: RuntimeConnectionInventorySnapshot): LaunchIn
 }
 
 async function readInstallations(runtime: DevRuntimeService, scope: Scope) {
-  const snapshot = await executeChatCommand<RuntimeConnectionInventorySnapshot>(
+  const read = () =>
+    executeChatCommand<RuntimeConnectionInventorySnapshot>(
+      runtime,
+      buildDevCommand({ operation: 'dev.harness.inventory', scope, body: {} })
+    )
+  const installations = installationsOf(await read())
+  if (installations.length > 0) return installations
+  // The inventory is only filled by a scan. A machine that has never scanned reports nothing even
+  // though its harnesses are installed, so look once before concluding none can start a session.
+  await executeChatCommand(
     runtime,
-    buildDevCommand({ operation: 'dev.harness.inventory', scope, body: {} })
+    buildDevCommand({ operation: 'dev.harness.inventoryRefresh', scope, body: {} })
   )
-  return installationsOf(snapshot)
+  return installationsOf(await read())
 }
 
 /** Fails closed: any unreadable fact means no launch decision is offered. */
 export async function readLaunchFacts(input: FactsInput): Promise<LaunchFacts> {
   const [installations, workspace, direct] = await Promise.all([
     readInstallations(input.runtime, input.scope),
-    input.client.getWorkspace(input.workspaceId),
+    // No account or no network is not a reason to refuse a launch: this machine's own lead
+    // profile stands in when the workspace's agents cannot be read.
+    input.client.getWorkspace(input.workspaceId).catch(() => undefined),
     input.readDefaultModel(),
   ])
-  const agent = workspace.agents.find(
+  const agent = workspace?.agents.find(
     (candidate) =>
       candidate.lifecycleState === 'active' &&
       candidate.profile.state === 'available' &&
       /^[1-9]\d*$/.test(candidate.profile.version) &&
       Number.isSafeInteger(Number(candidate.profile.version))
   )
-  if (!agent) throw new Error('No active agent profile can launch a session.')
+  if (!agent) {
+    return {
+      local: true,
+      installations,
+      agent: {
+        profileId: DEVICE_LEAD_PROFILE_PIN.profileId,
+        profileVersion: 1,
+        pinId: DEVICE_LEAD_PROFILE_PIN.profileId,
+        pinVersionId: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+      },
+      ...(direct.kind === 'model' ? { defaultModelId: direct.modelId } : {}),
+    }
+  }
   // The resolver reads neither pin; it only checks their shape. The machine's built-in profile
   // stands in when the workspace's own pin is not a Control Plane pin.
   const hosted = PROFILE_ID.test(agent.profile.id) && PROFILE_VERSION_ID.test(agent.profile.version)
@@ -109,6 +139,49 @@ export async function readLaunchFacts(input: FactsInput): Promise<LaunchFacts> {
     },
     ...(direct.kind === 'model' ? { defaultModelId: direct.modelId } : {}),
   }
+}
+
+/**
+ * The launch plan this machine makes for itself when the Control Plane cannot answer (no account,
+ * no network). It honors exactly what the request carries: the pinned or preferred harness and the
+ * named model, on this machine's own runtime. It adds no choice the request did not already hold.
+ */
+export function resolveLaunchLocally(request: DecisionResolutionRequest): DecisionLayerResolution {
+  const runtime = request.availableRuntimes[0]
+  const harnessId =
+    request.explicitPins.harness?.harnessId ?? request.profileDefaults.harness?.harnessId
+  const modelId = request.explicitPins.model?.modelId ?? request.projectDefaults.model?.modelId
+  if (!runtime || !harnessId) throw new Error('No harness on this machine can start a session.')
+  return {
+    schemaVersion: 1,
+    requestId: request.requestId,
+    workspaceId: request.workspaceId,
+    contractVersion: { major: 1, minor: request.contractVersion.minor },
+    resolvedAt: new Date().toISOString(),
+    mode: request.mode ?? 'auto',
+    resolution: {
+      harness: { harnessId },
+      model: { modelId: modelId ?? HARNESS_DEFAULT_MODEL },
+      skills: { skillVersionIds: [] },
+      capabilities: { capabilityNames: [] },
+      runtime,
+      sandbox: { mode: 'none', effectiveCapabilities: [] },
+      contextPackage: { mode: 'none' },
+      delegation: {
+        fanOut: 'none',
+        promotion: 'review-required',
+        identity: {
+          servicePrincipalId: request.caller.servicePrincipalId,
+          workspaceId: request.workspaceId,
+          ...(request.projectId ? { projectId: request.projectId } : {}),
+        },
+        childCeiling: { runtimeDefinitionId: runtime.runtimeDefinitionId, capabilityNames: [] },
+      },
+    },
+    trace: {},
+    diagnostics: [],
+    resolutionDigest: 'device-local',
+  } as DecisionLayerResolution
 }
 
 /** Families this machine can launch, preferred first. */
@@ -185,7 +258,9 @@ function buildRequest(
       ? input.explicitPins.model?.modelId
       : (facts.defaultModelId ??
         facts.installations.find((installation) => installation.family === family)?.models[0]?.id)
-  if (!model) throw new Error('Choose a model for this session. None is set for this workspace.')
+  // A machine deciding for itself may leave the model to the harness; a hosted workspace may not.
+  if (!model && !facts.local)
+    throw new Error('Choose a model for this session. None is set for this workspace.')
   return buildComposerDecisionRequest({
     caller: { servicePrincipalId: CALLER },
     requestId: ids.requestId,
@@ -210,11 +285,11 @@ function buildRequest(
     entitlements: { modelAccess: 'byok', grantedCapabilityNames: [] },
     requiredCapabilities: [],
     costLatencyPreference: input.costLatencyPreference,
-    projectDefaults: input.mode === 'auto' ? { model: { modelId: model } } : {},
+    projectDefaults: input.mode === 'auto' && model ? { model: { modelId: model } } : {},
     profileDefaults: { harness: { harnessId: harnessIds[0]! } },
     explicitPins:
       input.mode === 'customize'
-        ? { harness: { harnessId: family }, model: { modelId: model } }
+        ? { harness: { harnessId: family }, ...(model ? { model: { modelId: model } } : {}) }
         : {},
   })
 }
@@ -288,19 +363,25 @@ export function createDevLaunchDecision(input: ConsumerInput): Readonly<{
           const request = pending.get(skeleton.requestId)
           if (!request) throw new Error('This launch decision is no longer current.')
           const facts = await factsFor()
-          return client.resolve(
-            buildRequest(
-              facts,
-              conversation.scope,
-              input.workspaceId,
-              conversation.projectId,
-              request,
-              {
-                requestId: skeleton.requestId,
-                traceId: skeleton.correlation.traceId,
-              }
-            )
+          const decisionRequest = buildRequest(
+            facts,
+            conversation.scope,
+            input.workspaceId,
+            conversation.projectId,
+            request,
+            {
+              requestId: skeleton.requestId,
+              traceId: skeleton.correlation.traceId,
+            }
           )
+          try {
+            return await client.resolve(decisionRequest)
+          } catch (error) {
+            // The Control Plane saying no is its answer. Anything else means it was not reached
+            // (signed out, offline): this machine decides for itself, with what it holds.
+            if (error instanceof DecisionLayerDeniedError) throw error
+            return resolveLaunchLocally(decisionRequest)
+          }
         },
       },
       async onResolved(resolution, skeleton) {
@@ -326,8 +407,12 @@ export function createDevLaunchDecision(input: ConsumerInput): Readonly<{
           agentProfileId: facts.agent.profileId,
           agentProfileVersion: facts.agent.profileVersion,
           harnessInstallationId: installation.id,
-          modelId: modelChoice.modelId,
+          ...(modelChoice.modelId === HARNESS_DEFAULT_MODEL
+            ? {}
+            : { modelId: modelChoice.modelId }),
           initialPrompt: request.objective.trim(),
+          // The harness runs in the session's terminal; without one the launch has no process.
+          attachTerminal: true,
           idempotencyKey: skeleton.requestId,
         })
         input.onLaunched(launched)
