@@ -292,6 +292,39 @@ describe('files/search provider', () => {
     expect(gateway.streamProtocols).toEqual(['file-bytes-v1'])
   })
 
+  test("listing the worktree root names its children without a './' prefix", async () => {
+    writeFileSync(join(fixtureRoot(), 'ROOT.md'), '# root\n')
+    mkdirSync(join(fixtureRoot(), 'rootdir'))
+    const { authority } = runtime()
+    const channel = handshakeChannel(authority)
+    const list = await execute(
+      channel,
+      authority,
+      makeCommand(
+        'dev.files.list',
+        { worktreeId: WORKTREE_ID, path: wsPath('.'), limit: 50 },
+        filesResource()
+      )
+    )
+    expect(list.ok).toBe(true)
+    if (!list.ok) return
+    const paths = list.value.items.map((item) => item.path.relativePath)
+    expect(paths).toContain('ROOT.md')
+    expect(paths).toContain('rootdir')
+    // Every returned path satisfies the runtime's own normalized-path rule, so the editor can
+    // read what the tree lists.
+    expect(paths.some((path) => path.startsWith('./'))).toBe(false)
+    for (const item of list.value.items)
+      devOperationDecoders['dev.files.stat'].reply({
+        schemaVersion: 1,
+        operation: 'dev.files.stat',
+        requestId: list.requestId,
+        ok: true,
+        value: item,
+        observedAt: list.observedAt,
+      })
+  })
+
   test('stat and list report identity, kind, and paged entries through the gate', async () => {
     mkdirSync(join(fixtureRoot(), 'tree'))
     writeFileSync(join(fixtureRoot(), 'tree', 'alpha.txt'), 'hello\n')

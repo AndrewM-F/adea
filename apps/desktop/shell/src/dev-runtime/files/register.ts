@@ -1041,7 +1041,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
           break
         }
         try {
-          const childRelative = relativePath.length === 0 ? name : `${relativePath}/${name}`
+          // '.' is the worktree root's own spelling; a child of the root is just its name (a
+          // './README.md' fails the runtime's own normalized-path rule when the editor reads it).
+          const childRelative =
+            relativePath.length === 0 || relativePath === '.' ? name : `${relativePath}/${name}`
           items.push(
             toFileEntry(worktreeId, rootIdentity, childRelative, join(absolute, name), observedAt)
           )
