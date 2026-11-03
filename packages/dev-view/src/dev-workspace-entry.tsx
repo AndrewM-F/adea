@@ -38,6 +38,7 @@ import {
 import {
   Show,
   Suspense,
+  batch,
   createEffect,
   createMemo,
   createSignal,
@@ -1022,10 +1023,16 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const [selectedLocation, setSelectedLocation] = createSignal<DevNavLocationTarget | undefined>()
   const selectSession = (projectId: string, sessionId: string | null) => {
     setSelectedLocation(undefined)
-    setRecoveryNotice('')
-    const store = workspaceStore.getState()
-    if (store.selectedDevProjectId !== projectId) store.setSelectedDevProjectId(projectId)
-    if (sessionId) store.setSelectedRuntimeSessionId(sessionId)
+    // One batch, then clear: the two store writes must not be seen one at a time (the half-applied
+    // pair resolved as a missing session and latched "That session link is no longer available"
+    // after a person picked, or just started, a session), and a person's own pick makes any earlier
+    // recovery notice stale.
+    batch(() => {
+      const store = workspaceStore.getState()
+      if (store.selectedDevProjectId !== projectId) store.setSelectedDevProjectId(projectId)
+      if (sessionId) store.setSelectedRuntimeSessionId(sessionId)
+      setRecoveryNotice('')
+    })
     props.onSelectionChange?.({ projectId, sessionId })
   }
   let openAddProjectPanel: (() => void) | undefined
