@@ -5386,3 +5386,22 @@ test.describe("Threads in Agent view lists the conversation's lead turns", () =>
     )
   })
 })
+
+test('the settings chord opens Settings from the keyboard and leaves the page responsive', async ({
+  page,
+}) => {
+  await mockWorkspace(page)
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.goto('/')
+  await expect(page.getByLabel('Adea toolbar')).toBeVisible()
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  for (const chord of ['Meta+,', 'Control+,']) {
+    await page.keyboard.press(chord)
+    await expect(settings).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(settings).toBeHidden()
+  }
+  expect(await page.evaluate(() => 1 + 1)).toBe(2)
+  expect(errors).toEqual([])
+})

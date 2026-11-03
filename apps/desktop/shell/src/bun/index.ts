@@ -10,13 +10,14 @@ import { serveDesktopClient } from '../client-assets'
 // request and enforced at the gate before any privileged dispatch.
 import { constructPartitionedWindow } from '@adea-ai/app-framework/partitioned-window'
 import { createWindowOptions } from '@adea-ai/app-framework/window-options'
-import { app, BrowserView, BrowserWindow, Utils } from 'electrobun/bun'
+import { app, ApplicationMenu, BrowserView, BrowserWindow, Utils } from 'electrobun/bun'
 import { promises as dns } from 'node:dns'
 import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs'
 import { hostname as machineName } from 'node:os'
 import { dirname, join } from 'node:path'
 import { isReleaseDesktopBuild, proxyCloudRequest, resolveCloudOrigin } from '../cloud-proxy'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
+import { installStandardApplicationMenu } from '../native-menu'
 import {
   DESKTOP_AUTH_CALLBACK_READY_EVENT,
   createDesktopAuthCallbackReceiver,
@@ -136,6 +137,14 @@ const SHELL_ORIGIN = `http://127.0.0.1:${PORT}`
 // that lands during start-up is buffered rather than dropped; the receiver is
 // attached below once the command surface and gateway exist.
 const authCallbackChannel = createDesktopAuthCallbackChannel(app)
+// macOS delivers the standard key equivalents (copy, paste, quit, hide) through
+// the application menu; without one the window has none of them.
+installStandardApplicationMenu({
+  applicationMenu: ApplicationMenu,
+  name: 'Adea',
+  platform: process.platform,
+  log: (line) => console.error(`desktop shell: ${line}`),
+})
 // The native window is created at the end of this module. A callback that
 // arrives before then still reaches the handoff; the reveal is best effort
 // once the window exists.

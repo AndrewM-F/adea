@@ -50,6 +50,13 @@ declare module 'electrobun/bun' {
   export const app: {
     on(name: 'open-url', handler: (payload: { url?: unknown }) => void): () => void
   }
+  /**
+   * The native application menu (macOS and Windows). Declared as the framework's
+   * Electrobun 2.0.5 template uses it; the shell installs roles only.
+   */
+  export const ApplicationMenu: {
+    setApplicationMenu(menu: unknown[]): void
+  }
   export const Utils: {
     showNotification(request: { title: string; body: string }): void
     /**
