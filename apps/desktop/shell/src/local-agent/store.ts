@@ -12,6 +12,7 @@ import type {
   ConversationParticipantRef,
   MessageBodyStatus,
   MessageSenderRef,
+  ProjectSummary,
   SealedMessageBody,
 } from '../../../../../packages/types/src/index'
 
@@ -69,6 +70,13 @@ export type StoredReadState = Readonly<{
 }>
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS projects (
+  workspace_id TEXT NOT NULL,
+  id TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  deleted INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (workspace_id, id)
+);
 CREATE TABLE IF NOT EXISTS channels (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,
@@ -190,6 +198,41 @@ export function openLocalAgentStore(path: string) {
 
   return {
     close: () => db.close(),
+
+    // Product metadata only. Core remains the authority for repository bindings and sessions.
+    listProjects(workspaceId: string): ProjectSummary[] {
+      return all('SELECT summary FROM projects WHERE workspace_id = ? AND deleted = 0', workspaceId)
+        .map((row) => JSON.parse(row.summary as string) as ProjectSummary)
+        .toSorted((a, b) => a.sortOrder - b.sortOrder || a.id.localeCompare(b.id))
+    },
+    project(
+      workspaceId: string,
+      id: string
+    ): { summary: ProjectSummary; deleted: boolean } | undefined {
+      const row = one(
+        'SELECT summary, deleted FROM projects WHERE workspace_id = ? AND id = ?',
+        workspaceId,
+        id
+      )
+      return row
+        ? {
+            summary: JSON.parse(row.summary as string) as ProjectSummary,
+            deleted: Boolean(row.deleted),
+          }
+        : undefined
+    },
+    insertProject(project: ProjectSummary): void {
+      db.query('INSERT INTO projects (workspace_id, id, summary) VALUES (?, ?, ?)').run(
+        project.workspaceId,
+        project.id,
+        JSON.stringify(project)
+      )
+    },
+    saveProject(project: ProjectSummary, deleted = false): void {
+      db.query(
+        'UPDATE projects SET summary = ?, deleted = ? WHERE workspace_id = ? AND id = ?'
+      ).run(JSON.stringify(project), Number(deleted), project.workspaceId, project.id)
+    },
 
     // ---- channels -------------------------------------------------------------------------
     listChannels(): StoredChannel[] {

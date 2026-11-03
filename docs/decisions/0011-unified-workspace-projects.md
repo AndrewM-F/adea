@@ -62,6 +62,13 @@ Recent (flat, most recent first). Conversations (direct and group) stay global.
 
 ### Projects are one cloud entity
 
+**Local-first amendment (2026-11-03):** an account-free desktop also owns
+workspace-scoped product project metadata locally. The local API adapter serves
+the same project summary and mutation shapes before a cloud call is attempted.
+This is metadata alongside, not a replacement for, Core's repository/session
+bindings. Existing hosted project records are not copied, reassigned or merged;
+sharing and synchronization remain separate features.
+
 Rooms are renamed to **projects** in the cloud schema, routes, events and
 types, in one migration with a short maintenance window (owner decision; no
 expand/contract shim). Project ids are stable and are the only identity the

@@ -94,6 +94,19 @@ This is not a migration of expired cloud-scoped data: existing membership expiry
 and paired-cloud binding rules remain enforced. A paired cloud scope stays on its
 existing flow. Hosted-only services are not made local by this startup change.
 
+The signed-out desktop's project metadata routes are served locally by
+`local-agent/projects.ts`. Names, icons, source kind, ordering and lifecycle are
+stored in workspace-keyed SQLite rows. Existing Core-only bindings seed missing
+metadata under their original ids; explicit metadata and tombstones are never
+overwritten. Core still owns the repository binding
+and sessions under the same project id. The native adapter admits only the
+shell's current guest/device workspace, checks local eligibility and the cleanup
+fence, and rechecks scope after asynchronous admission. A renderer registration
+alone grants nothing. Paired cloud scopes, expired device memberships and other
+workspace ids fail closed. Unknown project operations do not fall through to a
+hosted service. This does not migrate hosted project metadata, implement sharing
+or task storage, or change Core's session/harness ownership.
+
 Sign-in is an upgrade, never a gate. The shell mints a durable device-local
 identity on first boot — a guest scope triple (account, workspace, runtime
 node) of random UUIDs persisted owner-only at `dev-runtime/identity/local.json`

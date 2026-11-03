@@ -99,6 +99,7 @@ import { reconcileSupervisionAtBoot } from './boot-supervision'
 import { createAppCoreHost } from '../herdr-core'
 import { CORTANA_ADD_ON_DEFAULT_PORT, createCortanaAddOnHost } from '../cortana-add-on/host'
 import { createDeviceLocalAgent } from '../local-agent'
+import { createLocalProjectAuthorization } from '../local-agent/projects'
 import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
 import { createDeviceSyncSettings } from '../device-sync-settings'
 import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
@@ -371,6 +372,14 @@ const localAgent = createDeviceLocalAgent({
   dataDir: DATA_DIR,
   credentialStore,
   host: () => piDevice.localHost(),
+  boundProjects: () => {
+    const projects = host?.projectSession?.workspaceDeletionProjects() ?? []
+    for (const project of projects) identity.assertCommandScope(project.scope)
+    return projects
+  },
+  authorizeProjects: createLocalProjectAuthorization(identity, (workspaceId) =>
+    Boolean(workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }))
+  ),
 })
 const baseInvoke = createCommandSurface(DATA_DIR, {
   appVersion: APP_VERSION,

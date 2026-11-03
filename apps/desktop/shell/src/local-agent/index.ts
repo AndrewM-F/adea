@@ -1,11 +1,13 @@
 // Wires this machine's conversation store to its device identity and its running Pi host.
 import { join } from 'node:path'
 
+import type { Project } from '../../../../../packages/types/src/dev-runtime'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from '../pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../pi-device/local-pairing'
 import type { LocalHostTarget } from './host-session'
 import { createLocalAgent, type LocalContentScope } from './service'
+import type { LocalProjectAuthorization } from './projects'
 import { openLocalAgentStore, type LocalAgentStore } from './store'
 
 /** Where the personal workspace's conversations live on this machine. */
@@ -22,6 +24,8 @@ export function createDeviceLocalAgent(
     dataDir: string
     credentialStore: VaultKeyStore
     host: () => (LocalHostTarget & Readonly<{ ready(): boolean }>) | undefined
+    boundProjects?: () => readonly Project[]
+    authorizeProjects?: LocalProjectAuthorization
     storePath?: string
   }>
 ) {
@@ -45,5 +49,7 @@ export function createDeviceLocalAgent(
       return scope
     },
     host: options.host,
+    boundProjects: options.boundProjects,
+    authorizeProjects: options.authorizeProjects,
   })
 }

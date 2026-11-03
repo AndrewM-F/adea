@@ -27,6 +27,8 @@ import type {
 } from '../../../../../packages/types/src/index'
 import type { PiDeviceIdentity } from '../pi-device/identity'
 import type { PiDevicePairing } from '../pi-device/pairing'
+import type { Project } from '../../../../../packages/types/src/dev-runtime'
+import { localProjectRequest, type LocalProjectAuthorization } from './projects'
 import { openLocalHostSession, type LocalHostSession, type LocalHostTarget } from './host-session'
 import {
   childCancelOf,
@@ -72,6 +74,8 @@ export type LocalAgentOptions = Readonly<{
   scope: () => LocalContentScope
   /** The running Pi host, local or hosted-paired; absent while none is up. */
   host: () => (LocalHostTarget & Readonly<{ ready(): boolean }>) | undefined
+  boundProjects?: () => readonly Project[]
+  authorizeProjects?: LocalProjectAuthorization
   now?: () => Date
   fetchImpl?: typeof fetch
 }>
@@ -601,6 +605,18 @@ export function createLocalAgent(options: LocalAgentOptions) {
           },
           agents: [leadAgent(workspaceId)],
           tasks: [],
+        })
+      if (head === 'projects')
+        return localProjectRequest({
+          store,
+          workspaceId,
+          segments: segments.slice(1),
+          method,
+          body,
+          includeArchived: url.searchParams.get('includeArchived') === 'true',
+          boundProjects: options.boundProjects,
+          authorize: options.authorizeProjects,
+          now: iso,
         })
       // search: names only, like Adea's; message text is searched on the reader's own device
       if (head === 'search' && segments.length === 1 && method === 'GET') {
