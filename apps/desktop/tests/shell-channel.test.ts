@@ -1118,6 +1118,58 @@ describe('channel gateway', () => {
     ws.close()
   })
 
+  const evaluate = (EventSourceClass: unknown) => {
+    const window: Record<string, unknown> = { __ADEA_LAUNCH_BOOTSTRAP__: bootstrap() }
+    new Function('window', 'EventSource', gateway.bridgeScript())(window, EventSourceClass)
+    return window.__adeaDesktop as {
+      listen: (event: string, handler: (payload: unknown) => void) => Promise<() => void>
+    }
+  }
+
+  test('listen resolves only once the stream is connected, so work started on it is not lost', async () => {
+    let open: (() => void) | undefined
+    const Source = class {
+      onopen: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onmessage: ((message: { data: string }) => void) | null = null
+      constructor() {
+        open = () => this.onopen?.()
+      }
+      close() {}
+    }
+    const bridge = evaluate(Source)
+    let resolved = false
+    const pending = bridge
+      .listen('desktop_file_stream', () => {})
+      .then((dispose) => {
+        resolved = true
+        return dispose
+      })
+    // Let the token request finish and the stream be created, but not connect.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(open).toBeDefined()
+    await new Promise((r) => setTimeout(r, 30))
+    expect(resolved).toBe(false)
+    open!()
+    expect(typeof (await pending)).toBe('function')
+    expect(resolved).toBe(true)
+  })
+
+  test('a subscription the shell refuses rejects instead of looking connected', async () => {
+    const Source = class {
+      onopen: (() => void) | null = null
+      onerror: (() => void) | null = null
+      onmessage: ((message: { data: string }) => void) | null = null
+      constructor() {
+        setTimeout(() => this.onerror?.(), 5)
+      }
+      close() {}
+    }
+    await expect(evaluate(Source).listen('git.statusInvalidated', () => {})).rejects.toThrow(
+      'event channel refused'
+    )
+  })
+
   test('evaluated bridge script performs the handshake and signs real requests', async () => {
     const window: Record<string, unknown> = { __ADEA_LAUNCH_BOOTSTRAP__: bootstrap() }
     const eventSources: { url: string; closed: boolean }[] = []
@@ -1125,9 +1177,13 @@ describe('channel gateway', () => {
       url: string
       closed = false
       onmessage: ((message: { data: string }) => void) | null = null
+      onopen: (() => void) | null = null
+      onerror: (() => void) | null = null
       constructor(url: string) {
         this.url = url
         eventSources.push(this)
+        // The connection opens a moment after the constructor returns, as in a browser.
+        setTimeout(() => this.onopen?.(), 5)
       }
       close() {
         this.closed = true

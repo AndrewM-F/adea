@@ -252,17 +252,45 @@ export function createBridgeScript(options: {
           encodeURIComponent(opened.open.clientCredentialId) +
           '&token=' +
           encodeURIComponent(opened.minted.token)
-        var source = new EventSource(SHELL_ORIGIN + '/__adea/events?' + query)
-        source.onmessage = function (message) {
-          try {
-            handler({ payload: JSON.parse(message.data) })
-          } catch (_error) {
-            /* a malformed frame is dropped, never trusted */
+        // Resolve only once the stream is connected. The shell publishes to the subscribers it has at
+        // that moment, so a caller that starts work as soon as this resolves (a stream open asks the
+        // shell to send its first frame right away) would otherwise race the connection and lose
+        // frames: a terminal sat on "connecting" because its opened frame went nowhere.
+        return new Promise(function (resolve, reject) {
+          var source = new EventSource(SHELL_ORIGIN + '/__adea/events?' + query)
+          var connected = false
+          var timer = null
+          function dispose() {
+            source.close()
           }
-        }
-        return function () {
-          source.close()
-        }
+          source.onmessage = function (message) {
+            try {
+              handler({ payload: JSON.parse(message.data) })
+            } catch (_error) {
+              /* a malformed frame is dropped, never trusted */
+            }
+          }
+          source.onopen = function () {
+            if (connected) return
+            connected = true
+            if (timer !== null) clearTimeout(timer)
+            resolve(dispose)
+          }
+          source.onerror = function () {
+            // Before the first connection a failure means the shell refused the subscription.
+            if (connected) return
+            connected = true
+            if (timer !== null) clearTimeout(timer)
+            source.close()
+            reject(new Error('event channel refused'))
+          }
+          // A slow connection must not stall the caller for good; it proceeds as before.
+          timer = setTimeout(function () {
+            if (connected) return
+            connected = true
+            resolve(dispose)
+          }, 5000)
+        })
       })
   }
 
