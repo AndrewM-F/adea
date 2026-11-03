@@ -6,7 +6,7 @@ import { IconPickerDropdown, isShellIconKey } from '@adea-ai/ui/components/compo
 import { Input } from '@adea-ai/ui/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { createEffect, createSignal } from 'solid-js'
+import { createEffect, createSignal, Show } from 'solid-js'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'conflict' | 'error'
 
@@ -22,6 +22,36 @@ export function WorkspaceIdentitySettings(props: {
   const [name, setName] = createSignal(props.workspace.name)
   const [state, setState] = createSignal<SaveState>('idle')
   createEffect(() => setName(props.workspace.name))
+
+  // A custom accent is stored as lowercase `#rrggbb` beside the six presets. The
+  // preset swatches check nothing while one is set; the colour field and hex box
+  // below show it and take a new one.
+  const customAccent = () => {
+    const accent = props.workspace.accent
+    return accent?.startsWith('#') ? accent : undefined
+  }
+  const [customDraft, setCustomDraft] = createSignal(customAccent() ?? '')
+  const [customError, setCustomError] = createSignal<string>()
+  createEffect(() => {
+    setCustomDraft(customAccent() ?? '')
+    setCustomError(undefined)
+  })
+  const commitCustom = (raw: string) => {
+    const typed = raw.trim().toLowerCase()
+    if (!typed) {
+      setCustomDraft(customAccent() ?? '')
+      setCustomError(undefined)
+      return
+    }
+    const value = typed.startsWith('#') ? typed : `#${typed}`
+    if (!isWorkspaceAccent(value) || !value.startsWith('#')) {
+      setCustomError('Enter a color as six hex digits, like #7c3aed.')
+      return
+    }
+    setCustomError(undefined)
+    setCustomDraft(value)
+    if (value !== customAccent()) void save({ accent: value })
+  }
 
   const defaultIcon = () => (props.workspace.isPersonal ? ('home' as const) : ('box' as const))
   // The picker shows the stored icon key; an unrecognised key (or an emoji set
@@ -110,15 +140,61 @@ export function WorkspaceIdentitySettings(props: {
         />
       </SettingsRow>
       <SettingsRow label="Accent" help="Colours the app while this workspace is active.">
-        <AccentPicker
-          label="Workspace accent"
-          inheritLabel="Inherit (default)"
-          value={props.workspace.accent ?? null}
-          disabled={!editable()}
-          onValueChange={(value) =>
-            void save({ accent: value && isWorkspaceAccent(value) ? value : null })
-          }
-        />
+        <div class="flex flex-col gap-3">
+          <AccentPicker
+            label="Workspace accent"
+            inheritLabel="Inherit (default)"
+            value={props.workspace.accent ?? null}
+            disabled={!editable()}
+            onValueChange={(value) =>
+              void save({ accent: value && isWorkspaceAccent(value) ? value : null })
+            }
+          />
+          <div class="flex flex-wrap items-center gap-2" data-slot="workspace-custom-accent">
+            <Input
+              type="color"
+              aria-label="Custom accent color"
+              class="h-8 w-10 shrink-0 cursor-pointer p-1"
+              value={customDraft() || '#7c3aed'}
+              disabled={!editable()}
+              onChange={(event) => commitCustom(event.currentTarget.value)}
+            />
+            <Input
+              aria-label="Custom accent hex"
+              aria-invalid={customError() ? true : undefined}
+              aria-describedby={customError() ? 'workspace-custom-accent-error' : undefined}
+              class="w-28 font-mono"
+              placeholder="#7c3aed"
+              maxLength={7}
+              value={customDraft()}
+              disabled={!editable()}
+              onInput={(event) => setCustomDraft(event.currentTarget.value)}
+              onBlur={(event) => commitCustom(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') commitCustom(event.currentTarget.value)
+                if (event.key === 'Escape') {
+                  setCustomDraft(customAccent() ?? '')
+                  setCustomError(undefined)
+                }
+              }}
+            />
+            <Text variant="caption" tone="muted">
+              Custom color
+            </Text>
+          </div>
+          <Show when={customError()}>
+            {(message) => (
+              <Text
+                variant="caption"
+                role="alert"
+                id="workspace-custom-accent-error"
+                class="text-destructive"
+              >
+                {message()}
+              </Text>
+            )}
+          </Show>
+        </div>
       </SettingsRow>
       <SettingsRow label="Virtual world" help="The world the Virtual view opens in.">
         <ToggleGroup

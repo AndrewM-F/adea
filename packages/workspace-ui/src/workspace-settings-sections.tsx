@@ -13,7 +13,7 @@ import {
   UserRound,
 } from 'lucide-solid'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import type { JSX } from 'solid-js'
+import { Show, type JSX } from 'solid-js'
 
 import {
   isWorkspaceScopedSection,
@@ -55,16 +55,19 @@ const sectionDescriptions: Record<
   workspaces: 'Pick the workspace you are working in, add another, or open one to customize it.',
 }
 
-/** What each workspace-scoped settings section says about itself. */
+/**
+ * What a workspace-scoped settings section says about itself above its panel.
+ * General and Connections say nothing: the workspace box pinned at the top of
+ * the panel and the rows below already do. Memory keeps its line because it
+ * states the rule that nothing becomes memory until the person accepts it.
+ */
 export function workspaceSectionDescription(
   section: WorkspaceSettingsSection,
   workspaceName: string
-): string {
-  return {
-    general: 'How this workspace looks and where it opens.',
-    memory: `Notes for agents working in ${workspaceName}. Nothing becomes memory until you accept it.`,
-    connections: 'Where agents run and how they sign in.',
-  }[section]
+): string | undefined {
+  return section === 'memory'
+    ? `Notes for agents working in ${workspaceName}. Nothing becomes memory until you accept it.`
+    : undefined
 }
 
 /**
@@ -82,6 +85,8 @@ export function workspaceSettingsSections(options: {
   workspaceName(): string
   render(section: SettingsSection): JSX.Element
 }): ApplicationSettingsSection[] {
+  const describe = (section: keyof typeof workspaceScopedSettingsSections) =>
+    workspaceSectionDescription(workspaceScopedSettingsSections[section], options.workspaceName())
   return settingsSections.map((section) => {
     const Icon = sectionIcons[section]
     const base = {
@@ -100,12 +105,7 @@ export function workspaceSettingsSections(options: {
       ...base,
       render: () => (
         <>
-          <Text tone="muted">
-            {workspaceSectionDescription(
-              workspaceScopedSettingsSections[section],
-              options.workspaceName()
-            )}
-          </Text>
+          <Show when={describe(section)}>{(text) => <Text tone="muted">{text()}</Text>}</Show>
           {options.render(section)}
         </>
       ),

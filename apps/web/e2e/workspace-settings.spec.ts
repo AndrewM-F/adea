@@ -440,6 +440,26 @@ test('General saves workspace identity changes as they are made', async ({ page 
       JSON.parse((await page.locator('#harness-root').getAttribute('data-workspace')) ?? '{}')
     )
     .toMatchObject({ accent: null, version: 5 })
+
+  // A custom colour: a hex typed into the box saves as lowercase #rrggbb, no preset
+  // stays checked, and a malformed value is refused with a reason and saves nothing.
+  const hex = panel.getByRole('textbox', { name: 'Custom accent hex' })
+  await hex.fill('#3A7BD5')
+  await hex.press('Enter')
+  await expect
+    .poll(async () =>
+      JSON.parse((await page.locator('#harness-root').getAttribute('data-workspace')) ?? '{}')
+    )
+    .toMatchObject({ accent: '#3a7bd5', version: 6 })
+  await expect(accent.getByRole('radio', { checked: true })).toHaveCount(0)
+  await hex.fill('blue')
+  await hex.press('Enter')
+  await expect(panel.getByRole('alert')).toContainText('six hex digits')
+  await expect
+    .poll(async () =>
+      JSON.parse((await page.locator('#harness-root').getAttribute('data-workspace')) ?? '{}')
+    )
+    .toMatchObject({ accent: '#3a7bd5', version: 6 })
   expect(errors).toEqual([])
 })
 
@@ -709,11 +729,21 @@ test('opening another workspace settings section resets its panel scroll positio
   await dialog.getByRole('tab', { name: 'General', exact: true }).click()
   await expect(settingsPanel(page, 'General')).toBeVisible()
   await expect.poll(() => scrollport.evaluate((element) => element.scrollTop)).toBe(0)
-  // The panel opens at its top: its opening description is in view.
+  // The panel opens at its top with the workspace box first; the generic line that
+  // used to precede it is gone, and the box stays pinned while the panel scrolls.
   await expect(
-    settingsPanel(page, 'General').getByText('How this workspace looks and where it opens.', {
-      exact: true,
-    })
-  ).toBeInViewport({ ratio: 0.99 })
+    settingsPanel(page, 'General').getByText('How this workspace looks and where it opens.')
+  ).toHaveCount(0)
+  const target = dialog.locator('[data-slot="settings-workspace-target"]')
+  await expect(target).toBeInViewport({ ratio: 0.99 })
+  await scrollport.evaluate((element) => {
+    element.scrollTop = element.scrollHeight
+  })
+  await expect(target).toBeInViewport({ ratio: 0.99 })
+  const pinned = await target.evaluate((element) => {
+    const panels = element.closest('[data-slot="settings-layout-panels"]')!
+    return element.getBoundingClientRect().top - panels.getBoundingClientRect().top
+  })
+  expect(pinned).toBeLessThan(24)
   expect(errors).toEqual([])
 })

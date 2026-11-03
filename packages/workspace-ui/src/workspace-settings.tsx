@@ -52,24 +52,32 @@ const AppearancePanel = lazy(() =>
 /** Names the workspace a workspace-scoped section is configuring, with a way to pick another. */
 function WorkspaceTarget(props: { workspace: WorkspaceSummary; onChange: () => void }) {
   return (
+    // Pinned to the top of the scrolling settings panel so the workspace being
+    // edited stays in view. The band is opaque and bleeds through the panel's
+    // padding (1rem), so scrolled rows never show around or above the box.
     <div
-      class="flex items-center gap-3 rounded-lg border border-border bg-muted/40 px-3 py-2"
-      data-slot="settings-workspace-target"
+      class="sticky -top-4 z-10 -mx-4 -mt-4 bg-background px-4 pb-3 pt-4"
+      data-slot="settings-workspace-target-band"
     >
-      <WorkspaceIdentityMark
-        accent={props.workspace.accent}
-        logo={props.workspace.logo}
-        name={props.workspace.name}
-        size="sm"
-      />
-      <span class="min-w-0 flex-1 truncate">
-        <Text as="span" variant="label">
-          Settings for {props.workspace.name}
-        </Text>
-      </span>
-      <Button type="button" variant="outline" size="sm" onClick={() => props.onChange()}>
-        Change workspace
-      </Button>
+      <div
+        class="flex items-center gap-3 rounded-lg border border-border bg-muted px-3 py-2"
+        data-slot="settings-workspace-target"
+      >
+        <WorkspaceIdentityMark
+          accent={props.workspace.accent}
+          logo={props.workspace.logo}
+          name={props.workspace.name}
+          size="sm"
+        />
+        <span class="min-w-0 flex-1 truncate">
+          <Text as="span" variant="label">
+            Settings for {props.workspace.name}
+          </Text>
+        </span>
+        <Button type="button" variant="outline" size="sm" onClick={() => props.onChange()}>
+          Change workspace
+        </Button>
+      </div>
     </div>
   )
 }
