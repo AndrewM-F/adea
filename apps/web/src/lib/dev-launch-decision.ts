@@ -13,12 +13,20 @@ import {
 import type { ChatConversation, ChatConversationModel } from '@adea-ai/dev-view/chat/model'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { harnessOrder } from '@adea-ai/workspace-ui/harness-order'
 import type { CostLatencyPreference } from '@adea-ai/workspace-ui/lead-model-ranking'
 import type { RuntimeConnectionInventorySnapshot, Scope } from '@adea-ai/types/dev-runtime'
 import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
 
-/** The families a machine can launch, in the order Auto prefers them (managed Pi first). */
+/**
+ * The families a machine can launch. Auto prefers them in the order the person arranged in
+ * Settings › Connections, which starts as managed Pi first.
+ */
 const FAMILY_ORDER = ['pi', 'claude-code', 'codex', 'opencode'] as const
+/** The launchable families in the person's order; any family the order lacks follows in the default. */
+function preferredFamilies(): string[] {
+  return harnessOrder.order().filter((family) => FAMILY_ORDER.some((known) => known === family))
+}
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const PROFILE_ID = /^prf_[0-9A-HJKMNP-TV-Z]{26}$/
 const PROFILE_VERSION_ID = /^pfv_[0-9A-HJKMNP-TV-Z]{26}$/
@@ -106,7 +114,7 @@ export async function readInstallations(runtime: DevRuntimeService, scope: Scope
 export function preferredInstallation(
   installations: readonly LaunchInstallation[]
 ): LaunchInstallation | undefined {
-  for (const family of FAMILY_ORDER) {
+  for (const family of preferredFamilies()) {
     const found = installations.find((installation) => installation.family === family)
     if (found) return found
   }
@@ -204,7 +212,7 @@ function resolveLaunchLocally(request: DecisionResolutionRequest): DecisionLayer
 
 /** Families this machine can launch, preferred first. */
 function launchableFamilies(facts: LaunchFacts): string[] {
-  return FAMILY_ORDER.filter((family) =>
+  return preferredFamilies().filter((family) =>
     facts.installations.some((installation) => installation.family === family)
   )
 }

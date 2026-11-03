@@ -78,7 +78,7 @@ export function RelaySessionPanel(props: {
         {(code) => (
           <SettingsRow
             label="This browser's code"
-            description="Your main machine shows the same code when it asks you to approve."
+            help="Your main machine shows the same code when it asks you to approve."
           >
             <Badge variant="outline">
               <span class="font-mono">{code()}</span>
@@ -116,7 +116,7 @@ export function RelaySessionPanel(props: {
         {(current) => (
           <SettingsRow
             label="Main machine's code"
-            description="Confirm only if this matches the code on your main machine."
+            help="Confirm only if this matches the code on your main machine."
           >
             <div class="flex flex-wrap items-center gap-2">
               <Badge variant="outline">

@@ -19,7 +19,12 @@ import { ThemeProvider } from '@adea-ai/app-framework/appearance-host'
 import { AgentHqQueryProvider } from '@adea-ai/data/provider'
 import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
-import type { TranscriptionProvider, WorkspacePreferences } from '@adea-ai/workspace-ui/platform'
+import type { HarnessAccountProfile, WorkspaceConnections } from '@adea-ai/types/dev-runtime'
+import type {
+  TranscriptionProvider,
+  WorkspaceConnectionsService,
+  WorkspacePreferences,
+} from '@adea-ai/workspace-ui/platform'
 import {
   createDesktopSettingsProvider,
   desktopDeviceSyncService,
@@ -388,6 +393,9 @@ function Harness() {
       : { onUpdateWorkspace: updateWorkspace }),
     permissionsService: missingDesktopBridge ? desktopMacPermissionsService : undefined,
     services: {
+      ...(document.querySelector('#harness-root')?.hasAttribute('data-connections')
+        ? { connections: connectionsFixture() }
+        : {}),
       ...(missingDesktopBridge
         ? { privateContent: localContentAuthority, deviceSync: desktopDeviceSyncService }
         : {}),
@@ -491,3 +499,70 @@ render(
     ),
   document.querySelector('#harness-root')!
 )
+
+/** A device that has three harnesses installed, one saved Claude account and no git credentials. */
+function connectionsFixture(): WorkspaceConnectionsService {
+  const scope = {
+    accountId: '00000000-0000-4000-8000-000000000001',
+    workspaceId: '00000000-0000-4000-8000-00000000000a',
+    runtimeNodeId: '00000000-0000-4000-8000-000000000003',
+  }
+  let profiles: HarnessAccountProfile[] = [
+    {
+      id: '00000000-0000-4000-8000-0000000000d1',
+      harnessId: 'claude-code',
+      label: 'Work',
+      credentialRefId: '00000000-0000-4000-8000-0000000000c4',
+      version: 1,
+    },
+  ]
+  let connections: WorkspaceConnections = {
+    scope,
+    gitHosting: [],
+    harnessAccounts: [],
+    version: 1,
+    availableHarnesses: [
+      { harnessId: 'pi', displayName: 'Pi', accountHosts: ['api.anthropic.com'] },
+      { harnessId: 'claude-code', displayName: 'Claude Code', accountHosts: ['api.anthropic.com'] },
+      { harnessId: 'codex', displayName: 'Codex', accountHosts: ['api.openai.com'] },
+    ],
+  }
+  return {
+    load: async () => ({
+      connections,
+      profiles,
+      credentialRefs: [
+        {
+          id: '00000000-0000-4000-8000-0000000000c4',
+          scope,
+          label: 'Anthropic key',
+          host: 'api.anthropic.com',
+          kind: 'other',
+          state: 'ready',
+          version: 1,
+        },
+      ],
+    }),
+    setGitHosting: async () => connections,
+    setHarnessAccount: async (input) => {
+      connections = {
+        ...connections,
+        harnessAccounts: [
+          ...connections.harnessAccounts.filter((entry) => entry.harnessId !== input.harnessId),
+          ...(input.profileId ? [{ harnessId: input.harnessId, profileId: input.profileId }] : []),
+        ],
+        version: connections.version + 1,
+      }
+      return connections
+    },
+    createAccountProfile: async (input) => {
+      const profile = {
+        id: `00000000-0000-4000-8000-0000000000${(profiles.length + 20).toString(16)}`,
+        ...input,
+        version: 1,
+      }
+      profiles = [...profiles, profile]
+      return profile
+    },
+  }
+}

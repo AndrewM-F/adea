@@ -82,7 +82,6 @@ describe('workspace connections view model', () => {
       { value: DEVICE_DEFAULT_VALUE, label: 'Use device default' },
       { value: GITHUB_REF, label: 'github.com key' },
     ])
-    expect(github.detail).toContain('device default')
   })
 
   test('a binding to an unusable ref still renders, disabled, instead of vanishing', () => {
@@ -96,7 +95,6 @@ describe('workspace connections view model', () => {
       label: 'old token (revoked)',
       disabled: true,
     })
-    expect(github.detail).toContain('old token')
   })
 
   test('harness rows list profiles and the provider keys an account may name', () => {
@@ -108,7 +106,6 @@ describe('workspace connections view model', () => {
     expect(pi!.accountCredentials).toEqual([
       { value: ANTHROPIC_REF, label: 'api.anthropic.com key · api.anthropic.com' },
     ])
-    expect(pi!.detail).toContain('Work')
   })
 
   test('notices are typed and unavailable codes are recognized', () => {

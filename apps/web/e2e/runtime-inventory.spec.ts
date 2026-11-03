@@ -147,7 +147,7 @@ for (const theme of ['light', 'dark'] as const)
   }
 
 for (const [mode, text] of [
-  ['empty', 'No execution hosts are registered in this workspace.'],
+  ['empty', 'No machines yet.'],
   ['forbidden', 'Only workspace owners and admins can inspect execution hosts.'],
   [
     'unavailable',

@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
+import { harnessOrder } from '@adea-ai/workspace-ui/harness-order'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import {
   createDevLaunchDecision,
@@ -482,4 +483,22 @@ test('a machine on its own profile starts a conversation on the first launchable
   expect(preferredInstallation([opencode, claude])?.id).toBe('c')
   expect(preferredInstallation([opencode])?.id).toBe('o')
   expect(preferredInstallation([])).toBeUndefined()
+})
+
+test('the harness the person put first in Settings starts new sessions, and the list follows that order', () => {
+  const claude = { id: 'c', family: 'claude-code', name: 'Claude', models: [] }
+  const codex = { id: 'x', family: 'codex', name: 'Codex', models: [] }
+  const original = harnessOrder.order()
+  try {
+    harnessOrder.makeDefault('codex')
+    expect(preferredInstallation([claude, codex])?.id).toBe('x')
+    const custom = launchCustomization(
+      { ...facts(), installations: [claude, codex] },
+      {},
+      { harness() {}, model() {} }
+    )
+    expect(custom.harnessOptions.map((option) => option.id)).toEqual(['codex', 'claude-code'])
+  } finally {
+    harnessOrder.makeDefault(original[0]!)
+  }
 })

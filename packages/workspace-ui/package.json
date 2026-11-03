@@ -139,6 +139,20 @@
       "import": "./dist/workspace-settings.js",
       "default": "./dist/workspace-settings.js"
     },
+    "./harness-order": {
+      "types": "./dist/harness-order.d.ts",
+      "solid": "./src/harness-order.ts",
+      "development": "./src/harness-order.ts",
+      "import": "./dist/harness-order.js",
+      "default": "./dist/harness-order.js"
+    },
+    "./harness-mark": {
+      "types": "./dist/harness-mark.d.ts",
+      "solid": "./src/harness-mark.tsx",
+      "development": "./src/harness-mark.tsx",
+      "import": "./dist/harness-mark.js",
+      "default": "./dist/harness-mark.js"
+    },
     "./device-local-workspace": {
       "types": "./dist/device-local-workspace.d.ts",
       "solid": "./src/device-local-workspace.ts",

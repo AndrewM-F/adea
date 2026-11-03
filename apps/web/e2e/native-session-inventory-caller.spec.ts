@@ -8,9 +8,7 @@ for (const registered of [false, true]) {
     const fixture = `/test/native-session-inventory-caller.html?registered=${registered}`
     await page.goto(fixture)
     if (!registered) {
-      await expect(
-        page.getByText('No execution hosts are registered in this workspace.')
-      ).toBeVisible()
+      await expect(page.getByText('No machines yet.')).toBeVisible()
     } else {
       await expect(page.getByText('Registered desktop', { exact: true })).toBeVisible()
       await page.getByRole('button', { name: 'View runtimes on Registered desktop' }).click()

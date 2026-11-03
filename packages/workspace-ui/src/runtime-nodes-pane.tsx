@@ -49,9 +49,9 @@ export default function RuntimeNodesPane(props: {
         when={scope()}
         keyed
         fallback={
-          <SettingsSection title="Execution hosts" help={HELP}>
+          <SettingsSection title="Machines" help={HELP}>
             <EmptyDescription role="status">
-              Execution hosts are unavailable in this view.
+              Machines are unavailable in this view.
             </EmptyDescription>
           </SettingsSection>
         }
@@ -78,8 +78,10 @@ function RuntimeNodesContent(props: { client: AgentHqApiClient; workspaceId: str
   return (
     <>
       <RelaySessionPanel client={props.client} workspaceId={props.workspaceId} />
-      <SettingsSection title="Execution hosts" help={HELP} bodyLayout="content">
-        <div class="flex flex-wrap items-center gap-2">
+      <SettingsSection
+        title="Machines"
+        help={HELP}
+        action={
           <Button
             size="sm"
             variant="outline"
@@ -91,9 +93,10 @@ function RuntimeNodesContent(props: { client: AgentHqApiClient; workspaceId: str
           >
             Refresh hosts
           </Button>
-        </div>
+        }
+      >
         <Show when={nodes.isFetching}>
-          <EmptyDescription role="status">Loading execution hosts…</EmptyDescription>
+          <EmptyDescription role="status">Loading…</EmptyDescription>
         </Show>
         <Show when={nodes.isError}>
           <EmptyDescription role="status">
@@ -104,9 +107,7 @@ function RuntimeNodesContent(props: { client: AgentHqApiClient; workspaceId: str
           {(page) => (
             <>
               <Show when={page().nodes.length === 0}>
-                <EmptyDescription role="status">
-                  No execution hosts are registered in this workspace.
-                </EmptyDescription>
+                <EmptyDescription role="status">No machines yet.</EmptyDescription>
               </Show>
               <For each={page().nodes}>
                 {(node) => (

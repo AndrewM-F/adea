@@ -337,7 +337,8 @@ async function openWorkspaceSettingsHarness(
   page: Page,
   section: string,
   readOnly = false,
-  deviceLocal = false
+  deviceLocal = false,
+  connections = false
 ): Promise<Error[]> {
   const path = '/__workspace-settings'
   const errors: Error[] = []
@@ -353,6 +354,10 @@ async function openWorkspaceSettingsHarness(
     await page
       .locator('#harness-root')
       .evaluate((element) => element.setAttribute('data-read-only', ''))
+  if (connections)
+    await page
+      .locator('#harness-root')
+      .evaluate((element) => element.setAttribute('data-connections', ''))
   if (deviceLocal)
     await page.locator('#harness-root').evaluate((element) => {
       element.setAttribute('data-device-local', '')
@@ -797,5 +802,73 @@ test('opening another workspace settings section resets its panel scroll positio
     return element.getBoundingClientRect().top - panels.getBoundingClientRect().top
   })
   expect(pinned).toBeLessThan(24)
+  expect(errors).toEqual([])
+})
+
+test('harness accounts list the installed harnesses, reorder them and make one the default', async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.removeItem('adea:harness-order:v1'))
+  const errors = await openWorkspaceSettingsHarness(page, 'connections', false, false, true)
+  const panel = settingsPanel(page, 'Connections')
+  const list = panel.getByRole('list', { name: 'Harnesses' })
+  const rows = list.getByRole('listitem')
+  await expect(rows).toHaveCount(3)
+  // The installed harnesses come from the device; Pi leads until the person reorders them.
+  await expect(rows.nth(0)).toContainText('Pi')
+  await expect(rows.nth(0)).toContainText('Default')
+  await expect(rows.nth(1)).toContainText('Claude Code')
+  await expect(rows.nth(1).locator('[data-harness-mark="claude-code"]')).toBeVisible()
+  await expect(rows.nth(0).getByRole('button', { name: /^Make .* the default$/ })).toHaveCount(0)
+
+  // Make default lifts a row to the top and moves the badge.
+  await rows.nth(2).getByRole('button', { name: 'Make Codex the default' }).click()
+  await expect(rows.nth(0)).toContainText('Codex')
+  await expect(rows.nth(0)).toContainText('Default')
+  await expect(list.getByText('Default', { exact: true })).toHaveCount(1)
+
+  // The arrow keys on a row's handle move it one place.
+  const handle = list.getByRole('button', { name: 'Reorder Pi' })
+  await handle.focus()
+  await page.keyboard.press('ArrowUp')
+  await expect(rows.nth(0)).toContainText('Pi')
+  await expect(
+    panel.getByRole('status').filter({ hasText: 'Pi moved to position 1 of 3' })
+  ).toBeAttached()
+  await expect(list.getByRole('button', { name: 'Reorder Pi' })).toBeFocused()
+
+  // Dragging a row onto another drops it before that one.
+  await list
+    .getByRole('button', { name: 'Reorder Claude Code' })
+    .dragTo(rows.nth(0), { targetPosition: { x: 40, y: 8 } })
+  await expect(rows.nth(0)).toContainText('Claude Code')
+
+  // The order is kept on the device.
+  const stored = await page.evaluate(() => localStorage.getItem('adea:harness-order:v1'))
+  expect(JSON.parse(stored!)[0]).toBe('claude-code')
+  await page.reload()
+  await page
+    .evaluate(
+      async (url) => {
+        await import(url)
+      },
+      '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/workspace-settings-harness-app.tsx')
+    )
+    .catch(() => undefined)
+  expect(errors).toEqual([])
+})
+
+test('a harness account is picked from its row and saved for the workspace', async ({ page }) => {
+  const errors = await openWorkspaceSettingsHarness(page, 'connections', false, false, true)
+  const panel = settingsPanel(page, 'Connections')
+  const account = panel.getByRole('combobox', { name: 'Account for Claude Code' })
+  await expect(account).toHaveValue('')
+  await account.selectOption({ label: 'Work' })
+  await expect(
+    panel.getByRole('status').filter({ hasText: 'now uses the selected account' })
+  ).toBeVisible()
+  await expect(account).toHaveValue('00000000-0000-4000-8000-0000000000d1')
+  // The page says almost nothing: no sentence repeats under each row.
+  await expect(panel.getByText('uses this device’s own sign-in')).toHaveCount(0)
   expect(errors).toEqual([])
 })

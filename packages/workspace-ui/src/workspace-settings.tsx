@@ -4,9 +4,10 @@ import { MusicToggle } from '@adea-ai/audio'
 import { AppIconSetting } from './app-icon-picker'
 import { createPreferenceSaver } from './preference-saver'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
-import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
+import { SettingsRow, SettingsSection as Section } from '@adea-ai/ui/components/composites/settings'
+import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
-import { Bell, EyeOff } from 'lucide-solid'
+import { Bell } from 'lucide-solid'
 import { createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js'
 
 import { CapabilityList } from './capability-card'
@@ -91,8 +92,17 @@ function WorkspaceDirectory(props: {
   onSwitch?: (workspace: WorkspaceSummary) => void | Promise<unknown>
 }) {
   return (
-    <>
-      <ul class="flex flex-col gap-2" aria-label="Workspaces">
+    <Section
+      title="Workspaces"
+      action={
+        <Show when={props.onCreate}>
+          <Button type="button" size="sm" onClick={() => props.onCreate?.()}>
+            New workspace
+          </Button>
+        </Show>
+      }
+    >
+      <ul class="divide-y divide-border" aria-label="Workspaces">
         <For each={props.workspaces}>
           {(workspace) => (
             <li data-workspace-id={workspace.id}>
@@ -138,12 +148,7 @@ function WorkspaceDirectory(props: {
           )}
         </For>
       </ul>
-      <Show when={props.onCreate}>
-        <Button type="button" onClick={() => props.onCreate?.()}>
-          New workspace
-        </Button>
-      </Show>
-    </>
+    </Section>
   )
 }
 
@@ -288,215 +293,255 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
   return (
     <>
       <Show when={props.section === 'account'}>
-        <SettingsRow
-          label={props.accountAuthenticated ? props.accountLabel : 'Guest workspace'}
-          description={
-            props.accountAuthenticated
-              ? 'This workspace is saved to your account.'
-              : 'Sign in when you want to keep this workspace across devices.'
-          }
-        >
-          <Button
-            type="button"
-            disabled={props.busy}
-            onClick={props.accountAuthenticated ? props.onSignOut : props.onSignIn}
+        <Section title="Account">
+          <SettingsRow
+            label={props.accountAuthenticated ? props.accountLabel : 'Guest workspace'}
+            description={
+              props.accountAuthenticated
+                ? 'Saved to your account.'
+                : 'Sign in to keep this workspace across devices.'
+            }
           >
-            {props.accountAuthenticated ? 'Sign out' : 'Sign in'}
-          </Button>
-        </SettingsRow>
-        <SettingsRow
-          label={props.services?.app?.name ?? 'Adea'}
-          description={`${props.services?.app?.platform === 'desktop' ? 'Desktop application' : 'Web application'}${props.services?.app?.version ? ` · v${props.services.app.version}` : ''}`}
-        />
-        <Show when={props.services?.settings && props.services.appIcon}>
-          {(appIcon) => (
-            <AppIconSetting
-              value={preferences().appIcon}
-              save={saveAppIcon}
-              apply={appIcon().apply}
-            />
-          )}
-        </Show>
-        <SettingsRow
-          label="Virtual preview"
-          description="The 3D preview is display-only; it does not change workspace state."
-        >
-          <a href="/?view=virtual">Open preview</a>
-        </SettingsRow>
+            <Button
+              type="button"
+              disabled={props.busy}
+              onClick={props.accountAuthenticated ? props.onSignOut : props.onSignIn}
+            >
+              {props.accountAuthenticated ? 'Sign out' : 'Sign in'}
+            </Button>
+          </SettingsRow>
+        </Section>
+        <Section title="App">
+          <SettingsRow
+            label={props.services?.app?.name ?? 'Adea'}
+            description={`${props.services?.app?.platform === 'desktop' ? 'Desktop' : 'Web'}${props.services?.app?.version ? ` · v${props.services.app.version}` : ''}`}
+          />
+          <Show when={props.services?.settings && props.services.appIcon}>
+            {(appIcon) => (
+              <AppIconSetting
+                value={preferences().appIcon}
+                save={saveAppIcon}
+                apply={appIcon().apply}
+              />
+            )}
+          </Show>
+          <SettingsRow
+            label="Virtual preview"
+            help="A display-only 3D preview. It does not change workspace state."
+          >
+            <a href="/?view=virtual">Open preview</a>
+          </SettingsRow>
+        </Section>
       </Show>
       <Show when={props.section === 'agents'}>
-        <SettingsRow
-          label="Session UI"
-          description="How Dev view opens an agent session on this device: the harness in its terminal, or the same session as a chat. Any session can flip from its pane."
-        >
-          <ToggleGroup
-            aria-label="Session UI"
-            value={sessionSurfacePreferences().defaultSurface}
-            onChange={(value: string | null) => {
-              if (value === 'terminal' || value === 'chat') setDefaultSessionSurface(value)
-            }}
+        <Section title="Sessions">
+          <SettingsRow
+            label="Open sessions as"
+            help="How Dev view opens an agent session on this device: the harness in its terminal, or the same session as a chat. Any session can flip from its pane."
           >
-            <ToggleGroupItem value="terminal">Terminal</ToggleGroupItem>
-            <ToggleGroupItem value="chat">Chat</ToggleGroupItem>
-          </ToggleGroup>
-        </SettingsRow>
-        <For each={topAgentRows()}>
-          {(entry) => (
-            <SettingsRow
-              label={entry.item().name}
-              description={`${entry.item().profile.id} · v${entry.item().profile.version} · ${entry.item().lifecycleState.replace('_', ' ')}`}
-            />
-          )}
-        </For>
-        <Button
-          type="button"
-          onClick={() => {
-            props.onClose()
-            props.onOpenAgents()
-          }}
+            <ToggleGroup
+              aria-label="Session UI"
+              value={sessionSurfacePreferences().defaultSurface}
+              onChange={(value: string | null) => {
+                if (value === 'terminal' || value === 'chat') setDefaultSessionSurface(value)
+              }}
+            >
+              <ToggleGroupItem value="terminal">Terminal</ToggleGroupItem>
+              <ToggleGroupItem value="chat">Chat</ToggleGroupItem>
+            </ToggleGroup>
+          </SettingsRow>
+          <SettingsRow
+            label="Harnesses and accounts"
+            help="The harnesses installed on this machine, their order and the account each one uses."
+          >
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => props.onSelectSection('workspace-connections')}
+            >
+              Open Connections
+            </Button>
+          </SettingsRow>
+        </Section>
+        <Section
+          title="Your agents"
+          action={
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                props.onClose()
+                props.onOpenAgents()
+              }}
+            >
+              Customize Agents
+            </Button>
+          }
         >
-          Customize Agents
-        </Button>
+          <Show
+            when={props.agents.length}
+            fallback={<EmptyDescription>No agents yet.</EmptyDescription>}
+          >
+            <For each={topAgentRows()}>
+              {(entry) => (
+                <SettingsRow
+                  label={entry.item().name}
+                  description={entry.item().lifecycleState.replace('_', ' ')}
+                  help={`${entry.item().profile.id} · v${entry.item().profile.version}`}
+                />
+              )}
+            </For>
+          </Show>
+        </Section>
       </Show>
       <Show when={props.section === 'input-notifications'}>
-        <SettingsRow
-          label="Composer dictation"
-          description={
-            props.services?.transcription
-              ? `Uses ${props.services.transcription.label}; text stays editable and is never auto-sent.`
-              : 'Install Adea Desktop to use system dictation.'
-          }
-        >
-          <Button
-            type="button"
-            disabled={!props.services?.transcription || permissionBusy()}
-            aria-busy={permissionBusy()}
-            onClick={() => void checkMicrophone()}
-          >
-            {permissionState() === 'idle' ? 'Check microphone' : permissionState()}
-          </Button>
-        </SettingsRow>
-        <Show when={permissionError()}>
-          <Alert variant="destructive" class="mt-4">
-            <AlertDescription>{permissionError()}</AlertDescription>
-          </Alert>
-        </Show>
-        <SettingsRow
-          label="Dictation language"
-          description="Leave blank to follow the operating-system language."
-        >
-          <Input
-            aria-label="Dictation language"
-            value={preferences().dictationLocale}
-            placeholder="System default"
-            maxLength={35}
-            onInput={(event) =>
-              setPreferences({
-                ...preferences(),
-                dictationLocale: event.currentTarget.value,
-              })
+        <Section title="Dictation">
+          <SettingsRow
+            label="Composer dictation"
+            description={
+              props.services?.transcription
+                ? props.services.transcription.label
+                : 'Install Adea Desktop to use system dictation.'
             }
-            onBlur={() => void save(preferences())}
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Workspace soundtrack"
-          description="Optional local audio. It sits with input and notifications, not appearance."
-        >
-          <MusicToggle />
-        </SettingsRow>
-        <For
-          each={
-            [
-              { key: 'notifyMentions', label: 'Mention notifications' },
-              { key: 'notifyTasks', label: 'Task notifications' },
-            ] as const
-          }
-        >
-          {(notification) => (
-            <SettingsRow
-              label={notification.label}
-              description="Saved on this device. Notifications are not delivered yet, so this has no effect for now."
+            help="Dictated text stays editable and is never sent automatically."
+          >
+            <Button
+              type="button"
+              disabled={!props.services?.transcription || permissionBusy()}
+              aria-busy={permissionBusy()}
+              onClick={() => void checkMicrophone()}
             >
-              <Switch
-                checked={preferences()[notification.key]}
-                onChange={() => toggle(notification.key)}
-                aria-label={notification.label}
-                children={false}
-              />
-            </SettingsRow>
-          )}
-        </For>
-        <Alert role="note" class="mt-4" icon={<Bell aria-hidden="true" />}>
+              {permissionState() === 'idle' ? 'Check microphone' : permissionState()}
+            </Button>
+          </SettingsRow>
+          <Show when={permissionError()}>
+            <Alert variant="destructive" class="m-4">
+              <AlertDescription>{permissionError()}</AlertDescription>
+            </Alert>
+          </Show>
+          <SettingsRow
+            label="Dictation language"
+            help="Leave blank to follow the operating-system language."
+          >
+            <Input
+              aria-label="Dictation language"
+              value={preferences().dictationLocale}
+              placeholder="System default"
+              maxLength={35}
+              onInput={(event) =>
+                setPreferences({
+                  ...preferences(),
+                  dictationLocale: event.currentTarget.value,
+                })
+              }
+              onBlur={() => void save(preferences())}
+            />
+          </SettingsRow>
+        </Section>
+        <Section title="Notifications" help="Saved on this device.">
+          <For
+            each={
+              [
+                { key: 'notifyMentions', label: 'Mention notifications' },
+                { key: 'notifyTasks', label: 'Task notifications' },
+              ] as const
+            }
+          >
+            {(notification) => (
+              <SettingsRow label={notification.label}>
+                <Switch
+                  checked={preferences()[notification.key]}
+                  onChange={() => toggle(notification.key)}
+                  aria-label={notification.label}
+                  children={false}
+                />
+              </SettingsRow>
+            )}
+          </For>
+        </Section>
+        <Alert role="note" icon={<Bell aria-hidden="true" />}>
           <AlertDescription>
             Notifications are not delivered yet. Your choices are saved and will apply when they
             are.
           </AlertDescription>
         </Alert>
+        <Section title="Sound">
+          <SettingsRow
+            label="Workspace soundtrack"
+            help="Optional local audio. It lives here, not under appearance."
+          >
+            <MusicToggle />
+          </SettingsRow>
+        </Section>
       </Show>
       <Show when={props.section === 'privacy-data'}>
-        <SettingsRow
-          label="Local/private content"
-          description={
-            privateHealth() === 'checking'
-              ? 'Checking this device…'
-              : privateHealth() === 'available'
-                ? 'Available on this authorized desktop device.'
-                : 'Unavailable in this app or on this device.'
-          }
-        />
-        <SettingsRow
-          label="Private notification previews"
-          description="Off by default. When notifications are delivered, turning this on lets desktop previews show the text of private messages."
+        <Section
+          title="On this device"
+          help="Private message bodies are never sent to cloud search, logs, telemetry or workspace events."
         >
-          <Switch
-            checked={preferences().privateNotificationPreviews}
-            onChange={() => toggle('privateNotificationPreviews')}
-            aria-label="Private notification previews"
-            children={false}
+          <SettingsRow
+            label="Local/private content"
+            description={
+              privateHealth() === 'checking'
+                ? 'Checking this device…'
+                : privateHealth() === 'available'
+                  ? 'Available on this authorized desktop device.'
+                  : 'Unavailable in this app or on this device.'
+            }
           />
-        </SettingsRow>
-        <Alert role="note" class="mt-4" icon={<EyeOff aria-hidden="true" />}>
-          <AlertDescription>
-            Private bodies are never sent to cloud search, logs, telemetry, or WorkspaceEvents.
-          </AlertDescription>
-        </Alert>
+          <SettingsRow
+            label="Private notification previews"
+            help="Off by default. When notifications are delivered, turning this on lets desktop previews show the text of private messages."
+          >
+            <Switch
+              checked={preferences().privateNotificationPreviews}
+              onChange={() => toggle('privateNotificationPreviews')}
+              aria-label="Private notification previews"
+              children={false}
+            />
+          </SettingsRow>
+        </Section>
       </Show>
       <Show when={props.section === 'device-sync'}>
         <DeviceSyncSettings service={props.services?.deviceSync} />
       </Show>
       <Show when={props.section === 'integrations'}>
-        <Show
-          when={props.agents.length}
-          fallback={
-            <SettingsRow
-              label="No agents yet"
-              description="Create an agent to see its profile here."
-            />
-          }
+        <Section
+          title="Agent profiles"
+          help="Listing a profile here does not mean it can run on this device."
         >
-          <For each={topAgentRows()}>
-            {(entry) => (
-              <SettingsRow
-                label={`${entry.item().profile.id} v${entry.item().profile.version}`}
-                description={`Profile for ${entry.item().name}. Listing it here does not mean it can run on this device.`}
-              />
-            )}
-          </For>
-        </Show>
+          <Show
+            when={props.agents.length}
+            fallback={<EmptyDescription>No agents yet.</EmptyDescription>}
+          >
+            <For each={topAgentRows()}>
+              {(entry) => (
+                <SettingsRow
+                  label={`${entry.item().profile.id} v${entry.item().profile.version}`}
+                  description={entry.item().name}
+                />
+              )}
+            </For>
+          </Show>
+        </Section>
         <Show when={capabilities()}>
           {(snapshot) => (
-            <CapabilityList
-              busy={capabilitiesBusy()}
-              onRefresh={() => void refreshCapabilities(true)}
-              snapshot={snapshot()}
-            />
+            <Section title="Capabilities" bodyLayout="content">
+              <CapabilityList
+                busy={capabilitiesBusy()}
+                onRefresh={() => void refreshCapabilities(true)}
+                snapshot={snapshot()}
+              />
+            </Section>
           )}
         </Show>
-        <SettingsRow
-          label="Plugin runtime connections"
-          description="Turn plugins on or off from the Plugins menu. Their credentials and runs are not available here yet."
-        />
+        <Section title="Plugins">
+          <SettingsRow
+            label="Plugin runtime connections"
+            help="Turn plugins on or off from the Plugins menu. Their credentials and runs are not available here yet."
+          />
+        </Section>
       </Show>
       <Show when={props.section === 'permissions'}>
         <PermissionsPane service={props.permissionsService} />

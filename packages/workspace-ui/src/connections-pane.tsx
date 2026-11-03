@@ -11,6 +11,8 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { For, Show, createSignal, onMount } from 'solid-js'
 
+import { HarnessAccountsList } from './harness-accounts-list'
+
 import {
   CONNECTIONS_UNAVAILABLE_TEXT,
   DEVICE_DEFAULT_VALUE,
@@ -148,7 +150,7 @@ export function ConnectionsPane(props: { service?: WorkspaceConnectionsService }
       }
       fallback={
         <EmptyDescription role="status">
-          {state().kind === 'loading' ? 'Loading connections…' : (state() as { text: string }).text}
+          {state().kind === 'loading' ? 'Loading…' : (state() as { text: string }).text}
         </EmptyDescription>
       }
     >
@@ -156,11 +158,11 @@ export function ConnectionsPane(props: { service?: WorkspaceConnectionsService }
         <>
           <SettingsSection
             title="Git hosting"
-            help="The credential used to clone, fetch, push and open pull requests."
+            help="The credential used to clone, fetch, push and open pull requests. “Use device default” keeps this device’s own git sign-in."
           >
             <For each={gitHostingRows(ready().snapshot)}>
               {(row) => (
-                <SettingsRow label={row.host} description={row.detail}>
+                <SettingsRow label={row.host}>
                   <NativeSelect
                     aria-label={`Credential for ${row.host}`}
                     value={row.value}
@@ -174,93 +176,70 @@ export function ConnectionsPane(props: { service?: WorkspaceConnectionsService }
           </SettingsSection>
           <SettingsSection
             title="Harness accounts"
-            help="The account or API key each harness uses in this workspace."
+            help="The harnesses installed on this machine, found automatically. The top one starts new sessions: drag to reorder, or use Make default. Each row picks the account that harness uses in this workspace."
           >
             <Show
               when={harnessAccountRows(ready().snapshot).length > 0}
-              fallback={
-                <EmptyDescription role="status">
-                  No harness is installed on this device yet.
-                </EmptyDescription>
-              }
+              fallback={<EmptyDescription role="status">No harness installed.</EmptyDescription>}
             >
-              <For each={harnessAccountRows(ready().snapshot)}>
-                {(row) => (
-                  <>
-                    <SettingsRow label={row.displayName} description={row.detail}>
-                      {/* The shared row control slot shrink-wraps its children;
-                         spacing the pair here keeps the select and the add
-                         action from touching. */}
+              <HarnessAccountsList
+                rows={harnessAccountRows(ready().snapshot)}
+                busy={busy()}
+                onBind={bindAccount}
+                onAddAccount={openAdd}
+                addForm={(row) => (
+                  <Show when={addingFor() === row.harnessId}>
+                    <div class="flex flex-col gap-2 border-t border-border bg-muted/30 p-3 sm:pl-20">
                       <div class="flex flex-wrap items-center gap-2">
-                        <NativeSelect
-                          aria-label={`Account for ${row.displayName}`}
-                          value={row.value}
-                          disabled={busy()}
-                          options={row.options}
-                          onChange={(event) => bindAccount(row, event.currentTarget.value)}
+                        <Input
+                          aria-label="Account name"
+                          class="w-48 max-w-full"
+                          maxLength={80}
+                          value={draftLabel()}
+                          placeholder="Account name"
+                          onInput={(event) => setDraftLabel(event.currentTarget.value)}
                         />
+                        <Show
+                          when={row.accountCredentials.length > 0}
+                          fallback={
+                            <span class="text-sm text-muted-foreground">
+                              No API key in this device’s vault for {row.displayName} yet.
+                            </span>
+                          }
+                        >
+                          <NativeSelect
+                            aria-label="Account credential"
+                            value={draftCredential()}
+                            options={row.accountCredentials}
+                            onChange={(event) => setDraftCredential(event.currentTarget.value)}
+                          />
+                        </Show>
                         <Button
                           type="button"
-                          variant="outline"
-                          disabled={busy()}
-                          onClick={() => openAdd(row)}
+                          size="sm"
+                          disabled={busy() || row.accountCredentials.length === 0}
+                          onClick={() => saveAccount(row)}
                         >
-                          Add account…
+                          Save
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setAddingFor(undefined)}
+                        >
+                          Cancel
                         </Button>
                       </div>
-                    </SettingsRow>
-                    <Show when={addingFor() === row.harnessId}>
-                      <SettingsRow
-                        orientation="vertical"
-                        label={`New ${row.displayName} account`}
-                        description={
-                          row.accountCredentials.length > 0
-                            ? undefined
-                            : `No ready API key for ${row.displayName} is in this device’s vault yet.`
-                        }
-                      >
-                        <div class="flex flex-col gap-2">
-                          <Input
-                            aria-label="Account name"
-                            maxLength={80}
-                            value={draftLabel()}
-                            placeholder="Work account"
-                            onInput={(event) => setDraftLabel(event.currentTarget.value)}
-                          />
-                          <div class="flex flex-wrap items-center gap-2">
-                            <NativeSelect
-                              aria-label="Account credential"
-                              value={draftCredential()}
-                              options={row.accountCredentials}
-                              onChange={(event) => setDraftCredential(event.currentTarget.value)}
-                            />
-                            <Button
-                              type="button"
-                              disabled={busy() || row.accountCredentials.length === 0}
-                              onClick={() => saveAccount(row)}
-                            >
-                              Save account
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              onClick={() => setAddingFor(undefined)}
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                        </div>
-                      </SettingsRow>
-                    </Show>
-                  </>
+                    </div>
+                  </Show>
                 )}
-              </For>
+              />
             </Show>
           </SettingsSection>
           <Show when={notice()}>
             {(current) => (
               <Alert
-                class="mt-4"
                 variant={current().tone === 'alert' ? 'destructive' : 'default'}
                 role={current().tone === 'alert' ? 'alert' : 'status'}
               >

@@ -8,7 +8,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Text } from '@adea-ai/ui/components/ui/typography'
-import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
+import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Folder, LockKeyhole, Monitor } from 'lucide-solid'
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 
@@ -234,10 +234,10 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
         const on = () => current().enabled
         return (
           <div class="flex flex-col gap-4" data-slot="device-sync" data-state={current().state}>
-            <div class="divide-y divide-border">
+            <SettingsSection title="Sync">
               <SettingsRow
                 label="Sync this device"
-                description="Changes are encrypted here before they leave. Only your approved devices can open them."
+                help="Changes are encrypted here before they leave. Only your approved devices can open them."
               >
                 <div class="flex items-center gap-2">
                   <Badge variant={badge().variant} data-slot="device-sync-badge">
@@ -254,12 +254,8 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
               </SettingsRow>
               <SettingsRow
                 label="Synced folder"
-                description={[
-                  'Anything you put here appears on your other devices.',
-                  on() ? lastSyncedPhrase(current().lastSyncedAt, now()) : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
+                help="Anything you put here appears on your other devices."
+                description={on() ? lastSyncedPhrase(current().lastSyncedAt, now()) : undefined}
               >
                 <div class="flex min-w-0 flex-wrap items-center gap-2">
                   <span class="flex min-w-0 items-center gap-1.5" data-slot="device-sync-folder">
@@ -298,38 +294,33 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
                   </Show>
                 </div>
               </SettingsRow>
-              <SettingsRow
-                label="What syncs"
-                description="Each kind is encrypted the same way."
-                orientation="vertical"
-              >
-                <div class="divide-y divide-border rounded-xl border border-border">
-                  <For each={syncKinds}>
-                    {(kind) => (
-                      <SettingsRow label={kind.label} description={kind.description}>
-                        <div class="flex items-center gap-2">
-                          <Show when={!kind.available}>
-                            <Badge variant="secondary">Coming soon</Badge>
-                          </Show>
-                          <Switch
-                            checked={kind.available && on()}
-                            disabled
-                            aria-label={kind.available ? kind.label : `${kind.label}, coming soon`}
-                            children={false}
-                          />
-                        </div>
-                      </SettingsRow>
-                    )}
-                  </For>
-                </div>
-              </SettingsRow>
-              <SettingsRow
-                label="Storage"
-                description="Older versions are kept for 30 days, then removed."
-                orientation="vertical"
-              >
-                <Show when={current().usage}>
-                  {(usage) => (
+            </SettingsSection>
+            <SettingsSection title="What syncs" help="Each kind is encrypted the same way.">
+              <For each={syncKinds}>
+                {(kind) => (
+                  <SettingsRow label={kind.label} description={kind.description}>
+                    <div class="flex items-center gap-2">
+                      <Show when={!kind.available}>
+                        <Badge variant="secondary">Coming soon</Badge>
+                      </Show>
+                      <Switch
+                        checked={kind.available && on()}
+                        disabled
+                        aria-label={kind.available ? kind.label : `${kind.label}, coming soon`}
+                        children={false}
+                      />
+                    </div>
+                  </SettingsRow>
+                )}
+              </For>
+            </SettingsSection>
+            <SettingsSection
+              title="Storage"
+              help="Older versions are kept for 30 days, then removed."
+            >
+              <Show when={current().usage}>
+                {(usage) => (
+                  <SettingsRow label="Used" orientation="vertical">
                     <Progress
                       aria-label="Sync storage used"
                       value={Math.min(usage().usedBytes, usage().quotaBytes)}
@@ -338,10 +329,10 @@ function DeviceSyncControls(props: { service: DeviceSyncService }) {
                         `${formatSyncBytes(usage().usedBytes)} of ${formatSyncBytes(usage().quotaBytes)} used`
                       }
                     />
-                  )}
-                </Show>
-              </SettingsRow>
-            </div>
+                  </SettingsRow>
+                )}
+              </Show>
+            </SettingsSection>
             <Show when={on()}>
               <DeviceSyncStateAlert
                 status={current()}

@@ -4,11 +4,7 @@
 // serves (bindings, reusable account profiles, vault credential references —
 // ids and labels only). Nothing here invents a binding: an absent binding is
 // the device default, and the copy says so.
-import type {
-  CredentialRef,
-  HarnessAccountFamily,
-  HarnessAccountProfile,
-} from '@adea-ai/types/dev-runtime'
+import type { CredentialRef, HarnessAccountFamily } from '@adea-ai/types/dev-runtime'
 
 import type { WorkspaceConnectionsSnapshot } from './platform'
 
@@ -27,7 +23,6 @@ export type GitHostingRow = Readonly<{
   host: string
   value: string
   options: readonly ConnectionOption[]
-  detail: string
 }>
 
 export type HarnessAccountRow = Readonly<{
@@ -37,7 +32,6 @@ export type HarnessAccountRow = Readonly<{
   options: readonly ConnectionOption[]
   /** Vault references an "Add account…" profile may name for this harness. */
   accountCredentials: readonly ConnectionOption[]
-  detail: string
 }>
 
 function usable(ref: CredentialRef): boolean {
@@ -84,16 +78,10 @@ export function gitHostingRows(snapshot: WorkspaceConnectionsSnapshot): GitHosti
       bound?.credentialRefId,
       (id) => refLabel(credentialRefs, id)
     )
-    const boundRef = bound
-      ? credentialRefs.find((ref) => ref.id === bound.credentialRefId)
-      : undefined
     return {
       host,
       value: bound?.credentialRefId ?? DEVICE_DEFAULT_VALUE,
       options,
-      detail: bound
-        ? `Clone, fetch, push, and pull requests in this workspace use ${boundRef?.label ?? 'the bound credential'}.`
-        : 'Uses this device’s own git credentials (device default).',
     }
   })
 }
@@ -113,9 +101,6 @@ export function harnessAccountRows(snapshot: WorkspaceConnectionsSnapshot): Harn
       bound?.profileId,
       () => 'Unavailable account'
     )
-    const boundProfile: HarnessAccountProfile | undefined = bound
-      ? own.find((profile) => profile.id === bound.profileId)
-      : undefined
     return {
       harnessId: harness.harnessId,
       displayName: harness.displayName,
@@ -124,9 +109,6 @@ export function harnessAccountRows(snapshot: WorkspaceConnectionsSnapshot): Harn
       accountCredentials: credentialRefs
         .filter((ref) => harness.accountHosts.includes(ref.host.toLowerCase()) && usable(ref))
         .map((ref) => ({ value: ref.id, label: `${ref.label} · ${ref.host}` })),
-      detail: bound
-        ? `${harness.displayName} launches in this workspace with ${boundProfile?.label ?? 'the bound account'}.`
-        : `${harness.displayName} uses this device’s own sign-in (device default).`,
     }
   })
 }
@@ -174,5 +156,4 @@ export function connectionsNotice(action: string, error: unknown): string {
   }
 }
 
-export const CONNECTIONS_UNAVAILABLE_TEXT =
-  'Connections are device-local and managed by Adea Desktop. Open this workspace in the desktop app to bind git hosting credentials and harness accounts.'
+export const CONNECTIONS_UNAVAILABLE_TEXT = 'Connections are managed in Adea Desktop.'

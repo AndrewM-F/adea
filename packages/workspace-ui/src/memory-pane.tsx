@@ -5,7 +5,7 @@
 // renders its typed unavailable state instead of fixture data.
 import type { WorkspaceMemoryEntry } from '@adea-ai/types'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
-import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
+import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -175,51 +175,55 @@ function MemoryManager(props: { service: WorkspaceMemoryService; workspaceId: st
         >
           {(view) => (
             <>
-              <SettingsRow
-                label="Use memory in new agent sessions"
-                description="Agents launched in this workspace start with its memory notes, newest first. Turning this off keeps every note."
-              >
-                <Switch
-                  checked={view().injectionEnabled}
-                  disabled={busy()}
-                  onChange={() =>
-                    void mutate(() =>
-                      props.service.setInjectionEnabled({
-                        workspaceId: props.workspaceId,
-                        enabled: !view().injectionEnabled,
-                      })
-                    )
-                  }
-                  aria-label="Use memory in new agent sessions"
-                  children={false}
-                />
-              </SettingsRow>
-
-              <div class="workspace-memory-compose">
-                <FormField
-                  label="New note"
-                  hint={`Plain text, up to ${String(MEMORY_ENTRY_MAX_CHARS)} characters. Stored encrypted on this device.`}
-                  error={draftError()}
+              <SettingsSection title="Sessions">
+                <SettingsRow
+                  label="Use memory in new agent sessions"
+                  help="Agents launched in this workspace start with its memory notes, newest first. Turning this off keeps every note."
                 >
-                  <Textarea
-                    name="memory-note"
-                    rows={3}
-                    class="field-sizing-fixed"
-                    maxLength={MEMORY_ENTRY_MAX_CHARS}
-                    value={draft()}
-                    placeholder="For example: this project uses bun, never npm."
+                  <Switch
+                    checked={view().injectionEnabled}
                     disabled={busy()}
-                    aria-invalid={draftError() ? true : undefined}
-                    onInput={(event) => setDraft(event.currentTarget.value)}
-                    onBlur={() => setDraftTouched(draft().length > 0)}
+                    onChange={() =>
+                      void mutate(() =>
+                        props.service.setInjectionEnabled({
+                          workspaceId: props.workspaceId,
+                          enabled: !view().injectionEnabled,
+                        })
+                      )
+                    }
+                    aria-label="Use memory in new agent sessions"
+                    children={false}
                   />
-                </FormField>
-                <div class="workspace-memory-actions">
-                  <Button type="button" disabled={busy()} onClick={addNote}>
-                    Add note
-                  </Button>
+                </SettingsRow>
+              </SettingsSection>
+
+              <SettingsSection title="Add a note" bodyLayout="content">
+                <div class="workspace-memory-compose">
+                  <FormField
+                    label="New note"
+                    hint={`Plain text, up to ${String(MEMORY_ENTRY_MAX_CHARS)} characters. Stored encrypted on this device.`}
+                    error={draftError()}
+                  >
+                    <Textarea
+                      name="memory-note"
+                      rows={3}
+                      class="field-sizing-fixed"
+                      maxLength={MEMORY_ENTRY_MAX_CHARS}
+                      value={draft()}
+                      placeholder="For example: this project uses bun, never npm."
+                      disabled={busy()}
+                      aria-invalid={draftError() ? true : undefined}
+                      onInput={(event) => setDraft(event.currentTarget.value)}
+                      onBlur={() => setDraftTouched(draft().length > 0)}
+                    />
+                  </FormField>
+                  <div class="workspace-memory-actions">
+                    <Button type="button" disabled={busy()} onClick={addNote}>
+                      Add note
+                    </Button>
+                  </div>
                 </div>
-              </div>
+              </SettingsSection>
 
               <Show when={notice()}>
                 <Alert variant="destructive">

@@ -1,8 +1,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
-import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
+import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { Text } from '@adea-ai/ui/components/ui/typography'
 import { lazy, Show, Suspense } from 'solid-js'
 
 import type { WorkspacePlatformServices } from './platform'
@@ -69,55 +68,59 @@ export function WorkspaceSettingsSectionBody(props: {
           workspace={props.workspace}
           {...(props.onUpdateWorkspace ? { onUpdate: props.onUpdateWorkspace } : {})}
         />
-        <Show when={props.workspace.isPersonal}>
-          <Text variant="caption" tone="muted" class="mt-4">
-            {hosted()
-              ? 'Home can’t be archived or deleted. It stays with your account.'
-              : 'Home can’t be archived or deleted. It lives on this device.'}
-          </Text>
-        </Show>
-        <Show when={!hosted()}>
-          <SettingsRow
-            label="Archived workspaces"
-            description="None. Workspaces you archive show up here."
-          />
-          <SettingsRow
-            label="Export and restore"
-            description="Not available for the Home on this device yet."
-          />
-        </Show>
         <Show when={apiClient()}>
           {(client) => (
-            <>
+            <SettingsSection title="Backup">
               <WorkspaceExportSettings client={client()} workspace={props.workspace} />
               <WorkspaceRestoreSettings
                 client={client()}
                 {...(props.onOpenWorkspace ? { onOpenWorkspace: props.onOpenWorkspace } : {})}
               />
-            </>
+            </SettingsSection>
           )}
         </Show>
-        <Show when={!props.workspace.isPersonal && props.workspace.canDelete}>
-          <SettingsRow
-            label="Delete workspace"
-            description={`${props.workspace.deletionPending ? 'Deletion is pending. ' : ''}Permanent deletion is currently unavailable until cleanup is verified. Your workspace and its data will be kept.`}
-          >
-            <Button variant="destructive" disabled>
-              Delete workspace
-            </Button>
-          </SettingsRow>
-        </Show>
-        <Show when={archiveClient()}>
-          {(client) => <WorkspaceArchiveSettings client={client()} workspace={props.workspace} />}
-        </Show>
-        <Show when={apiClient()}>
-          {(client) => <WorkspaceArchivedSettings client={client()} />}
-        </Show>
-        <Show when={apiClient()}>
-          {(client) => (
-            <WorkspaceArchivedProjectsSettings client={client()} workspace={props.workspace} />
-          )}
-        </Show>
+        <SettingsSection
+          title="Archive"
+          {...(props.workspace.isPersonal
+            ? {
+                description: hosted()
+                  ? 'Home can’t be archived or deleted. It stays with your account.'
+                  : 'Home can’t be archived or deleted. It lives on this device.',
+              }
+            : {})}
+        >
+          <Show when={!hosted()}>
+            <SettingsRow
+              label="Archived workspaces"
+              description="None. Workspaces you archive show up here."
+            />
+            <SettingsRow
+              label="Export and restore"
+              description="Not available for the Home on this device yet."
+            />
+          </Show>
+          <Show when={!props.workspace.isPersonal && props.workspace.canDelete}>
+            <SettingsRow
+              label="Delete workspace"
+              description={`${props.workspace.deletionPending ? 'Deletion is pending. ' : ''}Permanent deletion is currently unavailable until cleanup is verified. Your workspace and its data will be kept.`}
+            >
+              <Button variant="destructive" disabled>
+                Delete workspace
+              </Button>
+            </SettingsRow>
+          </Show>
+          <Show when={archiveClient()}>
+            {(client) => <WorkspaceArchiveSettings client={client()} workspace={props.workspace} />}
+          </Show>
+          <Show when={apiClient()}>
+            {(client) => <WorkspaceArchivedSettings client={client()} />}
+          </Show>
+          <Show when={apiClient()}>
+            {(client) => (
+              <WorkspaceArchivedProjectsSettings client={client()} workspace={props.workspace} />
+            )}
+          </Show>
+        </SettingsSection>
       </Show>
       <Show when={props.section === 'memory'}>
         <MemoryPane service={props.services?.memory} workspaceId={props.workspace.id} />

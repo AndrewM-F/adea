@@ -117,7 +117,8 @@ describe('device sync settings', () => {
     expect(text(container)).toContain('~/Adea/Synced')
     expect(text(container)).toContain('Last synced 2 minutes ago.')
     expect(text(container)).toContain('2.4 GB of 10 GB used')
-    expect(text(container)).toContain('Older versions are kept for 30 days, then removed.')
+    // The retention note sits behind a help icon rather than in the page text.
+    expect(container.querySelector('[aria-label="About Storage"]')).not.toBeNull()
     expect(text(container)).toContain(
       "Adea stores only encrypted copies. It never sees file names, contents or history, and can't open them."
     )

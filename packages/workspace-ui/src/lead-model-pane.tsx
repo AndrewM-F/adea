@@ -209,9 +209,7 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
       title="Agent models"
       help="Default models for this workspace. Credentials are managed in Connections."
       bodyLayout="content"
-    >
-      <WorkspaceLeadStatus client={props.client} workspaceId={props.workspaceId} />
-      <div class="flex flex-wrap items-center gap-2">
+      action={
         <Button
           size="sm"
           variant="outline"
@@ -225,7 +223,9 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
         >
           Refresh models
         </Button>
-      </div>
+      }
+    >
+      <WorkspaceLeadStatus client={props.client} workspaceId={props.workspaceId} />
       <Show when={connections.isFetching || defaults.isFetching}>
         <EmptyDescription role="status">Checking model connections…</EmptyDescription>
       </Show>

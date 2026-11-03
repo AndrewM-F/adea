@@ -1,7 +1,7 @@
 import { isWorkspaceAccent, type WorkspaceSummary, type WorkspaceUpdate } from '@adea-ai/types'
 import { WorkspaceIdentityMark } from '@adea-ai/app-ui/components/workspace-identity-mark'
 import { AccentPicker } from '@adea-ai/ui/components/composites/accent-picker'
-import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
+import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { IconPickerDropdown, isShellIconKey } from '@adea-ai/ui/components/composites/icon-picker'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Input } from '@adea-ai/ui/components/ui/input'
@@ -87,7 +87,20 @@ export function WorkspaceIdentitySettings(props: {
     })[state()]
 
   return (
-    <>
+    <SettingsSection
+      title="Identity"
+      action={
+        <Text
+          variant="caption"
+          tone="muted"
+          role="status"
+          aria-label="Workspace identity save status"
+          aria-live="polite"
+        >
+          {status()}
+        </Text>
+      }
+    >
       <SettingsRow label="Name" help="Shown in the sidebar and the top bar.">
         <Input
           aria-label="Workspace name"
@@ -183,16 +196,6 @@ export function WorkspaceIdentitySettings(props: {
           <ToggleGroupItem value="work">Work</ToggleGroupItem>
         </ToggleGroup>
       </SettingsRow>
-      <Text
-        variant="caption"
-        tone="muted"
-        class="mt-4"
-        role="status"
-        aria-label="Workspace identity save status"
-        aria-live="polite"
-      >
-        {status()}
-      </Text>
-    </>
+    </SettingsSection>
   )
 }
