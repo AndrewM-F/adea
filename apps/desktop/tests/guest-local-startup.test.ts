@@ -5,7 +5,11 @@ import { join } from 'node:path'
 import { createDesktopIdentityAuthority } from '../shell/src/dev-runtime/channel/identity'
 import { createIdentityCommandSurface } from '../shell/src/dev-runtime/channel/identity-commands'
 import { createDesktopDevScopeSelector } from '../../web/src/lib/desktop-dev-scope'
-import { prepareDeviceLocalWorkspace } from '../../web/src/lib/desktop-workspace-session'
+import {
+  openDesktopWorkspaceForStartup,
+  prepareDeviceLocalWorkspace,
+} from '../../web/src/lib/desktop-workspace-session'
+import { createDesktopSessionManager } from '../../../packages/auth/src/desktop'
 
 const directories: string[] = []
 afterEach(() => {
@@ -58,13 +62,56 @@ for (const legacy of [false, true]) {
       },
     })
     const start = performance.now()
-    const home = await prepareDeviceLocalWorkspace({
-      selector,
-      preserveCurrentScope: true,
-      requestIsCurrent: () => true,
-      authorizeWorkspace: async () => undefined,
-      storedTemporaryCredential: null,
+    let vaultLoads = 0
+    const manager = createDesktopSessionManager({
+      vault: {
+        load: async () => {
+          vaultLoads++
+          return {
+            credential: 'opaque-user-session-credential-0000001',
+            expiresAt: '2030-01-01T00:00:00.000Z',
+            sessionId: '018fc7c8-4a45-7e7c-9b92-3e5eafca4ed1',
+          }
+        },
+        save: async () => {
+          throw new Error('must preserve saved credential')
+        },
+        clear: async () => {
+          throw new Error('must preserve saved credential')
+        },
+      },
+      broker: {
+        refresh: async () => new Promise(() => {}),
+        exchange: async () => {
+          throw new Error('not signing in')
+        },
+        logout: async () => {
+          throw new Error('not signing out')
+        },
+        revoke: async () => {
+          throw new Error('not revoking')
+        },
+      },
     })
+    let home: Awaited<ReturnType<typeof prepareDeviceLocalWorkspace>>
+    await openDesktopWorkspaceForStartup({
+      requestIsCurrent: () => true,
+      openLocal: async () => {
+        home = await prepareDeviceLocalWorkspace({
+          selector,
+          preserveCurrentScope: true,
+          requestIsCurrent: () => true,
+          authorizeWorkspace: async () => undefined,
+          storedTemporaryCredential: null,
+        })
+        return Boolean(home)
+      },
+      restore: () => manager.restore(),
+      openRestored: async () => {
+        throw new Error('must not replace local workspace')
+      },
+    })
+    expect(vaultLoads).toBe(0)
     const elapsed = performance.now() - start
     expect(home?.workspace.id).toBe(original.workspaceId)
     expect(reopened.currentScope()).toEqual(original)

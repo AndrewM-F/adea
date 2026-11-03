@@ -191,3 +191,20 @@ export function desktopWorkspaceFailureMessage(error: unknown): string {
   }
   return 'Adea could not reach the workspace service. Your local credentials are safe.'
 }
+
+/** Local startup is authoritative; a saved cloud login is not a gate or a reason
+ * to replace the workspace after the person has started using it. A refused
+ * local scope keeps the existing authenticated restore flow. */
+export async function openDesktopWorkspaceForStartup(options: {
+  requestIsCurrent(): boolean
+  openLocal(): Promise<boolean>
+  restore(): Promise<import('@adea-ai/auth/desktop').DesktopSessionState>
+  openRestored(session?: DesktopSession): Promise<void>
+}): Promise<void> {
+  if (!options.requestIsCurrent()) return
+  const opened = await options.openLocal().catch(() => false)
+  if (!options.requestIsCurrent() || opened) return
+  const restored = await options.restore()
+  if (!options.requestIsCurrent()) return
+  await options.openRestored(restored.status === 'authenticated' ? restored.session : undefined)
+}

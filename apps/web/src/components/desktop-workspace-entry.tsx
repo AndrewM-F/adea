@@ -54,6 +54,7 @@ registerDesktopWindowSurfaceMirror()
 import { desktopRuntime } from '../lib/desktop-runtime'
 import {
   bootstrapDesktopWorkspace,
+  openDesktopWorkspaceForStartup,
   prepareDeviceLocalWorkspace,
   desktopWorkspaceFailureMessage,
   createWorkspaceRequestGuard,
@@ -306,9 +307,14 @@ export function DesktopWorkspaceEntry(props: {
     let unlisten: (() => void) | undefined
     let unlistenSettings: (() => void) | undefined
 
-    void runtime.sessionManager.restore().then((sessionState) => {
-      if (disposed || authCallbackObserved) return
-      void openWorkspace(sessionState.status === 'authenticated' ? sessionState.session : undefined)
+    const startupRequestIsCurrent = workspaceRequestGuard.begin()
+    const startupIsCurrent = () => !disposed && !authCallbackObserved && startupRequestIsCurrent()
+    void openDesktopWorkspaceForStartup({
+      requestIsCurrent: startupIsCurrent,
+      openLocal: () =>
+        openDeviceLocalWorkspace(undefined, temporaryCredential, startupIsCurrent, true),
+      restore: () => runtime.sessionManager.restore(),
+      openRestored: openWorkspace,
     })
 
     async function receiveCallback() {
