@@ -14,23 +14,35 @@ import {
   rmSync,
   utimesSync,
   writeSync,
+  type BigIntStats,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import { isIgnoredName, resolveInRoot, syncPathSegments, SYNC_TEMP_PREFIX } from './paths'
 
-export type LocalFile = Readonly<{ path: string; size: number; mtimeMs: number }>
+export type LocalFile = Readonly<{ path: string; size: number; mtimeMs: number; metadata: string }>
+
+/** Local-only identity/change facts; never included in the sync wire payload. */
+export function syncFileMetadata(stat: BigIntStats): string {
+  return `${stat.dev}:${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+}
+
+function localFile(path: string, stat: BigIntStats): LocalFile {
+  return {
+    path,
+    size: Number(stat.size),
+    mtimeMs: Number(stat.mtimeNs) / 1_000_000,
+    metadata: syncFileMetadata(stat),
+  }
+}
 
 /** Every regular file under `root`, by relative POSIX path. Links and ignored names are skipped. */
 export function scanFolder(root: string): Map<string, LocalFile> {
   const files = new Map<string, LocalFile>()
   const walk = (directory: string, prefix: string) => {
-    let entries
-    try {
-      entries = readdirSync(directory, { withFileTypes: true })
-    } catch {
-      return
-    }
+    // Missing/unreadable directories are not empty: abort the complete scan before
+    // pushLocal can publish any puts/deletes based on an incomplete listing.
+    const entries = readdirSync(directory, { withFileTypes: true })
     for (const entry of entries) {
       if (isIgnoredName(entry.name) || entry.isSymbolicLink()) continue
       const absolute = join(directory, entry.name)
@@ -39,8 +51,8 @@ export function scanFolder(root: string): Map<string, LocalFile> {
       if (!syncPathSegments(path)) continue
       if (entry.isDirectory()) walk(absolute, path)
       else if (entry.isFile()) {
-        const stat = lstatSync(absolute)
-        files.set(path, { path, size: stat.size, mtimeMs: stat.mtimeMs })
+        const stat = lstatSync(absolute, { bigint: true })
+        if (stat.isFile()) files.set(path, localFile(path, stat))
       }
     }
   }
@@ -51,8 +63,8 @@ export function scanFolder(root: string): Map<string, LocalFile> {
 /** The file's size and modification time, or undefined when no regular file is there. */
 export function statFile(root: string, path: string): LocalFile | undefined {
   try {
-    const stat = lstatSync(resolveInRoot(root, path))
-    return stat.isFile() ? { path, size: stat.size, mtimeMs: stat.mtimeMs } : undefined
+    const stat = lstatSync(resolveInRoot(root, path), { bigint: true })
+    return stat.isFile() ? localFile(path, stat) : undefined
   } catch {
     return undefined
   }
@@ -95,8 +107,8 @@ export function writeFileAtomic(
     rmSync(temporary, { force: true })
     throw error
   }
-  const stat = lstatSync(target)
-  return { path, size: stat.size, mtimeMs: stat.mtimeMs }
+  const stat = lstatSync(target, { bigint: true })
+  return localFile(path, stat)
 }
 
 export function removeFile(root: string, path: string): void {

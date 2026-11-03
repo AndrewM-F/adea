@@ -2,7 +2,7 @@
 // and object store converge on adds, edits and deletes, keep concurrent edits as conflict copies,
 // refuse remote paths that would leave the folder, wait for a content key they lack, release
 // history after 30 days, and never hand the server a name, a path or a byte of content.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, mock, test } from 'bun:test'
 import {
   existsSync,
   lstatSync,
@@ -12,6 +12,8 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  renameSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -51,7 +53,7 @@ import {
   resolveInRoot,
   syncPathSegments,
 } from '../shell/src/pi-device/sync/paths'
-import { readPiSyncState } from '../shell/src/pi-device/sync/state'
+import { readPiSyncState, writePiSyncState } from '../shell/src/pi-device/sync/state'
 
 const ADEA_WORKSPACE = '6f1c2a3e-1b2c-4d5e-8f90-0a1b2c3d4e5f'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
@@ -584,6 +586,8 @@ describe('desktop synced folder', () => {
     const engine = createPiSyncEngine({
       root: w.a.root,
       statePath: join(w.directory, 'watched.json'),
+      // Keep this gate native-only; reconciliation has its own acceptance below.
+      reconcile: false,
       keyId: w.a.key.keyId,
       client: () => w.rawA(),
       intervalMs: 60_000,
@@ -605,6 +609,168 @@ describe('desktop synced folder', () => {
       engine.stop()
     }
   })
+
+  test('an unavailable folder fails the round without publishing false deletions', async () => {
+    const w = await world()
+    w.a.write('retained.txt', 'must remain recoverable')
+    await w.a.sync()
+    rmSync(w.a.root, { recursive: true })
+    expect((await w.a.sync()).status).toBe('failed')
+    expect(w.server.log).toHaveLength(1)
+    await w.b.sync()
+    expect(w.b.read('retained.txt')).toBe('must remain recoverable')
+    w.a.write('retained.txt', 'readable again')
+    expect((await w.a.sync()).status).toBe('synced')
+    await w.b.sync()
+    expect(w.b.read('retained.txt')).toBe('readable again')
+  })
+
+  test('a nested directory read failure preserves remote versions and recovers without false deletes', async () => {
+    if (process.env.ADEA_SYNC_NESTED_READ_FAILURE !== '1') {
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          'test',
+          import.meta.path,
+          '--test-name-pattern',
+          'a nested directory read failure preserves remote versions and recovers without false deletes$',
+        ],
+        {
+          env: { ...process.env, ADEA_SYNC_NESTED_READ_FAILURE: '1' },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      )
+      const timer = setTimeout(() => child.kill('SIGKILL'), 3_000)
+      try {
+        const [exit, stdout, stderr] = await Promise.all([
+          child.exited,
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+        ])
+        expect({ exit, stdout, stderr }).toMatchObject({ exit: 0 })
+        expect(stderr).toContain('1 pass')
+      } finally {
+        clearTimeout(timer)
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        await child.exited
+      }
+      return
+    }
+    // A child-process-only filesystem fault: no global mock leaks to other tests.
+    const filesystem = await import('node:fs')
+    const readDirectory = filesystem.readdirSync
+    const w = await world()
+    w.a.write('root.txt', 'root before')
+    w.a.write('nested/keep.txt', 'nested before')
+    await w.a.sync()
+    const previous = readPiSyncState(w.a.statePath)
+    w.a.write('root.txt', 'root after')
+    w.a.write('nested/keep.txt', 'nested after')
+    const refusedDirectory = filesystem.realpathSync(join(w.a.root, 'nested'))
+    let refuse = true
+    mock.module('node:fs', () => ({
+      ...filesystem,
+      readdirSync: (...args: Parameters<typeof readDirectory>) => {
+        if (refuse && String(args[0]) === refusedDirectory)
+          throw Object.assign(new Error('private path'), { code: 'EACCES' })
+        return readDirectory(...args)
+      },
+    }))
+    try {
+      expect((await w.a.sync()).status).toBe('failed')
+      expect(w.server.log).toHaveLength(2)
+      expect(readPiSyncState(w.a.statePath).items).toEqual(previous.items)
+      refuse = false
+      expect((await w.a.sync()).status).toBe('synced')
+      await w.b.sync()
+      expect(w.b.read('root.txt')).toBe('root after')
+      expect(w.b.read('nested/keep.txt')).toBe('nested after')
+      expect(w.server.log).toHaveLength(4)
+      expect(w.a.logs.join(' ')).not.toContain('private path')
+    } finally {
+      refuse = false
+    }
+  })
+
+  test('legacy sync state verifies metadata once without creating a duplicate remote version', async () => {
+    const w = await world()
+    w.a.write('legacy.txt', 'unchanged')
+    await w.a.sync()
+    const legacy = readPiSyncState(w.a.statePath)
+    for (const item of Object.values(legacy.items)) delete item.metadata
+    writePiSyncState(w.a.statePath, legacy)
+    const restarted = createPiSyncEngine({
+      root: w.a.root,
+      statePath: w.a.statePath,
+      keyId: w.a.key.keyId,
+      client: () => w.rawA(),
+      watch: false,
+      log: () => undefined,
+    })
+    expect(await restarted.syncOnce()).toEqual({ status: 'synced' })
+    expect(w.server.log).toHaveLength(1)
+    expect(
+      Object.values(readPiSyncState(w.a.statePath).items).every(
+        (item) => typeof item.metadata === 'string'
+      )
+    ).toBe(true)
+    restarted.stop()
+  })
+
+  test('same-size atomic replacements with preserved mtime still sync new content', async () => {
+    const w = await world()
+    w.a.write('replace.txt', 'old')
+    utimesSync(w.a.file('replace.txt'), new Date(1_700_000_000_000), new Date(1_700_000_000_000))
+    await w.a.sync()
+    const old = lstatSync(w.a.file('replace.txt'))
+    w.a.write('replacement.tmp', 'new')
+    utimesSync(w.a.file('replacement.tmp'), old.atime, old.mtime)
+    renameSync(w.a.file('replacement.tmp'), w.a.file('replace.txt'))
+    await w.a.sync()
+    await w.b.sync()
+    expect(w.b.read('replace.txt')).toBe('new')
+    expect(w.server.log).toHaveLength(2)
+  })
+
+  for (const nativeWatch of [false, true])
+    test(`local reconciliation syncs before the remote pull interval (native watch: ${nativeWatch})`, async () => {
+      const w = await world()
+      const engine = createPiSyncEngine({
+        root: w.a.root,
+        statePath: join(w.directory, 'reconciled.json'),
+        keyId: w.a.key.keyId,
+        client: () => w.rawA(),
+        intervalMs: 60_000,
+        debounceMs: 20,
+        watch: nativeWatch,
+        log: () => undefined,
+      })
+      const until = async (done: () => boolean) => {
+        const deadline = Date.now() + 3_000
+        while (!done() && Date.now() < deadline) await Bun.sleep(20)
+        expect(done()).toBe(true)
+      }
+      try {
+        engine.start()
+        await until(() => engine.status().state === 'synced')
+        w.a.write('nested/reconciled.txt', 'native watcher never reports this')
+        await until(() => w.server.log.length === 1)
+        await until(() => engine.status().state === 'synced')
+        // Let the observer incorporate the write already handled by an in-flight round.
+        await Bun.sleep(1_300)
+        const requests = w.server.requests.length
+        await Bun.sleep(1_300)
+        expect(w.server.requests).toHaveLength(requests)
+        engine.stop()
+        w.a.write('after-stop.txt', 'must remain local')
+        await Bun.sleep(1_300)
+        expect(w.server.log).toHaveLength(1)
+        expect(await engine.syncOnce()).toEqual({ status: 'stopped' })
+      } finally {
+        engine.stop()
+      }
+    }, 10_000)
 
   test('periodic fallback syncs real changes when native watching is disabled', async () => {
     const w = await world()

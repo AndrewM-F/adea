@@ -334,3 +334,59 @@ Active permanent workspace deletion is blocked until the server can verify nativ
 cleanup completion. A prepare/pending timestamp never authorizes local ciphertext
 or memory removal. Native recovery cleanup requires fresh proof that a historical
 cloud root is already deleted; interrupted pending/restart/retry retains local data.
+
+## Encrypted synced-folder change detection
+
+The Pi synced folder keeps its existing pairing, workspace key and signed/encrypted
+sync-client authority. Native recursive watching is a latency hint, not a reliable
+journal. The desktop also reconciles local metadata independently of native event
+delivery, without changing the 60-second periodic remote pull cadence.
+
+The reconciler reads no file bodies and makes no network requests. Each complete
+snapshot records accepted relative file paths and local device/inode, mode, size,
+nanosecond mtime and ctime facts. It preserves the sync path/noise exclusions and
+rejects symbolic-link traversal, replaced directory identities, and a changed root
+identity. Partial, failed or over-limit traversals never become empty/clean snapshots.
+The sync engine remains the sole authority for interpreting changes and publishing
+sealed content; the observer only requests the existing serialized sync round.
+The sync round's own `scanFolder` likewise fails on missing or unreadable
+root/nested directories instead of silently omitting them: `pushLocal` obtains a
+complete listing before publishing any local puts or deletions. A read failure
+therefore preserves remote versions and recorded local file identities for retry;
+it is not evidence that files were deleted. Native-only and periodic rounds use
+the same guard.
+
+Resource limits are in `PI_RECONCILE_LIMITS`: one traversal at a time, one open
+directory handle with a 32-entry buffer, a yield every 128 entries, and a hard
+10,000-entry budget including ignored entries. The next scan starts one second
+AFTER completion, not on an overlapping interval. Slow filesystem calls cannot be
+interrupted, but cancellation is checked between awaits and late results cannot
+schedule work after Stop. Traversal failures retain the previous complete baseline,
+log a code only (`SYNC_RECONCILE_LIMIT`, `SYNC_RECONCILE_UNAVAILABLE`, or
+`SYNC_RECONCILE_ROOT_CHANGED`), and retry after 60 seconds. Over-limit or unavailable
+trees therefore retain ordinary native/periodic behavior, not a promise of rapid
+reconciliation. No path, signature or file content is logged.
+
+A first complete snapshot requests one reconciliation to close startup races.
+Subsequent identical snapshots request no sync. Changed snapshots and native events
+share the existing two-second coalescing window, anchored to the FIRST event so
+continuous writes cannot postpone syncing indefinitely. Events during a round queue
+one trailing round; rounds never overlap. For a small accessible folder, missing
+native delivery is normally detected in one scan interval plus traversal and the
+coalescing window. This is not a hard network-completion guarantee or a repair of
+native event delivery.
+
+The engine persists the same metadata identity only in its existing owner-only local
+state, never in the wire payload. A changed identity triggers content hashing even
+when size and mtime match, so same-size atomic replacements with preserved mtime are
+not missed. Older state without identity is verified and upgraded on the next round
+without generating a duplicate remote version. Edits that preserve every observed
+metadata field remain outside a metadata-only detector's guarantee.
+
+`pi-sync-reconcile.test.ts` covers traversal limits, identity, exclusions, cancellation,
+error backoff and sustained coalescing. `pi-device-sync.test.ts` separately covers
+production-default and disabled-native reconciliation, quiet trees, Stop, legacy
+state and same-mtime replacement. Its existing native-only acceptance explicitly
+disables reconciliation, with its original deadline and assertions unchanged: a
+fallback pass is not native qualification. Git status watcher limits and native
+qualification are unchanged by this Pi-only resilience change.

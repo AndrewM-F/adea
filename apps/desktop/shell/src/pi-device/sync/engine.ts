@@ -9,7 +9,7 @@
 // everywhere. Superseded objects are released once they have been history for 30 days.
 //
 // Errors are logged as codes only: a path, a file name or a byte of content never reaches a log.
-import { mkdirSync, realpathSync, watch, type FSWatcher } from 'node:fs'
+import { lstatSync, mkdirSync, realpathSync, watch, type FSWatcher } from 'node:fs'
 import { basename } from 'node:path'
 
 import {
@@ -43,6 +43,7 @@ import {
   type SyncedItem,
   type SyncHead,
 } from './state'
+import { createSyncReconciler, createSyncTrigger } from './reconcile'
 import type { PiSyncApproval, PiSyncPhase, PiSyncStatus, PiSyncUsage } from './surface'
 
 export const PI_SYNC_INTERVAL_MS = 60_000
@@ -72,8 +73,10 @@ export type PiSyncEngineOptions = Readonly<{
   now?: () => Date
   intervalMs?: number
   debounceMs?: number
-  /** Whether to sync soon after the folder changes; on by default. */
+  /** Whether native events trigger sync; on by default. Reconciliation is independent. */
   watch?: boolean
+  /** Bounded local metadata fallback; on by default, separate from periodic cloud pulls. */
+  reconcile?: boolean
   /** Receives error codes only, never a path or a name. */
   log?: (code: string) => void
   /**
@@ -108,8 +111,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   let again = false
   let stopped = false
   let interval: ReturnType<typeof setInterval> | undefined
-  let debounce: ReturnType<typeof setTimeout> | undefined
   let watcher: FSWatcher | undefined
+  let reconciler: ReturnType<typeof createSyncReconciler> | undefined
   // The approval this device asked for, kept until it expires so a round never asks twice.
   let approval: PiSyncApproval | undefined
 
@@ -135,6 +138,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     delete item.sha256
     delete item.size
     delete item.mtimeMs
+    delete item.metadata
     delete item.entryId
     delete item.objectId
     delete item.dataKey
@@ -375,7 +379,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
           item.sent = (await sync.deleteItem('files', item.itemId, { parents })).entryId
           forget(item)
           sent = true
-        } else if (file.size !== item.size || file.mtimeMs !== item.mtimeMs) {
+        } else if (file.metadata !== item.metadata) {
           if (file.size > MAX_SYNC_OBJECT_BYTES) throw new DeviceSyncError('SYNC_BLOB_TOO_LARGE')
           const bytes = readFile(folder, item.path)
           const sha256 = sha256Hex(bytes)
@@ -546,14 +550,11 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     return running
   }
 
-  function schedule() {
-    if (stopped) return
-    if (debounce) clearTimeout(debounce)
-    debounce = setTimeout(() => {
-      debounce = undefined
-      void syncOnce()
-    }, options.debounceMs ?? PI_SYNC_DEBOUNCE_MS)
-  }
+  const trigger = createSyncTrigger(
+    () => void syncOnce(),
+    options.debounceMs ?? PI_SYNC_DEBOUNCE_MS
+  )
+  const schedule = () => trigger.notify()
 
   return {
     start() {
@@ -576,15 +577,31 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
           log(codeOf(error))
         }
       }
+      if (options.reconcile !== false) {
+        try {
+          const { root: folder } = prepare()
+          const identity = lstatSync(folder, { bigint: true })
+          reconciler = createSyncReconciler({
+            root: folder,
+            identity,
+            onChange: schedule,
+            onError: log,
+          })
+          reconciler.start()
+        } catch {
+          log('SYNC_RECONCILE_UNAVAILABLE')
+        }
+      }
       void syncOnce()
     },
     stop() {
       stopped = true
       if (interval) clearInterval(interval)
-      if (debounce) clearTimeout(debounce)
+      trigger.stop()
       watcher?.close()
+      reconciler?.stop()
+      reconciler = undefined
       interval = undefined
-      debounce = undefined
       watcher = undefined
     },
     syncOnce,
@@ -636,7 +653,7 @@ function locallyModified(folder: string, item: SyncedItem): boolean {
   if (!item.path || !item.sha256) return false
   const file = statFile(folder, item.path)
   if (!file) return true
-  if (file.size === item.size && file.mtimeMs === item.mtimeMs) return false
+  if (file.metadata === item.metadata) return false
   return sha256Hex(readFile(folder, item.path)) !== item.sha256
 }
 
@@ -645,6 +662,7 @@ function record(item: SyncedItem, file: LocalFile, sha256: string) {
   item.sha256 = sha256
   item.size = file.size
   item.mtimeMs = file.mtimeMs
+  item.metadata = file.metadata
 }
 
 /**

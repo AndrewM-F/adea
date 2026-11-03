@@ -22,6 +22,8 @@ export type SyncedItem = {
   sha256?: string
   size?: number
   mtimeMs?: number
+  /** Local-only stat identity. Missing on older state, which is verified by hashing once. */
+  metadata?: string
   /** The item's current heads; folding new entries onto them gives its next state. */
   heads: SyncHead[]
   /** The winning version's entry, object and sealed data key, once applied. */
