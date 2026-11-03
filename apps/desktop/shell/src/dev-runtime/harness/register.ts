@@ -115,6 +115,8 @@ export type HarnessRuntimeInput = {
   managedPiArchiveResolver?: (version: string) => Promise<Uint8Array | null>
   /** Overrides the ACP lane driver (tests inject scripted handshakes). */
   acpDriver?: AcpLaneDriver
+  /** The directory of a worktree, handed to an ACP harness as its working directory. */
+  resolveWorktreeRoot?: (worktreeId: string) => string | undefined
   /**
    * Discovery sources the explicit rescan (`dev.harness.inventoryRefresh`)
    * runs. Absent, the inventory is read-only: a rescan reports the stored
@@ -636,6 +638,58 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     })
   }
 
+  /** Moves a run to `to` as `source` reported it, writing the canonical status events once. */
+  function applyRunTransition(
+    session: RuntimeSession,
+    run: HarnessRun,
+    to: HarnessRunState,
+    source: RuntimeEvent['source'],
+    detail?: string
+  ): HarnessRun {
+    // Refuse quarantined history before mutating its run projection.
+    events.latestSequence(session.id, session.generation)
+    const observedAt = iso()
+    const next = runs.observe({
+      runId: run.id,
+      to,
+      source,
+      observedAt,
+      ...(detail !== undefined ? { detail } : {}),
+    })
+    // An idempotent same-state re-observation changes nothing and appends nothing; a real
+    // transition surfaces as canonical events so Dev and Chat observe the same fact through the
+    // same stream, never through a private side channel.
+    if (next.version !== run.version) {
+      const kind = runEventKind(next.state)
+      if (kind) {
+        appendEventFact({
+          session,
+          harnessRunId: next.id,
+          kind,
+          payload: { harnessRunId: next.id, from: run.state, to: next.state, source },
+          sourceEventId: `host:run-status:${next.id}:${next.version}:${next.state}`,
+        })
+        const sessionKind = sessionKindFor(next.state)
+        if (sessionKind) {
+          appendEventFact({
+            session,
+            harnessRunId: next.id,
+            kind: sessionKind,
+            payload: { harnessRunId: next.id },
+            sourceEventId: `host:session-status:${next.id}:${next.version}:${next.state}`,
+          })
+        }
+      }
+      publish('run.status', {
+        harnessRunId: next.id,
+        runtimeSessionId: session.id,
+        from: run.state,
+        to: next.state,
+      })
+    }
+    return next
+  }
+
   /**
    * #400 residue: initial-prompt delivery for a launched run (launch
    * transaction steps 6-7). The transport split is explicit:
@@ -683,6 +737,28 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       // without the seam subscribes nothing, and then no structured event is recorded.
       const held: unknown[] = []
       let recorded = false
+      // A finished prompt leaves the run waiting for the next message, not still working.
+      const observeUpdate = (update: unknown): void => {
+        producer.observe(update)
+        if (
+          typeof update === 'object' &&
+          update !== null &&
+          (update as { sessionUpdate?: unknown }).sessionUpdate === 'prompt_response'
+        ) {
+          const current = runs.get(params.run.id)
+          if (!current || RUN_TERMINAL_STATES.includes(current.state)) return
+          try {
+            applyRunTransition(
+              input.resolveSession(params.session.id) ?? params.session,
+              current,
+              'awaiting_input',
+              'acp'
+            )
+          } catch {
+            // The run may have moved on (cancelled, failed); that state stands.
+          }
+        }
+      }
       const producer = createAcpEventProducer({
         events,
         session: params.session,
@@ -694,7 +770,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         runtimeSessionId: params.session.id,
         harnessRunId: params.run.id,
         // Held until the delivery is recorded, so the log reads user input first.
-        onUpdate: (update) => (recorded ? void producer.observe(update) : held.push(update)),
+        onUpdate: (update) => (recorded ? observeUpdate(update) : held.push(update)),
       })
       let result: Awaited<ReturnType<typeof lane.deliverPrompt>>
       try {
@@ -732,7 +808,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           sourceEventId,
         })
         recorded = true
-        for (const update of held.splice(0)) producer.observe(update)
+        for (const update of held.splice(0)) observeUpdate(update)
         return
       }
       appendEventFact({
@@ -1020,6 +1096,25 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       )
     }
     const installation = requireLaunchInstallation(params.installationId)
+    // No terminal intent and no live lane: a harness that speaks ACP runs on the structured lane
+    // (its own process, its replies in the transcript). Anything else keeps the terminal path.
+    const attachTerminal = params.attachTerminal
+    if (
+      attachTerminal !== true &&
+      !lane.readyFor(params.session.id) &&
+      installation.acpAvailability === 'available'
+    ) {
+      const cwd = input.resolveWorktreeRoot?.(params.session.worktreeId)
+      try {
+        await lane.connect({
+          runtimeSessionId: params.session.id,
+          installation,
+          ...(cwd ? { cwd } : {}),
+        })
+      } catch {
+        // The lane records why it refused; the launch carries on without it.
+      }
+    }
     // Workspace connections (ADR 0012): the active workspace's account
     // binding for this harness family, resolved fail-closed. Only ids reach
     // provenance; the secret is unsealed below, at the spawn seam only.
@@ -1030,14 +1125,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
             operation: 'dev.session.launchHarness',
           })
         : undefined
-    const injectAccount = account?.connection === 'workspace' && params.attachTerminal === true
+    const injectAccount = account?.connection === 'workspace' && attachTerminal === true
     requireAutoLaunchable(installation, { accountInjected: injectAccount })
     // #400 residue: harness-in-PTY spawn (pre-`starting`, pre-record). The
     // argv template is the host-resolved installation executable identity —
     // never renderer input. The terminal runtime owns the process: this
     // register only binds the terminal identity and OBSERVES its exit.
     let spawned: { terminalId: string; terminalGeneration: number } | undefined
-    if (params.attachTerminal) {
+    if (attachTerminal) {
       if (!input.spawnHarnessTerminal) {
         throw devError(
           'capability_unavailable',
@@ -1410,9 +1505,11 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       requireGeneration(command, session)
       requireLaunchableSession(session)
       const installation = requireLaunchInstallation(body.harnessInstallationId as string)
+      const cwd = input.resolveWorktreeRoot?.(session.worktreeId)
       const connection = await lane.connect({
         runtimeSessionId: session.id,
         installation,
+        ...(cwd ? { cwd } : {}),
         ...(typeof body.protocolVersion === 'string'
           ? { protocolVersion: body.protocolVersion }
           : {}),
@@ -1610,53 +1707,13 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       if (RUN_TERMINAL_STATES.includes(run.state)) {
         throw devError('already_completed', `harness run is already ${run.state}`)
       }
-      // Refuse quarantined history before mutating its run projection.
-      events.latestSequence(session.id, session.generation)
-      const observedAt = iso()
-      const next = runs.observe({
-        runId: run.id,
-        to: body.state as HarnessRunState,
-        source: body.source as RuntimeEvent['source'],
-        observedAt,
-        ...(typeof body.detail === 'string' ? { detail: body.detail as string } : {}),
-      })
-      // An idempotent same-state re-observation changes nothing and appends
-      // nothing; a real transition surfaces as canonical events so Dev and
-      // Chat observe the same fact through the same stream, never through a
-      // private side channel.
-      if (next.version !== run.version) {
-        const kind = runEventKind(next.state)
-        if (kind) {
-          appendEventFact({
-            session,
-            harnessRunId: next.id,
-            kind,
-            payload: {
-              harnessRunId: next.id,
-              from: run.state,
-              to: next.state,
-              source: body.source,
-            },
-            sourceEventId: `host:run-status:${next.id}:${next.version}:${next.state}`,
-          })
-          const sessionKind = sessionKindFor(next.state)
-          if (sessionKind) {
-            appendEventFact({
-              session,
-              harnessRunId: next.id,
-              kind: sessionKind,
-              payload: { harnessRunId: next.id },
-              sourceEventId: `host:session-status:${next.id}:${next.version}:${next.state}`,
-            })
-          }
-        }
-        publish('run.status', {
-          harnessRunId: next.id,
-          runtimeSessionId: session.id,
-          from: run.state,
-          to: next.state,
-        })
-      }
+      const next = applyRunTransition(
+        session,
+        run,
+        body.state as HarnessRunState,
+        body.source as RuntimeEvent['source'],
+        typeof body.detail === 'string' ? (body.detail as string) : undefined
+      )
       return next
     },
 

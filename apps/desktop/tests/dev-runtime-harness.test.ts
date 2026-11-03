@@ -767,7 +767,7 @@ describe('harness substrate behind the M10 gate', () => {
             text: 'after this turn',
           })
         )
-      ).toMatchObject({ generation: 2, version: 1, delivery: 'unavailable' })
+      ).toMatchObject({ generation: 2, version: 1, delivery: 'busy' })
       okValue(await invoke('dev.harness.acpConnect', { harnessInstallationId: installationId }))
       expect(okValue(await invoke('dev.session.followUps', { action: 'read' })).delivery).toBe(
         'busy'

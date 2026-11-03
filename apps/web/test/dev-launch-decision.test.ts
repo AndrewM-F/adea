@@ -259,6 +259,40 @@ test('a machine deciding for itself leaves the model to the harness when none is
   expect(created[0]).toMatchObject({ harnessInstallationId: 'inst-claude', attachTerminal: true })
 })
 
+test('an ACP harness runs as its own process; any other attaches a terminal', async () => {
+  const created: Record<string, unknown>[] = []
+  const run = async (acpAvailability: string) => {
+    const decision = decide({
+      runtime: runtimeWith([{ ...entry('inst-open', 'opencode'), acpAvailability }]),
+      loadFacts: async () => ({
+        local: true,
+        installations: [
+          {
+            id: 'inst-open',
+            family: 'opencode',
+            name: 'OpenCode',
+            acp: acpAvailability === 'available',
+            models: [],
+          },
+        ],
+        agent: facts().agent,
+      }),
+      model: {
+        create: async (input: Record<string, unknown>) => (
+          created.push(input),
+          { runtimeSessionId: 's' }
+        ),
+      } as never,
+    })
+    const request = decision.decisionRequest({ mode: 'auto', objective: 'go', explicitPins: {} })
+    const resolved = (await decision.decisionConsumer.client.resolve(request)) as any
+    await decision.decisionConsumer.onResolved(resolved, request)
+  }
+  await run('available')
+  await run('adapter_required')
+  expect(created.map((input) => input.attachTerminal)).toEqual([false, true])
+})
+
 test('a Control Plane refusal is final: this machine does not override it', async () => {
   const decision = decide({
     client: {

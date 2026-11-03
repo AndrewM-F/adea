@@ -237,6 +237,20 @@ export function acceptRuntimeEvent(
 }
 
 /** Apply an authenticated runtime event stream frame to the projection. */
+/**
+ * The source an event is decoded under. The host serves its whole session log over one
+ * authenticated stream and records each event's source: an event it relays from an ACP harness
+ * keeps `acp`, and is accepted as such. Any other source must match the stream's own.
+ */
+export function relayedEventSource(
+  value: unknown,
+  source: RuntimeEvent['source']
+): RuntimeEvent['source'] {
+  const claimed =
+    value !== null && typeof value === 'object' ? (value as { source?: unknown }).source : undefined
+  return source === 'host' && claimed === 'acp' ? 'acp' : source
+}
+
 export function acceptRuntimeStreamFrame(
   state: TranscriptAccumulator,
   frame: DevStreamFrame,
@@ -274,7 +288,9 @@ export function acceptRuntimeStreamFrame(
   if (frame.type === 'data') {
     try {
       const decoded = decodeCbor(frame.bytes)
-      const event = decodeRuntimeBrowserEnvelope(decoded.value, { source })
+      const event = decodeRuntimeBrowserEnvelope(decoded.value, {
+        source: relayedEventSource(decoded.value, source),
+      })
       if (event.seq !== frame.sequence) return gapped(state, frame.sequence)
       return acceptRuntimeEvent(state, event)
     } catch {

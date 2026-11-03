@@ -8,6 +8,7 @@ import {
   acceptRuntimeStreamFrame,
   createTranscriptAccumulator,
   markStreamClosed,
+  relayedEventSource,
   type TranscriptAccumulator,
 } from './transcript'
 
@@ -102,7 +103,9 @@ export async function openRuntimeEventStream(input: OpenRuntimeEventStreamInput)
       if (frame.type === 'data') {
         try {
           const decoded = decodeCbor(frame.bytes)
-          const candidate = decodeRuntimeBrowserEnvelope(decoded.value, { source })
+          const candidate = decodeRuntimeBrowserEnvelope(decoded.value, {
+            source: relayedEventSource(decoded.value, source),
+          })
           if (
             candidate.seq === frame.sequence &&
             candidate.runtimeSessionId === runtimeSessionId &&

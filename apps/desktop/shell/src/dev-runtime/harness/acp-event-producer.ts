@@ -13,9 +13,11 @@
 //   update names no provider or model;
 // - an update the harness sent that this mapping does not cover is reported as ignored, not turned
 //   into some other event, and a malformed or conflicting one is refused with a reason.
-// No production driver supplies updates yet (`AcpLaneDriver.subscribeUpdates` is optional), so
-// this stays dormant until one does; scripted drivers exercise it in tests.
-import { createHash } from 'node:crypto'
+// The assistant's own text is mapped the same way: `agent_message_chunk` updates become
+// `turn.assistant_delta` events of one message, and the prompt's own response (`prompt_response`,
+// carrying the harness's stop reason) closes that message with `turn.assistant_message` and
+// `turn.result`. A chunk with no text, and reasoning chunks, produce nothing.
+import { createHash, randomUUID } from 'node:crypto'
 
 import type {
   RuntimeCallData,
@@ -100,6 +102,10 @@ export function createAcpEventProducer(input: {
     source: 'acp' as const,
     confidence: 'authoritative' as const,
   }
+
+  // The assistant message being streamed: its identity, the next delta index and the text so far.
+  let message: { id: string; next: number; text: string } | undefined
+  let lastMessageId: string | undefined
 
   const probe = (data: RuntimeCallData): boolean => {
     try {
@@ -193,6 +199,70 @@ export function createAcpEventProducer(input: {
     )
   }
 
+  const OPAQUE_MESSAGE_ID = /^[^\p{Cc}\s]{1,256}$/u
+  const TEXT_MAX = 65_536
+
+  function chunk(update: Record<string, unknown>): AcpProducerResult {
+    const content = update['content']
+    const text = isRecord(content) && content['type'] === 'text' ? content['text'] : undefined
+    if (typeof text !== 'string' || text.length === 0)
+      return { outcome: 'ignored', reason: 'message chunk carries no text' }
+    const named = update['messageId']
+    const id =
+      typeof named === 'string' && OPAQUE_MESSAGE_ID.test(named)
+        ? named
+        : (message?.id ?? `acp-${randomUUID()}`)
+    if (message && message.id !== id) finishMessage()
+    if (!message) message = { id, next: 0, text: '' }
+    if (message.text.length + text.length > TEXT_MAX)
+      return { outcome: 'refused', reason: 'assistant message exceeds its bounded length' }
+    const index = message.next
+    message.next += 1
+    message.text += text
+    lastMessageId = message.id
+    return append(
+      'turn.assistant_delta',
+      { messageId: message.id, deltaIndex: index, text },
+      `${message.id}:delta:${index}`,
+      'workspace_private',
+      undefined
+    )
+  }
+
+  /** Settles the open message with its complete text; nothing is written when none is open. */
+  function finishMessage(): AcpProducerResult | undefined {
+    if (!message) return undefined
+    const done = message
+    message = undefined
+    return append(
+      'turn.assistant_message',
+      { messageId: done.id, text: done.text, supersedes: 'deltas' },
+      `${done.id}:message`,
+      'workspace_private',
+      undefined
+    )
+  }
+
+  function promptResponse(update: Record<string, unknown>): AcpProducerResult {
+    const finished = finishMessage()
+    if (!lastMessageId) return finished ?? { outcome: 'ignored', reason: 'the turn had no reply' }
+    const stop = update['stopReason']
+    const messageId = lastMessageId
+    lastMessageId = undefined
+    return append(
+      'turn.result',
+      {
+        messageId,
+        ...(typeof stop === 'string' && stop.length > 0 && stop.length <= 256
+          ? { summary: stop }
+          : {}),
+      },
+      `${messageId}:result`,
+      'workspace_private',
+      undefined
+    )
+  }
+
   function usage(update: Record<string, unknown>): AcpProducerResult {
     if (!input.model)
       return { outcome: 'ignored', reason: 'usage names no model and the host supplied none' }
@@ -231,6 +301,10 @@ export function createAcpEventProducer(input: {
           return tool(update, false)
         case 'usage_update':
           return usage(update)
+        case 'agent_message_chunk':
+          return chunk(update)
+        case 'prompt_response':
+          return promptResponse(update)
         default:
           return {
             outcome: 'ignored',

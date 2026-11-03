@@ -147,7 +147,7 @@ export function createLocalExecutableDiscoverySource(
         executableIdentity: resolved.identity,
         executableLabel: resolved.label,
         protocol: spec.protocol,
-        acpAvailability: 'unavailable',
+        acpAvailability: spec.acpServer === true ? 'available' : 'unavailable',
         version: probeResult.version,
         auth: auth.state,
         health: 'healthy',

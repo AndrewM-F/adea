@@ -31,6 +31,8 @@ type LaunchInstallation = Readonly<{
   id: string
   family: string
   name: string
+  /** The harness speaks ACP here, so it runs as its own process and streams its replies. */
+  acp: boolean
   models: readonly Readonly<{ id: string; displayName: string }>[]
 }>
 
@@ -75,6 +77,7 @@ function installationsOf(snapshot: RuntimeConnectionInventorySnapshot): LaunchIn
       id: entry.id,
       family: entry.family,
       name: entry.displayName,
+      acp: entry.acpAvailability === 'available',
       models: (entry.models ?? []).map((model) => ({
         id: model.id,
         displayName: model.displayName,
@@ -431,8 +434,9 @@ export function createDevLaunchDecision(input: ConsumerInput): Readonly<{
             ? {}
             : { modelId: modelChoice.modelId }),
           initialPrompt: request.objective.trim(),
-          // The harness runs in the session's terminal; without one the launch has no process.
-          attachTerminal: true,
+          // An ACP harness runs as its own process; any other runs in the session's terminal,
+          // since a run with no process could not receive the prompt.
+          attachTerminal: !installation.acp,
           idempotencyKey: skeleton.requestId,
         })
         input.onLaunched(launched)

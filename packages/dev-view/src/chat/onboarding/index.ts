@@ -206,6 +206,8 @@ export type FirstRunLaunchContext = Readonly<{
   agentProfileVersion: number
   /** Present when the conversation runs on a named installed harness instead of the default. */
   harnessInstallationId?: string
+  /** False for a harness that runs as its own process (ACP); the default runs in a terminal. */
+  attachTerminal?: boolean
 }>
 
 export function managedPiStatusForOnboarding(status: ManagedPiStatus): FirstRunManagedPi {
@@ -261,7 +263,7 @@ export function createFirstRunRuntimePort(
         initialPrompt: request.prompt,
         // The agent runs in the session's terminal: without one the launch records a run that
         // has no process, and the first message has nowhere to go.
-        attachTerminal: true,
+        attachTerminal: context.attachTerminal ?? true,
         idempotencyKey: request.idempotencyKey,
       })
     },

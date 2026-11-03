@@ -805,6 +805,53 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
     }
   }, 60_000)
 
+  test('a streamed reply lands as assistant events and the finished prompt leaves the run awaiting input', async () => {
+    const installationId = randomUUID()
+    const driver = scriptedHandoffDriver({
+      ok: true,
+      bytes: 5,
+      processIdentity: 'scripted-handoff-pid',
+    })
+    let emit: ((update: unknown) => void) | undefined
+    const withUpdates: AcpLaneDriver = {
+      ...driver,
+      subscribeUpdates(input) {
+        emit = input.onUpdate
+        return { close() {} }
+      },
+    }
+    const shell = await boot({ acpDriver: withUpdates })
+    try {
+      await seedAcpInstallation(shell, installationId)
+      const channel = await shell.openChannel()
+      const session = await sessionReady(shell, channel)
+      await createTerminal(shell, channel, session.id)
+      await connectLane(channel, session, installationId)
+      okValue(await channel.execute(launchCommand(session, installationId, 'hello')))
+      emit!({
+        sessionUpdate: 'agent_message_chunk',
+        messageId: 'msg-1',
+        content: { type: 'text', text: 'hi there' },
+      })
+      emit!({ sessionUpdate: 'prompt_response', stopReason: 'end_turn' })
+      const kinds = shell
+        .host()
+        .harness!.events.read(session.id)
+        .map((event) => event.kind)
+      expect(kinds.filter((kind) => kind.startsWith('turn.'))).toEqual([
+        'turn.user_input',
+        'turn.assistant_delta',
+        'turn.assistant_message',
+        'turn.result',
+      ])
+      // After the reply the run is waiting, not working: a status event followed the result.
+      expect(kinds.at(-1)).not.toBe('turn.result')
+    } finally {
+      await shell.stop()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
   test('a typed lane refusal records capability.degraded and never fabricates delivery', async () => {
     const installationId = randomUUID()
     const driver = scriptedHandoffDriver({

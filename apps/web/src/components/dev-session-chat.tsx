@@ -676,7 +676,12 @@ export function DevFirstRun(
           await readInstallations(runtime, scope).catch(() => [])
         )
         // The built-in Pi may not be runnable here; a named installed harness always is.
-        if (installed) context = { ...context, harnessInstallationId: installed.id }
+        if (installed)
+          context = {
+            ...context,
+            harnessInstallationId: installed.id,
+            attachTerminal: !installed.acp,
+          }
       }
       return {
         facts: resolution.facts,

@@ -63,6 +63,51 @@ describe('ACP structured-update producer', () => {
     expect(events[0]!.payload).not.toHaveProperty('durationMs')
   })
 
+  test('streams the harness reply as deltas, then settles it with the message and a result', () => {
+    const { log, producer } = setup()
+    const chunk = (text: string, messageId = 'msg_1') => ({
+      sessionUpdate: 'agent_message_chunk',
+      messageId,
+      content: { type: 'text', text },
+    })
+    expect(producer.observe(chunk('po'))).toMatchObject({ outcome: 'appended' })
+    producer.observe(chunk('ng'))
+    producer.observe({
+      sessionUpdate: 'agent_thought_chunk',
+      content: { type: 'text', text: 'hm' },
+    })
+    expect(producer.observe({ sessionUpdate: 'agent_message_chunk' })).toMatchObject({
+      outcome: 'ignored',
+    })
+    producer.observe({ sessionUpdate: 'prompt_response', stopReason: 'end_turn' })
+    const events = log.events()
+    expect(events.map((event) => event.kind)).toEqual([
+      'turn.assistant_delta',
+      'turn.assistant_delta',
+      'turn.assistant_message',
+      'turn.result',
+    ])
+    expect(events[1]!.payload).toEqual({ messageId: 'msg_1', deltaIndex: 1, text: 'ng' })
+    expect(events[2]!.payload).toEqual({ messageId: 'msg_1', text: 'pong', supersedes: 'deltas' })
+    expect(events[3]!.payload).toEqual({ messageId: 'msg_1', summary: 'end_turn' })
+    // A second turn is a new message with its own deltas.
+    producer.observe(chunk('again', 'msg_2'))
+    producer.observe({ sessionUpdate: 'prompt_response', stopReason: 'end_turn' })
+    const next = log.events().slice(4)
+    expect(next.map((event) => event.kind)).toEqual([
+      'turn.assistant_delta',
+      'turn.assistant_message',
+      'turn.result',
+    ])
+    expect(next[0]!.payload).toMatchObject({ messageId: 'msg_2', deltaIndex: 0 })
+    // A turn that produced no reply writes nothing.
+    expect(
+      producer.observe({ sessionUpdate: 'prompt_response', stopReason: 'cancelled' })
+    ).toMatchObject({
+      outcome: 'ignored',
+    })
+  })
+
   test('an update never claims a start the harness did not announce', () => {
     const { log, producer } = setup()
     producer.observe({

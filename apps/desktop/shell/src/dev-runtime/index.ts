@@ -606,6 +606,7 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           ? { managedPiArchiveResolver: input.managedPiArchiveResolver }
           : {}),
         ...(input.acpDriver ? { acpDriver: input.acpDriver } : {}),
+        resolveWorktreeRoot: (worktreeId) => lookupWorktree(worktreeId)?.canonicalRoot,
         checkpointRestoreAdapter: input.checkpointRestoreAdapter,
         checkpointRestoreTimeoutMs: input.checkpointRestoreTimeoutMs,
         ...(input.discoverySources ? { discoverySources: input.discoverySources } : {}),

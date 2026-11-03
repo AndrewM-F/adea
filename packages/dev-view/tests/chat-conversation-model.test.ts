@@ -1292,6 +1292,27 @@ describe('runtime-events-v1 transcript projection', () => {
     expect(state.events.map((item) => item.seq)).toEqual(['1'])
   })
 
+  test('a host stream carries events the host relays from an ACP harness as source acp', () => {
+    const acp = encodeCbor({ ...event({ seq: '1' }), source: 'acp' })
+    let state = createTranscriptAccumulator({
+      runtimeSessionId: session().id,
+      generation: 1,
+      fromSequence: '0',
+    })
+    state = acceptRuntimeStreamFrame(
+      state,
+      { type: 'opened', protocol: 'runtime-events-v1', generation: 1, nextSequence: '1' },
+      'host'
+    )
+    state = acceptRuntimeStreamFrame(state, { type: 'data', sequence: '1', bytes: acp }, 'host')
+    expect(state.availability).toEqual({ status: 'available' })
+    expect(state.events.map((item) => item.source)).toEqual(['acp'])
+    // Any other source still has to match the stream's own.
+    const other = encodeCbor({ ...event({ seq: '2' }), source: 'native' })
+    state = acceptRuntimeStreamFrame(state, { type: 'data', sequence: '2', bytes: other }, 'host')
+    expect(state.availability).toMatchObject({ status: 'resync_required' })
+  })
+
   test('requires an explicit checkpoint before accepting a bounded replay floor', () => {
     let state = createTranscriptAccumulator({
       runtimeSessionId: session().id,

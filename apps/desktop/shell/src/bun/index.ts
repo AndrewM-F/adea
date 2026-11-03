@@ -103,6 +103,7 @@ import { createLocalProjectAuthorization } from '../local-agent/projects'
 import { createProjectConversationAuthorization } from '../local-agent/project-conversations'
 import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
 import { createDeviceSyncSettings } from '../device-sync-settings'
+import { createStdioAcpDriver } from '../dev-runtime/harness/acp-stdio-driver'
 import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
@@ -627,6 +628,8 @@ function composeHost(scope = identity.currentScope()): {
         }),
         // Pi lead and child sessions, read-only, from this workspace's own Pi host.
         piHost: () => piDevice.localHost(),
+        // Harnesses that speak ACP (OpenCode) run as their own process and stream their replies.
+        acpDriver: createStdioAcpDriver(),
         approvalVerifier,
         memory: memoryStore,
         runtimeRoot: join(DATA_DIR, 'dev-runtime', 'runtime'),

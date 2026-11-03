@@ -93,6 +93,8 @@ export type AcpLaneDriver = Readonly<{
     connectionId: string
     runtimeSessionId: string
     installation: ResolvedHarnessInstallation
+    /** The session's worktree: where the harness runs. */
+    cwd?: string
   }): Promise<AcpSpawnSuccess | AcpSpawnFailure>
   close(input: { connectionId: string; processIdentity: string }): Promise<void>
   deliverPrompt?(input: {
@@ -152,6 +154,8 @@ type AcpLaneConnectInput = {
   installation: ResolvedHarnessInstallation
   /** Requested protocol version; defaults to the adapter's own. */
   protocolVersion?: string
+  /** The session's worktree, handed to the driver as the harness's working directory. */
+  cwd?: string
 }
 
 export type AcpLane = Readonly<{
@@ -251,6 +255,7 @@ export function createAcpLane(input: AcpLaneInput): AcpLane {
       connectionId,
       runtimeSessionId: connectInput.runtimeSessionId,
       installation,
+      ...(connectInput.cwd ? { cwd: connectInput.cwd } : {}),
     })
     if (!spawned.ok) {
       const failed: StoredAcpConnection = {
