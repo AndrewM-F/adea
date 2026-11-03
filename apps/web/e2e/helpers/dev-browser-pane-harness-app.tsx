@@ -220,16 +220,33 @@ function janitorFixturePreferences() {
   }
 }
 
-function janitorFixtureReport() {
+function janitorFixtureReport(phase: 'junk' | 'full' | 'partial' = 'full') {
   return {
     items: janitorFixtureAllItems()
       .filter((item) => !janitorFixtureCleaned.has(item.id))
+      // The junk phase answers before the repository search: no worktrees or
+      // stale dependency folders yet.
+      .filter(
+        (item) =>
+          phase !== 'junk' || (item.section !== 'worktree' && item.section !== 'build_artifacts')
+      )
       .map((item) => ({ ...item })),
     observationGeneration: 4 + janitorFixtureCleaned.size + janitorFixtureVersion,
-    discovery: { repositoriesChecked: 7 + janitorFixtureFolders.length, truncated: false },
+    ...(phase === 'junk'
+      ? {}
+      : {
+          discovery: {
+            repositoriesChecked: phase === 'partial' ? 3 : 7 + janitorFixtureFolders.length,
+            truncated: phase === 'partial',
+          },
+        }),
     observedAt: JANITOR_EPOCH,
   }
 }
+
+/** `janitorSearch=slow`: the repository phase stays pending until the owner
+ * stops it, so the "still looking" note and the Stop control can be asserted. */
+let janitorFixtureStop: (() => void) | undefined
 
 function janitorFixturePlan(itemIds: readonly string[]) {
   janitorFixtureLastPlan = itemIds
@@ -618,8 +635,22 @@ const runtime = {
         janitorFixtureVersion += 1
         return reply(command, janitorFixturePreferences())
       }
-      case 'dev.resources.janitorScan':
+      case 'dev.resources.janitorScan': {
+        const phase = (command.body as { phase?: string }).phase
+        const slow = new URLSearchParams(window.location.search).get('janitorSearch') === 'slow'
+        if (phase === 'junk') return reply(command, janitorFixtureReport('junk'))
+        if (phase === 'stop') {
+          janitorFixtureStop?.()
+          return reply(command, janitorFixtureReport('partial'))
+        }
+        if (phase === 'repositories' && slow) {
+          await new Promise<void>((resolve) => {
+            janitorFixtureStop = resolve
+          })
+          return reply(command, janitorFixtureReport('partial'))
+        }
         return reply(command, janitorFixtureReport())
+      }
       case 'dev.resources.janitorMeasure':
         return reply(command, {
           items: ((command.body as { ids?: string[] }).ids ?? [])

@@ -26,6 +26,7 @@ import type {
 import { runGit } from '../worktrees/git-run'
 import {
   basenameOf,
+  createSlicedYield,
   discoverRepositoryRoots,
   identityMatches,
   janitorExtraRoots,
@@ -44,6 +45,14 @@ import {
   type JanitorScanEntry,
   type JanitorSectionKind,
 } from './janitor-model'
+
+/** Sections that only the repository phase fills. */
+const REPOSITORY_SECTIONS: ReadonlySet<JanitorSectionKind> = new Set([
+  'worktree',
+  'build_artifacts',
+])
+
+export type JanitorScanPhase = 'all' | 'junk' | 'repositories' | 'stop'
 
 const MEASURE_FRESH_MS = 15 * 60_000
 const MEASURE_ITEM_BUDGET_MS = 2_000
@@ -233,7 +242,7 @@ const nodeJanitorFs: JanitorFs = {
 }
 
 export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
-  scan(): Promise<JanitorScanReport>
+  scan(phase?: JanitorScanPhase): Promise<JanitorScanReport>
   measure(ids: readonly string[]): Promise<JanitorMeasurePage>
   plan(
     body: Readonly<{
@@ -255,6 +264,15 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
 
   let items = new Map<string, CachedItem>()
   let observationGeneration = 0
+  /** Phase bookkeeping: a newer junk scan supersedes older ones; the running
+   * repository search can be stopped or superseded. */
+  let junkToken = 0
+  let junkReady = false
+  let junkTruncated = false
+  let repoTruncated = false
+  let discoveryFacts: Readonly<{ searched: boolean; repositoriesChecked: number }> | undefined
+  type RepoRun = { stopped: boolean; done: Promise<void> }
+  let repoRun: RepoRun | undefined
 
   function toCached(entry: JanitorScanEntry, repoRoot?: string): CachedItem {
     return {
@@ -296,44 +314,84 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     }
   }
 
-  async function scan(): Promise<JanitorScanReport> {
+  function junkEntry(
+    section: JanitorSectionKind,
+    path: string,
+    label: string,
+    presented: NonNullable<ReturnType<JanitorFs['lstat']>>
+  ): JanitorScanEntry {
+    const modifiedAt = modifiedAtOf(presented.mtimeMs, now)
+    return {
+      id: janitorItemId(path),
+      section,
+      canonicalPath: path,
+      pathLabel: janitorPathLabel(home, path),
+      label,
+      disposal: section === 'trash' ? 'trash_empty' : 'trash',
+      identity: presented.identity,
+      ...(modifiedAt ? { modifiedAt } : {}),
+      isDirectory: presented.isDirectory,
+      worktree: undefined,
+    }
+  }
+
+  /** A bounded per-section collector for one scan phase. */
+  function collector(): {
+    next: Map<string, CachedItem>
+    admit(entry: JanitorScanEntry, repoRoot?: string): void
+    truncated(): boolean
+    markTruncated(): void
+  } {
     const next = new Map<string, CachedItem>()
     const counts = new Map<JanitorSectionKind, number>()
-    let truncated = false
-
-    /** Admits one item, bounded per section; a full section reports
-     * truncation instead of silently dropping the rest. */
-    function admit(entry: JanitorScanEntry, repoRoot?: string): void {
-      const count = counts.get(entry.section) ?? 0
-      if (count >= SECTION_MAX_ITEMS[entry.section]) {
-        truncated = true
-        return
-      }
-      if (next.has(entry.id)) return
-      counts.set(entry.section, count + 1)
-      next.set(entry.id, toCached(entry, repoRoot))
+    let full = false
+    return {
+      next,
+      /** Admits one item, bounded per section; a full section reports
+       * truncation instead of silently dropping the rest. */
+      admit(entry, repoRoot) {
+        const count = counts.get(entry.section) ?? 0
+        if (count >= SECTION_MAX_ITEMS[entry.section]) {
+          full = true
+          return
+        }
+        if (next.has(entry.id)) return
+        counts.set(entry.section, count + 1)
+        next.set(entry.id, toCached(entry, repoRoot))
+      },
+      truncated: () => full,
+      markTruncated() {
+        full = true
+      },
     }
+  }
 
-    function junkEntry(
-      section: JanitorSectionKind,
-      path: string,
-      label: string,
-      presented: NonNullable<ReturnType<JanitorFs['lstat']>>
-    ): JanitorScanEntry {
-      const modifiedAt = modifiedAtOf(presented.mtimeMs, now)
-      return {
-        id: janitorItemId(path),
-        section,
-        canonicalPath: path,
-        pathLabel: janitorPathLabel(home, path),
-        label,
-        disposal: section === 'trash' ? 'trash_empty' : 'trash',
-        identity: presented.identity,
-        ...(modifiedAt ? { modifiedAt } : {}),
-        isDirectory: presented.isDirectory,
-        worktree: undefined,
-      }
+  function report(): JanitorScanReport {
+    return {
+      items: [...items.values()].map(toItem),
+      observationGeneration,
+      ...(discoveryFacts !== undefined
+        ? {
+            discovery: {
+              repositoriesChecked: discoveryFacts.repositoriesChecked,
+              truncated: junkTruncated || repoTruncated,
+            },
+          }
+        : {}),
+      observedAt: new Date(now()).toISOString(),
     }
+  }
+
+  /** Phase one: the fixed junk locations. Fast, so the sheet can show the
+   * first results immediately; a newer scan supersedes it. */
+  async function scanJunk(): Promise<JanitorScanReport> {
+    junkToken += 1
+    const token = junkToken
+    // A fresh scan supersedes any repository search still running.
+    repoRun = undefined
+    const yieldNow = createSlicedYield(now)
+    const collected = collector()
+    const admit = (entry: JanitorScanEntry): void => collected.admit(entry)
 
     // The four primary junk roots: first-level entries only, symlinks and
     // non-directories skipped except in the Trash, where files are junk too.
@@ -350,6 +408,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
         continue
       }
       for (const name of names) {
+        await yieldNow()
         if (name.startsWith('.adea-')) continue // Adea's own quarantine trash.
         const path = join(root, name)
         const presented = fs.lstat(path)
@@ -374,6 +433,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
         continue
       }
       for (const name of names) {
+        await yieldNow()
         if (name.startsWith('.adea-')) continue
         if (extra.skipPrefixes?.some((prefix) => name.startsWith(prefix))) continue
         const path = join(extra.root, name)
@@ -392,179 +452,228 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
       }
     }
 
-    // Worktree discovery. Repositories come from the configured scan roots
-    // plus a bounded read-only search of the home, so a worktree surfaces
-    // wherever it lives and whoever made it; each repository then lists its
-    // own worktrees through fixed-argv git (the primary checkout, Adea's
-    // registered roots, and locked worktrees are never candidates).
+    if (token !== junkToken) return report() // Superseded: apply nothing.
+    items = collected.next
+    junkTruncated = collected.truncated()
+    repoTruncated = false
+    discoveryFacts = undefined
+    junkReady = true
+    observationGeneration += 1
+    return report()
+  }
+
+  /** Phase two: repositories, worktrees and stale folders. Cooperative and
+   * cancellable; the observation generation does not change, so a plan made
+   * from phase-one items stays valid while this phase streams in. */
+  async function scanRepositories(): Promise<JanitorScanReport> {
+    const run: RepoRun = { stopped: false, done: Promise.resolve() }
+    repoRun = run
+    const yieldNow = createSlicedYield(now)
+    const aborted = (): boolean => repoRun !== run || run.stopped
+    const collected = collector()
+    const admit = (entry: JanitorScanEntry, repoRoot?: string): void =>
+      collected.admit(entry, repoRoot)
+    let truncated = false
     let repositoriesChecked = 0
     let searched = false
-    /** Project folders whose stale dependency/build folders are examined. */
-    const projects = new Set<string>()
-    if (input.gitWorktreeList) {
-      const repositories = new Set(input.scanRoots())
-      if (input.searchRoots) {
-        searched = true
-        const discovered = discoverRepositoryRoots(
-          fs,
-          home,
-          input.searchRoots(),
-          {
-            maxDepth: SEARCH_MAX_DEPTH,
-            maxEntries: SEARCH_MAX_ENTRIES,
-            maxRepositories: SEARCH_MAX_REPOSITORIES,
-            deadlineMs: now() + SEARCH_BUDGET_MS,
-          },
-          now
-        )
-        if (discovered.truncated) truncated = true
-        for (const root of discovered.repositories) repositories.add(root)
-      }
-      const roots = [...repositories].toSorted()
-      const listings = new Map<string, string>()
-      const listDeadline = now() + LIST_BUDGET_MS
-      let cursor = 0
-      await Promise.all(
-        Array.from({ length: Math.min(LIST_CONCURRENCY, roots.length) }, async () => {
-          while (cursor < roots.length) {
-            if (now() > listDeadline) {
-              truncated = true
-              return
-            }
-            const root = roots[cursor] as string
-            cursor += 1
-            try {
-              listings.set(
-                root,
-                await (input.gitWorktreeList as (r: string) => Promise<string>)(root)
-              )
-            } catch {
-              // A non-repository root contributes no worktree items.
-            }
-          }
-        })
-      )
-      repositoriesChecked = listings.size
-      const registered = input.registeredRoots()
-      for (const root of roots) {
-        const stdout = listings.get(root)
-        if (stdout === undefined) continue
-        if (!registered.includes(root)) projects.add(root)
-        const candidates = janitorWorktreeCandidates({
-          entries: parseWorktreePorcelain(stdout),
-          root,
-          registeredRoots: registered,
-          home,
-        })
-        for (const candidate of candidates) {
-          if (!worktreePathAllowed(home, candidate.canonicalPath)) continue
-          const presented = fs.lstat(candidate.canonicalPath)
-          if (candidate.disposal === 'trash') {
-            // A healthy unregistered worktree is a move-to-Trash candidate:
-            // a real directory carrying a `.git` pointer file. Anything else
-            // Git happens to list is not offered.
-            if (!presented || presented.isSymbolicLink || !presented.isDirectory) continue
-            const pointer = fs.lstat(`${candidate.canonicalPath}/.git`)
-            if (!pointer || pointer.isSymbolicLink || !pointer.isFile) continue
-            projects.add(candidate.canonicalPath)
-          }
-          const modifiedAt = presented ? modifiedAtOf(presented.mtimeMs, now) : undefined
-          admit(
+    run.done = (async () => {
+      // Worktree discovery. Repositories come from the configured scan roots
+      // plus a bounded read-only search of the home, so a worktree surfaces
+      // wherever it lives and whoever made it; each repository then lists its
+      // own worktrees through fixed-argv git (the primary checkout, Adea's
+      // registered roots, and locked worktrees are never candidates).
+      /** Project folders whose stale dependency/build folders are examined. */
+      const projects = new Set<string>()
+      if (input.gitWorktreeList) {
+        const repositories = new Set(input.scanRoots())
+        if (input.searchRoots) {
+          searched = true
+          const discovered = await discoverRepositoryRoots(
+            fs,
+            home,
+            input.searchRoots(),
             {
-              id: janitorItemId(candidate.canonicalPath),
-              section: 'worktree',
-              canonicalPath: candidate.canonicalPath,
-              pathLabel: candidate.pathLabel,
-              label: candidate.label,
-              disposal: candidate.disposal,
-              identity: presented?.identity ?? { device: 'missing', inode: 'missing' },
-              ...(modifiedAt ? { modifiedAt } : {}),
-              isDirectory: presented?.isDirectory ?? false,
-              worktree: {
-                registered: false,
-                repoLabel: candidate.repoLabel,
-                ...(candidate.branchLabel !== undefined
-                  ? { branchLabel: candidate.branchLabel }
-                  : {}),
-                ...(candidate.prunableReason !== undefined
-                  ? { prunableReason: candidate.prunableReason }
-                  : {}),
-              },
+              maxDepth: SEARCH_MAX_DEPTH,
+              maxEntries: SEARCH_MAX_ENTRIES,
+              maxRepositories: SEARCH_MAX_REPOSITORIES,
+              deadlineMs: now() + SEARCH_BUDGET_MS,
             },
-            root
+            now,
+            { yieldNow, aborted }
           )
+          if (discovered.truncated) truncated = true
+          for (const root of discovered.repositories) repositories.add(root)
+        }
+        const roots = [...repositories].toSorted()
+        const listings = new Map<string, string>()
+        const listDeadline = now() + LIST_BUDGET_MS
+        let cursor = 0
+        await Promise.all(
+          Array.from({ length: Math.min(LIST_CONCURRENCY, roots.length) }, async () => {
+            while (cursor < roots.length) {
+              if (aborted()) {
+                truncated = true
+                return
+              }
+              if (now() > listDeadline) {
+                truncated = true
+                return
+              }
+              const root = roots[cursor] as string
+              cursor += 1
+              try {
+                listings.set(
+                  root,
+                  await (input.gitWorktreeList as (r: string) => Promise<string>)(root)
+                )
+              } catch {
+                // A non-repository root contributes no worktree items.
+              }
+            }
+          })
+        )
+        repositoriesChecked = listings.size
+        const registered = input.registeredRoots()
+        for (const root of roots) {
+          await yieldNow()
+          const stdout = listings.get(root)
+          if (stdout === undefined) continue
+          if (!registered.includes(root)) projects.add(root)
+          const candidates = janitorWorktreeCandidates({
+            entries: parseWorktreePorcelain(stdout),
+            root,
+            registeredRoots: registered,
+            home,
+          })
+          for (const candidate of candidates) {
+            await yieldNow()
+            if (!worktreePathAllowed(home, candidate.canonicalPath)) continue
+            const presented = fs.lstat(candidate.canonicalPath)
+            if (candidate.disposal === 'trash') {
+              // A healthy unregistered worktree is a move-to-Trash candidate:
+              // a real directory carrying a `.git` pointer file. Anything else
+              // Git happens to list is not offered.
+              if (!presented || presented.isSymbolicLink || !presented.isDirectory) continue
+              const pointer = fs.lstat(`${candidate.canonicalPath}/.git`)
+              if (!pointer || pointer.isSymbolicLink || !pointer.isFile) continue
+              projects.add(candidate.canonicalPath)
+            }
+            const modifiedAt = presented ? modifiedAtOf(presented.mtimeMs, now) : undefined
+            admit(
+              {
+                id: janitorItemId(candidate.canonicalPath),
+                section: 'worktree',
+                canonicalPath: candidate.canonicalPath,
+                pathLabel: candidate.pathLabel,
+                label: candidate.label,
+                disposal: candidate.disposal,
+                identity: presented?.identity ?? { device: 'missing', inode: 'missing' },
+                ...(modifiedAt ? { modifiedAt } : {}),
+                isDirectory: presented?.isDirectory ?? false,
+                worktree: {
+                  registered: false,
+                  repoLabel: candidate.repoLabel,
+                  ...(candidate.branchLabel !== undefined
+                    ? { branchLabel: candidate.branchLabel }
+                    : {}),
+                  ...(candidate.prunableReason !== undefined
+                    ? { prunableReason: candidate.prunableReason }
+                    : {}),
+                },
+              },
+              root
+            )
+          }
         }
       }
-    }
 
-    // Stale dependency and build-output folders of every project the search
-    // reached: primary checkouts and unregistered worktrees (Adea's registered
-    // roots keep their own lifecycle). A folder is offered only when it is old
-    // (and so is its project's activity) and Git proves it ignored.
-    if (input.gitIgnoredPaths && projects.size > 0) {
-      const ignored = input.gitIgnoredPaths
-      const queue = [...projects].toSorted().slice(0, ARTIFACT_PROJECT_LIMIT)
-      if (projects.size > ARTIFACT_PROJECT_LIMIT) truncated = true
-      const artifactDeadline = now() + ARTIFACT_BUDGET_MS
-      let artifactCursor = 0
-      await Promise.all(
-        Array.from({ length: Math.min(LIST_CONCURRENCY, queue.length) }, async () => {
-          while (artifactCursor < queue.length) {
-            if (now() > artifactDeadline) {
-              truncated = true
-              return
+      // Stale dependency and build-output folders of every project the search
+      // reached: primary checkouts and unregistered worktrees (Adea's registered
+      // roots keep their own lifecycle). A folder is offered only when it is old
+      // (and so is its project's activity) and Git proves it ignored.
+      if (input.gitIgnoredPaths && projects.size > 0) {
+        const ignored = input.gitIgnoredPaths
+        const queue = [...projects].toSorted().slice(0, ARTIFACT_PROJECT_LIMIT)
+        if (projects.size > ARTIFACT_PROJECT_LIMIT) truncated = true
+        const artifactDeadline = now() + ARTIFACT_BUDGET_MS
+        let artifactCursor = 0
+        await Promise.all(
+          Array.from({ length: Math.min(LIST_CONCURRENCY, queue.length) }, async () => {
+            while (artifactCursor < queue.length) {
+              if (aborted() || now() > artifactDeadline) {
+                truncated = true
+                return
+              }
+              const root = queue[artifactCursor] as string
+              artifactCursor += 1
+              await yieldNow()
+              const candidates = staleArtifactCandidates(fs, root, now)
+              if (candidates.length === 0) continue
+              let proven: readonly string[]
+              try {
+                proven = await ignored(
+                  root,
+                  candidates.map((candidate) => candidate.relativePath)
+                )
+              } catch {
+                continue // Unproven is never offered.
+              }
+              const provenSet = new Set(proven)
+              const parts = root.split('/').filter((part) => part.length > 0)
+              const project = parts.slice(-2).join('/')
+              for (const candidate of candidates) {
+                if (!provenSet.has(candidate.relativePath)) continue
+                const lastUsed = modifiedAtOf(candidate.lastUsedMs, now)
+                admit({
+                  id: janitorItemId(candidate.path),
+                  section: 'build_artifacts',
+                  canonicalPath: candidate.path,
+                  pathLabel: janitorPathLabel(home, candidate.path),
+                  label: `${project} · ${candidate.relativePath}`,
+                  disposal: 'trash',
+                  identity: candidate.identity,
+                  ...(lastUsed ? { modifiedAt: lastUsed } : {}),
+                  isDirectory: true,
+                  scanMtimeMs: candidate.mtimeMs,
+                })
+              }
             }
-            const root = queue[artifactCursor] as string
-            artifactCursor += 1
-            const candidates = staleArtifactCandidates(fs, root, now)
-            if (candidates.length === 0) continue
-            let proven: readonly string[]
-            try {
-              proven = await ignored(
-                root,
-                candidates.map((candidate) => candidate.relativePath)
-              )
-            } catch {
-              continue // Unproven is never offered.
-            }
-            const provenSet = new Set(proven)
-            const parts = root.split('/').filter((part) => part.length > 0)
-            const project = parts.slice(-2).join('/')
-            for (const candidate of candidates) {
-              if (!provenSet.has(candidate.relativePath)) continue
-              const lastUsed = modifiedAtOf(candidate.lastUsedMs, now)
-              admit({
-                id: janitorItemId(candidate.path),
-                section: 'build_artifacts',
-                canonicalPath: candidate.path,
-                pathLabel: janitorPathLabel(home, candidate.path),
-                label: `${project} · ${candidate.relativePath}`,
-                disposal: 'trash',
-                identity: candidate.identity,
-                ...(lastUsed ? { modifiedAt: lastUsed } : {}),
-                isDirectory: true,
-                scanMtimeMs: candidate.mtimeMs,
-              })
-            }
-          }
-        })
-      )
-    }
+          })
+        )
+      }
+    })()
+    await run.done
+    if (repoRun !== run) return report() // Superseded by a newer scan: discard.
+    repoRun = undefined
+    items = new Map([
+      ...[...items].filter(([, cached]) => !REPOSITORY_SECTIONS.has(cached.entry.section)),
+      ...collected.next,
+    ])
+    repoTruncated = truncated || collected.truncated() || run.stopped
+    discoveryFacts = { searched, repositoriesChecked }
+    return report()
+  }
 
-    items = next
-    observationGeneration += 1
-    return {
-      items: [...items.values()].map(toItem),
-      observationGeneration,
-      ...(searched || repositoriesChecked > 0
-        ? { discovery: { repositoriesChecked, truncated } }
-        : {}),
-      observedAt: new Date(now()).toISOString(),
+  async function scan(phase: JanitorScanPhase = 'all'): Promise<JanitorScanReport> {
+    if (phase === 'stop') {
+      // Ends a running repository search; its partial results are kept and
+      // reported as truncated. Nothing running reads as the current state.
+      const running = repoRun
+      if (running) {
+        running.stopped = true
+        await running.done
+      }
+      return report()
     }
+    if (phase === 'repositories' && junkReady) return scanRepositories()
+    await scanJunk()
+    if (phase === 'junk') return report()
+    return scanRepositories()
   }
 
   async function measure(ids: readonly string[]): Promise<JanitorMeasurePage> {
     const deadline = now() + MEASURE_GLOBAL_BUDGET_MS
+    const measureYield = createSlicedYield(now)
     const touched = new Set<string>()
     for (const id of ids) {
       const cached = items.get(id)
@@ -578,7 +687,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
         continue
       }
       if (now() > deadline) break
-      const outcome = measureBytes(
+      const outcome = await measureBytes(
         fs,
         cached.entry.canonicalPath,
         {
@@ -586,7 +695,8 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
           maxEntries: MEASURE_MAX_ENTRIES,
           maxDepth: MEASURE_MAX_DEPTH,
         },
-        now
+        now,
+        { yieldNow: measureYield }
       )
       let updated: CachedItem
       if (outcome.state === 'measured') {

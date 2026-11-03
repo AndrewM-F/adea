@@ -119,7 +119,7 @@ export type RegisterResourcesRuntimeInput = {
   /** Machine-wide janitor (scan, bounded sizing, explicit plan/commit
    * cleanup); absent fails closed with `capability_unavailable`. */
   janitor?: {
-    scan(): Promise<JanitorScanReport>
+    scan(phase?: 'all' | 'junk' | 'repositories' | 'stop'): Promise<JanitorScanReport>
     measure(ids: readonly string[]): Promise<JanitorMeasurePage>
     plan(
       body: Readonly<{ itemIds: readonly string[]; expectedGeneration: number }>
@@ -811,14 +811,14 @@ export function registerResourcesRuntime(input: RegisterResourcesRuntimeInput): 
     // authority fails closed; the commit binds the single-use plan through
     // the envelope resource `{kind:'janitor_plan', id: planId, generation}`.
     'dev.resources.janitorScan': (command) => {
-      devOperationDecoders['dev.resources.janitorScan'].request(command.body)
+      const body = devOperationDecoders['dev.resources.janitorScan'].request(command.body)
       if (!input.janitor) {
         throw devError(
           'capability_unavailable',
           'the machine-wide janitor is not available on this runtime node'
         )
       }
-      return input.janitor.scan()
+      return input.janitor.scan(body.phase as 'all' | 'junk' | 'repositories' | 'stop' | undefined)
     },
 
     'dev.resources.janitorMeasure': (command) => {

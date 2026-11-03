@@ -379,3 +379,101 @@ describe('janitor flow: stale dependencies and build output', () => {
     )
   })
 })
+
+describe('janitor flow: a large home stays responsive', () => {
+  let big = ''
+
+  beforeAll(() => {
+    big = realpathSync(mkdtempSync(join(tmpdir(), 'adea-janitor-big-')))
+    mkdirSync(join(big, '.Trash'), { recursive: true })
+    // Many repository-shaped folders (only `.git` directories: git rejects
+    // them, which the scan must shrug off) and one deep, wide cache.
+    for (let index = 0; index < 120; index += 1) {
+      mkdirSync(join(big, 'Developer', `proj-${index}`, '.git'), { recursive: true })
+    }
+    initRepository(join(big, 'Developer', 'real'))
+    addWorktree(join(big, 'Developer', 'real'), join(big, 'Developer', 'real-wt'), 'wt')
+    for (let outer = 0; outer < 60; outer += 1) {
+      const folder = join(big, '.cache', 'huge', `d${outer}`)
+      mkdirSync(folder, { recursive: true })
+      for (let inner = 0; inner < 250; inner += 1) writeFileSync(join(folder, `f${inner}`), 'x')
+    }
+  })
+
+  afterAll(() => {
+    if (big) rmSync(big, { recursive: true, force: true })
+  })
+
+  function bigAuthority() {
+    return createJanitorAuthority({
+      scope: SCOPE,
+      home: big,
+      tmpRoot: join(big, 'tmp'),
+      registeredRoots: () => [],
+      scanRoots: () => [],
+      searchRoots: () => [big],
+      gitWorktreeList: (root) =>
+        runGitChecked(['worktree', 'list', '--porcelain'], { cwd: root }).then((r) => r.stdout),
+      gitWorktreePrune: () => Promise.resolve(),
+      gitWorktreeFacts: readJanitorWorktreeFacts,
+      gitIgnoredPaths: readJanitorIgnoredPaths,
+    })
+  }
+
+  /** Counts event-loop turns that happen while `work` runs; a synchronous
+   * stall would leave the count at zero. */
+  async function turnsDuring<T>(work: () => Promise<T>): Promise<{ value: T; turns: number }> {
+    let turns = 0
+    const state = { running: true }
+    const ticker = (async () => {
+      while (state.running) {
+        turns += 1
+        await new Promise<void>((resolve) => setImmediate(resolve))
+      }
+    })()
+    const value = await work()
+    state.running = false
+    await ticker
+    return { value, turns }
+  }
+
+  test('the junk list arrives first; worktrees follow without freezing the host', async () => {
+    const janitor = bigAuthority()
+    const first = await janitor.scan('junk')
+    expect(bySection(first.items, 'worktree')).toHaveLength(0)
+    expect(bySection(first.items, 'dev_cache').length).toBeGreaterThan(0)
+
+    const { value: second, turns } = await turnsDuring(() => janitor.scan('repositories'))
+    expect(second.observationGeneration).toBe(first.observationGeneration)
+    expect(bySection(second.items, 'worktree').map((item) => item.pathLabel)).toEqual([
+      '~/Developer/real-wt',
+    ])
+    expect(second.discovery?.truncated).toBe(false)
+    // The search of 120+ candidate repositories (real git per root) kept
+    // handing the loop back.
+    expect(turns).toBeGreaterThan(1)
+  })
+
+  test('sizing a 15,000-file cache yields to the event loop and is exact', async () => {
+    const janitor = bigAuthority()
+    const scanned = await janitor.scan('junk')
+    const huge = scanned.items.find((item) => item.pathLabel === '~/.cache/huge')
+    expect(huge).toBeDefined()
+    const { value: page, turns } = await turnsDuring(() =>
+      janitor.measure([(huge as JanitorItem).id])
+    )
+    expect(page.items[0]?.state).toBe('measured')
+    expect(Number(page.items[0]?.bytes)).toBeGreaterThan(15_000)
+    expect(turns).toBeGreaterThan(2)
+  })
+
+  test('stop mid-search keeps the junk list and ends promptly', async () => {
+    const janitor = bigAuthority()
+    await janitor.scan('junk')
+    const running = janitor.scan('repositories')
+    const stopped = await janitor.scan('stop')
+    const settled = await running
+    expect(settled.discovery?.truncated).toBe(true)
+    expect(stopped.items.some((item) => item.section === 'dev_cache')).toBe(true)
+  })
+})

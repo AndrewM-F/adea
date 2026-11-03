@@ -276,6 +276,31 @@ test.describe('machine-wide janitor', () => {
     await expect(worktrees.getByText('proj-c · wip')).toHaveCount(0)
   })
 
+  test('flow: junk shows at once, the repository search is stoppable, partial results stay', async ({
+    page,
+  }) => {
+    const region = await mountResourcesPane(page, '&janitor=fixture&janitorSearch=slow')
+    await region.getByRole('tab', { name: 'Junk & leftovers' }).click()
+
+    // The first phase is usable while worktrees are still being looked for.
+    const derived = region.locator('section[aria-label="Xcode Derived Data"]')
+    await expect(derived.getByText('MyApp-abc123', { exact: true })).toBeVisible()
+    await expect(region.locator('section[aria-label="Git worktrees"]')).toHaveCount(0)
+    const searching = region.locator('[data-janitor-searching="repositories"]')
+    await expect(searching).toContainText('Still looking for worktrees')
+
+    // Selecting and sizing keep working while the search runs.
+    await derived.getByText('MyApp-abc123', { exact: true }).click()
+    const planButton = region.getByRole('button', { name: 'Clean up 1 item…' })
+    await expect(planButton).toBeEnabled()
+
+    await searching.getByRole('button', { name: 'Stop the search' }).click()
+    await expect(region.locator('[data-janitor-searching]')).toHaveCount(0)
+    await expect(region.locator('[data-janitor-discovery]')).toContainText('stopped early')
+    // The selection made before the stop survives the list refresh.
+    await expect(planButton).toBeEnabled()
+  })
+
   test('the host folder picker fills the list when the host has one', async ({ page }) => {
     const plain = await mountResourcesPane(page, '&janitor=fixture')
     await plain.getByRole('tab', { name: 'Junk & leftovers' }).click()

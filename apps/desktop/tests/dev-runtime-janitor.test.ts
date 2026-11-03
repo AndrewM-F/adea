@@ -11,7 +11,7 @@ import type {
   JanitorCommitResult,
   JanitorScanReport,
 } from '../../../packages/types/src/dev-runtime'
-import { decodeDevReply } from '../../../packages/types/src/dev-runtime'
+import { decodeDevReply, devOperationDecoders } from '../../../packages/types/src/dev-runtime'
 
 /** Decodes a success value through the full reply envelope, the way the
  * transport does. */
@@ -28,6 +28,7 @@ function replyDecodes(operation: DevOperation, value: unknown): boolean {
 }
 import { createJanitorAuthority } from '../shell/src/dev-runtime/resources/janitor'
 import {
+  createSlicedYield,
   discoverRepositoryRoots,
   janitorExtraRoots,
   janitorPathLabel,
@@ -396,9 +397,9 @@ describe('janitor worktree discovery', () => {
 })
 
 describe('janitor measure: bounded, honest sizes', () => {
-  test('sums subtree bytes without following symlinks or crossing kinds', () => {
+  test('sums subtree bytes without following symlinks or crossing kinds', async () => {
     const fs = fixtureFs(junkMachine())
-    const outcome = measureBytes(
+    const outcome = await measureBytes(
       fs,
       `${roots.derived_data}/MyApp-abc123`,
       { deadlineMs: NOW + 1_000, maxEntries: 1_000, maxDepth: 12 },
@@ -407,10 +408,10 @@ describe('janitor measure: bounded, honest sizes', () => {
     expect(outcome).toEqual({ state: 'measured', bytes: 4096 + 4096 + 500 })
   })
 
-  test('a missing or symlinked root is unreadable, never zero', () => {
+  test('a missing or symlinked root is unreadable, never zero', async () => {
     const fs = fixtureFs(junkMachine())
     expect(
-      measureBytes(
+      await measureBytes(
         fs,
         `${roots.derived_data}/gone`,
         { deadlineMs: NOW, maxEntries: 10, maxDepth: 4 },
@@ -419,9 +420,9 @@ describe('janitor measure: bounded, honest sizes', () => {
     ).toEqual({ state: 'unreadable' })
   })
 
-  test('an exhausted budget reports stale without a fabricated size', () => {
+  test('an exhausted budget reports stale without a fabricated size', async () => {
     const fs = fixtureFs(junkMachine())
-    const outcome = measureBytes(
+    const outcome = await measureBytes(
       fs,
       `${roots.derived_data}/MyApp-abc123`,
       { deadlineMs: NOW - 1, maxEntries: 1_000, maxDepth: 12 },
@@ -716,7 +717,7 @@ describe('janitor home-wide discovery', () => {
     expect(mainRepositoryOfGitFile('not a pointer')).toBeUndefined()
   })
 
-  test('finds repositories at depth, resolves worktree pointers, and skips protected folders', () => {
+  test('finds repositories at depth, resolves worktree pointers, and skips protected folders', async () => {
     const fs = scripted(
       {
         [HOME]: ['Developer', 'Documents', '.cache', '.codex', 'Library'],
@@ -747,7 +748,7 @@ describe('janitor home-wide discovery', () => {
           'gitdir: /srv/elsewhere/orphan/.git/worktrees/abc\n',
       }
     )
-    const found = discoverRepositoryRoots(fs, HOME, [HOME], limits, () => NOW)
+    const found = await discoverRepositoryRoots(fs, HOME, [HOME], limits, () => NOW)
     expect(found.truncated).toBe(false)
     expect(found.repositories).toEqual([
       `${HOME}/Developer/app`,
@@ -756,18 +757,19 @@ describe('janitor home-wide discovery', () => {
     ])
   })
 
-  test('the search reports truncation when a bound stops it', () => {
+  test('the search reports truncation when a bound stops it', async () => {
     const fs = scripted({
       [HOME]: ['a', 'b'],
       [`${HOME}/a`]: ['x'],
       [`${HOME}/b`]: [],
     })
     expect(
-      discoverRepositoryRoots(fs, HOME, [HOME], { ...limits, maxEntries: 1 }, () => NOW).truncated
+      (await discoverRepositoryRoots(fs, HOME, [HOME], { ...limits, maxEntries: 1 }, () => NOW))
+        .truncated
     ).toBe(true)
-    expect(discoverRepositoryRoots(fs, HOME, [HOME], limits, () => NOW + 10_000).truncated).toBe(
-      true
-    )
+    expect(
+      (await discoverRepositoryRoots(fs, HOME, [HOME], limits, () => NOW + 10_000)).truncated
+    ).toBe(true)
   })
 
   test('a worktree path is never the home, its ancestor, Library, or the Trash', () => {
@@ -1016,5 +1018,200 @@ describe('janitor stale artifacts and search folders', () => {
     expect(() =>
       replyDecodes('dev.resources.preferences', { ...prefs, janitorSearchFolders: [7] })
     ).toThrow()
+  })
+})
+
+describe('janitor responsiveness: phased, cooperative, cancellable', () => {
+  const PORCELAIN = [
+    `worktree ${HOME}/Developer/app`,
+    'HEAD 1111111111111111111111111111111111111111',
+    'branch refs/heads/main',
+    '',
+    `worktree ${HOME}/Developer/wt/feature`,
+    'HEAD 2222222222222222222222222222222222222222',
+    'branch refs/heads/feature',
+    '',
+  ].join('\n')
+
+  function repoMachine(): Map<string, FsNode> {
+    const machine = junkMachine()
+    const developer = dir({
+      app: dir({ '.git': dir() }),
+      wt: dir({ feature: dir({ '.git': file(30) }) }),
+    })
+    machine.get('Users')?.children?.get('dev')?.children?.set('Developer', developer)
+    return machine
+  }
+
+  function deferred() {
+    let release: () => void = () => {}
+    const promise = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    return { promise, release }
+  }
+
+  const tick = () => new Promise<void>((resolve) => setImmediate(resolve))
+
+  test('the request carries an optional, closed phase', () => {
+    const decoder = devOperationDecoders['dev.resources.janitorScan']
+    expect(() => decoder.request({})).not.toThrow()
+    for (const phase of ['all', 'junk', 'repositories', 'stop']) {
+      expect(() => decoder.request({ phase })).not.toThrow()
+    }
+    expect(() => decoder.request({ phase: 'everything' })).toThrow()
+  })
+
+  test('the junk phase answers alone; repositories stream in on the same generation', async () => {
+    const janitor = authority(repoMachine(), {
+      searchRoots: () => [HOME],
+      gitWorktreeList: async () => PORCELAIN,
+    })
+    const first = await janitor.scan('junk')
+    expect(first.items.some((item) => item.section === 'worktree')).toBe(false)
+    expect(first.items.length).toBeGreaterThan(0)
+    expect(first.discovery).toBeUndefined()
+
+    // A plan made from the first results survives the repository phase.
+    const junk = first.items.find((item) => item.label === 'old-download.zip')
+    expect(junk).toBeDefined()
+    const planned = await janitor.plan({
+      itemIds: [(junk as { id: string }).id],
+      expectedGeneration: first.observationGeneration,
+    })
+
+    const second = await janitor.scan('repositories')
+    expect(second.observationGeneration).toBe(first.observationGeneration)
+    expect(second.items.filter((item) => item.section === 'worktree')).toHaveLength(1)
+    expect(second.items.length).toBeGreaterThan(first.items.length)
+    expect(second.discovery).toEqual({ repositoriesChecked: 1, truncated: false })
+    expect(replyDecodes('dev.resources.janitorScan', second)).toBe(true)
+
+    const done = await janitor.commit(
+      { planId: planned.plan.id, planDigest: planned.plan.digest },
+      { kind: 'janitor_plan', id: planned.plan.id, generation: first.observationGeneration }
+    )
+    expect(done.outcomes.map((outcome) => outcome.outcome)).toEqual(['emptied'])
+  })
+
+  test('a repositories request with no junk scan yet runs the whole scan', async () => {
+    const janitor = authority(repoMachine(), {
+      searchRoots: () => [HOME],
+      gitWorktreeList: async () => PORCELAIN,
+    })
+    const report = await janitor.scan('repositories')
+    expect(report.items.some((item) => item.section === 'worktree')).toBe(true)
+    expect(report.items.some((item) => item.label === 'old-download.zip')).toBe(true)
+  })
+
+  test('a newer scan supersedes a repository search still running', async () => {
+    const gate = deferred()
+    const janitor = authority(repoMachine(), {
+      searchRoots: () => [HOME],
+      gitWorktreeList: async () => {
+        await gate.promise
+        return PORCELAIN
+      },
+    })
+    await janitor.scan('junk')
+    const stale = janitor.scan('repositories')
+    await tick()
+    const fresh = await janitor.scan('junk')
+    gate.release()
+    const late = await stale
+    // The superseded search applied nothing: the sheet never sees worktrees
+    // from a scan the owner has already replaced.
+    expect(late.items.some((item) => item.section === 'worktree')).toBe(false)
+    expect(late.observationGeneration).toBe(fresh.observationGeneration)
+  })
+
+  test('stop ends the search, keeps what it found, and says the list is partial', async () => {
+    const gate = deferred()
+    const janitor = authority(repoMachine(), {
+      searchRoots: () => [HOME],
+      gitWorktreeList: async () => {
+        await gate.promise
+        return PORCELAIN
+      },
+    })
+    await janitor.scan('junk')
+    const running = janitor.scan('repositories')
+    await tick()
+    const stopping = janitor.scan('stop')
+    gate.release()
+    const stopped = await stopping
+    const settled = await running
+    expect(settled.discovery?.truncated).toBe(true)
+    expect(settled.items.some((item) => item.section === 'worktree')).toBe(true)
+    expect(stopped.items.length).toBeGreaterThan(0)
+    // Stopping with nothing running is a plain read of the current state.
+    expect((await janitor.scan('stop')).items).toHaveLength(settled.items.length)
+  })
+
+  test('the walks hand the event loop back on a time slice, not per call', async () => {
+    let clock = 0
+    let pauses = 0
+    const yieldNow = createSlicedYield(
+      () => clock,
+      8,
+      async () => {
+        pauses += 1
+      }
+    )
+    await yieldNow()
+    clock = 7
+    await yieldNow()
+    expect(pauses).toBe(0)
+    clock = 8
+    await yieldNow()
+    expect(pauses).toBe(1)
+    clock = 10
+    await yieldNow()
+    expect(pauses).toBe(1)
+    clock = 16
+    await yieldNow()
+    expect(pauses).toBe(2)
+  })
+
+  test('sizing a large tree yields repeatedly and still sums every byte', async () => {
+    const files: Record<string, FsNode> = {}
+    for (let index = 0; index < 600; index += 1) files[`f${index}`] = file(10)
+    const fs = fixtureFs(new Map(Object.entries({ big: dir(files) })))
+    let clock = 0
+    let pauses = 0
+    const outcome = await measureBytes(
+      fs,
+      '/big',
+      { deadlineMs: 1_000_000, maxEntries: 100_000, maxDepth: 12 },
+      () => {
+        clock += 1
+        return clock
+      },
+      {
+        yieldNow: createSlicedYield(
+          () => clock,
+          8,
+          async () => {
+            pauses += 1
+          }
+        ),
+      }
+    )
+    expect(outcome).toEqual({ state: 'measured', bytes: 600 * 10 })
+    expect(pauses).toBeGreaterThan(3)
+  })
+
+  test('discovery stops at once when its owner aborts it, reporting a partial list', async () => {
+    const fs = fixtureFs(repoMachine())
+    const result = await discoverRepositoryRoots(
+      fs,
+      HOME,
+      [HOME],
+      { maxDepth: 4, maxEntries: 1_000, maxRepositories: 50, deadlineMs: NOW + 5_000 },
+      () => NOW,
+      { aborted: () => true }
+    )
+    expect(result.truncated).toBe(true)
+    expect(result.repositories).toEqual([])
   })
 })

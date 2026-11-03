@@ -337,19 +337,45 @@ export function parseWorktreePorcelain(stdout: string): readonly JanitorWorktree
   return entries
 }
 
+/** Cooperation hooks for the long filesystem walks. `yieldNow` hands the
+ * event loop back (the host stays responsive while a large home is walked);
+ * `aborted` lets a newer scan, or the owner's stop, end a walk early. */
+export type JanitorCooperation = Readonly<{
+  yieldNow?: () => Promise<void>
+  aborted?: () => boolean
+}>
+
+/** Time-sliced yielding: hands the event loop back whenever `sliceMs` of
+ * synchronous work has passed since the last hand-back, so the host never
+ * stalls longer than about one slice plus one filesystem call. */
+export function createSlicedYield(
+  now: () => number,
+  sliceMs = 8,
+  pause: () => Promise<void> = () => new Promise<void>((resolve) => setImmediate(resolve))
+): () => Promise<void> {
+  let sliceStart = now()
+  return async () => {
+    if (now() - sliceStart < sliceMs) return
+    await pause()
+    sliceStart = now()
+  }
+}
+
 /** Bounded byte walk: no symlink follow, bounded depth, a shared deadline,
  * and per-walk entry budget. Returns measured bytes, `stale` when the budget
  * ran out (keeping any previous answer), and `unreadable` when the entry
  * itself cannot be proven. */
-export function measureBytes(
+export async function measureBytes(
   fs: JanitorFs,
   root: string,
   budget: Readonly<{ deadlineMs: number; maxEntries: number; maxDepth: number }>,
-  now: () => number
-):
+  now: () => number,
+  cooperation: JanitorCooperation = {}
+): Promise<
   | { state: 'measured'; bytes: number }
   | { state: 'stale'; bytes: number | undefined }
-  | { state: 'unreadable' } {
+  | { state: 'unreadable' }
+> {
   const presented = fs.lstat(root)
   if (!presented || presented.isSymbolicLink) return { state: 'unreadable' }
   if (!presented.isDirectory) return { state: 'measured', bytes: presented.bytes }
@@ -358,6 +384,7 @@ export function measureBytes(
   const stack: Readonly<{ path: string; depth: number }>[] = [{ path: root, depth: 0 }]
   while (stack.length > 0) {
     const current = stack.pop() as { path: string; depth: number }
+    await cooperation.yieldNow?.()
     let names: readonly string[]
     try {
       names = fs.readdir(current.path)
@@ -366,6 +393,7 @@ export function measureBytes(
     }
     for (const name of names) {
       entries += 1
+      if (entries % 64 === 0) await cooperation.yieldNow?.()
       if (entries > budget.maxEntries || now() > budget.deadlineMs) {
         return { state: 'stale', bytes: undefined }
       }
@@ -515,18 +543,24 @@ export type JanitorDiscoveryResult = Readonly<{
  * (a `.git` pointer file) contributes its main repository instead. The walk
  * never follows symlinks, never enters a repository, and stops at its
  * bounds, reporting truncation rather than pretending to be complete. */
-export function discoverRepositoryRoots(
+export async function discoverRepositoryRoots(
   fs: JanitorFs,
   home: string,
   searchRoots: readonly string[],
   limits: JanitorDiscoveryLimits,
-  now: () => number
-): JanitorDiscoveryResult {
+  now: () => number,
+  cooperation: JanitorCooperation = {}
+): Promise<JanitorDiscoveryResult> {
   const found = new Set<string>()
   let examined = 0
   let truncated = false
   const queue: { path: string; depth: number }[] = searchRoots.map((path) => ({ path, depth: 0 }))
   for (let cursor = 0; cursor < queue.length; cursor += 1) {
+    await cooperation.yieldNow?.()
+    if (cooperation.aborted?.()) {
+      truncated = true
+      break
+    }
     if (now() > limits.deadlineMs || examined > limits.maxEntries) {
       truncated = true
       break
@@ -559,6 +593,7 @@ export function discoverRepositoryRoots(
     }
     for (const name of names) {
       examined += 1
+      if (examined % 64 === 0) await cooperation.yieldNow?.()
       if (SEARCH_SKIP_NAMES.has(name) || name === '.git') continue
       if (current.path === home && SEARCH_SKIP_HOME_NAMES.has(name)) continue
       if (name.startsWith('.') && !SEARCH_HIDDEN_ALLOW.has(name)) continue

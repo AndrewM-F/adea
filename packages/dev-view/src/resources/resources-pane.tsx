@@ -34,6 +34,7 @@ import {
   createResource,
   createSignal,
   Match,
+  on,
   onCleanup,
   Show,
   Switch,
@@ -192,15 +193,67 @@ export function ResourcesPane(props: ResourcesPaneProps) {
   // The janitor scans lazily too: only while its tab is open, and its sizes
   // are a second, bounded request the tab asks for per visible window.
   const [janitorWanted, setJanitorWanted] = createSignal(false)
-  const [janitorScan, { refetch: refetchJanitor }] = createResource(
-    () => (serviceReady() && janitorWanted() ? true : undefined),
-    async () => execute<JanitorScanReport>('dev.resources.janitorScan', {})
+  // The scan streams in two phases so the sheet never waits on a big home:
+  // the fixed junk locations first, then repositories, worktrees and stale
+  // folders (stoppable). A newer scan supersedes an older one.
+  const [janitorReport, setJanitorReport] = createSignal<JanitorScanReport>()
+  const [janitorFailure, setJanitorFailure] = createSignal<unknown>()
+  const [janitorSearching, setJanitorSearching] = createSignal<'repositories' | 'stopping'>()
+  let janitorScanSeq = 0
+  async function scanJanitor(): Promise<void> {
+    janitorScanSeq += 1
+    const seq = janitorScanSeq
+    setJanitorFailure(undefined)
+    setJanitorSearching(undefined)
+    try {
+      const junk = await execute<JanitorScanReport>('dev.resources.janitorScan', { phase: 'junk' })
+      if (seq !== janitorScanSeq) return
+      setJanitorReport(junk)
+    } catch (failure) {
+      if (seq === janitorScanSeq) setJanitorFailure(failure)
+      return
+    }
+    setJanitorSearching('repositories')
+    try {
+      const full = await execute<JanitorScanReport>('dev.resources.janitorScan', {
+        phase: 'repositories',
+      })
+      if (seq === janitorScanSeq) setJanitorReport(full)
+    } catch {
+      // The junk list stays; the note below says the search did not finish.
+      if (seq === janitorScanSeq) {
+        setJanitorReport((current) =>
+          current ? { ...current, discovery: { repositoriesChecked: 0, truncated: true } } : current
+        )
+      }
+    } finally {
+      if (seq === janitorScanSeq) setJanitorSearching(undefined)
+    }
+  }
+  async function stopJanitorSearch(): Promise<void> {
+    if (janitorSearching() !== 'repositories') return
+    setJanitorSearching('stopping')
+    try {
+      // The running request settles with whatever was found; this just asks.
+      await execute<JanitorScanReport>('dev.resources.janitorScan', { phase: 'stop' })
+    } catch {
+      // The search still ends on its own bounds.
+    }
+  }
+  createEffect(
+    on(
+      () => serviceReady() && janitorWanted(),
+      (wanted) => {
+        if (wanted && janitorScanSeq === 0) void scanJanitor()
+      }
+    )
   )
+  const refetchJanitor = () => void scanJanitor()
   const [janitorMeasured, setJanitorMeasured] = createSignal<ReadonlyMap<string, JanitorItem>>(
     new Map()
   )
   const janitorItems = createMemo(() => {
-    const report = janitorScan.latest
+    const report = janitorReport()
     if (!report) return []
     const measured = janitorMeasured()
     return report.items.map((item) => measured.get(item.id) ?? item)
@@ -731,13 +784,13 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                     </TabsContent>
                     <TabsContent value="janitor">
                       <Show
-                        when={janitorScan.latest}
+                        when={janitorReport()}
                         fallback={
                           <Show
-                            when={!janitorScan.error}
+                            when={!janitorFailure()}
                             fallback={
                               <p class="dev-resources__error" role="alert">
-                                {commandError(janitorScan.error).message}
+                                {commandError(janitorFailure()).message}
                               </p>
                             }
                           >
@@ -750,6 +803,8 @@ export function ResourcesPane(props: ResourcesPaneProps) {
                             <JanitorTab
                               report={report()}
                               items={janitorItems()}
+                              searching={janitorSearching()}
+                              onStopSearch={() => void stopJanitorSearch()}
                               run={execute}
                               onMeasure={(ids) => void measureJanitor(ids)}
                               onRefresh={() => {

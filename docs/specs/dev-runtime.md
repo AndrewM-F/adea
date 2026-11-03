@@ -7545,6 +7545,20 @@ Safety contract (non-negotiable, enforced by the provider design):
   (per-item deadline, bounded depth and entries, a per-command global budget);
   an unmeasured item stays unknown rather than zero, and a budget that ran out
   reports `stale`. The sheet asks for at most 64 ids per measure command.
+- Responsiveness on a large home. The scan is phased: `janitorScan` takes an
+  optional `phase`. `junk` answers with the fixed junk locations alone (a few
+  milliseconds) and starts a new observation generation; `repositories` then
+  adds the repository search, worktrees and stale folders on the SAME
+  generation, so a selection or plan made from the first results stays valid;
+  `all` (the default) runs both; `stop` ends a running repository search and
+  keeps what it found, reporting `discovery.truncated`. A newer `junk`/`all`
+  scan supersedes a running search, which then applies nothing. Every
+  filesystem walk (repository discovery, size measurement, artifact checks)
+  hands the event loop back after each 8 ms slice of synchronous work, so the
+  host stays responsive however deep a `node_modules` is; the existing
+  per-phase time and entry bounds still apply. The sheet shows the junk list
+  immediately, a "still looking" note with a Stop control while the second
+  phase runs, and merges the final report without clearing the selection.
 - Worktree discovery runs `git worktree list --porcelain` per repository
   root. Repository roots are the configured scan roots (default: the
   register's authorized repository roots — the user's configured project

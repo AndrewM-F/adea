@@ -1458,7 +1458,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.resources.janitorScan': {
-    body: '{}',
+    body: "{ phase?: 'all'|'junk'|'repositories'|'stop' }",
     capabilities: ['dev.resources.read'],
     reply: 'JanitorScanReport',
     resource: null,

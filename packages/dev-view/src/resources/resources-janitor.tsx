@@ -200,6 +200,9 @@ export function JanitorTab(props: {
   report: JanitorScanReport
   items: readonly JanitorItem[]
   run: JanitorRunner
+  /** The repository search is still running (or being stopped). */
+  searching?: 'repositories' | 'stopping' | undefined
+  onStopSearch?(): void
   onMeasure(ids: readonly string[]): void
   onRefresh(): void
   onDone(message: string): void
@@ -241,14 +244,14 @@ export function JanitorTab(props: {
 
   // Size the visible window asynchronously: the pane asks the host for at
   // most the first 64 undiscovered items, and the sheet never blocks.
+  // A memo, so a phase-two report on the same generation neither clears the
+  // selection nor re-asks for sizes.
+  const generation = createMemo(() => props.report.observationGeneration)
   createEffect(
-    on(
-      () => props.report.observationGeneration,
-      () => {
-        setSelected(new Set<string>())
-        props.onMeasure(janitorMeasureIds(props.items))
-      }
-    )
+    on(generation, () => {
+      setSelected(new Set<string>())
+      props.onMeasure(janitorMeasureIds(props.items))
+    })
   )
 
   const chosen = createMemo(() => props.items.filter((item) => selected().has(item.id)))
@@ -385,7 +388,27 @@ export function JanitorTab(props: {
         </For>
       </Show>
 
-      <Show when={props.report.discovery}>
+      <Show when={props.searching}>
+        {(searching) => (
+          <p class="dev-resources__note" data-janitor-searching={searching()} role="status">
+            {searching() === 'stopping'
+              ? 'Stopping the search…'
+              : 'Still looking for worktrees and stale dependency folders. The list above is usable now.'}{' '}
+            <Show when={searching() === 'repositories'}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => props.onStopSearch?.()}
+              >
+                Stop the search
+              </Button>
+            </Show>
+          </p>
+        )}
+      </Show>
+
+      <Show when={!props.searching && props.report.discovery}>
         {(discovery) => (
           <p class="dev-resources__note" data-janitor-discovery>
             Looked through {discovery().repositoriesChecked}{' '}

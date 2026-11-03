@@ -1289,7 +1289,7 @@
     "dev.resources.janitorScan": {
       "capabilities": ["dev.resources.read"],
       "resource": null,
-      "body": "{}",
+      "body": "{ phase?: 'all'|'junk'|'repositories'|'stop' }",
       "reply": "JanitorScanReport"
     },
     "dev.resources.metrics": {
