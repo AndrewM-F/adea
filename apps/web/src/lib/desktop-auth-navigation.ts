@@ -40,9 +40,11 @@ export function createDesktopCompletionUrl(authorizationUrl: URL, callback: stri
 }
 
 export function createDesktopErrorCompletionUrl(authorizationUrl: URL, error: string) {
-  const completionUrl = new URL('/auth/desktop/complete', authorizationUrl.origin)
-  completionUrl.hash = new URLSearchParams({ error }).toString()
-  return completionUrl
+  const callback = new URL(DESKTOP_CALLBACK_TARGET)
+  callback.searchParams.set('error', error)
+  callback.searchParams.set('nonce', authorizationUrl.searchParams.get('nonce') ?? '')
+  callback.searchParams.set('state', authorizationUrl.searchParams.get('state') ?? '')
+  return createDesktopCompletionUrl(authorizationUrl, callback.toString())
 }
 
 export function parseDesktopCallbackFragment(fragment: string) {
@@ -65,11 +67,13 @@ export function parseDesktopCallbackFragment(fragment: string) {
     }
     if (callback.username || callback.password || callback.hash) return null
 
+    const denial = callback.searchParams.get('error') === 'early_access'
+    const expected = denial ? ['error', 'nonce', 'state'] : ['code', 'nonce', 'state']
     const parameterNames = [...callback.searchParams.keys()]
     if (
       parameterNames.length !== 3 ||
       new Set(parameterNames).size !== parameterNames.length ||
-      !parameterNames.every((parameter) => ['code', 'nonce', 'state'].includes(parameter))
+      !parameterNames.every((parameter) => expected.includes(parameter))
     ) {
       return null
     }
@@ -78,8 +82,7 @@ export function parseDesktopCallbackFragment(fragment: string) {
     const nonce = callback.searchParams.get('nonce') ?? ''
     const state = callback.searchParams.get('state') ?? ''
     if (
-      code.length < 8 ||
-      code.length > 512 ||
+      (!denial && (code.length < 8 || code.length > 512)) ||
       nonce.length < 16 ||
       nonce.length > 512 ||
       state.length < 16 ||

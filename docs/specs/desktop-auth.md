@@ -248,7 +248,13 @@ diagnostic does not bypass or change the edge access policy.
 
 The target shell contract registers the `adea://` scheme and accepts a callback only when its
 `scheme://host/path` is exactly `adea://auth/callback`, with no credentials and
-no fragment, carrying exactly `code`, `nonce`, and `state`. A valid callback is
+no fragment, carrying exactly `code`, `nonce`, and `state` for success, or
+`error=early_access`, `nonce`, and `state` for denial. Both forms must match an
+unexpired, unused pending attempt. A denial consumes only that attempt, never
+creates or removes a session, and cannot contain a code or other parameters.
+The browser and native shell changes must ship together for denial recovery;
+older shells safely reject the new denial form. Legacy unbound error fragments
+show the browser notice without opening a native callback. A valid callback is
 queued **once** (`DesktopAuthState::take`) and the main window is revealed and
 focused, so a callback that arrives while the app is running surfaces the window
 waiting for it. Callbacks arrive from the deep link channel
@@ -257,7 +263,7 @@ single-instance handoff in `main.rs`.
 
 > **Electrobun shell (2026-10-19):** `apps/desktop/shell/src/auth-callback.ts`
 > enforces this contract — exactly `adea://auth/callback`, no credentials, no
-> fragment, exactly `code`/`nonce`/`state` — and probes the pending PKCE
+> fragment, exactly the success or denial parameter triple above — and probes the pending PKCE
 > attempt on a clone of the shared
 > `packages/auth/src/desktop.ts` binding, so the renderer's consume stays the
 > authoritative single-use step. A validated callback is queued once into

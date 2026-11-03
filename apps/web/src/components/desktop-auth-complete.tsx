@@ -46,8 +46,9 @@ export function DesktopAuthComplete() {
     if (errorParams.get('error') === 'early_access') {
       // Return the app to a recoverable state: the pending attempt fails
       // cleanly and the start screen offers sign-in again.
-      callbackUrl = 'adea://auth/callback?error=early_access'
-      openDesktopApp()
+      // Legacy servers supplied no attempt binding. Show the notice without
+      // sending an unbound callback that could interrupt another sign-in.
+      window.history.replaceState(null, '', window.location.pathname)
       setStatus('early_access')
       return
     }
@@ -56,6 +57,11 @@ export function DesktopAuthComplete() {
     window.history.replaceState(null, '', window.location.pathname)
     if (!callbackUrl) {
       setStatus('invalid')
+      return
+    }
+    if (new URL(callbackUrl).searchParams.get('error') === 'early_access') {
+      openDesktopApp()
+      setStatus('early_access')
       return
     }
     setReturnLink(callbackUrl)
@@ -72,6 +78,19 @@ export function DesktopAuthComplete() {
         <p class="auth-introduction" role="status">
           Please reach out on github if you&apos;d like to contribute.
         </p>
+        <Show when={callbackUrl}>
+          <Button
+            variant="outline"
+            type="button"
+            onClick={() => {
+              openDesktopApp()
+              setStatus('early_access')
+            }}
+          >
+            Open Adea
+            <ExternalLink aria-hidden="true" />
+          </Button>
+        </Show>
         {/* The published inline link keeps the icon beside the label: bare
             lucide SVGs are display:block at their intrinsic 24px, which dropped
             the mark onto its own line below the label. */}

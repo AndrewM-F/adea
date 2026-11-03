@@ -457,3 +457,75 @@ describe('desktop session lifecycle', () => {
     expect(cleared).toBe(true)
   })
 })
+
+describe('desktop authorization denial consumption', () => {
+  test('clears only a verified matching attempt and never exchanges a denial', async () => {
+    const attempt = await createDesktopAuthorizationAttempt({ now: 1000 })
+    let stored: typeof attempt | null = attempt
+    let clears = 0
+    const manager = createDesktopAuthorizationManager({
+      vault: {
+        load: async () => stored,
+        save: async (value) => {
+          stored = value
+        },
+        clear: async () => {
+          clears++
+          stored = null
+        },
+      },
+    })
+    const callback = `adea://auth/callback?error=early_access&nonce=${attempt.nonce}&state=${attempt.state}`
+    await expect(
+      manager.consume(callback.replace(attempt.state, 'wrong-state'), 2000)
+    ).rejects.toThrow('state mismatch')
+    expect(clears).toBe(0)
+    expect(attempt.used).toBe(false)
+    await expect(manager.consume(callback, 2000)).rejects.toThrow(
+      'Desktop authorization denied: early_access'
+    )
+    expect(clears).toBe(1)
+    expect(stored).toBeNull()
+    expect(attempt.used).toBe(true)
+    await expect(manager.consume(callback, 2000)).rejects.toThrow('unavailable')
+  })
+})
+
+test('a pending denial cannot clear a newer authorization attempt', async () => {
+  const attemptA = await createDesktopAuthorizationAttempt({ now: 1000 })
+  const attemptB = await createDesktopAuthorizationAttempt({ now: 1000 })
+  let stored: typeof attemptA | null = attemptA
+  let releaseLoad!: () => void
+  let enteredLoad!: () => void
+  const loading = new Promise<void>((resolve) => {
+    enteredLoad = resolve
+  })
+  const release = new Promise<void>((resolve) => {
+    releaseLoad = resolve
+  })
+  const manager = createDesktopAuthorizationManager({
+    createAttempt: async () => attemptB,
+    vault: {
+      load: async () => {
+        const snapshot = stored
+        enteredLoad()
+        await release
+        return snapshot
+      },
+      save: async (attempt) => {
+        stored = attempt
+      },
+      clear: async () => {
+        stored = null
+      },
+    },
+  })
+  const callback = `adea://auth/callback?error=early_access&nonce=${attemptA.nonce}&state=${attemptA.state}`
+  const denial = manager.consume(callback, 2000).catch((error: Error) => error)
+  await loading
+  const nextAttempt = manager.begin()
+  releaseLoad()
+  expect((await denial) instanceof Error).toBe(true)
+  expect(await nextAttempt).toBe(attemptB)
+  expect(stored).toBe(attemptB)
+})

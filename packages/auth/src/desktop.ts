@@ -107,6 +107,14 @@ export function createDesktopAuthorizationUrl(
   return url.toString()
 }
 
+/** A verified denial ends only the matching pending authorization, never a session. */
+export class DesktopAuthorizationDeniedError extends Error {
+  constructor() {
+    super('Desktop authorization denied: early_access')
+    this.name = 'DesktopAuthorizationDeniedError'
+  }
+}
+
 export function consumeDesktopAuthorizationCallback(
   attempt: DesktopAuthorizationAttempt,
   rawCallbackUrl: string,
@@ -127,16 +135,31 @@ export function consumeDesktopAuthorizationCallback(
     throw new Error('Desktop authorization callback contains duplicate parameters')
   }
 
+  const denial = callback.searchParams.get('error') === 'early_access'
+  if (callback.searchParams.has('error')) {
+    if (
+      !denial ||
+      callback.username ||
+      callback.password ||
+      callback.hash ||
+      parameterNames.length !== 3 ||
+      !parameterNames.every((name) => ['error', 'nonce', 'state'].includes(name))
+    ) {
+      throw new Error('Desktop authorization denial is invalid')
+    }
+  }
   const code = callback.searchParams.get('code') ?? ''
   const nonce = callback.searchParams.get('nonce') ?? ''
   const state = callback.searchParams.get('state') ?? ''
-  if (code.length < 8 || code.length > 512) throw new Error('Desktop authorization code is invalid')
+  if (!denial && (code.length < 8 || code.length > 512))
+    throw new Error('Desktop authorization code is invalid')
   if (!constantTimeEqual(attempt.state, state))
     throw new Error('Desktop authorization state mismatch')
   if (!constantTimeEqual(attempt.nonce, nonce))
     throw new Error('Desktop authorization nonce mismatch')
 
   attempt.used = true
+  if (denial) throw new DesktopAuthorizationDeniedError()
   return { code, codeVerifier: attempt.codeVerifier, nonce, redirectUri: DESKTOP_CALLBACK_URI }
 }
 
@@ -147,20 +170,35 @@ export function createDesktopAuthorizationManager({
   createAttempt?: () => Promise<DesktopAuthorizationAttempt>
   vault: DesktopAuthorizationAttemptVault
 }) {
+  // Keep a callback's load/consume/clear indivisible relative to a new attempt.
+  // A denial for A must never clear B saved while A was awaiting the vault.
+  let pending: Promise<unknown> = Promise.resolve()
+  function serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const result = pending.then(operation)
+    pending = result.catch(() => undefined)
+    return result
+  }
   return {
-    async begin() {
-      const attempt = await createAttempt()
-      await vault.save(attempt)
-      return attempt
-    },
-    cancel: () => vault.clear(),
-    async consume(rawCallbackUrl: string, now = Date.now()) {
-      const attempt = await vault.load()
-      if (!attempt) throw new Error('Desktop authorization attempt is unavailable')
-      const exchange = consumeDesktopAuthorizationCallback(attempt, rawCallbackUrl, now)
-      await vault.clear()
-      return exchange
-    },
+    begin: () =>
+      serialize(async () => {
+        const attempt = await createAttempt()
+        await vault.save(attempt)
+        return attempt
+      }),
+    cancel: () => serialize(() => vault.clear()),
+    consume: (rawCallbackUrl: string, now = Date.now()) =>
+      serialize(async () => {
+        const attempt = await vault.load()
+        if (!attempt) throw new Error('Desktop authorization attempt is unavailable')
+        try {
+          const exchange = consumeDesktopAuthorizationCallback(attempt, rawCallbackUrl, now)
+          await vault.clear()
+          return exchange
+        } catch (error) {
+          if (error instanceof DesktopAuthorizationDeniedError) await vault.clear()
+          throw error
+        }
+      }),
   }
 }
 

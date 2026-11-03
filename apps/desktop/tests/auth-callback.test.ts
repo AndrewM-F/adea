@@ -655,3 +655,48 @@ describe('desktop auth callback packaging', () => {
     expect(ambient).toContain("on(name: 'open-url'")
   })
 })
+
+describe('bound desktop authorization denial', () => {
+  function denialFor(attempt: DesktopAuthorizationAttempt) {
+    return `adea://auth/callback?error=early_access&nonce=${attempt.nonce}&state=${attempt.state}`
+  }
+
+  test('delivers matching denial once without consuming the renderer attempt', async () => {
+    const attempt = await pendingAttempt()
+    const { receiver, delivered } = createReceiver(attempt)
+    const callback = denialFor(attempt)
+    expect((await receive(receiver, callback)).status).toBe('delivered')
+    expect(delivered).toEqual([callback])
+    expect(attempt.used).toBe(false)
+    expect(await receive(receiver, callback)).toEqual({ status: 'rejected', reason: 'replay' })
+    expect((await receive(receiver, callbackFor(attempt))).status).toBe('rejected')
+  })
+
+  test('refuses unbound, malformed, expired, foreign-instance and mismatched denials', async () => {
+    const attempt = await pendingAttempt()
+    const valid = denialFor(attempt)
+    for (const url of [
+      'adea://auth/callback?error=early_access',
+      valid.replace('early_access', 'unknown'),
+      `${valid}&code=valid-code`,
+      `${valid}&state=duplicate`,
+      `${valid}#fragment`,
+      valid.replace(attempt.state, 'wrong-state-value-12345'),
+      valid.replace(attempt.nonce, 'wrong-nonce-value-12345'),
+    ]) {
+      const { receiver, delivered } = createReceiver(attempt)
+      expect((await receive(receiver, url)).status).toBe('rejected')
+      expect(delivered).toEqual([])
+    }
+    expect(
+      (await receive(createReceiver({ ...attempt, expiresAt: 1500 }).receiver, valid)).status
+    ).toBe('rejected')
+    expect((await receive(createReceiver({ ...attempt, used: true }).receiver, valid)).status).toBe(
+      'rejected'
+    )
+    expect((await receive(createReceiver(null).receiver, valid)).status).toBe('rejected')
+    expect((await receive(createReceiver(attempt).receiver, valid, WRONG_INSTANCE)).status).toBe(
+      'rejected'
+    )
+  })
+})

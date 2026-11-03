@@ -14,7 +14,7 @@ import {
   Show,
 } from 'solid-js'
 import type { AgentHqApiClient, ApiWorkspaceDeleteResponse } from '@adea-ai/api-client'
-import type { DesktopSession } from '@adea-ai/auth/desktop'
+import { DesktopAuthorizationDeniedError, type DesktopSession } from '@adea-ai/auth/desktop'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import type {
   WorkspacePlatformServices,
@@ -313,10 +313,10 @@ export function DesktopWorkspaceEntry(props: {
         const sessionState = await runtime.sessionManager.completeSignIn(exchange)
         if (sessionState.status !== 'authenticated') throw new Error('Authentication failed')
         await openWorkspace(sessionState.session)
-      } catch {
+      } catch (error) {
         setStatus('failed')
         setMessage(
-          callbackUrl.includes('error=early_access')
+          error instanceof DesktopAuthorizationDeniedError
             ? "Adea is in early access. Please reach out on github if you'd like to contribute."
             : 'The sign-in callback was invalid or expired. Your guest workspace is unchanged.'
         )

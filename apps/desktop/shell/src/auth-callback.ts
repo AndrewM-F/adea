@@ -12,8 +12,8 @@
 // The PKCE binding itself (state/nonce equality, expiry, consumed attempts,
 // credential/duplicate rejection) is implemented once in
 // `packages/auth/src/desktop.ts` and shared by the browser and the shell. This
-// module adds the checks that path does not make — exactly `code`, `nonce`,
-// and `state`, no fragment, no userinfo — and the delivery-layer single use
+// module adds the strict success/denial parameter triples, no fragment,
+// no userinfo, and the delivery-layer single use
 // that keeps a re-delivered callback out of the handoff twice.
 //
 // Binding is probed on a CLONE of the pending attempt, so its `used` flag is
@@ -25,6 +25,7 @@ import { join } from 'node:path'
 
 import {
   consumeDesktopAuthorizationCallback,
+  DesktopAuthorizationDeniedError,
   type DesktopAuthorizationAttempt,
 } from '../../../../packages/auth/src/desktop'
 
@@ -100,7 +101,8 @@ export type ParsedDesktopAuthCallback =
 
 /**
  * Strict callback parsing. Only `adea://auth/callback` with exactly `code`,
- * `nonce`, and `state` survives; every other URL is either foreign (another
+ * `nonce`, and `state` (or `error=early_access` in place of `code`) survives;
+ * every other URL is either foreign (another
  * scheme — file associations and ordinary links also arrive as open-url) or a
  * typed refusal. The returned `bindingKey` keys the receiver's replay ledger.
  */
@@ -156,9 +158,11 @@ export function parseDesktopAuthCallback(rawUrl: string): ParsedDesktopAuthCallb
       reason: 'duplicate-parameters',
     }
   }
+  const denial = url.searchParams.get('error') === 'early_access'
+  const expected = denial ? ['error', 'nonce', 'state'] : EXPECTED_CALLBACK_PARAMETERS
   if (
-    names.length !== EXPECTED_CALLBACK_PARAMETERS.length ||
-    EXPECTED_CALLBACK_PARAMETERS.some((parameter) => !url.searchParams.has(parameter))
+    names.length !== expected.length ||
+    expected.some((parameter) => !url.searchParams.has(parameter))
   ) {
     return {
       detail: 'callback must carry exactly code, nonce, and state',
@@ -170,7 +174,7 @@ export function parseDesktopAuthCallback(rawUrl: string): ParsedDesktopAuthCallb
   const code = url.searchParams.get('code') ?? ''
   const nonce = url.searchParams.get('nonce') ?? ''
   const state = url.searchParams.get('state') ?? ''
-  if (!DESKTOP_AUTH_CALLBACK_CODE.test(code)) {
+  if (!denial && !DESKTOP_AUTH_CALLBACK_CODE.test(code)) {
     return { detail: 'callback code is invalid', kind: 'rejected', reason: 'malformed' }
   }
   if (!DESKTOP_AUTH_CALLBACK_TOKEN.test(nonce) || !DESKTOP_AUTH_CALLBACK_TOKEN.test(state)) {
@@ -299,11 +303,15 @@ export function createDesktopAuthCallbackReceiver({
       // attempt used. The renderer's consume is the one that consumes.
       consumeDesktopAuthorizationCallback({ ...attempt }, parsed.callback, now())
     } catch (error) {
-      release()
-      return {
-        detail: error instanceof Error ? error.message : 'callback binding failed',
-        reason: 'binding-failed',
-        status: 'rejected',
+      // A typed denial means the shared consumer validated this exact attempt.
+      // As with success, only the renderer consumes the real attempt.
+      if (!(error instanceof DesktopAuthorizationDeniedError)) {
+        release()
+        return {
+          detail: error instanceof Error ? error.message : 'callback binding failed',
+          reason: 'binding-failed',
+          status: 'rejected',
+        }
       }
     }
 

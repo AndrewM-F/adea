@@ -91,3 +91,24 @@ describe('desktop browser authentication navigation', () => {
     })
   })
 })
+
+test('denial browser handoff preserves attempt binding and rejects unbound variants', async () => {
+  const { createDesktopErrorCompletionUrl } = await import('../src/lib/desktop-auth-navigation')
+  const request = new URL(
+    'https://adea.example/api/auth/desktop/authorize?nonce=nonce-value-12345&state=state-value-12345'
+  )
+  const completion = createDesktopErrorCompletionUrl(request, 'early_access')
+  const callback = parseDesktopCallbackFragment(completion.hash)
+  expect(callback).toBe(
+    'adea://auth/callback?error=early_access&nonce=nonce-value-12345&state=state-value-12345'
+  )
+  expect(completion.search).toBe('')
+  for (const url of [
+    'adea://auth/callback?error=early_access',
+    `${callback}&code=one-time-code`,
+    `${callback}&state=duplicate`,
+    callback!.replace('early_access', 'unknown'),
+  ]) {
+    expect(parseDesktopCallbackFragment(`#${new URLSearchParams({ callback: url })}`)).toBeNull()
+  }
+})
