@@ -129,6 +129,15 @@ export function resolveDevSelection(input: DevSelectionInput): DevSelection {
       runtimeSessionId: live.id,
       reason: 'session_archived',
     })
+  // A project chosen with no session asked for: its first live session is the default pick, not a
+  // failed link. (This used to report "That session link is no longer available" the moment a
+  // project's first session appeared.)
+  if (input.requestedProjectId && !input.requestedSessionId)
+    return decorate({
+      status: 'resolved',
+      projectId: project.id,
+      runtimeSessionId: live.id,
+    })
   return decorate({
     status: 'recovered',
     projectId: project.id,

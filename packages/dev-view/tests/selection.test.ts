@@ -36,6 +36,14 @@ describe('Dev selection resolution', () => {
     })
   })
 
+  test('a chosen project with no session asked for resolves to its first live session', () => {
+    expect(resolveDevSelection({ projects, requestedProjectId: 'project-b' })).toEqual({
+      status: 'resolved',
+      projectId: 'project-b',
+      runtimeSessionId: 'session-b1',
+    })
+  })
+
   test('recovers a missing project to the first project without crossing sessions', () => {
     expect(
       resolveDevSelection({

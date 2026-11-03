@@ -499,14 +499,21 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   const activeScope = () => props.runtime.preferenceScope?.()
 
   /** Production path: the authoritative projection, reloaded on demand. */
+  // Loads overlap (the sidebar and a session start each ask after a change), and a slow earlier load
+  // used to land last and put a stale list over a newer one: the new session vanished from the
+  // projection and the selection recovered with "That session link is no longer available". Only the
+  // latest load may apply.
+  let projectionRequest = 0
   const loadProjection = async () => {
     if (props.projects !== undefined) return
     const scope = activeScope()
     if (!scope || !props.runtime.projection) return
+    const request = ++projectionRequest
     try {
-      setProjection(await props.runtime.projection(scope))
+      const next = await props.runtime.projection(scope)
+      if (request === projectionRequest) setProjection(next)
     } catch {
-      setProjection(undefined)
+      if (request === projectionRequest) setProjection(undefined)
     }
   }
 
