@@ -455,6 +455,13 @@ boundary test bundles the real shell notification entry to check that graph.
   are stored, a durable turn completes with its answer sealed, and a question the lead asks is
   answered and the turn resumes. A delegated child needs the host's managed child runtime, which
   is not in CI, so it is a Mac check.
+- `apps/web/e2e/agent-view-local.spec.ts` (`bun run test:e2e:agent-view-local`, with
+  `ADEA_PI_HOST_BUNDLE` set; skipped without it): the production Agent view host at 1280x720 on the
+  machine's own local agent and a real Pi host, with no account. It adds a provider key, registers
+  it and picks the models in Settings, starts a conversation and reads the lead's answer, answers
+  a question the lead asks from Threads, and searches by name and by message text. Each control it
+  uses must be on screen and not covered. Only the model provider is scripted
+  (`apps/desktop/tests/support/fake-model-provider.ts`).
 - `packages/api-client/tests/unit/local-agent.test.ts` and
   `packages/workspace-ui/tests/unit/machine-connection.test.ts`: the client asks the machine first,
   leaves what it does not own to Adea, and registers the local drivers with no account or relay.

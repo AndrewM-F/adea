@@ -753,10 +753,17 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   })
   const relayAccess = useRelayAccess(relayAccessRead)
   // The workspace owner decides a lead's governed effects from Threads; the machine checks again.
+  // A workspace this machine serves itself (no account) has one person, its owner: there is no
+  // member list to ask Adea for, and the machine's own host checks every decision again.
+  const servedByThisMachine = () => {
+    const workspaceId = props.activeWorkspace?.id
+    return !!workspaceId && props.client.hasLocalAgent(workspaceId)
+  }
   const threadsMembers = useWorkspaceMembersQuery(props.client, () =>
-    threadsOpen() ? props.activeWorkspace?.id : undefined
+    threadsOpen() && !servedByThisMachine() ? props.activeWorkspace?.id : undefined
   )
   const viewerOwnsWorkspace = () => {
+    if (servedByThisMachine()) return true
     const userId = props.accountPrincipalId?.()
     return (
       !!userId &&

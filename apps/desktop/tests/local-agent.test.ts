@@ -110,6 +110,16 @@ describe('the local agent routes', () => {
     })
   })
 
+  test('lists the hosted tasks and artifacts as empty instead of asking Adea', async () => {
+    const local = agent()
+    expect(await call(local, 'GET', '/tasks')).toMatchObject({ status: 200, body: [] })
+    expect(await call(local, 'GET', '/artifacts')).toMatchObject({ status: 200, body: [] })
+    // A write is not the machine's to answer here.
+    expect(await local.request({ method: 'POST', path: `${base}/tasks`, body: {} })).toEqual({
+      handled: false,
+    })
+  })
+
   test('creates one conversation per idempotency key, with no account', async () => {
     const local = agent()
     const lead = (await call(local, 'GET', '/agents/lead')).body.lead

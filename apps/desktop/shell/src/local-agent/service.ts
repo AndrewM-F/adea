@@ -770,6 +770,10 @@ export function createLocalAgent(options: LocalAgentOptions) {
           agents: [leadAgent(workspaceId)],
           tasks: [],
         })
+      // The machine's own workspace has no hosted tasks or artifacts, and a signed-out request to
+      // Adea would answer 401, which the Agent view shows as a session error: list them empty.
+      if ((head === 'tasks' || head === 'artifacts') && segments.length === 1 && method === 'GET')
+        return ok(200, [])
       if (head === 'projects')
         return localProjectRequest({
           store,

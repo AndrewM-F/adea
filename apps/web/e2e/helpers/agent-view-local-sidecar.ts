@@ -1,0 +1,127 @@
+// The desktop shell's side of the Agent view for the no-account e2e flows. Playwright runs under
+// Node, but the machine's conversation store is a Bun SQLite database, so the spec starts this
+// process under Bun. It runs the shell's own local agent (sealed store, relay session) against the
+// real Pi host bundle, with only the model provider scripted, and answers the three bridge commands
+// the renderer uses (`local_agent_request`, `local_agent_content`, `local_agent_invoke`) over
+// loopback HTTP. Environment: ADEA_PI_HOST_BUNDLE, SIDECAR_PORT, PI_HOST_PORT, WORKSPACE_ID,
+// MODEL_API_KEY. It prints `READY` once the host answers.
+import { createHash, randomBytes } from 'node:crypto'
+import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { fakeModelProviderSource } from '../../../desktop/tests/support/fake-model-provider'
+import { createLocalAgent } from '../../../desktop/shell/src/local-agent/service'
+import { openLocalAgentStore } from '../../../desktop/shell/src/local-agent/store'
+import { startPiHost } from '../../../desktop/shell/src/pi-device/host'
+import { derivePiDeviceIdentity } from '../../../desktop/shell/src/pi-device/identity'
+import { deriveLocalPiDevicePairing } from '../../../desktop/shell/src/pi-device/local-pairing'
+
+const required = (name: string): string => {
+  const value = process.env[name]
+  if (!value) throw new Error(`${name} is required`)
+  return value
+}
+const bundle = required('ADEA_PI_HOST_BUNDLE')
+const sidecarPort = Number(required('SIDECAR_PORT'))
+const hostPort = Number(required('PI_HOST_PORT'))
+const workspaceId = required('WORKSPACE_ID')
+const apiKey = required('MODEL_API_KEY')
+
+const dir = mkdtempSync(join(tmpdir(), 'agent-view-local-'))
+copyFileSync(bundle, join(dir, 'pi-host.js'))
+writeFileSync(join(dir, 'fake.js'), fakeModelProviderSource(apiKey))
+const wrapper = "import './fake.js'\nawait import('./pi-host.js')\n"
+writeFileSync(join(dir, 'wrapper.js'), wrapper)
+
+const seed = randomBytes(32)
+const identity = derivePiDeviceIdentity(seed)
+const pairing = deriveLocalPiDevicePairing(seed, identity)
+const host = startPiHost({
+  bundle: {
+    path: join(dir, 'wrapper.js'),
+    sha256: createHash('sha256').update(wrapper).digest('hex'),
+  },
+  dataDir: join(dir, 'data'),
+  port: hostPort,
+  pairing,
+  identity,
+  onState: () => {},
+})
+const running = {
+  workspaceId,
+  hostOrigin: `http://127.0.0.1:${hostPort}`,
+  pairing,
+  identity,
+  ready: () => host.ready(),
+  recheck: () => host.recheck(),
+}
+const agent = createLocalAgent({
+  store: openLocalAgentStore(':memory:'),
+  scope: () => ({ identity, pairing }),
+  host: () => running,
+  keyHost: () => running,
+  // The shell admits a project call through its identity check; that check is not under test here.
+  authorizeProjects: async () => () => undefined,
+})
+
+const stop = () => {
+  host.stop()
+  rmSync(dir, { recursive: true, force: true })
+}
+process.on('SIGTERM', () => {
+  stop()
+  process.exit(0)
+})
+
+type Command = { command: string; args?: Record<string, unknown> }
+
+/** The shell's own routing for the three commands (apps/desktop/shell/src/commands.ts). */
+async function run({ command, args }: Command): Promise<unknown> {
+  if (command === 'local_agent_request') {
+    return agent.request({
+      method: String(args?.method),
+      path: String(args?.path),
+      ...(args?.headers ? { headers: args.headers as Record<string, string> } : {}),
+      ...(args?.body === undefined ? {} : { body: args.body }),
+    })
+  }
+  if (command === 'local_agent_content') {
+    const op = args?.op as 'seal' | 'open' | 'sealField' | 'openField'
+    const input = Array.isArray(args?.args) ? args.args : []
+    return (agent.content[op] as (...values: unknown[]) => Promise<unknown>)(...input)
+  }
+  if (command === 'local_agent_invoke') {
+    return agent.invoke(
+      args?.area as 'turns' | 'events' | 'models',
+      String(args?.method),
+      Array.isArray(args?.args) ? args.args : []
+    )
+  }
+  throw new Error(`unsupported_command:${command}`)
+}
+
+Bun.serve({
+  hostname: '127.0.0.1',
+  port: sidecarPort,
+  async fetch(request) {
+    const url = new URL(request.url)
+    if (url.pathname === '/ready') return Response.json({ ready: host.ready() })
+    if (url.pathname !== '/command' || request.method !== 'POST')
+      return new Response(null, { status: 404 })
+    try {
+      return Response.json({ value: (await run((await request.json()) as Command)) ?? null })
+    } catch (error) {
+      return Response.json({ error: error instanceof Error ? error.message : String(error) })
+    }
+  },
+})
+
+for (let tries = 0; tries < 120 && !host.ready(); tries += 1)
+  await new Promise((resolve) => setTimeout(resolve, 500))
+if (!host.ready()) {
+  console.error('HOST_NOT_READY')
+  stop()
+  process.exit(1)
+}
+console.log('READY')

@@ -176,9 +176,10 @@ export function AgentThreads(props: {
       throw new Error(questionAnswerErrorMessage(error), { cause: error })
     }
   }
+  // A turn that is running is read every 5 seconds. An idle panel is read every 15, so a turn
+  // started from the composer (which this panel is not told about) still shows up on its own.
   createEffect(() => {
-    if (!live()) return
-    const timer = setInterval(() => void refresh(), 5_000)
+    const timer = setInterval(() => void refresh(), live() ? 5_000 : 15_000)
     onCleanup(() => clearInterval(timer))
   })
   onCleanup(() => {

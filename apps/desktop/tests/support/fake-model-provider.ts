@@ -1,0 +1,47 @@
+// A scripted model provider for tests that run the real Pi host: the host's own fetch answers
+// OpenAI's model list and one streamed response, and refuses every other non-loopback request. A
+// prompt that says "ask me" makes the first response an ask_user call; any other prompt is
+// answered with a fixed sentence. Nothing here is a real endpoint or credential.
+/** Runs before the host: answers OpenAI's model list and one streamed response, nothing else. */
+export function fakeModelProviderSource(apiKey: string): string {
+  return `
+const real = globalThis.fetch
+globalThis.fetch = async (url, options) => {
+  const request = new Request(url, options)
+  const { origin, pathname } = new URL(request.url)
+  if (origin === 'https://api.openai.com' && pathname === '/v1/models') {
+    if (request.headers.get('authorization') !== 'Bearer ${apiKey}') return new Response(null, { status: 401 })
+    return Response.json({ object: 'list', data: ['gpt-5', 'gpt-5-mini'].map((id) => ({ id, object: 'model' })) })
+  }
+  if (origin === 'https://api.openai.com' && pathname === '/v1/responses') {
+    const body = await request.json()
+    const prompt = body.input?.[0]?.content?.[0]?.text ?? ''
+    globalThis.__sends ??= new Map()
+    const sends = (globalThis.__sends.get(prompt) ?? 0) + 1
+    globalThis.__sends.set(prompt, sends)
+    const call = sends > 1 ? undefined : /ask me/.test(prompt)
+      ? { name: 'ask_user', arguments: { questions: [{ id: 'island', prompt: 'Which island?', options: [{ id: 'culebra', label: 'Culebra' }, { id: 'vieques', label: 'Vieques' }] }] } }
+      : undefined
+    const text = 'Local durable answer from the device Pi host.\\n'
+    const item = call
+      ? { type: 'function_call', id: 'fc_live', status: 'completed', name: call.name, call_id: 'call_live', arguments: JSON.stringify(call.arguments) }
+      : { type: 'message', id: 'msg_live', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }
+    const events = [
+      { type: 'response.created', response: { id: 'resp_live', status: 'in_progress' } },
+      { type: 'response.output_item.added', output_index: 0, item: call ? { ...item, arguments: '' } : { ...item, content: [] } },
+      ...(call
+        ? [
+            { type: 'response.function_call_arguments.delta', output_index: 0, item_id: item.id, delta: item.arguments },
+            { type: 'response.function_call_arguments.done', output_index: 0, item_id: item.id, arguments: item.arguments },
+          ]
+        : [{ type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: text }]),
+      { type: 'response.output_item.done', output_index: 0, item },
+      { type: 'response.completed', response: { id: 'resp_live', status: 'completed', output: [item], usage: { input_tokens: 5, output_tokens: 3, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } } } },
+    ]
+    return new Response(events.map((event) => 'event: ' + event.type + '\\ndata: ' + JSON.stringify(event) + '\\n\\n').join(''), { headers: { 'content-type': 'text/event-stream' } })
+  }
+  if (/^https?:\\/\\/(127\\.0\\.0\\.1|localhost)/.test(request.url)) return real(url, options)
+  throw new Error('LIVE_TEST_UNEXPECTED_EGRESS:' + origin + pathname)
+}
+`
+}
