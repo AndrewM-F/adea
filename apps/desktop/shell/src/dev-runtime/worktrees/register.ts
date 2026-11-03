@@ -6,7 +6,6 @@
 // and returns registry-shaped DTOs. Operations whose host authority is not
 // present (files/git inspection, retained-data jobs) stay typed-unavailable
 // in the composition root instead of being fabricated here.
-import { basename, join, resolve, sep } from 'node:path'
 
 import type {
   DevCommand,
@@ -32,6 +31,7 @@ import type { CleanupPlan as ServiceCleanupPlan, CleanupStepKind } from './clean
 import { buildCleanupPreview } from './cleanup-preview'
 import type { MergePlan as ServiceMergePlan } from './merge'
 import { ensureManagedWorktreeBase } from '../repos/managed'
+import { ensureWorktreeBaseDir } from './base-dir'
 
 const PLAN_TTL_MS = 10 * 60_000
 
@@ -228,29 +228,8 @@ export function registerWorktreeRuntime(input: RegistrarInput): {
     return entry
   }
 
-  /** Narrowest active repository bookmark strictly above the repo root: the
-   * host-derived worktree base directory must sit under an authorized root
-   * and never inside the primary checkout. */
   function worktreeBaseDir(repoCanonicalRoot: string): string {
-    // Any active authorized folder above the repository covers it: the grant is the owner's, whether
-    // the folder is itself a repository or only holds them (a plain parent such as ~/Developer).
-    const covering = input.roots
-      .list({ scope: input.scope })
-      .items.filter(
-        (entry) =>
-          entry.state === 'active' &&
-          entry.canonicalRoot !== repoCanonicalRoot &&
-          resolve(repoCanonicalRoot).startsWith(entry.canonicalRoot + sep)
-      )
-      .toSorted((a, b) => b.canonicalRoot.length - a.canonicalRoot.length)
-    const host = covering[0]
-    if (!host) {
-      throw devError(
-        'unauthorized_root',
-        'worktree creation requires an authorized parent root above the repository'
-      )
-    }
-    return join(host.canonicalRoot, 'adea-worktrees', basename(repoCanonicalRoot))
+    return ensureWorktreeBaseDir({ roots: input.roots, scope: input.scope, repoCanonicalRoot })
   }
 
   function currentGeneration(worktreeId: string): number {

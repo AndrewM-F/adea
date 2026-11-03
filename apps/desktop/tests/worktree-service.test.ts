@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { ensureWorktreeBaseDir } from '../shell/src/dev-runtime/worktrees/base-dir'
 import { WorktreeError } from '../shell/src/dev-runtime/worktrees/errors'
 import { directoryIdentity } from '../shell/src/dev-runtime/worktrees/identity'
 import { workflowDigest } from '../shell/src/dev-runtime/worktrees/bootstrap'
@@ -124,6 +125,54 @@ describe('worktree base authorization', () => {
       })
       expect(existsSync(result.worktree.canonicalRoot)).toBe(true)
       expect(result.worktree.canonicalRoot.startsWith(realpathSync(baseDir))).toBe(true)
+    } finally {
+      f.cleanup()
+    }
+  })
+})
+
+describe('the derived worktree base directory', () => {
+  test('is created under the authorized root, so the first session on a project can start', () => {
+    const f = fixture()
+    try {
+      const parent = scratch('adea-base-parent-')
+      const primary = initRepo(join(parent, 'primary'))
+      f.roots.mint({
+        scope,
+        label: 'Parent folder',
+        kind: 'directory',
+        absolutePath: parent,
+        approval: approved(),
+      })
+      const base = ensureWorktreeBaseDir({
+        roots: f.roots,
+        scope,
+        repoCanonicalRoot: realpathSync(primary),
+      })
+      expect(base).toBe(join(realpathSync(parent), 'adea-worktrees', 'primary'))
+      expect(existsSync(base)).toBe(true)
+      // Asking again is fine and returns the same directory.
+      expect(
+        ensureWorktreeBaseDir({ roots: f.roots, scope, repoCanonicalRoot: realpathSync(primary) })
+      ).toBe(base)
+    } finally {
+      f.cleanup()
+    }
+  })
+
+  test('refuses a repository with no authorized folder above it, and creates nothing', () => {
+    const f = fixture()
+    try {
+      const outside = scratch('adea-base-outside-')
+      const stray = initRepo(join(outside, 'stray'))
+      let code = ''
+      try {
+        ensureWorktreeBaseDir({ roots: f.roots, scope, repoCanonicalRoot: realpathSync(stray) })
+      } catch (error) {
+        code = (error as { code?: string }).code ?? ''
+      }
+      expect(code).toBe('unauthorized_root')
+      expect(existsSync(join(outside, 'adea-worktrees'))).toBe(false)
     } finally {
       f.cleanup()
     }
