@@ -1381,7 +1381,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       return (
                         <DevEmptyView
                           circumstance="no-terminal"
-                          onNewTerminal={canManageTerminal() ? openNewTerminal : undefined}
+                          // The new terminal takes this pane's place; this leaf is not a placeholder.
+                          onNewTerminal={
+                            canManageTerminal()
+                              ? () => void startTerminal('device-default', leaf.id)
+                              : undefined
+                          }
                           newTerminalPending={newTerminalPending()}
                           onAddProject={addProjectFromEmptyState}
                         />
