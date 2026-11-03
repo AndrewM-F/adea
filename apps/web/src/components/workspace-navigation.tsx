@@ -357,6 +357,21 @@ function preloadView(nextView: WorkspaceView) {
 
 // Same trick for the overlay panels: hovering the rail button or the account
 // menu trigger downloads the dialog chunk before the click lands.
+/** Stands in for the active workspace while none is reachable; it names no hosted record. */
+const unreachableWorkspace: WorkspaceSummary = {
+  accent: null,
+  canArchive: false,
+  canDelete: false,
+  id: 'device-local',
+  isPersonal: true,
+  logo: { kind: 'home' },
+  name: 'Home',
+  scene: 'home',
+  sortOrder: 0,
+  updatedAt: new Date(0).toISOString(),
+  version: 0,
+}
+
 function preloadPanel(panel: 'plugins' | 'settings') {
   if (panel === 'plugins') {
     void import('@adea-ai/workspace-ui/plugins-dialog')
@@ -1116,7 +1131,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // already-current hash makes the router re-resolve the route, so only a
   // changed link is written.
   createEffect(() => {
-    if (!settingsOpen() || !props.activeWorkspace) return
+    if (!settingsOpen()) return
     const canonical = settingsSectionHash(settingsSection())
     if (window.location.hash !== canonical) window.history.replaceState(null, '', canonical)
   })
@@ -1375,8 +1390,10 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     if (navigation.kind === 'open-library') openAppLibrary(navigation.replace)
     else if (navigation.kind === 'open-app') changeApp(navigation.appId, navigation.replace)
   })
+  // Settings never waits on a workspace: with none reachable it opens on a local placeholder, so
+  // Appearance, Account and the rest of the device-local sections work with no account or cloud.
   const settingsSectionPanel = (section: SettingsSection | 'appearance') => (
-    <Show when={props.activeWorkspace}>
+    <Show when={props.activeWorkspace ?? unreachableWorkspace}>
       {(workspace) => (
         <Suspense fallback={<p role="status">Loading settings…</p>}>
           <WorkspaceSettingsSection
@@ -1425,7 +1442,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     appearance: appearanceSettingsPlacement,
     defaultSection: 'account',
     get open() {
-      return settingsOpen() && Boolean(props.activeWorkspace)
+      return settingsOpen()
     },
     get section() {
       return settingsSection()
