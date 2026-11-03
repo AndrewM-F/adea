@@ -58,7 +58,7 @@ export default createServerEntry({
         })
       )
     try {
-      const rejected = rootDocumentPolicy(request)
+      const rejected = rootDocumentPolicy(request, process.env.ADEA_WEB_UI_ENABLED)
       if (rejected) return rejected
 
       const stripped = stripEntryAccessHeader(request)

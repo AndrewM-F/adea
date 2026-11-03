@@ -65,6 +65,14 @@ describe('cloudflare.config.ts preview isolation', () => {
     expect(wrangler.migrations).toBeUndefined()
   })
 
+  test('the hosted web document is enabled by default in both deployment configs', async () => {
+    expect(productionEnv().ADEA_WEB_UI_ENABLED).toEqual({ type: 'text', value: 'true' })
+    const text = await readFile(join(import.meta.dir, '../wrangler.jsonc'), 'utf8')
+    expect(text).toContain('"ADEA_WEB_UI_ENABLED": "true"')
+    const worker = await readFile(join(import.meta.dir, '../src/start/worker.ts'), 'utf8')
+    expect(worker).toContain('rootDocumentPolicy(request, process.env.ADEA_WEB_UI_ENABLED)')
+  })
+
   test('the release deployment enables incoming request cancellation', () => {
     const production = evaluate({ isPreview: false, mode: undefined })
     expect(production.worker.compatibilityFlags).toContain('enable_request_signal')
@@ -74,6 +82,7 @@ describe('cloudflare.config.ts preview isolation', () => {
     const production = evaluate({ isPreview: false, mode: undefined }).worker.env
     expect(Object.keys(production).toSorted()).toEqual([
       'ADEA_SIM_ORIGIN',
+      'ADEA_WEB_UI_ENABLED',
       'ASSETS',
       'AUTH_BASE_URL',
       'AUTH_DATABASE_URL',

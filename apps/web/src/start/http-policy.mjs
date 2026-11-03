@@ -23,9 +23,10 @@ export function failure(status, message, allow) {
  * Unsupported root PHP scripts have no application route and return a small 404 before SSR.
  * The root document keeps its migration-era HTTP contract: GET/HEAD only.
  * @param {Request} request
+ * @param {string | undefined} [webUiEnabled] Only the exact value "false" disables the hosted document.
  * @returns {Response | null} a failure response, or null when the request may proceed
  */
-export function rootDocumentPolicy(request) {
+export function rootDocumentPolicy(request, webUiEnabled) {
   const { pathname } = new URL(request.url)
   // These legacy script probes otherwise enter the document renderer for its 404 page.
   // Match only these unsupported root paths; API filenames and auth return targets stay intact.
@@ -37,6 +38,19 @@ export function rootDocumentPolicy(request) {
   }
   if (pathname === '/' && request.method !== 'GET' && request.method !== 'HEAD') {
     return failure(405, 'Method not allowed', 'GET, HEAD')
+  }
+  if (pathname === '/' && webUiEnabled === 'false') {
+    // Only GET/HEAD reach this branch. Do not gate desktop APIs, relay sockets,
+    // sign-in callbacks, invitations or assets with the hosted website switch.
+    return new Response(
+      request.method === 'HEAD'
+        ? null
+        : '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Adea web app unavailable</title><main><h1>The Adea web app is currently unavailable</h1><p>Please use the Adea desktop app. Desktop access and sign-in remain available.</p></main></html>',
+      {
+        status: 503,
+        headers: { ...PRIVATE_HEADERS, 'Content-Type': 'text/html; charset=utf-8' },
+      }
+    )
   }
   return null
 }

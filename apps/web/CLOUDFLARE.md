@@ -300,3 +300,24 @@ a 60-second visible-window interval and retain their immediate visibility
 refresh. These changes reduce client/store work in local fixtures; production
 CPU, subrequests and Hyperdrive changes require post-rollout observations. The
 `exceededResources` status alone does not identify a CPU-only failure.
+
+## Temporarily disable the hosted web document
+
+`ADEA_WEB_UI_ENABLED` defaults to `"true"` in both deployment configurations.
+Only the exact string `"false"` returns a clear, private/no-store 503 HTML response
+for `GET /` and an empty 503 for `HEAD /`, including query-string deep links.
+Other values or an absent binding preserve existing behavior. Root mutations
+retain their existing 405 response.
+
+This switch is **not** an authorization policy. Desktop guest bootstrap, all
+`/api/*` routes (including the Pi relay WebSocket), static assets, `/invite`,
+`/auth/sign-in` and `/auth/desktop/complete` retain their existing handlers and
+authorization. Those auth documents are needed for optional desktop sign-in.
+Do not use `ADEA_ALLOWED_EMAILS` for this purpose: it disables desktop guests too.
+Do not protect the whole hostname or a root-prefix Access application to emulate
+an exact-root document switch.
+
+Enabling or disabling the live binding is a separate, explicitly authorized
+operational change. Keep both deployment configs in agreement when changing the
+release default; a later deployment can overwrite a dashboard-only value. This
+change introduces the default-enabled switch only, not a production setting.

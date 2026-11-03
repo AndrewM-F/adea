@@ -162,6 +162,43 @@ describe('dynamic response policy', () => {
     assert.equal(rootDocumentPolicy(request('/', { method: 'HEAD' })), null)
     assert.equal(rootDocumentPolicy(request('/other', { method: 'POST' })), null)
   })
+  it('disables only the hosted root GET/HEAD document, including query deep links', async () => {
+    for (const path of ['/', '/?view=chat&workspaceId=example']) {
+      for (const method of ['GET', 'HEAD']) {
+        const response = rootDocumentPolicy(request(path, { method }), 'false')
+        assert.ok(response)
+        assert.equal(response.status, 503)
+        noStore(response)
+        assert.equal(response.headers.get('content-type'), 'text/html; charset=utf-8')
+        const body = await response.text()
+        if (method === 'HEAD') assert.equal(body, '')
+        else assert.match(body, /Please use the Adea desktop app/)
+      }
+      for (const value of [undefined, 'true', '', 'FALSE', '0']) {
+        assert.equal(rootDocumentPolicy(request(path), value), null)
+      }
+    }
+    assert.equal(rootDocumentPolicy(request('/', { method: 'POST' }), 'false')?.status, 405)
+  })
+  it('keeps guest bootstrap, authenticated APIs, relay, auth documents and assets unchanged', () => {
+    for (const path of [
+      '/api/workspaces/bootstrap',
+      '/api/workspaces',
+      '/api/v1/workspaces/example/events',
+      '/api/v1/pi-relay/connect',
+      '/api/auth/desktop/exchange',
+      '/api/web-entry',
+      '/auth/sign-in?returnTo=/',
+      '/auth/desktop/complete',
+      '/invite?token=example',
+      '/assets/index.js',
+      '/other',
+    ]) {
+      for (const method of ['GET', 'HEAD', 'POST', 'OPTIONS']) {
+        assert.equal(rootDocumentPolicy(request(path, { method }), 'false'), null)
+      }
+    }
+  })
   it('rejects unsupported root PHP scripts before the document renderer', async () => {
     for (const path of ['/wp-login.php', '/xmlrpc.php', '/wp-login.php?probe=synthetic']) {
       for (const method of ['GET', 'HEAD', 'POST']) {

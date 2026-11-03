@@ -52,6 +52,8 @@
   // provisioned with `wrangler secret bulk` and declared as bindings.secret() in cf config.
   // Never put credential values in this file.
   "vars": {
+    // Hosted root document only; never disables desktop APIs or auth callbacks.
+    "ADEA_WEB_UI_ENABLED": "true",
     "AUTH_EMAIL_PROVIDER": "resend",
     "AUTH_BASE_URL": "https://octy.ink",
     "AUTH_TRUSTED_ORIGINS": "https://octy.ink,https://adea.dev",
