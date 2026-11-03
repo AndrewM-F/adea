@@ -519,6 +519,76 @@ test('DevicesPane keeps a simulator action on its row content line at utility-do
   }
 })
 
+test('a simulator row keeps its glyph, text and Start button on one centre line', async ({
+  page,
+}) => {
+  const pane = await mountDevicesPane(page, '&capabilities=available&inventory=devices')
+  for (const dockWidth of [288, 336, 420]) {
+    await page.setViewportSize({ width: dockWidth + 40, height: 900 })
+    await page.evaluate((width) => {
+      const root = document.getElementById('harness-root')
+      if (root) {
+        root.style.width = `${width}px`
+        root.style.maxWidth = `${width}px`
+      }
+    }, dockWidth)
+    const row = pane.locator('[data-stack-trailing="never"]', {
+      hasText: 'iPhone 16 Pro (iOS 18.2)',
+    })
+    await row.hover()
+    const centres = await row.evaluate((element) => {
+      const middle = (selector: string) => {
+        const box = element.querySelector<HTMLElement>(selector)?.getBoundingClientRect()
+        if (!box) throw new Error(`row slot ${selector} is missing`)
+        return box.top + box.height / 2
+      }
+      const bounds = element.getBoundingClientRect()
+      return {
+        row: bounds.top + bounds.height / 2,
+        glyph: middle("[data-slot='list-row-leading']"),
+        text: middle("[data-slot='list-row-label']"),
+        button: middle('button'),
+      }
+    })
+    for (const part of ['glyph', 'text', 'button'] as const)
+      expect(
+        Math.abs(centres[part] - centres.row),
+        `${part} at dock width ${dockWidth}`
+      ).toBeLessThan(2)
+  }
+})
+
+test('the Agents tab Machines section pads its content like its neighbouring sections', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 376, height: 700 })
+  await page.route('**' + BROWSER_PANE_HARNESS_PATH + '**', (route) =>
+    route.fulfill({ contentType: 'text/html', body: browserPaneHarnessHtml() })
+  )
+  await page.goto(`${BROWSER_PANE_HARNESS_PATH}?pane=machines`)
+  await page.addScriptTag({ type: 'module', content: browserPaneHarnessModuleSource() })
+  const content = page.getByTestId('utility-content')
+  const section = content.getByRole('region', { name: 'Machines' })
+  await expect(section).toBeVisible()
+  await expect(section.getByText('build-box').first()).toBeVisible()
+  const insets = await section.evaluate((element) => {
+    const edge = element.parentElement!.getBoundingClientRect()
+    const first = element.querySelector<HTMLElement>('strong')!.getBoundingClientRect()
+    const addButton = element.querySelector<HTMLElement>('button')!.getBoundingClientRect()
+    const last = element.lastElementChild!.getBoundingClientRect()
+    return {
+      left: first.left - edge.left,
+      top: first.top - edge.top,
+      right: edge.right - Math.max(addButton.right, last.right),
+    }
+  })
+  // The Agents status section above it is inset 8px; the Machines heading and
+  // rows must not touch the rail or the top of the panel.
+  expect(insets.left).toBeGreaterThanOrEqual(8)
+  expect(insets.top).toBeGreaterThanOrEqual(8)
+  expect(insets.right).toBeGreaterThanOrEqual(8)
+})
+
 test('BrowserPane inspects a CSS selector on the active page with a generation-bound command', async ({
   page,
 }) => {

@@ -199,6 +199,13 @@
   padding: 0.25rem;
 }
 
+/* A described device row anchors its content to the top of the row, which left
+ * the glyph at the first line while the text block and its action sat on the
+ * middle. Everything in the row shares one centre line. */
+.dev-devices__list [data-slot='list-row'][data-description] {
+  align-items: center;
+}
+
 .dev-browser__actions {
   display: flex;
   flex-wrap: wrap;

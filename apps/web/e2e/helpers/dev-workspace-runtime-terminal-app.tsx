@@ -436,6 +436,13 @@ function mount() {
       <DevWorkspaceEntry
         runtime={runtime}
         projectNames={new Map([[projectId, 'Terminal integration project']])}
+        {...(scenario === 'no-session'
+          ? {
+              // A host that offers a first run still shows the one placeholder when the
+              // workspace has no project at all.
+              renderFirstRun: () => <section data-testid="first-run-onboarding">First run</section>,
+            }
+          : {})}
         {...(scenario === 'explicit' || scenario === 'restore-split-focus'
           ? {
               storage: {

@@ -361,6 +361,20 @@ test('a workspace with no selected project asks for one instead of reporting a r
   // fits the circumstance.
   await expect(page.getByRole('heading', { name: 'Select a project' })).toBeVisible()
   await expect(page.getByText(/Choose a project from the sidebar/)).toBeVisible()
+  // The placeholder is the whole center: no terminal pane, its title bar or its
+  // close control around it, and no second add-project screen from the host's
+  // first run (the workspace has no project, so first run has nothing to offer).
+  const center = page.getByRole('region', { name: 'Developer workspace panes' })
+  await expect(center.getByRole('heading')).toHaveCount(1)
+  await expect(center.locator('[data-pane-id]')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Close terminal pane' })).toHaveCount(0)
+  await expect(page.getByTestId('first-run-onboarding')).toHaveCount(0)
+  await expect(center.getByRole('button', { name: 'Add project' })).toHaveCount(1)
+  const box = await center.boundingBox()
+  const heading = await page.getByRole('heading', { name: 'Select a project' }).boundingBox()
+  // Centred in the area, not pinned to a pane's top strip.
+  expect(heading!.x + heading!.width / 2).toBeGreaterThan(box!.x + box!.width * 0.4)
+  expect(heading!.x + heading!.width / 2).toBeLessThan(box!.x + box!.width * 0.6)
   // The Files slot starts collapsed; open it to see the files pane's own
   // ask-for-a-project state.
   await page

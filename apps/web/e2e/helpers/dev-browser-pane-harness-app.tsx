@@ -11,7 +11,9 @@ import { BrowserPane } from '../../../../packages/dev-view/src/browser/browser-p
 import { DevicesPane } from '../../../../packages/dev-view/src/devices/devices-pane'
 import { DevLayoutView } from '../../../../packages/dev-view/src/layout/layout-view'
 import { createLayoutState } from '../../../../packages/dev-view/src/layout/operations'
+import { MachinesPane } from '../../../../packages/dev-view/src/machines/machines-pane'
 import { ResourcesPane } from '../../../../packages/dev-view/src/resources/resources-pane'
+import '@adea-ai/app-ui/dev-view.css'
 import { Sheet } from '@adea-ai/ui/components/ui/sheet'
 import type { DevRuntimeService } from '../../../../packages/dev-view/src/platform'
 import {
@@ -778,6 +780,44 @@ dispose = render(() => {
       )}
       {pane === 'devices' ? (
         <DevicesPane context={utilityContext} />
+      ) : pane === 'machines' ? (
+        // The Agents tab's Machines section sits directly in the utility panel's
+        // unpadded content area, so the harness mounts it in the same container.
+        <div class="dev-utility-panel__content" data-testid="utility-content">
+          <MachinesPane
+            machines={[
+              {
+                name: 'build-box',
+                hostname: 'build-box.local',
+                state: 'connected',
+                version: '1.4.0',
+                temporary: false,
+              },
+            ]}
+            roots={[
+              {
+                id: 'root-1',
+                machine: 'build-box',
+                path: '/srv/work',
+                label: 'work',
+                addedAt: '2026-11-03T00:00:00.000Z',
+                runtimeSessionId: 'session-1',
+              },
+            ]}
+            busy={false}
+            add={{ step: 'idle' }}
+            gitStatus={() => undefined}
+            onStartAdd={() => {}}
+            onApproveHostKey={() => {}}
+            onInstall={() => {}}
+            onCancelAdd={() => {}}
+            onReconnect={() => {}}
+            onRemove={() => {}}
+            onAddRoot={() => {}}
+            onRemoveRoot={() => {}}
+            onCheckGit={() => {}}
+          />
+        </div>
       ) : pane === 'resources' ? (
         // ResourcesPane renders the sheet content itself (pinned bands +
         // scrolling body), so the harness mounts the same Sheet root the real

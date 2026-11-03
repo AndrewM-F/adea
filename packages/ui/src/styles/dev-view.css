@@ -309,12 +309,13 @@
   font-size: var(--text-xs);
 }
 
-/* The Agents pane's status section keeps the same body rhythm as its
-   neighboring Activity section (.dev-activity): the utility panel content
+/* The Agents pane's status and Machines sections keep the same body rhythm as
+   their neighboring Activity section (.dev-activity): the utility panel content
    area carries no padding of its own, so each section root pads itself.
    The section stays content-sized because it shares the content area with
    the Activity section below it. */
-.dev-harness-status {
+.dev-harness-status,
+.dev-machines {
   display: flex;
   min-width: 0;
   flex-direction: column;
