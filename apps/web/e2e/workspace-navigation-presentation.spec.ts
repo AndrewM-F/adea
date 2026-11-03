@@ -196,6 +196,22 @@ test('the Dev add surface fills its path from the desktop host folder picker', a
   expect(pageErrors).toEqual([])
 })
 
+test('a project is added on this Mac when the workspace service cannot create it', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    ;(window as unknown as { harnessCreateProjectFails?: boolean }).harnessCreateProjectFails = true
+  })
+  const { pageErrors } = await mountProductionDev(page)
+  const dialog = await openNewProjectDialog(page)
+
+  // The failed create no longer ends on an error: the dialog goes to the local folder step.
+  await expect(dialog.getByText('could not be created')).toHaveCount(0)
+  await expect(dialog.getByRole('textbox', { name: 'Folder path to authorize' })).toBeVisible()
+  await expect(dialog.getByText('added on this Mac')).toBeVisible()
+  expect(pageErrors).toEqual([])
+})
+
 test('a web host keeps the typed path input as the only way into the add surface', async ({
   page,
 }) => {

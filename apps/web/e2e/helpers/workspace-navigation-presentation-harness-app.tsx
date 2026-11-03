@@ -312,19 +312,24 @@ const client = {
   createProject: async (
     workspaceId: string,
     input: Readonly<{ id: string; name: string; iconKey?: string; sourceKind?: string }>
-  ) => ({
-    project: {
-      id: input.id,
-      workspaceId,
-      name: input.name,
-      iconKey: input.iconKey ?? 'folder',
-      sourceKind: input.sourceKind ?? 'none',
-      lifecycleState: 'active',
-      sortOrder: 0,
-      createdAt: new Date(0).toISOString(),
-      updatedAt: new Date(0).toISOString(),
-    },
-  }),
+  ) => {
+    // A test may set `window.harnessCreateProjectFails` to model an unreachable workspace service.
+    if ((window as unknown as { harnessCreateProjectFails?: boolean }).harnessCreateProjectFails)
+      throw new Error('workspace service unreachable')
+    return {
+      project: {
+        id: input.id,
+        workspaceId,
+        name: input.name,
+        iconKey: input.iconKey ?? 'folder',
+        sourceKind: input.sourceKind ?? 'none',
+        lifecycleState: 'active',
+        sortOrder: 0,
+        createdAt: new Date(0).toISOString(),
+        updatedAt: new Date(0).toISOString(),
+      },
+    }
+  },
   listProjects: async () => [],
   listChannels: async () => [],
   listAgents: async () => [],

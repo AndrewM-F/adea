@@ -277,8 +277,12 @@ export function DevNewProjectDialog(
   const [source, setSource] = createSignal<'local' | 'github'>('local')
   const [error, setError] = createSignal<string>()
   const [busy, setBusy] = createSignal(false)
+  // The workspace service could not create the project (unreachable, slow, signed out). A project
+  // is a folder on this machine first, so the dialog goes straight to the repository step and the
+  // import mints the id; the cloud record is not a precondition for local work.
+  const [localOnly, setLocalOnly] = createSignal(false)
   const inputId = `dev-new-project-${createUniqueId()}`
-  const naming = () => Boolean(props.onCreateProject) && projectId() === undefined
+  const naming = () => Boolean(props.onCreateProject) && projectId() === undefined && !localOnly()
   return (
     <ModalDialog
       open
@@ -289,7 +293,9 @@ export function DevNewProjectDialog(
           ? 'Name the project. You can add a repository next, or later from its menu.'
           : source() === 'github'
             ? 'Pick one of your GitHub repositories to clone into this project.'
-            : 'Authorize a folder on this machine, then import the repository found inside it.'
+            : localOnly()
+              ? 'The workspace service could not be reached, so this project is added on this Mac. Authorize a folder, then import the repository found inside it.'
+              : 'Authorize a folder on this machine, then import the repository found inside it.'
       }
     >
       <Show
@@ -357,7 +363,10 @@ export function DevNewProjectDialog(
                 setProjectId(id)
                 props.onImported(undefined)
               })
-              .catch(() => setError('The project could not be created. Try again.'))
+              .catch(() => {
+                setError(undefined)
+                setLocalOnly(true)
+              })
               .finally(() => setBusy(false))
           }}
         >
