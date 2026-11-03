@@ -900,6 +900,186 @@ describe('Pi device manager', () => {
     expect(started).toHaveLength(4)
   })
 
+  for (const change of ['stop', 'workspace'] as const) {
+    test(`discards loopback port discovery after ${change}`, async () => {
+      const { instance, state, hostInputs } = manager({
+        port: undefined,
+        readSession: () => undefined,
+      })
+      try {
+        const reconcile = instance.reconcile()
+        // Let the queued reconcile enter asynchronous port discovery before superseding it.
+        await Promise.resolve()
+        if (change === 'stop') instance.stop()
+        else state.workspace = '22222222-2222-4222-8222-222222222222'
+        expect(await reconcile).toBe('idle')
+        expect(hostInputs).toHaveLength(0)
+        expect(instance.localHost()).toBeUndefined()
+      } finally {
+        instance.stop()
+      }
+    })
+  }
+
+  test('offline hosted retries preserve the local host until a current pairing succeeds', async () => {
+    const store = createInMemoryVaultKeyStore()
+    store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+    let online = false
+    const { instance, hostInputs, relayInputs, stopped } = manager({
+      credentialStore: store,
+      fetchImpl: (async (url: string) => {
+        if (!online) throw new TypeError('offline')
+        return pairingFetch(url)
+      }) as unknown as typeof fetch,
+    })
+    try {
+      expect(await instance.reconcile()).toBe('running')
+      const local = instance.localHost()
+      expect(await instance.reconcile()).toBe('running')
+      expect(await instance.reconcile()).toBe('running')
+      expect(instance.localHost()).toBe(local)
+      expect(hostInputs).toHaveLength(1)
+      expect(stopped).toEqual([])
+      expect(relayInputs).toHaveLength(0)
+      online = true
+      expect(await instance.reconcile()).toBe('running')
+      expect(hostInputs).toHaveLength(2)
+      expect(stopped).toEqual(['host'])
+      expect(relayInputs).toHaveLength(1)
+    } finally {
+      instance.stop()
+    }
+  })
+
+  for (const result of ['offline', 'refused', 'success'] as const) {
+    for (const change of ['workspace', 'signout', 'stop'] as const) {
+      test(`ignores a delayed ${result} pairing after ${change}`, async () => {
+        const store = createInMemoryVaultKeyStore()
+        store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+        let release!: () => void
+        let entered!: () => void
+        const pending = new Promise<void>((resolve) => {
+          release = resolve
+        })
+        const fetching = new Promise<void>((resolve) => {
+          entered = resolve
+        })
+        let localWorkspace = WORKSPACE
+        const { instance, state, hostInputs, relayInputs } = manager({
+          credentialStore: store,
+          localWorkspaceId: () => localWorkspace,
+          fetchImpl: (async (url: string) => {
+            entered()
+            await pending
+            if (result === 'offline') throw new TypeError('offline')
+            if (result === 'refused') return Response.json({ code: 'revoked' }, { status: 403 })
+            return pairingFetch(url)
+          }) as unknown as typeof fetch,
+        })
+        try {
+          const reconcile = instance.reconcile()
+          const queued = change === 'stop' ? instance.reconcile() : undefined
+          await fetching
+          if (change === 'workspace') {
+            localWorkspace = '22222222-2222-4222-8222-222222222222'
+            state.workspace = localWorkspace
+          } else if (change === 'signout') {
+            state.session = undefined
+            localWorkspace = '33333333-3333-4333-8333-333333333333'
+          } else {
+            instance.stop()
+          }
+          release()
+          expect(await reconcile).toBe('idle')
+          if (queued) expect(await queued).toBe('idle')
+          expect(hostInputs).toHaveLength(0)
+          expect(relayInputs).toHaveLength(0)
+          expect(instance.localHost()).toBeUndefined()
+        } finally {
+          release()
+          instance.stop()
+        }
+      })
+    }
+  }
+
+  for (const result of ['offline', 'refused', 'success'] as const) {
+    test(`discards a stale hosted recheck ${result} without starting a fallback`, async () => {
+      const store = createInMemoryVaultKeyStore()
+      store.set(PI_DEVICE_SEED_SERVICE, PI_DEVICE_SEED_ACCOUNT, seed)
+      let clock = 1_000_000
+      let rechecking = false
+      let release!: () => void
+      let entered!: () => void
+      const pending = new Promise<void>((resolve) => {
+        release = resolve
+      })
+      const fetching = new Promise<void>((resolve) => {
+        entered = resolve
+      })
+      const { instance, state, hostInputs, stopped } = manager({
+        credentialStore: store,
+        now: () => clock,
+        fetchImpl: (async (url: string) => {
+          if (rechecking) {
+            entered()
+            await pending
+            if (result === 'offline') throw new TypeError('offline')
+            if (result === 'refused') return Response.json({ code: 'revoked' }, { status: 403 })
+          }
+          return pairingFetch(url)
+        }) as unknown as typeof fetch,
+      })
+      try {
+        expect(await instance.reconcile()).toBe('running')
+        rechecking = true
+        clock += PAIRING_RECHECK_MS
+        const reconcile = instance.reconcile()
+        await fetching
+        state.session = undefined
+        release()
+        expect(await reconcile).toBe('idle')
+        expect(instance.localHost()).toBeUndefined()
+        expect(hostInputs).toHaveLength(1)
+        expect(stopped).toEqual(['relay', 'host'])
+      } finally {
+        release()
+        instance.stop()
+      }
+    })
+  }
+
+  test('local host lane changes restart once and never mix hosted and local scopes', async () => {
+    let localWorkspace = WORKSPACE
+    let token = 'lane-a'
+    const { instance, hostInputs, stopped, state } = manager({
+      localWorkspaceId: () => localWorkspace,
+      cortanaLane: () => ({ contextEndpoint: 'http://127.0.0.1:4567/context', agentToken: token }),
+      fetchImpl: (async () => {
+        throw new TypeError('offline')
+      }) as typeof fetch,
+    })
+    try {
+      await instance.reconcile()
+      expect(hostInputs[0]!.cortana?.agentToken).toBe('lane-a')
+      token = 'lane-b'
+      await instance.reconcile()
+      await instance.reconcile()
+      expect(hostInputs).toHaveLength(2)
+      expect(stopped).toEqual(['host'])
+      expect(hostInputs[1]!.cortana?.agentToken).toBe('lane-b')
+      localWorkspace = '22222222-2222-4222-8222-222222222222'
+      await instance.reconcile()
+      expect(instance.localHost()?.workspaceId).toBe(localWorkspace)
+      expect(hostInputs[2]!.cortana).toBeUndefined()
+      state.session = undefined
+      await instance.reconcile()
+      expect(hostInputs[3]!.cortana).toBeUndefined()
+    } finally {
+      instance.stop()
+    }
+  })
+
   test('a headless machine starts its host as a vps, and the desktop is the default', async () => {
     const seeded = () => {
       const store = createInMemoryVaultKeyStore()

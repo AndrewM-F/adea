@@ -419,6 +419,7 @@ describe('installing, running and removing the add-on', () => {
     })
     expect(Object.values(env)).not.toContain('token-1')
     expect(env.PI_HOST_MACHINE).toBe('desktop')
+    expect(env.CONTROL_PLANE_SERVICE_AUTH_ISSUER).toBe('https://relay.example/')
 
     // The agent token goes over stdin, raw, only while the add-on runs.
     const identity = {
@@ -487,6 +488,7 @@ describe('installing, running and removing the add-on', () => {
     })
     expect(launches).toHaveLength(1)
     expect(launches[0]!.env.PI_HOST_MACHINE).toBe('desktop')
+    expect(launches[0]!.env.CONTROL_PLANE_SERVICE_AUTH_ISSUER).toBe('https://relay.example/')
     expect(launches[0]!.env.CORTANA_CONTEXT_ENDPOINT).toBe(cortana.contextEndpoint)
     expect(Object.values(launches[0]!.env)).not.toContain('agent-token')
     expect(JSON.parse(launches[0]!.stdin).CORTANA_CONTEXT_TOKEN).toBe('agent-token')

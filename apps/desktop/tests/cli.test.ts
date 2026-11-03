@@ -499,7 +499,7 @@ describe('revoking an approved session', () => {
 })
 
 describe('adea serve', () => {
-  test('composes the desktop Pi device: starts on the device-local pairing with no session', async () => {
+  test('requires a verified bundle both before and after sign-in', async () => {
     const dataDir = scratch()
     const store = createInMemoryVaultKeyStore()
     const handle = startServe({
@@ -511,7 +511,6 @@ describe('adea serve', () => {
       log: () => {},
     })
     try {
-      // No account needed: the device-local pairing is used, and a repo run has no verified bundle.
       expect(await handle.reconcile()).toBe('no_bundle')
       saveCliSession(store, SESSION)
       writeCliConfig(dataDir, { workspaceId: WORKSPACE })
@@ -527,6 +526,59 @@ describe('adea serve', () => {
       handle.stop()
     }
     expect(readServeStatus(dataDir)?.status).toBe('stopped')
+  })
+
+  test('serves one device-local host without an account or any hosted calls', async () => {
+    const dataDir = scratch()
+    const bundle = join(dataDir, 'pi-host.js')
+    writeFileSync(bundle, 'export {}')
+    const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+    const pairings: PiDevicePairing[] = []
+    let stops = 0
+    let hostedCalls = 0
+    const handle = startServe({
+      dataDir,
+      cloudOrigin: 'https://adea.example',
+      store: createInMemoryVaultKeyStore(),
+      bundle: { path: bundle, sha256 },
+      softwareVersion: CLI_VERSION,
+      log: () => {},
+      fetchImpl: (async () => {
+        hostedCalls += 1
+        throw new Error('unexpected hosted call')
+      }) as typeof fetch,
+      start: {
+        host: (input) => {
+          pairings.push(input.pairing)
+          return {
+            stop: () => {
+              stops += 1
+            },
+            ready: () => true,
+            recheck: () => undefined,
+          }
+        },
+        relay: () => {
+          hostedCalls += 1
+          return { stop: () => {} }
+        },
+        keyring: async () => {
+          hostedCalls += 1
+          return 'published'
+        },
+      },
+    })
+    try {
+      expect(await handle.reconcile()).toBe('running')
+      expect(await handle.reconcile()).toBe('running')
+      expect(pairings).toHaveLength(1)
+      expect(pairings[0]!.relay.principalId).toMatch(/^user:[0-9a-f-]{36}$/)
+      expect(hostedCalls).toBe(0)
+      expect(stops).toBe(0)
+    } finally {
+      handle.stop()
+    }
+    expect(stops).toBe(1)
   })
 
   test('refuses a cloud that is not https before pairing', async () => {

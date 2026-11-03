@@ -234,18 +234,45 @@ export function createPiDeviceManager(
     spendAlert = undefined
   }
 
-  const reconcileOnce = async (): Promise<PiDeviceStatus> => {
-    if (!running && options.port === undefined) port = await freeLoopbackPort(PI_HOST_DEFAULT_PORT)
-    const session = options.readSession()
+  let generation = 0
+  const readTarget = () => {
+    const credential = options.readSession()
+    const session = credential ? { ...credential } : undefined
     const workspaceId = options.currentWorkspaceId()
+    const localWorkspaceId = options.localWorkspaceId?.() ?? workspaceId
+    const cortana =
+      session && workspaceId && UUID.test(workspaceId)
+        ? options.cortanaLane?.(workspaceId)
+        : undefined
+    const localCortana = localWorkspaceId === workspaceId ? cortana : undefined
+    const scope = [session?.sessionId, session?.credential, workspaceId, localWorkspaceId]
+    const key = JSON.stringify([...scope, cortana?.contextEndpoint, cortana?.agentToken])
+    const localKey = JSON.stringify([
+      'device-local',
+      ...scope,
+      localCortana?.contextEndpoint,
+      localCortana?.agentToken,
+    ])
+    return { session, workspaceId, localWorkspaceId, cortana, localCortana, key, localKey }
+  }
+
+  const reconcileOnce = async (capturedGeneration: number): Promise<PiDeviceStatus> => {
+    const target = readTarget()
+    const { session, workspaceId, cortana, key } = target
+    const isCurrent = () => {
+      if (capturedGeneration !== generation) return false
+      if (readTarget().key === key) return true
+      // The old scope must no longer serve while its replacement waits in the queue.
+      stopRunning()
+      return false
+    }
+    if (!running && options.port === undefined) {
+      port = await freeLoopbackPort(PI_HOST_DEFAULT_PORT)
+      if (!isCurrent()) return 'idle'
+    }
     // No account is needed to run the agent: without a signed-in session on a hosted workspace the
     // machine serves its own Pi host on its device-local pairing.
-    if (!session || !workspaceId || !UUID.test(workspaceId)) return startDeviceLocal(workspaceId)
-    const cortana = options.cortanaLane?.(workspaceId)
-    // A new Cortana lane or a re-minted agent token restarts the host, which reads both at launch.
-    const key = [session.sessionId, workspaceId, cortana?.contextEndpoint, cortana?.agentToken]
-      .map((part) => part ?? '')
-      .join('\u0000')
+    if (!session || !workspaceId || !UUID.test(workspaceId)) return startDeviceLocal(target)
     if (running?.key === key) {
       if (now() - running.pairedAt >= PAIRING_RECHECK_MS) {
         try {
@@ -260,8 +287,10 @@ export function createPiDeviceManager(
             softwareVersion: options.softwareVersion,
             fetchImpl: options.fetchImpl,
           })
+          if (!isCurrent()) return 'idle'
           running.pairedAt = now()
         } catch (error) {
+          if (!isCurrent()) return 'idle'
           // Adea's own refusals end the hosted pairing, not the agent: the machine carries on
           // with its device-local host. Being offline or a store hiccup leaves it serving and is
           // checked again on the next reconcile.
@@ -270,14 +299,16 @@ export function createPiDeviceManager(
             (error.code === 'update_required' || error.code === 'revoked')
           ) {
             stopRunning()
-            return startDeviceLocal(workspaceId)
+            return startDeviceLocal(target)
           }
         }
       }
       reconcileSync(running)
       return hostStatus(running)
     }
-    stopRunning()
+    // Retry hosted pairing without interrupting an unchanged device-local host.
+    // Other sessions, scopes or lane tokens must stop before any asynchronous work.
+    if (running?.key !== target.localKey) stopRunning()
     if (!options.cloudOrigin.startsWith('https://')) return 'insecure_cloud'
     if (!options.bundle || !verifyPiHostBundle(options.bundle)) return 'no_bundle'
     let identity
@@ -300,20 +331,20 @@ export function createPiDeviceManager(
         fetchImpl: options.fetchImpl,
       })
     } catch {
+      if (!isCurrent()) return 'idle'
       // Not reachable, refused or revoked: the agent does not wait on Adea.
-      return startDeviceLocal(workspaceId)
+      return startDeviceLocal(target)
     }
+    if (!isCurrent()) return 'idle'
     try {
       pairing = pinRelayPrimary(options.credentialStore, pairing)
     } catch {
       // The hosted relay is not trusted, so it is not started; the agent still runs locally.
-      await startDeviceLocal(workspaceId)
+      await startDeviceLocal(target)
       return 'relay_primary_changed'
     }
-    // A newer reconcile may have changed the target while pairing was in flight.
-    const latest = options.readSession()
-    if (latest?.sessionId !== session.sessionId || options.currentWorkspaceId() !== workspaceId)
-      return 'idle'
+    if (!isCurrent()) return 'idle'
+    stopRunning()
     let hostState: PiHostState = 'running'
     const host = startHost({
       bundle: options.bundle,
@@ -462,9 +493,8 @@ export function createPiDeviceManager(
    * Serves this machine's own Pi host on its device-local pairing: no account, no pairing call, no
    * relay, no keyring and no synced folder. A hosted pairing replaces it when one succeeds.
    */
-  async function startDeviceLocal(workspaceId: string | undefined): Promise<PiDeviceStatus> {
-    const localWorkspaceId = options.localWorkspaceId?.() ?? workspaceId
-    const key = `device-local:${localWorkspaceId ?? ''}`
+  async function startDeviceLocal(target: ReturnType<typeof readTarget>): Promise<PiDeviceStatus> {
+    const { localWorkspaceId, localKey: key, localCortana: cortana } = target
     if (running?.key === key) return hostStatus(running)
     stopRunning()
     if (!options.bundle || !verifyPiHostBundle(options.bundle)) return 'no_bundle'
@@ -477,8 +507,6 @@ export function createPiDeviceManager(
       return 'credential_store_unavailable'
     }
     const pairing = deriveLocalPiDevicePairing(seed, identity)
-    const cortana =
-      workspaceId && UUID.test(workspaceId) ? options.cortanaLane?.(workspaceId) : undefined
     let hostState: PiHostState = 'running'
     const host = startHost({
       bundle: options.bundle,
@@ -539,7 +567,10 @@ export function createPiDeviceManager(
   return {
     reconcile() {
       // Serialized: one machine runs one host, so reconciles never overlap.
-      queue = queue.then(reconcileOnce, reconcileOnce).then((status) => {
+      const requestedGeneration = generation
+      const reconcileCurrent = () =>
+        requestedGeneration === generation ? reconcileOnce(requestedGeneration) : 'idle'
+      queue = queue.then(reconcileCurrent, reconcileCurrent).then((status) => {
         // A host's readiness may have changed since reconcileOnce answered.
         // A relay pin mismatch stays reported while the device-local host keeps the agent running.
         const current = running && status !== 'relay_primary_changed' ? hostStatus(running) : status
@@ -551,7 +582,10 @@ export function createPiDeviceManager(
     localHost: () => running?.local,
     deviceSync: () => running?.sync,
     spendAlert: () => spendAlert,
-    stop: stopRunning,
+    stop() {
+      generation += 1
+      stopRunning()
+    },
   }
 }
 

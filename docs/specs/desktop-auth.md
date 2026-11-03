@@ -129,7 +129,12 @@ workspace or no network, the shell starts the pinned Pi host on a device-local p
 device seed, so they are stable across restarts, with no pairing call, no hosted relay, no keyring
 and no synced folder. Signing in and pairing successfully replaces it with the hosted pairing and
 adds the relay; a refused, revoked or unreachable pairing, or a relay primary key that changed,
-leaves the device-local host running.
+leaves the device-local host running. Repeated hosted retries preserve that host while the
+session, workspace binding and Cortana lane remain unchanged; only a successful current pairing
+replaces it. Pairing completions are discarded after sign-out, scope or lane changes, or an
+explicit stop, before pinning relay trust or starting a fallback. The local host's binding and
+Cortana access come from the same snapshot; a hosted lane is never attached to a different local
+workspace, and a changed lane token restarts the host.
 
 The Agent view's conversations follow it too. With no signed-in session the renderer registers
 this machine as the workspace's conversation server (`client.useLocalAgent`, fed by the
