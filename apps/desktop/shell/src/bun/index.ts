@@ -15,7 +15,12 @@ import { promises as dns } from 'node:dns'
 import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs'
 import { hostname as machineName } from 'node:os'
 import { dirname, join } from 'node:path'
-import { isReleaseDesktopBuild, proxyCloudRequest, resolveCloudOrigin } from '../cloud-proxy'
+import {
+  isReleaseDesktopBuild,
+  proxyCloudRequest,
+  proxyIdleTimeoutSeconds,
+  resolveCloudOrigin,
+} from '../cloud-proxy'
 import { createDesktopAuthCallbackChannel } from '../auth-callback-channel'
 import { installStandardApplicationMenu } from '../native-menu'
 import {
@@ -926,6 +931,7 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
           // The client's cloud traffic rides the same-origin proxy; the cloud's
           // desktop lane sees the trusted shell origin on every forwarded call.
           if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+            bunServer.timeout(request, proxyIdleTimeoutSeconds(request))
             const cloud = (forwarded: Request) =>
               proxyCloudRequest(forwarded, CLOUD_ORIGIN, SHELL_ORIGIN)
             // Provider keys are answered here, by this machine's Pi host, and never reach the cloud.

@@ -73,6 +73,17 @@ const DROPPED_RESPONSE_HEADERS = [
   'transfer-encoding',
 ] as const
 
+/** Bun closes a request that is silent for 10 seconds by default. A live event stream is silent
+ *  between events and a hosted call can take longer than that, so both would be cut mid-response
+ *  (the client saw ERR_INCOMPLETE_CHUNKED_ENCODING and reconnected in a loop). The stream stays
+ *  open until the client goes away; every other forwarded call gets a generous bound. */
+export function proxyIdleTimeoutSeconds(request: Request): number {
+  const streaming = (request.headers.get('accept') ?? '')
+    .split(',')
+    .some((value) => value.trim().split(';')[0]?.toLowerCase() === 'text/event-stream')
+  return streaming ? 0 : 120
+}
+
 export function cloudProxyRequest(
   url: URL,
   incomingHeaders: Headers,

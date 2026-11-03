@@ -132,3 +132,9 @@
     border-radius: 0;
   }
 }
+
+/* The offline notice is the first row of the desktop window; macOS draws the traffic lights over
+   its left edge, so it starts clear of them. */
+.desktop-offline-notice--mac [data-desktop-offline-notice] {
+  padding-inline-start: 5.5rem;
+}

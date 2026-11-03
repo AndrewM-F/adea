@@ -369,6 +369,7 @@ export function DesktopWorkspaceEntry(props: {
     await openWorkspace()
   }
 
+  const macTrafficLights = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
   const busy = () => status() === 'loading' || status() === 'opening' || status() === 'waiting'
 
   return (
@@ -384,18 +385,21 @@ export function DesktopWorkspaceEntry(props: {
         </Alert>
       </Show>
       <Show when={status() === 'offline' && activeWorkspace()}>
-        <Alert role="status" data-desktop-offline-notice>
-          <AlertDescription>
-            {message()}
-            <Button
-              variant="outline"
-              disabled={busy()}
-              onClick={() => void openWorkspace(session())}
-            >
-              Try again
-            </Button>
-          </AlertDescription>
-        </Alert>
+        {/* The macOS window has no title bar, so its traffic lights sit over this first row. */}
+        <div class={macTrafficLights ? 'desktop-offline-notice--mac' : undefined}>
+          <Alert role="status" data-desktop-offline-notice>
+            <AlertDescription>
+              {message()}
+              <Button
+                variant="outline"
+                disabled={busy()}
+                onClick={() => void openWorkspace(session())}
+              >
+                Try again
+              </Button>
+            </AlertDescription>
+          </Alert>
+        </div>
       </Show>
       <Show
         when={activeWorkspace()}

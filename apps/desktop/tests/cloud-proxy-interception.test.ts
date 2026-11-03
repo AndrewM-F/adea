@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { proxyCloudRequest } from '../shell/src/cloud-proxy'
+import { proxyCloudRequest, proxyIdleTimeoutSeconds } from '../shell/src/cloud-proxy'
 
 describe('cloud API interception', () => {
   async function proxy(upstream: Response, accept = 'application/json') {
@@ -110,4 +110,15 @@ describe('cloud API interception', () => {
     expect(response.status).toBe(502)
     expect((await response.json()).code).toBe('cloud_response_invalid')
   })
+})
+
+test('a live event stream is never idle-closed and other forwarded calls get a generous bound', () => {
+  const request = (accept?: string) =>
+    new Request('http://127.0.0.1:4789/api/v1/workspaces/w/events', {
+      headers: accept ? { accept } : {},
+    })
+  expect(proxyIdleTimeoutSeconds(request('text/event-stream'))).toBe(0)
+  expect(proxyIdleTimeoutSeconds(request('text/event-stream, */*;q=0.1'))).toBe(0)
+  expect(proxyIdleTimeoutSeconds(request('application/json'))).toBe(120)
+  expect(proxyIdleTimeoutSeconds(request())).toBe(120)
 })
