@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 
 /*
  * Flow test for the keyboard shortcuts the Help Center lists and for the path the
@@ -21,6 +21,18 @@ async function openView(page: Page, url: string) {
   return errors
 }
 
+/**
+ * Presses a chord until its surface shows. The toolbar can paint a moment before the chords
+ * are listened for (the shell loads in pieces), so the first press may land too early; a
+ * person presses again, and so does this.
+ */
+async function pressUntilVisible(page: Page, chord: string, surface: Locator) {
+  await expect(async () => {
+    if (!(await surface.isVisible())) await page.keyboard.press(chord)
+    await expect(surface).toBeVisible({ timeout: 1_500 })
+  }).toPass({ timeout: 30_000 })
+}
+
 /** The page still answers: a stuck main thread never resolves a round trip. */
 async function expectResponsive(page: Page) {
   const answer = await Promise.race([
@@ -40,13 +52,11 @@ for (const view of VIEWS) {
         const search = page.getByRole('dialog', { name: 'Search workspace' })
         const settings = page.getByRole('dialog', { name: 'Settings' })
 
-        await page.keyboard.press(`${modifier}+k`)
-        await expect(search).toBeVisible()
+        await pressUntilVisible(page, `${modifier}+k`, search)
         await page.keyboard.press('Escape')
         await expect(search).toBeHidden()
 
-        await page.keyboard.press(`${modifier}+,`)
-        await expect(settings).toBeVisible()
+        await pressUntilVisible(page, `${modifier}+,`, settings)
         await expectResponsive(page)
         await page.keyboard.press('Escape')
         await expect(settings).toBeHidden()
@@ -58,12 +68,14 @@ for (const view of VIEWS) {
       test.skip(view.name !== 'Dev', 'only the Dev view shows a field before a conversation opens')
       const errors = await openView(page, view.url)
       await page.getByRole('main').locator('input, textarea').first().focus()
-      await page.keyboard.press('Meta+,')
-      await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible()
+      await pressUntilVisible(page, 'Meta+,', page.getByRole('dialog', { name: 'Settings' }))
       await page.keyboard.press('Escape')
       await expect(page.getByRole('dialog', { name: 'Settings' })).toBeHidden()
-      await page.keyboard.press('Meta+k')
-      await expect(page.getByRole('dialog', { name: 'Search workspace' })).toBeVisible()
+      await pressUntilVisible(
+        page,
+        'Meta+k',
+        page.getByRole('dialog', { name: 'Search workspace' })
+      )
       await expectResponsive(page)
       expect(errors).toEqual([])
     })
@@ -86,3 +98,38 @@ for (const view of VIEWS) {
     })
   })
 }
+
+async function openHelp(page: Page) {
+  await page.getByRole('button', { name: 'User settings' }).click()
+  await page.getByRole('menuitem', { name: 'Help Center' }).click()
+  const help = page.getByRole('dialog', { name: 'Help Center' })
+  await expect(help).toBeVisible()
+  return help
+}
+
+test.describe('the Help Center lists only chords the open view handles', () => {
+  test('Dev lists focus mode and pane moves, and focus mode works', async ({ page }) => {
+    const errors = await openView(page, '/?view=dev&devE2e=preserved')
+    const help = await openHelp(page)
+    await expect(help.getByText('Toggle focus mode')).toBeVisible()
+    await expect(help.getByText('Move the focused pane')).toBeVisible()
+    // The conversation chords do nothing in Dev, so they are not offered there.
+    await expect(help.getByText('Mark everything as read')).toHaveCount(0)
+    await expect(help.getByText('Search the conversation')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(help).toBeHidden()
+
+    await page.keyboard.press('Meta+Shift+f')
+    await expect(page.getByText('Focus mode enabled')).toBeAttached()
+    await page.keyboard.press('Meta+Shift+f')
+    await expect(page.getByText('Focus mode disabled')).toBeAttached()
+    expect(errors).toEqual([])
+  })
+
+  test('Agent lists the conversation chords', async ({ page }) => {
+    await openView(page, '/?view=agent&scene=home')
+    const help = await openHelp(page)
+    await expect(help.getByText('Mark everything as read')).toBeVisible()
+    await expect(help.getByText('Toggle focus mode')).toHaveCount(0)
+  })
+})

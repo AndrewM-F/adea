@@ -1510,7 +1510,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       }}
       appearance={settingsSectionPanel('appearance')}
       settings={settingsConfig}
-      help={{ links: workspaceHelpLinks, shortcuts: workspaceHelpShortcuts(), search: true }}
+      help={{ links: workspaceHelpLinks, shortcuts: workspaceHelpShortcuts(view()), search: true }}
     />
   )
   const topBar = workspaceTopBarSlots({
