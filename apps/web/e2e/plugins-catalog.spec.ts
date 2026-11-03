@@ -29,7 +29,7 @@ test('packed Plugins catalog keeps touch, failure, focus, and activation states 
   }, '/@fs' + entry)
 
   const dialog = page.getByRole('dialog', { name: 'Plugins', exact: true })
-  await expectInsideWindow(page, dialog)
+  await expectInsideWindow(page, dialog, 8)
   await expect(dialog.getByRole('region', { name: 'Plugin results', exact: true })).toHaveAttribute(
     'tabindex',
     '0'

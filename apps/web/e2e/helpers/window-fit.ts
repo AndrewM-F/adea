@@ -16,26 +16,29 @@ export const MAC_WINDOWS = [
 
 type Box = { x: number; y: number; width: number; height: number }
 
-const insideViewport = (page: Page, box: Box): boolean => {
+const insideViewport = (page: Page, box: Box, margin = 0): boolean => {
   const viewport = page.viewportSize()
   if (!viewport) throw new Error('A flow test needs a fixed viewport.')
   // A pixel of slack covers sub-pixel rounding on the dialog's border.
   return (
-    box.x >= -1 &&
-    box.y >= -1 &&
-    box.x + box.width <= viewport.width + 1 &&
-    box.y + box.height <= viewport.height + 1
+    box.x >= margin - 1 &&
+    box.y >= margin - 1 &&
+    box.x + box.width <= viewport.width - margin + 1 &&
+    box.y + box.height <= viewport.height - margin + 1
   )
 }
 
-/** The surface (dialog, sheet, popover) lies entirely inside the window. */
-export async function expectInsideWindow(page: Page, surface: Locator): Promise<void> {
+/**
+ * The surface (dialog, sheet, popover) lies entirely inside the window, `margin` pixels clear of
+ * every edge (a centred dialog should leave room around itself, not touch the bottom).
+ */
+export async function expectInsideWindow(page: Page, surface: Locator, margin = 0): Promise<void> {
   await expect(surface).toBeVisible()
   await expect
     .poll(
       async () => {
         const box = await surface.boundingBox()
-        return box !== null && insideViewport(page, box)
+        return box !== null && insideViewport(page, box, margin)
       },
       { message: 'the surface should fit inside the window', timeout: 5_000 }
     )

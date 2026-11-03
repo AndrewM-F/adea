@@ -706,7 +706,7 @@ export function PluginsDialog(props: {
   return (
     <ModalDialog
       modal={false}
-      class="flex h-176 max-h-full w-full max-w-280 flex-col overflow-hidden"
+      class="flex h-full max-h-176 w-full max-w-280 flex-col overflow-hidden"
       description="Browse and manage apps, providers, and skills available to your agents."
       onClose={close}
       open={props.open}
