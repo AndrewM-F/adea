@@ -269,7 +269,13 @@ test('cert 2.4.7: keyboard focus stays visible across the sidebar and toolbar wa
     previous = stop.key
     await page.keyboard.press('Tab')
   }
-  expect(stops).toBeGreaterThanOrEqual(30)
+  // The walk is complete when it runs the whole frame and leaves the document from the last
+  // control (the pane separator); it must not end early on a stop that lost focus. The count
+  // is the controls the frame has after Split pane (top bar, rail, sidebar, two terminals).
+  expect(previous, 'the walk reaches the last control in the frame').toContain(
+    'Resize workspace panes'
+  )
+  expect(stops).toBeGreaterThanOrEqual(24)
 })
 
 test('cert 2.1.2/3.2.1: the walk neither traps nor changes context', async ({ page }) => {
