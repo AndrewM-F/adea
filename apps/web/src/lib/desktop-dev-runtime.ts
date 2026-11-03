@@ -950,6 +950,15 @@ function projectSource(raw: Record<string, unknown>): DevProjectSource {
  * register order, with its sessions. Nothing is dropped for lacking a parent:
  * the register has no groups, and names come from the host's cloud list.
  */
+/** The directory name of the project's first bound repository, when the runtime reports one. */
+function localProjectName(raw: Record<string, unknown>): string | undefined {
+  const repos = Array.isArray(raw.repos) ? raw.repos : []
+  const root = (repos[0] as { canonicalRoot?: unknown } | undefined)?.canonicalRoot
+  if (typeof root !== 'string') return undefined
+  const name = root.split(/[\\/]/).filter(Boolean).at(-1)
+  return name && name.length <= 120 ? name : undefined
+}
+
 export function toProjection(
   projectsReply: { items: readonly Record<string, unknown>[] },
   sessionsReply: { items: readonly Record<string, unknown>[] }
@@ -1000,6 +1009,7 @@ export function toProjection(
         repoIds: Array.isArray(raw.repoIds) ? raw.repoIds.map(String) : [],
         branch: typeof raw.defaultBaseRef === 'string' ? raw.defaultBaseRef : '',
         source: projectSource(raw),
+        ...(localProjectName(raw) ? { localName: localProjectName(raw) } : {}),
         ...(typeof raw.version === 'number' ? { version: raw.version } : {}),
         sessions: sessionsByProject.get(id) ?? [],
       }

@@ -399,13 +399,20 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
   // Production renders the authoritative flat projection with host-supplied
   // names; fixture mode renders the readonly E2E input as given.
   // Names come from the host's cloud project list; an explicit map wins.
-  const projectNames = createMemo(
-    () =>
+  const projectNames = createMemo(() => {
+    const hosted =
       props.projectNames ??
       (props.workspaceNav?.projects
         ? new Map(props.workspaceNav.projects.map((project) => [project.id, project.name]))
         : undefined)
-  )
+    // A project added on this device with no hosted record is named after its repository.
+    const local = projection()?.projects.filter((project) => project.localName)
+    if (!local?.length) return hosted
+    const merged = new Map(hosted ?? [])
+    for (const project of local)
+      if (!merged.get(project.id)?.trim()) merged.set(project.id, project.localName!)
+    return merged
+  })
   const projectedProjects = createMemo(() => {
     const current = projection()
     return current ? devBindingsFromProjection(current, projectNames()) : []

@@ -44,6 +44,11 @@ export type DevWorkspaceProjection = Readonly<{
      * for a binding with no repository. `toProjection` always supplies it.
      */
     source?: DevProjectSource
+    /**
+     * The first bound repository's directory name, for a project with no hosted name (one added
+     * on this device with no workspace service): its label falls back to this, not its id.
+     */
+    localName?: string
     version?: number
     sessions: readonly Readonly<{
       id: string
