@@ -139,6 +139,13 @@
       "import": "./dist/workspace-settings.js",
       "default": "./dist/workspace-settings.js"
     },
+    "./device-local-workspace": {
+      "types": "./dist/device-local-workspace.d.ts",
+      "solid": "./src/device-local-workspace.ts",
+      "development": "./src/device-local-workspace.ts",
+      "import": "./dist/device-local-workspace.js",
+      "default": "./dist/device-local-workspace.js"
+    },
     "./workspace-settings-sections": {
       "types": "./dist/workspace-settings-sections.d.ts",
       "solid": "./src/workspace-settings-sections.tsx",

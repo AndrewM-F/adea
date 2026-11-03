@@ -79,9 +79,7 @@ export function WorkspaceIdentitySettings(props: {
 
   const status = () =>
     ({
-      idle: editable()
-        ? 'Changes save as you make them.'
-        : 'Connect to your account to customize this workspace.',
+      idle: editable() ? 'Changes save as you make them.' : '',
       saving: 'Saving…',
       saved: 'Saved.',
       conflict: 'This workspace changed elsewhere. The latest settings are shown; try again.',

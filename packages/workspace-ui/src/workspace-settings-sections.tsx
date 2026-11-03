@@ -112,7 +112,6 @@ export function workspaceSettingsSections(options: {
   })
 }
 
-export { deviceLocalWorkspaceId } from './workspace-settings-section'
 export {
   appearanceSettingsPlacement,
   settingsSectionHash,

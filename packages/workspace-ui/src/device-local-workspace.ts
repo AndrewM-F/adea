@@ -1,0 +1,99 @@
+import {
+  isWorkspaceAccent,
+  isWorkspaceLogoIconKey,
+  isWorkspaceLogoImage,
+  type WorkspaceLogo,
+  type WorkspaceSummary,
+  type WorkspaceUpdate,
+} from '@adea-ai/types'
+import { createSignal } from 'solid-js'
+
+/** Where this device keeps the look it gave its own Home workspace. */
+export const deviceLocalWorkspaceStorageKey = 'adea:device-local-workspace:v1'
+
+const NAME_LIMIT = 80
+
+type Identity = Partial<Pick<WorkspaceSummary, 'accent' | 'logo' | 'name' | 'scene'>>
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function sanitizeLogo(value: unknown): WorkspaceLogo | undefined {
+  if (!isRecord(value)) return undefined
+  if (value.kind === 'home' || value.kind === 'box' || value.kind === 'monogram')
+    return { kind: value.kind }
+  if (value.kind === 'icon' && isWorkspaceLogoIconKey(value.value))
+    return { kind: 'icon', value: value.value }
+  if (value.kind === 'image' && isWorkspaceLogoImage(value.value))
+    return { kind: 'image', value: value.value }
+  if (value.kind === 'emoji' && typeof value.value === 'string' && value.value.length <= 16)
+    return { kind: 'emoji', value: value.value }
+  return undefined
+}
+
+/** Keeps only the fields that are valid; a damaged record never reaches the screen. */
+function sanitize(value: unknown): Identity {
+  if (!isRecord(value)) return {}
+  const identity: Identity = {}
+  if (typeof value.name === 'string') {
+    const name = value.name.trim()
+    if (name && name.length <= NAME_LIMIT) identity.name = name
+  }
+  if (value.scene === 'home' || value.scene === 'work') identity.scene = value.scene
+  if (value.accent === null) identity.accent = null
+  else if (isWorkspaceAccent(value.accent)) identity.accent = value.accent
+  const logo = sanitizeLogo(value.logo)
+  if (logo) identity.logo = logo
+  return identity
+}
+
+function readAll(storage: Storage | undefined): Record<string, Identity> {
+  try {
+    const raw = storage?.getItem(deviceLocalWorkspaceStorageKey)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!isRecord(parsed)) return {}
+    return Object.fromEntries(Object.entries(parsed).map(([id, value]) => [id, sanitize(value)]))
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * The name, mark, accent and Virtual world of a workspace that lives only on this device. They
+ * are saved on the device itself, so a Mac with no account and no network can still make Home
+ * its own. The hosted record is never involved.
+ */
+export function createDeviceLocalIdentity(
+  storage: Storage | undefined = typeof window === 'undefined' ? undefined : safeStorage()
+) {
+  const [identities, setIdentities] = createSignal(readAll(storage))
+  return {
+    /** The workspace as this device has customized it. Reactive. */
+    apply(workspace: WorkspaceSummary): WorkspaceSummary {
+      const identity = identities()[workspace.id]
+      return identity ? { ...workspace, ...identity } : workspace
+    },
+    /** Saves a change for one workspace; a storage failure rejects so the panel can say so. */
+    async update(workspaceId: string, update: WorkspaceUpdate): Promise<void> {
+      const changes = sanitize(update)
+      if (Object.keys(changes).length === 0) throw new Error('Nothing valid to save')
+      const current = identities()
+      const next = { ...current, [workspaceId]: { ...current[workspaceId], ...changes } }
+      if (storage) storage.setItem(deviceLocalWorkspaceStorageKey, JSON.stringify(next))
+      setIdentities(next)
+    },
+  }
+}
+
+function safeStorage(): Storage | undefined {
+  try {
+    return window.localStorage
+  } catch {
+    return undefined
+  }
+}
+
+/** The one store the app shares. */
+export const deviceLocalIdentity = createDeviceLocalIdentity()

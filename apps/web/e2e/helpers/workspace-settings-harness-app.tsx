@@ -1,4 +1,5 @@
 import '../../src/start/globals.css'
+import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
 import { createSignal, Show, onCleanup, onMount } from 'solid-js'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
@@ -263,7 +264,10 @@ function Harness() {
     if (window.location.hash !== settingsSectionHash(next))
       window.history.replaceState(null, '', settingsSectionHash(next))
   }
-  const [workspace, setWorkspace] = createSignal({
+  // The workspace that lives only on this device: its look is saved on the device and any call to
+  // the hosted client is recorded, so the spec can prove there were none.
+  const deviceLocal = document.querySelector('#harness-root')?.hasAttribute('data-device-local')
+  const [baseWorkspace, setWorkspace] = createSignal({
     ...initialWorkspace,
     isPersonal: document.querySelector('#harness-root')?.hasAttribute('data-personal') ?? false,
     deletionPending:
@@ -275,6 +279,8 @@ function Harness() {
     canArchive:
       document.querySelector('#harness-root')?.hasAttribute('data-archive-client') ?? false,
   })
+  const workspace = () =>
+    deviceLocal ? deviceLocalIdentity.apply(baseWorkspace()) : baseWorkspace()
   const sibling = {
     ...initialWorkspace,
     id: 'settings-sibling',
@@ -293,6 +299,10 @@ function Harness() {
     update: WorkspaceUpdate & Readonly<{ expectedVersion: number }>
   ) => {
     const { expectedVersion, ...changes } = update
+    if (deviceLocal) {
+      await deviceLocalIdentity.update(workspace().id, changes)
+      return
+    }
     if (expectedVersion !== workspace().version) throw new Error('Workspace version conflict')
     setWorkspace({
       ...workspace(),
@@ -308,12 +318,27 @@ function Harness() {
     ?.getAttribute('data-control-plane')
   const archiveMode =
     document.querySelector('#harness-root')?.hasAttribute('data-archive-client') ?? false
+  const hostedCalls = new Proxy(
+    {},
+    {
+      get: (_target, method) => () => {
+        const root = document.querySelector('#harness-root')!
+        root.setAttribute(
+          'data-hosted-calls',
+          `${root.getAttribute('data-hosted-calls') ?? ''}${String(method)};`
+        )
+        return Promise.reject(new Error('Hosted call from a device-only workspace'))
+      },
+    }
+  ) as unknown as AgentHqApiClient
   const [client, setClient] = createSignal(
-    controlPlaneMode === 'scoped' || controlPlaneMode === 'unavailable'
-      ? controlPlaneSettingsClient(controlPlaneMode)
-      : archiveMode
-        ? archiveFixtureClient()
-        : undefined
+    deviceLocal
+      ? hostedCalls
+      : controlPlaneMode === 'scoped' || controlPlaneMode === 'unavailable'
+        ? controlPlaneSettingsClient(controlPlaneMode)
+        : archiveMode
+          ? archiveFixtureClient()
+          : undefined
   )
   const switchScope = (event: Event) => {
     const detail = (event as CustomEvent<{ workspaceId?: string; replaceClient?: boolean }>).detail
@@ -338,6 +363,7 @@ function Harness() {
     onSignIn: () => undefined,
     onSignOut: () => undefined,
     workspace: workspace(),
+    hosted: !deviceLocal,
     workspaces: workspaceOrder(),
     onSwitchWorkspace: (next) => {
       const root = document.querySelector('#harness-root')!

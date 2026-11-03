@@ -61,6 +61,7 @@ import {
   loadTemporaryWorkspaceCredential,
   type DesktopWorkspaceBootstrap,
 } from '../lib/desktop-workspace-session'
+import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
 import { DevFirstRun, DevSessionChat, type DevSessionChatHost } from './dev-session-chat'
 import { AgentSessionDevView, type AgentSessionSelection } from './agent-session-dev-view'
@@ -163,13 +164,19 @@ export function DesktopWorkspaceEntry(props: {
   const devScope = createDesktopDevScopeSelector({
     credential: () => devScopeCredential(session(), temporaryCredential),
   })
+  // The Home that lives only on this device keeps the look the person gave it on the device.
+  const localized = <T extends WorkspaceSummary>(workspaces: readonly T[]): readonly T[] =>
+    workspaceState()?.deviceLocal
+      ? workspaces.map((item) => deviceLocalIdentity.apply(item) as T)
+      : workspaces
   const activeWorkspace = (): WorkspaceSummary | undefined => {
     const state = workspaceState()
-    return state
+    const found = state
       ? (state.workspaces.find(({ id }) => id === selectedWorkspaceId()) ??
-          state.workspace ??
-          undefined)
+        state.workspace ??
+        undefined)
       : undefined
+    return found && state?.deviceLocal ? deviceLocalIdentity.apply(found) : found
   }
   // The plugins provider reads these lazily, so accessors deliver the current
   // ids directly — no mutable variables synchronized through effects.
@@ -476,6 +483,7 @@ export function DesktopWorkspaceEntry(props: {
               <DesktopWorkspace
                 accountLabel={workspaceState()?.accountLabel ?? undefined}
                 activeWorkspace={workspace()}
+                deviceLocal={workspaceState()?.deviceLocal === true}
                 devScope={devScope}
                 devScopeWorkspaceId={workspaceId}
                 hostedWorkspaceReachable={!workspaceState()?.deviceLocal && status() !== 'offline'}
@@ -494,7 +502,7 @@ export function DesktopWorkspaceEntry(props: {
                 updatesOpen={updatesOpen()}
                 virtual={props.virtual}
                 virtualProps={props.virtualProps}
-                workspaces={workspaceState()?.workspaces ?? []}
+                workspaces={localized(workspaceState()?.workspaces ?? [])}
                 onWorkspaceDeleted={(result) =>
                   setWorkspaceState(
                     (current) =>
@@ -530,6 +538,8 @@ function DesktopWorkspace(props: {
   devScopeWorkspaceId: string
   /** False while this Mac runs on its own: there is no hosted workspace to hold a stored default. */
   hostedWorkspaceReachable: boolean
+  /** True while this Mac runs its own Home with no hosted workspace behind it. */
+  deviceLocal: boolean
   plugins: ReturnType<typeof createDeferredPluginsProvider>
   characterDesigner: boolean
   roomDesigner: boolean
@@ -708,6 +718,7 @@ function DesktopWorkspace(props: {
           onSignOut: () => void props.onSignOut(),
         }}
         activeWorkspace={props.activeWorkspace}
+        deviceLocal={props.deviceLocal}
         onWorkspaceDeleted={props.onWorkspaceDeleted}
         remoteDevActive={() => Boolean(remoteDevSelection())}
         openAgentSession={openAgentSession}

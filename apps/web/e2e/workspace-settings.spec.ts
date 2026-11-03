@@ -336,7 +336,8 @@ test('Settings holds a Workspaces group between Account and Workflows', async ({
 async function openWorkspaceSettingsHarness(
   page: Page,
   section: string,
-  readOnly = false
+  readOnly = false,
+  deviceLocal = false
 ): Promise<Error[]> {
   const path = '/__workspace-settings'
   const errors: Error[] = []
@@ -352,6 +353,11 @@ async function openWorkspaceSettingsHarness(
     await page
       .locator('#harness-root')
       .evaluate((element) => element.setAttribute('data-read-only', ''))
+  if (deviceLocal)
+    await page.locator('#harness-root').evaluate((element) => {
+      element.setAttribute('data-device-local', '')
+      element.setAttribute('data-personal', '')
+    })
   await page.evaluate(
     async (url) => {
       await import(url)
@@ -454,6 +460,58 @@ test('General saves workspace identity changes as they are made', async ({ page 
     )
     .toMatchObject({ accent: '#3a7bd5', version: 6 })
   await expect(accent.getByRole('radio', { checked: true })).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+test('Home on this device is customized and kept on the device, with no hosted call', async ({
+  page,
+}) => {
+  const errors = await openWorkspaceSettingsHarness(page, 'general', false, true)
+  const panel = settingsPanel(page, 'General')
+  const status = panel.getByRole('status', { name: 'Workspace identity save status' })
+  await expect(status).toHaveText('Changes save as you make them.')
+
+  const name = panel.getByRole('textbox', { name: 'Workspace name' })
+  await expect(name).toBeEnabled()
+  await name.fill('My Mac')
+  await name.press('Enter')
+  await expect(status).toHaveText('Saved.')
+
+  await panel.getByRole('button', { name: /^Workspace icon:/ }).click()
+  await page.getByTitle('Rocket', { exact: true }).click()
+  await expect(status).toHaveText('Saved.')
+  await expect(panel.getByRole('button', { name: 'Workspace icon: Rocket' })).toBeVisible()
+
+  await panel.locator('input[type="color"]').fill('#2563eb')
+  await expect(panel.getByRole('button', { name: 'Custom', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true'
+  )
+
+  // Hosted-only rows are plain notes: nothing to load, nothing to fail.
+  await expect(panel.getByText('None. Workspaces you archive show up here.')).toBeVisible()
+  await expect(panel.getByText('Archived workspaces could not be loaded.')).toHaveCount(0)
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+
+  // The look survives a reload of the app: it lives on the device.
+  await page.reload()
+  await page.locator('#harness-root').evaluate((element) => {
+    element.setAttribute('data-device-local', '')
+    element.setAttribute('data-personal', '')
+  })
+  await page.evaluate(
+    async (url) => {
+      await import(url)
+    },
+    '/@fs' + resolve(process.cwd(), 'apps/web/e2e/helpers/workspace-settings-harness-app.tsx')
+  )
+  await expect(
+    settingsPanel(page, 'General').getByRole('textbox', { name: 'Workspace name' })
+  ).toHaveValue('My Mac')
+  await expect(
+    settingsPanel(page, 'General').getByRole('button', { name: 'Workspace icon: Rocket' })
+  ).toBeVisible()
+  expect(await page.locator('#harness-root').getAttribute('data-hosted-calls')).toBeNull()
   expect(errors).toEqual([])
 })
 

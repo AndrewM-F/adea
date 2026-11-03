@@ -6,7 +6,7 @@ import { Text } from '@adea-ai/ui/components/ui/typography'
 import { lazy, Show, Suspense } from 'solid-js'
 
 import type { WorkspacePlatformServices } from './platform'
-import { isDeviceLocalWorkspace, type WorkspaceSettingsSection } from './workspace-settings-section'
+import type { WorkspaceSettingsSection } from './workspace-settings-section'
 import { WorkspaceIdentitySettings } from './workspace-identity-settings'
 import { WorkspaceArchiveSettings } from './workspace-archive-settings'
 import { WorkspaceArchivedProjectsSettings } from './workspace-archived-projects-settings'
@@ -49,11 +49,14 @@ export function WorkspaceSettingsSectionBody(props: {
   ) => Promise<void>
   services?: WorkspacePlatformServices
   workspace: WorkspaceSummary
+  /**
+   * False for the workspace that lives only on this device: there is no hosted record to read,
+   * so its identity is saved on the device (through `onUpdateWorkspace`) and the hosted rows
+   * (export, restore, archive and the archived lists) give way to plain notes. Defaults to true.
+   */
+  hosted?: boolean
 }) {
-  // The stand-in workspace shown while no hosted one is reachable has no record to read or
-  // change, so its hosted rows (identity edits, export, restore, archive lists) stay out of
-  // view instead of failing when used.
-  const hosted = () => !isDeviceLocalWorkspace(props.workspace)
+  const hosted = () => props.hosted !== false
   const deviceClient = () => props.client ?? props.services?.client
   const apiClient = () => (hosted() ? deviceClient() : undefined)
   // Archive needs a client and an owner's non-Home workspace; the server repeats both checks.
@@ -64,12 +67,24 @@ export function WorkspaceSettingsSectionBody(props: {
       <Show when={props.section === 'general'}>
         <WorkspaceIdentitySettings
           workspace={props.workspace}
-          {...(props.onUpdateWorkspace && hosted() ? { onUpdate: props.onUpdateWorkspace } : {})}
+          {...(props.onUpdateWorkspace ? { onUpdate: props.onUpdateWorkspace } : {})}
         />
         <Show when={props.workspace.isPersonal}>
           <Text variant="caption" tone="muted" class="mt-4">
-            Home can’t be archived or deleted. It stays with your account.
+            {hosted()
+              ? 'Home can’t be archived or deleted. It stays with your account.'
+              : 'Home can’t be archived or deleted. It lives on this device.'}
           </Text>
+        </Show>
+        <Show when={!hosted()}>
+          <SettingsRow
+            label="Archived workspaces"
+            description="None. Workspaces you archive show up here."
+          />
+          <SettingsRow
+            label="Export and restore"
+            description="Not available for the Home on this device yet."
+          />
         </Show>
         <Show when={apiClient()}>
           {(client) => (

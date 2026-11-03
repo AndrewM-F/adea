@@ -181,6 +181,8 @@ export type WorkspaceSettingsPanelProps = {
   ) => Promise<void>
   /** Takes the user into a workspace they just restored; true once it is open. */
   onOpenWorkspace?: (workspaceId: string) => Promise<boolean>
+  /** False for the workspace that lives only on this device; see `WorkspaceSettingsSectionBody`. */
+  hosted?: boolean
 }
 
 /**
@@ -523,6 +525,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               client={props.client}
               open
               section={workspaceScopedSettingsSections[scoped()]}
+              hosted={props.hosted !== false}
               onOpenWorkspace={props.onOpenWorkspace}
               onUpdateWorkspace={props.onUpdateWorkspace}
               services={props.services}

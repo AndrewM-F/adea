@@ -56,11 +56,11 @@ import {
 import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
 import {
   appearanceSettingsPlacement,
-  deviceLocalWorkspaceId,
   settingsSectionHash,
   workspaceSettingsSections,
   type SettingsSection,
 } from '@adea-ai/workspace-ui/workspace-settings-sections'
+import { deviceLocalIdentity } from '@adea-ai/workspace-ui/device-local-workspace'
 import { requestAppearancePanel } from './workspace-appearance-control'
 import type { WorkspaceSettingsPanelProps } from '@adea-ai/workspace-ui/workspace-settings'
 import { createProjectShare, ProjectShareHost } from '@adea-ai/workspace-ui/project-share'
@@ -366,7 +366,7 @@ const unreachableWorkspace: WorkspaceSummary = {
   accent: null,
   canArchive: false,
   canDelete: false,
-  id: deviceLocalWorkspaceId,
+  id: 'device-local',
   isPersonal: true,
   logo: { kind: 'home' },
   name: 'Home',
@@ -402,6 +402,11 @@ function WorkspaceSettingsSection(
       {...props}
       agents={settledData(agentsQuery) ?? []}
       onUpdateWorkspace={async (update) => {
+        // A workspace that lives only on this device keeps its look on the device.
+        if (props.hosted === false) {
+          await deviceLocalIdentity.update(props.workspace.id, update)
+          return
+        }
         await updateWorkspace.mutateAsync({ update, workspaceId: props.workspace.id })
       }}
     />
@@ -468,6 +473,12 @@ export type WorkspaceNavigationProps = Readonly<{
   openAgentSession?: (runtimeSessionId: string) => Promise<boolean>
   account: WorkspaceNavigationAccount
   activeWorkspace?: WorkspaceSummary
+  /**
+   * True while the open workspace lives only on this device (no account, or the workspace
+   * service is out of reach). Its name, mark and accent are then saved on the device, and the
+   * hosted-only settings rows are replaced by plain notes.
+   */
+  deviceLocal?: boolean
   /**
    * The signed-in principal's stable id, from the lane's own principal source.
    * A change clears the account-scoped caches (`watchAccountIdentity`); absent,
@@ -1411,8 +1422,13 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   })
   // Settings never waits on a workspace: with none reachable it opens on a local placeholder, so
   // Appearance, Account and the rest of the device-local sections work with no account or cloud.
+  const settingsOnDevice = () => props.deviceLocal === true || !props.activeWorkspace
+  const settingsWorkspace = () =>
+    settingsOnDevice()
+      ? deviceLocalIdentity.apply(props.activeWorkspace ?? unreachableWorkspace)
+      : props.activeWorkspace!
   const settingsSectionPanel = (section: SettingsSection) => (
-    <Show when={props.activeWorkspace ?? unreachableWorkspace}>
+    <Show when={settingsWorkspace()}>
       {(workspace) => (
         <Suspense fallback={<p role="status">Loading settings…</p>}>
           <WorkspaceSettingsSection
@@ -1421,6 +1437,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
             accountLabel={props.account.label}
             busy={props.account.busy}
             client={props.client}
+            hosted={!settingsOnDevice()}
             onClose={closeSettings}
             onSelectSection={openSettings}
             onCreateWorkspace={() => setCreatingWorkspace(true)}
