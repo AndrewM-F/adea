@@ -881,9 +881,16 @@ describe('Pi device manager', () => {
     expect(started).toEqual(['host:true', 'relay:http://127.0.0.1:3210', 'keyring:true'])
     expect(await instance.reconcile()).toBe('running')
     expect(started).toHaveLength(3)
+    // Signing out ends the hosted pairing and its relay; the agent keeps running on the machine's
+    // own device-local pairing, with no relay.
     state.session = undefined
-    expect(await instance.reconcile()).toBe('idle')
+    expect(await instance.reconcile()).toBe('running')
     expect(stopped).toEqual(['relay', 'host'])
+    expect(started.filter((entry) => entry.startsWith('host'))).toHaveLength(2)
+    expect(started.filter((entry) => entry.startsWith('relay'))).toHaveLength(1)
+    expect(instance.localHost()?.pairing.relay.principalId).toBe('user:device-local')
+    expect(await instance.reconcile()).toBe('running')
+    expect(started).toHaveLength(4)
   })
 
   test('a headless machine starts its host as a vps, and the desktop is the default', async () => {
@@ -962,15 +969,19 @@ describe('Pi device manager', () => {
     // A minimum version above this build refuses it at the next check.
     answer = 'outdated'
     clock += PAIRING_RECHECK_MS
-    expect(await instance.reconcile()).toBe('pairing_update_required')
+    // The hosted pairing ends; the agent carries on with the device-local host.
+    expect(await instance.reconcile()).toBe('running')
     expect(stopped).toEqual(['relay', 'host'])
-    // A revoked machine is stopped the same way.
+    expect(instance.localHost()?.pairing.relay.principalId).toBe('user:device-local')
+    // A revoked machine ends its hosted pairing the same way.
     answer = 'ok'
     expect(await instance.reconcile()).toBe('running')
+    expect(instance.localHost()?.pairing.relay.principalId).not.toBe('user:device-local')
     answer = 'revoked'
     clock += PAIRING_RECHECK_MS
-    expect(await instance.reconcile()).toBe('pairing_revoked')
-    expect(stopped).toEqual(['relay', 'host', 'relay', 'host'])
+    expect(await instance.reconcile()).toBe('running')
+    expect(instance.localHost()?.pairing.relay.principalId).toBe('user:device-local')
+    expect(stopped).toEqual(['relay', 'host', 'host', 'relay', 'host'])
   })
 
   test('a machine the primary has not signed in asks for approval once and says the code', async () => {
@@ -1055,7 +1066,7 @@ describe('Pi device manager', () => {
       'sync:/Users/me/Adea/Synced:true',
     ])
     state.session = undefined
-    expect(await instance.reconcile()).toBe('idle')
+    expect(await instance.reconcile()).toBe('running')
     expect(stopped).toEqual(['sync', 'relay', 'host'])
   })
 
@@ -1133,12 +1144,14 @@ describe('Pi device manager', () => {
     const { instance, state, started } = manager({ credentialStore: store })
     expect(await instance.reconcile()).toBe('running')
     state.session = undefined
-    expect(await instance.reconcile()).toBe('idle')
+    expect(await instance.reconcile()).toBe('running')
     presentedRelay = { ...relayPrimary, primarySigningPublicKey: 'B'.repeat(43) }
     try {
       state.session = session
       expect(await instance.reconcile()).toBe('relay_primary_changed')
-      expect(started).toHaveLength(3)
+      // The untrusted relay never starts, but the agent keeps running on the device-local host.
+      expect(started.filter((entry) => entry.startsWith('relay'))).toHaveLength(1)
+      expect(instance.localHost()?.pairing.relay.principalId).toBe('user:device-local')
     } finally {
       presentedRelay = relayPrimary
     }
@@ -1161,8 +1174,10 @@ describe('Pi device manager', () => {
     )
     const guest = manager()
     guest.state.workspace = undefined
-    expect(await guest.instance.reconcile()).toBe('idle')
-    expect(guest.started).toEqual([])
+    // No hosted workspace is not a reason to stop: the agent runs on the device-local pairing.
+    expect(await guest.instance.reconcile()).toBe('running')
+    expect(guest.started.filter((entry) => entry.startsWith('relay'))).toEqual([])
+    expect(guest.instance.localHost()?.pairing.relay.principalId).toBe('user:device-local')
   })
 
   test('a development override names a bundle; a release build only runs the pinned one', () => {

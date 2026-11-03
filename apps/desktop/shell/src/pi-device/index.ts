@@ -27,6 +27,7 @@ import {
 } from './host'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
 import type { PiDeviceLocalHost } from './local-credentials'
+import { deriveLocalPiDevicePairing } from './local-pairing'
 import { pairPiDevice, PiDevicePairingError } from './pairing'
 import piHostPin from './pi-host-pin.json'
 import { startPiDeviceRelay } from './relay-client'
@@ -104,6 +105,11 @@ export function createPiDeviceManager(
     bundle: PiHostBundle | undefined
     readSession: () => DesktopSessionCredential | undefined
     currentWorkspaceId: () => string | undefined
+    /**
+     * The workspace id the Dev Runtime scope holds, which a device-local host answers for when no
+     * hosted workspace is selected (a guest or device-local identity). Defaults to none.
+     */
+    localWorkspaceId?: () => string | undefined
     displayName: string
     platform: string
     softwareVersion: string
@@ -181,7 +187,8 @@ export function createPiDeviceManager(
         local: PiDeviceLocalHost
         host: PiHostHandle
         state: PiHostState
-        keyringInput: Omit<Parameters<typeof startPiDeviceSync>[0], 'dataDir' | 'root'>
+        /** Absent for a device-local host, which has no relay and so no synced folder. */
+        keyringInput: Omit<Parameters<typeof startPiDeviceSync>[0], 'dataDir' | 'root'> | undefined
         pairedAt: number
         sync: { root: string; handle: PiDeviceSyncHandle } | undefined
         stop(): void
@@ -211,10 +218,9 @@ export function createPiDeviceManager(
   const reconcileOnce = async (): Promise<PiDeviceStatus> => {
     const session = options.readSession()
     const workspaceId = options.currentWorkspaceId()
-    if (!session || !workspaceId || !UUID.test(workspaceId)) {
-      stopRunning()
-      return 'idle'
-    }
+    // No account is needed to run the agent: without a signed-in session on a hosted workspace the
+    // machine serves its own Pi host on its device-local pairing.
+    if (!session || !workspaceId || !UUID.test(workspaceId)) return startDeviceLocal(workspaceId)
     const cortana = options.cortanaLane?.(workspaceId)
     // A new Cortana lane or a re-minted agent token restarts the host, which reads both at launch.
     const key = [session.sessionId, workspaceId, cortana?.contextEndpoint, cortana?.agentToken]
@@ -236,14 +242,15 @@ export function createPiDeviceManager(
           })
           running.pairedAt = now()
         } catch (error) {
-          // Only Adea's own refusals stop a running machine; being offline or a store hiccup
-          // leaves it serving and is checked again on the next reconcile.
+          // Adea's own refusals end the hosted pairing, not the agent: the machine carries on
+          // with its device-local host. Being offline or a store hiccup leaves it serving and is
+          // checked again on the next reconcile.
           if (
             error instanceof PiDevicePairingError &&
             (error.code === 'update_required' || error.code === 'revoked')
           ) {
             stopRunning()
-            return `pairing_${error.code}`
+            return startDeviceLocal(workspaceId)
           }
         }
       }
@@ -272,12 +279,15 @@ export function createPiDeviceManager(
         softwareVersion: options.softwareVersion,
         fetchImpl: options.fetchImpl,
       })
-    } catch (error) {
-      return error instanceof PiDevicePairingError ? `pairing_${error.code}` : 'pairing_malformed'
+    } catch {
+      // Not reachable, refused or revoked: the agent does not wait on Adea.
+      return startDeviceLocal(workspaceId)
     }
     try {
       pairing = pinRelayPrimary(options.credentialStore, pairing)
     } catch {
+      // The hosted relay is not trusted, so it is not started; the agent still runs locally.
+      await startDeviceLocal(workspaceId)
       return 'relay_primary_changed'
     }
     // A newer reconcile may have changed the target while pairing was in flight.
@@ -428,8 +438,73 @@ export function createPiDeviceManager(
     return hostStatus(running)
   }
 
+  /**
+   * Serves this machine's own Pi host on its device-local pairing: no account, no pairing call, no
+   * relay, no keyring and no synced folder. A hosted pairing replaces it when one succeeds.
+   */
+  async function startDeviceLocal(workspaceId: string | undefined): Promise<PiDeviceStatus> {
+    const localWorkspaceId = options.localWorkspaceId?.() ?? workspaceId
+    const key = `device-local:${localWorkspaceId ?? ''}`
+    if (running?.key === key) return hostStatus(running)
+    stopRunning()
+    if (!options.bundle || !verifyPiHostBundle(options.bundle)) return 'no_bundle'
+    let seed
+    let identity
+    try {
+      seed = loadPiDeviceSeed(options.credentialStore)
+      identity = derivePiDeviceIdentity(seed)
+    } catch {
+      return 'credential_store_unavailable'
+    }
+    const pairing = deriveLocalPiDevicePairing(seed, identity)
+    const cortana =
+      workspaceId && UUID.test(workspaceId) ? options.cortanaLane?.(workspaceId) : undefined
+    let hostState: PiHostState = 'running'
+    const host = startHost({
+      bundle: options.bundle,
+      dataDir: piHostDataDir(options.dataDir, pairing.controlPlaneWorkspaceId),
+      port,
+      pairing,
+      identity,
+      ...(options.machine ? { machine: options.machine } : {}),
+      ...(cortana ? { cortana } : {}),
+      ...(options.runtime ? { runtime: options.runtime } : {}),
+      onSpendAlert: (alert) => {
+        if (running?.host === host || running === undefined) spendAlert = alert
+      },
+      onState: (state) => {
+        hostState = state
+        if (!running || running.host !== host) return
+        running.state = state
+        const status = hostStatus(running)
+        if (status !== lastStatus) emit(status)
+      },
+    })
+    running = {
+      key,
+      local: Object.freeze({
+        workspaceId: localWorkspaceId ?? pairing.controlPlaneWorkspaceId,
+        hostOrigin: `http://127.0.0.1:${port}`,
+        pairing,
+        identity,
+        ready: () => host.ready(),
+        recheck: () => host.recheck(),
+      }),
+      host,
+      state: hostState,
+      keyringInput: undefined,
+      pairedAt: now(),
+      sync: undefined,
+      stop() {
+        host.stop()
+      },
+    }
+    return hostStatus(running)
+  }
+
   /** Starts, stops or moves the synced folder to match the configured one. */
   function reconcileSync(entry: NonNullable<typeof running>) {
+    if (!entry.keyringInput) return
     const target = syncTarget()
     if (entry.sync && entry.sync.root === target?.root) return
     entry.sync?.handle.stop()
@@ -446,7 +521,8 @@ export function createPiDeviceManager(
       // Serialized: one machine runs one host, so reconciles never overlap.
       queue = queue.then(reconcileOnce, reconcileOnce).then((status) => {
         // A host's readiness may have changed since reconcileOnce answered.
-        const current = running ? hostStatus(running) : status
+        // A relay pin mismatch stays reported while the device-local host keeps the agent running.
+        const current = running && status !== 'relay_primary_changed' ? hostStatus(running) : status
         emit(current)
         return current
       })

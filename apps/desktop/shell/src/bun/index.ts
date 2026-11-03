@@ -813,9 +813,10 @@ async function runBootSteps(): Promise<void> {
 function queueBootSteps(): void {
   bootSteps = bootSteps.then(runBootSteps, runBootSteps)
 }
-// The machine's own durable Pi agent (pi-device/index.ts): while signed in to a cloud workspace,
-// this machine pairs to it, runs its Pi host on loopback and holds the relay Adea routes that
-// workspace's Pi turns through. Provider keys and turns stay on the machine.
+// The machine's own durable Pi agent (pi-device/index.ts). It runs its Pi host on loopback with no
+// account and no network, on a device-local pairing. While signed in to a cloud workspace it pairs
+// to it instead and also holds the relay Adea routes that workspace's Pi turns through. Provider
+// keys and turns stay on the machine.
 const piDevice = createPiDeviceManager({
   dataDir: DATA_DIR,
   cloudOrigin: CLOUD_ORIGIN,
@@ -832,6 +833,7 @@ const piDevice = createPiDeviceManager({
   readSession: () => readSealedDesktopSession(DATA_DIR),
   currentWorkspaceId: () =>
     identity.identityKind() === 'guest' ? undefined : identity.currentScope().workspaceId,
+  localWorkspaceId: () => identity.currentScope().workspaceId,
   displayName: machineName(),
   platform: `${process.platform}-${process.arch}`,
   softwareVersion: APP_VERSION,

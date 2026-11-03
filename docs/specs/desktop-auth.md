@@ -105,6 +105,14 @@ between the guest scope and a cloud workspace is deliberately out of scope
 until a remote feature ships; today a bind starts authoring NEW work under the
 cloud scope and existing guest-keyed data stays device-local.
 
+The machine's durable Pi agent follows the same rule. With no signed-in session, no hosted
+workspace or no network, the shell starts the pinned Pi host on a device-local pairing
+(`pi-device/local-pairing.ts`): a workspace, runtime node and primary device derived from the
+device seed, so they are stable across restarts, with no pairing call, no hosted relay, no keyring
+and no synced folder. Signing in and pairing successfully replaces it with the hosted pairing and
+adds the relay; a refused, revoked or unreachable pairing, or a relay primary key that changed,
+leaves the device-local host running.
+
 Desktop startup always bootstraps the device's guest workspace first and never
 opens account sign-in or displays a sign-in action as a recovery gate. If the
 workspace service is unavailable, startup opens the shell's device-local Home
