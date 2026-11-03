@@ -9,6 +9,8 @@ import { Input } from '@adea-ai/ui/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createEffect, createSignal, Show } from 'solid-js'
+/** Example custom accent, six hex digits without the prefix (also accepted when typed). */
+const EXAMPLE_ACCENT_DIGITS = '7c3aed'
 
 type SaveState = 'idle' | 'saving' | 'saved' | 'conflict' | 'error'
 
@@ -53,7 +55,7 @@ export function WorkspaceIdentitySettings(props: {
     }
     const value = typed.startsWith('#') ? typed : `#${typed}`
     if (!isWorkspaceAccent(value) || !value.startsWith('#')) {
-      setCustomError('Enter a color as six hex digits, like #7c3aed.')
+      setCustomError(`Enter a color as six hex digits, like ${EXAMPLE_ACCENT_DIGITS}.`)
       return
     }
     setCustomError(undefined)
@@ -178,7 +180,7 @@ export function WorkspaceIdentitySettings(props: {
               class="sr-only w-px"
               tabIndex={-1}
               aria-label="Custom accent color"
-              value={customDraft() || '#7c3aed'}
+              value={customDraft() || `#${EXAMPLE_ACCENT_DIGITS}`}
               disabled={!editable()}
               onChange={(event) => commitCustom(event.currentTarget.value)}
             />
@@ -187,7 +189,7 @@ export function WorkspaceIdentitySettings(props: {
               aria-invalid={customError() ? true : undefined}
               aria-describedby={customError() ? 'workspace-custom-accent-error' : undefined}
               class="w-28"
-              placeholder="#7c3aed"
+              placeholder={EXAMPLE_ACCENT_DIGITS}
               maxLength={7}
               value={customDraft()}
               disabled={!editable()}
