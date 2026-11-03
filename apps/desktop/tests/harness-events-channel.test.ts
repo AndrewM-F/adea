@@ -720,7 +720,8 @@ describe('runtime-events-v1 over the channel gateway (#400 residue)', () => {
       type: 'opened',
       protocol: 'runtime-events-v1',
       generation: liveGeneration,
-      nextSequence: '0',
+      // A runtime event log numbers its events from 1, so a read from 0 announces 1.
+      nextSequence: '1',
     })
 
     const checkpoint = await channel.next()
