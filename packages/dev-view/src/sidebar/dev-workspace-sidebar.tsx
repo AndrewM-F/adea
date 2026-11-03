@@ -594,6 +594,24 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
     if (!result.ok) return result.message
     props.announce(`Worktree ${branchName} created in ${state.project.name}.`)
     await afterWorktreeChange()
+    // "New session" is how a person asks for a terminal: start the session on the worktree just
+    // made instead of leaving a session-less worktree to find and click.
+    const worktreeId = (result.value as { worktree?: { id?: unknown } } | undefined)?.worktree?.id
+    if (typeof worktreeId === 'string') {
+      props.announce(`Starting a session on ${branchName}…`)
+      const created = await actions.createSessionOn(props.runtime, scope, state.project.id, {
+        id: worktreeId,
+        projectId: state.project.id,
+        kind: 'managed',
+        repoId: state.repoId,
+      })
+      if (created.ok) {
+        await props.onBindingsChanged()
+        props.onSelectSession(state.project.id, created.value)
+      } else {
+        fail(`A session could not start on ${branchName}: ${created.message}`)
+      }
+    }
     return undefined
   }
 
