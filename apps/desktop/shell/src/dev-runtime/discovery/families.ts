@@ -43,7 +43,7 @@ export type HarnessFamilySpec = Readonly<{
   limitations: readonly string[]
   /** Capabilities that must be present for the connection to be eligible. */
   requiredCapabilities: readonly string[]
-  /** The executable itself runs an ACP server (`<exe> acp`), so a lane can drive it. */
+  /** A lane driver can drive this harness (its own ACP server, or its structured stdio stream). */
   acpServer?: boolean
   /** Inclusive minimum supported version; unset accepts every parseable one. */
   minimumVersion?: string
@@ -69,6 +69,7 @@ export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
     entitlementHints: ['user_managed', 'native_auth'],
     limitations: ['history_is_native_not_adea'],
     requiredCapabilities: ['native'],
+    acpServer: true,
   },
   {
     family: 'codex',

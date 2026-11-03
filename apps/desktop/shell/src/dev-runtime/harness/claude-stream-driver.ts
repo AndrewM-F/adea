@@ -1,0 +1,290 @@
+// A lane driver for Claude Code, which has no ACP server of its own but speaks a structured
+// stream over stdio: `claude -p --input-format stream-json --output-format stream-json`. One
+// process serves the whole session; each prompt is one user message in, and the turn ends with
+// the harness's own `result` message.
+//
+// Its messages are handed on as the ACP-shaped updates the event producer already reads, so the
+// transcript, tool and result events come out the same as for any other harness:
+// - streamed text deltas become `agent_message_chunk`, under the message id Claude gave them;
+// - a tool use, its input and its result become `tool_call` and `tool_call_update`;
+// - the `result` message becomes `prompt_response` with Claude's stop reason.
+// Claude runs in its default permission mode, which in this non-interactive mode refuses a tool
+// that would need approval, so no tool runs unasked. Only what Claude itself reported is mapped.
+import type { AcpLaneDriver } from './acp-lane'
+
+type Json = Record<string, unknown>
+
+type Connection = {
+  process: ReturnType<typeof Bun.spawn>
+  subscribers: Set<(update: unknown) => void>
+  /** Prompts sent whose `result` has not arrived. */
+  turnsOpen: number
+  closed: boolean
+}
+
+const ARGV = [
+  '-p',
+  '--input-format',
+  'stream-json',
+  '--output-format',
+  'stream-json',
+  '--verbose',
+  '--include-partial-messages',
+  '--permission-mode',
+  'default',
+]
+
+function isRecord(value: unknown): value is Json {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Maps one Claude stream message to the updates it stands for. Anything else maps to none. */
+export function claudeUpdates(message: unknown): unknown[] {
+  if (!isRecord(message)) return []
+  const type = message['type']
+  if (type === 'stream_event' && isRecord(message['event'])) {
+    const event = message['event']
+    const messageId =
+      typeof message['api_message_id'] === 'string' ? message['api_message_id'] : undefined
+    if (event['type'] === 'content_block_delta' && isRecord(event['delta'])) {
+      const delta = event['delta']
+      if (delta['type'] === 'text_delta' && typeof delta['text'] === 'string')
+        return [
+          {
+            sessionUpdate: 'agent_message_chunk',
+            ...(messageId ? { messageId } : {}),
+            content: { type: 'text', text: delta['text'] },
+          },
+        ]
+      return []
+    }
+    if (event['type'] === 'content_block_start' && isRecord(event['content_block'])) {
+      const block = event['content_block']
+      if (block['type'] === 'tool_use' && typeof block['id'] === 'string')
+        return [
+          {
+            sessionUpdate: 'tool_call',
+            toolCallId: block['id'],
+            title: typeof block['name'] === 'string' ? block['name'] : undefined,
+            status: 'pending',
+          },
+        ]
+    }
+    return []
+  }
+  if (type === 'assistant' && isRecord(message['message'])) {
+    const content = message['message']['content']
+    if (!Array.isArray(content)) return []
+    // The full tool input arrives with the finished assistant message.
+    return content
+      .filter((block) => isRecord(block) && block['type'] === 'tool_use')
+      .map((block) => ({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: (block as Json)['id'],
+        status: 'in_progress',
+        rawInput: (block as Json)['input'],
+      }))
+  }
+  if (type === 'user' && isRecord(message['message'])) {
+    const content = message['message']['content']
+    if (!Array.isArray(content)) return []
+    return content
+      .filter((block) => isRecord(block) && block['type'] === 'tool_result')
+      .map((block) => ({
+        sessionUpdate: 'tool_call_update',
+        toolCallId: (block as Json)['tool_use_id'],
+        status: (block as Json)['is_error'] === true ? 'failed' : 'completed',
+        rawOutput: (block as Json)['content'],
+      }))
+  }
+  if (type === 'result')
+    return [
+      {
+        sessionUpdate: 'prompt_response',
+        stopReason:
+          message['is_error'] === true
+            ? 'error'
+            : typeof message['stop_reason'] === 'string'
+              ? message['stop_reason']
+              : 'end_turn',
+      },
+    ]
+  return []
+}
+
+export function createClaudeStreamDriver(
+  options: Readonly<{
+    argvFor?: (executable: string) => string[]
+    environment?: () => Record<string, string | undefined>
+  }> = {}
+): AcpLaneDriver {
+  const argvFor = options.argvFor ?? ((executable) => [executable, ...ARGV])
+  const environment = options.environment ?? (() => process.env)
+  const connections = new Map<string, Connection>()
+
+  const emit = (connection: Connection, update: unknown): void => {
+    for (const subscriber of connection.subscribers) subscriber(update)
+  }
+
+  function ended(connection: Connection): void {
+    if (connection.closed) return
+    connection.closed = true
+    // A turn still open when the process ends is closed as failed, so the run never hangs.
+    for (; connection.turnsOpen > 0; connection.turnsOpen -= 1)
+      emit(connection, { sessionUpdate: 'prompt_response', stopReason: 'error' })
+  }
+
+  async function pump(connection: Connection): Promise<void> {
+    const decoder = new TextDecoder()
+    let buffer = ''
+    try {
+      for await (const chunk of connection.process.stdout as ReadableStream<Uint8Array>) {
+        buffer += decoder.decode(chunk, { stream: true })
+        let newline: number
+        while ((newline = buffer.indexOf('\n')) >= 0) {
+          const line = buffer.slice(0, newline).trim()
+          buffer = buffer.slice(newline + 1)
+          if (!line) continue
+          let message: unknown
+          try {
+            message = JSON.parse(line)
+          } catch {
+            continue
+          }
+          for (const update of claudeUpdates(message)) {
+            if (isRecord(update) && update['sessionUpdate'] === 'prompt_response')
+              connection.turnsOpen = Math.max(0, connection.turnsOpen - 1)
+            emit(connection, update)
+          }
+        }
+      }
+    } catch {
+      // A closed pipe ends the pump.
+    }
+  }
+
+  return {
+    driverId: 'claude-stream-json',
+    driverVersion: '1',
+    async spawn(input) {
+      if (input.installation.family !== 'claude-code')
+        return {
+          ok: false,
+          code: 'capability_unavailable',
+          message: 'this driver serves Claude Code only',
+        }
+      if (!input.cwd)
+        return {
+          ok: false,
+          code: 'invalid_state',
+          message: 'the session has no worktree to run in',
+        }
+      let child: ReturnType<typeof Bun.spawn>
+      try {
+        child = Bun.spawn(argvFor(input.installation.executableIdentity), {
+          cwd: input.cwd,
+          env: environment() as Record<string, string>,
+          stdin: 'pipe',
+          stdout: 'pipe',
+          stderr: 'ignore',
+        })
+      } catch (error) {
+        return {
+          ok: false,
+          code: 'spawn_failed',
+          message: error instanceof Error ? error.message : 'Claude Code could not start',
+        }
+      }
+      const connection: Connection = {
+        process: child,
+        subscribers: new Set(),
+        turnsOpen: 0,
+        closed: false,
+      }
+      void pump(connection)
+      void child.exited.then(() => ended(connection))
+      connections.set(input.connectionId, connection)
+      return {
+        ok: true,
+        handshake: {
+          protocolVersion: '1',
+          capabilities: ['session'],
+          sessionOperations: ['session.new', 'session.prompt'],
+          history: 'unavailable',
+          processIdentity: `pid:${child.pid}`,
+        },
+      }
+    },
+    async close(input) {
+      const connection = connections.get(input.connectionId)
+      connections.delete(input.connectionId)
+      if (!connection) return
+      connection.subscribers.clear()
+      try {
+        connection.process.kill()
+      } catch {
+        // Already gone.
+      }
+      ended(connection)
+    },
+    async deliverPrompt(input) {
+      const connection = connections.get(input.connectionId)
+      if (!connection || connection.closed)
+        return { ok: false, code: 'invalid_state', message: 'the harness connection is not live' }
+      const stdin = connection.process.stdin as { write(data: string): unknown; flush?(): void }
+      connection.turnsOpen += 1
+      stdin.write(
+        `${JSON.stringify({
+          type: 'user',
+          message: { role: 'user', content: [{ type: 'text', text: input.prompt }] },
+        })}\n`
+      )
+      stdin.flush?.()
+      return {
+        ok: true,
+        bytes: new TextEncoder().encode(input.prompt).byteLength,
+        processIdentity: `pid:${connection.process.pid}`,
+      }
+    },
+    subscribeUpdates(input) {
+      const connection = connections.get(input.connectionId)
+      if (!connection) return { close() {} }
+      connection.subscribers.add(input.onUpdate)
+      return { close: () => void connection.subscribers.delete(input.onUpdate) }
+    },
+  }
+}
+
+/** Routes each connection to the driver that serves its harness family. */
+export function createFamilyDriver(
+  drivers: Readonly<Record<string, AcpLaneDriver>>,
+  fallback: AcpLaneDriver
+): AcpLaneDriver {
+  const owner = new Map<string, AcpLaneDriver>()
+  const forConnection = (connectionId: string) => owner.get(connectionId) ?? fallback
+  return {
+    driverId: 'family-router',
+    driverVersion: '1',
+    async spawn(input) {
+      const driver = drivers[input.installation.family ?? ''] ?? fallback
+      const spawned = await driver.spawn(input)
+      if (spawned.ok) owner.set(input.connectionId, driver)
+      return spawned
+    },
+    async close(input) {
+      const driver = forConnection(input.connectionId)
+      owner.delete(input.connectionId)
+      await driver.close(input)
+    },
+    async deliverPrompt(input) {
+      const driver = forConnection(input.connectionId)
+      return driver.deliverPrompt
+        ? driver.deliverPrompt(input)
+        : { ok: false, code: 'capability_unavailable', message: 'no prompt delivery' }
+    },
+    subscribeUpdates(input) {
+      const driver = forConnection(input.connectionId)
+      return driver.subscribeUpdates ? driver.subscribeUpdates(input) : { close() {} }
+    },
+  }
+}

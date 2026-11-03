@@ -12,7 +12,7 @@ import { constructPartitionedWindow } from '@adea-ai/app-framework/partitioned-w
 import { createWindowOptions } from '@adea-ai/app-framework/window-options'
 import { app, ApplicationMenu, BrowserView, BrowserWindow, Utils } from 'electrobun/bun'
 import { promises as dns } from 'node:dns'
-import { existsSync, lstatSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { hostname as machineName } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
@@ -104,6 +104,10 @@ import { createProjectConversationAuthorization } from '../local-agent/project-c
 import { createPiDeviceManager, resolvePiHostBundle } from '../pi-device'
 import { createDeviceSyncSettings } from '../device-sync-settings'
 import { createStdioAcpDriver } from '../dev-runtime/harness/acp-stdio-driver'
+import {
+  createClaudeStreamDriver,
+  createFamilyDriver,
+} from '../dev-runtime/harness/claude-stream-driver'
 import { handlePiDeviceCredentialRequest } from '../pi-device/local-credentials'
 import { handlePiDeviceDecisionRequest } from '../pi-device/local-decisions'
 import { createRelayApprovalQueue } from '../pi-device/relay-approval-queue'
@@ -280,6 +284,15 @@ const memoryStore = createMemoryStore({
   contentDir: join(DATA_DIR, 'local-content'),
   key: () => loadDeviceKey(join(DATA_DIR, 'desktop-state', 'device.key')),
 })
+// Every sealed local store (workspace memory, follow-up queues) encrypts under this one device key.
+// A Mac with no account has used none of them yet, so the key is minted at start: otherwise the
+// first follow-up message would find no key and be refused.
+try {
+  mkdirSync(join(DATA_DIR, 'desktop-state'), { recursive: true, mode: 0o700 })
+  loadDeviceKey(join(DATA_DIR, 'desktop-state', 'device.key'))
+} catch (error) {
+  console.error('desktop shell: the device key could not be prepared', error)
+}
 // The Dock icon colourway (Settings > Appearance). Electrobun 2.0.5 has no
 // setter for the icon image, so no native port is supplied yet: the pick is
 // persisted and the renderer is told it was not applied (see app-icon.ts).
@@ -628,8 +641,12 @@ function composeHost(scope = identity.currentScope()): {
         }),
         // Pi lead and child sessions, read-only, from this workspace's own Pi host.
         piHost: () => piDevice.localHost(),
-        // Harnesses that speak ACP (OpenCode) run as their own process and stream their replies.
-        acpDriver: createStdioAcpDriver(),
+        // Harnesses with a structured stream (OpenCode over ACP, Claude Code over stream-json) run as
+        // their own process and stream their replies.
+        acpDriver: createFamilyDriver(
+          { 'claude-code': createClaudeStreamDriver() },
+          createStdioAcpDriver()
+        ),
         approvalVerifier,
         memory: memoryStore,
         runtimeRoot: join(DATA_DIR, 'dev-runtime', 'runtime'),
