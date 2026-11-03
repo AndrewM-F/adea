@@ -146,8 +146,8 @@ export function projectFirstRun(facts: FirstRunFacts): FirstRunProjection {
   if (!facts.projectReady)
     return projection(
       'project',
-      'Choose your workspace',
-      'Add a project for your first conversation.',
+      'Add a repository to start',
+      'Terminals and conversations run in a repository on this Mac. Add a project, or add a repository to a project you already have.',
       [action('add_project', 'Add a project')]
     )
   if (!facts.agentProfileReady)

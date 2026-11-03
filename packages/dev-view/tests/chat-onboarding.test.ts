@@ -168,4 +168,12 @@ describe('first-run onboarding', () => {
       },
     ])
   })
+
+  test('without a project repository it says a repository is needed and offers to add one', () => {
+    const state = projectFirstRun({ ...ready, projectReady: false })
+    expect(state.stage).toBe('project')
+    expect(state.heading).toBe('Add a repository to start')
+    expect(state.message).toContain('repository')
+    expect(state.actions).toEqual([{ kind: 'add_project', label: 'Add a project' }])
+  })
 })
