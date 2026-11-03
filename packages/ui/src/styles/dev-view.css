@@ -94,6 +94,21 @@
   min-height: 0;
   overflow: hidden;
   background: var(--card);
+  /* One pixel of the card background beside the sidebar. The sidebar's edge,
+     its resize ruler and the rung grip all paint on that edge; without the
+     inset they cover the focused pane's accent border on its leading side. */
+  padding-inline-start: 1px;
+}
+
+/* On the macOS desktop the window clips its own corners. With the right utility
+   closed the Dev center ends at the window's bottom-right corner, so the pane
+   that sits there takes the window's radius and its border curves with it
+   instead of being cut off square. The radius is the OS window corner; override
+   --window-corner-radius where a window style uses another. */
+.workspace-frame--macos:not(.workspace-frame--right-open)
+  .dev-center
+  section[data-pane-id]:last-of-type {
+  border-end-end-radius: var(--window-corner-radius, 0.75rem);
 }
 
 /* Domain icon/label composition inside the shared stable pane header. */
@@ -128,28 +143,6 @@
   max-width: 24rem;
   margin: 0;
   font-size: var(--text-xs);
-}
-
-.dev-empty-state__hint {
-  color: var(--muted-foreground);
-}
-
-/* The Dev center's ask-for-a-project terminal state owns the whole leaf: it
-   fills the pane below the shared pane header so `place-content` centers it
-   vertically, and its message reads at heading scale instead of the utility
-   caption size. The SplitLayout leaf body is the flex-1 wrapper the published
-   pane section gives every center pane. */
-.dev-center [data-pane-id] .dev-empty-state--center-pane {
-  height: 100%;
-}
-
-.dev-empty-state--center-pane > p:first-child {
-  /* The ask-for-a-project title is the state's heading: it reads in the
-     primary foreground rung like the pane headers, not the muted caption
-     color every other empty-state paragraph shares. The hint stays muted. */
-  color: var(--foreground);
-  font-size: var(--text-lg);
-  font-weight: 500;
 }
 
 .dev-utility {
@@ -394,6 +387,20 @@
   color: var(--muted-foreground);
   font-size: var(--text-xs);
   background: var(--dev-surface-muted, transparent);
+}
+
+/* The utility content area carries no padding of its own, so anything the host
+   drops straight into it pads itself: the loading and unavailable status lines
+   (an Agents or History tab with no runtime yet is only that line) and the
+   layout-recovery alert. Sections pad their own roots (.dev-harness-status,
+   .dev-run-history); without this a bare line touched the rail and the top. */
+.dev-utility-panel__content > .dev-pane-state__line {
+  padding: 0.75rem 0.875rem;
+}
+
+.dev-utility-panel__content > [data-slot='alert'] {
+  margin: 0.5rem;
+  width: auto;
 }
 
 /* Truthful per-pane provider states inside the utility slots. */

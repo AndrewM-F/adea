@@ -11,6 +11,7 @@ import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
 import { For, Show, Suspense, lazy } from 'solid-js'
 
+import { DevEmptyView } from '../dev-empty-view'
 import type { DevRuntimeService } from '../platform'
 import type { DevNavLocationTarget, DevNavMachineConnection } from '../sidebar/dev-nav-model'
 import { createLocationController, terminalStatusLabel } from './location-controller'
@@ -137,11 +138,19 @@ export function LocationTerminalPane(props: LocationTerminalPaneProps) {
       <Show
         when={controller.selectedId()}
         fallback={
-          <p class="dev-pane-state__line" role="status">
-            {connected()
-              ? 'No terminal is open in this folder. Start one above.'
-              : `${props.location.machine} is ${CONNECTION_LABEL[props.location.connection].toLowerCase()}. Reconnect it from the Agents pane.`}
-          </p>
+          <DevEmptyView
+            circumstance={connected() ? 'no-terminal' : 'machine-offline'}
+            detail={
+              connected()
+                ? 'No terminal is open in this folder. Start one to begin.'
+                : `${props.location.machine} is ${CONNECTION_LABEL[props.location.connection].toLowerCase()}. Reconnect it from the Agents pane.`
+            }
+            onNewTerminal={
+              connected() && props.canManage === true && !controller.busy()
+                ? () => void controller.newTerminal()
+                : undefined
+            }
+          />
         }
       >
         {(terminalId) => (

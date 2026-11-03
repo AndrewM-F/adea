@@ -4605,6 +4605,24 @@ Terminal splits use the shared layout tree. Closing a split never deletes its
 worktree; closing a pane whose terminal has an active process requires
 confirmation.
 
+#### Empty center view
+
+Every circumstance in which a center pane cannot show a live terminal renders
+through one composed view (`DevEmptyView`, built on the shared `EmptyState`):
+a glyph, a title, a description and up to two actions, all chosen by the
+circumstance. The circumstances are `no-runtime`, `no-project` ("Select a
+project", with Add project), `no-worktree`, `no-terminal` and `machine-offline`
+("No terminal open", with New terminal), and the two outcomes of closing the
+last pane, `terminal-freed` and `terminal-kept`. A new circumstance adds a row
+to the copy table; the center never grows a second empty-state shape.
+
+Closing the last terminal pane replaces it with that view. The outcome is
+reported by the close: when the runtime instance was ended
+(`dev.terminal.terminate`) the view says the terminal was closed and no longer
+uses memory (`terminal-freed`); when the renderer-only close left the instance
+running (no `dev.terminal.manage`) it says so (`terminal-kept`). New terminal
+starts a fresh instance for the selected session.
+
 #### Terminal toolbar and shell choice
 
 The pane header is a configurable toolbar: the shell chip, connection status,

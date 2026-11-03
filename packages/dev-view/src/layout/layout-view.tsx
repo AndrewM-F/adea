@@ -37,9 +37,14 @@ function PaneContent(props: {
 }) {
   // Payload updates are reactive, but a new structural leaf object must not
   // recreate a mounted domain renderer when its actual resource is unchanged.
+  // A different leaf id is a different pane, though: closing the last terminal
+  // swaps in a placeholder leaf with the same pane and no resource, and the
+  // renderer has to see it to show the closed state.
   const content = createMemo(() => props.leaf(), undefined, {
     equals: (previous, next) =>
-      previous.pane === next.pane && previous.resourceId === next.resourceId,
+      previous.id === next.id &&
+      previous.pane === next.pane &&
+      previous.resourceId === next.resourceId,
   })
   return (
     <Show

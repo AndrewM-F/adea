@@ -37,8 +37,11 @@ export function workspaceTopBarSlots(props: {
   onReorderWorkspaces(ids: readonly string[]): Promise<void>
   /** Opens Settings on the active workspace's section. */
   onManageWorkspace(): void
-  /** The plain title, shown while the active surface supplies no breadcrumbs. */
-  title: string
+  /**
+   * The plain title, shown while the active surface supplies no breadcrumbs. Absent for
+   * a view that has nothing to add to the workspace switcher beside it.
+   */
+  title?: string
   /**
    * Workspace › Project › Leaf in the title slot. It replaces the plain title
    * in place: same slot, same truncation, no extra row.

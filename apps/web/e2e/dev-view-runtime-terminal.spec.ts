@@ -306,7 +306,9 @@ test('closing the last terminal pane ends its runtime instance and offers a fres
         generation: 7,
       })
     )
-  await expect(page.getByText('No terminal open.', { exact: true })).toBeVisible()
+  await expect(page.getByText('No terminal open', { exact: true })).toBeVisible()
+  // The view says the instance was freed, not merely hidden.
+  await expect(page.getByText(/its instance ended, so it no longer uses memory/)).toBeVisible()
 
   // New terminal creates a fresh instance and binds it — the pane never
   // reattaches the terminated record.
@@ -342,7 +344,7 @@ test('without the manage capability the close stays renderer-only', async ({ pag
   ).toHaveAttribute('data-state', 'open', { timeout: 30_000 })
 
   await page.getByRole('button', { name: 'Close terminal pane' }).click()
-  await expect(page.getByText('No terminal open.', { exact: true })).toBeVisible()
+  await expect(page.getByText('No terminal open', { exact: true })).toBeVisible()
   expect(
     (await report(page)).commands.filter((item) => item.operation === 'dev.terminal.terminate')
   ).toEqual([])
@@ -355,7 +357,10 @@ test('a workspace with no selected project asks for one instead of reporting a r
   page,
 }) => {
   await openHarness(page, 'no-session')
-  await expect(page.getByText('Select a project from the sidebar to begin.')).toBeVisible()
+  // The standardized placeholder view: heading, description and the action that
+  // fits the circumstance.
+  await expect(page.getByRole('heading', { name: 'Select a project' })).toBeVisible()
+  await expect(page.getByText(/Choose a project from the sidebar/)).toBeVisible()
   // The Files slot starts collapsed; open it to see the files pane's own
   // ask-for-a-project state.
   await page
@@ -363,21 +368,6 @@ test('a workspace with no selected project asks for one instead of reporting a r
     .getByRole('button', { name: 'Expand left utility sidebar', exact: true })
     .click()
   await expect(page.getByText('Select a project to browse files.')).toBeVisible()
-  // The ask-for-a-project title is the state's heading: it reads in the
-  // primary foreground rung the pane headers use, not the muted caption
-  // color the other empty-state paragraphs share; the hint stays secondary.
-  const emptyState = page.locator('.dev-empty-state--center-pane')
-  const title = emptyState.getByText('Select a project from the sidebar to begin.')
-  const titleColor = await title.evaluate((node) => getComputedStyle(node).color)
-  const headingColor = await page
-    .locator('.dev-center-pane-label')
-    .first()
-    .evaluate((node) => getComputedStyle(node).color)
-  const hintColor = await emptyState
-    .locator('.dev-empty-state__hint')
-    .evaluate((node) => getComputedStyle(node).color)
-  expect(titleColor).toBe(headingColor)
-  expect(titleColor).not.toBe(hintColor)
   const addProject = page.getByRole('button', { name: 'Add project' })
   await expect(addProject.first()).toBeVisible()
   // The action expands the sidebar's authorize panel rather than dying quietly.

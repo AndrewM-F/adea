@@ -51,7 +51,7 @@ import { Portal } from 'solid-js/web'
 import { sessionSurfaceFor, sessionSurfacePreferences, setSessionSurface } from './session-surface'
 
 import { createDevKeyboardController } from './keyboard'
-import { TerminalEmptyState } from './terminal-empty-state'
+import { DevEmptyView } from './dev-empty-view'
 import {
   closePane,
   countLeaves,
@@ -1307,19 +1307,11 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                     const scope = activeScope()
                     const runtimeSessionId = selectedSession()
                     const worktreeId = selectedSessionWorktreeId()
-                    if (!scope)
-                      return (
-                        <TerminalEmptyState
-                          class="dev-empty-state--center-pane"
-                          title="Terminal access requires an authenticated runtime scope."
-                        />
-                      )
+                    if (!scope) return <DevEmptyView circumstance="no-runtime" />
                     if (!runtimeSessionId) {
                       const empty = (
-                        <TerminalEmptyState
-                          class="dev-empty-state--center-pane"
-                          title="Select a project from the sidebar to begin."
-                          hint="The terminal runs inside a project's session worktree."
+                        <DevEmptyView
+                          circumstance="no-project"
                           onAddProject={scope ? addProjectFromEmptyState : undefined}
                         />
                       )
@@ -1332,13 +1324,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                           })
                         : empty
                     }
-                    if (!worktreeId)
-                      return (
-                        <TerminalEmptyState
-                          class="dev-empty-state--center-pane"
-                          title="The selected session has no worktree binding."
-                        />
-                      )
+                    if (!worktreeId) return <DevEmptyView circumstance="no-worktree" />
                     // Chat takes the session's primary pane: the placeholder, the
                     // first unbound terminal leaf, or the leaf bound to its
                     // terminal. Extra terminals the person opened stay terminals.
@@ -1356,13 +1342,13 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
                       })
                     if (isTerminalPlaceholderLeaf(leaf))
                       return (
-                        <TerminalEmptyState
-                          class="dev-empty-state--center-pane"
-                          title="No terminal open."
-                          hint={
+                        <DevEmptyView
+                          circumstance={
                             terminalCloseOutcome() === 'freed'
-                              ? 'Closing the pane ended its terminal instance on the runtime.'
-                              : 'New terminal starts a fresh instance for the selected session.'
+                              ? 'terminal-freed'
+                              : terminalCloseOutcome() === 'kept'
+                                ? 'terminal-kept'
+                                : 'no-terminal'
                           }
                           onNewTerminal={canManageTerminal() ? openNewTerminal : undefined}
                           newTerminalPending={newTerminalPending()}

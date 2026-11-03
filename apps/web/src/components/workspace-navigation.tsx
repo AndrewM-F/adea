@@ -1498,7 +1498,9 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     },
     onManageWorkspace: () => openSettings('workspace-general'),
     get title() {
-      return libraryOpen() ? 'App Library' : (props.activeWorkspace?.name ?? 'Adea')
+      // The workspace switcher already names the workspace, so a view with no
+      // breadcrumbs shows no second copy of it beside the divider.
+      return libraryOpen() ? 'App Library' : undefined
     },
     get breadcrumbs() {
       return topBarBreadcrumbs()
@@ -1590,7 +1592,10 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   })
   return (
     <ApplicationShell
-      class={`workspace-frame workspace-frame--${view()}`}
+      class={cn(`workspace-frame workspace-frame--${view()}`, {
+        'workspace-frame--macos': macosInset,
+        'workspace-frame--right-open': contextualUtilitiesAvailable() && rightSidebarOpen(),
+      })}
       name="Adea"
       // The product mark, not a control: workspaces are switched from the top bar's switcher.
       mark={<WorkspaceLogo aria-hidden="true" class="size-9" />}
@@ -1604,9 +1609,10 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       searchKeys={[platformModifierKey(), 'K']}
       draggable={props.platform === 'desktop'}
       macosInset={macosInset}
-      // Edit views run without a contextual sidebar, so the toggle has nothing to control.
+      // Edit views and the task board run without a contextual sidebar, so the toggle has
+      // nothing to control.
       pane={
-        designerActive() || agentShellBootstrapFallback()
+        designerActive() || agentShellBootstrapFallback() || activeAppId() === 'kanban'
           ? undefined
           : {
               open: sidebarOpen(),
