@@ -82,7 +82,7 @@ function installationsOf(snapshot: RuntimeConnectionInventorySnapshot): LaunchIn
     }))
 }
 
-async function readInstallations(runtime: DevRuntimeService, scope: Scope) {
+export async function readInstallations(runtime: DevRuntimeService, scope: Scope) {
   const read = () =>
     executeChatCommand<RuntimeConnectionInventorySnapshot>(
       runtime,
@@ -97,6 +97,17 @@ async function readInstallations(runtime: DevRuntimeService, scope: Scope) {
     buildDevCommand({ operation: 'dev.harness.inventoryRefresh', scope, body: {} })
   )
   return installationsOf(await read())
+}
+
+/** The installation a machine deciding for itself starts a conversation on: the first launchable family. */
+export function preferredInstallation(
+  installations: readonly LaunchInstallation[]
+): LaunchInstallation | undefined {
+  for (const family of FAMILY_ORDER) {
+    const found = installations.find((installation) => installation.family === family)
+    if (found) return found
+  }
+  return undefined
 }
 
 /** Fails closed: any unreadable fact means no launch decision is offered. */

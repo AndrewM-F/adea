@@ -4,6 +4,7 @@ import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import {
   createDevLaunchDecision,
   launchCustomization,
+  preferredInstallation,
   readLaunchFacts,
   runtimeDefinitionIdFor,
   type LaunchFacts,
@@ -439,4 +440,12 @@ test('an empty blocker diagnostic cannot authorize Auto substitution', async () 
     'stored direct-session model is unavailable'
   )
   expect(sent).toEqual([])
+})
+
+test('a machine on its own profile starts a conversation on the first launchable family', () => {
+  const claude = { id: 'c', family: 'claude-code', name: 'Claude', models: [] }
+  const opencode = { id: 'o', family: 'opencode', name: 'OpenCode', models: [] }
+  expect(preferredInstallation([opencode, claude])?.id).toBe('c')
+  expect(preferredInstallation([opencode])?.id).toBe('o')
+  expect(preferredInstallation([])).toBeUndefined()
 })

@@ -57,6 +57,8 @@ import {
 import { readCostLatencyPreference } from '@adea-ai/workspace-ui/cost-latency-preference'
 import {
   createDevLaunchDecision,
+  preferredInstallation,
+  readInstallations,
   launchCustomization,
   readLaunchFacts,
   type LaunchFacts,
@@ -652,17 +654,34 @@ export function DevFirstRun(
         client.getWorkspace(workspaceId).catch(() => undefined),
         port.readManagedPi(),
       ])
-      const resolution = resolveDesktopFirstRun({
-        temporary,
-        managedPi,
-        projection,
-        worktrees: worktreePage.items,
-        agents: workspace && workspace.agents.length > 0 ? workspace.agents : [deviceLeadAgent()],
-      })
+      const resolve = (agents: Parameters<typeof resolveDesktopFirstRun>[0]['agents']) =>
+        resolveDesktopFirstRun({
+          temporary,
+          managedPi,
+          projection,
+          worktrees: worktreePage.items,
+          agents,
+        })
+      let resolution = resolve(workspace?.agents ?? [])
+      let onOwn = false
+      if (!resolution.context) {
+        // No usable hosted agent (no account, no network, or a guest with none): this machine's
+        // own lead profile stands in, and the conversation runs on an installed harness.
+        resolution = resolve([deviceLeadAgent()])
+        onOwn = resolution.context !== undefined
+      }
+      let context = resolution.context
+      if (onOwn && context) {
+        const installed = preferredInstallation(
+          await readInstallations(runtime, scope).catch(() => [])
+        )
+        // The built-in Pi may not be runnable here; a named installed harness always is.
+        if (installed) context = { ...context, harnessInstallationId: installed.id }
+      }
       return {
         facts: resolution.facts,
         model,
-        port: createFirstRunRuntimePort(runtime, scope, model, resolution.context),
+        port: createFirstRunRuntimePort(runtime, scope, model, context),
         scope,
       }
     } catch {

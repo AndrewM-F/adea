@@ -204,6 +204,8 @@ export type FirstRunLaunchContext = Readonly<{
   worktreeId: string
   agentProfileId: string
   agentProfileVersion: number
+  /** Present when the conversation runs on a named installed harness instead of the default. */
+  harnessInstallationId?: string
 }>
 
 export function managedPiStatusForOnboarding(status: ManagedPiStatus): FirstRunManagedPi {
