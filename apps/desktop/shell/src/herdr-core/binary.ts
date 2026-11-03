@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import { machoCodeDigest } from '../../../scripts/macho-code-digest.mjs'
 import { CoreError } from './connection'
 import pin from './pin.json' with { type: 'json' }
 
@@ -16,6 +17,8 @@ type StagedRecord = Readonly<{
   version: string
   target: string
   binarySha256: string
+  /** macOS: the binary's digest without its code signature, since the app build signs it again. */
+  machoCodeSha256?: string
   /** Files staged beside the binary that run with it, by relative path. */
   files: Readonly<Record<string, string>>
 }>
@@ -59,8 +62,15 @@ export function verifyStagedCore(
       'incompatible',
       'the staged Herdr Core record predates companion digests; restage it'
     )
-  if (sha256(binary) !== record.binarySha256)
-    throw new CoreError('incompatible', 'the Herdr Core binary does not match its staged digest')
+  if (sha256(binary) !== record.binarySha256) {
+    // The packaged macOS app carries the binary signed again, so only its code is compared.
+    const code =
+      platform === 'darwin' && typeof record.machoCodeSha256 === 'string'
+        ? machoCodeDigest(readFileSync(binary))
+        : undefined
+    if (code === undefined || code !== record.machoCodeSha256)
+      throw new CoreError('incompatible', 'the Herdr Core binary does not match its staged digest')
+  }
   for (const [name, expected] of Object.entries(record.files)) {
     const path = join(directory, ...name.split('/'))
     if (!existsSync(path) || sha256(path) !== expected)

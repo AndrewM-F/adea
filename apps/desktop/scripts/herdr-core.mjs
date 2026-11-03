@@ -18,6 +18,8 @@ import {
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 
+import { machoCodeDigest } from './macho-code-digest.mjs'
+
 const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
 
 /** The Herdr Core release target for a Node platform/arch pair. */
@@ -121,6 +123,11 @@ export async function stageHerdrCore({ pin, target = coreTarget(), directory, fe
         target,
         archiveSha256: archiveDigest,
         binarySha256: digest(readFileSync(binary)),
+        // macOS: the app build signs the shipped copy again, so its file digest differs from the
+        // one above. This digest leaves the signature out and is what the shipped copy must match.
+        ...(target.startsWith('macos')
+          ? { machoCodeSha256: machoCodeDigest(readFileSync(binary)) }
+          : {}),
         // Files that ship beside the binary and run with it (the Windows console host).
         files: stagedCompanionDigests(directory, coreBinaryName(target)),
       },

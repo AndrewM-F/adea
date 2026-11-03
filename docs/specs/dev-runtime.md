@@ -4138,7 +4138,12 @@ backend: there is no second PTY implementation, no detached Adea sidecar, and no
 fallback. The build stages the pinned release archive after verifying its
 digest and records the extracted binary's SHA-256 and the SHA-256 of every file beside it
 (`Resources/app/herdr-core/herdr-core.json`); the app refuses a binary whose
-digest or version differs, and the release-payload verifiers require both files. On Windows the archive also carries a `conpty/` directory (the console host Core uses to open terminals) that must stay beside `herdr-core.exe`; the staging copies the whole directory and the payload verifier requires `conpty/conpty.dll` and `conpty/x64/OpenConsole.exe`.
+digest or version differs, and the release-payload verifiers require both files. On macOS the app
+build signs the shipped binary again (ad hoc, hardened runtime, with the build tool's entitlements),
+so the file digest cannot match the staged one; the record therefore also carries `machoCodeSha256`,
+the binary's digest with its code signature, the signature's load command and the `__LINKEDIT` sizes
+left out (`apps/desktop/scripts/macho-code-digest.mjs`), and a macOS app accepts a binary that
+matches either digest. Any other byte of code or data still fails. On Windows the archive also carries a `conpty/` directory (the console host Core uses to open terminals) that must stay beside `herdr-core.exe`; the staging copies the whole directory and the payload verifier requires `conpty/conpty.dll` and `conpty/x64/OpenConsole.exe`.
 
 The app talks to Core through one connection in its own Core session (`adea`):
 `herdr-core connect` carries JSON-RPC over stdio and starts the core if none is

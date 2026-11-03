@@ -8,6 +8,8 @@ import { dirname, join } from 'node:path'
 
 // @ts-expect-error the staging script is plain ESM without declarations
 import { stagedCompanionDigests } from '../../../scripts/herdr-core.mjs'
+import { macho } from '../../../tests/fixtures/macho'
+import { machoCodeDigest } from '../../../scripts/macho-code-digest.mjs'
 import { PINNED_CORE_VERSION, verifyStagedCore } from './binary'
 import { CoreError } from './connection'
 
@@ -110,5 +112,37 @@ describe('verifyStagedCore', () => {
       })
     )
     expect(refusal(() => verifyStagedCore(old.directory, 'linux')).message).toContain('restage')
+  })
+
+  test('on macOS the shipped copy may be signed again, but only its signature may differ', () => {
+    const staged = macho({})
+    const directory = mkdtempSync(join(tmpdir(), 'adea-core-macho-'))
+    roots.push(directory)
+    const record = {
+      version: PINNED_CORE_VERSION,
+      target: 'macos-aarch64',
+      archiveSha256: 'a'.repeat(64),
+      binarySha256: createHash('sha256').update(staged).digest('hex'),
+      machoCodeSha256: machoCodeDigest(staged),
+      files: {},
+    }
+    writeFileSync(join(directory, 'herdr-core.json'), JSON.stringify(record))
+    // As packaged: the same code with a new signature.
+    writeFileSync(join(directory, 'herdr-core'), macho({ signature: Buffer.alloc(900, 3) }))
+    expect(verifyStagedCore(directory, 'darwin')).toBe(join(directory, 'herdr-core'))
+    // The leniency is macOS-only, and never for different code.
+    expect(refusal(() => verifyStagedCore(directory, 'linux')).message).toContain('staged digest')
+    writeFileSync(
+      join(directory, 'herdr-core'),
+      macho({ code: 'evil bytes', signature: Buffer.alloc(900, 3) })
+    )
+    expect(refusal(() => verifyStagedCore(directory, 'darwin')).message).toContain('staged digest')
+    // A record from before the code digest existed keeps the strict check.
+    writeFileSync(
+      join(directory, 'herdr-core.json'),
+      JSON.stringify({ ...record, machoCodeSha256: undefined })
+    )
+    writeFileSync(join(directory, 'herdr-core'), macho({ signature: Buffer.alloc(900, 3) }))
+    expect(refusal(() => verifyStagedCore(directory, 'darwin')).message).toContain('staged digest')
   })
 })
