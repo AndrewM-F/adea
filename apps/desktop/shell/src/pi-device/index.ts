@@ -26,6 +26,7 @@ import {
   type PiHostMachine,
   type PiHostState,
 } from './host'
+import { reapStalePiHost } from './stale-host'
 import { derivePiDeviceIdentity, loadPiDeviceSeed } from './identity'
 import type { PiDeviceLocalHost } from './local-credentials'
 import { deriveLocalPiDevicePairing } from './local-pairing'
@@ -234,6 +235,7 @@ export function createPiDeviceManager(
     spendAlert = undefined
   }
 
+  let reaped = false
   let generation = 0
   const readTarget = () => {
     const credential = options.readSession()
@@ -257,6 +259,10 @@ export function createPiDeviceManager(
   }
 
   const reconcileOnce = async (capturedGeneration: number): Promise<PiDeviceStatus> => {
+    if (!reaped) {
+      reaped = true
+      reapStalePiHost(join(options.dataDir, 'pi-host.pid'))
+    }
     const target = readTarget()
     const { session, workspaceId, cortana, key } = target
     const isCurrent = () => {
@@ -350,6 +356,7 @@ export function createPiDeviceManager(
       bundle: options.bundle,
       dataDir: piHostDataDir(options.dataDir, pairing.controlPlaneWorkspaceId),
       port,
+      pidFile: join(options.dataDir, 'pi-host.pid'),
       pairing,
       identity,
       ...(options.machine ? { machine: options.machine } : {}),
@@ -512,6 +519,7 @@ export function createPiDeviceManager(
       bundle: options.bundle,
       dataDir: piHostDataDir(options.dataDir, pairing.controlPlaneWorkspaceId),
       port,
+      pidFile: join(options.dataDir, 'pi-host.pid'),
       pairing,
       identity,
       ...(options.machine ? { machine: options.machine } : {}),

@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import { buildComponentEnv } from '../supervision/process-adapter'
 import { piHostAssertionIssuer } from './assertion'
+import { recordPiHostPid } from './stale-host'
 import type { PiDeviceIdentity } from './identity'
 import { PI_DEVICE_LOCAL_KEY_ID } from './local-credentials'
 import type { PiDevicePairing } from './pairing'
@@ -122,7 +123,7 @@ export function piHostSecrets(
 }
 
 /** The part of a child process the supervisor uses. */
-export type PiHostProcess = Readonly<{ exited: Promise<number>; kill(): void }>
+export type PiHostProcess = Readonly<{ exited: Promise<number>; kill(): void; pid?: number }>
 export type PiHostSpawn = (
   argv: string[],
   env: Record<string, string>,
@@ -226,7 +227,7 @@ function defaultSpawn(
   child.stdin.write(stdin)
   void child.stdin.end()
   if (onLine) void pumpLines(child.stdout as ReadableStream<Uint8Array>, onLine)
-  return { exited: child.exited, kill: () => child.kill('SIGTERM') }
+  return { exited: child.exited, kill: () => child.kill('SIGTERM'), pid: child.pid }
 }
 
 /**
@@ -262,6 +263,8 @@ export function startPiHost(
     setTimer?: (callback: () => void, ms: number) => unknown
     clearTimer?: (timer: unknown) => void
     onState?: (state: PiHostState) => void
+    /** Where the running host's pid is recorded, so a later start can stop a leftover one. */
+    pidFile?: string
     /** The host reported its spend crossing the alert line. */
     onSpendAlert?: (alert: PiHostSpendAlert) => void
   }>
@@ -358,6 +361,7 @@ export function startPiHost(
         : undefined
     )
     child = current
+    if (input.pidFile && current.pid) recordPiHostPid(input.pidFile, current.pid)
     generation += 1
     ready = false
     launchedAt = now()
