@@ -419,7 +419,7 @@ export function createDesktopDevRuntimeService(
     },
     execute: async (command) => {
       try {
-        return await execute(command)
+        return reviveBufferJson(await execute(command))
       } catch (error) {
         return {
           schemaVersion: 1,
@@ -476,7 +476,7 @@ function createBoundService(options: {
     },
     execute: async (command) => {
       try {
-        return await execute(command)
+        return reviveBufferJson(await execute(command))
       } catch (error) {
         return {
           schemaVersion: 1,
@@ -950,6 +950,33 @@ function projectSource(raw: Record<string, unknown>): DevProjectSource {
  * register order, with its sessions. Nothing is dropped for lacking a parent:
  * the register has no groups, and names come from the host's cloud list.
  */
+/**
+ * The shell answers over JSON, which turns a Node Buffer into {type: 'Buffer', data: number[]}. A
+ * file read carries its bytes that way, and the reply decoder wants a Uint8Array, so opening any file
+ * ended on "operation failed / The file could not be opened". Buffer-shaped values become Uint8Array
+ * again; everything else is left as it is.
+ */
+export function reviveBufferJson<T>(value: T): T {
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1)
+      value[index] = reviveBufferJson(value[index])
+    return value
+  }
+  if (!value || typeof value !== 'object') return value
+  const record = value as Record<string, unknown>
+  if (
+    record.type === 'Buffer' &&
+    Array.isArray(record.data) &&
+    Object.keys(record).length === 2 &&
+    (record.data as unknown[]).every(
+      (byte) => Number.isInteger(byte) && (byte as number) >= 0 && (byte as number) <= 255
+    )
+  )
+    return Uint8Array.from(record.data as number[]) as unknown as T
+  for (const key of Object.keys(record)) record[key] = reviveBufferJson(record[key])
+  return value
+}
+
 /** The directory name of the project's first bound repository, when the runtime reports one. */
 function localProjectName(raw: Record<string, unknown>): string | undefined {
   const repos = Array.isArray(raw.repos) ? raw.repos : []
