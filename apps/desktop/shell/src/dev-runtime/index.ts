@@ -72,7 +72,7 @@ import {
 } from './resources/foreign-stop'
 import { createMachineInventory, type MachineStats } from './resources/machine-inventory'
 import { createResourcePreferenceStore } from './resources/preferences'
-import { createJanitorAuthority } from './resources/janitor'
+import { createJanitorAuthority, readJanitorWorktreeFacts } from './resources/janitor'
 import { createWorktreeStorage } from './resources/worktree-storage'
 import { createRetainedDataProjection } from './resources/retained-data'
 import { createCleanupWorktreeFacts, type OwnedResourceRef } from './resources/cleanup-facts'
@@ -1004,11 +1004,19 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
           createJanitorAuthority({
             scope: input.scope,
             gitWorktreeList: (root) =>
-              runGitChecked(['worktree', 'list', '--porcelain'], { cwd: root }).then(
-                (result) => result.stdout
-              ),
+              runGitChecked(['worktree', 'list', '--porcelain'], {
+                cwd: root,
+                timeoutMs: 5_000,
+              }).then((result) => result.stdout),
             gitWorktreePrune: (root) =>
-              runGitChecked(['worktree', 'prune'], { cwd: root }).then(() => undefined),
+              runGitChecked(['worktree', 'prune'], { cwd: root, timeoutMs: 10_000 }).then(
+                () => undefined
+              ),
+            // Junk exists wherever it was made: besides the user's configured
+            // project roots, a bounded read-only search of the home finds the
+            // repositories whose worktrees Adea never created.
+            searchRoots: () => [homedir()],
+            gitWorktreeFacts: readJanitorWorktreeFacts,
             registeredRoots: () =>
               worktreeService
                 ?.listWorktrees({ scope: input.scope! })

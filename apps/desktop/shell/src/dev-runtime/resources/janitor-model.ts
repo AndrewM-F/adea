@@ -6,8 +6,9 @@
 //
 // Safety contract (spec "Machine-wide janitor"):
 // - The scan universe is closed over the well-known junk roots plus git
-//   worktrees discovered under the configured scan roots. Only first-level
-//   entries are listed; symlinked entries are skipped, never followed.
+//   worktrees of every repository the bounded home search or the configured
+//   scan roots reach, wherever those worktrees live. Only first-level entries
+//   of a junk root are listed; symlinked entries are skipped, never followed.
 // - Every disposal re-proves the item's on-disk identity (device + inode)
 //   immediately before acting, and the default disposal is the platform Trash.
 // - Sizes are computed with bounded budgets; an unmeasured item stays
@@ -32,9 +33,20 @@ export type JanitorFs = Readonly<{
   readdir(path: string): readonly string[]
   rename(from: string, to: string): void
   removeRecursive(path: string): void
+  /** First bytes of a small regular file (a worktree's `.git` pointer);
+   * absent when unreadable. Optional so a scripted filesystem may omit it. */
+  readText?(path: string): string | undefined
 }>
 
-export type JanitorSectionKind = 'derived_data' | 'cache' | 'logs' | 'trash' | 'worktree'
+export type JanitorSectionKind =
+  | 'derived_data'
+  | 'xcode'
+  | 'dev_cache'
+  | 'cache'
+  | 'logs'
+  | 'temp'
+  | 'trash'
+  | 'worktree'
 
 export type JanitorDisposal = 'trash' | 'trash_empty' | 'prune'
 
@@ -42,13 +54,110 @@ export type JanitorDisposal = 'trash' | 'trash_empty' | 'prune'
  * directory. The Trash root itself and the home are never items. */
 export function janitorSectionRoots(
   home: string
-): Readonly<Record<Exclude<JanitorSectionKind, 'worktree'>, string>> {
+): Readonly<
+  Record<Exclude<JanitorSectionKind, 'worktree' | 'xcode' | 'dev_cache' | 'temp'>, string>
+> {
   return {
     derived_data: `${home}/Library/Developer/Xcode/DerivedData`,
     cache: `${home}/Library/Caches`,
     logs: `${home}/Library/Logs`,
     trash: `${home}/.Trash`,
   }
+}
+
+/** One more well-known junk location. `children` lists the first-level
+ * entries of `root` (each its own item); `self` offers `root` itself as one
+ * item. `minAgeMs` keeps recent entries out (shared temp space). */
+export type JanitorExtraRoot = Readonly<{
+  section: 'xcode' | 'dev_cache' | 'temp'
+  root: string
+  mode: 'children' | 'self'
+  /** Item label for `self`; the prefix before the entry name for `children`. */
+  label: string
+  minAgeMs?: number
+  /** Entry names (prefix match) a `children` root never offers. */
+  skipPrefixes?: readonly string[]
+}>
+
+const DAY_MS = 86_400_000
+
+/** The rest of the closed junk universe: rebuildable developer-tool caches,
+ * Xcode archives and device-support leftovers, and stale shared temp entries.
+ * Every one is a fixed path under the home (or the shared temp root); the
+ * scan never walks outside these roots, and each item is disposed of the same
+ * proven, recoverable way as the four primary roots. */
+export function janitorExtraRoots(
+  home: string,
+  tmpRoot = '/private/tmp'
+): readonly JanitorExtraRoot[] {
+  const xcode = `${home}/Library/Developer/Xcode`
+  return [
+    { section: 'xcode', root: `${xcode}/Archives`, mode: 'children', label: 'Archives' },
+    ...(['iOS', 'watchOS', 'tvOS', 'visionOS'] as const).map(
+      (platform) =>
+        ({
+          section: 'xcode',
+          root: `${xcode}/${platform} DeviceSupport`,
+          mode: 'children',
+          label: `${platform} DeviceSupport`,
+        }) as const
+    ),
+    {
+      section: 'xcode',
+      root: `${home}/Library/Developer/CoreSimulator/Caches`,
+      mode: 'children',
+      label: 'Simulator caches',
+    },
+    { section: 'dev_cache', root: `${home}/.npm/_cacache`, mode: 'self', label: 'npm cache' },
+    {
+      section: 'dev_cache',
+      root: `${home}/.bun/install/cache`,
+      mode: 'self',
+      label: 'Bun install cache',
+    },
+    { section: 'dev_cache', root: `${home}/.pnpm-store`, mode: 'self', label: 'pnpm store' },
+    {
+      section: 'dev_cache',
+      root: `${home}/Library/pnpm/store`,
+      mode: 'self',
+      label: 'pnpm store (Library)',
+    },
+    {
+      section: 'dev_cache',
+      root: `${home}/.yarn/berry/cache`,
+      mode: 'self',
+      label: 'Yarn cache',
+    },
+    {
+      section: 'dev_cache',
+      root: `${home}/.cargo/registry/cache`,
+      mode: 'self',
+      label: 'Cargo download cache',
+    },
+    {
+      section: 'dev_cache',
+      root: `${home}/.cargo/registry/src`,
+      mode: 'self',
+      label: 'Cargo extracted sources',
+    },
+    { section: 'dev_cache', root: `${home}/.gradle/caches`, mode: 'self', label: 'Gradle caches' },
+    {
+      section: 'dev_cache',
+      root: `${home}/.m2/repository`,
+      mode: 'self',
+      label: 'Maven repository',
+    },
+    { section: 'dev_cache', root: `${home}/.node-gyp`, mode: 'self', label: 'node-gyp headers' },
+    { section: 'dev_cache', root: `${home}/.cache`, mode: 'children', label: '~/.cache' },
+    {
+      section: 'temp',
+      root: tmpRoot,
+      mode: 'children',
+      label: 'tmp',
+      minAgeMs: DAY_MS,
+      skipPrefixes: ['.', 'com.apple.', 'launchd', 'powerlog', 'CoreSimulator', 'TemporaryItems'],
+    },
+  ]
 }
 
 /** Stable, path-derived id: a compact sha256 of the canonical path. The host
@@ -77,7 +186,12 @@ export type JanitorScanEntry = Readonly<{
   /** Entry stat facts available at discovery time. */
   modifiedAt?: string
   isDirectory: boolean
-  worktree?: Readonly<{ branchLabel?: string; prunableReason?: string; registered: false }>
+  worktree?: Readonly<{
+    branchLabel?: string
+    prunableReason?: string
+    repoLabel?: string
+    registered: false
+  }>
 }>
 
 type JanitorWorktreeInput = Readonly<{
@@ -90,7 +204,7 @@ type JanitorWorktreeInput = Readonly<{
 }>
 
 export type JanitorWorktreeFilterInput = Readonly<{
-  /** `git worktree list --porcelain` entries for one scan root (a repository). */
+  /** `git worktree list --porcelain` entries for one repository root. */
   entries: readonly JanitorWorktreeInput[]
   /** The scan root itself — its primary checkout is never an item. */
   root: string
@@ -106,6 +220,8 @@ export type JanitorWorktreeCandidate = Readonly<{
   disposal: JanitorDisposal
   branchLabel?: string
   prunableReason?: string
+  /** The repository's name (basename of the primary checkout). */
+  repoLabel: string
 }>
 
 /** The worktree half of the closed scan universe: unregistered worktrees of
@@ -135,6 +251,7 @@ export function janitorWorktreeCandidates(
         ...(branchLabel !== undefined ? { branchLabel } : {}),
         disposal: 'trash',
         pathLabel: janitorPathLabel(input.home, entry.path),
+        repoLabel: basenameOf(input.root),
       })
       continue
     }
@@ -145,6 +262,7 @@ export function janitorWorktreeCandidates(
       ...(entry.prunable !== undefined ? { prunableReason: entry.prunable } : {}),
       disposal: 'prune',
       pathLabel: janitorPathLabel(input.home, entry.path),
+      repoLabel: basenameOf(input.root),
     })
   }
   return candidates
@@ -156,7 +274,7 @@ function branchLabelOf(entry: JanitorWorktreeInput): string | undefined {
   return undefined
 }
 
-function basenameOf(path: string): string {
+export function basenameOf(path: string): string {
   const index = path.lastIndexOf('/')
   return index >= 0 ? path.slice(index + 1) : path
 }
@@ -307,4 +425,140 @@ export function identityMatches(
 export function modifiedAtOf(mtimeMs: number, now: () => number): string | undefined {
   if (!Number.isFinite(mtimeMs) || mtimeMs <= 0 || mtimeMs > now()) return undefined
   return new Date(mtimeMs).toISOString()
+}
+
+/** A worktree path the janitor may ever offer: absolute and canonical, never
+ * the home itself, an ancestor of the home, anything under `~/Library`, or the
+ * Trash. Git lists whatever path a worktree was registered at, so the filter
+ * is the janitor's own, not Git's. */
+export function worktreePathAllowed(home: string, path: string): boolean {
+  if (!path.startsWith('/') || path.split('/').some((part) => part === '.' || part === '..')) {
+    return false
+  }
+  const trimmed = path.replace(/\/+$/, '')
+  if (trimmed === '' || trimmed === home) return false
+  if (home.startsWith(`${trimmed}/`)) return false
+  for (const protectedRoot of [`${home}/Library`, `${home}/.Trash`]) {
+    if (trimmed === protectedRoot || trimmed.startsWith(`${protectedRoot}/`)) return false
+  }
+  return true
+}
+
+/** The bounds of the home-wide repository search. */
+export type JanitorDiscoveryLimits = Readonly<{
+  /** Directory levels below a search root that may hold a repository. */
+  maxDepth: number
+  /** Directory entries examined across the whole search. */
+  maxEntries: number
+  maxRepositories: number
+  deadlineMs: number
+}>
+
+/** Home folders the search never enters: macOS protects some behind a
+ * consent prompt the user never asked for, the rest hold no checkouts. */
+const SEARCH_SKIP_HOME_NAMES = new Set([
+  'Library',
+  'Applications',
+  'Desktop',
+  'Documents',
+  'Downloads',
+  'Movies',
+  'Music',
+  'Pictures',
+  'Public',
+])
+
+/** Folders that never hold a checkout worth searching, at any depth. */
+const SEARCH_SKIP_NAMES = new Set([
+  'node_modules',
+  'vendor',
+  'target',
+  'build',
+  'dist',
+  'Pods',
+  'venv',
+  '__pycache__',
+])
+
+/** Hidden folders that legitimately hold agent or editor worktrees. */
+const SEARCH_HIDDEN_ALLOW = new Set(['.worktrees', '.claude', '.codex', '.cursor', '.conductor'])
+
+/** The main repository a linked worktree's `.git` pointer file names:
+ * `gitdir: <main>/.git/worktrees/<name>`. Submodule pointers (`.git/modules`)
+ * and anything else read as absent. */
+export function mainRepositoryOfGitFile(contents: string): string | undefined {
+  const firstLine = contents.split('\n', 1)[0] ?? ''
+  if (!firstLine.startsWith('gitdir: ')) return undefined
+  const gitdir = firstLine.slice('gitdir: '.length).trim()
+  const marker = '/.git/worktrees/'
+  const at = gitdir.lastIndexOf(marker)
+  if (!gitdir.startsWith('/') || at <= 0) return undefined
+  return gitdir.slice(0, at)
+}
+
+export type JanitorDiscoveryResult = Readonly<{
+  /** Canonical repository roots (primary checkouts), de-duplicated. */
+  repositories: readonly string[]
+  /** True when a bound stopped the search before it finished. */
+  truncated: boolean
+}>
+
+/** Bounded, read-only search for repositories below `searchRoots`: a
+ * repository is a directory holding a `.git` directory; a linked worktree
+ * (a `.git` pointer file) contributes its main repository instead. The walk
+ * never follows symlinks, never enters a repository, and stops at its
+ * bounds, reporting truncation rather than pretending to be complete. */
+export function discoverRepositoryRoots(
+  fs: JanitorFs,
+  home: string,
+  searchRoots: readonly string[],
+  limits: JanitorDiscoveryLimits,
+  now: () => number
+): JanitorDiscoveryResult {
+  const found = new Set<string>()
+  let examined = 0
+  let truncated = false
+  const queue: { path: string; depth: number }[] = searchRoots.map((path) => ({ path, depth: 0 }))
+  for (let cursor = 0; cursor < queue.length; cursor += 1) {
+    if (now() > limits.deadlineMs || examined > limits.maxEntries) {
+      truncated = true
+      break
+    }
+    const current = queue[cursor] as { path: string; depth: number }
+    // A search root that is itself a repository counts as one.
+    const marker = fs.lstat(`${current.path}/.git`)
+    if (marker && !marker.isSymbolicLink) {
+      if (marker.isDirectory) {
+        found.add(current.path)
+      } else if (marker.isFile && fs.readText) {
+        const main = mainRepositoryOfGitFile(fs.readText(`${current.path}/.git`) ?? '')
+        const mainMarker = main !== undefined ? fs.lstat(`${main}/.git`) : undefined
+        if (main !== undefined && mainMarker?.isDirectory && !mainMarker.isSymbolicLink) {
+          found.add(main)
+        }
+      }
+      if (found.size >= limits.maxRepositories) {
+        truncated = true
+        break
+      }
+      continue // Never enter a checkout.
+    }
+    if (current.depth >= limits.maxDepth) continue
+    let names: readonly string[]
+    try {
+      names = fs.readdir(current.path)
+    } catch {
+      continue
+    }
+    for (const name of names) {
+      examined += 1
+      if (SEARCH_SKIP_NAMES.has(name) || name === '.git') continue
+      if (current.path === home && SEARCH_SKIP_HOME_NAMES.has(name)) continue
+      if (name.startsWith('.') && !SEARCH_HIDDEN_ALLOW.has(name)) continue
+      const child = fs.lstat(`${current.path}/${name}`)
+      if (!child || child.isSymbolicLink || !child.isDirectory) continue
+      queue.push({ path: `${current.path}/${name}`, depth: current.depth + 1 })
+    }
+  }
+  return { repositories: [...found].toSorted(), truncated }
 }

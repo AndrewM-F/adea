@@ -2017,7 +2017,19 @@ export type WorktreeStorageRecord = Readonly<{
  * well-known junk roots and proven git worktrees; every deletion is an
  * explicit plan/commit, and the default disposal is the platform Trash.
  */
-export type JanitorSection = 'derived_data' | 'cache' | 'logs' | 'trash' | 'worktree'
+export type JanitorSection =
+  | 'derived_data'
+  | 'xcode'
+  | 'dev_cache'
+  | 'cache'
+  | 'logs'
+  | 'temp'
+  | 'trash'
+  | 'worktree'
+
+/** What a worktree holds that Git alone would keep: uncommitted work or
+ * commits no remote has. Read lazily with the size, never at discovery. */
+export type JanitorWorktreeChanges = 'clean' | 'uncommitted' | 'unknown'
 
 export type JanitorItemState = 'discovered' | 'measuring' | 'measured' | 'stale' | 'unreadable'
 
@@ -2043,6 +2055,13 @@ export type JanitorItem = Readonly<{
     branchLabel?: string
     /** Git's own prunable reason when the admin entry is stale. */
     prunableReason?: string
+    /** The repository the worktree belongs to (its primary checkout's name). */
+    repoLabel?: string
+    /** Uncommitted work in the checkout; absent until read. */
+    changes?: JanitorWorktreeChanges
+    /** Commits on this checkout's HEAD that no remote-tracking ref has;
+     * absent until read or when Git could not say. */
+    unpushedCommits?: number
     /** Always false in v1: registered worktrees are never janitor items. */
     registered: false
   }>
@@ -2053,6 +2072,14 @@ export type JanitorScanReport = Readonly<{
   items: readonly JanitorItem[]
   /** Bumped on every scan; a cleanup plan binds it. */
   observationGeneration: number
+  /** How far the worktree search reached; absent when no search ran. */
+  discovery?: Readonly<{
+    /** Repositories whose worktrees were listed. */
+    repositoriesChecked: number
+    /** True when a bound (depth, count, time, or list size) stopped the
+     * search or a section list early. */
+    truncated: boolean
+  }>
   observedAt: string
 }>
 
@@ -3201,7 +3228,11 @@ function namedType(name: string, value: unknown, path: string): unknown {
       path
     )
     stringValue(item.id, `${path}.id`, 1, 128)
-    literal(item.section, ['derived_data', 'cache', 'logs', 'trash', 'worktree'], `${path}.section`)
+    literal(
+      item.section,
+      ['derived_data', 'xcode', 'dev_cache', 'cache', 'logs', 'temp', 'trash', 'worktree'],
+      `${path}.section`
+    )
     stringValue(item.label, `${path}.label`, 1, 256)
     stringValue(item.pathLabel, `${path}.pathLabel`, 1, 512)
     if (item.bytes !== undefined) decimalBytes(item.bytes, `${path}.bytes`)
@@ -3214,9 +3245,20 @@ function namedType(name: string, value: unknown, path: string): unknown {
     literal(item.disposal, ['trash', 'trash_empty', 'prune'], `${path}.disposal`)
     if (item.worktree !== undefined) {
       const worktree = record(item.worktree, `${path}.worktree`)
-      exactKeys(worktree, ['registered'], ['branchLabel', 'prunableReason'], `${path}.worktree`)
+      exactKeys(
+        worktree,
+        ['registered'],
+        ['branchLabel', 'prunableReason', 'repoLabel', 'changes', 'unpushedCommits'],
+        `${path}.worktree`
+      )
       if (worktree.registered !== false)
         fail(`${path}.worktree.registered`, 'janitor worktree items are never registered')
+      if (worktree.repoLabel !== undefined)
+        stringValue(worktree.repoLabel, `${path}.worktree.repoLabel`, 1, 256)
+      if (worktree.changes !== undefined)
+        literal(worktree.changes, ['clean', 'uncommitted', 'unknown'], `${path}.worktree.changes`)
+      if (worktree.unpushedCommits !== undefined)
+        integerValue(worktree.unpushedCommits, `${path}.worktree.unpushedCommits`, 0)
       if (worktree.branchLabel !== undefined)
         stringValue(worktree.branchLabel, `${path}.worktree.branchLabel`, 1, 256)
       if (worktree.prunableReason !== undefined)
@@ -3233,12 +3275,19 @@ function namedType(name: string, value: unknown, path: string): unknown {
   }
   if (name === 'JanitorScanReport') {
     const item = record(value, path)
-    exactKeys(item, ['items', 'observationGeneration', 'observedAt'], [], path)
+    exactKeys(item, ['items', 'observationGeneration', 'observedAt'], ['discovery'], path)
     if (!Array.isArray(item.items)) fail(`${path}.items`, 'expected array')
     if (item.items.length > 2048) fail(`${path}.items`, 'expected at most 2048 items')
     for (const [index, entry] of item.items.entries())
       namedType('JanitorItem', entry, `${path}.items[${index}]`)
     integerValue(item.observationGeneration, `${path}.observationGeneration`, 1)
+    if (item.discovery !== undefined) {
+      const discovery = record(item.discovery, `${path}.discovery`)
+      exactKeys(discovery, ['repositoriesChecked', 'truncated'], [], `${path}.discovery`)
+      integerValue(discovery.repositoriesChecked, `${path}.discovery.repositoriesChecked`, 0)
+      if (typeof discovery.truncated !== 'boolean')
+        fail(`${path}.discovery.truncated`, 'expected boolean')
+    }
     timestamp(item.observedAt, `${path}.observedAt`)
     return value
   }

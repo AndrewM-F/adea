@@ -28,13 +28,17 @@ function replyDecodes(operation: DevOperation, value: unknown): boolean {
 }
 import { createJanitorAuthority } from '../shell/src/dev-runtime/resources/janitor'
 import {
+  discoverRepositoryRoots,
+  janitorExtraRoots,
   janitorPathLabel,
   janitorPlanDigest,
   janitorSectionRoots,
   janitorWorktreeCandidates,
+  mainRepositoryOfGitFile,
   measureBytes,
   parseWorktreePorcelain,
   trashDestinationName,
+  worktreePathAllowed,
   type JanitorFs,
   type JanitorFsEntry,
 } from '../shell/src/dev-runtime/resources/janitor-model'
@@ -229,6 +233,56 @@ describe('janitor scan: the closed universe', () => {
     expect(replyDecodes('dev.resources.janitorScan', report)).toBe(true)
   })
 
+  test('worktree facts, the new sections, and the discovery note decode; bad ones fail closed', async () => {
+    const { report } = await scanned(junkMachine())
+    const base = report.items[0]!
+    const worktree = {
+      ...base,
+      id: 'jn-wt',
+      section: 'worktree',
+      worktree: {
+        registered: false,
+        repoLabel: 'proj-a',
+        changes: 'uncommitted',
+        unpushedCommits: 3,
+      },
+    }
+    const wide = {
+      ...report,
+      items: [
+        worktree,
+        { ...base, id: 'jn-dc', section: 'dev_cache' },
+        { ...base, id: 'jn-xc', section: 'xcode' },
+        { ...base, id: 'jn-tp', section: 'temp' },
+      ],
+      discovery: { repositoriesChecked: 12, truncated: false },
+    }
+    expect(replyDecodes('dev.resources.janitorScan', wide)).toBe(true)
+    const bad = (mutate: (value: typeof wide) => unknown) => {
+      try {
+        return replyDecodes('dev.resources.janitorScan', mutate(structuredClone(wide)))
+      } catch {
+        return false // The strict decoder refuses a malformed reply by throwing.
+      }
+    }
+    expect(
+      bad((value) => ({
+        ...value,
+        items: [{ ...worktree, worktree: { ...worktree.worktree, changes: 'maybe' } }],
+      }))
+    ).toBe(false)
+    expect(
+      bad((value) => ({
+        ...value,
+        items: [{ ...worktree, worktree: { ...worktree.worktree, unpushedCommits: -1 } }],
+      }))
+    ).toBe(false)
+    expect(bad((value) => ({ ...value, discovery: { repositoriesChecked: 1 } }))).toBe(false)
+    expect(bad((value) => ({ ...value, discovery: { ...value.discovery, extra: true } }))).toBe(
+      false
+    )
+  })
+
   test('symlinks and the quarantine trash never become items', async () => {
     const machine = junkMachine()
     const derived = ((machine.get('Users') as FsNode).children as Map<string, FsNode>)
@@ -322,7 +376,7 @@ describe('janitor worktree discovery', () => {
   test('scan lists a healthy unregistered worktree as a Trash item', async () => {
     const machine = junkMachine()
     const elsewhere = machine.get('Users')!.children!.get('dev')!.children!
-    elsewhere.set('elsewhere', dir({ scratch: dir({ 'some-file': file(10) }) }))
+    elsewhere.set('elsewhere', dir({ scratch: dir({ 'some-file': file(10), '.git': file(40) }) }))
     const { report } = await scanned(machine, {
       scanRoots: () => ['/Users/dev/projects/primary'],
       gitWorktreeList: (root: string) => (root === '/Users/dev/projects/primary' ? porcelain : ''),
@@ -620,5 +674,194 @@ describe('janitor plan/commit: explicit, proven, recoverable', () => {
   test('display paths abbreviate only the configured home', () => {
     expect(janitorPathLabel(HOME, `${HOME}/x/y`)).toBe('~/x/y')
     expect(janitorPathLabel(HOME, '/Elsewhere/x')).toBe('/Elsewhere/x')
+  })
+})
+
+describe('janitor home-wide discovery', () => {
+  const entry = (kind: 'dir' | 'file'): JanitorFsEntry => ({
+    isDirectory: kind === 'dir',
+    isFile: kind === 'file',
+    isSymbolicLink: false,
+    identity: { device: 'd', inode: 'i' },
+    bytes: 1,
+    mtimeMs: NOW - 5_000,
+  })
+
+  /** A scripted tree: directories map to their child names; `files` carry text. */
+  function scripted(dirs: Record<string, readonly string[]>, files: Record<string, string> = {}) {
+    const fs: JanitorFs = {
+      lstat: (path) => (path in dirs ? entry('dir') : path in files ? entry('file') : undefined),
+      readdir: (path) => dirs[path] ?? [],
+      rename() {},
+      removeRecursive() {},
+      readText: (path) => files[path],
+    }
+    return fs
+  }
+  const limits = { maxDepth: 4, maxEntries: 1000, maxRepositories: 50, deadlineMs: NOW + 5_000 }
+
+  test('a linked worktree names its main repository; submodules and junk read as absent', () => {
+    expect(mainRepositoryOfGitFile('gitdir: /Users/dev/code/app/.git/worktrees/fix-1\n')).toBe(
+      '/Users/dev/code/app'
+    )
+    expect(
+      mainRepositoryOfGitFile('gitdir: /Users/dev/code/app/.git/modules/sub\n')
+    ).toBeUndefined()
+    expect(mainRepositoryOfGitFile('gitdir: relative/.git/worktrees/x')).toBeUndefined()
+    expect(mainRepositoryOfGitFile('not a pointer')).toBeUndefined()
+  })
+
+  test('finds repositories at depth, resolves worktree pointers, and skips protected folders', () => {
+    const fs = scripted(
+      {
+        [HOME]: ['Developer', 'Documents', '.cache', '.codex', 'Library'],
+        [`${HOME}/Developer`]: ['app', 'nested'],
+        [`${HOME}/Developer/app`]: [],
+        [`${HOME}/Developer/app/.git`]: [],
+        [`${HOME}/Developer/nested`]: ['org'],
+        [`${HOME}/Developer/nested/org`]: ['lib'],
+        [`${HOME}/Developer/nested/org/lib`]: [],
+        [`${HOME}/Developer/nested/org/lib/.git`]: [],
+        [`${HOME}/Documents`]: ['hidden-repo'],
+        [`${HOME}/Documents/hidden-repo`]: [],
+        [`${HOME}/Documents/hidden-repo/.git`]: [],
+        [`${HOME}/.cache`]: ['tool'],
+        [`${HOME}/.cache/tool`]: [],
+        [`${HOME}/.cache/tool/.git`]: [],
+        [`${HOME}/.codex`]: ['worktrees'],
+        [`${HOME}/.codex/worktrees`]: ['abc'],
+        [`${HOME}/.codex/worktrees/abc`]: ['app'],
+        [`${HOME}/.codex/worktrees/abc/app`]: [],
+        [`${HOME}/Library`]: [],
+        // The main repository of the agent worktree lives outside the search.
+        [`/srv/elsewhere/orphan`]: [],
+        [`/srv/elsewhere/orphan/.git`]: [],
+      },
+      {
+        [`${HOME}/.codex/worktrees/abc/app/.git`]:
+          'gitdir: /srv/elsewhere/orphan/.git/worktrees/abc\n',
+      }
+    )
+    const found = discoverRepositoryRoots(fs, HOME, [HOME], limits, () => NOW)
+    expect(found.truncated).toBe(false)
+    expect(found.repositories).toEqual([
+      `${HOME}/Developer/app`,
+      `${HOME}/Developer/nested/org/lib`,
+      '/srv/elsewhere/orphan',
+    ])
+  })
+
+  test('the search reports truncation when a bound stops it', () => {
+    const fs = scripted({
+      [HOME]: ['a', 'b'],
+      [`${HOME}/a`]: ['x'],
+      [`${HOME}/b`]: [],
+    })
+    expect(
+      discoverRepositoryRoots(fs, HOME, [HOME], { ...limits, maxEntries: 1 }, () => NOW).truncated
+    ).toBe(true)
+    expect(discoverRepositoryRoots(fs, HOME, [HOME], limits, () => NOW + 10_000).truncated).toBe(
+      true
+    )
+  })
+
+  test('a worktree path is never the home, its ancestor, Library, or the Trash', () => {
+    for (const bad of [
+      HOME,
+      '/Users',
+      '/',
+      `${HOME}/Library`,
+      `${HOME}/Library/Caches/x`,
+      `${HOME}/.Trash/old`,
+      `${HOME}/code/../Documents`,
+      'relative/path',
+    ]) {
+      expect(worktreePathAllowed(HOME, bad)).toBe(false)
+    }
+    expect(worktreePathAllowed(HOME, `${HOME}/Developer/.worktrees/x`)).toBe(true)
+    expect(worktreePathAllowed(HOME, '/Volumes/Work/wt')).toBe(true)
+  })
+
+  test('only a directory carrying a .git pointer file is offered as a Trash worktree', async () => {
+    const machine = junkMachine()
+    const dev = machine.get('Users')!.children!.get('dev')!.children!
+    dev.set('elsewhere', dir({ scratch: dir({ 'some-file': file(10) }) }))
+    const text = [
+      'worktree /Users/dev/projects/primary',
+      'branch refs/heads/main',
+      '',
+      'worktree /Users/dev/elsewhere/scratch',
+      'branch refs/heads/scratch',
+      '',
+    ].join('\n')
+    const { report } = await scanned(machine, {
+      scanRoots: () => ['/Users/dev/projects/primary'],
+      gitWorktreeList: () => text,
+    })
+    // No `.git` pointer: whatever Git lists there is not a worktree checkout.
+    expect(report.items.filter((item) => item.section === 'worktree')).toHaveLength(0)
+  })
+
+  test('extra roots are fixed paths and shared temp skips system and recent entries', () => {
+    const extras = janitorExtraRoots(HOME, '/tmp-root')
+    expect(extras.every((extra) => extra.root.startsWith(HOME) || extra.root === '/tmp-root')).toBe(
+      true
+    )
+    const temp = extras.find((extra) => extra.section === 'temp')
+    expect(temp?.minAgeMs).toBeGreaterThanOrEqual(86_400_000)
+    expect(temp?.skipPrefixes).toContain('com.apple.')
+  })
+
+  test('trashing a worktree unregisters it only when it is the sole stale Git entry', async () => {
+    async function run(otherStale: boolean) {
+      const machine = junkMachine()
+      const dev = machine.get('Users')!.children!.get('dev')!.children!
+      dev.set('elsewhere', dir({ scratch: dir({ '.git': file(40) }) }))
+      const header = ['worktree /Users/dev/projects/primary', 'branch refs/heads/main', '']
+      const scratch = (stale: boolean) => [
+        'worktree /Users/dev/elsewhere/scratch',
+        'branch refs/heads/scratch',
+        ...(stale ? ['prunable gitdir file points to non-existent location'] : []),
+        '',
+      ]
+      const offline = [
+        'worktree /Volumes/Offline/wt',
+        'branch refs/heads/offline',
+        'prunable gitdir file points to non-existent location',
+        '',
+      ]
+      let moved = false
+      const pruned: string[] = []
+      const { janitor, report } = await scanned(machine, {
+        scanRoots: () => ['/Users/dev/projects/primary'],
+        gitWorktreeList: () =>
+          [...header, ...scratch(moved), ...(otherStale ? offline : [])].join('\n'),
+        gitWorktreePrune: (root: string) => {
+          pruned.push(root)
+        },
+      })
+      const item = report.items.find((candidate) => candidate.section === 'worktree')!
+      const planned = await janitor.plan({
+        itemIds: [item.id],
+        expectedGeneration: report.observationGeneration,
+      })
+      moved = true
+      const result = await janitor.commit(
+        { planId: planned.plan.id, planDigest: planned.plan.digest },
+        planned.plan.resource
+      )
+      return { result, pruned }
+    }
+    const sole = await run(false)
+    expect(sole.result.outcomes[0]?.outcome).toBe('trashed')
+    expect(sole.result.outcomes[0]?.detail).toContain('unregistered from Git')
+    expect(sole.pruned).toEqual(['/Users/dev/projects/primary'])
+
+    // An offline volume's worktree is also "stale" to Git: pruning would drop
+    // it too, so the janitor leaves every registry entry for an explicit prune.
+    const shared = await run(true)
+    expect(shared.result.outcomes[0]?.outcome).toBe('trashed')
+    expect(shared.result.outcomes[0]?.detail).toContain('prune them separately')
+    expect(shared.pruned).toEqual([])
   })
 })

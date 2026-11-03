@@ -7491,12 +7491,16 @@ Clean-up review composes existing authorities and adds none:
 
 ### Machine-wide janitor
 
-Junk exists regardless of origin: Xcode DerivedData entries, `~/Library/Caches`
-and `~/Library/Logs` entries, the Trash itself, and git worktrees no Adea
-register tracks. The janitor is an additional section of the resources sheet
-(the "Junk & leftovers" tab) beside the adea-created resource tracking, which
-stays as-is; the janitor never touches a registered worktree, a proven launch,
-or any retained data.
+Junk exists regardless of origin: git worktrees no Adea register tracks,
+wherever they live (an owner's own `~/Developer/.worktrees`, an agent tool's
+`~/.codex/worktrees`, a repository nested several levels down), rebuildable
+developer-tool caches (npm, Bun, pnpm, Yarn, Cargo, Gradle, Maven, `~/.cache`),
+Xcode DerivedData, archives and device-support leftovers, `~/Library/Caches`
+and `~/Library/Logs` entries, stale entries in the shared temp root, and the
+Trash itself. The janitor is an additional section of the resources sheet (the
+"Junk & leftovers" tab) beside the adea-created resource tracking, which stays
+as-is; the janitor never touches a registered worktree, a proven launch, or any
+retained data.
 
 Safety contract (non-negotiable, enforced by the provider design):
 
@@ -7517,26 +7521,63 @@ Safety contract (non-negotiable, enforced by the provider design):
   admin entry (`git worktree list` `prunable` reason, directory still gone at
   commit time) offers `prune` (fixed-argv `git worktree prune` scoped to the
   reporting repository), and a healthy unregistered worktree — any worktree the
-  user created outside Adea included — offers `trash` like the junk roots.
+  user created outside Adea included — offers `trash` like the junk roots. A
+  trashed worktree is also unregistered from Git (`git worktree prune`), but
+  only when it is the sole stale entry of its repository, so a prune can never
+  drop another worktree whose directory is merely offline (an unmounted
+  volume); otherwise the outcome says so and the entry waits for its own
+  explicit prune item.
 - Discovery and sizing are read-only: `readdir`/`lstat` at the item roots,
   never symlink-following, and fixed-argv git. The scan universe is closed
-  over first-level entries of the well-known roots plus worktrees under the
-  configured scan roots; only these discovered paths can ever be disposed,
-  and paths never leave the host (home-abbreviated labels only). Adea's own
-  quarantine trash (`.adea-worktree-trash`) is excluded.
+  over first-level entries of the well-known roots (Derived Data, Caches,
+  Logs, the Trash, Xcode `Archives` and `* DeviceSupport`, CoreSimulator
+  caches, `~/.cache`, and the shared temp root's entries older than a day
+  that are not system-owned), the fixed developer-tool cache directories
+  (each offered as one item), plus the worktrees of every repository the
+  search reaches; only these discovered paths can ever be disposed, and paths
+  never leave the host (home-abbreviated labels only). Adea's own quarantine
+  trash (`.adea-worktree-trash`) is excluded. Each section list is bounded;
+  a full list reports `discovery.truncated` rather than dropping items
+  silently.
 - Sizes and modified times are computed asynchronously with bounded budgets
   (per-item deadline, bounded depth and entries, a per-command global budget);
   an unmeasured item stays unknown rather than zero, and a budget that ran out
   reports `stale`. The sheet asks for at most 64 ids per measure command.
-- Worktree discovery runs `git worktree list --porcelain` per configured scan
-  root (default: the register's authorized repository roots — the user's
-  configured project roots; the composition's `janitorScanRoots` seam
-  overrides). The primary checkout, every Adea-registered root, and a locked
-  worktree are never candidates. Every other unregistered worktree is a
-  candidate: Git's `prunable` reason (a registry entry whose directory is
-  gone) offers `prune`, and a healthy directory offers `trash`, listed only
-  when `lstat` proves the directory at scan time and disposed through the
-  same identity-re-proved move to Trash as the junk roots.
+- Worktree discovery runs `git worktree list --porcelain` per repository
+  root. Repository roots are the configured scan roots (default: the
+  register's authorized repository roots — the user's configured project
+  roots; the composition's `janitorScanRoots` seam overrides) plus a bounded,
+  read-only search of the home folder (`searchRoots`): at most four levels
+  deep, 40,000 directory entries, 400 repositories and 3 seconds, never
+  following symlinks and never entering a checkout. A directory holding a
+  `.git` directory is a repository; a linked worktree's `.git` pointer file
+  (`gitdir: <main>/.git/worktrees/<name>`) contributes its main repository,
+  so worktrees whose primary lives outside the search still surface. The
+  search skips `Library`, `Applications`, `Desktop`, `Documents`, `Downloads`,
+  `Movies`, `Music`, `Pictures`, `Public` and hidden folders (except
+  `.worktrees`, `.claude`, `.codex`, `.cursor` and `.conductor`): macOS gates
+  several behind a consent prompt the user never asked for. A repository the
+  user keeps there is still reached through the project roots they added.
+  `git worktree list` runs six at a time within a 10 second budget. The scan
+  reply's `discovery` reports the repositories listed and whether any bound
+  stopped the search. The primary checkout, every Adea-registered root, and a
+  locked worktree are never candidates, and neither is a path that is the
+  home, an ancestor of it, under `~/Library`, or in the Trash. Every other
+  unregistered worktree is a candidate: Git's `prunable` reason (a registry
+  entry whose directory is gone) offers `prune`, and a healthy directory
+  offers `trash`, listed only when `lstat` proves a real directory carrying
+  a `.git` pointer file at scan time, and disposed through the same
+  identity-re-proved move to Trash as the junk roots. The Trash name is
+  `<repository>-<folder>`, never the branch label.
+- A healthy worktree's safe preview rides the measure: `git status
+  --porcelain` (`changes`: `clean`, `uncommitted`, or `unknown` when git
+  failed or timed out — never `clean` by default) and `git rev-list --count
+  HEAD --not --remotes` (`unpushedCommits`), both fixed-argv, read-only and
+  bounded to four seconds. The sheet shows them on the row and the plan
+  confirmation names every worktree that holds unsaved work or commits no
+  remote has; the Trash move keeps the checkout intact and the branch stays
+  in its repository, so the preview informs rather than blocks. One plan names
+  at most 100 items.
 - The whole authority composes on macOS only; elsewhere every janitor command
   fails closed with `capability_unavailable`.
 
@@ -7670,11 +7711,17 @@ management and all resource settings live in this one sheet
   read-only retained-data breakdown. The tab trigger carries a badge: the
   measured total once storage has been measured, the worktree count before.
   read-only retained-data breakdown.
-- **Junk & leftovers tab:** the machine-wide janitor's sections (Derived
-  Data, Caches, Logs, Git worktrees, Trash) with per-item size and modified
-  time as the bounded measure lands, per-item selection, a plan confirmation
-  that names every path, its disposal, and the total size, and the same
-  section show-more window as the server lists.
+- **Junk & leftovers tab:** the machine-wide janitor's sections (Git
+  worktrees first, then Derived Data, Xcode archives & device support,
+  Developer tool caches, Caches, Application logs, Old temporary files,
+  Trash) with per-item size and modified time as the bounded measure lands,
+  per-item selection plus a per-section Select all / Clear (capped at 100
+  items), worktree rows titled `repository · branch` with Uncommitted
+  changes / N unpushed commits / Clean badges, a plan confirmation that names
+  every path, its disposal, the total size and a warning for every worktree
+  holding unsaved work, a note of how many repositories the search looked
+  through (and whether it stopped early), and the same section show-more
+  window as the server lists.
 - **Agents & usage tab:** the provider usage cards.
 - **Drill-in views:** server details (memory and CPU history charts with a
   time axis, the memory chart with a dashed line at `alerts.residentBytesAbove`

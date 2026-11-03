@@ -9,7 +9,7 @@
 // recoverable items into the user's Trash, and reports one typed outcome per
 // item — skipped or failed items never fail the whole run silently, and a
 // changed identity is never disposed.
-import { lstatSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { closeSync, lstatSync, openSync, readdirSync, readSync, renameSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -19,11 +19,16 @@ import type {
   JanitorMeasurePage,
   JanitorPlan,
   JanitorScanReport,
+  JanitorWorktreeChanges,
   Scope,
 } from '../../../../../../packages/types/src/dev-runtime'
 
+import { runGit } from '../worktrees/git-run'
 import {
+  basenameOf,
+  discoverRepositoryRoots,
   identityMatches,
+  janitorExtraRoots,
   janitorItemId,
   janitorPathLabel,
   janitorPlanDigest,
@@ -33,6 +38,7 @@ import {
   modifiedAtOf,
   parseWorktreePorcelain,
   trashDestinationName,
+  worktreePathAllowed,
   type JanitorFs,
   type JanitorScanEntry,
   type JanitorSectionKind,
@@ -43,8 +49,63 @@ const MEASURE_ITEM_BUDGET_MS = 2_000
 const MEASURE_GLOBAL_BUDGET_MS = 6_000
 const MEASURE_MAX_ENTRIES = 200_000
 const MEASURE_MAX_DEPTH = 12
-const MAX_ITEMS = 2048
 const PLAN_TTL_MS = 10 * 60_000
+/** The most items one plan names (the reply decoder's bound). */
+const JANITOR_MAX_PLAN_ITEMS = 100
+/** Per-section list bounds; their sum stays under the scan reply's 2048. */
+const SECTION_MAX_ITEMS: Readonly<Record<JanitorSectionKind, number>> = {
+  derived_data: 150,
+  xcode: 150,
+  dev_cache: 150,
+  cache: 400,
+  logs: 150,
+  temp: 150,
+  trash: 150,
+  worktree: 600,
+}
+/** Home-wide repository search bounds. */
+const SEARCH_MAX_DEPTH = 4
+const SEARCH_MAX_ENTRIES = 40_000
+const SEARCH_MAX_REPOSITORIES = 400
+const SEARCH_BUDGET_MS = 3_000
+/** `git worktree list` fan-out across the discovered repositories. */
+const LIST_CONCURRENCY = 6
+const LIST_BUDGET_MS = 10_000
+const FACTS_CONCURRENCY = 6
+const POINTER_READ_BYTES = 1024
+
+export type JanitorWorktreeFacts = Readonly<{
+  changes: JanitorWorktreeChanges
+  unpushedCommits?: number
+}>
+
+/** Fixed-argv, bounded, read-only: whether the checkout holds uncommitted work
+ * (tracked changes or untracked files) and how many commits on its HEAD no
+ * remote-tracking ref has. A git failure or timeout reads as `unknown` /
+ * absent, never as clean. */
+export async function readJanitorWorktreeFacts(path: string): Promise<JanitorWorktreeFacts> {
+  const [status, ahead] = await Promise.all([
+    runGit(['status', '--porcelain=v1', '--untracked-files=normal'], {
+      cwd: path,
+      timeoutMs: 4_000,
+    }).catch(() => undefined),
+    runGit(['rev-list', '--count', 'HEAD', '--not', '--remotes'], {
+      cwd: path,
+      timeoutMs: 4_000,
+    }).catch(() => undefined),
+  ])
+  const changes: JanitorWorktreeChanges =
+    status === undefined || status.exitCode !== 0
+      ? 'unknown'
+      : status.stdout.trim().length > 0
+        ? 'uncommitted'
+        : 'clean'
+  const count = ahead && ahead.exitCode === 0 ? Number.parseInt(ahead.stdout.trim(), 10) : NaN
+  return {
+    changes,
+    ...(Number.isSafeInteger(count) && count >= 0 ? { unpushedCommits: count } : {}),
+  }
+}
 
 type JanitorError = Readonly<{ code: string; message: string; retryable?: boolean }>
 
@@ -65,7 +126,18 @@ export type CreateJanitorAuthorityInput = Readonly<{
   /** The configured scan roots; the composition defaults these to the
    * register's authorized repository roots. */
   scanRoots(): readonly string[]
+  /** Folders searched (bounded, read-only) for repositories beyond the scan
+   * roots, so worktrees Adea never created still surface. Absent searches
+   * nothing; the composition passes the home. */
+  searchRoots?(): readonly string[]
+  /** Fixed-argv reads of one worktree's uncommitted work and unpushed
+   * commits (`status --porcelain`, `rev-list --count HEAD --not --remotes`).
+   * Absent leaves the facts unread. */
+  gitWorktreeFacts?(path: string): Promise<JanitorWorktreeFacts>
   home?: string
+  /** The shared temp root whose stale entries are offered; defaults to
+   * `/private/tmp`. */
+  tmpRoot?: string
   fs?: JanitorFs
   now?: () => number
   randomId?: () => string
@@ -77,6 +149,9 @@ type CachedItem = Readonly<{
   bytes: number | undefined
   itemState: 'discovered' | 'measuring' | 'measured' | 'stale' | 'unreadable'
   measuredAt: number | undefined
+  /** A worktree's read changes/unpushed facts, filled lazily with the size. */
+  facts?: JanitorWorktreeFacts
+  factsAt?: number
   /** The repository root a prune item belongs to. */
   repoRoot?: string
 }>
@@ -116,6 +191,19 @@ const nodeJanitorFs: JanitorFs = {
   removeRecursive(path) {
     rmSync(path, { recursive: true, force: false })
   },
+  readText(path) {
+    let descriptor: number | undefined
+    try {
+      descriptor = openSync(path, 'r')
+      const buffer = Buffer.alloc(POINTER_READ_BYTES)
+      const read = readSync(descriptor, buffer, 0, POINTER_READ_BYTES, 0)
+      return buffer.subarray(0, read).toString('utf8')
+    } catch {
+      return undefined
+    } finally {
+      if (descriptor !== undefined) closeSync(descriptor)
+    }
+  },
 }
 
 export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
@@ -154,6 +242,20 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
 
   function toItem(cached: CachedItem): JanitorItem {
     const { entry } = cached
+    const worktree =
+      entry.worktree === undefined
+        ? undefined
+        : {
+            ...entry.worktree,
+            ...(cached.facts !== undefined
+              ? {
+                  changes: cached.facts.changes,
+                  ...(cached.facts.unpushedCommits !== undefined
+                    ? { unpushedCommits: cached.facts.unpushedCommits }
+                    : {}),
+                }
+              : {}),
+          }
     return {
       id: entry.id,
       section: entry.section,
@@ -163,18 +265,54 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
       state: cached.itemState,
       ...(entry.modifiedAt !== undefined ? { modifiedAt: entry.modifiedAt } : {}),
       disposal: entry.disposal,
-      ...(entry.worktree !== undefined ? { worktree: entry.worktree } : {}),
+      ...(worktree !== undefined ? { worktree } : {}),
       observedAt: new Date(now()).toISOString(),
     }
   }
 
   async function scan(): Promise<JanitorScanReport> {
     const next = new Map<string, CachedItem>()
+    const counts = new Map<JanitorSectionKind, number>()
+    let truncated = false
 
-    // The four well-known junk roots: first-level entries only, symlinks and
+    /** Admits one item, bounded per section; a full section reports
+     * truncation instead of silently dropping the rest. */
+    function admit(entry: JanitorScanEntry, repoRoot?: string): void {
+      const count = counts.get(entry.section) ?? 0
+      if (count >= SECTION_MAX_ITEMS[entry.section]) {
+        truncated = true
+        return
+      }
+      if (next.has(entry.id)) return
+      counts.set(entry.section, count + 1)
+      next.set(entry.id, toCached(entry, repoRoot))
+    }
+
+    function junkEntry(
+      section: JanitorSectionKind,
+      path: string,
+      label: string,
+      presented: NonNullable<ReturnType<JanitorFs['lstat']>>
+    ): JanitorScanEntry {
+      const modifiedAt = modifiedAtOf(presented.mtimeMs, now)
+      return {
+        id: janitorItemId(path),
+        section,
+        canonicalPath: path,
+        pathLabel: janitorPathLabel(home, path),
+        label,
+        disposal: section === 'trash' ? 'trash_empty' : 'trash',
+        identity: presented.identity,
+        ...(modifiedAt ? { modifiedAt } : {}),
+        isDirectory: presented.isDirectory,
+        worktree: undefined,
+      }
+    }
+
+    // The four primary junk roots: first-level entries only, symlinks and
     // non-directories skipped except in the Trash, where files are junk too.
     for (const [section, root] of Object.entries(sectionRoots) as readonly [
-      Exclude<JanitorSectionKind, 'worktree'>,
+      Exclude<JanitorSectionKind, 'worktree' | 'xcode' | 'dev_cache' | 'temp'>,
       string,
     ][]) {
       const rootEntry = fs.lstat(root)
@@ -185,78 +323,147 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
       } catch {
         continue
       }
-      for (const name of names.slice(0, MAX_ITEMS)) {
+      for (const name of names) {
         if (name.startsWith('.adea-')) continue // Adea's own quarantine trash.
         const path = join(root, name)
         const presented = fs.lstat(path)
         if (!presented || presented.isSymbolicLink) continue
-        const isDir = presented.isDirectory
-        if (!isDir && section !== 'trash') continue
-        const entry: JanitorScanEntry = {
-          id: janitorItemId(path),
-          section,
-          canonicalPath: path,
-          pathLabel: janitorPathLabel(home, path),
-          label: name,
-          disposal: section === 'trash' ? 'trash_empty' : 'trash',
-          identity: presented.identity,
-          ...(modifiedAtOf(presented.mtimeMs, now)
-            ? { modifiedAt: modifiedAtOf(presented.mtimeMs, now) }
-            : {}),
-          isDirectory: isDir,
-          worktree: undefined,
-        }
-        next.set(entry.id, toCached(entry))
+        if (!presented.isDirectory && section !== 'trash') continue
+        admit(junkEntry(section, path, name, presented))
       }
     }
 
-    // Worktree discovery under the configured scan roots (a repository root
-    // contributes its unregistered worktrees; everything else is silent).
-    for (const root of input.scanRoots()) {
-      if (!input.gitWorktreeList) break
-      let stdout: string
-      try {
-        stdout = await input.gitWorktreeList(root)
-      } catch {
-        continue // A non-repository root contributes no worktree items.
+    // The fixed developer-tool, Xcode, and shared-temp locations.
+    for (const extra of janitorExtraRoots(home, input.tmpRoot)) {
+      const rootEntry = fs.lstat(extra.root)
+      if (!rootEntry || rootEntry.isSymbolicLink || !rootEntry.isDirectory) continue
+      if (extra.mode === 'self') {
+        admit(junkEntry(extra.section, extra.root, extra.label, rootEntry))
+        continue
       }
-      const candidates = janitorWorktreeCandidates({
-        entries: parseWorktreePorcelain(stdout),
-        root,
-        registeredRoots: input.registeredRoots(),
-        home,
-      })
-      for (const candidate of candidates) {
-        const presented = fs.lstat(candidate.canonicalPath)
-        // A healthy unregistered worktree is a move-to-Trash candidate: the
-        // directory must exist for the list to show it. Git's prunable
-        // entries are the opposite — their registry line is the junk.
-        if (candidate.disposal === 'trash' && (!presented || presented.isSymbolicLink)) continue
-        const entry: JanitorScanEntry = {
-          id: janitorItemId(candidate.canonicalPath),
-          section: 'worktree',
-          canonicalPath: candidate.canonicalPath,
-          pathLabel: candidate.pathLabel,
-          label: candidate.label,
-          disposal: candidate.disposal,
-          ...(presented
-            ? {
-                identity: presented.identity,
-                ...(modifiedAtOf(presented.mtimeMs, now)
-                  ? { modifiedAt: modifiedAtOf(presented.mtimeMs, now) }
-                  : {}),
-              }
-            : { identity: { device: 'missing', inode: 'missing' } }),
-          isDirectory: presented?.isDirectory ?? false,
-          worktree: {
-            registered: false,
-            ...(candidate.branchLabel !== undefined ? { branchLabel: candidate.branchLabel } : {}),
-            ...(candidate.prunableReason !== undefined
-              ? { prunableReason: candidate.prunableReason }
-              : {}),
+      let names: readonly string[]
+      try {
+        names = fs.readdir(extra.root)
+      } catch {
+        continue
+      }
+      for (const name of names) {
+        if (name.startsWith('.adea-')) continue
+        if (extra.skipPrefixes?.some((prefix) => name.startsWith(prefix))) continue
+        const path = join(extra.root, name)
+        const presented = fs.lstat(path)
+        if (!presented || presented.isSymbolicLink) continue
+        if (!presented.isDirectory && extra.section !== 'temp') continue
+        if (extra.minAgeMs !== undefined && now() - presented.mtimeMs < extra.minAgeMs) continue
+        admit(
+          junkEntry(
+            extra.section,
+            path,
+            extra.section === 'temp' ? name : `${extra.label} · ${name}`,
+            presented
+          )
+        )
+      }
+    }
+
+    // Worktree discovery. Repositories come from the configured scan roots
+    // plus a bounded read-only search of the home, so a worktree surfaces
+    // wherever it lives and whoever made it; each repository then lists its
+    // own worktrees through fixed-argv git (the primary checkout, Adea's
+    // registered roots, and locked worktrees are never candidates).
+    let repositoriesChecked = 0
+    let searched = false
+    if (input.gitWorktreeList) {
+      const repositories = new Set(input.scanRoots())
+      if (input.searchRoots) {
+        searched = true
+        const discovered = discoverRepositoryRoots(
+          fs,
+          home,
+          input.searchRoots(),
+          {
+            maxDepth: SEARCH_MAX_DEPTH,
+            maxEntries: SEARCH_MAX_ENTRIES,
+            maxRepositories: SEARCH_MAX_REPOSITORIES,
+            deadlineMs: now() + SEARCH_BUDGET_MS,
           },
+          now
+        )
+        if (discovered.truncated) truncated = true
+        for (const root of discovered.repositories) repositories.add(root)
+      }
+      const roots = [...repositories].toSorted()
+      const listings = new Map<string, string>()
+      const listDeadline = now() + LIST_BUDGET_MS
+      let cursor = 0
+      await Promise.all(
+        Array.from({ length: Math.min(LIST_CONCURRENCY, roots.length) }, async () => {
+          while (cursor < roots.length) {
+            if (now() > listDeadline) {
+              truncated = true
+              return
+            }
+            const root = roots[cursor] as string
+            cursor += 1
+            try {
+              listings.set(
+                root,
+                await (input.gitWorktreeList as (r: string) => Promise<string>)(root)
+              )
+            } catch {
+              // A non-repository root contributes no worktree items.
+            }
+          }
+        })
+      )
+      repositoriesChecked = listings.size
+      const registered = input.registeredRoots()
+      for (const root of roots) {
+        const stdout = listings.get(root)
+        if (stdout === undefined) continue
+        const candidates = janitorWorktreeCandidates({
+          entries: parseWorktreePorcelain(stdout),
+          root,
+          registeredRoots: registered,
+          home,
+        })
+        for (const candidate of candidates) {
+          if (!worktreePathAllowed(home, candidate.canonicalPath)) continue
+          const presented = fs.lstat(candidate.canonicalPath)
+          if (candidate.disposal === 'trash') {
+            // A healthy unregistered worktree is a move-to-Trash candidate:
+            // a real directory carrying a `.git` pointer file. Anything else
+            // Git happens to list is not offered.
+            if (!presented || presented.isSymbolicLink || !presented.isDirectory) continue
+            const pointer = fs.lstat(`${candidate.canonicalPath}/.git`)
+            if (!pointer || pointer.isSymbolicLink || !pointer.isFile) continue
+          }
+          const modifiedAt = presented ? modifiedAtOf(presented.mtimeMs, now) : undefined
+          admit(
+            {
+              id: janitorItemId(candidate.canonicalPath),
+              section: 'worktree',
+              canonicalPath: candidate.canonicalPath,
+              pathLabel: candidate.pathLabel,
+              label: candidate.label,
+              disposal: candidate.disposal,
+              identity: presented?.identity ?? { device: 'missing', inode: 'missing' },
+              ...(modifiedAt ? { modifiedAt } : {}),
+              isDirectory: presented?.isDirectory ?? false,
+              worktree: {
+                registered: false,
+                repoLabel: candidate.repoLabel,
+                ...(candidate.branchLabel !== undefined
+                  ? { branchLabel: candidate.branchLabel }
+                  : {}),
+                ...(candidate.prunableReason !== undefined
+                  ? { prunableReason: candidate.prunableReason }
+                  : {}),
+              },
+            },
+            root
+          )
         }
-        next.set(entry.id, toCached(entry, root))
       }
     }
 
@@ -265,13 +472,16 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     return {
       items: [...items.values()].map(toItem),
       observationGeneration,
+      ...(searched || repositoriesChecked > 0
+        ? { discovery: { repositoriesChecked, truncated } }
+        : {}),
       observedAt: new Date(now()).toISOString(),
     }
   }
 
   async function measure(ids: readonly string[]): Promise<JanitorMeasurePage> {
     const deadline = now() + MEASURE_GLOBAL_BUDGET_MS
-    const measured: JanitorItem[] = []
+    const touched = new Set<string>()
     for (const id of ids) {
       const cached = items.get(id)
       if (!cached) continue // Unknown ids read as absent, never as zero.
@@ -280,7 +490,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
         cached.measuredAt !== undefined &&
         now() - cached.measuredAt < MEASURE_FRESH_MS
       ) {
-        measured.push(toItem(cached))
+        touched.add(id)
         continue
       }
       if (now() > deadline) break
@@ -308,8 +518,48 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
         updated = { ...cached, bytes: undefined, itemState: 'unreadable', measuredAt: now() }
       }
       items = new Map(items).set(id, updated)
-      measured.push(toItem(updated))
+      touched.add(id)
     }
+
+    // A worktree's uncommitted work and unpushed commits ride the same pass:
+    // read lazily and bounded, so the confirmation can name what a Trash move
+    // would carry away. A read that fails or runs out of time is `unknown`,
+    // never `clean`.
+    const readFacts = input.gitWorktreeFacts
+    if (readFacts) {
+      const wanted = ids.filter((id) => {
+        const cached = items.get(id)
+        return (
+          cached !== undefined &&
+          cached.entry.section === 'worktree' &&
+          cached.entry.disposal === 'trash' &&
+          (cached.factsAt === undefined || now() - cached.factsAt >= MEASURE_FRESH_MS)
+        )
+      })
+      let cursor = 0
+      await Promise.all(
+        Array.from({ length: Math.min(FACTS_CONCURRENCY, wanted.length) }, async () => {
+          while (cursor < wanted.length) {
+            if (now() > deadline) return
+            const id = wanted[cursor] as string
+            cursor += 1
+            const cached = items.get(id)
+            if (!cached) continue
+            let facts: JanitorWorktreeFacts
+            try {
+              facts = await readFacts(cached.entry.canonicalPath)
+            } catch {
+              facts = { changes: 'unknown' }
+            }
+            items = new Map(items).set(id, { ...cached, facts, factsAt: now() })
+            touched.add(id)
+          }
+        })
+      )
+    }
+    const measured = [...new Set(ids)]
+      .filter((id) => touched.has(id))
+      .map((id) => toItem(items.get(id) as CachedItem))
     return { items: measured, observedAt: new Date(now()).toISOString() }
   }
 
@@ -329,6 +579,9 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
       planned.push(cached)
     }
     if (planned.length === 0) throw janitorError('invalid_state', 'plan at least one item')
+    if (planned.length > JANITOR_MAX_PLAN_ITEMS) {
+      throw janitorError('invalid_state', `plan at most ${JANITOR_MAX_PLAN_ITEMS} items at once`)
+    }
     const digest = janitorPlanDigest(
       planned.map((cached) => ({
         id: cached.entry.id,
@@ -458,7 +711,7 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     } catch {
       return { itemId: entry.id, outcome: 'failed', detail: 'the Trash is unavailable' }
     }
-    const destination = join(trashRoot, trashDestinationName(existing, entry.label))
+    const destination = join(trashRoot, trashDestinationName(existing, trashBaseName(entry)))
     try {
       fs.rename(entry.canonicalPath, destination)
     } catch (error) {
@@ -473,10 +726,52 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     if (!identityMatches(moved, entry.identity, entry.isDirectory)) {
       return { itemId: entry.id, outcome: 'failed', detail: 'the moved entry changed identity' }
     }
+    const where = janitorPathLabel(home, destination)
+    const registry =
+      entry.section === 'worktree' ? await unregisterTrashedWorktree(cached) : undefined
     return {
       itemId: entry.id,
       outcome: 'trashed',
-      detail: janitorPathLabel(home, destination),
+      detail: registry !== undefined ? `${where} · ${registry}` : where,
+    }
+  }
+
+  /** The Trash name: the entry's own name, except a worktree, whose branch
+   * label can hold slashes and repeats across repositories; it is named after
+   * its repository and folder instead. */
+  function trashBaseName(entry: JanitorScanEntry): string {
+    if (entry.section !== 'worktree') return entry.label.replaceAll('/', '-')
+    const base = basenameOf(entry.canonicalPath)
+    const repo = entry.worktree?.repoLabel
+    if (repo === undefined) return base
+    if (base === repo) {
+      const parent = basenameOf(entry.canonicalPath.slice(0, entry.canonicalPath.lastIndexOf('/')))
+      return `${parent}-${base}`
+    }
+    return base.startsWith(repo) ? base : `${repo}-${base}`
+  }
+
+  /** After a worktree directory moved to the Trash, Git still lists it as a
+   * stale registry entry. Unregister it only when it is the SOLE stale entry
+   * of its repository, so a prune can never also drop another worktree whose
+   * directory is merely offline (an unmounted volume); otherwise leave the
+   * entry for its own explicit prune item. */
+  async function unregisterTrashedWorktree(cached: CachedItem): Promise<string | undefined> {
+    if (!cached.repoRoot || !input.gitWorktreeList || !input.gitWorktreePrune) return undefined
+    try {
+      const listed = parseWorktreePorcelain(await input.gitWorktreeList(cached.repoRoot))
+      const stale = listed.filter(
+        (candidate, index) =>
+          index > 0 && !candidate.bare && !candidate.locked && candidate.prunable !== undefined
+      )
+      if (!stale.some((candidate) => candidate.path === cached.entry.canonicalPath)) {
+        return undefined
+      }
+      if (stale.length > 1) return 'other stale Git entries remain; prune them separately'
+      await input.gitWorktreePrune(cached.repoRoot)
+      return 'unregistered from Git'
+    } catch {
+      return 'Git still lists it; prune it separately'
     }
   }
 
