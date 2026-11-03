@@ -165,3 +165,21 @@ test('no account: search finds the conversation by name and its messages by text
   await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible()
   expect(errors).toEqual([])
 })
+
+test('no account: delegate to a child and read its conclusion in the conversation', async ({
+  page,
+}) => {
+  const errors = await openAgentViewLocal(page)
+  await openOctyConversation(page)
+  await sendAndStart(page, 'please delegate the ferry research')
+  const threads = page.getByRole('complementary', { name: 'Threads' })
+  await expect(
+    threads.getByRole('region', { name: 'Lead thread' }).getByText('completed', { exact: true })
+  ).toBeVisible({ timeout: 90_000 })
+  // The child ran on this machine and its conclusion is delivered to the conversation.
+  await expect(page.getByText('Local child conclusion: ferries run twice a day.')).toBeVisible({
+    timeout: 60_000,
+  })
+  await expect(page.locator('body')).not.toContainText(/sign in again|signed out|session expired/i)
+  expect(errors).toEqual([])
+})

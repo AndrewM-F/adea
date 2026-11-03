@@ -164,6 +164,11 @@ function leadAdmission(turn: ReturnType<LocalAgentStore['leadTurn']>) {
     : {}
 }
 
+/** A lead turn state that no later status read changes. */
+function isSettledTurnState(state: unknown): boolean {
+  return state === 'completed' || state === 'failed' || state === 'cancelled'
+}
+
 export function createLocalAgent(options: LocalAgentOptions) {
   const { store } = options
   const projectConversations = createProjectConversations(store)
@@ -536,6 +541,38 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return published
   }
 
+  /**
+   * A child that finished on this machine joins the conversation the first time the Agent view
+   * observes it, so nothing else has to ask for it. A failed delivery is retried by the next read.
+   */
+  async function deliverFinishedChildren(
+    turn: NonNullable<ReturnType<LocalAgentStore['leadTurn']>>,
+    status: Json,
+    observations: ReturnType<typeof childrenOf>
+  ): Promise<void> {
+    if (observations.availability !== 'available') return
+    const undelivered = observations.children.some((child) => {
+      if (!isRecord(child) || typeof child.delegationId !== 'string') return false
+      const outcome = isRecord(child.outcome) ? child.outcome : undefined
+      return (
+        isRecord(outcome?.publication) &&
+        outcome.publication.status === 'published' &&
+        !store.messageByKey(turn.channelId, `lead-child:${turn.intentId}:${child.delegationId}`)
+      )
+    })
+    if (!undelivered) return
+    try {
+      await (
+        await turns()
+      ).publishChildren(
+        turn.intentId,
+        status as Parameters<ReturnType<typeof createRelayLeadTurn>['publishChildren']>[1]
+      )
+    } catch {
+      // The observation is still true; the next read delivers the child.
+    }
+  }
+
   /** Applies one step's answers to the turn, the way the hosted record does for a signed-in session. */
   async function recordStep(intentId: string, step: string, body: unknown) {
     const turn = store.leadTurn(intentId)
@@ -585,8 +622,11 @@ export function createLocalAgent(options: LocalAgentOptions) {
             isRecord(body) && typeof body.afterSequence === 'number' ? body.afterSequence : 0
           ),
         }
-      case 'children':
-        return { leadTurn: status, childObservations: childrenOf(answers) }
+      case 'children': {
+        const childObservations = childrenOf(answers)
+        await deliverFinishedChildren(turn, status, childObservations)
+        return { leadTurn: status, childObservations }
+      }
       case 'child-target':
         return {
           leadTurn: status,
@@ -1199,7 +1239,23 @@ export function createLocalAgent(options: LocalAgentOptions) {
       if (method === 'queued') return false
       const driver = (await turns()) as unknown as Record<string, (...input: unknown[]) => unknown>
       if (typeof driver[method] !== 'function') throw new Refusal(400, 'invalid_request')
-      return driver[method]!(...args)
+      // A child that finished joins the conversation before the lead's own answer where it can (the
+      // answer is what makes the Agent view reload the timeline), and otherwise right after it.
+      const [intentId, current] = args
+      const deliver = () =>
+        typeof intentId === 'string' && isRecord(current)
+          ? Promise.resolve(driver['publishChildren']!(intentId, current)).catch(() => undefined)
+          : Promise.resolve()
+      if (method !== 'status' || !isRecord(current) || isSettledTurnState(current.state))
+        return driver[method]!(...args)
+      await deliver()
+      const result = await driver[method]!(...args)
+      if (isRecord(result) && isRecord(result.leadTurn) && result.leadTurn.state === 'completed') {
+        await Promise.resolve(driver['publishChildren']!(intentId, result.leadTurn)).catch(
+          () => undefined
+        )
+      }
+      return result
     }
     if (area === 'events') {
       const host = await session()

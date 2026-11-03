@@ -1,7 +1,13 @@
 // A scripted model provider for tests that run the real Pi host: the host's own fetch answers
 // OpenAI's model list and one streamed response, and refuses every other non-loopback request. A
-// prompt that says "ask me" makes the first response an ask_user call; any other prompt is
-// answered with a fixed sentence. Nothing here is a real endpoint or credential.
+// prompt that says "ask me" makes the first response an ask_user call; one that says "delegate"
+// makes it a delegate_child call whose objective is CHILD_OBJECTIVE, and the child's own turn (whose
+// prompt is that objective) concludes with CHILD_CONCLUSION; any other prompt is answered with a
+// fixed sentence. Nothing here is a real endpoint or credential.
+export const CHILD_OBJECTIVE = 'Summarise the Culebra ferry timetable'
+export const CHILD_CONCLUSION = 'Local child conclusion: ferries run twice a day.'
+export const LEAD_ANSWER = 'Local durable answer from the device Pi host.'
+
 /** Runs before the host: answers OpenAI's model list and one streamed response, nothing else. */
 export function fakeModelProviderSource(apiKey: string): string {
   return `
@@ -19,10 +25,13 @@ globalThis.fetch = async (url, options) => {
     globalThis.__sends ??= new Map()
     const sends = (globalThis.__sends.get(prompt) ?? 0) + 1
     globalThis.__sends.set(prompt, sends)
-    const call = sends > 1 ? undefined : /ask me/.test(prompt)
+    const child = prompt === ${JSON.stringify(CHILD_OBJECTIVE)}
+    const call = child || sends > 1 ? undefined
+      : /delegate/.test(prompt) ? { name: 'delegate_child', arguments: { objective: ${JSON.stringify(CHILD_OBJECTIVE)} } }
+      : /ask me/.test(prompt)
       ? { name: 'ask_user', arguments: { questions: [{ id: 'island', prompt: 'Which island?', options: [{ id: 'culebra', label: 'Culebra' }, { id: 'vieques', label: 'Vieques' }] }] } }
       : undefined
-    const text = 'Local durable answer from the device Pi host.\\n'
+    const text = child ? ${JSON.stringify(CHILD_CONCLUSION)} + '\\n' : ${JSON.stringify(LEAD_ANSWER)} + '\\n'
     const item = call
       ? { type: 'function_call', id: 'fc_live', status: 'completed', name: call.name, call_id: 'call_live', arguments: JSON.stringify(call.arguments) }
       : { type: 'message', id: 'msg_live', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }

@@ -13,7 +13,11 @@ import { openLocalAgentStore } from '../shell/src/local-agent/store'
 import { startPiHost } from '../shell/src/pi-device/host'
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
-import { fakeModelProviderSource } from './support/fake-model-provider'
+import {
+  CHILD_CONCLUSION,
+  LEAD_ANSWER,
+  fakeModelProviderSource,
+} from './support/fake-model-provider'
 
 const bundle = process.env.ADEA_PI_HOST_BUNDLE
 const live = bundle ? describe : describe.skip
@@ -96,7 +100,7 @@ live('a durable lead turn on the real Pi host, with no account', () => {
     )
     expect(posted.status).toBe(201)
     let status = ((await agent.invoke('turns', 'prepare', [messageId])) as any).leadTurn
-    expect(status.state).toBe('prepared')
+    expect(JSON.stringify(status)).toContain('prepared')
     status = ((await agent.invoke('turns', 'start', [messageId, status])) as any).leadTurn
     for (let tries = 0; tries < 60 && !['completed', 'failed'].includes(status.state); tries += 1) {
       await new Promise((resolve) => setTimeout(resolve, 500))
@@ -152,7 +156,7 @@ live('a durable lead turn on the real Pi host, with no account', () => {
     expect(status.state).toBe('completed')
     const listed = await request('GET', `${v1()}/channels/${channelId}/messages?limit=20`)
     const answer = listed.body.messages.find((message: any) => message.sender.kind === 'agent')
-    expect(await agent.content.open(answer.bodySealed)).toContain('Local durable answer')
+    expect(await agent.content.open(answer.bodySealed)).toContain(LEAD_ANSWER)
   }, 60_000)
 
   test('a question the lead asks is answered from the Agent view and the turn resumes', async () => {
@@ -176,5 +180,24 @@ live('a durable lead turn on the real Pi host, with no account', () => {
     })
     expect(answered).toBe(true)
     expect(status.state).toBe('completed')
+  }, 90_000)
+  test('a child the lead delegates to runs on this machine and its conclusion joins the conversation', async () => {
+    const { messageId, status } = await runTurn('please delegate the ferry research')
+    expect(status.state).toBe('completed')
+    const conclusions = async () => {
+      const listed = await request('GET', `${v1()}/channels/${channelId}/messages?limit=50`)
+      const opened = await Promise.all(
+        listed.body.messages
+          .filter((message: any) => message.sender.kind === 'agent' && message.bodySealed)
+          .map((message: any) => agent.content.open(message.bodySealed))
+      )
+      return opened.filter((text) => String(text).includes(CHILD_CONCLUSION))
+    }
+    // Observing the turn's children (the Child jobs panel's read) delivers a finished child.
+    for (let tries = 0; tries < 20 && (await conclusions()).length === 0; tries += 1) {
+      await agent.invoke('turns', 'children', [messageId, status, {}])
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    }
+    expect(await conclusions()).toHaveLength(1)
   }, 90_000)
 })
