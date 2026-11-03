@@ -108,8 +108,14 @@ function Harness() {
           diagnostics: [],
         }
         break
-      case 'dev.github.repositories':
-        value = [
+      case 'dev.github.repositories': {
+        // The account's repositories span its own, collaborator, and
+        // organization-member repositories; the host returns all of them
+        // newest first. `window.githubRepositories = []` models an account
+        // with none.
+        const override = (window as unknown as { githubRepositories?: unknown[] })
+          .githubRepositories
+        value = override ?? [
           {
             nameWithOwner: 'fixture/repository',
             url: 'https://github.com/fixture/repository',
@@ -117,8 +123,16 @@ function Harness() {
             updatedAt: '2026-10-07T00:00:00Z',
             isFork: false,
           },
+          {
+            nameWithOwner: 'fixture-org/platform',
+            url: 'https://github.com/fixture-org/platform',
+            visibility: 'private',
+            updatedAt: '2026-10-08T00:00:00Z',
+            isFork: false,
+          },
         ]
         break
+      }
       case 'dev.project.clone':
         setCloneBodies((current) => [...current, command.body as Record<string, unknown>])
         value = { id: command.body.projectId }

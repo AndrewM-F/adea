@@ -486,7 +486,7 @@ export type GitHubRepository = Readonly<{
 
 /** One repository of the authenticated gh account: the bounded import-source
  *  list behind `dev.github.repositories`. A host-neutral summary decoded from
- *  the `gh repo list` JSON — it names a remote to clone, never a local
+ *  the viewer's affiliated-repositories GraphQL reply — it names a remote to clone, never a local
  *  registration, and carries no credential material. */
 export type GitHubRepositorySummary = Readonly<{
   nameWithOwner: string

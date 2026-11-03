@@ -77,7 +77,7 @@ const ACCOUNT_JSON = JSON.stringify({
   html_url: 'https://github.com/octocat',
 })
 
-const REPO_LIST_JSON = JSON.stringify([
+const REPO_NODES = [
   {
     nameWithOwner: 'acme/widgets',
     url: 'https://github.com/acme/widgets',
@@ -92,7 +92,20 @@ const REPO_LIST_JSON = JSON.stringify([
     updatedAt: '2026-08-01T10:00:00Z',
     isFork: true,
   },
-])
+]
+
+/** gh's `api graphql` reply for the viewer's affiliated repositories. */
+function viewerRepositoriesJson(
+  nodes: readonly unknown[],
+  pageInfo: { hasNextPage: boolean; endCursor: string | null } = {
+    hasNextPage: false,
+    endCursor: null,
+  }
+): string {
+  return JSON.stringify({ data: { viewer: { repositories: { nodes, pageInfo } } } })
+}
+
+const REPO_LIST_JSON = viewerRepositoriesJson(REPO_NODES)
 
 const REPO_JSON = JSON.stringify({
   id: 1001,
@@ -383,11 +396,11 @@ describe('github remote provider', () => {
     })
   })
 
-  test('repository listing maps gh repo list output and answers typed failures', async () => {
+  test('repository listing maps the viewer repositories and answers typed failures', async () => {
     const fixture = makeFixture()
     fixtures.push(fixture)
-    const { runner, calls } = ghFixture((_path, args) =>
-      args[0] === 'repo' ? { stdout: REPO_LIST_JSON } : { exitCode: 1, stderr: 'unexpected' }
+    const { runner, calls } = ghFixture((path) =>
+      path === 'graphql' ? { stdout: REPO_LIST_JSON } : { exitCode: 1, stderr: 'unexpected' }
     )
     const { authority } = runtimeFor(fixture, runner)
     const channel = handshakeChannel(authority)
@@ -417,17 +430,10 @@ describe('github remote provider', () => {
         observedAt: (reply.value as { observedAt: string }[])[1]!.observedAt,
       },
     ])
-    // One fixed-argv invocation: `gh repo list` with the host flag, the
-    // requested bound, and the exact JSON field set — nothing else.
-    expect(calls[0]).toEqual([
-      'repo',
-      'list',
-      '--hostname',
-      'github.com',
-      '--limit',
-      '50',
-      '--json',
-      'nameWithOwner,url,visibility,updatedAt,isFork',
+    // One fixed-argv `gh api graphql` invocation scoped to the host; the
+    // document and variables travel on stdin, never in argv.
+    expect(calls).toEqual([
+      ['api', 'graphql', '--hostname', 'github.com', '--input', '-', '--method', 'POST'],
     ])
     // The reply decodes through the strict contract decoder.
     devOperationDecoders['dev.github.repositories'].reply({
@@ -440,11 +446,135 @@ describe('github remote provider', () => {
     })
   })
 
+  // Regression: `gh repo list` with no owner only lists repositories the
+  // account personally owns, so an account whose projects live in an
+  // organization saw an empty "From GitHub" list. The read must ask for
+  // owner, collaborator, and organization-member repositories.
+  test('repository listing requests organization and collaborator repositories', async () => {
+    const fixture = makeFixture()
+    fixtures.push(fixture)
+    const stdins: string[] = []
+    const calls: GhCall[] = []
+    const runner: GhRunner = async (args, options) => {
+      calls.push(args)
+      stdins.push(options?.stdin ?? '')
+      return {
+        stdout: viewerRepositoriesJson([
+          {
+            nameWithOwner: 'adea-ai/adea',
+            url: 'https://github.com/adea-ai/adea',
+            visibility: 'PRIVATE',
+            updatedAt: '2026-11-03T10:00:00Z',
+            isFork: false,
+          },
+        ]),
+        stderr: '',
+        exitCode: 0,
+      }
+    }
+    const { authority } = runtimeFor(fixture, runner)
+    const channel = handshakeChannel(authority)
+    const reply = await execute(channel, authority, makeCommand('dev.github.repositories', {}))
+    expect(reply.ok).toBe(true)
+    if (!reply.ok) return
+    expect((reply.value as { nameWithOwner: string }[]).map((r) => r.nameWithOwner)).toEqual([
+      'adea-ai/adea',
+    ])
+    expect(calls[0]?.slice(0, 2)).toEqual(['api', 'graphql'])
+    const request = JSON.parse(stdins[0]!) as { query: string; variables: Record<string, unknown> }
+    expect(request.query).toContain('ORGANIZATION_MEMBER')
+    expect(request.query).toContain('COLLABORATOR')
+    expect(request.query).toMatch(/ownerAffiliations:\s*\[[^\]]*ORGANIZATION_MEMBER/)
+    expect(request.variables).toEqual({ first: 100, after: null })
+  })
+
+  test('repository listing follows the cursor across pages up to the requested bound', async () => {
+    const fixture = makeFixture()
+    fixtures.push(fixture)
+    const node = (n: number) => ({
+      nameWithOwner: `acme/repo-${n}`,
+      url: `https://github.com/acme/repo-${n}`,
+      visibility: 'PUBLIC',
+      updatedAt: '2026-09-01T10:00:00Z',
+      isFork: false,
+    })
+    const variables: Record<string, unknown>[] = []
+    const runner: GhRunner = async (_args, options) => {
+      const request = JSON.parse(options?.stdin ?? '{}') as { variables: Record<string, unknown> }
+      variables.push(request.variables)
+      const second = request.variables.after === 'cursor-1'
+      return {
+        stdout: second
+          ? viewerRepositoriesJson([node(101), node(102)], { hasNextPage: true, endCursor: 'c2' })
+          : viewerRepositoriesJson(
+              Array.from({ length: 100 }, (_, index) => node(index + 1)),
+              { hasNextPage: true, endCursor: 'cursor-1' }
+            ),
+        stderr: '',
+        exitCode: 0,
+      }
+    }
+    const { authority } = runtimeFor(fixture, runner)
+    const channel = handshakeChannel(authority)
+    const reply = await execute(
+      channel,
+      authority,
+      makeCommand('dev.github.repositories', { limit: 102 })
+    )
+    expect(reply.ok).toBe(true)
+    if (!reply.ok) return
+    expect((reply.value as unknown[]).length).toBe(102)
+    expect(variables).toEqual([
+      { first: 100, after: null },
+      { first: 2, after: 'cursor-1' },
+    ])
+  })
+
+  test('repository listing keeps the readable repositories when an organization refuses (SAML)', async () => {
+    const fixture = makeFixture()
+    fixtures.push(fixture)
+    const runner: GhRunner = async () => ({
+      stdout: JSON.stringify({
+        data: {
+          viewer: {
+            repositories: {
+              nodes: REPO_NODES,
+              pageInfo: { hasNextPage: false, endCursor: null },
+            },
+          },
+        },
+        errors: [{ type: 'FORBIDDEN', message: 'Resource protected by organization SAML' }],
+      }),
+      stderr: '',
+      exitCode: 0,
+    })
+    const { authority } = runtimeFor(fixture, runner)
+    const channel = handshakeChannel(authority)
+    const reply = await execute(channel, authority, makeCommand('dev.github.repositories', {}))
+    expect(reply.ok).toBe(true)
+    if (!reply.ok) return
+    expect((reply.value as unknown[]).length).toBe(2)
+  })
+
+  test('repository listing fails closed on a GraphQL error with no data', async () => {
+    const fixture = makeFixture()
+    fixtures.push(fixture)
+    const runner: GhRunner = async () => ({
+      stdout: JSON.stringify({ data: null, errors: [{ message: 'Bad credentials' }] }),
+      stderr: '',
+      exitCode: 0,
+    })
+    const { authority } = runtimeFor(fixture, runner)
+    const channel = handshakeChannel(authority)
+    const reply = await execute(channel, authority, makeCommand('dev.github.repositories', {}))
+    expect(reply.ok).toBe(false)
+  })
+
   test('repository listing surfaces a gh failure as a typed DevError', async () => {
     const fixture = makeFixture()
     fixtures.push(fixture)
-    const { runner } = ghFixture((_path, args) =>
-      args[0] === 'repo'
+    const { runner } = ghFixture((path) =>
+      path === 'graphql'
         ? { exitCode: 4, stderr: 'gh: To get started with GitHub CLI, please run: gh auth login' }
         : { exitCode: 1, stderr: 'unexpected' }
     )

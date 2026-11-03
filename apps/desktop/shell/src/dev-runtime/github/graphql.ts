@@ -190,6 +190,24 @@ export const UPDATE_BRANCH_MUTATION = `mutation($pr: ID!, $head: GitObjectID!, $
 export const CONVERT_TO_DRAFT_MUTATION = `mutation($pr: ID!) { convertPullRequestToDraft(input: { pullRequestId: $pr }) { clientMutationId } }`
 export const READY_FOR_REVIEW_MUTATION = `mutation($pr: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $pr }) { clientMutationId } }`
 
+/** The viewer's affiliated repositories for the add surface's "From GitHub"
+ *  source: owned, collaborator, and organization-member repositories (which
+ *  `gh repo list` without an owner never includes), newest-updated first. */
+export const VIEWER_REPOSITORIES_QUERY = `query($first: Int!, $after: String) {
+  viewer {
+    repositories(
+      first: $first
+      after: $after
+      affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
+      ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
+      orderBy: { field: UPDATED_AT, direction: DESC }
+    ) {
+      nodes { nameWithOwner url visibility updatedAt isFork }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+}`
+
 // ─── Mapping ────────────────────────────────────────────────────────────────
 
 /** GraphQL `data`, failing closed on an `errors` array or a missing body. */

@@ -262,6 +262,35 @@ test('the unified project dialog retains GitHub import and the cloud project ide
   )
 })
 
+test('GitHub import lists organization repositories and imports one under its owner', async ({
+  page,
+}) => {
+  const dialog = await createProject(page)
+  await dialog.getByRole('tab', { name: 'From GitHub' }).click()
+  const list = dialog.getByRole('list', { name: 'GitHub repositories' })
+  // Personal and organization repositories both appear, newest first.
+  await expect(list.getByRole('listitem')).toHaveCount(2)
+  await expect(list.getByRole('listitem').first()).toContainText('fixture-org/platform')
+  await dialog.getByRole('button', { name: /^fixture-org\/platform/ }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByTestId('clone-bodies')).toContainText('"ownerPath":"fixture-org"')
+  await expect(page.getByTestId('announcement')).toHaveText(
+    'Cloned fixture-org/platform into this project.'
+  )
+})
+
+test('GitHub import explains an account with no repositories instead of a filter miss', async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    ;(window as unknown as { githubRepositories: unknown[] }).githubRepositories = []
+  })
+  const dialog = await createProject(page)
+  await dialog.getByRole('tab', { name: 'From GitHub' }).click()
+  await expect(dialog.getByText('No repositories were found for the GitHub account')).toBeVisible()
+  await expect(dialog.getByText('No repository matches this filter')).toHaveCount(0)
+})
+
 test('cancelling the native picker keeps the typed path and issues no authorization', async ({
   page,
 }) => {

@@ -63,6 +63,7 @@ import {
   createCollaborationHandlers,
   readDefaultBranchHead,
 } from './collaboration'
+import { VIEWER_REPOSITORIES_QUERY, graphqlData } from './graphql'
 import {
   UntrustedError,
   arr,
@@ -563,6 +564,54 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
     return parsed
   }
 
+  /** One page of the viewer's affiliated repositories. A partial GraphQL
+   *  reply (for example an organization that enforces SAML SSO answers with an
+   *  `errors` entry next to the repositories it could read) still lists what
+   *  was readable; a reply with no repositories at all fails closed. */
+  async function readViewerRepositoryPage(
+    first: number,
+    after: string | null
+  ): Promise<{ nodes: readonly unknown[]; endCursor?: string }> {
+    const cacheKey = `repo-list:${first}:${after ?? ''}`
+    let result: GhRunResult
+    try {
+      result = await runGh(apiArgs(DEFAULT_HOST, 'graphql', ['--input', '-', '--method', 'POST']), {
+        stdin: JSON.stringify({ query: VIEWER_REPOSITORIES_QUERY, variables: { first, after } }),
+      })
+    } catch (error) {
+      const stale = cache.get(cacheKey)?.value
+      if (stale !== undefined) return stale as { nodes: readonly unknown[]; endCursor?: string }
+      throw error
+    }
+    if (result.exitCode !== 0) {
+      const failure = classifyGh(result, 'github read')
+      const stale = cache.get(cacheKey)?.value
+      if (stale !== undefined && STALEABLE_CODES.has(failure.code))
+        return stale as { nodes: readonly unknown[]; endCursor?: string }
+      throw failure
+    }
+    let payload: unknown
+    try {
+      payload = JSON.parse(result.stdout)
+    } catch {
+      throw devError('corrupt_state', 'gh returned output that is not valid JSON')
+    }
+    const root = obj(payload, 'graphql')
+    const data =
+      root.data === null || root.data === undefined
+        ? graphqlData(payload)
+        : obj(root.data, 'graphql.data')
+    const connection = obj(obj(data.viewer, 'viewer').repositories, 'viewer.repositories')
+    const pageInfo = obj(connection.pageInfo, 'viewer.repositories.pageInfo')
+    const end = optStr(pageInfo.endCursor, 'viewer.repositories.endCursor', 512)
+    const page = {
+      nodes: arr(connection.nodes, 'viewer.repositories.nodes').filter((node) => node !== null),
+      ...(pageInfo.hasNextPage === true && end !== undefined ? { endCursor: end } : {}),
+    }
+    cache.set(cacheKey, { value: page, observedAt: now() })
+    return page
+  }
+
   const STALEABLE_CODES: ReadonlySet<DevError['code']> = new Set([
     'rate_limited',
     'remote_unavailable',
@@ -1022,26 +1071,29 @@ export function registerGithubRuntime(input: GithubRegistrarInput): {
     },
 
     // The authenticated account's repositories: the add-surface's "From
-    // GitHub" import source. One bounded, fixed-argv `gh repo list` read —
-    // no repository resource, no user text in argv.
+    // GitHub" import source. `gh repo list` (no owner) only lists repositories
+    // the account personally owns, which hides every organization repository
+    // and every repository shared with the account, so the read goes through
+    // the viewer's affiliated-repositories connection instead: owned,
+    // collaborator, and organization-member repositories, newest-updated
+    // first, in at most REPO_LIST_MAX / PAGE_MAX fixed-document GraphQL pages.
+    // No repository resource and no user text in argv or in the document.
     'dev.github.repositories': async (command) => {
       requireScope(command)
       const body = devOperationDecoders['dev.github.repositories'].request(command.body)
-      const limit = Math.min(Number(body.limit ?? REPO_LIST_MAX), REPO_LIST_MAX)
-      const payload = await ghJson(
-        [
-          'repo',
-          'list',
-          '--hostname',
-          DEFAULT_HOST,
-          '--limit',
-          String(limit),
-          '--json',
-          'nameWithOwner,url,visibility,updatedAt,isFork',
-        ],
-        { cacheKey: `repo-list:${limit}` }
-      )
-      return decodeJsonList(payload, 'repositories').map((entry) => mapRepositorySummary(entry))
+      const limit = Math.max(1, Math.min(Number(body.limit ?? REPO_LIST_MAX), REPO_LIST_MAX))
+      const entries: unknown[] = []
+      let after: string | null = null
+      while (entries.length < limit) {
+        const page = await readViewerRepositoryPage(
+          Math.min(PAGE_MAX, limit - entries.length),
+          after
+        )
+        entries.push(...page.nodes)
+        if (page.endCursor === undefined) break
+        after = page.endCursor
+      }
+      return entries.slice(0, limit).map((entry) => mapRepositorySummary(entry))
     },
 
     'dev.github.repository': async (command) => {

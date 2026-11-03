@@ -6932,11 +6932,18 @@ or shell command.
 
 `dev.github.repositories` is the provider's one account-scoped read: it lists
 the authenticated `gh` account's repositories (the add surface's "From
-GitHub" import source) without a repository resource. The invocation is one
-fixed-argv `gh repo list --hostname github.com --limit <N> --json
-nameWithOwner,url,visibility,updatedAt,isFork` through the bounded runner
-(the workspace git-hosting binding resolves its token env exactly like every
-other `gh` child), `N` defaults to and caps at 200, and the reply is a strict
+GitHub" import source) without a repository resource. The listing covers the
+account's owned, collaborator, and organization-member repositories (a bare
+`gh repo list` only lists personally owned ones, which hid every organization
+repository). The invocation is a fixed-argv `gh api graphql --hostname
+github.com --input - --method POST` of the viewer's `repositories` connection
+(fixed document, `first`/`after` variables on stdin, newest-updated first, at
+most 100 per page) through the bounded runner (the workspace git-hosting
+binding resolves its token env exactly like every other `gh` child). The
+host follows the cursor until `N` entries are read; `N` defaults to and caps
+at 200. A partial reply (an organization that enforces SAML SSO answers with
+an `errors` entry beside the repositories it could read) still lists what was
+readable; a reply with no data fails closed. The reply is a strict
 `GitHubRepositorySummary[]<=200` — the DTO normalizes gh's upper-cased
 GraphQL visibility enum to `public`/`private`/`internal` before the literal
 guard. Reads cache with the provider's short TTL and every gh failure answers

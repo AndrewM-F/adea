@@ -151,8 +151,9 @@ export function GitHubImportForm(props: GitHubImportFormProps) {
               when={filtered().length > 0}
               fallback={
                 <Text as="p" variant="caption" tone="muted">
-                  No repository matches this filter. Public, private, and internal repositories of
-                  the authenticated gh account are listed.
+                  {(readyListing()?.rows.length ?? 0) === 0
+                    ? 'No repositories were found for the GitHub account the gh CLI is signed in to. Repositories you own, collaborate on, or reach through an organization are listed; run `gh auth status` to check which account is active.'
+                    : 'No repository matches this filter.'}
                 </Text>
               }
             >
