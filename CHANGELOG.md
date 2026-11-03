@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.114.1
+
+* fix(desktop): open the device-local Home when the cloud is unreachable
+* fix(desktop): keep local features working with no account or cloud
+* Accept the re-signed Herdr Core in the packaged macOS app
+* test(web): regenerate darwin visual baselines for conventional-workspace and chat-view (#1894)
+* fix(mobile): keep Android dependency paths portable after sync (#1893)
+* Pin the desktop manifest test to runtime-gateway-protocol 1.17.0
+* Raise the minimum device version to 0.113.0, the first build on contract 4
+
 ## 0.114.0
 
 * test(desktop): isolate SSH fixtures and stabilize update coverage (#1890)
