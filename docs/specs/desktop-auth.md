@@ -180,6 +180,13 @@ as Adea's does while message text is searched on the device over opened history,
 section is the desktop's own device-sync reader, unchanged by sign-in. Only the import of
 conversations that already live on Adea needs the account.
 
+Model provider keys follow the same rule. A key the owner adds in Settings goes over the shell's
+authenticated bridge (`/workspaces/<id>/provider-keys…`, answered by `local-agent/service.ts`) to
+the device Pi host's own credential handler with `localOwner`: the bridge caller is already the
+machine's owner, so no session and no cloud answer is asked for. A request from the loopback proxy
+never carries `localOwner` and still needs the Desktop session. The key is sealed on the device and
+is never sent to Adea.
+
 Desktop startup always bootstraps the device's guest workspace first and never
 opens account sign-in or displays a sign-in action as a recovery gate. If the
 workspace service is unavailable, startup opens the shell's device-local Home
@@ -443,6 +450,11 @@ boundary test bundles the real shell notification entry to check that graph.
 - `apps/desktop/tests/local-agent.test.ts`: the local store and routes (sealed-only bodies,
   idempotent creates and posts, restart keeps conversations), the lead recorder, and the
   `local_agent_*` bridge commands.
+- `apps/desktop/tests/local-agent-live.test.ts` (gated on `ADEA_PI_HOST_BUNDLE`, a pi-host bundle
+  of workspace-v8.0.1 or later): with no account, a provider key, a connection and default models
+  are stored, a durable turn completes with its answer sealed, and a question the lead asks is
+  answered and the turn resumes. A delegated child needs the host's managed child runtime, which
+  is not in CI, so it is a Mac check.
 - `packages/api-client/tests/unit/local-agent.test.ts` and
   `packages/workspace-ui/tests/unit/machine-connection.test.ts`: the client asks the machine first,
   leaves what it does not own to Adea, and registers the local drivers with no account or relay.

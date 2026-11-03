@@ -60,6 +60,11 @@ export type LocalCredentialContext = Readonly<{
   session: () => DesktopSessionCredential | undefined
   /** Sends a request to the cloud: the cloud proxy, used only to ask who may manage keys. */
   cloud: (request: Request) => Promise<Response>
+  /**
+   * The caller is already the machine's owner (a call that came over the shell's authenticated
+   * bridge), so no session or cloud answer is asked for. Never set for a request from the proxy.
+   */
+  localOwner?: boolean
   fetchImpl?: typeof fetch
   now?: () => number
 }>
@@ -177,6 +182,7 @@ async function managerAccess(
   workspaceId: string,
   context: LocalCredentialContext
 ): Promise<boolean | Response> {
+  if (context.localOwner === true) return true
   const session = context.session()
   const presented = request.headers.get('authorization') ?? ''
   if (

@@ -100,6 +100,9 @@ test('local summary routing does not capture account settings or another workspa
   expect(localAgentWorkspace('/workspaces/wrk?read=1')).toBe('wrk')
   expect(localAgentWorkspace('/workspaces/wrk/settings')).toBeUndefined()
   expect(localAgentWorkspace('/workspaces')).toBeUndefined()
+  expect(localAgentWorkspace('/workspaces/wrk/provider-keys')).toBe('wrk')
+  expect(localAgentWorkspace('/workspaces/wrk/provider-keys/crd_1/revoke')).toBe('wrk')
+  expect(localAgentWorkspace('/workspaces/wrk/provider-keysx')).toBeUndefined()
   const local = port({
     handled: true,
     status: 200,

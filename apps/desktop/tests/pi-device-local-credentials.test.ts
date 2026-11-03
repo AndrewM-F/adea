@@ -426,4 +426,27 @@ describe('provider keys stay on the machine', () => {
     expect((await failed!.json()).code).toBe('pi_device_unavailable')
     expect(down.rechecks).toEqual(['recheck'])
   })
+
+  test('the machine owner over the shell bridge manages keys with no session and no cloud', async () => {
+    const owner = harness({ cloudStatus: 500 })
+    const context = { ...owner.context, session: () => undefined, localOwner: true }
+    const created = await handlePiDeviceCredentialRequest(
+      request(KEYS, { method: 'POST', body: create(), auth: false }),
+      context
+    )
+    expect(created?.status).toBe(201)
+    expect(JSON.stringify(await created!.json())).not.toContain(SECRET)
+    const listed = await handlePiDeviceCredentialRequest(
+      request(KEYS, { method: 'GET', auth: false }),
+      context
+    )
+    expect((await listed!.json()).canManage).toBe(true)
+    expect(owner.cloudCalls).toEqual([])
+    // Without the flag, a request with no session is still refused: a proxy request is not the owner.
+    const proxied = await handlePiDeviceCredentialRequest(
+      request(KEYS, { method: 'POST', body: create(), auth: false }),
+      { ...owner.context, session: () => undefined }
+    )
+    expect(proxied?.status).toBe(401)
+  })
 })

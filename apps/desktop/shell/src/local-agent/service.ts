@@ -26,6 +26,10 @@ import type {
   WorkspaceSearchResult,
 } from '../../../../../packages/types/src/index'
 import type { PiDeviceIdentity } from '../pi-device/identity'
+import {
+  handlePiDeviceCredentialRequest,
+  type PiDeviceLocalHost,
+} from '../pi-device/local-credentials'
 import type { PiDevicePairing } from '../pi-device/pairing'
 import type { Project } from '../../../../../packages/types/src/dev-runtime'
 import { localProjectRequest, type LocalProjectAuthorization } from './projects'
@@ -79,6 +83,8 @@ export type LocalAgentOptions = Readonly<{
   scope: () => LocalContentScope
   /** The running Pi host, local or hosted-paired; absent while none is up. */
   host: () => (LocalHostTarget & Readonly<{ ready(): boolean }>) | undefined
+  /** The same host with what its provider-key calls need; absent, provider keys are unavailable. */
+  keyHost?: () => PiDeviceLocalHost | undefined
   boundProjects?: () => readonly Project[]
   authorizeProjects?: LocalProjectAuthorization
   authorizeProjectConversations?: ProjectConversationAuthorization
@@ -639,10 +645,48 @@ export function createLocalAgent(options: LocalAgentOptions) {
   // ---- routes ---------------------------------------------------------------------------------
   const WORKSPACE_PATH = /^\/v1\/workspaces\/([^/]+)(?:\/(.*))?$/
   const WORKSPACE_SUMMARY_PATH = /^\/workspaces\/([^/]+)\/?$/
+  const PROVIDER_KEYS_PATH = /^\/workspaces\/([^/]+)\/(provider-keys(?:\/.*)?)$/
+
+  /** One provider key call, answered by this machine's own host for its owner. */
+  async function providerKeys(
+    request: LocalAgentRequest,
+    segments: readonly string[]
+  ): Promise<LocalAgentResponse> {
+    const running = options.keyHost?.()
+    if (!running) return { handled: true, status: 503, body: { code: 'pi_device_unavailable' } }
+    const path = segments.map(encodeURIComponent).join('/')
+    const headers = new Headers({ 'content-type': 'application/json', accept: 'application/json' })
+    const answer = await handlePiDeviceCredentialRequest(
+      new Request(`http://local.invalid/api/workspaces/${running.workspaceId}/${path}`, {
+        method: request.method.toUpperCase(),
+        headers,
+        ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
+      }),
+      {
+        host: () => running,
+        // The shell's own bridge already authenticated this call as the machine's owner.
+        localOwner: true,
+        session: () => undefined,
+        cloud: () => Promise.reject(new Error('NO_CLOUD')),
+      }
+    )
+    if (!answer) return { handled: false }
+    const text = await answer.text()
+    let parsed: unknown = null
+    try {
+      parsed = text ? JSON.parse(text) : null
+    } catch {
+      parsed = null
+    }
+    return { handled: true, status: answer.status, body: parsed }
+  }
 
   async function route(request: LocalAgentRequest): Promise<LocalAgentResponse> {
     const url = new URL(request.path, LOCAL_PATH_BASE)
-    const match = WORKSPACE_PATH.exec(url.pathname) ?? WORKSPACE_SUMMARY_PATH.exec(url.pathname)
+    const match =
+      WORKSPACE_PATH.exec(url.pathname) ??
+      PROVIDER_KEYS_PATH.exec(url.pathname) ??
+      WORKSPACE_SUMMARY_PATH.exec(url.pathname)
     if (!match) return { handled: false }
     const workspaceId = decodeURIComponent(match[1]!)
     const segments = (match[2] ?? '').split('/').filter(Boolean).map(decodeURIComponent)
@@ -651,6 +695,9 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const [head, second, third, fourth] = segments
 
     try {
+      // Provider keys: the machine's owner manages the keys of the machine's own host, so this
+      // needs no account and no cloud check. The key goes from the window to the host's vault.
+      if (head === 'provider-keys') return await providerKeys(request, segments)
       let projectAccess: ProjectConversationAccess | undefined
       if (['channels', 'messages', 'read-state', 'search', 'lead-turns'].includes(head ?? '')) {
         const admitted = await options

@@ -551,3 +551,11 @@ test('real local store and API client reopen guest conversations without any net
   expect((await client.getWorkspace(WORKSPACE)).agents[0]!.id).toBe(workspace.agents[0]!.id)
   expect(networkCalls).toBe(0)
 })
+
+describe('provider keys on this machine', () => {
+  test('are managed by the machine itself, and unavailable while no host runs', async () => {
+    const local = agent()
+    const listed = await local.request({ method: 'GET', path: '/workspaces/wrk/provider-keys' })
+    expect(listed).toEqual({ handled: true, status: 503, body: { code: 'pi_device_unavailable' } })
+  })
+})
