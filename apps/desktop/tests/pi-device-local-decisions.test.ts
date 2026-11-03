@@ -116,6 +116,23 @@ function claims(token: string) {
 }
 
 describe('launch decisions on this machine', () => {
+  test('a call over the shell bridge needs no session, a proxy request still does', async () => {
+    const { context, hostCalls } = harness()
+    const owner = await handlePiDeviceDecisionRequest(post(envelope(), { auth: false }), {
+      ...context,
+      localOwner: true,
+      session: () => undefined,
+    })
+    expect(owner?.status).toBe(200)
+    expect(hostCalls).toHaveLength(1)
+    const proxied = await handlePiDeviceDecisionRequest(post(envelope(), { auth: false }), {
+      ...context,
+      session: () => undefined,
+    })
+    expect(proxied?.status).toBe(401)
+    expect(hostCalls).toHaveLength(1)
+  })
+
   test('resolves through the Pi host as the shell names it, with a decision-only credential', async () => {
     const { context, hostCalls, cloudCalls } = harness()
     const response = await handlePiDeviceDecisionRequest(post(envelope()), context)

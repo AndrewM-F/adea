@@ -2,7 +2,7 @@
 // Pi host's Control Plane (`decision.resolve`, `POST /v1/decisions/resolve`). Nothing executes and
 // nothing leaves the machine: the cloud never sees the request, and the answer is the Control
 // Plane's resolution or one of its diagnostics. Like provider keys, the call needs this machine's
-// own desktop session, and the host is reached with a short-lived assertion signed by this
+// own desktop session (or, for a call over the shell's own bridge, no session at all), and the host is reached with a short-lived assertion signed by this
 // machine's local key, with only the `decision:resolve` scope.
 import { PI_DEVICE_PRINCIPAL_ID, piHostAssertionIssuer, signPiDeviceAssertion } from './assertion'
 import {
@@ -47,13 +47,16 @@ export async function handlePiDeviceDecisionRequest(
   if (!WORKSPACE_UUID.test(workspaceId)) return failure(400, 'invalid_request')
   if (request.method !== 'POST') return failure(405, 'method_not_allowed')
 
-  const session = context.session()
-  if (
-    !session ||
-    !sameText(request.headers.get('authorization') ?? '', `Desktop ${session.credential}`) ||
-    !sameText(request.headers.get('x-adea-desktop-session') ?? '', session.sessionId)
-  )
-    return failure(401, 'unauthenticated')
+  // The shell's own bridge already authenticated a local-owner call as the machine's owner.
+  if (context.localOwner !== true) {
+    const session = context.session()
+    if (
+      !session ||
+      !sameText(request.headers.get('authorization') ?? '', `Desktop ${session.credential}`) ||
+      !sameText(request.headers.get('x-adea-desktop-session') ?? '', session.sessionId)
+    )
+      return failure(401, 'unauthenticated')
+  }
 
   const text = await boundedText(request)
   if (text === null) return failure(413, 'request_too_large')

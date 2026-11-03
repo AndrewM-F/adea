@@ -559,3 +559,15 @@ describe('provider keys on this machine', () => {
     expect(listed).toEqual({ handled: true, status: 503, body: { code: 'pi_device_unavailable' } })
   })
 })
+
+describe('launch decisions on this machine', () => {
+  test('are answered by the machine itself, and unavailable while no host runs', async () => {
+    const local = agent()
+    const answer = await local.request({
+      method: 'POST',
+      path: '/workspaces/wrk/decisions/resolve',
+      body: { operation: 'decision.resolve' },
+    })
+    expect(answer).toEqual({ handled: true, status: 503, body: { code: 'pi_device_unavailable' } })
+  })
+})
