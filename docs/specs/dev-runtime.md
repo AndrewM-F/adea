@@ -9877,3 +9877,14 @@ Stop captures the original ACP connection ID and generation before its first que
 Follow-up publication witnesses inspect only retained evidence in the exact runtime session and generation. They search every retained page through a captured upper sequence, preserving full scope/source/kind/classification/payload identity checks. Quarantined usage in another session or an older generation cannot block a healthy queue. Quarantine remains enforced within the selected generation; attempted publication without retained proof still refuses `recovery_required` after eviction.
 
 The contextual utility host and pane command helper share one lazy output chunk. Its explicit nonrecursive grouping preserves eager context, terminal decoder, editor, and startup boundaries under the existing production graph and byte guards. Queue identifier validation and all safe-integer, receipt-count, provenance, and replay checks remain canonical.
+
+### Concurrent offline workspace selection
+
+Workspace selections are generation-fenced in both the renderer and shell. A late
+membership result cannot overwrite a newer workspace or explicit device-local
+selection, clear its membership cache, or trigger a stale local fallback. Before
+binding Dev preferences, the renderer re-reads and matches all three selected
+scope fields, including guest scopes. Offline Home explicitly selects the shell's
+device-local guest identity without consulting cloud credentials, and uses the
+returned workspace ID for content authorization and Home. A paired cloud identity
+is not presented as local Home. Superseded opens cannot commit Home UI state.

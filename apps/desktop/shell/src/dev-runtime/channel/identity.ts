@@ -468,6 +468,15 @@ export function createDesktopIdentityAuthority(options: {
   }
   const now = options.now ?? (() => Date.now())
   const localScope = loadOrCreateLocalIdentity(options.dataDir, now)
+  let selectionGeneration = 0
+  function assertCurrentSelection(request: number) {
+    if (request !== selectionGeneration)
+      throw new ChannelRejection(
+        'identity_mismatch',
+        'a newer workspace selection superseded this request',
+        409
+      )
+  }
   const store = createDurableJsonStore<BindingRecord>({
     file: join(options.dataDir, 'dev-runtime', 'identity', 'binding.json'),
     schemaVersion: 1,
@@ -680,6 +689,7 @@ export function createDesktopIdentityAuthority(options: {
       void reason
     },
     async selectWorkspace(input) {
+      const request = ++selectionGeneration
       const workspaceId = assertUuidField(input.workspaceId, 'workspaceId')
       const credential = assertMembershipCredential(input.credential)
       if (credential.sessionExpiresAt && Date.parse(credential.sessionExpiresAt) <= now()) {
@@ -687,8 +697,10 @@ export function createDesktopIdentityAuthority(options: {
       }
       try {
         const workspaces = await options.verifier.verifySession(credential.proof)
+        assertCurrentSelection(request)
         recordMemberships(credential.principal, workspaces)
       } catch (error) {
+        assertCurrentSelection(request)
         if (!isUnreachable(error)) {
           // The cloud answered and refused the credential: its cached
           // memberships no longer prove anything.
@@ -739,6 +751,7 @@ export function createDesktopIdentityAuthority(options: {
       return { scope: next.scope, kind: next.kind }
     },
     useDeviceLocal() {
+      selectionGeneration += 1
       const previous = activeIdentity().scope
       if (loadSelection()) selectionStore.save([])
       const next = activeIdentity()

@@ -43,7 +43,13 @@ function refusalOf(workspaceId: string, error: unknown): DevScopeSelection {
   return { ok: false, workspaceId, code, message }
 }
 
+export type DeviceLocalScopeSelection =
+  | Readonly<{ ok: true; scope: Scope; kind: 'guest' }>
+  | Readonly<{ ok: false; code: string; message: string }>
+
 export type DesktopDevScopeSelector = Readonly<{
+  /** Explicit local-only selection; never consults the current cloud credential. */
+  selectDeviceLocal(): Promise<DeviceLocalScopeSelection>
   /** Always asks the shell (a switch, a bootstrap, a credential change). */
   select(workspaceId: string, credential?: DevScopeCredential): Promise<DevScopeSelection>
   /** The latest selection when it is for this workspace; otherwise selects.
@@ -52,12 +58,20 @@ export type DesktopDevScopeSelector = Readonly<{
   ensure(workspaceId: string): Promise<DevScopeSelection>
 }>
 
+const superseded = (workspaceId: string): DevScopeSelection => ({
+  ok: false,
+  workspaceId,
+  code: 'identity_mismatch',
+  message: 'a newer workspace selection superseded this request',
+})
+
 export function createDesktopDevScopeSelector(options: {
   credential: () => DevScopeCredential | undefined
   invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>
 }): DesktopDevScopeSelector {
   const invoke = options.invoke ?? bridgeInvoke
   let latest: { workspaceId: string; selection: Promise<DevScopeSelection> } | undefined
+  let generation = 0
 
   /** The cloud could not vouch for this workspace (unreachable, credential reset, no credential).
    *  Local features never wait on it: the shell returns to its own device-local identity, which
@@ -65,12 +79,18 @@ export function createDesktopDevScopeSelector(options: {
    *  binding for another workspace holds the scope) keeps the typed refusal. */
   async function fallBackToDevice(
     workspaceId: string,
-    refusal: DevScopeSelection
+    refusal: DevScopeSelection,
+    request: number
   ): Promise<DevScopeSelection> {
+    if (request !== generation) return superseded(workspaceId)
+    // Another window may have superseded this shell selection. Never clear its
+    // authority merely because this renderer has not observed that window.
+    if (!refusal.ok && refusal.code === 'identity_mismatch') return refusal
     try {
       const value = await invoke<{ scope: Scope; kind: 'guest' | 'device' | 'cloud' }>(
         'desktop_identity_use_device_local'
       )
+      if (request !== generation) return superseded(workspaceId)
       return value?.kind === 'guest'
         ? { ok: true as const, workspaceId, scope: value.scope, kind: 'guest' as const }
         : refusal
@@ -80,34 +100,80 @@ export function createDesktopDevScopeSelector(options: {
   }
 
   function select(workspaceId: string, credential = options.credential()) {
+    const request = ++generation
     const selection: Promise<DevScopeSelection> = credential
       ? invoke<{ scope: Scope; kind: 'guest' | 'device' | 'cloud' }>(
           'desktop_identity_select_workspace',
           { workspaceId, credential }
         ).then(
           (value) =>
-            value.scope.workspaceId === workspaceId
-              ? { ok: true as const, workspaceId, scope: value.scope, kind: value.kind }
-              : fallBackToDevice(workspaceId, {
-                  ok: false as const,
-                  workspaceId,
-                  code: 'identity_mismatch',
-                  message: 'the shell selected a different workspace scope',
-                }),
-          (error: unknown) => fallBackToDevice(workspaceId, refusalOf(workspaceId, error))
+            request !== generation
+              ? superseded(workspaceId)
+              : value.scope.workspaceId === workspaceId
+                ? { ok: true as const, workspaceId, scope: value.scope, kind: value.kind }
+                : fallBackToDevice(
+                    workspaceId,
+                    {
+                      ok: false as const,
+                      workspaceId,
+                      code: 'identity_mismatch',
+                      message: 'the shell selected a different workspace scope',
+                    },
+                    request
+                  ),
+          (error: unknown) => fallBackToDevice(workspaceId, refusalOf(workspaceId, error), request)
         )
-      : fallBackToDevice(workspaceId, {
-          ok: false as const,
+      : fallBackToDevice(
           workspaceId,
-          code: 'unauthenticated',
-          message: 'no desktop credential is available to prove workspace membership',
-        })
+          {
+            ok: false as const,
+            workspaceId,
+            code: 'unauthenticated',
+            message: 'no desktop credential is available to prove workspace membership',
+          },
+          request
+        )
     latest = { workspaceId, selection }
     return selection
   }
 
   return {
     select,
+    async selectDeviceLocal(): Promise<DeviceLocalScopeSelection> {
+      const request = ++generation
+      latest = undefined
+      try {
+        const value = await invoke<{ scope: Scope; kind: 'guest' | 'device' | 'cloud' }>(
+          'desktop_identity_use_device_local'
+        )
+        if (request !== generation)
+          return {
+            ok: false,
+            code: 'identity_mismatch',
+            message: 'a newer workspace selection superseded this request',
+          }
+        if (value?.kind !== 'guest')
+          return {
+            ok: false,
+            code: 'identity_mismatch',
+            message: 'the shell did not select its device-local identity',
+          }
+        const result = {
+          ok: true as const,
+          workspaceId: value.scope.workspaceId,
+          scope: value.scope,
+          kind: 'guest' as const,
+        }
+        latest = { workspaceId: result.workspaceId, selection: Promise.resolve(result) }
+        return result
+      } catch {
+        return {
+          ok: false,
+          code: 'unavailable',
+          message: 'the device-local identity is unavailable',
+        }
+      }
+    },
     ensure(workspaceId) {
       if (latest?.workspaceId === workspaceId) return latest.selection
       return select(workspaceId)

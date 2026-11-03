@@ -403,3 +403,14 @@ across workspace unmounts. Active prepare/final requests are refused until a ser
 Plane scopes and registered devices stay blocked until their external/all-device
 cleanup contract exists. Browser deletion refuses because it cannot verify
 device-local resources. Shared host authentication is intentionally preserved.
+
+### Concurrent offline workspace selection
+
+Workspace selections are generation-fenced in both the renderer and shell. A late
+membership result cannot overwrite a newer workspace or explicit device-local
+selection, clear its membership cache, or trigger a stale local fallback. Before
+binding Dev preferences, the renderer re-reads and matches all three selected
+scope fields, including guest scopes. Offline Home explicitly selects the shell's
+device-local guest identity without consulting cloud credentials, and uses the
+returned workspace ID for content authorization and Home. A paired cloud identity
+is not presented as local Home. Superseded opens cannot commit Home UI state.

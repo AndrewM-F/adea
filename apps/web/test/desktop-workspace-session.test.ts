@@ -6,6 +6,7 @@ import {
   bootstrapDesktopWorkspace,
   createWorkspaceRequestGuard,
   deviceLocalWorkspace,
+  prepareDeviceLocalWorkspace,
   loadTemporaryWorkspaceCredential,
 } from '../src/lib/desktop-workspace-session'
 
@@ -229,5 +230,58 @@ describe('desktop workspace session', () => {
     const local = deviceLocalWorkspace({ workspaceId: 'device-local-ws' }, stored)
     expect(local.temporaryCredential).toBe(stored)
     expect(local.temporaryCredentialPersisted).toBe(true)
+  })
+})
+
+describe('authoritative local Home preparation', () => {
+  const scope = { accountId: 'account', workspaceId: 'local-home', runtimeNodeId: 'node' }
+  test('uses the selected local workspace for content and Home', async () => {
+    const authorized: string[] = []
+    const home = await prepareDeviceLocalWorkspace({
+      selector: { selectDeviceLocal: async () => ({ ok: true, scope, kind: 'guest' }) },
+      requestIsCurrent: () => true,
+      authorizeWorkspace: async (id) => {
+        authorized.push(id)
+      },
+      storedTemporaryCredential: 'retained-for-next-cloud-bootstrap',
+    })
+    expect(authorized).toEqual(['local-home'])
+    expect(home?.workspace.id).toBe('local-home')
+    expect(home?.temporaryCredential).toBe('retained-for-next-cloud-bootstrap')
+  })
+  test('refused or superseded local selection cannot authorize content', async () => {
+    let current = true
+    for (const refuse of [true, false]) {
+      current = true
+      const authorized: string[] = []
+      const home = await prepareDeviceLocalWorkspace({
+        selector: {
+          selectDeviceLocal: async () => {
+            if (refuse) return { ok: false, code: 'identity_mismatch', message: 'paired' }
+            current = false
+            return { ok: true, scope, kind: 'guest' }
+          },
+        },
+        requestIsCurrent: () => current,
+        authorizeWorkspace: async (id) => {
+          authorized.push(id)
+        },
+        storedTemporaryCredential: null,
+      })
+      expect(home).toBeUndefined()
+      expect(authorized).toEqual([])
+    }
+  })
+  test('a superseded content authorization cannot commit Home', async () => {
+    let current = true
+    const home = await prepareDeviceLocalWorkspace({
+      selector: { selectDeviceLocal: async () => ({ ok: true, scope, kind: 'guest' }) },
+      requestIsCurrent: () => current,
+      authorizeWorkspace: async () => {
+        current = false
+      },
+      storedTemporaryCredential: null,
+    })
+    expect(home).toBeUndefined()
   })
 })

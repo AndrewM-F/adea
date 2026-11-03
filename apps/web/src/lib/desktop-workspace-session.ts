@@ -4,6 +4,7 @@ import {
   type ApiWorkspaceBootstrapResponse,
 } from '@adea-ai/api-client'
 import type { DesktopSession } from '@adea-ai/auth/desktop'
+import type { DesktopDevScopeSelector } from './desktop-dev-scope'
 
 type WorkspaceClient = Pick<AgentHqApiClient, 'bootstrapWorkspace' | 'claimTemporaryWorkspace'>
 
@@ -122,6 +123,23 @@ export async function bootstrapDesktopWorkspace({
   })
 }
 
+/** Select the authoritative local identity before constructing or admitting Home.
+ * Stale requests never authorize content or commit UI state. Paired cloud bindings
+ * are not local identities and must remain unavailable here. */
+export async function prepareDeviceLocalWorkspace(options: {
+  selector: Pick<DesktopDevScopeSelector, 'selectDeviceLocal'>
+  requestIsCurrent(): boolean
+  authorizeWorkspace(workspaceId: string): Promise<unknown>
+  storedTemporaryCredential: string | null
+}): Promise<ReturnType<typeof deviceLocalWorkspace> | undefined> {
+  if (!options.requestIsCurrent()) return undefined
+  const selected = await options.selector.selectDeviceLocal()
+  if (!options.requestIsCurrent() || !selected.ok) return undefined
+  await options.authorizeWorkspace(selected.scope.workspaceId)
+  if (!options.requestIsCurrent()) return undefined
+  return deviceLocalWorkspace(selected.scope, options.storedTemporaryCredential)
+}
+
 /**
  * The workspace this machine opens when the cloud cannot be reached: the shell's own
  * device-local identity presented as Home. Nothing here is hosted, so it needs no account and
@@ -132,7 +150,7 @@ export function deviceLocalWorkspace(
   scope: Readonly<{ workspaceId: string }>,
   storedTemporaryCredential: string | null,
   now: Date = new Date()
-): DesktopWorkspaceBootstrap {
+): DesktopWorkspaceBootstrap & { workspace: NonNullable<DesktopWorkspaceBootstrap['workspace']> } {
   const workspace: ApiWorkspaceBootstrapResponse['activeWorkspace'] = {
     accent: null,
     canArchive: false,

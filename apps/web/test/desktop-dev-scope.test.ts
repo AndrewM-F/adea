@@ -303,3 +303,95 @@ describe('desktop dev scope selection', () => {
     expect(runtime.state()).toMatchObject({ status: 'unavailable' })
   })
 })
+
+describe('selection generation fencing', () => {
+  test.each(['reject', 'resolve'])(
+    'a late %s cannot replace a newer selection',
+    async (outcome) => {
+      let finish!: () => void
+      const gate = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      const calls: string[] = []
+      const selector = createDesktopDevScopeSelector({
+        credential: () => ({ kind: 'temporary', credential: TEMPORARY }),
+        invoke: (async (cmd: string, args?: Record<string, unknown>) => {
+          calls.push(cmd)
+          const workspaceId = String(args?.workspaceId)
+          if (workspaceId === WORKSPACE_A) {
+            await gate
+            if (outcome === 'reject') throw new Error('unavailable: offline')
+          }
+          return { scope: { ...local, workspaceId }, kind: 'device' }
+        }) as never,
+      })
+      const old = selector.select(WORKSPACE_A)
+      const current = await selector.select(WORKSPACE_B)
+      finish()
+      expect(await old).toMatchObject({ ok: false, code: 'identity_mismatch' })
+      expect(await selector.ensure(WORKSPACE_B)).toEqual(current)
+      expect(calls).not.toContain('desktop_identity_use_device_local')
+    }
+  )
+
+  test('explicit local Home uses the returned scope without consulting cloud credentials', async () => {
+    const shell = fakeShell()
+    const selector = createDesktopDevScopeSelector({
+      credential: () => {
+        throw new Error('must not read a cloud credential')
+      },
+      invoke: shell.invoke as never,
+    })
+    const selected = await selector.selectDeviceLocal()
+    expect(selected).toMatchObject({
+      ok: true,
+      kind: 'guest',
+      scope: { workspaceId: DEVICE_LOCAL_WORKSPACE },
+    })
+    expect(await selector.ensure(DEVICE_LOCAL_WORKSPACE)).toMatchObject({
+      ok: true,
+      workspaceId: DEVICE_LOCAL_WORKSPACE,
+    })
+    expect(shell.calls).toEqual(['desktop_identity_use_device_local'])
+  })
+
+  test('a paired cloud identity cannot be presented as local Home', async () => {
+    const shell = fakeShell({ deviceLocal: 'cloud' })
+    const selector = createDesktopDevScopeSelector({
+      credential: () => undefined,
+      invoke: shell.invoke as never,
+    })
+    expect(await selector.selectDeviceLocal()).toMatchObject({
+      ok: false,
+      code: 'identity_mismatch',
+    })
+  })
+
+  test.each(['accountId', 'workspaceId', 'runtimeNodeId'] as const)(
+    'a changed guest %s fails closed before binding preferences',
+    async (field) => {
+      const scope = { ...local, workspaceId: DEVICE_LOCAL_WORKSPACE }
+      install({
+        invoke: async (cmd: string) => {
+          if (cmd === 'desktop_identity_scope') return { ...scope, [field]: WORKSPACE_B }
+          throw new Error('unexpected command')
+        },
+        listen: async () => () => undefined,
+        devExecute: async () => ({ ok: true }),
+      } as unknown as DesktopShell)
+      const runtime = createDesktopDevRuntimeService({
+        scopeSelection: Promise.resolve({
+          ok: true,
+          workspaceId: WORKSPACE_A,
+          scope,
+          kind: 'guest',
+        }),
+        expectedWorkspaceId: WORKSPACE_A,
+        retryDelaysMs: [],
+      })
+      await runtime.ready
+      expect(runtime.state()).toMatchObject({ status: 'unavailable' })
+      expect(runtime.preferenceScope?.()).toBeUndefined()
+    }
+  )
+})

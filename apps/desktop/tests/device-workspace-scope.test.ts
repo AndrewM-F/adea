@@ -7,6 +7,7 @@
 // per-workspace partition file, and that the device-local guest partition is
 // never read, rewritten, or deleted after the switch.
 import { afterEach, describe, expect, test } from 'bun:test'
+import { createDesktopDevScopeSelector } from '../../web/src/lib/desktop-dev-scope'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import {
   existsSync,
@@ -672,4 +673,112 @@ test('forgetting a deleted workspace removes its persisted selection and offline
   expect(identity.currentScope().workspaceId).not.toBe(WORKSPACE_A)
   const persisted = createDesktopIdentityAuthority({ dataDir, verifier: cloud.verifier })
   expect(persisted.currentScope().workspaceId).not.toBe(WORKSPACE_A)
+})
+
+describe('pending membership selection fencing', () => {
+  test.each(['newer workspace', 'device local'])(
+    'late verified membership cannot replace %s',
+    async (next) => {
+      let finish!: () => void
+      const gate = new Promise<void>((resolve) => {
+        finish = resolve
+      })
+      let calls = 0
+      const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })
+      const identity = createDesktopIdentityAuthority({
+        dataDir: tempDir(),
+        verifier: {
+          ...cloud.verifier,
+          async verifySession(proof) {
+            if (++calls === 1) await gate
+            return cloud.verifier.verifySession(proof)
+          },
+        },
+      })
+      const pending = identity.selectWorkspace({ workspaceId: WORKSPACE_A, credential: guest() })
+      const selected =
+        next === 'device local'
+          ? identity.useDeviceLocal()
+          : await identity.selectWorkspace({ workspaceId: WORKSPACE_B, credential: guest() })
+      finish()
+      await expect(pending).rejects.toMatchObject({ code: 'identity_mismatch' })
+      expect(identity.currentScope()).toEqual(selected.scope)
+    }
+  )
+})
+
+test('a stale refusal does not revoke the newer selection membership cache', async () => {
+  let finish!: () => void
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  let calls = 0
+  const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })
+  const identity = createDesktopIdentityAuthority({
+    dataDir: tempDir(),
+    verifier: {
+      ...cloud.verifier,
+      async verifySession(proof) {
+        if (++calls === 1) {
+          await gate
+          throw new ChannelRejection('unauthenticated', 'stale refusal', 401)
+        }
+        return cloud.verifier.verifySession(proof)
+      },
+    },
+  })
+  const pending = identity.selectWorkspace({ workspaceId: WORKSPACE_A, credential: guest() })
+  await identity.selectWorkspace({ workspaceId: WORKSPACE_B, credential: guest() })
+  finish()
+  await expect(pending).rejects.toMatchObject({ code: 'identity_mismatch' })
+  cloud.state.unreachable = true
+  const selected = await identity.selectWorkspace({ workspaceId: WORKSPACE_B, credential: guest() })
+  expect(selected.scope.workspaceId).toBe(WORKSPACE_B)
+})
+
+test('a superseded renderer in another window cannot clear the winning shell selection', async () => {
+  let finish!: () => void
+  const gate = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  let calls = 0
+  let localFallbacks = 0
+  const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })
+  const identity = createDesktopIdentityAuthority({
+    dataDir: tempDir(),
+    verifier: {
+      ...cloud.verifier,
+      async verifySession(proof) {
+        if (++calls === 1) await gate
+        return cloud.verifier.verifySession(proof)
+      },
+    },
+  })
+  const invoke = async (cmd: string, args?: Record<string, unknown>) => {
+    if (cmd === 'desktop_identity_use_device_local') {
+      localFallbacks += 1
+      return identity.useDeviceLocal()
+    }
+    try {
+      return await identity.selectWorkspace(args as Parameters<typeof identity.selectWorkspace>[0])
+    } catch (error) {
+      if (error instanceof ChannelRejection)
+        throw new Error(error.code + ': ' + error.message, { cause: error })
+      throw error
+    }
+  }
+  const first = createDesktopDevScopeSelector({
+    credential: () => guest(),
+    invoke: invoke as never,
+  })
+  const second = createDesktopDevScopeSelector({
+    credential: () => guest(),
+    invoke: invoke as never,
+  })
+  const pending = first.select(WORKSPACE_A)
+  expect(await second.select(WORKSPACE_B)).toMatchObject({ ok: true })
+  finish()
+  expect(await pending).toMatchObject({ ok: false, code: 'identity_mismatch' })
+  expect(localFallbacks).toBe(0)
+  expect(identity.currentScope().workspaceId).toBe(WORKSPACE_B)
 })

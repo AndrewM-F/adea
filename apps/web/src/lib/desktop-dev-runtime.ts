@@ -311,10 +311,16 @@ export function createDesktopDevRuntimeService(
       // The device-local identity is the shell's own and needs no workspace match; every other
       // scope must be the one the UI shows (fail closed against another workspace's data).
       const deviceLocal = picked?.ok === true && picked.kind === 'guest'
+      const selectionChanged =
+        picked?.ok === true &&
+        (scope.accountId !== picked.scope.accountId ||
+          scope.workspaceId !== picked.scope.workspaceId ||
+          scope.runtimeNodeId !== picked.scope.runtimeNodeId)
       if (
-        !deviceLocal &&
-        options.expectedWorkspaceId &&
-        scope.workspaceId !== options.expectedWorkspaceId
+        selectionChanged ||
+        (!deviceLocal &&
+          options.expectedWorkspaceId &&
+          scope.workspaceId !== options.expectedWorkspaceId)
       ) {
         bindRefusal = {
           code: 'identity_mismatch',

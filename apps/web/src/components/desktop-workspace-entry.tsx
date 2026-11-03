@@ -44,7 +44,7 @@ registerDesktopWindowSurfaceMirror()
 import { desktopRuntime } from '../lib/desktop-runtime'
 import {
   bootstrapDesktopWorkspace,
-  deviceLocalWorkspace,
+  prepareDeviceLocalWorkspace,
   desktopWorkspaceFailureMessage,
   createWorkspaceRequestGuard,
   loadTemporaryWorkspaceCredential,
@@ -185,15 +185,17 @@ export function DesktopWorkspaceEntry(props: {
     requestIsCurrent: () => boolean
   ): Promise<boolean> => {
     try {
-      const scope = await invoke<{ workspaceId: string }>('desktop_identity_scope')
-      if (!scope?.workspaceId) return false
-      const local = deviceLocalWorkspace(scope, storedTemporaryCredential)
-      await localContentAuthority.authorizeWorkspace(scope.workspaceId).catch(() => undefined)
-      temporaryCredential = local.temporaryCredential
-      await devScope.select(scope.workspaceId, undefined)
-      // A newer open owns the window; leave it be, the caller must not report offline either.
       if (!requestIsCurrent()) return true
-      workspaceStore.getState().switchWorkspace(scope.workspaceId)
+      const local = await prepareDeviceLocalWorkspace({
+        selector: devScope,
+        requestIsCurrent,
+        authorizeWorkspace: (workspaceId) => localContentAuthority.authorizeWorkspace(workspaceId),
+        storedTemporaryCredential,
+      })
+      if (!requestIsCurrent()) return true
+      if (!local) return false
+      temporaryCredential = local.temporaryCredential
+      workspaceStore.getState().switchWorkspace(local.workspace.id)
       setWorkspaceState(local)
       setNativeInventoryAuthorizationContext(
         JSON.stringify([activeSession?.sessionId ?? null, null])
