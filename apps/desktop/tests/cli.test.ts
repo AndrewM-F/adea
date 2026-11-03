@@ -499,7 +499,7 @@ describe('revoking an approved session', () => {
 })
 
 describe('adea serve', () => {
-  test('composes the desktop Pi device: idle until signed in with a workspace', async () => {
+  test('composes the desktop Pi device: starts on the device-local pairing with no session', async () => {
     const dataDir = scratch()
     const store = createInMemoryVaultKeyStore()
     const handle = startServe({
@@ -511,7 +511,8 @@ describe('adea serve', () => {
       log: () => {},
     })
     try {
-      expect(await handle.reconcile()).toBe('idle')
+      // No account needed: the device-local pairing is used, and a repo run has no verified bundle.
+      expect(await handle.reconcile()).toBe('no_bundle')
       saveCliSession(store, SESSION)
       writeCliConfig(dataDir, { workspaceId: WORKSPACE })
       // No verified Pi host bundle in a repo run: it says so and starts nothing.

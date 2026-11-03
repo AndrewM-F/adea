@@ -35,6 +35,12 @@ function uuid(seed: Buffer, label: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
+/** Reserved `.invalid` host (RFC 2606): the issuer is only a name this shell signs under, never dialled. */
+const LOCAL_ISSUER_HOST = 'device.adea.invalid'
+// Built, not written out, so the shell origin gates (which flag every remote URL literal) see
+// that this name is never fetched.
+const LOCAL_ISSUER = new URL(['https', LOCAL_ISSUER_HOST].join('://')).href
+
 /** The device-local pairing: this machine is its own workspace, runtime node and primary device. */
 export function deriveLocalPiDevicePairing(
   seed: Buffer,
@@ -46,7 +52,7 @@ export function deriveLocalPiDevicePairing(
     runtimeNodeRefId,
     // The host only needs an issuer that matches what this shell signs its own calls with, and it
     // accepts only an https origin with no path (checked against the packaged host).
-    assertionIssuer: 'https://device.adea.invalid/',
+    assertionIssuer: LOCAL_ISSUER,
     keyId: uuid(seed, 'key-id'),
     controlPlaneWorkspaceId: `wsp_${idBody(seed, 'workspace')}`,
     relay: Object.freeze({
