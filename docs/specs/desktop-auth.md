@@ -123,8 +123,14 @@ host. The shell signs those commands with the device key it already holds and po
 host's `/v1/relay/envelopes` in-process (`local-agent/host-session.ts`), so the host verifies
 them against the keyring the primary key signed exactly as it does a phone's. Nothing in this path
 needs an Adea account or the network. A signed-in session keeps using the hosted workspace and the
-relay for phone and browser access. Not served locally yet: lead approvals, child agents,
-workspace search, and import or mirror of conversations that already live on Adea.
+relay for phone and browser access. Lead approvals are decided by a second key the machine derives
+from its device secret: a `session` key of the same person, listed in the keyring the primary key
+signs, because the host takes an approval only from the owner's session key and never from a device
+key. Child agents (list, target, cancel, timeline publication) are read from the host's answers
+with the same field allowlists Adea applies, workspace search matches conversation and agent names
+as Adea's does while message text is searched on the device over opened history, and the Synced
+section is the desktop's own device-sync reader, unchanged by sign-in. Only the import of
+conversations that already live on Adea needs the account.
 
 Desktop startup always bootstraps the device's guest workspace first and never
 opens account sign-in or displays a sign-in action as a recovery gate. If the

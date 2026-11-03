@@ -3,6 +3,8 @@
 // conversation turn reaches the host the same way a phone's does, with no account, no network and
 // no Adea. Nothing here is a second authority: the host verifies every envelope against the
 // keyring this machine's primary key signed, exactly as it does for a relayed one.
+import { hkdfSync } from 'node:crypto'
+
 import {
   createRelayDeviceCall,
   type RelayDeviceOptions,
@@ -26,6 +28,12 @@ import {
 } from '../../../../../packages/types/src/pi-device-relay'
 import type { PiDeviceIdentity } from '../pi-device/identity'
 import type { PiDevicePairing } from '../pi-device/pairing'
+
+/**
+ * The keyring revision is fixed with its content, so every start signs the same bytes. It moves
+ * only when the entries do: 1 listed the device alone, 2 adds the approver session.
+ */
+const LOCAL_KEYRING_REVISION = 2
 
 /** The first keyring revision is fixed, so every start signs the same bytes. */
 const FIRST_REVISION_AT = '2026-01-01T00:00:00.000Z'
@@ -55,6 +63,8 @@ export type LocalHostSession = Readonly<{
   keyring: AuthorizedSenderKeyring
   call: ReturnType<typeof createRelayDeviceCall>
   lead: ReturnType<typeof createRelayLeadClient>
+  /** The lead client that decides approvals, signing as the owner's session key. */
+  approvals: ReturnType<typeof createRelayLeadClient>
 }>
 
 function memoryStore(record: RelaySessionRecord): RelaySessionStore {
@@ -67,12 +77,30 @@ function memoryStore(record: RelaySessionRecord): RelaySessionStore {
   }
 }
 
+/**
+ * The key this machine decides approvals with. The host takes an approval only from a session key
+ * of the workspace owner, never from a device key, so the machine keeps one of each, derived from
+ * the device's own relay secret under their own labels. It is listed in the keyring this machine's
+ * primary key signs, like a browser the person approved, and sends nothing but approvals.
+ */
+async function localApprover(target: LocalHostTarget) {
+  const root = Buffer.from(target.identity.relaySecrets.signingSeed, 'base64url')
+  const derive = (label: string) =>
+    Buffer.from(
+      hkdfSync('sha256', root, Buffer.alloc(0), `adea-local-approver:${label}`, 32)
+    ).toString('base64url')
+  const signing = await relaySigningKeyPairFromSeed('session', derive('signing'))
+  const encryption = await relayEncryptionKeyPairFromPrivateKey(derive('encryption'))
+  return { signing, encryption }
+}
+
 /** The signed first keyring: this machine, as primary device, listing only itself. */
 export async function signLocalKeyring(target: LocalHostTarget): Promise<
   Readonly<{
     keyring: AuthorizedSenderKeyring
     primary: Awaited<ReturnType<typeof relaySigningKeyPairFromSeed>>
     encryption: Awaited<ReturnType<typeof relayEncryptionKeyPairFromPrivateKey>>
+    approver: Awaited<ReturnType<typeof localApprover>>
   }>
 > {
   const { pairing, identity } = target
@@ -82,11 +110,12 @@ export async function signLocalKeyring(target: LocalHostTarget): Promise<
   const encryption = await relayEncryptionKeyPairFromPrivateKey(
     identity.relaySecrets.encryptionPrivateKey
   )
+  const approver = await localApprover(target)
   const keyring = await signAuthorizedSenderKeyring(
     {
       keyringVersion: 1,
       workspaceId: pairing.controlPlaneWorkspaceId,
-      revision: 1,
+      revision: LOCAL_KEYRING_REVISION,
       issuedAt: FIRST_REVISION_AT,
       primaryDeviceId: pairing.relay.primaryDeviceId,
       primarySigningKeyId: primary.keyId,
@@ -101,11 +130,20 @@ export async function signLocalKeyring(target: LocalHostTarget): Promise<
           encryptionPublicKey: encryption.publicKey,
           approvedAt: FIRST_REVISION_AT,
         },
+        {
+          senderKeyId: approver.signing.keyId,
+          kind: 'session',
+          principalId: pairing.relay.principalId,
+          signingPublicKey: approver.signing.publicKey,
+          encryptionKeyId: approver.encryption.keyId,
+          encryptionPublicKey: approver.encryption.publicKey,
+          approvedAt: FIRST_REVISION_AT,
+        },
       ],
     },
     primary
   )
-  return { keyring, primary, encryption }
+  return { keyring, primary, encryption, approver }
 }
 
 /**
@@ -123,7 +161,7 @@ export async function openLocalHostSession(
 ): Promise<LocalHostSession> {
   const fetchImpl = options.fetchImpl ?? fetch
   const { pairing } = target
-  const { keyring, primary, encryption } = await signLocalKeyring(target)
+  const { keyring, primary, encryption, approver } = await signLocalKeyring(target)
 
   let response: Response
   try {
@@ -141,48 +179,71 @@ export async function openLocalHostSession(
   if (!response.ok && response.status !== 400)
     throw new LocalHostError('LOCAL_HOST_KEYRING_REFUSED')
 
-  const session = createRelaySession({
-    request: () => Promise.reject(new Error('LOCAL_SESSION_HAS_NO_REMOTE')),
+  const post: RelayDeviceOptions['post'] = (_path, envelope) =>
+    fetchImpl(new URL(PI_DEVICE_RELAY_HOST_ENVELOPES_PATH, target.hostOrigin), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(envelope),
+      redirect: 'manual',
+    })
+  const primaryPin = {
     workspaceId: pairing.controlPlaneWorkspaceId,
-    ...(options.now ? { now: options.now } : {}),
-    store: memoryStore({
-      key: { keyId: primary.keyId, publicKey: primary.publicKey, privateKey: primary.privateKey },
-      encryption,
-      primary: {
-        workspaceId: pairing.controlPlaneWorkspaceId,
-        primaryDeviceId: pairing.relay.primaryDeviceId,
-        keyId: primary.keyId,
-        publicKey: primary.publicKey,
-        revision: keyring.revision,
-      },
-    }),
-  })
-  const deviceOptions: RelayDeviceOptions = {
-    session,
-    keyring: () => keyring,
-    post: (_path, envelope) =>
-      fetchImpl(new URL(PI_DEVICE_RELAY_HOST_ENVELOPES_PATH, target.hostOrigin), {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(envelope),
-        redirect: 'manual',
-      }),
-    workspaceId: pairing.controlPlaneWorkspaceId,
-    runtimeNodeId: pairing.runtimeNodeRefId,
-    deviceId: pairing.runtimeNodeRefId,
+    primaryDeviceId: pairing.relay.primaryDeviceId,
+    keyId: primary.keyId,
+    publicKey: primary.publicKey,
+    revision: keyring.revision,
   }
-  const call = createRelayDeviceCall(deviceOptions)
+  const sessionFor = (
+    key: { keyId: string; publicKey: string; privateKey: CryptoKey },
+    keys: typeof encryption
+  ) =>
+    createRelaySession({
+      request: () => Promise.reject(new Error('LOCAL_SESSION_HAS_NO_REMOTE')),
+      workspaceId: pairing.controlPlaneWorkspaceId,
+      ...(options.now ? { now: options.now } : {}),
+      store: memoryStore({ key, encryption: keys, primary: primaryPin }),
+    })
+  const callFor = (session: ReturnType<typeof sessionFor>) =>
+    createRelayDeviceCall({
+      session,
+      keyring: () => keyring,
+      post,
+      workspaceId: pairing.controlPlaneWorkspaceId,
+      runtimeNodeId: pairing.runtimeNodeRefId,
+      deviceId: pairing.runtimeNodeRefId,
+    } satisfies RelayDeviceOptions)
+  const leadFor = (call: ReturnType<typeof createRelayDeviceCall>) =>
+    createRelayLeadClient({
+      call,
+      workspaceId: pairing.controlPlaneWorkspaceId,
+      ...(options.now ? { now: () => options.now!().getTime() } : {}),
+      ...(options.content ? { content: options.content } : {}),
+    })
+  const call = callFor(
+    sessionFor(
+      { keyId: primary.keyId, publicKey: primary.publicKey, privateKey: primary.privateKey },
+      encryption
+    )
+  )
+  const approvals = leadFor(
+    callFor(
+      sessionFor(
+        {
+          keyId: approver.signing.keyId,
+          publicKey: approver.signing.publicKey,
+          privateKey: approver.signing.privateKey,
+        },
+        approver.encryption
+      )
+    )
+  )
   return {
     workspaceId: pairing.controlPlaneWorkspaceId,
     principalId: pairing.relay.principalId,
     deviceId: pairing.runtimeNodeRefId,
     keyring,
     call,
-    lead: createRelayLeadClient({
-      call,
-      workspaceId: pairing.controlPlaneWorkspaceId,
-      ...(options.now ? { now: () => options.now!().getTime() } : {}),
-      ...(options.content ? { content: options.content } : {}),
-    }),
+    lead: leadFor(call),
+    approvals,
   }
 }

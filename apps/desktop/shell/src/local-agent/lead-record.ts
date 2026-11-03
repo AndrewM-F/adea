@@ -265,18 +265,258 @@ export function progressOf(answers: readonly RelayLeadAnswer[], afterSequence: n
   return { events, nextSequence: sequence }
 }
 
+const cpId = (prefix: string, value: unknown): value is string =>
+  typeof value === 'string' && new RegExp(`^${prefix}_[0-9A-HJKMNP-TV-Z]{26}$`).test(value)
+const TOKEN = /^[a-z0-9][a-z0-9_.:-]{0,63}$/
+const TERMINAL = new Set(['completed', 'failed', 'cancelled'])
+const CHILD_STATES = new Set([
+  'requested',
+  'dispatched',
+  'running',
+  'awaiting_input',
+  'completed',
+  'failed',
+  'cancelled',
+  'manual_intervention',
+])
+const iso = (value: unknown): value is string =>
+  typeof value === 'string' && Number.isFinite(Date.parse(value))
+
+/** One child as the product exposes it: allowlisted fields only, or undefined if it is not sound. */
+export function projectChild(value: unknown): Json | undefined {
+  if (!isRecord(value)) return undefined
+  const {
+    delegationId,
+    childExecutionId,
+    childAttemptId,
+    runtimeSessionId,
+    role,
+    state,
+    awaitingInput,
+    stopRequested,
+    acceptedAt,
+    updatedAt,
+    revision,
+    outcome,
+  } = value
+  if (
+    !cpId('dlg', delegationId) ||
+    !cpId('exe', childExecutionId) ||
+    (childAttemptId !== undefined && !cpId('att', childAttemptId)) ||
+    typeof role !== 'string' ||
+    !TOKEN.test(role) ||
+    !CHILD_STATES.has(state as string) ||
+    typeof awaitingInput !== 'boolean' ||
+    typeof stopRequested !== 'boolean' ||
+    awaitingInput !== (state === 'awaiting_input') ||
+    !iso(acceptedAt) ||
+    !iso(updatedAt) ||
+    Date.parse(updatedAt) < Date.parse(acceptedAt) ||
+    !Number.isSafeInteger(revision)
+  )
+    return undefined
+  const terminal = TERMINAL.has(state as string)
+  let projected: Json | undefined
+  if (outcome !== undefined) {
+    if (
+      !terminal ||
+      !isRecord(outcome) ||
+      outcome.state !== state ||
+      !isRecord(outcome.publication) ||
+      !['pending', 'published'].includes(outcome.publication.status as string)
+    )
+      return undefined
+    const resolution = outcome.publication.resolution
+    projected = {
+      state: outcome.state,
+      ...(typeof outcome.resultRef === 'string' ? { resultRef: outcome.resultRef } : {}),
+      ...(typeof outcome.failureCode === 'string' ? { failureCode: outcome.failureCode } : {}),
+      publication: {
+        status: outcome.publication.status,
+        ...(typeof resolution === 'string' ? { resolution } : {}),
+      },
+    }
+  } else if (terminal) return undefined
+  return {
+    delegationId,
+    childExecutionId,
+    ...(childAttemptId ? { childAttemptId } : {}),
+    ...(typeof runtimeSessionId === 'string' ? { runtimeSessionId } : {}),
+    role,
+    state,
+    awaitingInput,
+    stopRequested,
+    acceptedAt,
+    updatedAt,
+    revision,
+    ...(projected ? { outcome: projected } : {}),
+  }
+}
+
+const UNAVAILABLE_CHILDREN = {
+  availability: 'unavailable' as const,
+  reasonCode: 'RUNTIME_UNAVAILABLE' as const,
+}
+
 /** One page of the turn's children as the host reports it, or the unavailable form. */
 export function childrenOf(answers: readonly RelayLeadAnswer[]) {
   const answer = answerFor(answers, 'pi-durable.lead.children')
   const data = answer ? dataOf(answer) : undefined
-  if (!data || !Array.isArray(data.children))
-    return { availability: 'unavailable' as const, reasonCode: 'RUNTIME_UNAVAILABLE' as const }
+  if (!data) return UNAVAILABLE_CHILDREN
+  if (!Array.isArray(data.children) || !Number.isSafeInteger(data.totalChildren))
+    return { availability: 'unavailable' as const, reasonCode: 'RUNTIME_RESPONSE_INVALID' as const }
+  const children = data.children.map(projectChild)
+  const seen = new Set<string>()
+  if (children.some((child) => !child || seen.size === seen.add(child.delegationId as string).size))
+    return { availability: 'unavailable' as const, reasonCode: 'RUNTIME_RESPONSE_INVALID' as const }
+  const complete = data.complete !== false
+  const last = children.at(-1)
+  const next = isRecord(data.next) ? data.next : undefined
+  if (
+    (next &&
+      (!last || next.acceptedAt !== last.acceptedAt || next.delegationId !== last.delegationId)) ||
+    (complete ? false : !next)
+  )
+    return { availability: 'unavailable' as const, reasonCode: 'RUNTIME_RESPONSE_INVALID' as const }
   return {
     availability: 'available' as const,
-    children: data.children as unknown[],
-    totalChildren:
-      typeof data.totalChildren === 'number' ? data.totalChildren : data.children.length,
-    complete: data.complete !== false,
-    ...(isRecord(data.next) ? { next: data.next } : {}),
+    children: children as Json[],
+    totalChildren: data.totalChildren as number,
+    complete,
+    ...(next ? { next: { acceptedAt: next.acceptedAt, delegationId: next.delegationId } } : {}),
   }
+}
+
+/** A direct child cancel as the host answered it. A missing answer may still have taken effect. */
+export function childCancelOf(answers: readonly RelayLeadAnswer[], delegationId: string) {
+  const answer = answerFor(answers, 'pi-durable.lead.child-cancel')
+  const data = answer ? dataOf(answer) : undefined
+  if (!data) return { availability: 'unavailable' as const, reasonCode: 'OUTCOME_UNKNOWN' as const }
+  const child = projectChild(data.child)
+  if (!child || child.delegationId !== delegationId || typeof data.attributed !== 'boolean')
+    return { availability: 'unavailable' as const, reasonCode: 'RUNTIME_RESPONSE_INVALID' as const }
+  return { availability: 'available' as const, child, attributed: data.attributed }
+}
+
+const TARGET_REASONS = new Set(['NOT_STARTED', 'NOT_CONFIGURED', 'UNAVAILABLE'])
+const NATIVE_STATES = new Set([
+  'starting',
+  'running',
+  'awaiting_input',
+  'cancelling',
+  'completed',
+  'failed',
+  'cancelled',
+  'timed_out',
+  'unknown',
+])
+
+/** One child's sampled native target, as the host reports it; it grants no control. */
+export function childTargetOf(answers: readonly RelayLeadAnswer[], delegationId: string) {
+  const invalid = {
+    childTarget: {
+      availability: 'unavailable' as const,
+      reasonCode: 'RUNTIME_RESPONSE_INVALID' as const,
+    },
+  }
+  const answer = answerFor(answers, 'pi-durable.lead.child-target')
+  const data = answer ? dataOf(answer) : undefined
+  if (!data) return { childTarget: UNAVAILABLE_CHILDREN }
+  const child = isRecord(data.child) ? data.child : undefined
+  if (!child || child.delegationId !== delegationId || !cpId('exe', child.childExecutionId))
+    return invalid
+  const target = data.target
+  if (target === null) {
+    return TARGET_REASONS.has(data.unavailableReason as string)
+      ? {
+          childTarget: {
+            availability: 'unavailable' as const,
+            reasonCode: data.unavailableReason as string,
+          },
+        }
+      : invalid
+  }
+  if (
+    !isRecord(target) ||
+    target.source !== 'control_plane_reported' ||
+    !cpId('att', child.childAttemptId) ||
+    !cpId('rtc', target.runtimeConnectionId) ||
+    !cpId('ses', target.nativeSessionId) ||
+    !cpId('tsk', target.nativeTaskId) ||
+    !NATIVE_STATES.has(target.nativeState as string) ||
+    !iso(target.observedAt)
+  )
+    return invalid
+  return {
+    childTarget: {
+      availability: 'available' as const,
+      delegationId,
+      childExecutionId: child.childExecutionId,
+      childAttemptId: child.childAttemptId,
+      target: {
+        source: 'control_plane_reported' as const,
+        runtimeConnectionId: target.runtimeConnectionId,
+        nativeSessionId: target.nativeSessionId,
+        nativeTaskId: target.nativeTaskId,
+        nativeState: target.nativeState,
+        observedAt: target.observedAt,
+      },
+    },
+  }
+}
+
+/** A finished child the host published, with the conclusion it sealed for the lead's prompt. */
+export type ChildPublication = Readonly<{
+  delegationId: string
+  role: string
+  state: 'completed' | 'failed' | 'cancelled'
+  seal?: Readonly<{ ckv: number; nonce: string; ciphertext: string }>
+}>
+
+/** The children whose terminal outcome the host currently publishes, in the host's order. */
+export function childPublicationsOf(answers: readonly RelayLeadAnswer[]): ChildPublication[] {
+  const out: ChildPublication[] = []
+  for (const answer of answers) {
+    if (answer.operation !== 'pi-durable.child.publication.current') continue
+    const decoded = decodeAnswer(answer)
+    const publication =
+      decoded && dataOf(decoded) && isRecord(dataOf(decoded)!.publication)
+        ? (dataOf(decoded)!.publication as Json)
+        : undefined
+    if (
+      !publication ||
+      publication.schemaVersion !== 'pi-child-publication/v1' ||
+      !cpId('dlg', publication.delegationId) ||
+      typeof publication.role !== 'string' ||
+      !TOKEN.test(publication.role) ||
+      !TERMINAL.has(publication.state as string) ||
+      publication.conclusion !== undefined
+    )
+      continue
+    const seal = publication.sealedConclusion
+    if (
+      seal !== undefined &&
+      (publication.state !== 'completed' ||
+        !isRecord(seal) ||
+        typeof seal.ckv !== 'number' ||
+        typeof seal.nonce !== 'string' ||
+        typeof seal.ciphertext !== 'string')
+    )
+      continue
+    out.push({
+      delegationId: publication.delegationId,
+      role: publication.role,
+      state: publication.state as ChildPublication['state'],
+      ...(isRecord(seal)
+        ? {
+            seal: {
+              ckv: seal.ckv as number,
+              nonce: seal.nonce as string,
+              ciphertext: seal.ciphertext as string,
+            },
+          }
+        : {}),
+    })
+  }
+  return out
 }

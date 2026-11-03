@@ -23,11 +23,19 @@ import type {
   ChannelSummary,
   MessageSummary,
   SealedMessageBody,
+  WorkspaceSearchResult,
 } from '../../../../../packages/types/src/index'
 import type { PiDeviceIdentity } from '../pi-device/identity'
 import type { PiDevicePairing } from '../pi-device/pairing'
 import { openLocalHostSession, type LocalHostSession, type LocalHostTarget } from './host-session'
-import { progressOf, childrenOf, recordLeadStep } from './lead-record'
+import {
+  childCancelOf,
+  childPublicationsOf,
+  childrenOf,
+  childTargetOf,
+  progressOf,
+  recordLeadStep,
+} from './lead-record'
 import {
   LocalStoreConflict,
   type LocalAgentStore,
@@ -365,44 +373,89 @@ export function createLocalAgent(options: LocalAgentOptions) {
     return { intent, admittedAt: turn.admittedAt }
   }
 
-  /** Stores the host's sealed answer as the agent's message, sealed under this machine's key. */
-  async function publishAnswer(
+  /**
+   * Stores a sealed field the host produced for a turn as the agent's message, sealed under this
+   * machine's key. The same key ends up in the store whether the host serves this machine's own
+   * workspace or a signed-in pairing's.
+   */
+  async function publishSealed(
     turn: NonNullable<ReturnType<LocalAgentStore['leadTurn']>>,
+    field: SealedMessageBody['field'],
     seal: Readonly<{ ckv: number; nonce: string; ciphertext: string }>,
-    hostWorkspaceId: string
+    hostWorkspaceId: string,
+    idempotencyKey: string
   ): Promise<string> {
+    const existing = store.messageByKey(turn.channelId, idempotencyKey)
+    if (existing) return existing.id
     const promptId = turn.messageId
     let bodySealed: SealedMessageBody
     if (hostWorkspaceId === localWorkspace())
-      bodySealed = { workspaceId: hostWorkspaceId, messageId: promptId, field: 'answer', ...seal }
+      bodySealed = { workspaceId: hostWorkspaceId, messageId: promptId, field, ...seal }
     else {
-      const text = await hostContent(hostWorkspaceId).openField(promptId, 'answer', seal)
+      const text = await hostContent(hostWorkspaceId).openField(promptId, field, seal)
       const sealed = await sealContent(
         await contentKey(localWorkspace(), CKV),
-        { workspaceId: localWorkspace(), messageId: promptId, field: 'answer' },
+        { workspaceId: localWorkspace(), messageId: promptId, field },
         text
       )
-      bodySealed = {
-        workspaceId: localWorkspace(),
-        messageId: promptId,
-        field: 'answer',
-        ...sealed,
-      }
+      bodySealed = { workspaceId: localWorkspace(), messageId: promptId, field, ...sealed }
     }
-    const message = store.appendMessage({
+    return appendAgentMessage(turn, { bodySealed, bodyStatus: null }, idempotencyKey)
+  }
+
+  function appendAgentMessage(
+    turn: NonNullable<ReturnType<LocalAgentStore['leadTurn']>>,
+    body: Pick<StoredMessage, 'bodySealed' | 'bodyStatus'>,
+    idempotencyKey: string
+  ): string {
+    const stamp = iso()
+    return store.appendMessage({
       id: crypto.randomUUID(),
       channelId: turn.channelId,
       sender: { kind: 'agent', agentId: leadAgentId() },
-      bodySealed,
-      bodyStatus: null,
+      ...body,
       mentions: [],
       replyToMessageId: null,
       threadRootMessageId: null,
-      createdAt: iso(),
-      updatedAt: iso(),
-      idempotencyKey: `answer:${turn.intentId}`,
-    })
-    return message.id
+      createdAt: stamp,
+      updatedAt: stamp,
+      idempotencyKey,
+    }).id
+  }
+
+  /** Delivers the turn's finished children to the timeline, once each. */
+  async function publishChildren(
+    turn: NonNullable<ReturnType<LocalAgentStore['leadTurn']>>,
+    answers: readonly RelayLeadAnswer[],
+    hostWorkspaceId: string
+  ): Promise<number> {
+    let published = 0
+    for (const child of childPublicationsOf(answers)) {
+      const key = `lead-child:${turn.intentId}:${child.delegationId}`
+      if (store.messageByKey(turn.channelId, key)) {
+        published++
+        continue
+      }
+      if (child.seal)
+        await publishSealed(
+          turn,
+          `conclusion:${child.delegationId}`,
+          child.seal,
+          hostWorkspaceId,
+          key
+        )
+      else
+        appendAgentMessage(
+          turn,
+          {
+            bodySealed: null,
+            bodyStatus: { kind: 'lead_child', role: child.role, state: child.state },
+          },
+          key
+        )
+      published++
+    }
+    return published
   }
 
   /** Applies one step's answers to the turn, the way the hosted record does for a signed-in session. */
@@ -422,12 +475,14 @@ export function createLocalAgent(options: LocalAgentOptions) {
       {
         now: iso,
         publish: (seal) => {
-          const existing = store.message(`answer:${intentId}`)
+          const existing = store.messageByKey(turn.channelId, `answer:${intentId}`)
           if (existing) return existing.id
-          publishing = publishAnswer(
+          publishing = publishSealed(
             turn,
+            'answer',
             seal,
-            host?.pairing.controlPlaneWorkspaceId ?? localWorkspace()
+            host?.pairing.controlPlaneWorkspaceId ?? localWorkspace(),
+            `answer:${intentId}`
           )
           return `pending:${intentId}`
         },
@@ -457,15 +512,27 @@ export function createLocalAgent(options: LocalAgentOptions) {
       case 'child-target':
         return {
           leadTurn: status,
-          childTarget: { availability: 'unavailable', reasonCode: 'UNAVAILABLE' },
+          ...childTargetOf(
+            answers,
+            isRecord(body) && typeof body.delegationId === 'string' ? body.delegationId : ''
+          ),
         }
       case 'child-cancel':
         return {
           leadTurn: status,
-          childCancel: { availability: 'unavailable', reasonCode: 'OUTCOME_UNKNOWN' },
+          childCancel: childCancelOf(
+            answers,
+            isRecord(body) && typeof body.delegationId === 'string' ? body.delegationId : ''
+          ),
         }
       case 'child-publication':
-        return { published: 0 }
+        return {
+          published: await publishChildren(
+            turn,
+            answers,
+            host?.pairing.controlPlaneWorkspaceId ?? localWorkspace()
+          ),
+        }
       default:
         return { leadTurn: status }
     }
@@ -512,6 +579,53 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const [head, second, third, fourth] = segments
 
     try {
+      // search: names only, like Adea's; message text is searched on the reader's own device
+      if (head === 'search' && segments.length === 1 && method === 'GET') {
+        const term = (url.searchParams.get('q') ?? '').trim().toLocaleLowerCase()
+        if (term.length < 2 || term.length > 120) return ok(400, { code: 'invalid_request' })
+        const count = (name: string, fallback: number) => {
+          const value = Number(url.searchParams.get(name) ?? fallback)
+          return Number.isSafeInteger(value) ? value : fallback
+        }
+        const limit = Math.min(Math.max(count('limit', 30), 1), 50)
+        const offset = Math.min(Math.max(count('offset', 0), 0), 5_000)
+        const lead = leadAgent(workspaceId)
+        const found: WorkspaceSearchResult[] = [
+          ...store
+            .listChannels()
+            .filter((channel) => channel.title.toLocaleLowerCase().includes(term))
+            .map((channel) => ({
+              id: channel.id,
+              kind: 'channel' as const,
+              label: channel.title,
+              channelId: channel.id,
+              secondary: 'Conversation',
+              workspaceId,
+            })),
+          ...(lead.name.toLocaleLowerCase().includes(term)
+            ? [
+                {
+                  id: lead.id,
+                  kind: 'agent' as const,
+                  label: lead.name,
+                  secondary: lead.roleSummary ?? 'Agent',
+                  workspaceId,
+                },
+              ]
+            : []),
+        ].toSorted(
+          (left, right) =>
+            left.label.localeCompare(right.label) ||
+            left.kind.localeCompare(right.kind) ||
+            left.id.localeCompare(right.id)
+        )
+        const results = found.slice(offset, offset + limit)
+        return ok(200, {
+          results,
+          ...(offset + limit < found.length ? { nextOffset: offset + limit } : {}),
+        })
+      }
+
       // agents
       if (head === 'agents') {
         if (segments.length === 1 && method === 'GET') return ok(200, [leadAgent(workspaceId)])
@@ -840,9 +954,13 @@ export function createLocalAgent(options: LocalAgentOptions) {
     }
     if (area === 'events') {
       const host = await session()
-      const lead = host.lead as unknown as Record<string, (...input: unknown[]) => unknown>
       if (!['leadTurnEvents', 'answerQuestion', 'answerApproval'].includes(method))
         throw new Refusal(400, 'invalid_request')
+      // Only the owner's approver key may decide an approval; everything else is this machine.
+      const lead = (method === 'answerApproval' ? host.approvals : host.lead) as unknown as Record<
+        string,
+        (...input: unknown[]) => unknown
+      >
       return lead[method]!(...args)
     }
     const [workspaceId, ...rest] = args

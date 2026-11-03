@@ -7,7 +7,16 @@ import { createInMemoryVaultKeyStore } from '../shell/src/dev-runtime/vault'
 import { createCommandSurface } from '../shell/src/commands'
 import { createDeviceLocalAgent } from '../shell/src/local-agent'
 import { openLocalAgentStore, LocalStoreConflict } from '../shell/src/local-agent/store'
-import { progressOf, recordLeadStep } from '../shell/src/local-agent/lead-record'
+import { signLocalKeyring } from '../shell/src/local-agent/host-session'
+import {
+  childCancelOf,
+  childrenOf,
+  childTargetOf,
+  progressOf,
+  recordLeadStep,
+} from '../shell/src/local-agent/lead-record'
+import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
+import { deriveLocalPiDevicePairing } from '../shell/src/pi-device/local-pairing'
 
 const dirs: string[] = []
 afterEach(() => {
@@ -315,5 +324,200 @@ describe('the desktop bridge commands', () => {
       value: false,
     })
     expect(await invoke('local_agent_state')).toMatchObject({ ok: true })
+  })
+})
+
+const DLG = `dlg_${'1'.repeat(26)}`
+const EXE = `exe_${'2'.repeat(26)}`
+const ATT = `att_${'3'.repeat(26)}`
+const answerOf = (operation: string, status: number, body: unknown) =>
+  ({
+    operation,
+    plaintext: Buffer.from(JSON.stringify({ status, body })).toString('base64url'),
+    result: { targetDeviceId: 'dev' },
+  }) as never
+const child = (overrides: Record<string, unknown> = {}) => ({
+  delegationId: DLG,
+  childExecutionId: EXE,
+  childAttemptId: ATT,
+  role: 'researcher',
+  state: 'running',
+  awaitingInput: false,
+  stopRequested: false,
+  acceptedAt: '2026-11-03T00:00:00.000Z',
+  updatedAt: '2026-11-03T00:00:01.000Z',
+  revision: 1,
+  internalNote: 'not for the renderer',
+  ...overrides,
+})
+
+describe('child agents on this machine', () => {
+  test('lists children with allowlisted fields and refuses an unsound page', () => {
+    const page = childrenOf([
+      answerOf('pi-durable.lead.children', 200, {
+        data: { children: [child()], totalChildren: 1, complete: true },
+      }),
+    ]) as any
+    expect(page.availability).toBe('available')
+    expect(page.children[0].internalNote).toBeUndefined()
+    expect(page.children[0].delegationId).toBe(DLG)
+    const duplicated = childrenOf([
+      answerOf('pi-durable.lead.children', 200, {
+        data: { children: [child(), child()], totalChildren: 2, complete: true },
+      }),
+    ])
+    expect(duplicated).toMatchObject({ reasonCode: 'RUNTIME_RESPONSE_INVALID' })
+    const awaiting = childrenOf([
+      answerOf('pi-durable.lead.children', 200, {
+        data: { children: [child({ awaitingInput: true })], totalChildren: 1, complete: true },
+      }),
+    ])
+    expect(awaiting).toMatchObject({ availability: 'unavailable' })
+    expect(childrenOf([])).toMatchObject({ reasonCode: 'RUNTIME_UNAVAILABLE' })
+  })
+
+  test('reads a child cancel, and an unanswered one as an unknown outcome', () => {
+    const done = child({
+      state: 'cancelled',
+      outcome: { state: 'cancelled', publication: { status: 'pending' } },
+    })
+    const ok = childCancelOf(
+      [answerOf('pi-durable.lead.child-cancel', 200, { data: { child: done, attributed: true } })],
+      DLG
+    ) as any
+    expect(ok).toMatchObject({ availability: 'available', attributed: true })
+    expect(childCancelOf([], DLG)).toMatchObject({ reasonCode: 'OUTCOME_UNKNOWN' })
+    expect(
+      childCancelOf(
+        [
+          answerOf('pi-durable.lead.child-cancel', 200, {
+            data: { child: done, attributed: true },
+          }),
+        ],
+        `dlg_${'4'.repeat(26)}`
+      )
+    ).toMatchObject({ reasonCode: 'RUNTIME_RESPONSE_INVALID' })
+  })
+
+  test('reads a child target, or why there is none', () => {
+    const target = {
+      source: 'control_plane_reported',
+      runtimeConnectionId: `rtc_${'5'.repeat(26)}`,
+      nativeSessionId: `ses_${'6'.repeat(26)}`,
+      nativeTaskId: `tsk_${'7'.repeat(26)}`,
+      nativeState: 'running',
+      observedAt: '2026-11-03T00:00:02.000Z',
+    }
+    const found = childTargetOf(
+      [
+        answerOf('pi-durable.lead.child-target', 200, {
+          data: { child: child(), target },
+        }),
+      ],
+      DLG
+    ) as any
+    expect(found.childTarget.availability).toBe('available')
+    expect(found.childTarget.target.nativeTaskId).toBe(target.nativeTaskId)
+    const none = childTargetOf(
+      [
+        answerOf('pi-durable.lead.child-target', 200, {
+          data: { child: child(), target: null, unavailableReason: 'NOT_STARTED' },
+        }),
+      ],
+      DLG
+    ) as any
+    expect(none.childTarget).toEqual({ availability: 'unavailable', reasonCode: 'NOT_STARTED' })
+  })
+
+  test('publishes a finished child to the timeline once, as the sealed conclusion', async () => {
+    const local = agent()
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const channel = (
+      await call(local, 'POST', '/channels', { kind: 'direct_agent', agentId: lead.id })
+    ).body.channel
+    const prompt = await local.content.seal('turn-9', 'prompt', 'go')
+    await call(local, 'POST', `/channels/${channel.id}/messages`, {
+      messageId: 'turn-9',
+      bodySealed: prompt,
+      leadTurn: true,
+    })
+    const conclusion = await local.content.sealField('turn-9', `conclusion:${DLG}`, 'found it')
+    const answers = [
+      answerOf('pi-durable.child.publication.current', 200, {
+        data: {
+          publication: {
+            schemaVersion: 'pi-child-publication/v1',
+            delegationId: DLG,
+            role: 'researcher',
+            state: 'completed',
+            sealedConclusion: conclusion,
+          },
+        },
+      }),
+    ]
+    const publish = () =>
+      call(local, 'POST', '/lead-turns/turn-9/relay/child-publication', { answers })
+    expect((await publish()).body).toEqual({ published: 1 })
+    expect((await publish()).body).toEqual({ published: 1 })
+    const listed = await call(local, 'GET', `/channels/${channel.id}/messages?limit=10`)
+    const agentMessages = listed.body.messages.filter(
+      (message: any) => message.sender.kind === 'agent'
+    )
+    expect(agentMessages).toHaveLength(1)
+    expect(await local.content.open(agentMessages[0].bodySealed)).toBe('found it')
+  })
+})
+
+describe('the owner approver key', () => {
+  test('is a session key of the same person as the device, listed in the signed keyring', async () => {
+    const identity = derivePiDeviceIdentity(Buffer.alloc(32, 7))
+    const pairing = deriveLocalPiDevicePairing(Buffer.alloc(32, 7), identity)
+    const { keyring } = await signLocalKeyring({
+      hostOrigin: 'http://127.0.0.1:1',
+      pairing,
+      identity,
+    })
+    const device = keyring.entries.find((entry) => entry.kind === 'device')!
+    const session = keyring.entries.find((entry) => entry.kind === 'session')!
+    expect(session.senderKeyId.startsWith('spk_')).toBe(true)
+    expect(session.principalId).toBe(device.principalId)
+    expect(session.scope).toBeUndefined()
+    expect(session.revokedAt).toBeUndefined()
+    expect(session.senderKeyId).not.toBe(device.senderKeyId)
+    // Stable across starts, so the host sees the same keyring each time.
+    const again = await signLocalKeyring({ hostOrigin: 'http://127.0.0.1:1', pairing, identity })
+    expect(again.keyring.entries.map((entry) => entry.senderKeyId)).toEqual(
+      keyring.entries.map((entry) => entry.senderKeyId)
+    )
+  })
+})
+
+describe('searching the local workspace', () => {
+  test('matches conversation and agent names, and pages', async () => {
+    const local = agent()
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    for (const title of ['Trip planning', 'Tax planning', 'Recipes'])
+      await call(
+        local,
+        'POST',
+        '/channels',
+        { kind: 'direct_agent', agentId: lead.id, title, mode: 'new_topic' },
+        { 'idempotency-key': title }
+      )
+    const found = await call(local, 'GET', '/search?q=planning&limit=1')
+    expect(found.status).toBe(200)
+    expect(found.body.results).toHaveLength(1)
+    expect(found.body.results[0].kind).toBe('channel')
+    expect(found.body.nextOffset).toBe(1)
+    const next = await call(local, 'GET', '/search?q=planning&limit=5&offset=1')
+    expect(next.body.results).toHaveLength(1)
+    expect(next.body.nextOffset).toBeUndefined()
+    expect((await call(local, 'GET', '/search?q=p')).status).toBe(400)
+    const byAgent = await call(
+      local,
+      'GET',
+      `/search?q=${encodeURIComponent(lead.name.slice(0, 3))}`
+    )
+    expect(byAgent.body.results.some((result: any) => result.kind === 'agent')).toBe(true)
   })
 })
