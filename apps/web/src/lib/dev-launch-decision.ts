@@ -35,7 +35,7 @@ type LaunchInstallation = Readonly<{
 }>
 
 /** The model a locally decided launch names when nothing chose one: the harness's own default. */
-export const HARNESS_DEFAULT_MODEL = 'harness-default'
+const HARNESS_DEFAULT_MODEL = 'harness-default'
 
 /** What the Dev composer needs to ask the Control Plane for a launch, read from this machine. */
 export type LaunchFacts = Readonly<{
@@ -146,7 +146,7 @@ export async function readLaunchFacts(input: FactsInput): Promise<LaunchFacts> {
  * no network). It honors exactly what the request carries: the pinned or preferred harness and the
  * named model, on this machine's own runtime. It adds no choice the request did not already hold.
  */
-export function resolveLaunchLocally(request: DecisionResolutionRequest): DecisionLayerResolution {
+function resolveLaunchLocally(request: DecisionResolutionRequest): DecisionLayerResolution {
   const runtime = request.availableRuntimes[0]
   const harnessId =
     request.explicitPins.harness?.harnessId ?? request.profileDefaults.harness?.harnessId
