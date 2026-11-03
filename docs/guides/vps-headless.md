@@ -126,7 +126,7 @@ adea sessions revoke <code>   # take back an approved session at once (adea serv
 
 ## 8. Update
 
-A VPS that is older than the minimum version Adea accepts (today 0.112.0) is refused when it
+A VPS that is older than the minimum version Adea accepts (today 0.113.0, the first build on contract 4) is refused when it
 pairs, and a machine that is already running stops serving within an hour of the minimum passing
 it. `adea serve` then says `not serving: this Adea version is too old for the workspace`; run
 `adea update`, reinstall the service (below) and start it again. A machine that cannot reach

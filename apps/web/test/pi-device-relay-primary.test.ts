@@ -33,7 +33,7 @@ function node(overrides: Partial<RuntimeNodeView> & { signing?: string | null })
     platform: 'darwin-arm64',
     revocationReason: null,
     revokedAt: null,
-    softwareVersion: '0.112.0',
+    softwareVersion: '0.113.0',
     trustMetadata: {},
     ...rest,
   } as RuntimeNodeView

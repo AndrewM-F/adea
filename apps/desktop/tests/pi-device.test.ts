@@ -168,7 +168,7 @@ function pairingCloud(
     if (url.endsWith('/runtime-nodes'))
       return Response.json({ challenge: { challengeId: 'chal-1', nonce: 'nonce-1' }, node: null })
     if (overrides.status === 426)
-      return Response.json({ code: 'update_required', minimumVersion: '0.112.0' }, { status: 426 })
+      return Response.json({ code: 'update_required', minimumVersion: '0.113.0' }, { status: 426 })
     if (overrides.status) return Response.json({ code: 'revoked' }, { status: overrides.status })
     return Response.json({
       node: {

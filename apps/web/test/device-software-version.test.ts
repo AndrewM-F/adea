@@ -8,17 +8,17 @@ import {
 describe('minimum device software version', () => {
   test('accepts the minimum, newer builds and dev builds of the minimum', () => {
     expect(deviceSoftwareVersionSupported(MINIMUM_DEVICE_SOFTWARE_VERSION)).toBe(true)
-    expect(deviceSoftwareVersionSupported('0.112.0-dev.3')).toBe(true)
-    expect(deviceSoftwareVersionSupported('v0.112.1')).toBe(true)
+    expect(deviceSoftwareVersionSupported('0.113.0-dev.3')).toBe(true)
+    expect(deviceSoftwareVersionSupported('v0.113.1')).toBe(true)
     expect(deviceSoftwareVersionSupported('0.200.0')).toBe(true)
     expect(deviceSoftwareVersionSupported('1.0.0')).toBe(true)
   })
 
   test('refuses older builds and anything unreadable', () => {
-    expect(deviceSoftwareVersionSupported('0.111.9')).toBe(false)
+    expect(deviceSoftwareVersionSupported('0.112.9')).toBe(false)
     expect(deviceSoftwareVersionSupported('0.99.99-dev.1')).toBe(false)
     expect(deviceSoftwareVersionSupported('unknown')).toBe(false)
-    expect(deviceSoftwareVersionSupported('0.112')).toBe(false)
+    expect(deviceSoftwareVersionSupported('0.113')).toBe(false)
     expect(deviceSoftwareVersionSupported('')).toBe(false)
   })
 
