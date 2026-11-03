@@ -6264,6 +6264,14 @@ creates records addressed as version 0 and fences updates by optimistic
 version (`stale_version`); setting a default clears its sibling defaults in
 the same scope slice.
 
+The Dev composer's Resolve & launch also retains a failed or refused read of the
+stored direct-session model as a blocker. Auto never replaces that choice with
+an inventory model, including in account-free local fallback. Customize can
+supply an explicit replacement model; without one it retains the blocker. A
+verified empty default still permits the existing local harness-default path.
+This only preserves selection intent: Control Plane denials and native launch
+eligibility remain authoritative, and no account or access requirement changes.
+
 ### Authorized queued follow-ups (#1393)
 
 `dev.session.followUps` is one host operation under the existing

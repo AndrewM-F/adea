@@ -51,6 +51,8 @@ export type LaunchFacts = Readonly<{
   }>
   /** The stored direct-session model; absent while the workspace names none. */
   defaultModelId?: string
+  /** A failed or refused stored-default read is not permission to substitute another model. */
+  defaultModelBlocker?: string
 }>
 
 type FactsInput = Readonly<{
@@ -124,6 +126,7 @@ export async function readLaunchFacts(input: FactsInput): Promise<LaunchFacts> {
         pinVersionId: DEVICE_LEAD_PROFILE_PIN.profileVersion,
       },
       ...(direct.kind === 'model' ? { defaultModelId: direct.modelId } : {}),
+      ...(direct.kind === 'blocked' ? { defaultModelBlocker: direct.message } : {}),
     }
   }
   // The resolver reads neither pin; it only checks their shape. The machine's built-in profile
@@ -138,6 +141,7 @@ export async function readLaunchFacts(input: FactsInput): Promise<LaunchFacts> {
       pinVersionId: hosted ? agent.profile.version : DEVICE_LEAD_PROFILE_PIN.profileVersion,
     },
     ...(direct.kind === 'model' ? { defaultModelId: direct.modelId } : {}),
+    ...(direct.kind === 'blocked' ? { defaultModelBlocker: direct.message } : {}),
   }
 }
 
@@ -250,6 +254,11 @@ function buildRequest(
   input: PendingDecision,
   ids: Readonly<{ requestId: string; traceId: string }>
 ): DecisionResolutionRequest {
+  if (
+    facts.defaultModelBlocker !== undefined &&
+    (input.mode !== 'customize' || !input.explicitPins.model)
+  )
+    throw new Error(facts.defaultModelBlocker || 'The stored direct-session model is unavailable.')
   const harnessIds = launchableFamilies(facts)
   if (harnessIds.length === 0) throw new Error('No harness on this machine can start a session.')
   const family = input.explicitPins.harness?.harnessId ?? harnessIds[0]!

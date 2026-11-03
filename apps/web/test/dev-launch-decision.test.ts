@@ -384,3 +384,59 @@ test("customization offers the machine's families and the models of the chosen o
   options.onModelChange?.('sonnet')
   expect(picked).toEqual(['sonnet'])
 })
+
+test('Auto retains a blocked stored default instead of substituting an inventory model', async () => {
+  for (const agents of [[], [agent('3')]]) {
+    const blocker = 'The saved direct model is revoked. No other model was substituted.'
+    const loaded = await readLaunchFacts({
+      client: workspaceClient(agents),
+      runtime: runtimeWith([entry('inst-pi', 'pi')]),
+      scope,
+      workspaceId: scope.workspaceId,
+      readDefaultModel: async () => ({ kind: 'blocked', message: blocker }),
+    })
+    const sent: Record<string, unknown>[] = []
+    const decision = decide({ loadFacts: async () => loaded, client: recorder(sent) })
+    const request = decision.decisionRequest({ mode: 'auto', objective: 'go', explicitPins: {} })
+    await expect(decision.decisionConsumer.client.resolve(request)).rejects.toThrow(blocker)
+    expect(sent).toEqual([])
+    const unpinned = decision.decisionRequest({
+      mode: 'customize',
+      objective: 'go',
+      explicitPins: {},
+    })
+    await expect(decision.decisionConsumer.client.resolve(unpinned)).rejects.toThrow(blocker)
+    expect(sent).toEqual([])
+  }
+})
+
+test('Customize may explicitly choose a model without silently using a blocked default', async () => {
+  const loaded = await readLaunchFacts({
+    client: workspaceClient([]),
+    runtime: runtimeWith([entry('inst-pi', 'pi')]),
+    scope,
+    workspaceId: scope.workspaceId,
+    readDefaultModel: async () => ({ kind: 'blocked', message: 'Stored model unavailable.' }),
+  })
+  const decision = decide({ loadFacts: async () => loaded })
+  const request = decision.decisionRequest({
+    mode: 'customize',
+    objective: 'go',
+    explicitPins: { harness: { harnessId: 'pi' }, model: { modelId: 'explicit-model' } },
+  })
+  const result = await decision.decisionConsumer.client.resolve(request)
+  expect(result.resolution.model).toEqual({ modelId: 'explicit-model' })
+})
+
+test('an empty blocker diagnostic cannot authorize Auto substitution', async () => {
+  const sent: Record<string, unknown>[] = []
+  const decision = decide({
+    loadFacts: async () => ({ ...facts(), defaultModelBlocker: '' }),
+    client: recorder(sent),
+  })
+  const request = decision.decisionRequest({ mode: 'auto', objective: 'go', explicitPins: {} })
+  await expect(decision.decisionConsumer.client.resolve(request)).rejects.toThrow(
+    'stored direct-session model is unavailable'
+  )
+  expect(sent).toEqual([])
+})
