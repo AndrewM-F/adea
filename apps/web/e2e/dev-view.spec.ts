@@ -1106,8 +1106,14 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   await expect(
     page.locator('[data-slot="side-rail-tip"]').filter({ hasText: 'Browser' })
   ).toBeVisible()
-  // Right utility panes seed the 600px step; existing saved widths still win.
-  await expect.poll(async () => (await rightUtilities.boundingBox())?.width ?? 0).toBe(600)
+  // Right utility panes seed the 336px step; existing saved widths still win. With the left
+  // pane open as well the right one gives way, down to its 240px floor.
+  await expect
+    .poll(async () => {
+      const width = (await rightUtilities.boundingBox())?.width ?? 0
+      return width >= 240 && width <= 336
+    })
+    .toBe(true)
   const rightBorderHandle = page.getByRole('separator', { name: 'Resize right utility pane' })
   // The full-height resize hit target must sit on the border, not inside the content.
   await expect
@@ -1132,7 +1138,7 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   })
   expect(
     savedLayout.value.utility.find((item: { pane: string }) => item.pane === 'browser').size
-  ).toBe(600)
+  ).toBe(336)
   await page.evaluate((key) => {
     const value = JSON.parse(localStorage.getItem(key) ?? '{}')
     value.utility = value.utility.map((item: { pane: string }) =>
@@ -1144,6 +1150,9 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   await expect(rightUtilities).toBeVisible()
   await expect.poll(async () => (await rightUtilities.boundingBox())?.width ?? 0).toBe(288)
 
+  // The drags below change the stored width, which a 1280px window would clamp on screen, so
+  // they run on a wider one; the 320px check after them sets its own size.
+  await page.setViewportSize({ width: 1680, height: 900 })
   const dragAt = async (
     separator: Locator,
     vertical: 'top' | 'bottom',
@@ -1211,6 +1220,36 @@ test('utility rails, footer selector, persisted widths, and full-height splitter
   expect(narrowSelector.left).toBeGreaterThanOrEqual(0)
   expect(narrowSelector.right).toBeLessThanOrEqual(320)
   expect(narrowSelector.scrollWidth).toBeLessThanOrEqual(narrowSelector.clientWidth)
+})
+
+test('the right utility pane gives way so the centre panes keep 640px at a Mac window', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith('adea.dev-layout.v1:') || key.startsWith('adea.dev-layout.v2:'))
+        localStorage.removeItem(key)
+  })
+  const rightUtilities = page.getByRole('complementary', { name: 'Shared developer utilities' })
+  const centre = page.getByRole('region', { name: 'Developer workspace panes' })
+  const widths = async () => ({
+    right: (await rightUtilities.boundingBox())?.width ?? 0,
+    centre: (await centre.boundingBox())?.width ?? 0,
+  })
+
+  // The compact 13-inch window: the default 336px pane gives way to leave the centre 640px.
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await openDevView(page, '/?view=dev&devE2e=preserved')
+  await devSidebarControl(page, 'Expand utility sidebar').click()
+  await expect(rightUtilities).toBeVisible()
+  await expect.poll(async () => (await widths()).centre).toBeGreaterThanOrEqual(639)
+  expect((await widths()).right).toBeGreaterThanOrEqual(288)
+
+  // A wider window keeps the pane at its stored 336px and the centre grows.
+  await page.setViewportSize({ width: 1512, height: 900 })
+  await expect.poll(async () => (await widths()).right).toBe(336)
+  expect((await widths()).centre).toBeGreaterThanOrEqual(640)
 })
 
 test('Dev surfaces expose an aria snapshot and run under an eval-blocking CSP', async ({

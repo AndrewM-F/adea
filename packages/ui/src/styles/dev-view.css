@@ -183,6 +183,38 @@
   border-inline-start: 1px solid var(--border);
 }
 
+/* The right pane never takes the centre below 40rem: whatever width is stored,
+   it gives way once the workspace body, less the sidebar and an open left pane,
+   leaves the centre panes only 40rem. It stops at 15rem (the rail and a narrow
+   body), so with both panes open on a small window the centre can be narrower.
+   Below 70rem the pane is an overlay with its own width. */
+@media (min-width: 70.0625rem) {
+  .dev-utility--right {
+    --dev-left-utility-taken: 0rem;
+    max-width: max(
+      15rem,
+      calc(100% - var(--dev-context-sidebar-width, 17rem) - var(--dev-left-utility-taken) - 40rem)
+    );
+  }
+
+  .dev-utility--left.dev-utility--size-240 ~ .dev-utility--right {
+    --dev-left-utility-taken: 15rem;
+  }
+
+  .dev-utility--left.dev-utility--size-336 ~ .dev-utility--right {
+    --dev-left-utility-taken: 21rem;
+  }
+
+  .dev-utility--left.dev-utility--size-384 ~ .dev-utility--right {
+    --dev-left-utility-taken: 24rem;
+  }
+
+  .dev-utility--left:not(.dev-utility--size-240, .dev-utility--size-336, .dev-utility--size-384)
+    ~ .dev-utility--right {
+    --dev-left-utility-taken: 18rem;
+  }
+}
+
 .dev-utility--left {
   grid-template-columns: minmax(0, 1fr);
   border-inline-end: 1px solid var(--border);
@@ -327,6 +359,7 @@
 .dev-workspace--right-full .dev-utility--right {
   flex: 1 1 auto;
   width: auto;
+  max-width: none;
   border-inline-start: 0;
 }
 

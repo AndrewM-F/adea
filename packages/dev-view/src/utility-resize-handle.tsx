@@ -1,4 +1,5 @@
 import { PixelResizeHandle } from '@adea-ai/ui/components/layout/contextual-sidebar'
+import { createSignal, onCleanup, onMount } from 'solid-js'
 
 import { snapUtilitySize, utilitySizeSteps } from './utility-model'
 
@@ -9,14 +10,33 @@ export function UtilityResizeHandle(props: {
   onResize(size: number): void
 }) {
   const steps = utilitySizeSteps[props.side]
+  const [host, setHost] = createSignal<HTMLDivElement>()
+  // The layout can hold a pane narrower than its stored width (the right pane gives way so the
+  // centre panes keep their room). The ruler draws its grip from the width it is given, so it is
+  // given the width on screen; otherwise the grip floats outside the pane's edge.
+  const [paneWidth, setPaneWidth] = createSignal(0)
+  onMount(() => {
+    const pane = host()?.parentElement
+    if (!pane) return
+    const measure = () => setPaneWidth(pane.getBoundingClientRect().width)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(pane)
+    onCleanup(() => observer.disconnect())
+  })
+  const shown = () => {
+    const width = Math.round(paneWidth())
+    return width > 0 ? Math.min(props.size, width) : props.size
+  }
 
   // The host-owned wrapper lifts the ruler over the pane and hides it with the
   // workspace's focus/full layouts; the shared rung grip is left as published.
   return (
-    <div class="dev-utility-splitter">
+    <div class="dev-utility-splitter" ref={setHost}>
       <PixelResizeHandle
         side={props.side}
-        value={props.size}
+        value={shown()}
         minimum={steps[0]}
         maximum={steps[steps.length - 1]!}
         step={48}

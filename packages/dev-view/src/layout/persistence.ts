@@ -47,22 +47,22 @@ const canonicalUtilitySides: Readonly<Record<DevUtilityPane, 'left' | 'right'>> 
 }
 /** Left panes (files/source control) retain their existing default step. */
 const defaultLeftUtilitySize = 336
-/** Right panes (browser/devices/agents/history) get the wider step. */
-const defaultRightUtilitySize = 600
+/** Right panes (browser/devices/agents/history) open at the 336 step too; the layout clamps them. */
+const defaultRightUtilitySize = 336
 /**
  * The v0.83.0 build persisted its 512 right-pane default on first run, so a
  * stored right-side 512 is indistinguishable from "never resized". Decode
  * resolves that one stored legacy default to the current default; every other
  * stored width (including the pre-v0.83.0 448 default that #1032 left alone)
  * stays verbatim. Tolerant by design: a user who deliberately snapped to 512
- * also resolves to 600, because the two states cannot be told apart on disk.
+ * also resolves to 336, because the two states cannot be told apart on disk.
  */
 const legacyDefaultRightUtilitySize = 512
 
 /**
  * Applies the stored-legacy-default resolution to the six normalized utility
  * panes. Right-side widths of exactly 512 become the current default; the
- * left side is untouched. Idempotent: 600 never re-matches. The map preserves
+ * left side is untouched. Idempotent: 336 never re-matches. The map preserves
  * the fixed document cardinality, so the tuple cast stays exact.
  */
 function resolveLegacyRightDefault(

@@ -222,12 +222,12 @@ describe('V1 to V2 layout migration', () => {
     // Absent widths seed the side's default: right-side panes inherit the
     // Browser anchor's wider default.
     expect(migrated.utility.find((entry) => entry.pane === 'browser')).toMatchObject({
-      size: 600,
-      lastNonzeroSize: 600,
+      size: 336,
+      lastNonzeroSize: 336,
     })
     expect(migrated.utility.find((entry) => entry.pane === 'devices')).toMatchObject({
-      size: 600,
-      lastNonzeroSize: 600,
+      size: 336,
+      lastNonzeroSize: 336,
     })
 
     const collapsed = migrateLayoutPreferencesV1(v1)
@@ -364,7 +364,7 @@ describe('V1 to V2 layout migration', () => {
 describe('stored legacy right default', () => {
   // The v0.83.0 build wrote its 512 right-pane default into stored documents
   // on first run, so decode resolves a stored right-side 512 to the current
-  // 600 default; every other stored width stays verbatim.
+  // 336 default; every other stored width stays verbatim.
   const v1 = {
     schemaVersion: 1 as const,
     scope,
@@ -397,8 +397,8 @@ describe('stored legacy right default', () => {
     if (decoded.state !== 'ready') throw new Error('expected a ready decode')
     for (const paneName of ['browser', 'devices', 'agents', 'history'] as const)
       expect(decoded.value.utility.find((entry) => entry.pane === paneName)).toMatchObject({
-        size: 600,
-        lastNonzeroSize: 600,
+        size: 336,
+        lastNonzeroSize: 336,
       })
   })
 
@@ -429,7 +429,7 @@ describe('stored legacy right default', () => {
     if (decoded.state !== 'ready') throw new Error('expected a ready decode')
     expect(decoded.value.utility.find((entry) => entry.pane === 'browser')).toMatchObject({
       size: 448,
-      lastNonzeroSize: 600,
+      lastNonzeroSize: 336,
     })
     expect(decoded.value.utility.find((entry) => entry.pane === 'files')).toMatchObject({
       size: 512,
@@ -437,7 +437,7 @@ describe('stored legacy right default', () => {
     })
   })
 
-  test('a V1 document with a stored right-side 512 also resolves to 600', () => {
+  test('a V1 document with a stored right-side 512 also resolves to 336', () => {
     const result = decodeLayoutDocument(
       JSON.stringify({
         ...v1,
@@ -448,8 +448,8 @@ describe('stored legacy right default', () => {
     if (result.state !== 'ready') throw new Error('expected a ready decode')
     for (const paneName of ['browser', 'devices', 'agents', 'history'] as const)
       expect(result.value.utility.find((entry) => entry.pane === paneName)).toMatchObject({
-        size: 600,
-        lastNonzeroSize: 600,
+        size: 336,
+        lastNonzeroSize: 336,
       })
   })
 
@@ -460,7 +460,7 @@ describe('stored legacy right default', () => {
     const decoded = decodeLayoutDocument(raw)
     if (decoded.state !== 'ready') throw new Error('expected a ready decode')
     expect(decoded.value.utility.find((entry) => entry.pane === 'browser')).toMatchObject({
-      size: 600,
+      size: 336,
     })
   })
 })
