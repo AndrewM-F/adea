@@ -654,7 +654,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
     const running = options.keyHost?.()
     if (!running) return { handled: true, status: 503, body: { code: 'pi_device_unavailable' } }
     const answer = await handlePiDeviceDecisionRequest(
-      new Request(`http://local.invalid/api/workspaces/${running.workspaceId}/decisions/resolve`, {
+      new Request(`${LOCAL_PATH_BASE}/api/workspaces/${running.workspaceId}/decisions/resolve`, {
         method: request.method.toUpperCase(),
         headers: new Headers({ 'content-type': 'application/json', accept: 'application/json' }),
         ...(request.body === undefined ? {} : { body: JSON.stringify(request.body) }),
