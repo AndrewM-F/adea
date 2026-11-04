@@ -3,6 +3,7 @@ import { AtSign, Check, Mic, MicOff } from 'lucide-solid'
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { composerSendHint, composerSendKey, subscribeComposerSendKey } from './composer-send-key'
+import { dictationAutoSend } from './dictation-auto-send'
 
 import {
   ComposerAttachmentButton,
@@ -157,10 +158,18 @@ export function MessageComposer(props: {
       const result = await session.completion
       if (transcriptionSession !== session) return
       setTranscriptionState('processing')
-      props.onDraftChange(mergeTranscription(props.draft, result.text))
+      const before = props.draft
+      const merged = mergeTranscription(before, result.text)
+      props.onDraftChange(merged)
       transcriptionSession = null
       setTranscriptionState('idle')
       focusDraft()
+      // Opted in: the message goes as soon as the transcript is in. Only a transcript that added
+      // words and a draft that still reads as the merged text is sent; anything else stays a draft.
+      if (dictationAutoSend() && merged !== before) {
+        await Promise.resolve()
+        if (!disposed && props.draft === merged) await submit()
+      }
     } catch (caught) {
       if (activeSession && transcriptionSession !== activeSession) return
       transcriptionSession = null

@@ -106,6 +106,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Word wrap', ['wrap', 'long lines', 'soft wrap', 'editor']],
     ['Autosave', ['auto save', 'save automatically', 'editor', 'files']],
     ['Composer dictation', ['microphone', 'voice', 'speech', 'dictate', 'speech to text']],
+    ['Send after dictating', ['auto send', 'voice send', 'dictation submit', 'speak to send']],
     ['Dictation language', ['voice language', 'speech language']],
     [
       'Approval needed',

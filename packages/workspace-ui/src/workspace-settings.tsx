@@ -31,6 +31,7 @@ import {
   workspaceScopedSettingsSections,
   type SettingsSection,
 } from './settings-section'
+import { DictationAutoSendSetting } from './dictation-auto-send-setting'
 import { FilesEditorSettings } from './files-editor-settings'
 import { LaunchSelectionSetting } from './launch-selection-setting'
 import { ThreadNamingSetting } from './thread-naming-setting'
@@ -450,6 +451,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               <AlertDescription>{permissionError()}</AlertDescription>
             </Alert>
           </Show>
+          <DictationAutoSendSetting />
           <SettingsRow
             label="Dictation language"
             help="Leave blank to follow the operating-system language."

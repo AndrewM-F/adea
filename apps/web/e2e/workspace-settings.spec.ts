@@ -219,6 +219,25 @@ test('Files editor choices are kept on this device and cleared when back at the 
   expect(errors).toEqual([])
 })
 
+test('Send after dictating is off by default and kept on this device once chosen', async ({
+  page,
+}) => {
+  const errors = await openSettingsHarness(page)
+  const panel = settingsPanel(page, 'Input & notifications')
+  const sendAfter = panel.getByRole('switch', { name: 'Send after dictating' })
+  await expect(sendAfter).not.toBeChecked()
+  await sendAfter.press('Space')
+  await expect(sendAfter).toBeChecked()
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('adea:dictation-auto-send:v1')))
+    .toBe('on')
+  await sendAfter.press('Space')
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('adea:dictation-auto-send:v1')))
+    .toBeNull()
+  expect(errors).toEqual([])
+})
+
 test('Device sync on the web is a read-only note that sync runs in the desktop app', async ({
   page,
 }) => {
