@@ -1,0 +1,224 @@
+// Search over Settings. One table names every setting a person can look for, the section it lives
+// in and the words they might use for it; the command palette ranks it and a pick opens the
+// section and flashes the row (see `settings-highlight.ts`). A test reads the panels' sources and
+// fails when an entry names a label no panel renders, so a renamed row cannot leave a dead link.
+import { shortcutRegistry, shortcutRows } from '@adea-ai/dev-view/shortcuts'
+import { settingsSectionLabels, type SettingsSection } from './settings-section'
+
+/** A section id the palette can open: Adea's own, or the framework's Appearance. */
+type SettingsSearchSection = SettingsSection | 'appearance'
+
+export type SettingsSearchEntry = Readonly<{
+  /** Stable id, `<section>.<kebab-label>`. */
+  id: string
+  section: SettingsSearchSection
+  /** The text the panel renders for the row or section heading; the flash looks for it. */
+  label: string
+  /** What the result shows when the rendered label alone is ambiguous ("Name"). */
+  title: string
+  /** Other words for it, so "dark mode" finds Appearance. */
+  keywords: readonly string[]
+  /** False when the panel is not Adea's to match (framework or lazy pane): open it, no flash. */
+  flash: boolean
+}>
+
+const sectionNames: Readonly<Record<SettingsSearchSection, string>> = {
+  ...settingsSectionLabels,
+  appearance: 'Appearance',
+}
+
+export const settingsSectionName = (section: SettingsSearchSection) => sectionNames[section]
+
+const kebab = (text: string) =>
+  text
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, '-')
+    .replaceAll(/^-|-$/g, '')
+
+type Row = readonly [
+  label: string,
+  keywords?: readonly string[],
+  options?: Readonly<{ title?: string; flash?: boolean }>,
+]
+
+const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = {
+  account: [
+    ['Account', ['sign in', 'sign out', 'log in', 'log out', 'login', 'guest']],
+    ['Open at login', ['startup', 'launch', 'autostart', 'boot', 'start with computer']],
+    ['Default editor', ['ide', 'vscode', 'visual studio code', 'cursor', 'zed', 'open in editor']],
+    ['App icon', ['dock', 'logo', 'icon']],
+    ['Virtual preview', ['3d', 'virtual view', 'world']],
+    ['File openers', ['open files', 'extension', 'external app', 'open with', 'file type']],
+    ['Add a file type', ['extension', 'open with', 'file opener']],
+  ],
+  appearance: [
+    [
+      'Appearance',
+      ['theme', 'dark mode', 'light mode', 'dark', 'light', 'accent', 'font', 'colors', 'zoom'],
+      { flash: false },
+    ],
+  ],
+  workspaces: [
+    ['Workspaces', ['switch workspace', 'create workspace', 'new workspace', 'your workspaces']],
+  ],
+  'workspace-general': [
+    ['Name', ['workspace name', 'rename'], { title: 'Workspace name' }],
+    ['Icon', ['workspace icon', 'emoji'], { title: 'Workspace icon' }],
+    ['Accent', ['workspace accent', 'color', 'colour'], { title: 'Workspace accent' }],
+    ['Virtual world', ['3d', 'virtual view']],
+    ['Export workspace', ['backup', 'download', 'portable']],
+    ['Restore from export', ['import', 'backup', 'restore']],
+    ['Archive workspace', ['hide', 'retire']],
+    ['Archived workspaces', ['unarchive', 'restore workspace']],
+    ['Delete workspace', ['remove workspace', 'erase']],
+  ],
+  'workspace-memory': [
+    ['Use memory in new agent sessions', ['remember', 'notes', 'context']],
+    ['Add a note', ['new note', 'memory note']],
+  ],
+  'workspace-connections': [
+    ['Git hosting', ['github', 'gitlab', 'pull request', 'repository', 'git']],
+    [
+      'Harness accounts',
+      ['claude code', 'codex', 'gemini', 'accounts', 'harness order', 'default'],
+    ],
+    ['Machines', ['execution hosts', 'runtimes', 'devices', 'computers', 'this device']],
+    ['Agent models', ['lead model', 'default model', 'model', 'llm']],
+    ['Add a provider key', ['api key', 'openai', 'anthropic', 'secret', 'provider keys']],
+  ],
+  agents: [
+    ['Open sessions as', ['terminal', 'chat', 'session ui', 'dev view']],
+    ['Harnesses and accounts', ['claude code', 'codex', 'gemini', 'default harness']],
+    ['Your agents', ['agent list', 'roster']],
+  ],
+  'input-notifications': [
+    ['Composer dictation', ['microphone', 'voice', 'speech', 'dictate', 'speech to text']],
+    ['Dictation language', ['voice language', 'speech language']],
+    [
+      'Approval needed',
+      ['notify', 'alert', 'permission request'],
+      { title: 'Notify: approval needed' },
+    ],
+    ['Input needed', ['notify', 'alert', 'question'], { title: 'Notify: input needed' }],
+    ['Turn finished', ['notify', 'alert', 'done', 'complete'], { title: 'Notify: turn finished' }],
+    ['Errors', ['notify', 'alert', 'failure'], { title: 'Notify: errors' }],
+    ['Play a sound', ['notification sound', 'chime', 'mute', 'silent', 'audio']],
+    ['Workspace soundtrack', ['music', 'ambient', 'sound']],
+  ],
+  'privacy-data': [
+    ['On this device', ['private', 'local']],
+    ['Local/private content', ['encryption', 'private messages', 'local content']],
+    ['Private notification previews', ['preview', 'message text', 'notification privacy']],
+  ],
+  'device-sync': [
+    ['Sync this device', ['sync', 'cloud', 'backup']],
+    ['Synced folder', ['sync folder', 'location', 'directory']],
+    ['What syncs', ['sync', 'include']],
+    ['Storage', ['space', 'disk', 'used']],
+  ],
+  integrations: [
+    ['Agent profiles', ['profiles', 'agent templates']],
+    ['Capabilities', ['tools', 'skills', 'mcp']],
+    ['Plugins', ['extensions', 'add-ons']],
+    ['Plugin runtime connections', ['plugin runtime', 'mcp servers']],
+  ],
+  permissions: [
+    [
+      'Permissions',
+      ['accessibility', 'screen recording', 'microphone', 'camera', 'full disk access', 'macos'],
+      { flash: false },
+    ],
+  ],
+}
+
+const staticEntries: readonly SettingsSearchEntry[] = Object.entries(table).flatMap(
+  ([section, rows]) =>
+    (rows ?? []).map(([label, keywords = [], options]) => ({
+      id: `${section}.${kebab(label)}`,
+      section: section as SettingsSearchSection,
+      label,
+      title: options?.title ?? label,
+      keywords,
+      flash: options?.flash ?? true,
+    }))
+)
+
+// Every chord the Keyboard shortcuts page lists is a setting too ("Toggle focus mode").
+const shortcutEntries: readonly SettingsSearchEntry[] = shortcutRows(shortcutRegistry, 'Ctrl').map(
+  (row): SettingsSearchEntry => ({
+    id: `keyboard.${kebab(row.label)}`,
+    section: 'keyboard',
+    label: row.label,
+    title: row.label,
+    keywords: ['shortcut', 'keybinding', 'hotkey', 'chord', 'keys', 'rebind'],
+    flash: true,
+  })
+)
+
+/** Every searchable setting, in table order. */
+export const settingsSearchEntries: readonly SettingsSearchEntry[] = [
+  ...staticEntries,
+  ...shortcutEntries,
+]
+
+const words = (text: string) =>
+  text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+
+/** How well `text` answers `needle`, 0 for no match: exact, prefix, word prefix, substring. */
+function textScore(needle: string, text: string): number {
+  const haystack = text.toLowerCase()
+  if (haystack === needle) return 100
+  if (haystack.startsWith(needle)) return 90
+  if (words(haystack).some((word) => word.startsWith(needle))) return 80
+  if (haystack.includes(needle)) return 70
+  return 0
+}
+
+/** Letters of `needle` appear in order in `text`; typo tolerance for a label only. */
+function inOrder(needle: string, text: string): boolean {
+  let cursor = 0
+  for (const character of text.toLowerCase()) if (character === needle[cursor]) cursor += 1
+  return cursor === needle.length
+}
+
+/**
+ * The score of one entry for a query, or 0. A label hit ranks highest; a curated keyword ranks
+ * just under it; the section name only counts when it literally contains the query, so a long
+ * name cannot match by scattering letters.
+ */
+export function scoreSetting(query: string, entry: SettingsSearchEntry): number {
+  const needle = query.trim().toLowerCase()
+  if (needle.length === 0) return 0
+  const label = Math.max(textScore(needle, entry.label), textScore(needle, entry.title))
+  let keyword = 0
+  for (const candidate of entry.keywords) {
+    const score = textScore(needle, candidate)
+    if (score > keyword) keyword = score
+  }
+  // A synonym ranks with a label but a label that is the term wins a tie.
+  const best = Math.max(label, keyword > 0 ? keyword - 1 : 0)
+  if (best > 0) return best
+  if (needle.length >= 3 && inOrder(needle, entry.label)) return 40
+  const section = sectionNames[entry.section].toLowerCase()
+  return section.includes(needle) ? 20 : 0
+}
+
+/** The best matches for a query, best first. Entries tie-break on their title. */
+export function searchSettings(query: string, limit = 6): readonly SettingsSearchEntry[] {
+  return settingsSearchEntries
+    .map((entry) => ({ entry, score: scoreSetting(query, entry) }))
+    .filter(({ score }) => score > 0)
+    .toSorted((a, b) => b.score - a.score || a.entry.title.localeCompare(b.entry.title))
+    .slice(0, limit)
+    .map(({ entry }) => entry)
+}
+
+/** The palette result id for an entry, and the entry an id names. */
+export const settingResultId = (entry: SettingsSearchEntry) => `setting:${entry.id}`
+export const settingForResultId = (id: string): SettingsSearchEntry | undefined =>
+  id.startsWith('setting:')
+    ? settingsSearchEntries.find((entry) => `setting:${entry.id}` === id)
+    : undefined

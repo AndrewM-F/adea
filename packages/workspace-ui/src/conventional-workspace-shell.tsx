@@ -19,6 +19,9 @@ import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { ArtifactDetail } from './artifact-detail'
 import { ConversationSurface } from './conversation-surface'
 import { createMachineConnection } from './machine-connection'
+import { settingsSectionHash } from './settings-section'
+import { highlightSetting } from './settings-highlight'
+import { settingForResultId } from './settings-search'
 import { machineSelection, syncedLibrary } from './machine-selection'
 import { syncedLibraryFromBridge } from './synced-bridge'
 import { TaskBoardSurface } from './task-board-surface'
@@ -329,7 +332,17 @@ export function ConventionalWorkspaceShell(props: {
 
   const selectSearchResult = (result: SearchResult) => {
     if (result.kind === 'settings') {
+      const setting = settingForResultId(result.id)
+      if (!setting) {
+        workspaceStore.getState().setGlobalPanel('settings')
+        return
+      }
+      // The section opens through its link, the way every other entry point reaches it; the row
+      // is marked once the section has loaded.
       workspaceStore.getState().setGlobalPanel('settings')
+      if (window.location.hash !== settingsSectionHash(setting.section))
+        window.location.hash = settingsSectionHash(setting.section)
+      if (setting.flash) highlightSetting(setting.label)
       return
     }
     if (result.kind === 'action' && result.id === 'mark-all-read') {

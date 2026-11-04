@@ -24,6 +24,7 @@ import { keyedRows } from './keyed-rows'
 
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { fuzzySearchMatch } from './workspace-text-match'
+import { searchSettings, settingResultId, settingsSectionName } from './settings-search'
 import type { PrivateContentResolver } from './platform'
 import {
   Command,
@@ -272,11 +273,22 @@ export function WorkspaceSearchDialog(props: {
         ['action', 'settings'].includes(result.kind) &&
         fuzzySearchMatch(`${result.label} ${result.secondary}`, debounced)
     )
+    // Settings the query names, each opening its section and flashing its row.
+    const settingMatches: readonly SearchResult[] = props.scopeChannelId
+      ? []
+      : searchSettings(debounced).map((entry) => ({
+          id: settingResultId(entry),
+          kind: 'settings' as const,
+          label: entry.title,
+          secondary: `Settings · ${settingsSectionName(entry.section)}`,
+          workspaceId: props.workspaceId,
+        }))
     if (debounced.length >= 2) {
       const opened = openedResults()
       const openedIds = new Set(opened.map(({ id }) => id))
       return [
         ...paletteMatches,
+        ...settingMatches,
         ...opened,
         ...localResults().filter((result) => !result.messageId || !openedIds.has(result.messageId)),
         ...(props.scopeChannelId ? [] : (settledData(remote)?.results ?? [])),
