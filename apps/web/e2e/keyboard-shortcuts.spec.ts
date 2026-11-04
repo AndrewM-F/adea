@@ -133,3 +133,58 @@ test.describe('the Help Center lists only chords the open view handles', () => {
     await expect(help.getByText('Toggle focus mode')).toHaveCount(0)
   })
 })
+
+test.describe('a chord moved in Settings is the one the view handles', () => {
+  test('Toggle focus mode moves to new keys, the Help Center follows, and it survives a reload', async ({
+    page,
+  }) => {
+    // Start from the defaults on the first load only, so the reload below keeps the saved choice.
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('shortcut-test-started')) return
+      sessionStorage.setItem('shortcut-test-started', '1')
+      localStorage.removeItem('adea:shortcut-overrides:v1')
+    })
+    const errors = await openView(page, '/?view=dev&devE2e=preserved')
+    await page.evaluate(() => {
+      window.location.hash = '#settings/keyboard'
+    })
+    const settings = page.getByRole('dialog', { name: 'Settings' })
+    await expect(settings).toBeVisible()
+    const change = settings.getByRole('button', {
+      name: 'Change the shortcut for Toggle focus mode',
+    })
+    await change.click()
+    await expect(settings.getByText('Press the new keys, or Escape to cancel.')).toBeVisible()
+    // A chord another Dev view action uses is refused with its reason, and the row keeps listening.
+    await page.keyboard.press('Control+Alt+ArrowRight')
+    await expect(settings.getByText(/Already used by/)).toBeVisible()
+    await page.keyboard.press('Control+y')
+    await expect(
+      settings.getByRole('button', { name: 'Reset the shortcut for Toggle focus mode' })
+    ).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(settings).toBeHidden()
+
+    // The new keys toggle focus mode; the old ones no longer do.
+    await page.keyboard.press('Control+y')
+    await expect(page.getByText('Focus mode enabled')).toBeAttached()
+    await page.keyboard.press('Control+y')
+    await expect(page.getByText('Focus mode disabled')).toBeAttached()
+    await page.keyboard.press('Meta+Shift+f')
+    await page.waitForTimeout(300)
+    await expect(page.getByText('Focus mode enabled')).toHaveCount(0)
+
+    // The Help Center lists the chord as it is now, and a reload keeps it.
+    const help = await openHelp(page)
+    await expect(help.getByText('Toggle focus mode')).toBeVisible()
+    await expect(help.getByText('Y', { exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.reload()
+    await expect(page.getByLabel('Adea toolbar')).toBeVisible()
+    await expect(async () => {
+      await page.keyboard.press('Control+y')
+      await expect(page.getByText(/Focus mode (en|dis)abled/)).toBeAttached({ timeout: 1_500 })
+    }).toPass({ timeout: 30_000 })
+    expect(errors).toEqual([])
+  })
+})

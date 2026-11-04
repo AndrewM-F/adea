@@ -1591,7 +1591,15 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
         </SettingsRow>
       }
       settings={settingsConfig}
-      help={{ links: workspaceHelpLinks, shortcuts: workspaceHelpShortcuts(view()), search: true }}
+      help={{
+        links: workspaceHelpLinks,
+        get shortcuts() {
+          // Read from the live registry each time the Help Center is built, so it shows a chord
+          // the person moved in Settings. Not tracked: a re-run here would rebuild the workspace.
+          return workspaceHelpShortcuts(view())
+        },
+        search: true,
+      }}
     />
   )
   const topBar = workspaceTopBarSlots({

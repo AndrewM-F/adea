@@ -127,6 +127,174 @@ export const shortcutRegistry: readonly ShortcutEntry[] = [
   },
 ]
 
+// ── Rebinding ───────────────────────────────────────────────────────────────────────────────────
+// A person can move a chord of the Agent or Dev view to other keys. The choice is a device
+// preference kept in `localStorage`; the defaults above never change. The `app` chords belong to
+// the framework and the arrow-key groups read as one row, so those stay as they are.
+
+const OVERRIDES_KEY = 'adea:shortcut-overrides:v1'
+
+type Chord = Readonly<Pick<ShortcutEntry, 'mod' | 'shift' | 'alt' | 'key'>>
+
+// The state lives on `globalThis` because the registry reaches the page more than once (the
+// handlers load it with the Dev view, Settings with the workspace UI); one shared copy means a
+// change made in Settings is the chord every handler sees at once.
+type RebindState = {
+  overrides: Map<string, Chord>
+  listeners: Set<() => void>
+  loaded: boolean
+  effective: readonly ShortcutEntry[] | undefined
+}
+const STATE_KEY = Symbol.for('adea.dev-view.shortcut-rebinding')
+const state: RebindState = ((globalThis as Record<symbol, unknown>)[STATE_KEY] ??= {
+  overrides: new Map<string, Chord>(),
+  listeners: new Set<() => void>(),
+  loaded: false,
+  effective: undefined,
+}) as RebindState
+
+function storage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage
+  } catch {
+    return undefined
+  }
+}
+
+/** Whether a person may move this chord. */
+export function isRebindable(entry: ShortcutEntry): boolean {
+  return entry.scope !== 'app' && entry.group === undefined
+}
+
+/** Keys that never make a chord: they edit, move focus or end a gesture rather than trigger it. */
+const RESERVED_KEYS = new Set([
+  'escape',
+  'tab',
+  'enter',
+  'backspace',
+  'delete',
+  ' ',
+  'shift',
+  'control',
+  'alt',
+  'meta',
+  'capslock',
+  'dead',
+  'unidentified',
+])
+
+function readChord(value: unknown): Chord | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const { mod, shift, alt, key } = value as Record<string, unknown>
+  if (typeof key !== 'string' || key.length === 0 || key.length > 16) return undefined
+  if (typeof mod !== 'boolean') return undefined
+  return {
+    mod,
+    key: key.toLowerCase(),
+    ...(shift === true ? { shift: true } : {}),
+    ...(alt === true ? { alt: true } : {}),
+  }
+}
+
+function load(): void {
+  if (state.loaded) return
+  state.loaded = true
+  try {
+    const raw: unknown = JSON.parse(storage()?.getItem(OVERRIDES_KEY) ?? 'null')
+    if (!raw || typeof raw !== 'object') return
+    for (const [id, value] of Object.entries(raw)) {
+      const entry = shortcutRegistry.find((candidate) => candidate.id === id)
+      const chord = readChord(value)
+      if (entry && isRebindable(entry) && chord && chordProblem(chord) === undefined)
+        state.overrides.set(id, chord)
+    }
+  } catch {
+    // Unreadable saved choices mean the defaults.
+  }
+}
+
+function persist(): void {
+  try {
+    if (state.overrides.size === 0) storage()?.removeItem(OVERRIDES_KEY)
+    else storage()?.setItem(OVERRIDES_KEY, JSON.stringify(Object.fromEntries(state.overrides)))
+  } catch {
+    // The choice still applies for this session.
+  }
+  state.effective = undefined
+  for (const listener of state.listeners) listener()
+}
+
+/** A chord needs the modifier key or Alt, so plain typing is never taken. */
+function chordProblem(chord: Chord): string | undefined {
+  if (RESERVED_KEYS.has(chord.key)) return 'That key cannot be used in a shortcut.'
+  if (!chord.mod && !chord.alt) return 'Use ⌘/Ctrl or Alt with the key, so typing is not affected.'
+  return undefined
+}
+
+const sameChord = (a: Chord, b: Chord) =>
+  a.key === b.key &&
+  a.mod === b.mod &&
+  Boolean(a.shift) === Boolean(b.shift) &&
+  Boolean(a.alt) === Boolean(b.alt)
+
+/** The registry with the person's choices applied. */
+export function effectiveShortcuts(): readonly ShortcutEntry[] {
+  load()
+  state.effective ??= shortcutRegistry.map((entry) => {
+    const chord = state.overrides.get(entry.id)
+    return chord ? { ...entry, ...chord, shift: chord.shift, alt: chord.alt } : entry
+  })
+  return state.effective
+}
+
+/** Whether a chord was moved from its default. */
+export function isShortcutChanged(id: string): boolean {
+  load()
+  return state.overrides.has(id)
+}
+
+export type RebindResult = Readonly<{ ok: true }> | Readonly<{ ok: false; reason: string }>
+
+/**
+ * Moves one chord. Refused when the keys are unusable, the chord is not movable, or another chord
+ * that can be active in the same place already uses them; the refusal names what to do.
+ */
+export function setShortcutChord(id: string, chord: Chord): RebindResult {
+  load()
+  const entry = shortcutRegistry.find((candidate) => candidate.id === id)
+  if (!entry || !isRebindable(entry))
+    return { ok: false, reason: 'That shortcut cannot be changed.' }
+  const normalized = readChord(chord)
+  if (!normalized) return { ok: false, reason: 'That key cannot be used in a shortcut.' }
+  const problem = chordProblem(normalized)
+  if (problem) return { ok: false, reason: problem }
+  const clash = effectiveShortcuts().find(
+    (other) =>
+      other.id !== id &&
+      sameChord(other, normalized) &&
+      (other.scope === entry.scope || other.scope === 'app' || entry.scope === 'app')
+  )
+  if (clash) return { ok: false, reason: `Already used by “${clash.label}”.` }
+  if (sameChord(entry, normalized)) state.overrides.delete(id)
+  else state.overrides.set(id, normalized)
+  persist()
+  return { ok: true }
+}
+
+/** Puts one chord back to its default, or every chord when no id is given. */
+export function resetShortcuts(id?: string): void {
+  load()
+  if (id === undefined) state.overrides = new Map()
+  else state.overrides.delete(id)
+  persist()
+}
+
+/** Calls `listener` after any change; returns the way to stop. */
+export function subscribeShortcuts(listener: () => void): () => void {
+  state.listeners.add(listener)
+  return () => state.listeners.delete(listener)
+}
+
 export const shortcutScopeLabels: Readonly<Record<ShortcutScope, string>> = {
   app: 'Everywhere',
   agent: 'Agent view',
@@ -144,7 +312,8 @@ type ChordEvent = Pick<KeyboardEvent, 'key'> &
 
 /** The one test for a chord: the key and every modifier must match exactly. */
 export function matchShortcut(event: ChordEvent, entry: ShortcutEntry | string): boolean {
-  const chord = typeof entry === 'string' ? shortcutEntry(entry) : entry
+  const id = typeof entry === 'string' ? entry : entry.id
+  const chord = effectiveShortcuts().find((candidate) => candidate.id === id) ?? shortcutEntry(id)
   if (typeof event.key !== 'string') return false
   return (
     event.key.toLowerCase() === chord.key &&
@@ -159,12 +328,12 @@ export function matchingShortcut(
   event: ChordEvent,
   scope: ShortcutScope
 ): ShortcutEntry | undefined {
-  return shortcutRegistry.find((entry) => entry.scope === scope && matchShortcut(event, entry))
+  return effectiveShortcuts().find((entry) => entry.scope === scope && matchShortcut(event, entry))
 }
 
 /** The chords a view shows and handles: the view's own, plus the app-wide ones when asked. */
 export function shortcutsForView(view: 'agent' | 'dev', includeApp = false): ShortcutEntry[] {
-  return shortcutRegistry.filter(
+  return effectiveShortcuts().filter(
     (entry) => entry.scope === view || (includeApp && entry.scope === 'app')
   )
 }
@@ -230,7 +399,7 @@ function chordKeys(entry: ShortcutEntry, modLabel: string, key: string): string[
 
 /** Pairs of chords that share keys and can both be active in one view (the app chords always are). */
 export function shortcutConflicts(
-  entries: readonly ShortcutEntry[] = shortcutRegistry
+  entries: readonly ShortcutEntry[] = effectiveShortcuts()
 ): ReadonlyMap<string, readonly string[]> {
   const found = new Map<string, string[]>()
   for (const a of entries) {
