@@ -17,16 +17,18 @@
 .dev-browser__chrome {
   display: flex;
   min-height: 2.25rem;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.25rem;
-  padding: 0 0.5rem;
+  padding: 0.125rem 0.5rem;
   border-block-end: 1px solid var(--border);
 }
 
 .dev-browser__url {
   display: flex;
-  min-width: 0;
-  flex: 1;
+  /* The address field keeps a usable width: in a narrow pane the toolbar wraps instead. */
+  min-width: 9rem;
+  flex: 1 1 9rem;
   align-items: center;
 }
 
@@ -197,6 +199,8 @@
   min-height: 0;
   overflow: auto;
   padding: 0.25rem;
+  /* A device's own hint can hold a long command or path; it wraps instead of running off the pane. */
+  overflow-wrap: anywhere;
 }
 
 /* A described device row anchors its content to the top of the row, which left

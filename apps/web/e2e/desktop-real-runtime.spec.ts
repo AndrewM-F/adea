@@ -129,6 +129,48 @@ for (const window of MAC_WINDOWS) {
       await expect(page.getByRole('tree').getByText('feature/hello')).toBeVisible()
     })
 
+    test('the Browser pane keeps a usable address field beside Files', async ({ page }) => {
+      await openDev(page)
+      await page.getByRole('button', { name: 'Expand left utility sidebar' }).click()
+      await page.getByRole('button', { name: 'Expand utility sidebar' }).click()
+      const url = page.getByRole('textbox', { name: 'URL' })
+      await expect(url).toBeVisible()
+      await expectInsideWindow(page, url, 0)
+      const box = await url.boundingBox()
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(140)
+      for (const button of await page
+        .getByRole('toolbar', { name: 'Browser navigation' })
+        .getByRole('button')
+        .all())
+        await expectInsideWindow(page, button, 0)
+    })
+
+    test('the Devices pane wraps long hints instead of running off the pane', async ({ page }) => {
+      await openDev(page)
+      await addProjectWithRepository(page, 'Studio')
+      await page
+        .getByRole('treeitem', { name: /Studio/ })
+        .first()
+        .hover()
+      await page.getByRole('button', { name: 'New session in Studio' }).click()
+      const worktree = page.getByRole('dialog', { name: /New worktree in Studio/ })
+      await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/devices')
+      await worktree.getByRole('button', { name: 'Create worktree' }).click()
+      await expect(worktree).toBeHidden()
+      await page.getByRole('button', { name: 'Expand utility sidebar' }).click()
+      await page.getByRole('button', { name: 'Devices', exact: true }).click()
+      const section = page.locator('section.dev-browser[aria-label="Devices"]')
+      await expect(section).toContainText('Start responsive session')
+      const clipped = await section.evaluate((root) =>
+        [...root.querySelectorAll<HTMLElement>('*')]
+          .filter(
+            (element) => element.scrollWidth > element.clientWidth + 1 && element.clientWidth > 0
+          )
+          .map((element) => `${element.tagName}.${element.className}`)
+      )
+      expect(clipped).toEqual([])
+    })
+
     test('a person starts a session on a new branch and the terminal runs their commands', async ({
       page,
     }) => {
