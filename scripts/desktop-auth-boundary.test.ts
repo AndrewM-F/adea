@@ -390,6 +390,10 @@ describe('desktop packaging and single-UI client boundary', () => {
       join(root, 'packages/workspace-ui/src/workspace-settings.tsx'),
       'utf8'
     )
+    const appearanceControl = await readFile(
+      join(root, 'apps/web/src/components/workspace-appearance-control.tsx'),
+      'utf8'
+    )
 
     expect(workspaceMount).toContain('<SoundProvider>')
     expect(workspaceMount).toContain('<ThemeProvider>')
@@ -398,12 +402,14 @@ describe('desktop packaging and single-UI client boundary', () => {
     expect(navigation).toContain('name="Adea"')
     expect(globalRail).toContain("'Virtual view'")
     expect(globalRail).toContain("'Agent view'")
-    // Appearance is a settings section, not a rail entry (#425): the rail
-    // keeps the App Library, and the framework's appearance editor renders in
-    // the shared settings dialog instead.
+    // Appearance is not a rail entry (#425): the rail keeps the App Library. It has one
+    // home, the framework's appearance editor in the top bar's right-pane panel; the Settings
+    // Appearance tab only forwards there.
     expect(globalRail).not.toContain('label="Appearance"')
     expect(globalRail).toContain('label="App Library"')
-    expect(settings).toContain('@adea-ai/app-framework/appearance-surface')
+    expect(appearanceControl).toContain('@adea-ai/app-framework/appearance-surface')
+    expect(navigation).toContain('requestAppearancePanel')
+    expect(settings).not.toContain('@adea-ai/app-framework/appearance-surface')
     // The framework's account menu is the rail's account trigger, named
     // "User settings"; the menu draws no Appearance item of its own.
     expect(navigation).toContain("label: 'User settings'")
