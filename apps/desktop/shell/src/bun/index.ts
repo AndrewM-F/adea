@@ -159,10 +159,9 @@ installStandardApplicationMenu({
   platform: process.platform,
   variant: menuVariantFrom(process.env.ADEA_MENU_VARIANT),
   log: (line) => console.error(`desktop shell: ${line}`),
-  // Settings… is the page's: bring the window forward and tell it to open Settings, after the
-  // native menu callback has returned.
+  // Settings… (diagnostic variants only) is the page's: tell it to open Settings, after the native
+  // menu callback has returned.
   onAction: menuActionHandler({
-    present: () => presentDesktopShellWindow(),
     publish: (event, payload) => gateway.publish(event, payload),
     log: (line) => console.error(`desktop shell: ${line}`),
   }),

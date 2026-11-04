@@ -2,10 +2,9 @@
 // equivalents (Cmd+C, V, X, A, Z, Q, H, M, Ctrl+Cmd+F) through the application's
 // main menu; a process that never installs one has none of them, so the
 // window's text fields cannot copy or paste and the OS-level chords do nothing.
-// Every item is a standard role except Settings…, which the page owns: choosing it (or its Cmd+,
-// accelerator, which the menu takes before the page sees the key) tells the page to open Settings.
-// An Electrobun accelerator is the bare key; the platform modifier (Cmd) is implied, which is how the
-// app framework's own menu writes it (`accelerator: ','`). A spelled-out `Cmd+,` is not that form.
+// The product menu is standard roles only, so no menu action is ever delivered to the shell and
+// every other chord (Cmd+, among them) reaches the page. A Settings… item with a Cmd+, key
+// equivalent froze the Mac app (see MenuVariant), so it exists only as a diagnostic variant.
 //
 // The `ApplicationMenu` seam is injected so the desktop suite can check the
 // menu and the fail-open behaviour without an Electrobun runtime.
@@ -31,22 +30,24 @@ export const SETTINGS_ACCELERATOR = ','
 const separator = { type: 'separator' } as const
 
 /**
- * How much of the Settings… item the menu carries. `full` is the product; the others exist so a
- * Mac build can be bisected without rebuilding (`ADEA_MENU_VARIANT`): `no-accelerator` keeps the
- * item but not its key equivalent, `roles-only` drops the item, and `none` installs no menu.
+ * How much of the Settings… item the menu carries. The product is `roles-only`: standard roles
+ * only, so no menu action is ever delivered and Cmd+, reaches the page like any other chord.
+ * The Settings… item (`full`, or `no-accelerator` without its key equivalent) froze the Mac app
+ * when its key equivalent was used, so it stays reachable only for diagnosis through
+ * `ADEA_MENU_VARIANT`; `none` installs no menu.
  */
 export type MenuVariant = 'full' | 'no-accelerator' | 'roles-only' | 'none'
 
 /** Reads a variant name; anything unknown is the product menu. */
 export function menuVariantFrom(value: string | undefined): MenuVariant {
-  return value === 'no-accelerator' || value === 'roles-only' || value === 'none' ? value : 'full'
+  return value === 'full' || value === 'no-accelerator' || value === 'none' ? value : 'roles-only'
 }
 
 /** The standard application, Edit, View and Window menus; `undefined` where the OS has none to fill. */
 export function standardApplicationMenu(
   name: string,
   platform: string,
-  variant: MenuVariant = 'full'
+  variant: MenuVariant = 'roles-only'
 ): readonly NativeMenuItem[] | undefined {
   if (platform !== 'darwin' || variant === 'none') return undefined
   const settings: readonly NativeMenuItem[] =
@@ -109,8 +110,8 @@ export function installStandardApplicationMenu(options: {
   onAction?(action: string): void
   variant?: MenuVariant
 }): boolean {
-  const variant = options.variant ?? 'full'
-  if (variant !== 'full') options.log(`application menu variant: ${variant}`)
+  const variant = options.variant ?? 'roles-only'
+  if (variant !== 'roles-only') options.log(`application menu variant: ${variant}`)
   const menu = standardApplicationMenu(options.name, options.platform, variant)
   if (!menu) return false
   try {
@@ -132,13 +133,13 @@ export function installStandardApplicationMenu(options: {
 
 /**
  * Turns a chosen non-role menu item into what the shell does about it. The menu's click callback
- * runs inside the native event loop, so it returns at once: bringing the window forward and telling
- * the page happen on the next turn, never inside the callback, where a call back into the native
- * layer can wait on the very loop that is waiting for the callback to return (the app freezes).
+ * runs inside the native event loop, so it returns at once and tells the page on the next turn.
+ * It never touches the window: the app is already frontmost when a menu item is chosen, and
+ * Electrobun's window activation is a synchronous main-thread call that, made while the menu
+ * is still handling its key equivalent, can leave the menu-bar tracking session unfinished (the
+ * app then ignores every event while its threads sit idle, as the Mac samples showed).
  */
 export function menuActionHandler(options: {
-  /** Brings the app window forward. */
-  present(): void
   /** Tells the page; the shell event bus. */
   publish(event: string, payload: null): void
   log(line: string): void
@@ -149,11 +150,6 @@ export function menuActionHandler(options: {
   return (action) => {
     if (action !== OPEN_SETTINGS_MENU_ACTION) return
     defer(() => {
-      try {
-        options.present()
-      } catch (error) {
-        options.log(`could not bring the window forward: ${String(error)}`)
-      }
       try {
         options.publish(DESKTOP_MENU_OPEN_SETTINGS_EVENT, null)
       } catch (error) {

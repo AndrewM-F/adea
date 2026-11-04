@@ -42,12 +42,12 @@ describe('native application menu', () => {
         else expect('type' in item || 'role' in item).toBe(true)
       }
     }
-    walk(standardApplicationMenu('Adea', 'darwin')!)
+    walk(standardApplicationMenu('Adea', 'darwin', 'full')!)
     expect(actions).toEqual([OPEN_SETTINGS_MENU_ACTION])
   })
 
   test('the app menu has About and Settings… with the Cmd+, accelerator, ahead of Hide and Quit', () => {
-    const app = standardApplicationMenu('Adea', 'darwin')![0]!
+    const app = standardApplicationMenu('Adea', 'darwin', 'full')![0]!
     const items = 'submenu' in app ? app.submenu : []
     const names = items.map((item) =>
       'role' in item ? item.role : 'action' in item ? item.action : 'separator'
@@ -164,7 +164,7 @@ describe('native application menu', () => {
         if ('submenu' in item) walk(item.submenu)
       }
     }
-    walk(standardApplicationMenu('Adea', 'darwin')!)
+    walk(standardApplicationMenu('Adea', 'darwin', 'full')!)
     expect(accelerators).toEqual([','])
   })
 
@@ -172,7 +172,6 @@ describe('native application menu', () => {
     const calls: string[] = []
     const queued: (() => void)[] = []
     const handle = menuActionHandler({
-      present: () => void calls.push('present'),
       publish: (event, payload) => void calls.push(`publish:${event}:${payload}`),
       log: (line) => void calls.push(`log:${line}`),
       defer: (task) => void queued.push(task),
@@ -180,27 +179,36 @@ describe('native application menu', () => {
     handle('something-else')
     expect(queued).toHaveLength(0)
     handle(OPEN_SETTINGS_MENU_ACTION)
-    // Nothing has touched the window or the page while the native callback is still on the stack.
+    // Nothing has reached the page while the native callback is still on the stack.
     expect(calls).toEqual([])
     expect(queued).toHaveLength(1)
     queued[0]!()
-    expect(calls).toEqual(['present', `publish:${DESKTOP_MENU_OPEN_SETTINGS_EVENT}:null`])
+    expect(calls).toEqual([`publish:${DESKTOP_MENU_OPEN_SETTINGS_EVENT}:null`])
   })
 
-  test('a window that cannot be brought forward still tells the page', () => {
+  test('a page that cannot be told is logged, never thrown into the native callback', () => {
     const calls: string[] = []
     menuActionHandler({
-      present: () => {
-        throw new Error('no window')
+      publish: () => {
+        throw new Error('no subscribers')
       },
-      publish: (event) => void calls.push(event),
       log: (line) => void calls.push(line),
       defer: (task) => task(),
     })(OPEN_SETTINGS_MENU_ACTION)
-    expect(calls).toEqual([
-      'could not bring the window forward: Error: no window',
-      DESKTOP_MENU_OPEN_SETTINGS_EVENT,
-    ])
+    expect(calls).toEqual(['could not open Settings: Error: no subscribers'])
+  })
+
+  test('the product menu carries standard roles only: no action, no custom key equivalent', () => {
+    const custom: unknown[] = []
+    const walk = (items: readonly NativeMenuItem[]) => {
+      for (const item of items) {
+        if ('action' in item || 'accelerator' in item) custom.push(item)
+        if ('submenu' in item) walk(item.submenu)
+      }
+    }
+    walk(standardApplicationMenu('Adea', 'darwin')!)
+    expect(custom).toEqual([])
+    expect(menuVariantFrom(undefined)).toBe('roles-only')
   })
 
   test('the bisect variants drop the accelerator, the item, or the whole menu', () => {
@@ -224,8 +232,7 @@ describe('native application menu', () => {
     expect(find('roles-only')).toEqual([])
     expect(standardApplicationMenu('Adea', 'darwin', 'none')).toBeUndefined()
     expect(rolesOf(standardApplicationMenu('Adea', 'darwin', 'roles-only')!)).toContain('copy')
-    expect(menuVariantFrom('roles-only')).toBe('roles-only')
-    expect(menuVariantFrom('anything else')).toBe('full')
-    expect(menuVariantFrom(undefined)).toBe('full')
+    expect(menuVariantFrom('full')).toBe('full')
+    expect(menuVariantFrom('anything else')).toBe('roles-only')
   })
 })

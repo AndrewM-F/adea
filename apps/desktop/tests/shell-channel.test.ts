@@ -1035,9 +1035,9 @@ describe('channel gateway', () => {
       },
       name: 'Adea',
       platform: 'darwin',
+      variant: 'full',
       log: () => undefined,
       onAction: menuActionHandler({
-        present: () => void order.push('present'),
         publish: (event, payload) => {
           order.push('publish')
           gateway.publish(event, payload)
@@ -1049,7 +1049,7 @@ describe('channel gateway', () => {
     // The native callback has returned and nothing has happened yet: the shell never works inside it.
     expect(order).toEqual([])
     expect(await nextPayload()).toBeNull()
-    expect(order).toEqual(['present', 'publish'])
+    expect(order).toEqual(['publish'])
     await reader.cancel()
   })
 
