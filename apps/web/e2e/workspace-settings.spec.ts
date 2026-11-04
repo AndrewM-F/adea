@@ -159,10 +159,13 @@ test('Device sync on the web is a read-only note that sync runs in the desktop a
   await tab.click()
   await expectTabControlsPanel(page, tab, 'Device sync')
   const panel = settingsPanel(page, 'Device sync')
-  await expect(panel).toContainText('Device sync runs in the Adea desktop app.')
-  await expect(panel).toContainText('Adea stores only encrypted copies.')
+  await expect(panel).toContainText('Runs in the desktop app')
+  await expect(panel).toContainText('Encrypted on your devices')
   await expect(panel.getByRole('switch')).toHaveCount(0)
-  await expect(panel.getByRole('button')).toHaveCount(0)
+  // Only the help icons are buttons here.
+  await expect(
+    panel.getByRole('button').and(panel.locator(':not([aria-label^="About "])'))
+  ).toHaveCount(0)
   expect(errors).toEqual([])
 })
 
@@ -494,7 +497,11 @@ test('Home on this device is customized and kept on the device, with no hosted c
   )
 
   // Hosted-only rows are plain notes: nothing to load, nothing to fail.
-  await expect(panel.getByText('None. Workspaces you archive show up here.')).toBeVisible()
+  await expect(
+    panel
+      .locator('[data-slot="settings-row"]', { hasText: 'Archived workspaces' })
+      .getByText('None')
+  ).toBeVisible()
   await expect(panel.getByText('Archived workspaces could not be loaded.')).toHaveCount(0)
   await expect(panel.getByRole('alert')).toHaveCount(0)
 

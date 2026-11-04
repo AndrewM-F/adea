@@ -97,6 +97,15 @@ describe('Adea settings sections', () => {
     expect(host.textContent).toContain('Notes for agents working in Lab.')
     dispose()
   })
+
+  test('a workspace without a name yet still reads as a sentence', () => {
+    const sections = defineSections({ workspaceName: () => '  ', render: () => null })
+    const memory = sections.find(({ id }) => id === 'workspace-memory')!
+    const host = document.createElement('div')
+    const dispose = render(() => memory.render(), host)
+    expect(host.textContent).toContain('Notes for agents working in this workspace.')
+    dispose()
+  })
 })
 
 describe('workspace settings sections', () => {

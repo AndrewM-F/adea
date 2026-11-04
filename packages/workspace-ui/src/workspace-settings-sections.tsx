@@ -67,8 +67,9 @@ export function workspaceSectionDescription(
   section: WorkspaceSettingsSection,
   workspaceName: string
 ): string | undefined {
+  const name = workspaceName.trim() || 'this workspace'
   return section === 'memory'
-    ? `Notes for agents working in ${workspaceName}. Nothing becomes memory until you accept it.`
+    ? `Notes for agents working in ${name}. Nothing becomes memory until you accept it.`
     : undefined
 }
 

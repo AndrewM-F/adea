@@ -74,7 +74,7 @@ export function WorkspaceArchiveSettings(props: {
   return (
     <SettingsRow
       label="Archive workspace"
-      description="Hides this workspace for all of its members. Its history and links are kept."
+      help="Hides this workspace for all of its members. Its history and links are kept."
     >
       <div class="flex flex-col gap-2">
         <Show

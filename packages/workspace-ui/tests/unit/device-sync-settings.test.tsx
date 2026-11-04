@@ -209,10 +209,12 @@ describe('device sync settings', () => {
 
   test('on the web it shows a read-only note and no controls', () => {
     const container = mount(() => <DeviceSyncSettings />)
-    expect(text(container)).toContain('Device sync runs in the Adea desktop app.')
-    expect(text(container)).toContain('Adea stores only encrypted copies.')
+    expect(text(container)).toContain('Runs in the desktop app')
+    expect(text(container)).toContain('Encrypted on your devices')
     expect(container.querySelector('input')).toBeNull()
-    expect(container.querySelector('button')).toBeNull()
+    // The only buttons are the help icons, which read the note aloud.
+    const names = [...container.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))
+    expect(names.every((name) => name?.startsWith('About '))).toBe(true)
   })
 
   test('the Settings panel renders the section from the injected service, or the web note', async () => {
@@ -220,7 +222,7 @@ describe('device sync settings', () => {
     const desktop = mount(panel({ deviceSync: service }))
     await waitFor(() => badge(desktop) === 'Up to date', 'the desktop panel')
     const web = mount(panel())
-    expect(text(web)).toContain('Device sync runs in the Adea desktop app.')
+    expect(text(web)).toContain('Runs in the desktop app')
     expect(web.querySelector('input')).toBeNull()
   })
 })

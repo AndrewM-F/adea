@@ -40,7 +40,7 @@ export function WorkspaceArchivedSettings(props: { client: AgentHqApiClient }) {
   return (
     <SettingsRow
       label="Archived workspaces"
-      description="Workspaces you own that are hidden from your list. Reopening restores them with their history and links."
+      help="Workspaces you own that are hidden from your list. Reopening restores them with their history and links."
     >
       <div class="flex flex-col gap-2">
         <Show

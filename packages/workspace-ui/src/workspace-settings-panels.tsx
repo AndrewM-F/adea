@@ -90,14 +90,15 @@ export function WorkspaceSettingsSectionBody(props: {
             : {})}
         >
           <Show when={!hosted()}>
-            <SettingsRow
-              label="Archived workspaces"
-              description="None. Workspaces you archive show up here."
-            />
+            <SettingsRow label="Archived workspaces" help="Workspaces you archive show up here.">
+              <span class="text-sm text-muted-foreground">None</span>
+            </SettingsRow>
             <SettingsRow
               label="Export and restore"
-              description="Not available for the Home on this device yet."
-            />
+              help="Not available for the Home on this device yet."
+            >
+              <span class="text-sm text-muted-foreground">Not available</span>
+            </SettingsRow>
           </Show>
           <Show when={!props.workspace.isPersonal && props.workspace.canDelete}>
             <SettingsRow

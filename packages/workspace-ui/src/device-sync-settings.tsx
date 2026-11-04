@@ -9,7 +9,7 @@ import { Progress } from '@adea-ai/ui/components/ui/progress'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
-import { Folder, LockKeyhole, Monitor } from 'lucide-solid'
+import { Folder, LockKeyhole } from 'lucide-solid'
 import { createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 
 import type { DeviceSyncService, DeviceSyncStatus } from './platform'
@@ -122,13 +122,17 @@ export function DeviceSyncSettings(props: { service?: DeviceSyncService }) {
       when={props.service}
       fallback={
         <div class="flex flex-col gap-4" data-slot="device-sync-web">
-          <Alert role="note" icon={<Monitor aria-hidden="true" />}>
-            <AlertDescription>
-              Device sync runs in the Adea desktop app. Turn it on there to keep a folder in step
-              across your computers, and reach its files here even when they are off.
-            </AlertDescription>
-          </Alert>
-          <PrivacyNote />
+          <SettingsSection title="Sync">
+            <SettingsRow
+              label="Sync this device"
+              help="Device sync runs in the Adea desktop app. Turn it on there to keep a folder in step across your computers, and reach its files here even when they are off."
+            >
+              <span class="text-sm text-muted-foreground">Runs in the desktop app</span>
+            </SettingsRow>
+            <SettingsRow label="Privacy" help={privacyNote}>
+              <span class="text-sm text-muted-foreground">Encrypted on your devices</span>
+            </SettingsRow>
+          </SettingsSection>
         </div>
       }
     >
