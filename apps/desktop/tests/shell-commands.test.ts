@@ -290,11 +290,11 @@ describe('desktop shell command surface', () => {
       const invoke = createCommandSurface(dataDir, { externalEditors: () => installed })
       expect(await invoke('default_editor_get')).toEqual({
         ok: true,
-        value: { installed, selected: null },
+        value: { installed, selected: null, byExtension: {} },
       })
       expect(await invoke('default_editor_set', { id: 'zed' })).toEqual({
         ok: true,
-        value: { installed, selected: 'zed' },
+        value: { installed, selected: 'zed', byExtension: {} },
       })
       // Not installed, not a string, or a path: nothing is stored and the choice stands.
       for (const id of ['cursor', '../../bin/sh', 7, undefined])
@@ -308,6 +308,32 @@ describe('desktop shell command surface', () => {
       expect(await invoke('default_editor_get')).toMatchObject({ value: { selected: 'zed' } })
       expect(await invoke('default_editor_set', { id: null })).toMatchObject({
         value: { selected: null },
+      })
+
+      // Per-file-type choices: a normalised extension maps to an installed editor and survives a
+      // change of the default; null removes it; junk is refused and nothing is stored.
+      expect(await invoke('file_opener_set', { extension: '.MD', id: 'vscode' })).toMatchObject({
+        ok: true,
+        value: { byExtension: { md: 'vscode' } },
+      })
+      await invoke('default_editor_set', { id: 'zed' })
+      expect(await invoke('default_editor_get')).toMatchObject({
+        value: { selected: 'zed', byExtension: { md: 'vscode' } },
+      })
+      for (const args of [
+        { extension: '../x', id: 'zed' },
+        { extension: 'a b', id: 'zed' },
+        { extension: '', id: 'zed' },
+        { extension: 'ts', id: 'cursor' },
+        { extension: 'ts', id: 7 },
+        { extension: 7, id: 'zed' },
+      ])
+        expect(await invoke('file_opener_set', args)).toMatchObject({ ok: false })
+      expect(await invoke('default_editor_get')).toMatchObject({
+        value: { byExtension: { md: 'vscode' } },
+      })
+      expect(await invoke('file_opener_set', { extension: 'md', id: null })).toMatchObject({
+        value: { byExtension: {} },
       })
     } finally {
       rmSync(dataDir, { force: true, recursive: true })

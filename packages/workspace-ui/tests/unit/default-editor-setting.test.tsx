@@ -44,13 +44,14 @@ const installed = [
 
 describe('Default editor', () => {
   test('lists the installed editors and saves a pick through the shell', async () => {
-    let current: DefaultEditorState = { installed, selected: null }
+    let current: DefaultEditorState = { installed, selected: null, byExtension: {} }
     const calls: Array<string | null> = []
     const { container, select } = mount({
       get: async () => current,
+      setFileOpener: async () => current,
       set: async (id) => {
         calls.push(id)
-        current = { installed, selected: id }
+        current = { installed, selected: id, byExtension: {} }
         return current
       },
     })
@@ -72,8 +73,9 @@ describe('Default editor', () => {
 
   test('says so when no supported editor is installed', async () => {
     const { container, select } = mount({
-      get: async () => ({ installed: [], selected: null }),
-      set: async () => ({ installed: [], selected: null }),
+      get: async () => ({ installed: [], selected: null, byExtension: {} }),
+      set: async () => ({ installed: [], selected: null, byExtension: {} }),
+      setFileOpener: async () => ({ installed: [], selected: null, byExtension: {} }),
     })
     await waitFor(() => container.textContent!.includes('No supported editor found.'), 'the note')
     expect(select()).toBeNull()
@@ -81,8 +83,11 @@ describe('Default editor', () => {
 
   test('a refused change says so and keeps the earlier pick', async () => {
     const { container, select } = mount({
-      get: async () => ({ installed, selected: 'vscode' }),
+      get: async () => ({ installed, selected: 'vscode', byExtension: {} }),
       set: async () => {
+        throw new Error('editor_unavailable')
+      },
+      setFileOpener: async () => {
         throw new Error('editor_unavailable')
       },
     })

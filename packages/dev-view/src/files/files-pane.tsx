@@ -8,7 +8,16 @@
  */
 import type { FileEntry, Scope } from '@adea-ai/types/dev-runtime'
 import { cn } from '@adea-ai/app-ui/lib/utils'
-import { Copy, File as FileIcon, FilePlus, Folder, Pencil, RefreshCw, Search } from 'lucide-solid'
+import {
+  Copy,
+  ExternalLink,
+  File as FileIcon,
+  FilePlus,
+  Folder,
+  Pencil,
+  RefreshCw,
+  Search,
+} from 'lucide-solid'
 import {
   For,
   Show,
@@ -63,8 +72,18 @@ import {
 } from '@adea-ai/ui/components/composites/tree'
 import { VirtualWindow } from '@adea-ai/ui/components/layout/virtual-window'
 
+/**
+ * The host's way to open a file outside the app (desktop only). `openerFor` names the editor to
+ * use for a file, or undefined to hand it to the system's default app for that file type.
+ */
+export type FilesExternalOpen = Readonly<{
+  openerFor(relativePath: string): Readonly<{ id: string; label: string }> | undefined
+}>
+
 export type FilesPaneProps = Readonly<{
   runtime: DevRuntimeService
+  /** Offers "Open externally" on each file row; absent on the web, which cannot open a local file. */
+  externalOpen?: FilesExternalOpen
   /**
    * The selected session's worktree. Resolved in preference to "the first
    * ready worktree on the node", which showed and acted on the wrong worktree
@@ -341,6 +360,25 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
       identity: node.identity,
       rootIdentity: context.rootIdentity,
     })
+  }
+
+  /** Hands one file to its editor, or to the system default app when no editor is chosen for it. */
+  async function openExternally(node: FileTreeNode): Promise<void> {
+    const context = worktree()
+    const activeScope = scope()
+    if (!context || !activeScope || !node.identity || !props.externalOpen) return
+    const opener = props.externalOpen.openerFor(node.relativePath)
+    try {
+      await exec(context, activeScope, 'dev.files.openExternal', {
+        worktreeId: context.worktreeId,
+        path: pathIn(context, node.relativePath),
+        expectedIdentity: node.identity,
+        ...(opener ? { applicationId: opener.id } : {}),
+      })
+      setNotice(undefined)
+    } catch (reply) {
+      setNotice(describeError(reply))
+    }
   }
 
   async function createFile(): Promise<void> {
@@ -1227,6 +1265,31 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
                                   }
                                 }}
                               />
+                            </Show>
+                            <Show
+                              when={
+                                props.externalOpen &&
+                                !row.hasChildren &&
+                                renaming() !== row.node.relativePath
+                              }
+                            >
+                              <ActionButton
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                tooltip={(() => {
+                                  const opener = props.externalOpen?.openerFor(
+                                    row.node.relativePath
+                                  )
+                                  return opener
+                                    ? `Open in ${opener.label}`
+                                    : 'Open with the system default'
+                                })()}
+                                aria-label={`Open ${row.node.relativePath} externally`}
+                                onClick={() => void openExternally(row.node)}
+                              >
+                                <ExternalLink aria-hidden="true" />
+                              </ActionButton>
                             </Show>
                             <Show when={renaming() !== row.node.relativePath}>
                               <ActionButton

@@ -91,6 +91,7 @@ import {
   type DevNavBinding,
   type DevNavLocationTarget,
 } from './sidebar/dev-nav-model'
+import type { FilesExternalOpen } from './files/files-pane'
 import { DevWorkspaceSidebar, type DevWorkspaceNavHost } from './sidebar/dev-workspace-sidebar'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -188,6 +189,8 @@ export type DevWorkspaceEntryProps = Readonly<{
   pickFolder?: () => Promise<string | null | undefined>
   /** The person's chosen code editor on this machine; see `DevWorkspaceSidebarProps.openInEditor`. */
   openInEditor?: () => Readonly<{ id: string; label: string }> | undefined
+  /** Offers "Open externally" on Files rows (desktop); see `FilesExternalOpen`. */
+  externalOpen?: FilesExternalOpen
   /**
    * The host's chat surface for one session: the same RuntimeSession's
    * structured transcript, composer and lead handoff. It replaces the
@@ -1322,6 +1325,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             location={selectedLocation()}
             scope={activeScope()}
             openPath={openEditorPathFor(selectedSessionWorktreeId())}
+            externalOpen={props.externalOpen}
             capabilityOf={capabilityOf}
             onShow={showPane}
             onCollapse={() => collapseSide('left')}
@@ -1607,6 +1611,7 @@ function FileSourceControlSlot(props: {
    * worktree — the Files tree marks that row as selected.
    */
   openPath: string | undefined
+  externalOpen: FilesExternalOpen | undefined
   capabilityOf(pane: DevUtilityPane): { granted: boolean; reason?: string } | undefined
   onShow(pane: DevUtilityPane): void
   onOpenFile(file: {
@@ -1672,6 +1677,7 @@ function FileSourceControlSlot(props: {
           runtime={props.runtime}
           worktreeId={props.sessionWorktreeId}
           openPath={props.openPath}
+          externalOpen={props.externalOpen}
           onOpenFile={props.onOpenFile}
         />
       ) : (

@@ -30,13 +30,15 @@ function harnessModuleSource(): string {
 
 async function mountFilesTree(
   page: import('@playwright/test').Page,
-  options: Readonly<{ width?: number; height?: number; rows?: number }> = {}
+  options: Readonly<{ width?: number; height?: number; rows?: number; external?: boolean }> = {}
 ) {
   await page.setViewportSize({ width: options.width ?? 1280, height: options.height ?? 720 })
   await page.route('**' + FILES_TREE_HARNESS_PATH + '**', (route) =>
     route.fulfill({ contentType: 'text/html', body: harnessHtml() })
   )
-  await page.goto(`${FILES_TREE_HARNESS_PATH}?shape=tree&rows=${options.rows ?? 160}`)
+  await page.goto(
+    `${FILES_TREE_HARNESS_PATH}?shape=tree&rows=${options.rows ?? 160}${options.external ? '&external=1' : ''}`
+  )
   await page.addScriptTag({ type: 'module', content: harnessModuleSource() })
   const pane = page.getByRole('region', { name: 'Files' })
   const tree = pane.getByRole('tree', { name: 'Worktree files' })
@@ -56,6 +58,7 @@ type FilesWindowHarness = Window & {
   devFilesWindowHarness: {
     report(): Readonly<{
       openedFile?: Readonly<{ relativePath: string }>
+      externalOpens: readonly Readonly<{ relativePath: string; applicationId?: string }>[]
     }>
   }
 }
@@ -220,4 +223,26 @@ test('Files tree reveals offscreen focus with measured rows at narrow width and 
   expect(metrics.rowTop).toBeGreaterThanOrEqual(metrics.treeTop)
   expect(metrics.rowBottom).toBeLessThanOrEqual(metrics.treeBottom)
   await expect.poll(() => tree.locator('[role="treeitem"][tabindex="0"]').count()).toBe(1)
+})
+
+test('Files rows offer Open externally only when the host provides it, and name the chosen editor', async ({
+  page,
+}) => {
+  // The web host has no such action, so no row carries the button.
+  const web = await mountFilesTree(page, { rows: 20 })
+  await expect(web.pane.getByRole('button', { name: /externally/ })).toHaveCount(0)
+
+  await page.unrouteAll()
+  const { pane, tree } = await mountFilesTree(page, { rows: 20, external: true })
+  const report = () =>
+    page.evaluate(() => (window as FilesWindowHarness).devFilesWindowHarness.report().externalOpens)
+
+  // A file type with a chosen editor opens in it...
+  await tree.locator('[data-tree-id="file-0002.txt"]').hover()
+  const open = pane.getByRole('button', { name: 'Open file-0002.txt externally' })
+  await open.click()
+  await expect.poll(report).toEqual([{ relativePath: 'file-0002.txt', applicationId: 'zed' }])
+
+  // ...and a directory has no such action.
+  await expect(pane.getByRole('button', { name: 'Open src externally' })).toHaveCount(0)
 })

@@ -52,3 +52,16 @@ export function installedExternalEditors(options: Lookup = {}): readonly Externa
 export function openInEditorArgv(bundle: string, target: string): readonly string[] {
   return ['open', '-a', bundle, target]
 }
+
+/** More per-file-type choices than anyone sets by hand; the cap keeps the stored file small. */
+export const MAX_FILE_OPENERS = 64
+
+/**
+ * A file type as the person types it: `.TS`, `ts` and ` ts ` all mean `ts`. Anything that is not a
+ * short run of letters, digits, `+`, `-` or `_` is refused.
+ */
+export function normalizeFileExtension(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const extension = value.trim().replace(/^\./, '').toLowerCase()
+  return /^[a-z0-9][a-z0-9+_-]{0,15}$/.test(extension) ? extension : undefined
+}

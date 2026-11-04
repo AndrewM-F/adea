@@ -65,6 +65,8 @@ type OpenedFile = Readonly<{
 }>
 
 const listPageCalls: ListPageCall[] = []
+// What the host's "Open externally" asked the runtime to open, in order.
+const externalOpens: Array<Readonly<{ relativePath: string; applicationId?: string }>> = []
 let openedFile: OpenedFile | undefined
 // The open file's path mirrors the workspace entry's activeEditorFile so the
 // tree's selected-row affordance can be exercised deterministically.
@@ -146,6 +148,17 @@ const runtime: DevRuntimeService = {
           ...(end < listing.length ? { nextCursor: String(end) } : {}),
         })
       }
+      case 'dev.files.openExternal': {
+        const body = command.body as {
+          path: { relativePath: string }
+          applicationId?: string
+        }
+        externalOpens.push({
+          relativePath: body.path.relativePath,
+          ...(body.applicationId !== undefined ? { applicationId: body.applicationId } : {}),
+        })
+        return reply(command, { accepted: true })
+      }
       case 'dev.git.status':
         return reply(command, {
           worktreeId,
@@ -169,6 +182,16 @@ render(
       runtime={runtime}
       worktreeId={worktreeId}
       openPath={openPath()}
+      {...(new URLSearchParams(window.location.search).get('external') === '1'
+        ? {
+            // The desktop host's shape: `.txt` has an editor chosen, everything else falls to the
+            // system default app.
+            externalOpen: {
+              openerFor: (relativePath: string) =>
+                relativePath.endsWith('.txt') ? { id: 'zed', label: 'Zed' } : undefined,
+            },
+          }
+        : {})}
       onOpenFile={(file) => {
         openedFile = file
         setOpenPath(file.relativePath)
@@ -183,6 +206,7 @@ window.devFilesWindowHarness = {
     entryCount,
     listPageCalls: listPageCalls.map((call) => ({ ...call })),
     openedFile,
+    externalOpens: externalOpens.map((call) => ({ ...call })),
   }),
 }
 
@@ -193,6 +217,7 @@ declare global {
         entryCount: number
         listPageCalls: readonly ListPageCall[]
         openedFile?: OpenedFile
+        externalOpens: readonly Readonly<{ relativePath: string; applicationId?: string }>[]
       }>
     }
   }

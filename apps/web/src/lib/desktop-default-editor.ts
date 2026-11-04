@@ -16,6 +16,17 @@ export function defaultEditorChoice(): DefaultEditorChoice | undefined {
   return current?.installed.find((editor) => editor.id === current.selected)
 }
 
+/** The editor for a file: its file type's choice, else the default editor, else none (system default). */
+export function openerForPath(relativePath: string): DefaultEditorChoice | undefined {
+  const current = state()
+  if (!current) return undefined
+  const name = relativePath.slice(relativePath.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  const extension = dot > 0 ? name.slice(dot + 1).toLowerCase() : undefined
+  const id = (extension ? current.byExtension[extension] : undefined) ?? current.selected
+  return current.installed.find((editor) => editor.id === id)
+}
+
 const remember = (next: DefaultEditorState): DefaultEditorState => {
   setState(next)
   return next
@@ -25,4 +36,6 @@ export const desktopDefaultEditorService: DefaultEditorService = Object.freeze({
   get: async () => remember(await invoke<DefaultEditorState>('default_editor_get')),
   set: async (id: string | null) =>
     remember(await invoke<DefaultEditorState>('default_editor_set', { id })),
+  setFileOpener: async (extension: string, id: string | null) =>
+    remember(await invoke<DefaultEditorState>('file_opener_set', { extension, id })),
 })

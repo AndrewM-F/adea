@@ -128,7 +128,11 @@ import type { WorkspaceSearch } from '../start/routes/__root'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import { bindDesktopChatPresentation } from '../lib/desktop-chat-presentation'
 import { isDesktopRuntime, openExternalUrl, pickDesktopFolder } from '../lib/desktop-bridge'
-import { defaultEditorChoice, desktopDefaultEditorService } from '../lib/desktop-default-editor'
+import {
+  defaultEditorChoice,
+  desktopDefaultEditorService,
+  openerForPath,
+} from '../lib/desktop-default-editor'
 import { adeaFeedbackUrl } from '../lib/feedback'
 import lazyComponent from './lazy-component'
 import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
@@ -184,6 +188,9 @@ const DevWorkspace = lazyComponent(
           workspaceNav?: DevWorkspaceNavHost
           pickFolder?: () => Promise<string | null | undefined>
           openInEditor?: () => Readonly<{ id: string; label: string }> | undefined
+          externalOpen?: {
+            openerFor(relativePath: string): Readonly<{ id: string; label: string }> | undefined
+          }
           sessionChat?: DevSessionChatSlots
         }) => {
           const unavailable =
@@ -230,6 +237,7 @@ const DevWorkspace = lazyComponent(
               workspaceNav={entryProps.workspaceNav}
               pickFolder={entryProps.pickFolder}
               openInEditor={entryProps.openInEditor}
+              externalOpen={entryProps.externalOpen}
               renderSessionChat={entryProps.sessionChat?.renderSessionChat}
               renderFirstRun={entryProps.sessionChat?.renderFirstRun}
             />
@@ -641,6 +649,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // The worktree menu's "Open in <editor>" exists only on the desktop, where the shell can open a
   // folder; the choice itself is made in Settings.
   const openInEditor = isDesktopRuntime() ? defaultEditorChoice : undefined
+  const externalOpen = isDesktopRuntime() ? { openerFor: openerForPath } : undefined
   onMount(() => {
     if (isDesktopRuntime()) void desktopDefaultEditorService.get().catch(() => undefined)
   })
@@ -1860,6 +1869,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                                       workspaceNav={devNavHost}
                                       pickFolder={pickFolder}
                                       openInEditor={openInEditor}
+                                      externalOpen={externalOpen}
                                       sessionChat={props.devSessionChat}
                                     />
                                   }

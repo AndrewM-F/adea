@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   externalEditorBundle,
   installedExternalEditors,
+  normalizeFileExtension,
   openInEditorArgv,
 } from '../shell/src/external-editors'
 
@@ -42,5 +43,13 @@ describe('external editors', () => {
       '/Applications/Cursor.app',
       '/work/a b; rm -rf',
     ])
+  })
+
+  test('normalises a file type and refuses anything that is not one', () => {
+    expect(normalizeFileExtension('.TS')).toBe('ts')
+    expect(normalizeFileExtension(' md ')).toBe('md')
+    expect(normalizeFileExtension('c++')).toBe('c++')
+    for (const bad of ['', '.', 'a b', '../x', 'x/y', 'a'.repeat(17), 7, undefined])
+      expect(normalizeFileExtension(bad)).toBeUndefined()
   })
 })

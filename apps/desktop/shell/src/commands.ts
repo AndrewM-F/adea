@@ -21,7 +21,12 @@ import {
   type DesktopAuthKeychainPort,
 } from './desktop-auth-store'
 import { isAppIconVariant, type AppIconVariant } from './app-icon'
-import { installedExternalEditors, type ExternalEditor } from './external-editors'
+import {
+  installedExternalEditors,
+  MAX_FILE_OPENERS,
+  normalizeFileExtension,
+  type ExternalEditor,
+} from './external-editors'
 import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
@@ -367,20 +372,41 @@ export function createCommandSurface(
 
   const editorsInstalled = (): readonly ExternalEditor[] =>
     (options?.externalEditors ?? installedExternalEditors)()
-  /** The installed editors and the chosen one; a choice that is no longer installed reads as none. */
+  /**
+   * The installed editors, the chosen default, and the per-file-type overrides. A choice that is no
+   * longer installed reads as none, and comes back if the app is reinstalled.
+   */
   function defaultEditorReply(): {
     installed: readonly ExternalEditor[]
     selected: string | null
+    byExtension: Record<string, string>
   } {
     const installed = editorsInstalled()
-    const stored = (readJson('default-editor.json') as { id?: unknown } | null)?.id
-    return {
-      installed,
-      selected:
-        typeof stored === 'string' && installed.some((editor) => editor.id === stored)
-          ? stored
-          : null,
-    }
+    const known = (id: unknown): id is string =>
+      typeof id === 'string' && installed.some((editor) => editor.id === id)
+    const stored = readJson('default-editor.json') as {
+      id?: unknown
+      byExtension?: unknown
+    } | null
+    const byExtension: Record<string, string> = {}
+    if (stored?.byExtension && typeof stored.byExtension === 'object')
+      for (const [extension, id] of Object.entries(stored.byExtension))
+        if (normalizeFileExtension(extension) === extension && known(id))
+          byExtension[extension] = id
+    return { installed, selected: known(stored?.id) ? stored.id : null, byExtension }
+  }
+  /** What is on disk, for a change that keeps the rest of it. */
+  function storedEditorChoice(): { id: string | null; byExtension: Record<string, string> } {
+    const stored = readJson('default-editor.json') as {
+      id?: unknown
+      byExtension?: unknown
+    } | null
+    const byExtension: Record<string, string> = {}
+    if (stored?.byExtension && typeof stored.byExtension === 'object')
+      for (const [extension, id] of Object.entries(stored.byExtension))
+        if (normalizeFileExtension(extension) === extension && typeof id === 'string')
+          byExtension[extension] = id
+    return { id: typeof stored?.id === 'string' ? stored.id : null, byExtension }
   }
   function readJson(name: string): unknown {
     try {
@@ -580,7 +606,23 @@ export function createCommandSurface(
       if (id !== null && typeof id !== 'string') throw new Error('invalid editor')
       if (id !== null && !editorsInstalled().some((editor) => editor.id === id))
         throw new Error('editor_unavailable')
-      writeJson('default-editor.json', { id })
+      writeJson('default-editor.json', { ...storedEditorChoice(), id })
+      return defaultEditorReply()
+    },
+    // One file type's editor (`ts`, `md`); null goes back to the default editor.
+    file_opener_set: (args) => {
+      const extension = normalizeFileExtension(args?.extension)
+      const id = args?.id
+      if (extension === undefined || (id !== null && typeof id !== 'string'))
+        throw new Error('invalid file opener')
+      if (id !== null && !editorsInstalled().some((editor) => editor.id === id))
+        throw new Error('editor_unavailable')
+      const stored = storedEditorChoice()
+      const byExtension = { ...stored.byExtension }
+      if (id === null) delete byExtension[extension]
+      else byExtension[extension] = id
+      if (Object.keys(byExtension).length > MAX_FILE_OPENERS) throw new Error('too_many_openers')
+      writeJson('default-editor.json', { ...stored, byExtension })
       return defaultEditorReply()
     },
     login_item_status: () => options?.loginItem?.status() ?? { supported: false, enabled: false },

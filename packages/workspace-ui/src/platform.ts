@@ -526,12 +526,16 @@ export type SyncedBridge = Readonly<{
 export type DefaultEditorState = Readonly<{
   installed: readonly Readonly<{ id: string; label: string }>[]
   selected: string | null
+  /** Per-file-type overrides, by lowercase extension without the dot (`ts`), to an editor id. */
+  byExtension: Readonly<Record<string, string>>
 }>
 
 export type DefaultEditorService = Readonly<{
   get(): Promise<DefaultEditorState>
   /** Chooses an installed editor, or none with null; resolves the state after the change. */
   set(id: string | null): Promise<DefaultEditorState>
+  /** Chooses the editor for one file type (`ts`), or null to use the default editor again. */
+  setFileOpener(extension: string, id: string | null): Promise<DefaultEditorState>
 }>
 
 /** Whether the desktop app opens when the person logs in to this computer. */
