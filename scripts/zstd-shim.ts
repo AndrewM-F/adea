@@ -7,8 +7,10 @@ import { chmodSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 
-export function ensureZstd(): 'system' | 'shim' {
-  if (Bun.which('zstd')) return 'system'
+export function ensureZstd(
+  which: (command: string) => string | null = Bun.which
+): 'system' | 'shim' {
+  if (which('zstd')) return 'system'
   const directory = join(tmpdir(), `adea-zstd-shim-${process.getuid?.() ?? 0}`)
   mkdirSync(directory, { recursive: true })
   const launcher = join(directory, 'zstd')
