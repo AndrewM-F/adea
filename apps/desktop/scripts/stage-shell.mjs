@@ -1,6 +1,7 @@
 // Inputs the Electrobun `copy` stage (shell/electrobun.config.ts) packages
 // beside the client, staged before every shell build.
 import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
@@ -28,6 +29,70 @@ export async function stageShellBuildInputs(env = process.env) {
     join(shellRoot, 'build', 'update-helper.js')
   )
   await stagePiHostBundle()
+  stageDictationHelper(env)
+}
+
+/**
+ * Composer dictation's helper (shell/native/dictation, run by shell/src/dictation.ts): compiled with
+ * the Mac's own Swift toolchain and signed ad hoc, with its Info.plist (the microphone and speech
+ * usage text) embedded in the binary. Only a macOS build host can compile it; anywhere else, or
+ * without a Swift toolchain, the directory is left empty and the shipped app offers no dictation
+ * (the shell reports it unavailable). Returns whether a helper was staged.
+ */
+export function stageDictationHelper(
+  env = process.env,
+  run = spawnSync,
+  platform = process.platform
+) {
+  const directory = join(shellRoot, 'build', 'dictation-helper')
+  rmSync(directory, { recursive: true, force: true })
+  mkdirSync(directory, { recursive: true })
+  const crossTarget = env.ADEA_CORE_TARGET && !env.ADEA_CORE_TARGET.startsWith('macos-')
+  if (platform !== 'darwin' || crossTarget) return false
+  const source = join(shellRoot, 'native', 'dictation')
+  const output = join(directory, 'adea-dictate')
+  const compile = run(
+    'swiftc',
+    [
+      '-O',
+      '-swift-version',
+      '5',
+      join(source, 'main.swift'),
+      '-o',
+      output,
+      '-Xlinker',
+      '-sectcreate',
+      '-Xlinker',
+      '__TEXT',
+      '-Xlinker',
+      '__info_plist',
+      '-Xlinker',
+      join(source, 'Info.plist'),
+    ],
+    { encoding: 'utf8' }
+  )
+  if (compile.status !== 0) {
+    rmSync(output, { force: true })
+    console.warn(
+      `dictation helper not built: ${(compile.stderr || compile.error || '').toString().trim()}`
+    )
+    return false
+  }
+  const sign = run(
+    'codesign',
+    ['--force', '--sign', '-', '--identifier', 'dev.adea.desktop.dictation', output],
+    {
+      encoding: 'utf8',
+    }
+  )
+  if (sign.status !== 0) {
+    rmSync(output, { force: true })
+    console.warn(
+      `dictation helper not signed: ${(sign.stderr || sign.error || '').toString().trim()}`
+    )
+    return false
+  }
+  return true
 }
 
 const PI_HOST_RELEASES = 'https://adea.dev/releases/control-plane'

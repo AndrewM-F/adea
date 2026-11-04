@@ -86,6 +86,7 @@ import {
   resolveBootCredentialStore,
 } from './boot-credential-store'
 import { appIconFor, createAppIconApplier } from '../app-icon'
+import { createDictation, readDictationLocale } from '../dictation'
 import { appBundleFromExecutable, createLoginItem } from '../login-item'
 import { windowTransparentFor } from '../window-surface'
 import {
@@ -421,6 +422,15 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
     platform: process.platform,
     home: homedir(),
     appBundle: appBundleFromExecutable(process.execPath),
+  }),
+  // The helper is staged by `build.copy` as `Resources/app/dictation-helper`; a development shell
+  // has none, so it offers no dictation.
+  dictation: createDictation({
+    platform: process.platform,
+    helperPath: existsSync(join(import.meta.dir, '../dictation-helper/adea-dictate'))
+      ? join(import.meta.dir, '../dictation-helper/adea-dictate')
+      : undefined,
+    locale: () => readDictationLocale(DATA_DIR),
   }),
   pickFolder,
   deviceSync: deviceSyncSettings,

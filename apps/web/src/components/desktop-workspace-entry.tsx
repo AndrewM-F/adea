@@ -18,6 +18,7 @@ import { DesktopAuthorizationDeniedError, type DesktopSession } from '@adea-ai/a
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import type {
   WorkspacePlatformServices,
+  TranscriptionProvider,
   UpdateChannelSetting,
 } from '@adea-ai/workspace-ui/platform'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
@@ -41,6 +42,7 @@ import { desktopMemoryService } from '../lib/desktop-memory'
 import { desktopRelayApprovals, desktopSpendAlert } from '../lib/desktop-relay-approvals'
 import { desktopDefaultEditorService } from '../lib/desktop-default-editor'
 import { desktopDefaultTerminalService } from '../lib/desktop-default-terminal'
+import { loadDesktopTranscriptionProvider } from '../lib/desktop-dictation'
 import {
   desktopAppIconService,
   desktopLoginItemService,
@@ -678,6 +680,10 @@ function DesktopWorkspace(props: {
   })
   // Offered only while the Cortana add-on runs for this workspace.
   const cortanaMemoryProposals = useDesktopCortanaMemoryProposals()
+  // Dictation exists only where the shell can recognize speech on this device; until it answers,
+  // and on a shell that cannot, there is no provider and the app says dictation is not available.
+  const [transcription, setTranscription] = createSignal<TranscriptionProvider | undefined>()
+  onMount(() => void loadDesktopTranscriptionProvider().then(setTranscription))
   const services = (): WorkspacePlatformServices => ({
     account: {
       authenticated: signedIn(),
@@ -699,6 +705,7 @@ function DesktopWorkspace(props: {
     nativeSessionInventoryDiagnostics: nativeSessionInventoryDiagnostics(),
     memory: desktopMemoryService,
     privateContent: localContentAuthority,
+    ...(transcription() ? { transcription: transcription()! } : {}),
     relayApprovals: desktopRelayApprovals,
     spendAlert: desktopSpendAlert,
     cortanaMemoryProposals: cortanaMemoryProposals(),

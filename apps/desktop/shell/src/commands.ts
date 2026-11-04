@@ -28,6 +28,7 @@ import {
   type ExternalEditor,
 } from './external-editors'
 import { installedExternalTerminals, type ExternalTerminal } from './external-terminals'
+import { DICTATION_LABEL, type Dictation } from './dictation'
 import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
@@ -280,6 +281,11 @@ export function createCommandSurface(
      * status answers unsupported and a change is refused with `login_item_unavailable`.
      */
     loginItem?: LoginItem
+    /**
+     * Composer dictation (`dictation_*`, dictation.ts). Absent, `dictation_status` answers
+     * unavailable and the other commands refuse with `dictation_unavailable`.
+     */
+    dictation?: Dictation
     /**
      * The editors this machine can open a worktree in (`default_editor_*`, external-editors.ts).
      * Defaults to the apps found in `/Applications`; tests inject a list.
@@ -661,6 +667,20 @@ export function createCommandSurface(
       if (typeof args?.enabled !== 'boolean') throw new Error('invalid login item')
       if (!options?.loginItem) throw new Error('login_item_unavailable')
       return options.loginItem.set(args.enabled)
+    },
+    dictation_status: () =>
+      options?.dictation?.status() ?? { available: false, label: DICTATION_LABEL },
+    dictation_permission: (args) => {
+      if (!options?.dictation) return Promise.reject(new Error('dictation_unavailable'))
+      return options.dictation.permission(args?.request === true)
+    },
+    dictation_start: () => {
+      if (!options?.dictation) return Promise.reject(new Error('dictation_unavailable'))
+      return options.dictation.start()
+    },
+    dictation_cancel: () => {
+      options?.dictation?.cancel()
+      return null
     },
     desktop_auth_take_callback: () => {
       const callback = readJson('auth-callback.json') as string | null
