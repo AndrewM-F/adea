@@ -187,10 +187,8 @@ test('appearance font roles change computed typography in Resources and Permissi
   // closed — dismissal is the sheet's own close affordance.
   await page.getByRole('button', { name: 'Close runtime resources' }).click()
   const permissions = await openPermissions(page)
-  const permissionTitle = permissions.getByRole('heading', { level: 4 }).first()
-  const permissionPurpose = permissions.locator('.dev-permissions__purpose').first()
-  await expect(permissionTitle).toHaveCSS('font-size', '28px')
+  const permissionTitle = permissions.getByRole('heading', { level: 2 }).first()
+  const permissionLabel = permissions.locator('[data-slot="settings-row-label"]').first()
   await expect(permissionTitle).toHaveCSS('font-family', /Space Grotesk/)
-  await expect(permissionPurpose).toHaveCSS('font-size', '18px')
-  await expect(permissionPurpose).toHaveCSS('font-family', /Geist/)
+  await expect(permissionLabel).toHaveCSS('font-family', /Space Grotesk/)
 })

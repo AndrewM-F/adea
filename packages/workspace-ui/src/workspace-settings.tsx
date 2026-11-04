@@ -574,7 +574,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           <SettingsRow
             label="Plugin runtime connections"
             help="Turn plugins on or off from the Plugins menu. Their credentials and runs are not available here yet."
-          />
+          >
+            <span class="text-sm text-muted-foreground">Managed in the Plugins menu</span>
+          </SettingsRow>
         </Section>
       </Show>
       <Show when={props.section === 'permissions'}>

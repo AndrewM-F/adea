@@ -23,6 +23,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+  /* Line up with the section titles, which sit 1.25rem in. */
+  padding-inline: 1.25rem;
 }
 
 .dev-permissions__summary {
@@ -36,7 +38,7 @@
 }
 
 .dev-permissions__notice {
-  margin: 0;
+  margin: 0 1.25rem;
   padding: 0.5rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -44,61 +46,6 @@
   font-family: var(--font-content, var(--font-sans));
   font-size: var(--text-content);
   line-height: var(--text-content--line-height, 1.5);
-}
-
-.dev-permissions__group {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 0;
-  margin: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-[data-permissions-group-heading] {
-  padding: 0.5rem 1rem;
-  background: var(--muted);
-}
-
-.dev-permissions__row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.875rem 1rem;
-  border-block-start: 1px solid var(--border);
-}
-
-.dev-permissions__identity {
-  display: flex;
-  min-width: 0;
-  flex: 1 1 16rem;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.dev-permissions__title-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.dev-permissions__purpose,
-.dev-permissions__hint,
-.dev-permissions__consequence {
-  margin: 0;
-  color: var(--muted-foreground);
-  font-family: var(--font-content, var(--font-sans));
-  font-size: var(--text-content);
-  line-height: var(--text-content--line-height, 1.5);
-}
-
-.dev-permissions__consequence[data-active='true'] {
-  color: var(--destructive);
 }
 
 .dev-permissions__actions {

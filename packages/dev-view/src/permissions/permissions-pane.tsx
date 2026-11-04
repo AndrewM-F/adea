@@ -9,9 +9,9 @@
  * unprobed row degrades honestly with its exact System Settings deep link.
  * See NOTICE and docs/research/dev-view-donor-audit.md.
  */
+import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { StatusChip, type StatusTone } from '@adea-ai/ui/components/ui/status-chip'
-import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
 import { RefreshCw } from 'lucide-solid'
 import { For, Show, createSignal, onCleanup, onMount } from 'solid-js'
 
@@ -170,50 +170,25 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
       </Show>
       <For each={groups()}>
         {(group) => (
-          <div
-            class="dev-permissions__group"
-            role="group"
-            aria-labelledby={`dev-permissions-${group.id}`}
-          >
-            <Text
-              as="h3"
-              variant="overline"
-              data-permissions-group-heading=""
-              id={`dev-permissions-${group.id}`}
-            >
-              {group.heading}
-            </Text>
+          <SettingsSection title={group.heading} role="group" aria-label={group.heading}>
             <For each={group.rows}>
               {(row) => {
                 const presentation = () => presentPermission(row.report)
                 const degraded = () =>
                   row.report.state === 'denied' || row.report.state === 'not_determined'
                 return (
-                  <div class="dev-permissions__row" data-permission={row.meta.id}>
-                    <div class="dev-permissions__identity">
-                      <div class="dev-permissions__title-line">
-                        <Heading as="h4" size="subsection">
-                          {row.meta.title}
-                        </Heading>
-                        <StatusChip
-                          data-permissions-status=""
-                          tone={PERMISSION_CHIP_TONE[presentation().tone]}
-                          label={presentation().label}
-                        />
-                      </div>
-                      <p class="dev-permissions__purpose">{row.meta.purpose}</p>
-                      <p
-                        class="dev-permissions__consequence"
-                        data-active={degraded() ? 'true' : 'false'}
-                      >
-                        {degraded() ? 'Without it: ' : 'If denied: '}
-                        {row.meta.consequence}
-                      </p>
-                      <Show when={presentation().hint}>
-                        <p class="dev-permissions__hint">{presentation().hint}</p>
-                      </Show>
-                    </div>
+                  <SettingsRow
+                    label={row.meta.title}
+                    help={`${row.meta.purpose} ${degraded() ? 'Without it: ' : 'If denied: '}${row.meta.consequence}`}
+                    description={presentation().hint}
+                    data-permission={row.meta.id}
+                  >
                     <div class="dev-permissions__actions">
+                      <StatusChip
+                        data-permissions-status=""
+                        tone={PERMISSION_CHIP_TONE[presentation().tone]}
+                        label={presentation().label}
+                      />
                       <For each={actionsFor(row.report)}>
                         {(action) => (
                           <Button
@@ -232,11 +207,11 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
                         )}
                       </For>
                     </div>
-                  </div>
+                  </SettingsRow>
                 )
               }}
             </For>
-          </div>
+          </SettingsSection>
         )}
       </For>
     </section>
