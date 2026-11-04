@@ -1,3 +1,4 @@
+import { displayBranch } from '../branch-name'
 import type {
   CredentialRef,
   DevError,
@@ -206,7 +207,8 @@ export function credentialRefsForHost(
 export function inspectionLine(inspection: RepoInspection): string {
   if (inspection.repo.lifecycle === 'unavailable') return 'Checkout unavailable'
   const sha = inspection.headSha === undefined ? '' : inspection.headSha.slice(0, 7)
-  const refPart = inspection.headRef ?? 'detached HEAD'
+  const refPart =
+    inspection.headRef === undefined ? 'detached HEAD' : displayBranch(inspection.headRef)
   const shaPart = sha === '' ? '' : ` @ ${sha}`
   return `${refPart}${shaPart}${inspection.dirty ? ' · dirty' : ' · clean'}`
 }

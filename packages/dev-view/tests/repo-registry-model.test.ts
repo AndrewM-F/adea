@@ -283,10 +283,10 @@ describe('inspection and lifecycle rendering', () => {
 
   test('inspection line carries ref, short sha, and dirty marker', () => {
     const value = inspection({ headRef: 'refs/heads/main', headSha: 'a'.repeat(40), dirty: true })
-    expect(inspectionLine(value)).toBe('refs/heads/main @ aaaaaaa · dirty')
+    expect(inspectionLine(value)).toBe('main @ aaaaaaa · dirty')
     expect(
       inspectionLine(inspection({ headRef: 'refs/heads/main', headSha: 'b'.repeat(40) }))
-    ).toBe('refs/heads/main @ bbbbbbb · clean')
+    ).toBe('main @ bbbbbbb · clean')
   })
 
   test('a detached or unavailable checkout degrades the line, never crashes', () => {

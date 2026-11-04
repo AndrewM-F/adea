@@ -248,6 +248,7 @@ export function RuntimeTerminalPane(props: RuntimeTerminalPaneProps) {
             worktreeLabel={props.worktreeLabel}
             shellProfiles={shellProfiles()}
             currentShellProfileId={ready().terminal.shellProfileId}
+            started
             onNewTerminalWithShell={
               props.canManage === true ? props.onNewTerminalWithShell : undefined
             }

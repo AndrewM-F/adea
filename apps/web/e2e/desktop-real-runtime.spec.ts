@@ -1,0 +1,131 @@
+import { existsSync, readdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+import { expect, test, type Page } from '@playwright/test'
+
+import {
+  headlessShellUnavailable,
+  startHeadlessShell,
+  type HeadlessShell,
+} from './helpers/headless-shell'
+import { expectInsideWindow, MAC_WINDOWS } from './helpers/window-fit'
+
+// Flow tests against the REAL desktop runtime, not stubs: the shell's own entry runs Herdr Core,
+// the Dev Runtime and the channel gateway, serves the built desktop client, and the page talks to
+// it exactly as the app's window does. No account and no cloud are involved (the shell opens its
+// device-local identity). The lane is opt-in because it needs the built desktop client and the
+// staged Core; run it with
+//
+//   ADEA_REAL_RUNTIME=1 npx playwright test apps/web/e2e/desktop-real-runtime.spec.ts
+//
+// See helpers/headless-shell.ts for the prerequisites.
+test.skip(
+  process.env.ADEA_REAL_RUNTIME !== '1',
+  'set ADEA_REAL_RUNTIME=1 to run the real-runtime lane'
+)
+
+let shell: HeadlessShell
+let port = 4800
+
+test.beforeEach(async () => {
+  const missing = headlessShellUnavailable()
+  if (missing) throw new Error(`the real-runtime lane cannot start: ${missing}`)
+  port += 1
+  shell = await startHeadlessShell(port)
+})
+test.afterEach(async () => {
+  await shell?.stop()
+})
+
+async function openDev(page: Page) {
+  await page.goto(`${shell.origin}/?view=dev`)
+  // The runtime binds a moment after the page loads; Add project is the first thing it enables.
+  await expect(page.getByRole('button', { name: 'Add project' }).first()).toBeEnabled({
+    timeout: 60_000,
+  })
+}
+
+/** Adds a project backed by the shell's git repository, authorizing the folder above it first. */
+async function addProjectWithRepository(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Add project' }).first().click()
+  const dialog = page.getByRole('dialog', { name: /New project/ })
+  await dialog.getByRole('textbox', { name: 'Project name' }).fill(name)
+  await dialog.getByRole('button', { name: 'Create project' }).click()
+  const folder = dialog.getByRole('textbox', { name: /folder/i })
+  // Session worktrees live in a folder the owner authorized above the repository.
+  await folder.fill(dirname(shell.repository))
+  await dialog.getByRole('button', { name: 'Authorize folder' }).click()
+  await expect(dialog).toContainText('will be added to this project')
+  await folder.fill(shell.repository)
+  await dialog.getByRole('button', { name: 'Authorize folder' }).click()
+  await expect(dialog).toContainText('repo will be added')
+  await dialog.getByRole('button', { name: 'Add repository' }).click()
+  await expect(dialog).toBeHidden()
+}
+
+/** Polls for a file in any worktree the runtime made for the shell's repository. */
+async function worktreeHas(file: string): Promise<boolean> {
+  const base = join(dirname(shell.repository), 'adea-worktrees', 'repo')
+  if (!existsSync(base)) return false
+  return readdirSync(base).some((entry) => existsSync(join(base, entry, file)))
+}
+
+for (const window of MAC_WINDOWS) {
+  test.describe(`at a ${window.name} Mac window`, () => {
+    test.use({ viewport: { width: window.width, height: window.height } })
+
+    test('a person adds a project and its repository and sees the branch by name', async ({
+      page,
+    }) => {
+      await openDev(page)
+      await page.getByRole('button', { name: 'Add project' }).first().click()
+      const dialog = page.getByRole('dialog', { name: /New project/ })
+      await expectInsideWindow(page, dialog, 8)
+
+      await dialog.getByRole('textbox', { name: 'Project name' }).fill('Studio')
+      await dialog.getByRole('button', { name: 'Create project' }).click()
+
+      await dialog.getByRole('textbox', { name: /folder/i }).fill(shell.repository)
+      await dialog.getByRole('button', { name: 'Authorize folder' }).click()
+      await expect(dialog).toContainText('will be added to this project')
+      await expectInsideWindow(page, dialog, 8)
+      await dialog.getByRole('button', { name: 'Add repository' }).click()
+      await expect(dialog).toBeHidden()
+
+      const tree = page.getByRole('tree')
+      await expect(tree.getByText('Studio')).toBeVisible()
+      await expect(tree.getByText('main', { exact: true })).toBeVisible()
+      await expect(page.locator('body')).not.toContainText('refs/heads/')
+      await expect(page.locator('body')).not.toContainText('runtime is not running yet')
+    })
+
+    test('a person starts a session on a new branch and the terminal runs their commands', async ({
+      page,
+    }) => {
+      await openDev(page)
+      await addProjectWithRepository(page, 'Studio')
+
+      await page
+        .getByRole('treeitem', { name: /Studio/ })
+        .first()
+        .hover()
+      await page.getByRole('button', { name: 'New session in Studio' }).click()
+      const worktree = page.getByRole('dialog', { name: /New worktree in Studio/ })
+      await expect(worktree).toContainText('Creates a branch from main')
+      await expectInsideWindow(page, worktree, 8)
+      await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/hello')
+      await worktree.getByRole('button', { name: 'Create worktree' }).click()
+      await expect(worktree).toBeHidden()
+      await expect(page.getByRole('tree').getByText('feature/hello')).toBeVisible()
+
+      await page.getByRole('button', { name: 'New terminal' }).click()
+      // The shell is already running: no chooser claiming that nothing has started.
+      await expect(page.locator('.xterm-screen')).toBeVisible()
+      await expect(page.getByText('nothing starts until you choose one')).toHaveCount(0)
+      await page.locator('.xterm-screen').click()
+      await page.keyboard.type('touch typed-in-the-terminal')
+      await page.keyboard.press('Enter')
+      await expect.poll(() => worktreeHas('typed-in-the-terminal'), { timeout: 20_000 }).toBe(true)
+    })
+  })
+}

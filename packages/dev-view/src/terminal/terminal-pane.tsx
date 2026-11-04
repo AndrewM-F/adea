@@ -152,6 +152,11 @@ export type TerminalPaneProps = {
   /** The profile this terminal was started with, when the host reports it. */
   currentShellProfileId?: string
   /**
+   * The host already started this terminal, so its shell is not a pending choice: the chooser
+   * (which says nothing starts until you pick) never covers a running terminal.
+   */
+  started?: boolean
+  /**
    * Starts a new terminal with the chosen shell. Absent where the surface
    * cannot create terminals; the shell menu then only informs.
    */
@@ -413,7 +418,10 @@ export function TerminalPane(props: TerminalPaneProps) {
 
   // ── Typed fallback shell selection ────────────────────────────────────────
 
-  const shellPresent = createMemo(() => shellSelectionPresentation(shellSelection()))
+  const shellPresent = createMemo(() => {
+    const presentation = shellSelectionPresentation(shellSelection())
+    return props.started ? { ...presentation, showChooser: false } : presentation
+  })
 
   function pickShellProfile(profileId: string): void {
     const profiles = props.shellProfiles ?? []

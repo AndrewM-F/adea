@@ -14,6 +14,7 @@
  * watched worktree reports a status invalidation, or on visibility — never
  * per keystroke. Mutations load on first use.
  */
+import { displayBranch } from '../branch-name'
 import { cn } from '@adea-ai/app-ui/lib/utils'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import type { Scope } from '@adea-ai/types/dev-runtime'
@@ -771,7 +772,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
               return (
                 <DevNameDialog
                   title={`New worktree in ${state.project.name}`}
-                  description={`Creates a branch from ${state.baseRef} in its own worktree.`}
+                  description={`Creates a branch from ${displayBranch(state.baseRef)} in its own worktree.`}
                   label="Branch name"
                   placeholder="feature/my-change"
                   confirmLabel="Create worktree"

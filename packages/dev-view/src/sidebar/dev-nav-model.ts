@@ -24,6 +24,7 @@
  * - The tree holds the selected workspace alone: the sidebar never lists the
  *   member's other workspaces or their counts (the top bar's switcher does).
  */
+import { displayBranch } from '../branch-name'
 import type {
   TaskLifecycleState,
   WorkspaceAccent,
@@ -265,9 +266,10 @@ function bindingLeaves(
     const sessions = sessionsOn(record.id)
     const checkout = record.kind === 'primary'
     // The checkout is labelled with what it actually has checked out.
-    const branchRef = checkout
+    const rawBranchRef = checkout
       ? (record.headRef ?? record.branchRef)
       : (record.branchRef ?? record.headRef)
+    const branchRef = rawBranchRef === undefined ? undefined : displayBranch(rawBranchRef)
     const diff = input.diffs?.get(record.id)
     targets.set(record.id, { leafId: record.id, projectId, worktree: record, sessions })
     leaves.push({

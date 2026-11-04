@@ -387,7 +387,12 @@ export function createDesktopDevRuntimeService(
       if (runtimeFault) return { status: 'unavailable' as const, reason: runtimeFault }
       return { status: 'ready' as const }
     },
-    preferenceScope: () => shellScope,
+    // Tracked like `state`: a view that read no scope while the shell was still binding must
+    // re-read when the bind settles, or it keeps saying the runtime is not running.
+    preferenceScope: () => {
+      settled()
+      return shellScope
+    },
     ...(streams ? { streams: () => streams } : {}),
     ...(events ? { events: () => events } : {}),
     projection: async (requestedScope) => {

@@ -1,0 +1,71 @@
+// Runs the real desktop shell entry (apps/desktop/shell/src/bun/index.ts) without a native window.
+// The shell's own code boots as in the app: Herdr Core, the Dev Runtime, the channel gateway, the
+// loopback server that serves the client. Only the native Electrobun surface it calls is replaced:
+// there is no menu bar, no deep-link source, and no window. Load it with `bun --preload`.
+//
+// The vault key lives in memory: the shipped store is the macOS Keychain, which a container does
+// not have.
+//
+// The native folder panel answers from ADEA_HEADLESS_FOLDER_PICK (a path), or reports a cancelled
+// pick when it is unset.
+import { plugin } from 'bun'
+import { readFileSync } from 'node:fs'
+
+const noop = () => undefined
+
+plugin({
+  name: 'electrobun-headless',
+  setup(build) {
+    // The shipped boot store is the macOS Keychain (Linux is deliberately unavailable), and a
+    // container has no OS credential store. Keep the shipped module and answer its one entry
+    // point with a vault key held in memory.
+    build.onLoad({ filter: /bun[\\/]boot-credential-store\.ts$/ }, ({ path }) => {
+      const entry = 'export async function resolveBootCredentialStore('
+      const source = readFileSync(path, 'utf8')
+      if (!source.includes(entry))
+        throw new Error('boot-credential-store changed: update the headless shell')
+      return {
+        loader: 'ts',
+        contents:
+          source.replace(entry, 'async function shippedResolveBootCredentialStore(') +
+          `
+import { createInMemoryVaultKeyStore as headlessMemoryStore } from '../dev-runtime/vault'
+void shippedResolveBootCredentialStore
+export async function resolveBootCredentialStore() {
+  return { store: headlessMemoryStore(), degraded: false, reason: null }
+}
+`,
+      }
+    })
+    build.module('electrobun/bun', () => {
+      class BrowserView {
+        id = 1
+        renderer: 'native' | 'cef' = 'cef'
+        partition: string | null = null
+        init() {
+          return undefined
+        }
+      }
+      class BrowserWindow {
+        webview = new BrowserView()
+        on = noop
+        activate = noop
+        close = noop
+      }
+      const pick = process.env.ADEA_HEADLESS_FOLDER_PICK
+      return {
+        loader: 'object',
+        exports: {
+          app: { on: () => noop },
+          ApplicationMenu: { setApplicationMenu: noop, on: noop },
+          BrowserView,
+          BrowserWindow,
+          Utils: {
+            quit: () => process.exit(0),
+            openFileDialog: async () => (pick ? [pick] : []),
+          },
+        },
+      }
+    })
+  },
+})
