@@ -15,9 +15,9 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-export type DictationPermission = 'granted' | 'denied' | 'prompt' | 'unavailable'
+type DictationPermission = 'granted' | 'denied' | 'prompt' | 'unavailable'
 
-export type DictationStatus = Readonly<{ available: boolean; label: string }>
+type DictationStatus = Readonly<{ available: boolean; label: string }>
 
 export type Dictation = Readonly<{
   status(): DictationStatus
@@ -47,7 +47,7 @@ const HELPER_ERRORS = new Set([
 ])
 
 /** The longest a single listen may run before the shell stops it, even if the helper does not. */
-export const MAX_LISTEN_MS = 75_000
+const MAX_LISTEN_MS = 75_000
 const LOCALE = /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$/
 
 export const DICTATION_LABEL = 'on-device dictation'
@@ -68,7 +68,7 @@ export function readDictationLocale(dataDir: string): string | undefined {
   }
 }
 
-export function bunDictationSpawn(argv: readonly string[]): DictationProcess {
+function bunDictationSpawn(argv: readonly string[]): DictationProcess {
   const child = Bun.spawn([...argv], { stdin: 'ignore', stdout: 'pipe', stderr: 'ignore' })
   async function* lines(): AsyncGenerator<string> {
     const decoder = new TextDecoder()
