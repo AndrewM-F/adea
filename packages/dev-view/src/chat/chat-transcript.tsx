@@ -9,6 +9,12 @@ import {
   Show,
   type JSX,
 } from 'solid-js'
+import {
+  chatPreferences,
+  messageDateTimeLabel,
+  messageTimeLabel,
+  subscribeChatPreferences,
+} from './chat-preferences'
 import { Bubble } from '@adea-ai/ui/components/ui/bubble'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { CodeBlock } from '@adea-ai/ui/components/ui/code-block'
@@ -455,6 +461,8 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
   )
   const segmentById = createMemo(() => new Map(segments().map((segment) => [segment.key, segment])))
   const live = () => props.last() && props.chat.running === true
+  const [showTimes, setShowTimes] = createSignal(chatPreferences().showTimes)
+  onCleanup(subscribeChatPreferences(() => setShowTimes(chatPreferences().showTimes)))
   const hasReply = () => props.turn().entries.length > 0 || live()
 
   return (
@@ -469,6 +477,18 @@ function ChatTurnView(props: TurnViewProps): JSX.Element {
             data-event-id={user().id}
           >
             <Bubble>{user().body ?? user().text ?? user().label}</Bubble>
+            <Show when={showTimes() && messageTimeLabel(user().event?.occurredAt)}>
+              {(time) => (
+                <time
+                  class="px-1 text-xs text-muted-foreground tabular-nums"
+                  datetime={user().event?.occurredAt}
+                  title={messageDateTimeLabel(user().event?.occurredAt)}
+                  data-chat-message-time
+                >
+                  {time()}
+                </time>
+              )}
+            </Show>
             <Show when={user().bodyTruncated}>
               <TruncationNote />
             </Show>

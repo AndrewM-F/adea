@@ -69,3 +69,57 @@ test('runtime transcript rows retain focused question identity and reset scoped 
   await page.evaluate(() => window.chatTranscriptCompositionHarness.reset())
   await expect(question).toHaveValue('')
 })
+
+test('a message of yours shows the time you sent it only when Settings says so, and follows the change live', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const path = '/__chat-transcript-composition'
+  await page.route('**' + path, (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<html><body><div id="harness-root"></div></body></html>',
+    })
+  )
+  await page.goto(path)
+  const entry = resolve(
+    process.cwd(),
+    'apps/web/e2e/helpers/chat-transcript-composition-harness-app.tsx'
+  )
+  await page.addScriptTag({ type: 'module', content: `import '${'/@fs' + entry}'` })
+  // The harness module loads after the page; its first transcript is up once the reply shows.
+  await expect(page.getByText('Reply prose')).toBeVisible()
+  await page.evaluate(() => window.chatTranscriptCompositionHarness.showPrompt())
+  await expect(page.getByText('Refactor the store')).toBeVisible()
+  const time = page.locator('[data-chat-message-time]')
+  // Off by default: nothing is drawn.
+  await expect(time).toHaveCount(0)
+
+  const setShowTimes = (value: boolean) =>
+    page.evaluate(
+      async ({ module, show }) => {
+        const preferences = await import(/* @vite-ignore */ module)
+        preferences.setChatPreferences({ showTimes: show })
+      },
+      {
+        module: '/@fs' + resolve(process.cwd(), 'packages/dev-view/src/chat/chat-preferences.ts'),
+        show: value,
+      }
+    )
+  // The label is the sent moment in the viewer's own zone.
+  const expected = await page.evaluate(() =>
+    new Date('2026-09-27T14:32:10Z').toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  )
+  await setShowTimes(true)
+  await expect(time).toHaveCount(1)
+  await expect(time).toHaveText(expected)
+  await expect(time).toHaveAttribute('datetime', '2026-09-27T14:32:10Z')
+  // Only your message carries one, not the reply.
+  await expect(page.locator('[data-slot="message"][data-role="assistant"] time')).toHaveCount(0)
+  expect(await time.getAttribute('title')).toContain('2026')
+
+  await setShowTimes(false)
+  await expect(time).toHaveCount(0)
+  expect(errors).toEqual([])
+})

@@ -170,6 +170,26 @@ test('Name conversations from is kept on this device and cleared when back at th
   expect(errors).toEqual([])
 })
 
+test('Show message times is off by default and kept on this device once chosen', async ({
+  page,
+}) => {
+  const errors = await openSettingsHarness(page)
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('tab', { name: 'Agents', exact: true }).click()
+  const times = settingsPanel(page, 'Agents').getByRole('switch', { name: 'Show message times' })
+  const stored = () => page.evaluate(() => localStorage.getItem('adea:chat-view:v1'))
+  await expect(times).not.toBeChecked()
+  expect(await stored()).toBeNull()
+  await times.press('Space')
+  await expect(times).toBeChecked()
+  await expect.poll(stored).toBe(JSON.stringify({ showTimes: true }))
+  // Back at the default keeps nothing.
+  await times.press('Space')
+  await expect(times).not.toBeChecked()
+  await expect.poll(stored).toBeNull()
+  expect(errors).toEqual([])
+})
+
 test('Remember harness and model is on by default and can be turned off', async ({ page }) => {
   const errors = await openSettingsHarness(page)
   const dialog = page.getByRole('dialog', { name: 'Settings' })

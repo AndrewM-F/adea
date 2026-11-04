@@ -106,7 +106,7 @@ describe('the remembered reasoning level', () => {
   })
 
   test('a level the harness does not take is not kept, and choosing the default clears it', () => {
-    rememberLaunchEffort('codex', 'max')
+    rememberLaunchEffort('codex', 'extreme')
     rememberLaunchEffort('opencode', 'high')
     expect(launchSelectionMemory().efforts).toEqual({})
     rememberLaunchEffort('pi', 'xhigh')
@@ -120,7 +120,7 @@ describe('the remembered reasoning level', () => {
   test('survives a reload, drops a level its harness no longer takes, and turning it off forgets them', () => {
     expect(
       parseLaunchSelectionMemory(
-        '{"remember":true,"last":{},"efforts":{"claude-code":"high","codex":"max","pi":7,"x":"low"}}'
+        '{"remember":true,"last":{},"efforts":{"claude-code":"high","codex":"extreme","pi":7,"x":"low"}}'
       ).efforts
     ).toEqual({ 'claude-code': 'high' })
     rememberLaunchEffort('claude-code', 'xhigh')

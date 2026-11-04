@@ -32,6 +32,7 @@ import {
   type SettingsSection,
 } from './settings-section'
 import { DictationAutoSendSetting } from './dictation-auto-send-setting'
+import { ChatTimesSetting } from './chat-times-setting'
 import { FilesEditorSettings } from './files-editor-settings'
 import { LaunchSelectionSetting } from './launch-selection-setting'
 import { ThreadNamingSetting } from './thread-naming-setting'
@@ -377,6 +378,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           </SettingsRow>
           <ThreadNamingSetting />
           <LaunchSelectionSetting />
+          <ChatTimesSetting />
           <SettingsRow
             label="Harnesses and accounts"
             help="The harnesses installed on this machine, their order and the account each one uses."

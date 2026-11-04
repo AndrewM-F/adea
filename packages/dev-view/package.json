@@ -157,6 +157,13 @@
       "import": "./dist/editor/editor-preferences.js",
       "default": "./dist/editor/editor-preferences.js"
     },
+    "./chat-preferences": {
+      "types": "./dist/chat/chat-preferences.d.ts",
+      "solid": "./src/chat/chat-preferences.ts",
+      "development": "./src/chat/chat-preferences.ts",
+      "import": "./dist/chat/chat-preferences.js",
+      "default": "./dist/chat/chat-preferences.js"
+    },
     "./chat/model/thread-title": {
       "types": "./dist/chat/model/thread-title.d.ts",
       "solid": "./src/chat/model/thread-title.ts",

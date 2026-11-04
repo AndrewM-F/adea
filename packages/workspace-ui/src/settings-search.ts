@@ -92,6 +92,7 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
       'Name conversations from',
       ['thread name', 'title', 'rename', 'conversation title', 'chat name'],
     ],
+    ['Show message times', ['timestamp', 'time', 'clock', 'sent at', 'conversation', 'chat']],
     [
       'Remember harness and model',
       ['last model', 'default model', 'composer model', 'customize', 'remember'],

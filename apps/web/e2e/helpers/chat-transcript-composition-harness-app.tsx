@@ -41,6 +41,16 @@ window.chatTranscriptCompositionHarness = {
   prepend: () =>
     setEvents([event('tool-1', 'tool.completed', 'Opaque tool result'), reply, question]),
   reset: () => setResetKey('session-1:2'),
+  // One message of yours, sent at a known moment, and the reply to it.
+  showPrompt: () =>
+    setEvents([
+      {
+        ...event('prompt-1', 'turn.user_input', 'Refactor the store'),
+        seq: '0',
+        occurredAt: '2026-09-27T14:32:10Z',
+      },
+      { ...reply, seq: '1' },
+    ]),
 }
 
 render(
@@ -55,6 +65,7 @@ declare global {
     chatTranscriptCompositionHarness: {
       prepend(): void
       reset(): void
+      showPrompt(): void
       setFonts(fonts: AppearanceEditorFontSettings): void
       resetFonts(): void
     }
