@@ -46,6 +46,10 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Account', ['sign in', 'sign out', 'log in', 'log out', 'login', 'guest']],
     ['Open at login', ['startup', 'launch', 'autostart', 'boot', 'start with computer']],
     ['Default editor', ['ide', 'vscode', 'visual studio code', 'cursor', 'zed', 'open in editor']],
+    [
+      'Default terminal app',
+      ['terminal', 'iterm', 'ghostty', 'warp', 'shell', 'console', 'open in terminal'],
+    ],
     ['App icon', ['dock', 'logo', 'icon']],
     ['Virtual preview', ['3d', 'virtual view', 'world']],
     ['File openers', ['open files', 'extension', 'external app', 'open with', 'file type']],

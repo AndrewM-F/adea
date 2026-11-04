@@ -280,6 +280,43 @@ describe('desktop shell command surface', () => {
     }
   })
 
+  test('default_terminal_* lists installed terminals, keeps one choice and refuses an unknown id', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      let installed = [
+        { id: 'terminal', label: 'Terminal' },
+        { id: 'ghostty', label: 'Ghostty' },
+      ]
+      const invoke = createCommandSurface(dataDir, { externalTerminals: () => installed })
+      expect(await invoke('default_terminal_get')).toEqual({
+        ok: true,
+        value: { installed, selected: null },
+      })
+      expect(await invoke('default_terminal_set', { id: 'ghostty' })).toEqual({
+        ok: true,
+        value: { installed, selected: 'ghostty' },
+      })
+      // Not installed, not a string, or a path: nothing is stored and the choice stands.
+      for (const id of ['warp', '../../bin/sh', 7, undefined])
+        expect(await invoke('default_terminal_set', { id })).toMatchObject({ ok: false })
+      expect(await invoke('default_terminal_get')).toMatchObject({ value: { selected: 'ghostty' } })
+      // A terminal that was uninstalled reads as no choice, and the choice returns with the app.
+      const ghostty = installed[1]!
+      installed = [installed[0]!]
+      expect(await invoke('default_terminal_get')).toMatchObject({ value: { selected: null } })
+      installed = [...installed, ghostty]
+      expect(await invoke('default_terminal_get')).toMatchObject({ value: { selected: 'ghostty' } })
+      expect(await invoke('default_terminal_set', { id: null })).toMatchObject({
+        value: { selected: null },
+      })
+      // The editor choice is a separate file, so the two never overwrite each other.
+      await invoke('default_terminal_set', { id: 'terminal' })
+      expect(await invoke('default_editor_get')).toMatchObject({ value: { selected: null } })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
   test('default_editor_* lists installed editors, keeps one choice and refuses an unknown id', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {

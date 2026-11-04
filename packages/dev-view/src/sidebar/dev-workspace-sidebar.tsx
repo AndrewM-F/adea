@@ -132,6 +132,11 @@ export type DevWorkspaceSidebarProps = Readonly<{
    * the worktree menu offers "Open in <label>" beside Open in Finder.
    */
   openInEditor?: () => Readonly<{ id: string; label: string }> | undefined
+  /**
+   * The person's chosen terminal app, when the host has one (desktop). While it returns a terminal
+   * the worktree menu offers "Open in <label>" beside Open in Finder.
+   */
+  openInTerminal?: () => Readonly<{ id: string; label: string }> | undefined
   /** The bound runtime scope; absent in fixture mode and while unavailable. */
   scope?: Scope
   /** E2E/development fixtures: no runtime reads, statuses from session badges. */
@@ -431,12 +436,21 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
   // Leaf sharing ships separately; until then Share stays out of the menu.
   const leafMenu = (leaf: NavLeaf): readonly NavMenuItem[] => {
     const editor = props.openInEditor?.()
+    const terminal = props.openInTerminal?.()
     return baseAdapter
       .leafMenu(leaf)
       .filter((item) => item.id !== 'share')
       .flatMap((item) =>
-        item.id === 'open-in-finder' && editor
-          ? [item, { id: 'open-in-editor' as const, label: `Open in ${editor.label}` }]
+        item.id === 'open-in-finder'
+          ? [
+              item,
+              ...(editor
+                ? [{ id: 'open-in-editor' as const, label: `Open in ${editor.label}` }]
+                : []),
+              ...(terminal
+                ? [{ id: 'open-in-terminal' as const, label: `Open in ${terminal.label}` }]
+                : []),
+            ]
           : [item]
       )
   }
@@ -505,6 +519,20 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
             editor.id
           )
           if (!result.ok) fail(`${label} could not be opened in ${editor.label}: ${result.message}`)
+        })
+    } else if (id === 'open-in-terminal') {
+      const terminal = props.openInTerminal?.()
+      if (!terminal) fail('Choose a default terminal app in Settings first.')
+      else
+        void runAction(async (actions, scope) => {
+          const result = await actions.openWorktreeExternally(
+            props.runtime,
+            scope,
+            record,
+            terminal.id
+          )
+          if (!result.ok)
+            fail(`${label} could not be opened in ${terminal.label}: ${result.message}`)
         })
     } else if (id === 'delete')
       void runAction(async (actions, scope) => {

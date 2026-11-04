@@ -70,9 +70,11 @@ test('production WorkspaceNavigation reports its resolved Dev selection and clea
     .poll(async () => (await calls()).at(-1))
     .toEqual({ command: 'desktop_chat_presentation', sessionId: null })
 
-  // The only other bridge traffic is the one read of the default editor at mount, which the
-  // worktree menu's "Open in <editor>" needs; it carries no session.
-  const recorded = (await calls()).filter((call) => call.command !== 'default_editor_get')
+  // The only other bridge traffic is the reads of the default editor and terminal at mount, which the
+  // worktree menu's "Open in <editor>" and "Open in <terminal>" need; they carry no session.
+  const recorded = (await calls()).filter(
+    (call) => call.command !== 'default_editor_get' && call.command !== 'default_terminal_get'
+  )
   expect(recorded.every((call) => call.command === 'desktop_chat_presentation')).toBe(true)
   expect(
     recorded.every((call) => Object.keys(call).toSorted().join(',') === 'command,sessionId')

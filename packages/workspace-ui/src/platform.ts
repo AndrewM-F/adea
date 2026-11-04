@@ -432,6 +432,11 @@ export type WorkspacePlatformServices = Readonly<{
    * open a folder on the machine.
    */
   defaultEditor?: DefaultEditorService
+  /**
+   * Desktop-only choice of the terminal app a worktree opens in; omitted on the web, and where the
+   * shell finds no supported terminal.
+   */
+  defaultTerminal?: DefaultTerminalService
   client?: AgentHqApiClient
   capabilities?: CapabilityProvider
   /** Workspace connections; omitted where no Dev Runtime exists (web). */
@@ -546,6 +551,18 @@ export type DefaultEditorService = Readonly<{
   set(id: string | null): Promise<DefaultEditorState>
   /** Chooses the editor for one file type (`ts`), or null to use the default editor again. */
   setFileOpener(extension: string, id: string | null): Promise<DefaultEditorState>
+}>
+
+/** The terminal apps found on this machine and the one the person chose, if any. */
+export type DefaultTerminalState = Readonly<{
+  installed: readonly Readonly<{ id: string; label: string }>[]
+  selected: string | null
+}>
+
+export type DefaultTerminalService = Readonly<{
+  get(): Promise<DefaultTerminalState>
+  /** Chooses an installed terminal, or none with null; resolves the state after the change. */
+  set(id: string | null): Promise<DefaultTerminalState>
 }>
 
 /** Whether the desktop app opens when the person logs in to this computer. */

@@ -2,6 +2,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AgentSummary, WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
 import { MusicToggle } from '@adea-ai/audio'
 import { DefaultEditorSetting } from './default-editor-setting'
+import { DefaultTerminalSetting } from './default-terminal-setting'
 import { FileOpenersSetting } from './file-openers-setting'
 import { ComposerSendKeySetting } from './composer-send-key-setting'
 import { LoginItemSetting } from './login-item-setting'
@@ -335,6 +336,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           />
           <Show when={props.services?.defaultEditor}>
             {(defaultEditor) => <DefaultEditorSetting service={defaultEditor()} />}
+          </Show>
+          <Show when={props.services?.defaultTerminal}>
+            {(defaultTerminal) => <DefaultTerminalSetting service={defaultTerminal()} />}
           </Show>
           <Show when={props.services?.loginItem}>
             {(loginItem) => <LoginItemSetting service={loginItem()} />}

@@ -65,6 +65,7 @@ import {
   installedExternalEditors,
   openInEditorArgv,
 } from '../../external-editors'
+import { externalTerminalBundle, installedExternalTerminals } from '../../external-terminals'
 import type { ChannelAuthority } from '../channel/authority'
 import type { FileIdentityValue } from '../worktrees/identity'
 
@@ -1724,7 +1725,10 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       proveContainment(canonicalRoot, absolute)
       assertExpectedIdentity(absolute, body.expectedIdentity as FileIdentity)
       const applicationId = typeof body.applicationId === 'string' ? body.applicationId : undefined
-      const installed = (input.openApplications ?? installedExternalEditors)()
+      const installed = (
+        input.openApplications ??
+        (() => [...installedExternalEditors(), ...installedExternalTerminals()])
+      )()
       if (applicationId !== undefined && !installed.some((entry) => entry.id === applicationId))
         throw devError(
           'not_found',
@@ -2088,13 +2092,15 @@ function defaultOpenPath(
     return Promise.reject(
       devError('unavailable', 'no external-open handoff is wired for this platform')
     )
-  // A named editor opens through its own bundle; the id was already checked against the installed
-  // list, so a miss here means it vanished since.
+  // A named editor or terminal opens through its own bundle; the id was already checked against the
+  // installed list, so a miss here means it vanished since.
   const bundle =
-    target?.applicationId === undefined ? undefined : externalEditorBundle(target.applicationId)
+    target?.applicationId === undefined
+      ? undefined
+      : (externalEditorBundle(target.applicationId) ?? externalTerminalBundle(target.applicationId))
   if (target?.applicationId !== undefined && !bundle)
-    return Promise.reject(devError('unavailable', 'that editor is no longer installed'))
-  const label = installedExternalEditors().find(
+    return Promise.reject(devError('unavailable', 'that application is no longer installed'))
+  const label = [...installedExternalEditors(), ...installedExternalTerminals()].find(
     (entry) => entry.id === target?.applicationId
   )?.label
   try {

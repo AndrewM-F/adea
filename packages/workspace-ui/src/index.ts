@@ -74,6 +74,8 @@ export type {
   DeviceSyncService,
   DefaultEditorService,
   DefaultEditorState,
+  DefaultTerminalService,
+  DefaultTerminalState,
   LoginItemService,
   LoginItemStatus,
   DeviceSyncState,

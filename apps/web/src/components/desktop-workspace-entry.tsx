@@ -40,6 +40,7 @@ import { useDesktopCortanaMemoryProposals } from '../lib/desktop-cortana-memory-
 import { desktopMemoryService } from '../lib/desktop-memory'
 import { desktopRelayApprovals, desktopSpendAlert } from '../lib/desktop-relay-approvals'
 import { desktopDefaultEditorService } from '../lib/desktop-default-editor'
+import { desktopDefaultTerminalService } from '../lib/desktop-default-terminal'
 import {
   desktopAppIconService,
   desktopLoginItemService,
@@ -689,6 +690,7 @@ function DesktopWorkspace(props: {
     appIcon: desktopAppIconService,
     loginItem: desktopLoginItemService,
     defaultEditor: desktopDefaultEditorService,
+    defaultTerminal: desktopDefaultTerminalService,
     capabilities: desktopCapabilityProvider,
     client: props.client,
     connections,

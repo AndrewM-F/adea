@@ -189,6 +189,8 @@ export type DevWorkspaceEntryProps = Readonly<{
   pickFolder?: () => Promise<string | null | undefined>
   /** The person's chosen code editor on this machine; see `DevWorkspaceSidebarProps.openInEditor`. */
   openInEditor?: () => Readonly<{ id: string; label: string }> | undefined
+  /** The person's chosen terminal app on this machine; see `DevWorkspaceSidebarProps.openInTerminal`. */
+  openInTerminal?: () => Readonly<{ id: string; label: string }> | undefined
   /** Offers "Open externally" on Files rows (desktop); see `FilesExternalOpen`. */
   externalOpen?: FilesExternalOpen
   /**
@@ -1303,6 +1305,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           }
           pickFolder={props.pickFolder}
           openInEditor={props.openInEditor}
+          openInTerminal={props.openInTerminal}
           onSelectSession={selectSession}
           selectedLocationId={selectedLocation()?.leafId}
           onSelectLocation={setSelectedLocation}

@@ -134,6 +134,10 @@ import {
   desktopDefaultEditorService,
   openerForPath,
 } from '../lib/desktop-default-editor'
+import {
+  defaultTerminalChoice,
+  desktopDefaultTerminalService,
+} from '../lib/desktop-default-terminal'
 import { adeaFeedbackUrl } from '../lib/feedback'
 import lazyComponent from './lazy-component'
 import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
@@ -189,6 +193,7 @@ const DevWorkspace = lazyComponent(
           workspaceNav?: DevWorkspaceNavHost
           pickFolder?: () => Promise<string | null | undefined>
           openInEditor?: () => Readonly<{ id: string; label: string }> | undefined
+          openInTerminal?: () => Readonly<{ id: string; label: string }> | undefined
           externalOpen?: {
             openerFor(relativePath: string): Readonly<{ id: string; label: string }> | undefined
           }
@@ -238,6 +243,7 @@ const DevWorkspace = lazyComponent(
               workspaceNav={entryProps.workspaceNav}
               pickFolder={entryProps.pickFolder}
               openInEditor={entryProps.openInEditor}
+              openInTerminal={entryProps.openInTerminal}
               externalOpen={entryProps.externalOpen}
               renderSessionChat={entryProps.sessionChat?.renderSessionChat}
               renderFirstRun={entryProps.sessionChat?.renderFirstRun}
@@ -650,11 +656,15 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // The worktree menu's "Open in <editor>" exists only on the desktop, where the shell can open a
   // folder; the choice itself is made in Settings.
   const openInEditor = isDesktopRuntime() ? defaultEditorChoice : undefined
+  const openInTerminal = isDesktopRuntime() ? defaultTerminalChoice : undefined
   const externalOpen = isDesktopRuntime() ? { openerFor: openerForPath } : undefined
   // The composers send on Enter; a person who chose ⌘/Ctrl+Enter in Settings has that applied here.
   onMount(() => onCleanup(installComposerSendKey()))
   onMount(() => {
-    if (isDesktopRuntime()) void desktopDefaultEditorService.get().catch(() => undefined)
+    if (isDesktopRuntime()) {
+      void desktopDefaultEditorService.get().catch(() => undefined)
+      void desktopDefaultTerminalService.get().catch(() => undefined)
+    }
   })
   const [sidebarActionMount, setSidebarActionMount] = createSignal<HTMLDivElement>()
   const [toolbarMount, setToolbarMount] = createSignal<HTMLDivElement>()
@@ -1880,6 +1890,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                                       workspaceNav={devNavHost}
                                       pickFolder={pickFolder}
                                       openInEditor={openInEditor}
+                                      openInTerminal={openInTerminal}
                                       externalOpen={externalOpen}
                                       sessionChat={props.devSessionChat}
                                     />

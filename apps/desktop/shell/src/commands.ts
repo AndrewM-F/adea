@@ -27,6 +27,7 @@ import {
   normalizeFileExtension,
   type ExternalEditor,
 } from './external-editors'
+import { installedExternalTerminals, type ExternalTerminal } from './external-terminals'
 import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
@@ -285,6 +286,11 @@ export function createCommandSurface(
      */
     externalEditors?: () => readonly ExternalEditor[]
     /**
+     * The terminal apps this machine can open a worktree in (`default_terminal_*`,
+     * external-terminals.ts). Defaults to the apps found in the applications folders.
+     */
+    externalTerminals?: () => readonly ExternalTerminal[]
+    /**
      * Settings › Device sync (`device_sync_*`, device-sync-settings.ts). Absent, every
      * `device_sync_*` command refuses with `device_sync_unavailable`.
      */
@@ -394,6 +400,22 @@ export function createCommandSurface(
         if (normalizeFileExtension(extension) === extension && known(id))
           byExtension[extension] = id
     return { installed, selected: known(stored?.id) ? stored.id : null, byExtension }
+  }
+  const terminalsInstalled = (): readonly ExternalTerminal[] =>
+    (options?.externalTerminals ?? installedExternalTerminals)()
+  /** The installed terminals and the chosen one; a choice no longer installed reads as none. */
+  function defaultTerminalReply(): {
+    installed: readonly ExternalTerminal[]
+    selected: string | null
+  } {
+    const installed = terminalsInstalled()
+    const stored = readJson('default-terminal.json') as { id?: unknown } | null
+    const id = stored?.id
+    return {
+      installed,
+      selected:
+        typeof id === 'string' && installed.some((terminal) => terminal.id === id) ? id : null,
+    }
   }
   /** What is on disk, for a change that keeps the rest of it. */
   function storedEditorChoice(): { id: string | null; byExtension: Record<string, string> } {
@@ -608,6 +630,15 @@ export function createCommandSurface(
         throw new Error('editor_unavailable')
       writeJson('default-editor.json', { ...storedEditorChoice(), id })
       return defaultEditorReply()
+    },
+    default_terminal_get: () => defaultTerminalReply(),
+    default_terminal_set: (args) => {
+      const id = args?.id
+      if (id !== null && typeof id !== 'string') throw new Error('invalid terminal')
+      if (id !== null && !terminalsInstalled().some((terminal) => terminal.id === id))
+        throw new Error('terminal_unavailable')
+      writeJson('default-terminal.json', { id })
+      return defaultTerminalReply()
     },
     // One file type's editor (`ts`, `md`); null goes back to the default editor.
     file_opener_set: (args) => {
