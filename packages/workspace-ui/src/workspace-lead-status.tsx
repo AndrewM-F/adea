@@ -116,13 +116,16 @@ export function WorkspaceLeadStatus(props: {
                 {(shown) => (
                   <>
                     <SettingsRow label="Audience" help={shown().audience.detail}>
-                      <span class="text-sm text-muted-foreground" data-testid="lead-audience">
+                      <span
+                        class="block max-w-64 text-right text-sm text-muted-foreground"
+                        data-testid="lead-audience"
+                      >
                         {shown().audience.label}
                       </span>
                     </SettingsRow>
                     <SettingsRow label="Placement">
                       <span
-                        class="text-sm text-muted-foreground"
+                        class="block max-w-64 text-right text-sm text-muted-foreground"
                         data-testid="lead-placement"
                         data-state={shown().placement.state}
                       >
