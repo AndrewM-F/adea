@@ -402,7 +402,7 @@ test('a failed native settings write leaves the dialog operable and the next sav
   expect(errors).toEqual([])
 })
 
-test('missing desktop bridge degrades private health and System Settings actions without crashing', async ({
+test('missing desktop bridge degrades private health and offers no System Settings actions without crashing', async ({
   page,
 }) => {
   const errors = await openSettingsHarness(page, undefined, false, false, true)
@@ -415,15 +415,9 @@ test('missing desktop bridge degrades private health and System Settings actions
   )
   await dialog.getByRole('tab', { name: 'Permissions', exact: true }).click()
   const pane = dialog.getByRole('region', { name: 'macOS permissions' })
-  const openSystemSettings = pane
-    .getByRole('button', { name: 'Open System Settings', exact: true })
-    .first()
-  await expect(openSystemSettings).toBeEnabled()
-  await openSystemSettings.click()
-  await expect(pane.getByRole('status')).toContainText(
-    /could not open system settings for .* from this lane/i
-  )
-  await expect(openSystemSettings).toBeEnabled()
+  // No bridge and no Mac: nothing to open, so the page offers no System Settings button.
+  await expect(pane.getByRole('button', { name: 'Open System Settings' })).toHaveCount(0)
+  await expect(pane.getByText('Cannot check').first()).toBeVisible()
   await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
   await expect(settingsPanel(page, 'Input & notifications')).toBeVisible()
   expect(errors).toEqual([])

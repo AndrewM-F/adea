@@ -99,22 +99,38 @@ describe('permissions page model', () => {
   })
 
   test('offers Request only for unanswered probe-supported permissions; denial repairs via Settings', () => {
-    expect(actionsFor(report('accessibility', 'granted'))).toEqual([])
-    expect(actionsFor(report('accessibility', 'not_determined'))).toEqual([
+    expect(actionsFor(report('accessibility', 'granted'), 'macos')).toEqual([])
+    expect(actionsFor(report('accessibility', 'not_determined'), 'macos')).toEqual([
       { kind: 'request', label: 'Request' },
       { kind: 'open-settings', label: 'Open System Settings' },
     ])
     // Screen recording has no probe in this lane: Request would be a lie.
-    expect(actionsFor(report('screen_recording', 'not_determined'))).toEqual([
+    expect(actionsFor(report('screen_recording', 'not_determined'), 'macos')).toEqual([
       { kind: 'open-settings', label: 'Open System Settings' },
     ])
     // macOS ignores re-prompts once denied: the repair path is the pane.
-    expect(actionsFor(report('accessibility', 'denied'))).toEqual([
+    expect(actionsFor(report('accessibility', 'denied'), 'macos')).toEqual([
       { kind: 'open-settings', label: 'Open System Settings' },
     ])
-    expect(actionsFor(report('microphone', 'unavailable', 'capability_unavailable'))).toEqual([
-      { kind: 'open-settings', label: 'Open System Settings' },
-    ])
+    expect(
+      actionsFor(report('microphone', 'unavailable', 'capability_unavailable'), 'macos')
+    ).toEqual([{ kind: 'open-settings', label: 'Open System Settings' }])
+  })
+
+  test('offers no Request or Open System Settings off macOS or with no shell connected', () => {
+    const rows = [
+      report('accessibility', 'not_determined'),
+      report('accessibility', 'denied'),
+      report('screen_recording', 'unavailable', 'capability_unavailable'),
+      report('microphone', 'unavailable', 'unsupported_platform'),
+    ]
+    for (const hostPlatform of ['other', 'unknown'] as const)
+      for (const row of rows) expect(actionsFor(row, hostPlatform)).toEqual([])
+    // Nor does an unchecked row send the person to a System Settings that is not there.
+    const unchecked = report('screen_recording', 'unavailable', 'capability_unavailable')
+    expect(presentPermission(unchecked, 'macos').hint).toContain('Open System Settings')
+    expect(presentPermission(unchecked, 'other').hint).not.toContain('System Settings')
+    expect(presentPermission(unchecked, 'unknown').hint).not.toContain('System Settings')
   })
 
   test('groups all five rows into the two UX-contract sections, in order', () => {

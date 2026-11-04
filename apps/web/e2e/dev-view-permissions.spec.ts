@@ -116,30 +116,21 @@ test('the permissions section is reachable and states typed statuses, never gues
   await expect(statuses.first()).toBeVisible()
   expect(await statuses.count()).toBeGreaterThan(1)
   await expect(pane.getByText('Cannot check').first()).toBeVisible()
-  await expect(pane.getByText(/cannot check this permission itself/i).first()).toBeVisible()
+  await expect(pane.getByText(/cannot check this permission from here/i).first()).toBeVisible()
 })
 
-test('every permission row offers the System Settings affordance', async ({ page }) => {
-  const pane = await openPermissions(page)
-
-  const actions = pane.getByRole('button', { name: 'Open System Settings' })
-  // One per row that is not granted — in this lane, all of them.
-  expect(await actions.count()).toBeGreaterThan(1)
-  await expect(actions.first()).toBeEnabled()
-})
-
-test('asking a lane that cannot open System Settings reports it instead of failing silently', async ({
+test('a lane with no desktop shell offers no System Settings button that could not work', async ({
   page,
 }) => {
   const pane = await openPermissions(page)
 
-  // The browser lane injects no native bridge, so the service's openSettings
-  // rejects; the pane must surface that as an announcement, never as a no-op.
-  await pane.getByRole('button', { name: 'Open System Settings' }).first().click()
-
-  await expect(pane.getByRole('status')).toContainText(
-    /could not open system settings for .* from this lane/i
-  )
+  // The browser lane has no native bridge and is not a Mac, so there is no System Settings to
+  // open: rows say they cannot be checked and carry no action (macOS rows are covered by the
+  // permissions model test, which pins Request / Open System Settings for a macOS host).
+  await expect(pane.getByText('Cannot check').first()).toBeVisible()
+  await expect(pane.getByRole('button', { name: 'Open System Settings' })).toHaveCount(0)
+  await expect(pane.getByRole('button', { name: 'Request' })).toHaveCount(0)
+  await expect(pane.getByText(/System Settings/)).toHaveCount(0)
 })
 
 test('appearance font roles change computed typography in Resources and Permissions', async ({

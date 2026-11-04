@@ -173,7 +173,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
           <SettingsSection title={group.heading} role="group" aria-label={group.heading}>
             <For each={group.rows}>
               {(row) => {
-                const presentation = () => presentPermission(row.report)
+                const presentation = () => presentPermission(row.report, hostPlatform())
                 const degraded = () =>
                   row.report.state === 'denied' || row.report.state === 'not_determined'
                 return (
@@ -189,7 +189,7 @@ export function PermissionsPane(props: { service?: MacPermissionsPageService }) 
                         tone={PERMISSION_CHIP_TONE[presentation().tone]}
                         label={presentation().label}
                       />
-                      <For each={actionsFor(row.report)}>
+                      <For each={actionsFor(row.report, hostPlatform())}>
                         {(action) => (
                           <Button
                             type="button"

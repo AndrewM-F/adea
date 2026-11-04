@@ -435,7 +435,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             description={
               props.services?.transcription
                 ? props.services.transcription.label
-                : 'Install Adea Desktop to use system dictation.'
+                : props.services?.app?.platform === 'desktop'
+                  ? 'Dictation is not available in this version of Adea.'
+                  : 'Install Adea Desktop to use system dictation.'
             }
             help="Dictated text stays editable and is never sent automatically."
           >

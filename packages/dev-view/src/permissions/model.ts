@@ -105,7 +105,10 @@ export function rowMeta(id: MacPermissionId): PermissionRowMeta {
 }
 
 /** Status copy and tone for a probed (or honestly unprobed) permission. */
-export function presentPermission(report: MacPermissionReport): PermissionPresentation {
+export function presentPermission(
+  report: MacPermissionReport,
+  hostPlatform: MacPermissionsSnapshot['hostPlatform'] = 'macos'
+): PermissionPresentation {
   switch (report.state) {
     case 'granted':
       return { tone: 'ready', label: 'Granted', hint: '' }
@@ -126,21 +129,29 @@ export function presentPermission(report: MacPermissionReport): PermissionPresen
         tone: 'unknown',
         label: 'Cannot check',
         hint:
-          report.unavailableReason !== undefined
-            ? UNAVAILABLE_HINTS[report.unavailableReason]
-            : UNAVAILABLE_HINTS.capability_unavailable,
+          report.unavailableReason === 'unsupported_platform'
+            ? UNAVAILABLE_HINTS.unsupported_platform
+            : // Only a Mac has a System Settings to send the person to.
+              hostPlatform === 'macos'
+              ? UNAVAILABLE_HINTS.capability_unavailable
+              : 'Adea cannot check this permission from here.',
       }
   }
 }
 
 /**
- * The affordances a row offers for its current state. `denied` never offers
+ * The affordances a row offers for its current state, on a macOS host only. `denied` never offers
  * Request (macOS ignores re-prompts once denied) — the repair path is the
  * exact System Settings pane. Request runs a probe, which is what surfaces
  * the macOS consent prompt for not-yet-answered permissions.
  */
-export function actionsFor(report: MacPermissionReport): readonly PermissionAction[] {
-  if (report.state === 'granted') return []
+export function actionsFor(
+  report: MacPermissionReport,
+  hostPlatform: MacPermissionsSnapshot['hostPlatform']
+): readonly PermissionAction[] {
+  // Request and Open System Settings both act on macOS; elsewhere (or with no shell
+  // connected) they would do nothing, so the row offers no action.
+  if (hostPlatform !== 'macos' || report.state === 'granted') return []
   if (report.state === 'not_determined' && PROBE_SUPPORTED_PERMISSIONS.includes(report.id)) {
     return [{ kind: 'request', label: 'Request' }, openSettingsAction()]
   }

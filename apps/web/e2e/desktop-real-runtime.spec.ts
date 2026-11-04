@@ -368,31 +368,49 @@ for (const window of SETTINGS_WINDOWS) {
             .map((element) => `${element.tagName}.${String(element.className).slice(0, 40)}`)
         )
         expect(wide, `${name}: content wider than its box`).toEqual([])
-        // Wheel to the end of the page and check its last control is inside the dialog.
+        // Wheel to the end of the page: no control may be left below the dialog's bottom edge
+        // (controls scrolled past above it are fine).
         await page.mouse.move((box?.x ?? 0) + (box?.width ?? 0) * 0.7, (box?.y ?? 0) + 200)
         await page.mouse.wheel(0, 5000)
         await page.waitForTimeout(150)
-        const last = await panel.evaluate((root) => {
+        const stuckBelow = await panel.evaluate((root) => {
           const dialogBox = root.closest('[role="dialog"]')!.getBoundingClientRect()
-          const controls = [
-            ...root.querySelectorAll<HTMLElement>(
-              'button:not([disabled]),input:not([disabled]),select,textarea,a[href],[role="switch"]'
-            ),
-          ].filter((element) => element.getBoundingClientRect().height > 0)
-          const final = controls.at(-1)
-          if (!final) return { found: false, inside: true }
-          const rect = final.getBoundingClientRect()
-          return {
-            found: true,
-            inside: rect.bottom <= dialogBox.bottom + 1 && rect.top >= dialogBox.top,
-          }
+          return (
+            [
+              ...root.querySelectorAll<HTMLElement>(
+                'button:not([disabled]),input:not([disabled]),select,textarea,a[href],[role="switch"]'
+              ),
+            ]
+              // Visually hidden switch inputs are 1px; only boxes a person can see count.
+              .filter((element) => element.getBoundingClientRect().height > 4)
+              .filter((element) => element.getBoundingClientRect().width > 4)
+              .filter((element) => element.getBoundingClientRect().bottom > dialogBox.bottom + 1)
+              .map(
+                (element) =>
+                  `${element.tagName} ${element.getAttribute('aria-label') ?? ''} ${(element.textContent ?? '').trim().slice(0, 30)} bottom=${Math.round(element.getBoundingClientRect().bottom)} dialog=${Math.round(dialogBox.bottom)}`
+              )
+          )
         })
-        expect(last.inside, `${name}: last control is out of reach`).toBe(true)
+        expect(stuckBelow, `${name}: controls out of reach below the dialog`).toEqual([])
       }
       await open()
       await dialog.getByRole('tab', { name: 'Integrations & capabilities', exact: true }).click()
       await expect(dialog.getByRole('tabpanel')).toContainText('Octy')
       await expect(dialog.getByRole('tabpanel')).not.toContainText(/prf_|vpfv_/)
+
+      // System Settings only exists on a Mac: elsewhere the Permissions page must not offer it.
+      await open()
+      await dialog.getByRole('tab', { name: 'Permissions', exact: true }).click()
+      const systemSettings = dialog
+        .getByRole('tabpanel')
+        .getByRole('button', { name: 'Open System Settings' })
+      if (process.platform === 'darwin') await expect(systemSettings.first()).toBeVisible()
+      else await expect(systemSettings).toHaveCount(0)
+
+      // The desktop app is already installed: dictation copy must not tell people to install it.
+      await open()
+      await dialog.getByRole('tab', { name: 'Input & notifications', exact: true }).click()
+      await expect(dialog.getByRole('tabpanel')).not.toContainText('Install Adea Desktop')
     })
   })
 }
