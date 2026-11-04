@@ -8,6 +8,8 @@ import type {
   CapabilitySnapshot,
   DeviceSyncService,
   DeviceSyncStatus,
+  LoginItemService,
+  LoginItemStatus,
   SyncedBridge,
   SyncedBridgeContent,
   WorkspacePreferences,
@@ -36,6 +38,12 @@ export const desktopAppIconService: AppIconService = Object.freeze({
     const result = await invoke<{ applied?: unknown } | null>('desktop_app_icon_apply', { variant })
     return result?.applied === true
   },
+})
+
+/** Settings › Open at login over the shell's `login_item_*` commands. */
+export const desktopLoginItemService: LoginItemService = Object.freeze({
+  status: () => invoke<LoginItemStatus>('login_item_status'),
+  setEnabled: (enabled: boolean) => invoke<LoginItemStatus>('login_item_set', { enabled }),
 })
 
 /**

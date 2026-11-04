@@ -13,7 +13,7 @@ import { createWindowOptions } from '@adea-ai/app-framework/window-options'
 import { app, ApplicationMenu, BrowserView, BrowserWindow, Utils } from 'electrobun/bun'
 import { promises as dns } from 'node:dns'
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { hostname as machineName } from 'node:os'
+import { homedir, hostname as machineName } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
   isReleaseDesktopBuild,
@@ -85,6 +85,7 @@ import {
   resolveBootCredentialStore,
 } from './boot-credential-store'
 import { appIconFor, createAppIconApplier } from '../app-icon'
+import { appBundleFromExecutable, createLoginItem } from '../login-item'
 import { windowTransparentFor } from '../window-surface'
 import {
   nativeProfileMode,
@@ -415,6 +416,11 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   // selection, default start folder. The picked path is only a suggestion —
   // the Dev Runtime still proves it through `dev.project.authorizeRoot`.
   setAppIcon: applyAppIcon,
+  loginItem: createLoginItem({
+    platform: process.platform,
+    home: homedir(),
+    appBundle: appBundleFromExecutable(process.execPath),
+  }),
   pickFolder,
   deviceSync: deviceSyncSettings,
 })

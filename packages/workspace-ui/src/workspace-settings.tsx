@@ -1,6 +1,7 @@
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { AgentSummary, WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/types'
 import { MusicToggle } from '@adea-ai/audio'
+import { LoginItemSetting } from './login-item-setting'
 import { AppIconSetting } from './app-icon-picker'
 import { createPreferenceSaver } from './preference-saver'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
@@ -317,6 +318,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             label={props.services?.app?.name ?? 'Adea'}
             description={`${props.services?.app?.platform === 'desktop' ? 'Desktop' : 'Web'}${props.services?.app?.version ? ` · v${props.services.app.version}` : ''}`}
           />
+          <Show when={props.services?.loginItem}>
+            {(loginItem) => <LoginItemSetting service={loginItem()} />}
+          </Show>
           <Show when={props.services?.settings && props.services.appIcon}>
             {(appIcon) => (
               <AppIconSetting

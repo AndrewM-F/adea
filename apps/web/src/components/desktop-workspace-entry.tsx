@@ -41,6 +41,7 @@ import { desktopMemoryService } from '../lib/desktop-memory'
 import { desktopRelayApprovals, desktopSpendAlert } from '../lib/desktop-relay-approvals'
 import {
   desktopAppIconService,
+  desktopLoginItemService,
   desktopCapabilityProvider,
   desktopDeviceSyncService,
   desktopSettingsProvider,
@@ -685,6 +686,7 @@ function DesktopWorkspace(props: {
     },
     app: { name: 'Adea', platform: 'desktop', version: props.appVersion },
     appIcon: desktopAppIconService,
+    loginItem: desktopLoginItemService,
     capabilities: desktopCapabilityProvider,
     client: props.client,
     connections,

@@ -72,6 +72,8 @@ export type {
   CapabilityState,
   CapabilityStatus,
   DeviceSyncService,
+  LoginItemService,
+  LoginItemStatus,
   DeviceSyncState,
   DeviceSyncStatus,
   NativeSessionInventoryDiagnosticResult,

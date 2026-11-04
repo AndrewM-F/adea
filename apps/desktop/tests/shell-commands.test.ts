@@ -280,6 +280,43 @@ describe('desktop shell command surface', () => {
     }
   })
 
+  test('login_item_* answers unsupported without a shell login item and validates the change', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const bare = createCommandSurface(dataDir)
+      expect(await bare('login_item_status')).toEqual({
+        ok: true,
+        value: { supported: false, enabled: false },
+      })
+      expect(await bare('login_item_set', { enabled: true })).toEqual({
+        error: 'login_item_unavailable',
+        ok: false,
+      })
+
+      const seen: boolean[] = []
+      const invoke = createCommandSurface(dataDir, {
+        loginItem: {
+          status: () => ({ supported: true, enabled: false }),
+          set: (enabled) => {
+            seen.push(enabled)
+            return { supported: true, enabled }
+          },
+        },
+      })
+      expect(await invoke('login_item_set', { enabled: true })).toEqual({
+        ok: true,
+        value: { supported: true, enabled: true },
+      })
+      expect(await invoke('login_item_set', { enabled: 'yes' })).toEqual({
+        error: 'invalid login item',
+        ok: false,
+      })
+      expect(seen).toEqual([true])
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
   test('deep-links the screen-recording repair to the exact Screen Capture pane', async () => {
     // The permissions row's "Open System Settings" affordance must land on the
     // Screen Recording pane, never generic Settings and never a client-supplied

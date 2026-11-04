@@ -412,6 +412,11 @@ export type WorkspacePlatformServices = Readonly<{
    * icon. The pick itself lives in the workspace preferences.
    */
   appIcon?: AppIconService
+  /**
+   * Desktop-only "Open at login"; omitted on the web. The shell reports `supported: false` where
+   * it cannot register one (a development build, or a platform without it).
+   */
+  loginItem?: LoginItemService
   client?: AgentHqApiClient
   capabilities?: CapabilityProvider
   /** Workspace connections; omitted where no Dev Runtime exists (web). */
@@ -510,6 +515,15 @@ export type SyncedBridge = Readonly<{
   open(id: string): Promise<SyncedBridgeContent>
   /** The whole item, for saving. */
   download(id: string): Promise<Readonly<{ bytes: string }>>
+}>
+
+/** Whether the desktop app opens when the person logs in to this computer. */
+export type LoginItemStatus = Readonly<{ supported: boolean; enabled: boolean }>
+
+export type LoginItemService = Readonly<{
+  status(): Promise<LoginItemStatus>
+  /** Resolves the status after the change; rejects when the shell cannot change it. */
+  setEnabled(enabled: boolean): Promise<LoginItemStatus>
 }>
 
 /** Asks the desktop shell to show an app icon colourway in the Dock. */

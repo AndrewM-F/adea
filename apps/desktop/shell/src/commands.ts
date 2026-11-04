@@ -21,6 +21,7 @@ import {
   type DesktopAuthKeychainPort,
 } from './desktop-auth-store'
 import { isAppIconVariant, type AppIconVariant } from './app-icon'
+import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
@@ -267,6 +268,11 @@ export function createCommandSurface(
      * host has reported one, the command answers null.
      */
     piSpend?: Readonly<{ alert(): unknown }>
+    /**
+     * Settings › Open at login (`login_item_status`, `login_item_set`, login-item.ts). Absent,
+     * status answers unsupported and a change is refused with `login_item_unavailable`.
+     */
+    loginItem?: LoginItem
     /**
      * Settings › Device sync (`device_sync_*`, device-sync-settings.ts). Absent, every
      * `device_sync_*` command refuses with `device_sync_unavailable`.
@@ -544,6 +550,12 @@ export function createCommandSurface(
       return Promise.resolve(options?.setAppIcon?.(variant)).then((applied) => ({
         applied: applied ?? false,
       }))
+    },
+    login_item_status: () => options?.loginItem?.status() ?? { supported: false, enabled: false },
+    login_item_set: (args) => {
+      if (typeof args?.enabled !== 'boolean') throw new Error('invalid login item')
+      if (!options?.loginItem) throw new Error('login_item_unavailable')
+      return options.loginItem.set(args.enabled)
     },
     desktop_auth_take_callback: () => {
       const callback = readJson('auth-callback.json') as string | null
