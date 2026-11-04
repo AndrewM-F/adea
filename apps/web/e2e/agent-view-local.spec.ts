@@ -27,6 +27,13 @@ async function expectReachable(locator: Locator) {
   expect(reachable).toMatchObject({ inWindow: true, unobstructed: true })
 }
 
+// The flows need a Pi host that serves model connections, which the control-plane release bundle
+// pinned for the desktop app (pi-host-pin.json) may predate (its model calls answer
+// MODEL_CONNECTIONS_NOT_CONFIGURED). Build the host from control-plane main:
+//
+//   cd control-plane && bun install --frozen-lockfile && bun run build \
+//     && bun apps/local-control-plane/scripts/build-pi-host-bundle.mts /tmp/pi-host-main
+//   ADEA_PI_HOST_BUNDLE=/tmp/pi-host-main/pi-host.js npx playwright test apps/web/e2e/agent-view-local.spec.ts
 test.skip(!agentViewLocalBundle, 'ADEA_PI_HOST_BUNDLE names the pi-host bundle the flows run on')
 test.describe.configure({ mode: 'serial' })
 
@@ -57,7 +64,7 @@ test('no account: add a provider key, register it and choose the models', async 
   await expect(panel.getByRole('status').filter({ hasText: 'openai key added.' })).toBeVisible()
   await expect(panel.getByText(/connector:openai · revision 1/u)).toBeVisible()
 
-  await panel.getByRole('button', { name: 'Review openai for model use' }).click()
+  await expect(panel.getByText('Review openai for model use')).toBeVisible()
   await panel.getByRole('button', { name: 'Register model connection' }).click()
   await expect(panel.getByText('Model connection registered.', { exact: false })).toBeVisible()
   await expect(panel.getByText('gpt-5', { exact: true })).toBeVisible()
