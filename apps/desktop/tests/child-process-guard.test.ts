@@ -20,7 +20,7 @@ function isAlive(pid: number): boolean {
 describe('desktop suite child-process guard', () => {
   test('is preloaded for every desktop test file', () => {
     const bunfig = readFileSync(join(import.meta.dir, '../bunfig.toml'), 'utf8')
-    expect(bunfig).toContain('preload = ["./tests/fixtures/child-process-guard.ts"]')
+    expect(bunfig).toContain('"./tests/fixtures/child-process-guard.ts"')
     expect(
       (Bun.spawn as unknown as Record<symbol, boolean>)[
         Symbol.for('adea.desktop.childProcessGuard')

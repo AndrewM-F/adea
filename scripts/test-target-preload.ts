@@ -3,3 +3,7 @@
 import { assertLocalTestTargets } from './test-target-guard.mjs'
 
 assertLocalTestTargets()
+
+import { ensureZstd } from './zstd-shim'
+
+ensureZstd()

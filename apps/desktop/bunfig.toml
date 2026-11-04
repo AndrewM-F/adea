@@ -1,6 +1,6 @@
 # Desktop suite runtime (`bun test tests` from apps/desktop, also through `vp run orch:desktop:test`).
 [test]
-# Settles every child a test spawned before the next test runs, so Bun's
+# The zstd shim comes first so the guard wraps the spawn it leaves. Settles every child a test spawned before the next test runs, so Bun's
 # file-boundary dangling-process sweep never races an exiting child (the
 # intermittent full-suite hang). See tests/fixtures/child-process-guard.ts.
-preload = ["./tests/fixtures/child-process-guard.ts"]
+preload = ["../../scripts/zstd-shim.ts", "./tests/fixtures/child-process-guard.ts"]
