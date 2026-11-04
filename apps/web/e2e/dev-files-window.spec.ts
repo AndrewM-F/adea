@@ -118,6 +118,41 @@ test('Files tree mounts a bounded row window with aligned top, middle and end ge
   ).toBe(true)
 })
 
+test('hiding dotfiles and ignored files in Settings re-lists the tree under that choice, and showing them again restores it', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await mountFilesPane(page)
+  const calls = () => page.evaluate(() => window.devFilesWindowHarness.report().listPageCalls)
+  // Everything is listed unless the person turned that off: no option is sent.
+  expect((await calls()).some((call) => call.includeHidden !== undefined)).toBe(false)
+
+  const setShowHidden = (value: boolean) =>
+    page.evaluate(
+      async ({ module, show }) => {
+        const preferences = await import(/* @vite-ignore */ module)
+        preferences.setFilesPreferences({ showHidden: show })
+      },
+      {
+        module: '/@fs' + resolve(process.cwd(), 'packages/dev-view/src/files/files-preferences.ts'),
+        show: value,
+      }
+    )
+  await setShowHidden(false)
+  // The tree reloads, and every page of the new listing asks the host to hide.
+  await expect.poll(async () => (await calls()).length).toBeGreaterThan(3)
+  const hiding = (await calls()).slice(3)
+  expect(hiding.length).toBeGreaterThan(0)
+  expect(hiding.every((call) => call.includeHidden === false)).toBe(true)
+
+  const before = (await calls()).length
+  await setShowHidden(true)
+  await expect.poll(async () => (await calls()).length).toBeGreaterThan(before)
+  expect((await calls()).slice(before).every((call) => call.includeHidden === undefined)).toBe(true)
+  expect(errors).toEqual([])
+})
+
 test('focused tree rows stay mounted through keyboard open, and filter can clear', async ({
   page,
 }) => {

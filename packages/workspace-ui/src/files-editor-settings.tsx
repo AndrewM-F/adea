@@ -4,17 +4,35 @@ import {
   subscribeEditorPreferences,
   type EditorAutosave,
 } from '@adea-ai/dev-view/editor-preferences'
+import {
+  filesPreferences,
+  setFilesPreferences,
+  subscribeFilesPreferences,
+} from '@adea-ai/dev-view/files-preferences'
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { createSignal, onCleanup } from 'solid-js'
 
-/** Settings › Input & notifications › Files editor: word wrap and autosave for an open file. */
+/** Settings › Input & notifications › Files: what the tree lists, and word wrap and autosave for an open file. */
 export function FilesEditorSettings() {
   const [preferences, setPreferences] = createSignal(editorPreferences())
   onCleanup(subscribeEditorPreferences(() => setPreferences(editorPreferences())))
+  const [showHidden, setShowHidden] = createSignal(filesPreferences().showHidden)
+  onCleanup(subscribeFilesPreferences(() => setShowHidden(filesPreferences().showHidden)))
   return (
-    <SettingsSection title="Files editor">
+    <SettingsSection title="Files">
+      <SettingsRow
+        label="Show hidden and ignored files"
+        help="Lists files that start with a dot and files Git ignores, such as build output and node_modules. Turn it off for a shorter tree. The Git folder itself is never listed."
+      >
+        <Switch
+          checked={showHidden()}
+          onChange={(checked: boolean) => setFilesPreferences({ showHidden: checked })}
+          aria-label="Show hidden and ignored files"
+          children={false}
+        />
+      </SettingsRow>
       <SettingsRow
         label="Word wrap"
         help="Long lines wrap to the width of the editor instead of scrolling sideways. Applies to files that are already open."

@@ -243,6 +243,25 @@ test('Files editor choices are kept on this device and cleared when back at the 
   expect(errors).toEqual([])
 })
 
+test('Show hidden and ignored files is on by default and kept on this device only once turned off', async ({
+  page,
+}) => {
+  const errors = await openSettingsHarness(page)
+  const panel = settingsPanel(page, 'Input & notifications')
+  const hidden = panel.getByRole('switch', { name: 'Show hidden and ignored files' })
+  const stored = () => page.evaluate(() => localStorage.getItem('adea:files-view:v1'))
+  await expect(hidden).toBeChecked()
+  expect(await stored()).toBeNull()
+  await hidden.press('Space')
+  await expect(hidden).not.toBeChecked()
+  await expect.poll(stored).toBe(JSON.stringify({ showHidden: false }))
+  // Back at the default keeps nothing.
+  await hidden.press('Space')
+  await expect(hidden).toBeChecked()
+  await expect.poll(stored).toBeNull()
+  expect(errors).toEqual([])
+})
+
 test('Send after dictating is off by default and kept on this device once chosen', async ({
   page,
 }) => {

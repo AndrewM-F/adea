@@ -325,6 +325,85 @@ describe('files/search provider', () => {
       })
   })
 
+  test('a listing that hides leaves out dotfiles and what Git ignores, and never hides on its own guess', async () => {
+    const dir = join(fixtureRoot(), 'hidden-list')
+    mkdirSync(join(dir, 'dist'), { recursive: true })
+    mkdirSync(join(dir, 'src'))
+    writeFileSync(join(dir, '.gitignore'), 'dist\n*.log\n')
+    writeFileSync(join(dir, '.env'), 'A=1\n')
+    writeFileSync(join(dir, 'README.md'), '# readme\n')
+    writeFileSync(join(dir, 'build.log'), 'ignored\n')
+    writeFileSync(join(dir, 'kept.log'), 'tracked despite the pattern\n')
+    // A name Git would have to quote, and one that merely looks like a pattern.
+    writeFileSync(join(dir, 'caf\u00e9.log'), 'ignored, unusual name\n')
+    writeFileSync(join(dir, 'log'), 'not ignored\n')
+    const git = (...args: string[]) =>
+      Bun.spawnSync(['git', ...args], { cwd: dir, stdout: 'ignore', stderr: 'ignore' }).exitCode
+    expect(git('init', '-q')).toBe(0)
+    expect(git('add', '-f', 'kept.log')).toBe(0)
+
+    const { authority } = runtime()
+    const channel = handshakeChannel(authority)
+    const names = async (extra: Record<string, unknown>, path = 'hidden-list') => {
+      const list = await execute(
+        channel,
+        authority,
+        makeCommand(
+          'dev.files.list',
+          { worktreeId: WORKTREE_ID, path: wsPath(path), limit: 100, ...extra },
+          filesResource()
+        )
+      )
+      expect(list.ok).toBe(true)
+      return list.ok ? list.value.items.map((item) => item.path.relativePath.split('/').at(-1)) : []
+    }
+
+    // Asked for nothing, or for everything: every entry, exactly as before.
+    for (const extra of [{}, { includeHidden: true }])
+      expect((await names(extra)).toSorted()).toEqual(
+        [
+          '.env',
+          '.git',
+          '.gitignore',
+          'README.md',
+          'build.log',
+          'caf\u00e9.log',
+          'dist',
+          'kept.log',
+          'log',
+          'src',
+        ].toSorted()
+      )
+    // Hiding drops dotfiles and ignored entries; a tracked file that matches a pattern stays.
+    expect((await names({ includeHidden: false })).toSorted()).toEqual(
+      ['README.md', 'kept.log', 'log', 'src'].toSorted()
+    )
+  })
+
+  test('a listing that hides outside a repository hides only dotfiles', async () => {
+    const dir = join(fixtureRoot(), 'plain-list')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, '.hidden'), 'x\n')
+    writeFileSync(join(dir, 'shown.txt'), 'x\n')
+    writeFileSync(join(dir, 'build.log'), 'x\n')
+    const { authority } = runtime()
+    const channel = handshakeChannel(authority)
+    const list = await execute(
+      channel,
+      authority,
+      makeCommand(
+        'dev.files.list',
+        { worktreeId: WORKTREE_ID, path: wsPath('plain-list'), includeHidden: false },
+        filesResource()
+      )
+    )
+    expect(list.ok).toBe(true)
+    if (!list.ok) return
+    expect(
+      list.value.items.map((item) => item.path.relativePath.split('/').at(-1)).toSorted()
+    ).toEqual(['build.log', 'shown.txt'])
+  })
+
   test('stat and list report identity, kind, and paged entries through the gate', async () => {
     mkdirSync(join(fixtureRoot(), 'tree'))
     writeFileSync(join(fixtureRoot(), 'tree', 'alpha.txt'), 'hello\n')

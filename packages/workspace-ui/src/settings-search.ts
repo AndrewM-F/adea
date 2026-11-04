@@ -103,7 +103,11 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   'input-notifications': [
     ['Composer', ['message box', 'chat input']],
     ['Send messages with', ['enter', 'ctrl enter', 'cmd enter', 'newline', 'send key', 'return']],
-    ['Files editor', ['editor', 'code editor', 'files']],
+    ['Files', ['editor', 'code editor', 'files', 'tree', 'explorer']],
+    [
+      'Show hidden and ignored files',
+      ['dotfiles', 'hidden', 'gitignore', 'ignored', 'node_modules', 'tree', 'explorer'],
+    ],
     ['Word wrap', ['wrap', 'long lines', 'soft wrap', 'editor']],
     ['Autosave', ['auto save', 'save automatically', 'editor', 'files']],
     ['Composer dictation', ['microphone', 'voice', 'speech', 'dictate', 'speech to text']],

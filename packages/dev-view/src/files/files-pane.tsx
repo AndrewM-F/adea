@@ -40,6 +40,7 @@ import {
   type FileTreeNode,
   type ModificationMarker,
 } from './files-model'
+import { filesPreferences, subscribeFilesPreferences } from './files-preferences'
 import { RowGeometry, rowWindow } from './row-window'
 import {
   CONTENT_SEARCH_LIMIT,
@@ -203,6 +204,16 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
     })
   }
   onCleanup(() => disposePush?.())
+  // Turning hidden and ignored files on or off in Settings re-lists the tree under the new choice.
+  let listedHidden = filesPreferences().showHidden
+  onCleanup(
+    subscribeFilesPreferences(() => {
+      const shown = filesPreferences().showHidden
+      if (shown === listedHidden) return
+      listedHidden = shown
+      void refresh()
+    })
+  )
 
   createResource(contextVersion, async () => {
     const activeScope = scope()
@@ -247,6 +258,8 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         ...(cursor ? { cursor } : {}),
         limit: LIST_PAGE,
         ...(cursor !== undefined ? { cursor } : {}),
+        // Dotfiles and what Git ignores are listed unless the person turned that off in Settings.
+        ...(filesPreferences().showHidden ? {} : { includeHidden: false }),
       }
     )
     // Git's own bookkeeping folder (or, in a session worktree, its one-line pointer file) is not

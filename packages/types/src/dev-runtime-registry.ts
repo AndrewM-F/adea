@@ -401,7 +401,7 @@ export const devOperationDefinitions = {
     stream: null,
   },
   'dev.files.list': {
-    body: '{ worktreeId: string; path: WorkspacePath; cursor?: string; limit?: integer(1..500) }',
+    body: '{ worktreeId: string; path: WorkspacePath; cursor?: string; limit?: integer(1..500); includeHidden?: boolean }',
     capabilities: ['dev.files.read'],
     reply: 'Page<FileEntry>',
     resource: { kind: 'workspace_root', idField: 'worktreeId' },

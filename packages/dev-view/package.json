@@ -164,6 +164,13 @@
       "import": "./dist/chat/chat-preferences.js",
       "default": "./dist/chat/chat-preferences.js"
     },
+    "./files-preferences": {
+      "types": "./dist/files/files-preferences.d.ts",
+      "solid": "./src/files/files-preferences.ts",
+      "development": "./src/files/files-preferences.ts",
+      "import": "./dist/files/files-preferences.js",
+      "default": "./dist/files/files-preferences.js"
+    },
     "./chat/model/thread-title": {
       "types": "./dist/chat/model/thread-title.d.ts",
       "solid": "./src/chat/model/thread-title.ts",

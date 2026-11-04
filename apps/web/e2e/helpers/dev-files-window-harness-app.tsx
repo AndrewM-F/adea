@@ -53,6 +53,8 @@ const entries: readonly FileEntry[] = Array.from({ length: entryCount }, (_, ind
 type ListPageCall = Readonly<{
   cursor?: string
   limit: number
+  /** Present only when the pane asked the host to leave out dotfiles and ignored files. */
+  includeHidden?: boolean
   resource?: Readonly<{ kind: string; id: string; generation: number }>
 }>
 
@@ -124,6 +126,9 @@ const runtime: DevRuntimeService = {
         listPageCalls.push({
           ...(cursor !== undefined ? { cursor } : {}),
           limit,
+          ...(typeof command.body.includeHidden === 'boolean'
+            ? { includeHidden: command.body.includeHidden }
+            : {}),
           ...(command.resource
             ? {
                 resource: {

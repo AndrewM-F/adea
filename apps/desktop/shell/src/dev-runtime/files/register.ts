@@ -37,6 +37,7 @@ import {
 import { dirname, join, relative } from 'node:path'
 
 import { evaluateDenyPolicy } from './deny-policy'
+import { runGit } from '../worktrees/git-run'
 
 import type { ChannelIdentity } from '../channel/authority'
 import type { ChannelGateway } from '../channel/server'
@@ -1011,7 +1012,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       return toFileEntry(worktreeId, rootIdentity, relativePath, absolute, nowIso(now))
     },
 
-    'dev.files.list': (command) => {
+    'dev.files.list': async (command) => {
       const body = devOperationDecoders['dev.files.list'].request(command.body)
       const { worktreeId, canonicalRoot, rootIdentity } = requireLiveWorktree(command)
       const relativePath = workspaceRelativePath(worktreeId, body.path, rootIdentity)
@@ -1023,7 +1024,9 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
         throw devError('symlink_rejected', 'refusing to list through a symlink')
       if (!stats.isDirectory())
         throw devError('special_file_rejected', 'listing requires a directory')
-      const names = readdirSync(absolute).toSorted((left, right) => left.localeCompare(right))
+      const allNames = readdirSync(absolute).toSorted((left, right) => left.localeCompare(right))
+      // `includeHidden: false` leaves out dotfiles and what Git ignores; the default lists everything.
+      const names = body.includeHidden === false ? await visibleNames(absolute, allNames) : allNames
       const pageSize = Math.min(Number(body.limit ?? DIRECTORY_PAGE_MAX), DIRECTORY_PAGE_MAX)
       let start = 0
       if (body.cursor !== undefined) {
@@ -2110,6 +2113,45 @@ function defaultOpenPath(
   } catch {
     return Promise.reject(devError('unavailable', 'the external-open handoff failed'))
   }
+}
+
+/** Names per `git check-ignore` call: keeps its argv far below the platform limit. */
+const IGNORE_CHECK_BATCH = 200
+/** A directory larger than this skips the ignore check (dotfiles are still left out). */
+const IGNORE_CHECK_MAX_NAMES = 5_000
+
+/**
+ * The names of one directory a listing that hides things still shows: no dotfile, and nothing Git
+ * ignores. Read-only, fixed-argv, bounded; Git failing, timing out, or the directory not being in a
+ * repository means nothing is read as ignored, so a name is only ever hidden on Git's own word.
+ * Tracked files are never reported as ignored. `core.quotepath=false` keeps non-ASCII names exact;
+ * a name Git still has to quote (a control character, a quote or backslash) is not matched, so it
+ * stays visible.
+ */
+async function visibleNames(directory: string, names: readonly string[]): Promise<string[]> {
+  const undotted = names.filter((name) => !name.startsWith('.'))
+  if (undotted.length === 0 || undotted.length > IGNORE_CHECK_MAX_NAMES) return undotted
+  const ignored = new Set<string>()
+  for (let start = 0; start < undotted.length; start += IGNORE_CHECK_BATCH) {
+    try {
+      const result = await runGit(
+        [
+          '-c',
+          'core.quotepath=false',
+          'check-ignore',
+          '--',
+          ...undotted.slice(start, start + IGNORE_CHECK_BATCH),
+        ],
+        { cwd: directory, timeoutMs: 3_000 }
+      )
+      // Exit 0: some are ignored; 1: none are; anything else is a failure and says nothing.
+      if (result.exitCode === 0)
+        for (const name of result.stdout.split('\n')) if (name.length > 0) ignored.add(name)
+    } catch {
+      // Not read as ignored.
+    }
+  }
+  return undotted.filter((name) => !ignored.has(name))
 }
 
 function mapFilesError(error: unknown): unknown {
