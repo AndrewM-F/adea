@@ -53,3 +53,86 @@ for (const platform of ['darwin', 'linux'])
       injectedMatches: true,
     })
   })
+
+// Linux keeps the vault key only in the Secret Service: no legacy slot to seed, no file, and no
+// replacement key when the keyring cannot answer.
+function onPlatform(platform: string, body: string): Record<string, unknown> {
+  const boot = new URL('../shell/src/bun/boot-credential-store.ts', import.meta.url).href
+  const script = `
+    import { resolveBootCredentialStore } from ${JSON.stringify(boot)};
+    process.platform = ${JSON.stringify(platform)};
+    const slot = new Map();
+    let sets = 0;
+    const keyring = (fail) => ({
+      get: async ({ service, name }) => { if (fail === 'get') throw new Error('Object does not exist'); return slot.get(service + name) ?? null },
+      set: async ({ service, name, value }) => { if (fail === 'set') throw new Error('locked'); sets++; slot.set(service + name, value) },
+    });
+    const read = (resolved, service = 'com.adea.desktop.dev-runtime', account = 'master-key-v1') => { try { return resolved.store.get(service, account)?.length ?? null } catch (error) { return error.code } };
+    const out = {};
+    ${body}
+    process.stdout.write(JSON.stringify(out));
+  `
+  const result = spawnSync(process.execPath, ['-e', script], { encoding: 'utf8', timeout: 5000 })
+  if (result.status !== 0) throw new Error(result.stderr)
+  return JSON.parse(result.stdout) as Record<string, unknown>
+}
+
+test('on Linux a fresh install keeps one generated key in the keyring and finds it again', () => {
+  expect(
+    onPlatform(
+      'linux',
+      `
+    const first = await resolveBootCredentialStore({ secrets: keyring(), runtimeVersion: '1.4.4' });
+    const second = await resolveBootCredentialStore({ secrets: keyring(), runtimeVersion: '1.4.4' });
+    out.degraded = [first.degraded, second.degraded];
+    out.lengths = [read(first), read(second)];
+    // The device seed lives in the same keyring: present at boot, so nothing writes it later.
+    out.seed = [read(first, 'com.adea.desktop.pi-device', 'node-seed-v1'), read(second, 'com.adea.desktop.pi-device', 'node-seed-v1')];
+    out.sameKey = first.store.get('com.adea.desktop.dev-runtime', 'master-key-v1').equals(second.store.get('com.adea.desktop.dev-runtime', 'master-key-v1'));
+    out.sets = sets;
+  `
+    )
+  ).toEqual({
+    degraded: [false, false],
+    lengths: [32, 32],
+    seed: [32, 32],
+    sameKey: true,
+    sets: 2,
+  })
+})
+
+test('on Linux a keyring that cannot answer fails closed and never generates a key', () => {
+  expect(
+    onPlatform(
+      'linux',
+      `
+    for (const fail of ['get', 'set']) {
+      const resolved = await resolveBootCredentialStore({ secrets: keyring(fail), runtimeVersion: '1.4.4' });
+      out[fail] = [resolved.degraded, resolved.reason, read(resolved)];
+    }
+    // Bun.secrets absent (an older runtime): same answer, nothing generated.
+    Bun.secrets = undefined;
+    const none = await resolveBootCredentialStore({ runtimeVersion: '1.4.4' });
+    out.none = [none.degraded, read(none)];
+    out.sets = sets;
+  `
+    )
+  ).toEqual({
+    get: [true, 'the OS credential store is unavailable', 'auth_required'],
+    set: [true, 'the OS credential store is unavailable', 'auth_required'],
+    none: [true, 'auth_required'],
+    sets: 0,
+  })
+})
+
+test('a platform with no vault store of its own still degrades instead of using a file', () => {
+  expect(
+    onPlatform(
+      'win32',
+      `
+    const resolved = await resolveBootCredentialStore({ runtimeVersion: '1.4.4' });
+    out.state = [resolved.degraded, read(resolved)];
+  `
+    )
+  ).toEqual({ state: [true, 'auth_required'] })
+})

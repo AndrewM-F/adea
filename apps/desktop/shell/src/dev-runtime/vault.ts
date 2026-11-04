@@ -334,15 +334,103 @@ function seedLegacyVaultKey(legacyStore: VaultKeyStore, key: Buffer): void {
  * not qualify Bun.secrets for the packaged Worker. Explicitly supplied ports
  * remain available for tests/qualification.
  */
+export type KeySlot = Readonly<{ service: string; account: string }>
+
+/**
+ * The Linux key store: the freedesktop Secret Service through Bun.secrets, and nothing else. There
+ * is no legacy slot to seed and no file to fall back on; with no keyring to answer, every start
+ * fails closed (`auth_required`), because a key made up and kept anywhere weaker would be lost on
+ * the next start and strand everything sealed under it.
+ *
+ * The store contract is synchronous and the Secret Service is not, so each slot the shell uses is
+ * read (or created and read back) once here, at boot, and served from memory afterwards. A slot
+ * that already exists is never replaced or deleted through this store.
+ */
+export async function createSecretServiceVaultKeyStore(options: {
+  secrets: BunSecretsApi
+  extraSlots?: readonly KeySlot[]
+}): Promise<VaultKeyStore> {
+  const slots: KeySlot[] = [
+    { service: VAULT_KEY_SERVICE, account: VAULT_KEY_ACCOUNT },
+    ...(options.extraSlots ?? []),
+  ]
+  const loaded = new Map<string, Buffer>()
+  const keyOf = (service: string, account: string) => `${service}\u0000${account}`
+  for (const { service, account } of slots) {
+    const slot = { service, name: account }
+    let key: Buffer | undefined
+    try {
+      const encoded = await options.secrets.get(slot)
+      if (encoded !== null) key = decodeVaultKey(encoded, 'Secret Service')
+    } catch (error) {
+      if (error instanceof DevAuthorityError) throw error
+      throw bunSecretsFailure('read')
+    }
+    if (!key) {
+      key = assertVaultKey(randomBytes(32), 'generated')
+      try {
+        await options.secrets.set({ ...slot, value: key.toString('base64') })
+      } catch {
+        throw bunSecretsFailure('write')
+      }
+      let verified: string | null
+      try {
+        verified = await options.secrets.get(slot)
+      } catch {
+        throw bunSecretsFailure('verify')
+      }
+      if (verified === null) throw bunSecretsFailure('verify')
+      if (!decodeVaultKey(verified, 'Secret Service').equals(key)) {
+        throw new DevAuthorityError('corrupt_state', 'Secret Service returned a different key')
+      }
+    }
+    loaded.set(keyOf(service, account), key)
+  }
+  return {
+    get: (service, account) => {
+      const key = loaded.get(keyOf(service, account))
+      return key ? Buffer.from(key) : undefined
+    },
+    set: (service, account, next) => {
+      const key = loaded.get(keyOf(service, account))
+      if (!key) throw new DevAuthorityError('not_found', 'unknown key slot')
+      if (next.byteLength !== 32) throw new DevAuthorityError('corrupt_state', 'invalid key')
+      if (!Buffer.from(next).equals(key)) {
+        throw new DevAuthorityError('corrupt_state', 'key replacement is refused')
+      }
+    },
+    delete: (service, account) => {
+      if (loaded.has(keyOf(service, account))) {
+        throw new DevAuthorityError('unauthorized', 'key deletion is refused')
+      }
+    },
+  }
+}
+
 export async function createBunSecretsVaultKeyStore(options?: {
+  /**
+   * The macOS `security` slot. On Linux there is no legacy store: the Secret Service (through
+   * Bun.secrets) is the only home of the keys (`createSecretServiceVaultKeyStore`), and nothing is
+   * seeded anywhere else. Every other platform still resolves the system store, which refuses them.
+   */
   legacyStore?: VaultKeyStore
   secrets?: BunSecretsApi
   runtimeVersion?: string
+  /** Further slots the Linux keyring must hold (the device seed), created at boot if absent. */
+  extraSlots?: readonly KeySlot[]
 }): Promise<VaultKeyStore> {
-  const legacyStore = options?.legacyStore ?? createSystemVaultKeyStore()
   const runtime = currentBunRuntime()
   const secrets = options?.secrets ?? (process.platform === 'darwin' ? undefined : runtime?.secrets)
   const runtimeVersion = options?.runtimeVersion ?? runtime?.version
+  if (!options?.legacyStore && process.platform === 'linux') {
+    if (!secrets || (runtimeVersion !== undefined && !supportsBunSecrets(runtimeVersion))) {
+      // No Secret Service API in this runtime and no other store: fail closed. A key held only in
+      // memory or in a file would be replaced on the next start and strand the sealed vault.
+      throw new DevAuthorityError('auth_required', 'no system keyring is available')
+    }
+    return createSecretServiceVaultKeyStore({ secrets, extraSlots: options?.extraSlots ?? [] })
+  }
+  const legacyStore = options?.legacyStore ?? createSystemVaultKeyStore()
 
   // The app-level caller supplies Bun.version. An injected backend without a
   // runtime version is deliberately allowed for deterministic tests.

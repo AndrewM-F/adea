@@ -1,0 +1,103 @@
+// The Linux vault key store against a REAL Secret Service: gnome-keyring on a private session bus
+// with its own data directory, so nothing touches a person's keyring. The key must be created in
+// the keyring, found again by a later process, and never replaced: with no keyring to answer, the
+// boot degrades and fails closed instead of generating a key it could lose. The injected-port unit
+// tests in boot-credential-store.test.ts cover the decision; this covers the real backend.
+// Skipped where dbus-run-session or gnome-keyring-daemon is not installed (it is, on the cloud
+// runner: `apt-get install gnome-keyring dbus`).
+import { describe, expect, test } from 'bun:test'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const haveKeyring =
+  process.platform === 'linux' &&
+  Bun.which('dbus-run-session') !== null &&
+  Bun.which('gnome-keyring-daemon') !== null
+
+const boot = new URL('../shell/src/bun/boot-credential-store.ts', import.meta.url).pathname
+const probe = `
+import { createHash } from 'node:crypto'
+import { resolveBootCredentialStore } from ${JSON.stringify(boot)}
+const resolved = await resolveBootCredentialStore({ runtimeVersion: Bun.version })
+let digest = null, seed = null, thrown = null
+const fingerprint = (key) => (key ? createHash('sha256').update(key).digest('hex').slice(0, 16) : 'absent')
+try {
+  digest = fingerprint(resolved.store.get('com.adea.desktop.dev-runtime', 'master-key-v1'))
+  seed = fingerprint(resolved.store.get('com.adea.desktop.pi-device', 'node-seed-v1'))
+} catch (error) { thrown = error.code }
+console.log(JSON.stringify({ degraded: resolved.degraded, reason: resolved.reason, digest, seed, thrown }))
+`
+
+function filesUnder(directory: string): string[] {
+  if (!existsSync(directory)) return []
+  return readdirSync(directory).flatMap((name) => {
+    const path = join(directory, name)
+    return statSync(path).isDirectory() ? filesUnder(path) : [path]
+  })
+}
+
+function inSession(script: string, home: string, unlocked: boolean, bus = true) {
+  const setup = unlocked
+    ? 'eval "$(printf test-password | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)"'
+    : 'true'
+  const run = bus ? `dbus-run-session -- bash -c '${setup}; ${script}'` : `bash -c '${script}'`
+  const env = {
+    PATH: process.env.PATH ?? '',
+    HOME: home,
+    XDG_DATA_HOME: join(home, 'data'),
+    XDG_RUNTIME_DIR: join(home, 'run'),
+  }
+  const result = spawnSync('bash', ['-c', run], { env, encoding: 'utf8', timeout: 60_000 })
+  return result.stdout
+    .split('\n')
+    .filter((line) => line.startsWith('{'))
+    .map((line) => JSON.parse(line) as Record<string, unknown>)
+}
+
+describe.skipIf(!haveKeyring)('the Linux vault key in a real Secret Service', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'adea-keyring-'))
+  Bun.spawnSync(['mkdir', '-p', join(scratch, 'run')])
+  Bun.spawnSync(['chmod', '700', join(scratch, 'run')])
+  const probeFile = join(scratch, 'probe.ts')
+  writeFileSync(probeFile, probe)
+  const script = `${process.execPath} ${probeFile}`
+
+  test('the key is created in the keyring and the next start finds the same one', () => {
+    const [first, second] = inSession(`${script}; ${script}`, scratch, true)
+    expect(first).toMatchObject({ degraded: false, reason: null, thrown: null })
+    expect(first!.digest).toMatch(/^[0-9a-f]{16}$/)
+    // The device seed (the local agent's identity) is kept in the same keyring, and is a different key.
+    expect(first!.seed).toMatch(/^[0-9a-f]{16}$/)
+    expect(first!.seed).not.toBe(first!.digest)
+    expect(second).toEqual(first!)
+  })
+
+  test('with no keyring to answer, the boot degrades and fails closed, writing nothing', () => {
+    const empty = mkdtempSync(join(tmpdir(), 'adea-nokeyring-'))
+    Bun.spawnSync(['mkdir', '-p', join(empty, 'run')])
+    Bun.spawnSync(['chmod', '700', join(empty, 'run')])
+    try {
+      const [result] = inSession(script, empty, false)
+      expect(result).toEqual({
+        degraded: true,
+        reason: 'the OS credential store is unavailable',
+        digest: null,
+        seed: null,
+        thrown: 'auth_required',
+      })
+      // No plaintext fallback: nothing was written under the data directory, only keyring folders.
+      expect(filesUnder(join(empty, 'data'))).toEqual([])
+    } finally {
+      rmSync(empty, { recursive: true, force: true })
+    }
+  })
+
+  test('with no session bus at all, the boot degrades and fails closed', () => {
+    const [result] = inSession(script, scratch, false, false)
+    expect(result).toMatchObject({ degraded: true, digest: null, thrown: 'auth_required' })
+  })
+
+  test('cleanup', () => rmSync(scratch, { recursive: true, force: true }))
+})

@@ -1,7 +1,7 @@
 // Runs the real desktop shell for a flow test: the shell's own entry (Herdr Core, the Dev Runtime,
 // the channel gateway, the loopback server that serves the built desktop client) with only the
-// native window, the application menu and the macOS Keychain replaced
-// (apps/desktop/tests/support/electrobun-headless.ts). Nothing here is a stand-in for the runtime.
+// native window and the application menu replaced, and the vault key in memory where no keyring can
+// run (apps/desktop/tests/support/electrobun-headless.ts). Nothing here is a stand-in for the runtime.
 //
 // Prerequisites, once per machine (the spec says so when they are missing):
 //   bun run --cwd apps/desktop shell:client:build         # apps/web/dist-desktop/client
@@ -31,6 +31,17 @@ export type HeadlessShell = {
   /** A git repository with one commit, outside the shell's data. */
   repository: string
   stop(): Promise<void>
+}
+
+function which(program: string): boolean {
+  return spawnSync('sh', ['-c', `command -v ${program}`], { stdio: 'ignore' }).status === 0
+}
+
+/** A private runtime directory for the session bus and the keyring's sockets (owner-only, short). */
+function runtimeDir(base: string): string {
+  const directory = join(base, 'run')
+  mkdirSync(directory, { mode: 0o700, recursive: true })
+  return directory
 }
 
 async function until(probe: () => Promise<boolean>, what: string, ms: number): Promise<void> {
@@ -72,24 +83,50 @@ export async function startHeadlessShell(port: number): Promise<HeadlessShell> {
     repository
   )
 
-  const child: ChildProcess = spawn(
-    'bun',
-    ['--preload', '../tests/support/electrobun-headless.ts', 'src/bun/index.ts'],
-    {
-      cwd: resolve(root, 'apps/desktop/shell'),
-      env: {
-        ...process.env,
-        ADEA_DATA_DIR: dataDir,
-        ADEA_SHELL_PORT: String(port),
-        HOME: home,
-        SHELL: process.env.SHELL || '/bin/bash',
-        // What the native folder panel answers: the folder that holds the repository.
-        ADEA_HEADLESS_FOLDER_PICK: base,
-      },
-      stdio: 'ignore',
-      detached: true,
-    }
-  )
+  // Where a Secret Service can run (gnome-keyring under a private session bus, its data under this
+  // run's HOME), the shell boots through the shipped Linux vault store. Without one the vault key
+  // stays in memory, as the macOS-only Keychain does not exist here either.
+  const realKeyring =
+    process.env.ADEA_HEADLESS_KEYRING !== 'memory' &&
+    process.platform === 'linux' &&
+    Boolean(which('dbus-run-session')) &&
+    Boolean(which('gnome-keyring-daemon'))
+  const shellArgs = ['--preload', '../tests/support/electrobun-headless.ts', 'src/bun/index.ts']
+  const [command, args] = realKeyring
+    ? [
+        'dbus-run-session',
+        [
+          '--',
+          'bash',
+          '-c',
+          'eval "$(printf adea-e2e | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)"; exec "$@"',
+          'shell',
+          'bun',
+          ...shellArgs,
+        ],
+      ]
+    : ['bun', shellArgs]
+  const child: ChildProcess = spawn(command, args, {
+    cwd: resolve(root, 'apps/desktop/shell'),
+    env: {
+      ...process.env,
+      ADEA_DATA_DIR: dataDir,
+      ADEA_SHELL_PORT: String(port),
+      HOME: home,
+      ...(realKeyring
+        ? {
+            ADEA_HEADLESS_REAL_KEYRING: '1',
+            XDG_DATA_HOME: join(home, 'data'),
+            XDG_RUNTIME_DIR: runtimeDir(base),
+          }
+        : {}),
+      SHELL: process.env.SHELL || '/bin/bash',
+      // What the native folder panel answers: the folder that holds the repository.
+      ADEA_HEADLESS_FOLDER_PICK: base,
+    },
+    stdio: 'ignore',
+    detached: true,
+  })
   const origin = `http://127.0.0.1:${port}`
   const stop = async () => {
     try {

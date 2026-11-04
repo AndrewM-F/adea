@@ -21,9 +21,9 @@
 // The reason string is fixed and secret-free. It never carries a store
 // message, a path, an account name or a keychain service.
 import { DevAuthorityError } from '../dev-runtime/authority'
+import { PI_DEVICE_SEED_ACCOUNT, PI_DEVICE_SEED_SERVICE } from '../pi-device/identity'
 import {
   createBunSecretsVaultKeyStore,
-  createSystemVaultKeyStore,
   type BunSecretsApi,
   type VaultKeyStore,
 } from '../dev-runtime/vault'
@@ -137,9 +137,14 @@ export async function resolveBootCredentialStore(
       (process.platform === 'darwin'
         ? undefined
         : (globalThis as typeof globalThis & { Bun?: { secrets?: BunSecretsApi } }).Bun?.secrets)
+    // The platform chooses the backend: macOS keeps the Keychain adapter beside Bun.secrets, Linux
+    // keeps the key only in the Secret Service (no legacy slot, no file), and any other platform
+    // resolves the system store, which refuses it, so the boot degrades and fails closed.
     const store = await createBunSecretsVaultKeyStore({
-      legacyStore: dependencies.legacyStore ?? createSystemVaultKeyStore(),
+      ...(dependencies.legacyStore ? { legacyStore: dependencies.legacyStore } : {}),
       secrets: nativeSecrets,
+      // Linux keeps the device seed in the same keyring as the vault key.
+      extraSlots: [{ service: PI_DEVICE_SEED_SERVICE, account: PI_DEVICE_SEED_ACCOUNT }],
       runtimeVersion: dependencies.runtimeVersion,
     })
     return { store: createFixedReasonKeyStore(store), degraded: false, reason: null }

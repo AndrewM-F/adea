@@ -3,8 +3,10 @@
 // loopback server that serves the client. Only the native Electrobun surface it calls is replaced:
 // there is no menu bar, no deep-link source, and no window. Load it with `bun --preload`.
 //
-// The vault key lives in memory: the shipped store is the macOS Keychain, which a container does
-// not have.
+// The vault key lives in memory unless ADEA_HEADLESS_REAL_KEYRING=1: the shipped stores are the macOS
+// Keychain and, on Linux, the Secret Service, and a bare container has neither. The real-runtime lane
+// sets the flag when it can start a Secret Service (apps/web/e2e/helpers/headless-shell.ts), so the
+// flow tests then boot through the shipped Linux store.
 //
 // The native folder panel answers from ADEA_HEADLESS_FOLDER_PICK (a path), or reports a cancelled
 // pick when it is unset.
@@ -16,27 +18,29 @@ const noop = () => undefined
 plugin({
   name: 'electrobun-headless',
   setup(build) {
-    // The shipped boot store is the macOS Keychain (Linux is deliberately unavailable), and a
-    // container has no OS credential store. Keep the shipped module and answer its one entry
-    // point with a vault key held in memory.
-    build.onLoad({ filter: /bun[\\/]boot-credential-store\.ts$/ }, ({ path }) => {
-      const entry = 'export async function resolveBootCredentialStore('
-      const source = readFileSync(path, 'utf8')
-      if (!source.includes(entry))
-        throw new Error('boot-credential-store changed: update the headless shell')
-      return {
-        loader: 'ts',
-        contents:
-          source.replace(entry, 'async function shippedResolveBootCredentialStore(') +
-          `
-import { createInMemoryVaultKeyStore as headlessMemoryStore } from '../dev-runtime/vault'
-void shippedResolveBootCredentialStore
-export async function resolveBootCredentialStore() {
-  return { store: headlessMemoryStore(), degraded: false, reason: null }
-}
-`,
-      }
-    })
+    if (process.env.ADEA_HEADLESS_REAL_KEYRING !== '1') {
+      // The shipped boot store is the macOS Keychain (Linux is deliberately unavailable), and a
+      // container has no OS credential store. Keep the shipped module and answer its one entry
+      // point with a vault key held in memory.
+      build.onLoad({ filter: /bun[\\/]boot-credential-store\.ts$/ }, ({ path }) => {
+        const entry = 'export async function resolveBootCredentialStore('
+        const source = readFileSync(path, 'utf8')
+        if (!source.includes(entry))
+          throw new Error('boot-credential-store changed: update the headless shell')
+        return {
+          loader: 'ts',
+          contents:
+            source.replace(entry, 'async function shippedResolveBootCredentialStore(') +
+            `
+  import { createInMemoryVaultKeyStore as headlessMemoryStore } from '../dev-runtime/vault'
+  void shippedResolveBootCredentialStore
+  export async function resolveBootCredentialStore() {
+    return { store: headlessMemoryStore(), degraded: false, reason: null }
+  }
+  `,
+        }
+      })
+    }
     build.module('electrobun/bun', () => {
       class BrowserView {
         id = 1
