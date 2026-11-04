@@ -76,6 +76,7 @@ import {
 } from './events'
 import { transcriptEvent, transcriptPromptText } from './transcript-content'
 import { createConversationCheckpointRuntime, type CheckpointRestoreAdapter } from './checkpoints'
+import { checkLaunchOptions, harnessLaunchArgs } from './launch-options'
 import { createManagedPiDriver, type ManagedPiDriver } from './managed-pi-driver'
 import { createHarnessDeviceDefaultAuthority } from './device-default'
 import { createHarnessPreferenceAuthority, type HarnessPreferenceAuthority } from './preferences'
@@ -195,6 +196,8 @@ type HarnessPtySpawnSeam = (request: {
   worktreeId: string
   /** Host-resolved harness executable identity; never renderer-supplied. */
   shell: string
+  /** Flags the host built from a validated model and reasoning level; never renderer argv. */
+  args?: readonly string[]
   /**
    * A workspace-bound harness account (ADR 0012): the sanitized-env key and
    * the just-unsealed vault secret, delivered only into this PTY child's
@@ -576,6 +579,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     agentProfileId: string
     agentProfileVersion: number
     modelId?: string
+    effort?: string
     state: HarnessRunState
     generation: number
     terminalId?: string
@@ -598,6 +602,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         capabilityPolicyVersion: params.agentProfileVersion,
       },
       ...(params.modelId !== undefined ? { modelId: params.modelId } : {}),
+      ...(params.effort !== undefined ? { effort: params.effort } : {}),
       ...(params.terminalId !== undefined && params.terminalGeneration !== undefined
         ? { terminalId: params.terminalId, terminalGeneration: params.terminalGeneration }
         : {}),
@@ -1101,6 +1106,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     agentProfileId: string
     agentProfileVersion: number
     modelId?: string
+    /** The reasoning level, for a harness whose CLI takes one. */
+    effort?: string
     initialPrompt?: string
     attachTerminal?: boolean
   }): Promise<HarnessRun> {
@@ -1120,6 +1127,14 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       )
     }
     const installation = requireLaunchInstallation(params.installationId)
+    // The model and level are checked against this harness before anything starts, so a flag the
+    // CLI would not take is a refusal, never a dropped or guessed argument.
+    const options: { modelId?: string; effort?: string } = {
+      ...(params.modelId !== undefined ? { modelId: params.modelId } : {}),
+      ...(params.effort !== undefined ? { effort: params.effort } : {}),
+    }
+    const optionsVerdict = checkLaunchOptions(installation.family, options)
+    if (!optionsVerdict.ok) throw devError('invalid_state', optionsVerdict.message)
     // No terminal intent and no live lane: a harness that speaks ACP runs on the structured lane
     // (its own process, its replies in the transcript). Anything else keeps the terminal path.
     const attachTerminal = params.attachTerminal
@@ -1134,6 +1149,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           runtimeSessionId: params.session.id,
           installation,
           ...(cwd ? { cwd } : {}),
+          ...options,
         })
       } catch {
         // The lane records why it refused; the launch carries on without it.
@@ -1167,6 +1183,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         runtimeSessionId: params.session.id,
         worktreeId: params.session.worktreeId,
         shell: installation.executableIdentity,
+        args: harnessLaunchArgs(installation.family, options),
         ...(account?.connection === 'workspace'
           ? { launchCredential: { envKey: account.envKey, secret: account.readSecret() } }
           : {}),
@@ -1185,6 +1202,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       agentProfileId: params.agentProfileId,
       agentProfileVersion: params.agentProfileVersion,
       ...(params.modelId !== undefined ? { modelId: params.modelId } : {}),
+      ...(params.effort !== undefined ? { effort: params.effort } : {}),
       ...(spawned
         ? { terminalId: spawned.terminalId, terminalGeneration: spawned.terminalGeneration }
         : {}),
@@ -1211,6 +1229,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         agentProfileId: run.agentProfile.id,
         agentProfileVersion: run.agentProfile.version,
         ...(run.modelId !== undefined ? { modelId: run.modelId } : {}),
+        ...(run.effort !== undefined ? { effort: run.effort } : {}),
         ...(spawned
           ? { terminalId: run.terminalId, terminalGeneration: run.terminalGeneration }
           : {}),
@@ -1755,6 +1774,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         agentProfileId: body.agentProfileId as string,
         agentProfileVersion: body.agentProfileVersion as number,
         ...(typeof body.modelId === 'string' ? { modelId: body.modelId } : {}),
+        ...(typeof body.effort === 'string' ? { effort: body.effort } : {}),
         ...(typeof body.initialPrompt === 'string' ? { initialPrompt: body.initialPrompt } : {}),
         ...(body.attachTerminal === true ? { attachTerminal: true } : {}),
       })
@@ -1852,6 +1872,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           : resolution?.kind === 'preference' && resolution.preference.modelId !== undefined
             ? { modelId: resolution.preference.modelId }
             : {}) as { modelId?: string }),
+        ...(typeof body.effort === 'string' ? { effort: body.effort } : {}),
         ...(typeof body.initialPrompt === 'string' ? { initialPrompt: body.initialPrompt } : {}),
         ...(body.attachTerminal === true ? { attachTerminal: true } : {}),
       })
@@ -1905,6 +1926,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         agentProfileId: prior.agentProfile.id,
         agentProfileVersion: prior.agentProfile.version,
         ...(prior.modelId !== undefined ? { modelId: prior.modelId } : {}),
+        ...(prior.effort !== undefined ? { effort: prior.effort } : {}),
         state: 'working',
         generation: prior.generation + 1,
       })

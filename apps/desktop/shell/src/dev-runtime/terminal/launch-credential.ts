@@ -14,7 +14,8 @@ import { join } from 'node:path'
 import { prepareWindowsCredentialLaunch } from './launch-credential-windows'
 
 const ENV_KEY = /^[A-Z][A-Z0-9_]{0,63}$/
-const LAUNCHER = 'IFS= read -r v < "$1" || exit 1; export "$2=$v"; unset v; exec "$3"'
+// $1 is the pipe, $2 the key; what follows is the harness and its flags, run as given.
+const LAUNCHER = 'IFS= read -r v < "$1" || exit 1; export "$2=$v"; unset v; shift 2; exec "$@"'
 const DELIVERY_TIMEOUT_MS = 10_000
 
 export type CredentialLaunch = Readonly<{
@@ -30,9 +31,15 @@ export async function prepareCredentialLaunch(input: {
   runtimeRoot: string
   envKey: string
   executable: string
+  /** Flags the host built for the harness; they follow the executable. */
+  args?: readonly string[]
 }): Promise<CredentialLaunch> {
   if (process.platform === 'win32')
-    return prepareWindowsCredentialLaunch({ envKey: input.envKey, executable: input.executable })
+    return prepareWindowsCredentialLaunch({
+      envKey: input.envKey,
+      executable: input.executable,
+      ...(input.args ? { args: input.args } : {}),
+    })
   if (!ENV_KEY.test(input.envKey)) throw new Error('the credential environment key is not valid')
   const directory = join(input.runtimeRoot, 'launch')
   mkdirSync(directory, { recursive: true, mode: 0o700 })
@@ -46,7 +53,16 @@ export async function prepareCredentialLaunch(input: {
   })
   const discard = () => rmSync(pipe, { force: true })
   return {
-    argv: ['/bin/sh', '-c', LAUNCHER, 'adea-launch', pipe, input.envKey, input.executable],
+    argv: [
+      '/bin/sh',
+      '-c',
+      LAUNCHER,
+      'adea-launch',
+      pipe,
+      input.envKey,
+      input.executable,
+      ...(input.args ?? []),
+    ],
     async deliver(secret) {
       let timer: ReturnType<typeof setTimeout> | undefined
       const timeout = new Promise<never>((_, reject) => {

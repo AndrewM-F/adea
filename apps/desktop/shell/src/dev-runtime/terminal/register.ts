@@ -104,6 +104,8 @@ export type TerminalRuntimeRegistration = {
     worktreeId: string
     /** The host-resolved harness executable identity (absolute argv[0]). */
     shell: string
+    /** Flags the host built from a validated model and reasoning level; never renderer argv. */
+    args?: readonly string[]
     cols?: number
     rows?: number
     /** A workspace harness account (ADR 0012), delivered only to this one child. */
@@ -1002,6 +1004,7 @@ export function registerTerminalRuntime(
     runtimeSessionId: string
     worktreeId: string
     shell: string
+    args?: readonly string[]
     cols?: number
     rows?: number
     launchCredential?: Readonly<{ envKey: string; secret: VaultSecret }>
@@ -1026,6 +1029,7 @@ export function registerTerminalRuntime(
           runtimeRoot: input.runtimeRoot,
           envKey: request.launchCredential.envKey,
           executable: request.shell,
+          ...(request.args ? { args: request.args } : {}),
         }).catch((error: unknown) => error as Error)
       : undefined
     if (credential instanceof Error)
@@ -1039,7 +1043,7 @@ export function registerTerminalRuntime(
           processRecordId: randomUUID(),
         },
         cwd,
-        argv: credential ? credential.argv : [request.shell],
+        argv: credential ? credential.argv : [request.shell, ...(request.args ?? [])],
         cols: request.cols ?? 80,
         rows: request.rows ?? 24,
         // A harness run is not restarted as a shell: its exit ends the run.

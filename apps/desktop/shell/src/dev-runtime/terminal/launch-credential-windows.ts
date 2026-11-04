@@ -96,6 +96,7 @@ export function launcherScript(input: {
   pipeName: string
   envKey: string
   executable: string
+  args?: readonly string[]
 }): string {
   if (!PIPE_NAME.test(input.pipeName)) throw new Error('the pipe name is not valid')
   if (!ENV_KEY.test(input.envKey)) throw new Error('the credential environment key is not valid')
@@ -117,7 +118,7 @@ export function launcherScript(input: {
     `[Environment]::SetEnvironmentVariable(${powershellLiteral(input.envKey)}, $value, 'Process')`,
     `$value = $null`,
     `$ErrorActionPreference = 'Continue'`,
-    `& ${powershellLiteral(input.executable)}`,
+    `& ${[input.executable, ...(input.args ?? [])].map(powershellLiteral).join(' ')}`,
     `exit $LASTEXITCODE`,
   ].join('\n')
 }
@@ -130,6 +131,7 @@ const POWERSHELL_FLAGS = ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedC
 export async function prepareWindowsCredentialLaunch(input: {
   envKey: string
   executable: string
+  args?: readonly string[]
   /** PowerShell to run both scripts with; Windows PowerShell 5.1 by default. */
   powershell?: string
   timeoutMs?: number
@@ -139,7 +141,12 @@ export async function prepareWindowsCredentialLaunch(input: {
   const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const pipeName = newPipeName()
   const launcher = encodePowerShell(
-    launcherScript({ pipeName, envKey: input.envKey, executable: input.executable })
+    launcherScript({
+      pipeName,
+      envKey: input.envKey,
+      executable: input.executable,
+      ...(input.args ? { args: input.args } : {}),
+    })
   )
   const server = encodePowerShell(serverScript(pipeName))
   const spawnHelper: SpawnHelper =

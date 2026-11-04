@@ -316,7 +316,12 @@ async function currentSession(
 function launchCommand(
   session: { id: string; generation: number },
   installationId: string,
-  options: { initialPrompt?: string; attachTerminal?: boolean } = {}
+  options: {
+    initialPrompt?: string
+    attachTerminal?: boolean
+    modelId?: string
+    effort?: string
+  } = {}
 ): DevCommand {
   return commandFor(
     'dev.session.launchHarness',
@@ -329,6 +334,8 @@ function launchCommand(
       agentProfileVersion: 1,
       ...(options.initialPrompt !== undefined ? { initialPrompt: options.initialPrompt } : {}),
       ...(options.attachTerminal !== undefined ? { attachTerminal: options.attachTerminal } : {}),
+      ...(options.modelId !== undefined ? { modelId: options.modelId } : {}),
+      ...(options.effort !== undefined ? { effort: options.effort } : {}),
     },
     { resource: sessionResource(session) }
   )
@@ -539,6 +546,65 @@ describe('harness-in-PTY spawn through Herdr Core (#400 residue)', () => {
       )
       expect(failed.code).toBe('spawn_failed')
       expect(shell.host().harness!.history.list().length).toBe(before)
+    } finally {
+      await shell.stop()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('a launch with a model and a reasoning level starts the harness with its own flags, and a level it does not take refuses before anything starts', async () => {
+    const shell = await boot()
+    try {
+      const channel = await shell.openChannel()
+      const session = await sessionReady(shell, channel)
+      await installManagedPi(channel, shell)
+      const installationId = shell.host().harness!.managedPi.status().installationId!
+      const executable = shell.host().harness!.managedPi.status().executableIdentity!
+
+      // Pi takes `--model` and `--thinking`; the host builds both from validated values.
+      const refused = errorOf(
+        await channel.execute(
+          launchCommand(session, installationId, {
+            attachTerminal: true,
+            modelId: 'openai/gpt-5',
+            effort: 'max',
+          })
+        )
+      )
+      expect(refused.code).toBe('invalid_state')
+      expect(refused.message).toContain('low, medium, high, xhigh')
+      // Nothing started and no run was recorded.
+      expect(shell.coreTerminals()).toHaveLength(0)
+      expect(shell.host().harness!.history.list()).toHaveLength(0)
+      // A model name that could be read as a flag is refused too.
+      const flagLike = errorOf(
+        await channel.execute(
+          launchCommand(session, installationId, { attachTerminal: true, modelId: '--yolo' })
+        )
+      )
+      expect(flagLike.code).toBe('invalid_state')
+      expect(shell.coreTerminals()).toHaveLength(0)
+
+      const launched = okValue(
+        await channel.execute(
+          launchCommand(session, installationId, {
+            attachTerminal: true,
+            modelId: 'openai/gpt-5',
+            effort: 'high',
+          })
+        )
+      ) as unknown as { modelId?: string; effort?: string }
+      expect(launched).toMatchObject({ modelId: 'openai/gpt-5', effort: 'high' })
+      expect(shell.coreTerminals()[0]!.argv).toEqual([
+        executable,
+        '--model',
+        'openai/gpt-5',
+        '--thinking',
+        'high',
+      ])
+      // The run's creation fact records what it was launched with.
+      const created = runEventsOf(shell, session.id).find((event) => event.kind === 'run.created')
+      expect(created!.payload).toMatchObject({ modelId: 'openai/gpt-5', effort: 'high' })
     } finally {
       await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })

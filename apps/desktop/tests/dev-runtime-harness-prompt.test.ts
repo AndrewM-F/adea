@@ -390,7 +390,8 @@ async function createTerminal(
 function launchCommand(
   session: { id: string; generation: number },
   installationId: string,
-  initialPrompt?: string
+  initialPrompt?: string,
+  launch: { modelId?: string; effort?: string } = {}
 ): DevCommand {
   return commandFor(
     'dev.session.launchHarness',
@@ -402,6 +403,7 @@ function launchCommand(
       agentProfileId: 'profile-1',
       agentProfileVersion: 1,
       ...(initialPrompt !== undefined ? { initialPrompt } : {}),
+      ...launch,
     },
     { resource: sessionResource(session) }
   )
@@ -629,12 +631,16 @@ describe('launch → guarded PTY prompt delivery (#400 residue)', () => {
 
 describe('launch → ACP lane prompt handoff (#400 residue)', () => {
   /** Seeds one ACP-capable installation into the discovery inventory. */
-  async function seedAcpInstallation(shell: Awaited<ReturnType<typeof boot>>, id: string) {
+  async function seedAcpInstallation(
+    shell: Awaited<ReturnType<typeof boot>>,
+    id: string,
+    family = 'opencode'
+  ) {
     const { mkdirSync: mkdir, writeFileSync: write } = await import('node:fs')
     const entry = {
       id,
       scope: SCOPE_A,
-      family: 'opencode',
+      family,
       displayName: 'OpenCode (ACP)',
       driverId: 'local-executable',
       driverVersion: '1',
@@ -750,6 +756,55 @@ describe('launch → ACP lane prompt handoff (#400 residue)', () => {
       expect(relaunched.id).toBe(launched.id)
       expect(driver.deliveries).toHaveLength(1)
       expect(promptEventsOf(shell, session.id)).toHaveLength(1)
+    } finally {
+      await shell.stop()
+      rmSync(shell.dataDir, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  test('the lane starts the harness with the model and level the launch named, and refuses a level the harness does not take first', async () => {
+    const installationId = randomUUID()
+    const spawns: Array<{ modelId?: string; effort?: string }> = []
+    const driver: AcpLaneDriver = {
+      ...scriptedHandoffDriver({ ok: true, bytes: 1, processIdentity: 'scripted-handoff-pid' }),
+      async spawn(input) {
+        spawns.push({
+          ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
+          ...(input.effort !== undefined ? { effort: input.effort } : {}),
+        })
+        return {
+          ok: true as const,
+          handshake: {
+            protocolVersion: '1',
+            capabilities: ['session'],
+            sessionOperations: ['session.new'],
+            history: 'unavailable' as const,
+            processIdentity: 'scripted-pid',
+          },
+        }
+      },
+    }
+    const shell = await boot({ acpDriver: driver })
+    try {
+      await seedAcpInstallation(shell, installationId, 'claude-code')
+      const channel = await shell.openChannel()
+      const session = await sessionReady(shell, channel)
+
+      // A level this harness does not take refuses before anything is spawned or recorded.
+      const refused = await channel.execute(
+        launchCommand(session, installationId, 'hi', { effort: 'ultra' })
+      )
+      expect((refused as { ok: boolean }).ok).toBe(false)
+      expect(spawns).toHaveLength(0)
+      expect(shell.host().harness!.history.list()).toHaveLength(0)
+
+      const launched = okValue(
+        await channel.execute(
+          launchCommand(session, installationId, 'hi', { modelId: 'sonnet', effort: 'high' })
+        )
+      ) as unknown as { modelId?: string; effort?: string }
+      expect(launched).toMatchObject({ modelId: 'sonnet', effort: 'high' })
+      expect(spawns).toEqual([{ modelId: 'sonnet', effort: 'high' }])
     } finally {
       await shell.stop()
       rmSync(shell.dataDir, { recursive: true, force: true })

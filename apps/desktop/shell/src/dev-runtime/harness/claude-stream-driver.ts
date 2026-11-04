@@ -11,6 +11,7 @@
 // Claude runs in its default permission mode, which in this non-interactive mode refuses a tool
 // that would need approval, so no tool runs unasked. Only what Claude itself reported is mapped.
 import type { AcpLaneDriver } from './acp-lane'
+import { harnessLaunchArgs } from './launch-options'
 
 type Json = Record<string, unknown>
 
@@ -114,11 +115,17 @@ export function claudeUpdates(message: unknown): unknown[] {
 
 export function createClaudeStreamDriver(
   options: Readonly<{
-    argvFor?: (executable: string) => string[]
+    /** The argv for one spawn; the launch's model and level become Claude's own flags. */
+    argvFor?: (
+      executable: string,
+      launch: Readonly<{ modelId?: string; effort?: string }>
+    ) => string[]
     environment?: () => Record<string, string | undefined>
   }> = {}
 ): AcpLaneDriver {
-  const argvFor = options.argvFor ?? ((executable) => [executable, ...ARGV])
+  const argvFor =
+    options.argvFor ??
+    ((executable, launch) => [executable, ...ARGV, ...harnessLaunchArgs('claude-code', launch)])
   const environment = options.environment ?? (() => process.env)
   const connections = new Map<string, Connection>()
 
@@ -181,13 +188,19 @@ export function createClaudeStreamDriver(
         }
       let child: ReturnType<typeof Bun.spawn>
       try {
-        child = Bun.spawn(argvFor(input.installation.executableIdentity), {
-          cwd: input.cwd,
-          env: environment() as Record<string, string>,
-          stdin: 'pipe',
-          stdout: 'pipe',
-          stderr: 'ignore',
-        })
+        child = Bun.spawn(
+          argvFor(input.installation.executableIdentity, {
+            ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
+            ...(input.effort !== undefined ? { effort: input.effort } : {}),
+          }),
+          {
+            cwd: input.cwd,
+            env: environment() as Record<string, string>,
+            stdin: 'pipe',
+            stdout: 'pipe',
+            stderr: 'ignore',
+          }
+        )
       } catch (error) {
         return {
           ok: false,

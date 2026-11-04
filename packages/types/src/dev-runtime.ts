@@ -1366,6 +1366,8 @@ export type HarnessRun = Readonly<{
   installationId: string
   agentProfile: AgentProfileRef
   modelId?: string
+  /** The reasoning level the run was launched with, when the harness takes one. */
+  effort?: string
   /**
    * Present when the run was launched with the `attachTerminal` intent: the
    * harness process was spawned as the sidecar PTY child of this terminal,
@@ -4151,7 +4153,15 @@ function namedType(name: string, value: unknown, path: string): unknown {
         'generation',
         'version',
       ],
-      ['modelId', 'startedAt', 'finishedAt', 'terminalId', 'terminalGeneration', 'diagnostics'],
+      [
+        'modelId',
+        'effort',
+        'startedAt',
+        'finishedAt',
+        'terminalId',
+        'terminalGeneration',
+        'diagnostics',
+      ],
       path
     )
     if (item.diagnostics !== undefined) {
@@ -4168,6 +4178,7 @@ function namedType(name: string, value: unknown, path: string): unknown {
     stringValue(item.installationId, `${path}.installationId`, 1, 256)
     namedType('AgentProfileRef', item.agentProfile, `${path}.agentProfile`)
     if (item.modelId !== undefined) stringValue(item.modelId, `${path}.modelId`, 1, 256)
+    if (item.effort !== undefined) stringValue(item.effort, `${path}.effort`, 1, 16)
     if (item.terminalId !== undefined) stringValue(item.terminalId, `${path}.terminalId`, 1, 256)
     if (item.terminalGeneration !== undefined)
       integerValue(item.terminalGeneration, `${path}.terminalGeneration`, 1)

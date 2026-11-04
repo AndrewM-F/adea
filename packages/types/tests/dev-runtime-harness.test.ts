@@ -377,6 +377,32 @@ describe('dev.harness success replies', () => {
     ).not.toThrow()
   })
 
+  test('a launch carries a bounded reasoning level, and the run reports the one it started with', () => {
+    const base = {
+      runtimeSessionId: sessionId,
+      expectedGeneration: 1,
+      harnessInstallationId: installationId,
+      agentProfileId: 'profile-1',
+      agentProfileVersion: 3,
+    }
+    for (const operation of ['dev.session.launchHarness'] as const) {
+      expect(() =>
+        decodeDevCommand(command(operation, { ...base, modelId: 'sonnet', effort: 'xhigh' }))
+      ).not.toThrow()
+      expect(() => decodeDevCommand(command(operation, { ...base, effort: '' }))).toThrow()
+      expect(() =>
+        decodeDevCommand(command(operation, { ...base, effort: 'x'.repeat(17) }))
+      ).toThrow()
+      expect(() => decodeDevCommand(command(operation, { ...base, effort: 3 }))).toThrow()
+    }
+    expect(() =>
+      decodeDevReply(reply('dev.session.launchHarness', { ...harnessRun, effort: 'high' }))
+    ).not.toThrow()
+    expect(() =>
+      decodeDevReply(reply('dev.session.launchHarness', { ...harnessRun, effort: '' }))
+    ).toThrow()
+  })
+
   test('launch/resume/cancel replies decode the HarnessRun DTO', () => {
     for (const operation of [
       'dev.session.launchHarness',
