@@ -32,6 +32,7 @@ import {
   type SettingsSection,
 } from './settings-section'
 import { FilesEditorSettings } from './files-editor-settings'
+import { LaunchSelectionSetting } from './launch-selection-setting'
 import { ThreadNamingSetting } from './thread-naming-setting'
 import { WorkspaceSettingsSectionBody } from './workspace-settings-panels'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
@@ -374,6 +375,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             </ToggleGroup>
           </SettingsRow>
           <ThreadNamingSetting />
+          <LaunchSelectionSetting />
           <SettingsRow
             label="Harnesses and accounts"
             help="The harnesses installed on this machine, their order and the account each one uses."

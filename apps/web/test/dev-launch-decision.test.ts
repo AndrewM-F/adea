@@ -7,6 +7,7 @@ import {
   launchCustomization,
   preferredInstallation,
   readLaunchFacts,
+  rememberedLaunchSelection,
   runtimeDefinitionIdFor,
   type LaunchFacts,
 } from '../src/lib/dev-launch-decision'
@@ -501,4 +502,39 @@ test('the harness the person put first in Settings starts new sessions, and the 
   } finally {
     harnessOrder.makeDefault(original[0]!)
   }
+})
+
+const machine = (): LaunchFacts => ({
+  ...facts(),
+  installations: [
+    {
+      id: 'inst-claude',
+      family: 'claude-code',
+      name: 'Claude Code',
+      acp: true,
+      models: [
+        { id: 'opus', displayName: 'Opus' },
+        { id: 'sonnet', displayName: 'Sonnet' },
+      ],
+    },
+    { id: 'inst-codex', family: 'codex', name: 'Codex', acp: true, models: [] },
+  ],
+})
+expect(
+  rememberedLaunchSelection(machine(), { harnessId: 'claude-code', modelId: 'sonnet' })
+).toEqual({
+  harnessId: 'claude-code',
+  modelId: 'sonnet',
+})
+// The model is gone: the harness still stands, the model is not replaced by another.
+expect(
+  rememberedLaunchSelection(machine(), { harnessId: 'claude-code', modelId: 'haiku' })
+).toEqual({
+  harnessId: 'claude-code',
+})
+// The harness is gone: nothing is remembered.
+
+test('a remembered harness and model are offered again only while this machine still has them', () => {
+  expect(rememberedLaunchSelection(machine(), { harnessId: 'opencode', modelId: 'x' })).toEqual({})
+  expect(rememberedLaunchSelection(machine(), {})).toEqual({})
 })

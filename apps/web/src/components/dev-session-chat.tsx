@@ -57,10 +57,16 @@ import {
 } from '../lib/desktop-first-run-chat'
 import { readCostLatencyPreference } from '@adea-ai/workspace-ui/cost-latency-preference'
 import {
+  launchSelectionMemory,
+  rememberLaunchSelection,
+} from '@adea-ai/workspace-ui/launch-selection-memory'
+import {
   createDevLaunchDecision,
   preferredInstallation,
   readInstallations,
+  effectiveLaunchFamily,
   launchCustomization,
+  rememberedLaunchSelection,
   readLaunchFacts,
   type LaunchFacts,
   type LaunchSelection,
@@ -452,6 +458,10 @@ export function DevSessionChat(
           readDefaultModel: () => readDirectLaunchModel(props.client, props.workspaceId),
         })
         setLaunchFacts(facts)
+        // Customize starts from the last pick the person made on this device, if it still exists here.
+        const memory = launchSelectionMemory()
+        if (memory.remember && untrack(launchSelection).harnessId === undefined)
+          setLaunchSelection(rememberedLaunchSelection(facts, memory.last))
         return facts
       },
       onLaunched: (launched) => props.onLaunched?.(launched),
@@ -469,8 +479,17 @@ export function DevSessionChat(
         ? {
             customization: launchCustomization(facts, launchSelection(), {
               // A model belongs to one harness, so a new harness clears the model pin.
-              harness: (harnessId) => setLaunchSelection({ harnessId }),
-              model: (modelId) => setLaunchSelection((current) => ({ ...current, modelId })),
+              harness: (harnessId) => {
+                setLaunchSelection({ harnessId })
+                rememberLaunchSelection({ harnessId })
+              },
+              model: (modelId) => {
+                const next = { ...untrack(launchSelection), modelId }
+                setLaunchSelection(next)
+                // A model belongs to a harness even when the person never picked the harness.
+                const harnessId = effectiveLaunchFamily(facts, next)
+                rememberLaunchSelection(harnessId ? { harnessId, modelId } : {})
+              },
             }),
           }
         : {}),

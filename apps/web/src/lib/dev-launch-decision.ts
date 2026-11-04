@@ -235,6 +235,14 @@ function opaqueId(prefix: 'req' | 'trc'): string {
   return `${prefix}_${Array.from(bytes, (byte) => CROCKFORD[byte & 31]).join('')}`
 }
 
+/** The harness a Customize pick belongs to: the one chosen, else the first this machine offers. */
+export function effectiveLaunchFamily(
+  facts: LaunchFacts,
+  selection: LaunchSelection
+): string | undefined {
+  return selection.harnessId ?? launchableFamilies(facts)[0]
+}
+
 /** The Customize choices on offer, from what this machine reports. */
 export type LaunchSelection = Readonly<{ harnessId?: string; modelId?: string }>
 
@@ -256,6 +264,26 @@ export function launchCustomization(
     onHarnessChange: onChange.harness,
     onModelChange: onChange.model,
   }
+}
+
+/**
+ * The harness and model remembered from the last Customize pick, kept only while this machine
+ * still offers them: a harness that is no longer launchable, or a model it no longer lists, is
+ * dropped rather than substituted.
+ */
+export function rememberedLaunchSelection(
+  facts: LaunchFacts,
+  remembered: LaunchSelection
+): LaunchSelection {
+  const harnessId = remembered.harnessId
+  if (!harnessId || !launchableFamilies(facts).includes(harnessId)) return {}
+  const models = facts.installations
+    .filter((installation) => installation.family === harnessId)
+    .flatMap((installation) => installation.models)
+  const modelId = remembered.modelId
+  return modelId && models.some((model) => model.id === modelId)
+    ? { harnessId, modelId }
+    : { harnessId }
 }
 
 type DecisionInput = Readonly<{

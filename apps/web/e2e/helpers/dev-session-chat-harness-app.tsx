@@ -111,6 +111,27 @@ const runtime: DevRuntimeService = {
           },
         ],
       }
+    } else if (command.operation === 'dev.harness.inventory') {
+      // What this machine can launch: one harness with two models.
+      value = {
+        scope,
+        items: [
+          {
+            id: '00000000-0000-4000-8000-000000000009',
+            scope,
+            family: 'claude-code',
+            displayName: 'Claude Code',
+            acpAvailability: 'available',
+            eligibility: { eligible: true, blockers: [] },
+            models: [
+              { id: 'opus', displayName: 'Opus', capabilities: [] },
+              { id: 'sonnet', displayName: 'Sonnet', capabilities: [] },
+            ],
+          },
+        ],
+        freshness: [],
+        observedAt: '2026-09-26T00:00:00Z',
+      }
     } else if (command.operation === 'dev.harness.runs') {
       value = { items: [] }
     } else if (command.operation === 'dev.session.events') {
@@ -138,9 +159,11 @@ const runtime: DevRuntimeService = {
 }
 const host = createDesktopChatModelHost(runtime)
 const client = {
-  getWorkspace: () => {
-    throw new Error('A Dev session chat must not depend on onboarding authorities')
-  },
+  // No readable workspace: a launch decides on this machine, from what it holds.
+  getWorkspace: () =>
+    Promise.reject(new Error('A Dev session chat must not depend on onboarding authorities')),
+  // The workspace names no direct-session model, so a launch leaves the model to the harness.
+  getWorkspaceModelDefaults: async () => ({ availability: 'available', defaults: {} }),
 } as unknown as AgentHqApiClient
 const [mounted, setMounted] = createSignal(true)
 const [selected, setSelected] = createSignal(firstId)

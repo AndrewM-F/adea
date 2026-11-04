@@ -64,6 +64,63 @@ test('the naming style chosen in Settings renames an open conversation from its 
   expect(errors).toEqual([])
 })
 
+test('Customize starts from the harness and model picked last, and nothing is kept once it is turned off', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const remembered = () => page.evaluate(() => localStorage.getItem('adea:launch-selection:v1'))
+  const readMachine = async () => {
+    // The machine is read only when a launch is asked for.
+    await page.getByRole('textbox', { name: 'Message runtime' }).fill('Look at the failing build.')
+    await page.getByRole('button', { name: 'Resolve & launch' }).click()
+    await expect
+      .poll(async () =>
+        (await page.evaluate(() => window.desktopRuntimeChatHarness.report())).calls.includes(
+          'dev.harness.inventory'
+        )
+      )
+      .toBe(true)
+    await page.getByLabel('Mode', { exact: true }).selectOption('customize')
+    return page.getByRole('group', { name: 'Model', exact: true })
+  }
+
+  await mount(page)
+  expect(await remembered()).toBeNull()
+  const model = await readMachine()
+  await model.getByRole('button', { name: /^Model:/ }).click()
+  await page
+    .getByRole('listbox')
+    .getByRole('option', { name: /Sonnet/ })
+    .click()
+  await expect(model.getByRole('button', { name: 'Model: Sonnet' })).toBeVisible()
+  await expect
+    .poll(remembered)
+    .toBe(JSON.stringify({ remember: true, last: { harnessId: 'claude-code', modelId: 'sonnet' } }))
+
+  // A new window starts from that pick.
+  await page.reload()
+  await mount(page)
+  const again = await readMachine()
+  await expect(again.getByRole('button', { name: 'Model: Sonnet' })).toBeVisible()
+
+  // With remembering off the pick is forgotten, and the next window starts from the default.
+  await page.evaluate(async () => {
+    const module = await import(
+      /* @vite-ignore */ '/@fs/home/user/adea/packages/workspace-ui/src/launch-selection-memory.ts'
+    )
+    module.setRememberLaunchSelection(false)
+  })
+  expect(JSON.parse((await remembered())!)).toEqual({ remember: false, last: {} })
+  await page.reload()
+  await mount(page)
+  const forgotten = await readMachine()
+  await expect(
+    forgotten.getByRole('button', { name: /^Model: Control Plane default/ })
+  ).toBeVisible()
+  expect(errors).toEqual([])
+})
+
 test('a Dev session chat keeps its draft when it flips to the terminal and back', async ({
   page,
 }) => {

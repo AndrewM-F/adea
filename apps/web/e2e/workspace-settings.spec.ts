@@ -170,6 +170,31 @@ test('Name conversations from is kept on this device and cleared when back at th
   expect(errors).toEqual([])
 })
 
+test('Remember harness and model is on by default and can be turned off', async ({ page }) => {
+  const errors = await openSettingsHarness(page)
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('tab', { name: 'Agents', exact: true }).click()
+  const remember = settingsPanel(page, 'Agents').getByRole('switch', {
+    name: 'Remember harness and model',
+  })
+  await expect(remember).toBeChecked()
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'adea:launch-selection:v1',
+      JSON.stringify({ remember: true, last: { harnessId: 'codex', modelId: 'gpt' } })
+    )
+  )
+  await remember.press('Space')
+  await expect(remember).not.toBeChecked()
+  // Turning it off forgets what was picked.
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('adea:launch-selection:v1')))
+    .toBe(JSON.stringify({ remember: false, last: {} }))
+  await remember.press('Space')
+  await expect(remember).toBeChecked()
+  expect(errors).toEqual([])
+})
+
 test('Files editor choices are kept on this device and cleared when back at the defaults', async ({
   page,
 }) => {

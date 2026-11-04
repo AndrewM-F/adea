@@ -181,6 +181,13 @@
       "import": "./dist/create-workspace-dialogs.js",
       "default": "./dist/create-workspace-dialogs.js"
     },
+    "./launch-selection-memory": {
+      "types": "./dist/launch-selection-memory.d.ts",
+      "solid": "./src/launch-selection-memory.ts",
+      "development": "./src/launch-selection-memory.ts",
+      "import": "./dist/launch-selection-memory.js",
+      "default": "./dist/launch-selection-memory.js"
+    },
     "./cost-latency-preference": {
       "types": "./dist/cost-latency-preference.d.ts",
       "solid": "./src/cost-latency-preference.ts",
