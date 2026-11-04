@@ -249,7 +249,12 @@ export function FilesPane(props: FilesPaneProps): JSX.Element {
         ...(cursor !== undefined ? { cursor } : {}),
       }
     )
-    setNodes((current) => mergeListing(current, page.items))
+    // Git's own bookkeeping folder (or, in a session worktree, its one-line pointer file) is not
+    // something to browse or edit from here; it would only invite a stray edit.
+    const browsable = page.items.filter(
+      (entry) => entry.path.relativePath.split('/').at(-1) !== '.git'
+    )
+    setNodes((current) => mergeListing(current, browsable))
     if (page.nextCursor) await loadDirectory(context, relativePath, page.nextCursor)
   }
 

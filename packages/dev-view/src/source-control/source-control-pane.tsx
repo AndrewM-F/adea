@@ -30,6 +30,7 @@ import {
   aheadBehindLabel,
   checkStateLabel,
   checksLabel,
+  githubNotConnectedNotice,
   pullRequestStateLabel,
   reviewDecisionLabel,
   summarizeChecks,
@@ -1081,6 +1082,8 @@ function toWorkspacePath(
 function describeError(reply: unknown): string {
   const error = reply as { error?: { code?: string; message?: string } }
   const code = error?.error?.code ?? 'error'
+  // GitHub is optional: a device without a signed-in `gh` says so plainly, not with the CLI's own text.
+  if (code === 'unauthenticated') return githubNotConnectedNotice
   const message = truncateUntrusted(error?.error?.message ?? 'operation failed')
   return `${code}: ${message}`
 }

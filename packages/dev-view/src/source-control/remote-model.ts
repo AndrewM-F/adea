@@ -110,3 +110,8 @@ export function truncateUntrusted(text: string, budget = 200): string {
   const printable = text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()
   return printable.length > budget ? `${printable.slice(0, budget - 1)}…` : printable
 }
+
+/** Shown when GitHub actions are refused because this device has no signed-in GitHub CLI. Local
+ *  source control (stage, commit, history) never needs it. */
+export const githubNotConnectedNotice =
+  'GitHub is not connected on this device. Commits and history work without it; to push or open a pull request, sign in with the GitHub CLI (gh auth login) in a terminal.'

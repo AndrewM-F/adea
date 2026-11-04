@@ -8,6 +8,7 @@
  */
 import type { DevError, HarnessRun } from '@adea-ai/types/dev-runtime'
 import '@adea-ai/app-ui/dev-view.css'
+import './resources-pane.css'
 import { Square } from 'lucide-solid'
 import { For, Show, createEffect, createResource, createSignal, onCleanup } from 'solid-js'
 import { cn } from '@adea-ai/ui/lib/utils'

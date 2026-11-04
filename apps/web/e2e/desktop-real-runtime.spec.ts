@@ -171,6 +171,44 @@ for (const window of MAC_WINDOWS) {
       expect(clipped).toEqual([])
     })
 
+    test('Files, Source control and Agents read plainly with no sign-in anywhere', async ({
+      page,
+    }) => {
+      await openDev(page)
+      await addProjectWithRepository(page, 'Studio')
+      await page
+        .getByRole('treeitem', { name: /Studio/ })
+        .first()
+        .hover()
+      await page.getByRole('button', { name: 'New session in Studio' }).click()
+      const worktree = page.getByRole('dialog', { name: /New worktree in Studio/ })
+      await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/panes')
+      await worktree.getByRole('button', { name: 'Create worktree' }).click()
+      await expect(worktree).toBeHidden()
+
+      // Files lists the project's files, not git's own bookkeeping.
+      await page.getByRole('button', { name: 'Expand left utility sidebar' }).click()
+      await expect(page.getByText('README.md', { exact: true })).toBeVisible()
+      await expect(page.getByText('.git', { exact: true })).toHaveCount(0)
+
+      // Source control without GitHub says so in words; it never shows the CLI's own text.
+      await page.getByRole('button', { name: 'Source control', exact: true }).click()
+      const remote = page.getByRole('alert').filter({ hasText: 'GitHub is not connected' })
+      await expect(remote).toBeVisible()
+      await expect(page.locator('body')).not.toContainText('gh auth login Alternatively')
+      await expectInsideWindow(page, remote, 0)
+
+      // The Agents pane keeps its notes on the same left edge as its headings.
+      await page.getByRole('button', { name: 'Expand utility sidebar' }).click()
+      await page.getByRole('button', { name: 'Agents', exact: true }).click()
+      const heading = page.getByText('Machines', { exact: true })
+      const note = page.getByText('No harness activity for this scope.')
+      await expect(note).toBeVisible()
+      const headingBox = await heading.boundingBox()
+      const noteBox = await note.boundingBox()
+      expect(Math.abs((noteBox?.x ?? 0) - (headingBox?.x ?? 99))).toBeLessThanOrEqual(2)
+    })
+
     test('a person starts a session on a new branch and the terminal runs their commands', async ({
       page,
     }) => {
