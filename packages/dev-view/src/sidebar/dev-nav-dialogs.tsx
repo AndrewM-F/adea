@@ -26,7 +26,16 @@ import { NativeSelect } from '@adea-ai/ui/components/ui/native-select'
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
 import { Tabs, TabsList, TabsTrigger } from '@adea-ai/ui/components/ui/tabs'
 import { Heading, Text } from '@adea-ai/ui/components/ui/typography'
-import { For, Show, Suspense, createSignal, createUniqueId, lazy, onMount } from 'solid-js'
+import {
+  For,
+  Show,
+  Suspense,
+  createSignal,
+  createUniqueId,
+  lazy,
+  onMount,
+  type Accessor,
+} from 'solid-js'
 
 import type { NavMenuItem, NavMenuItemId } from '@adea-ai/workspace-nav/adapters'
 import {
@@ -76,6 +85,11 @@ export function DevNameDialog(props: {
   allowEmpty?: boolean
   maxLength?: number
   onSubmit: (value: string) => Outcome
+  /**
+   * A way out of a refusal the person can fix: shown under the error when it reads true, and run
+   * with the typed value. Resolving undefined closes the dialog; a message keeps it open.
+   */
+  recovery?: Accessor<{ label: string; run: (value: string) => Outcome } | undefined>
   onClose: () => void
 }) {
   const [value, setValue] = createSignal(props.initialValue ?? '')
@@ -111,6 +125,26 @@ export function DevNameDialog(props: {
           />
         </div>
         <ErrorAlert message={error()} />
+        <Show when={error() ? props.recovery?.() : undefined} keyed>
+          {(recovery) => (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy()}
+              onClick={() => {
+                setBusy(true)
+                setError(undefined)
+                void recovery.run(value().trim()).then((failure) => {
+                  setBusy(false)
+                  if (failure) setError(failure)
+                  else props.onClose()
+                })
+              }}
+            >
+              {recovery.label}
+            </Button>
+          )}
+        </Show>
         <Button type="submit" disabled={busy() || !ready()}>
           {busy() ? 'Working…' : props.confirmLabel}
         </Button>

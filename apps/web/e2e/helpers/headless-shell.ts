@@ -83,7 +83,8 @@ export async function startHeadlessShell(port: number): Promise<HeadlessShell> {
         ADEA_SHELL_PORT: String(port),
         HOME: home,
         SHELL: process.env.SHELL || '/bin/bash',
-        ADEA_HEADLESS_FOLDER_PICK: repository,
+        // What the native folder panel answers: the folder that holds the repository.
+        ADEA_HEADLESS_FOLDER_PICK: base,
       },
       stdio: 'ignore',
       detached: true,

@@ -7,6 +7,7 @@
 import type { Scope } from '@adea-ai/types/dev-runtime'
 import {
   devOperationMetadataFor_dev_files_openExternal,
+  devOperationMetadataFor_dev_project_authorizeRoot,
   devOperationMetadataFor_dev_project_unbind,
   devOperationMetadataFor_dev_session_create,
   devOperationMetadataFor_dev_worktree_archive,
@@ -26,7 +27,7 @@ import type { DevNavWorktreeRecord } from './dev-nav-model'
 
 export type DevNavActionResult<T = undefined> =
   | Readonly<{ ok: true; value: T }>
-  | Readonly<{ ok: false; message: string }>
+  | Readonly<{ ok: false; message: string; code?: string }>
 
 type Execute = Pick<DevRuntimeService, 'execute'>
 
@@ -59,7 +60,7 @@ async function run<T>(
   try {
     const reply = await runtime.execute(buildDevCommandFromMetadata(metadata, fields))
     if (reply.ok) return { ok: true, value: reply.value as T }
-    return { ok: false, message: reply.error.message }
+    return { ok: false, message: reply.error.message, code: reply.error.code }
   } catch (error) {
     return { ok: false, message: error instanceof Error ? error.message : 'The runtime refused.' }
   }
@@ -67,6 +68,19 @@ async function run<T>(
 
 function worktreeResource(record: DevNavWorktreeRecord, kind = 'worktree') {
   return { kind, id: record.id, generation: record.generation ?? 1 }
+}
+
+/** Authorizes a folder the owner chose; the runtime proves owner consent host-side. */
+export function authorizeRoot(
+  runtime: Execute,
+  scope: Scope,
+  absolutePath: string
+): Promise<DevNavActionResult<unknown>> {
+  return run(runtime, devOperationMetadataFor_dev_project_authorizeRoot, {
+    scope,
+    body: { absolutePath },
+    idempotencyKey: crypto.randomUUID(),
+  })
 }
 
 export function createWorktree(

@@ -46,16 +46,22 @@ async function openDev(page: Page) {
 }
 
 /** Adds a project backed by the shell's git repository, authorizing the folder above it first. */
-async function addProjectWithRepository(page: Page, name: string) {
+async function addProjectWithRepository(
+  page: Page,
+  name: string,
+  options: { authorizeParent: boolean } = { authorizeParent: true }
+) {
   await page.getByRole('button', { name: 'Add project' }).first().click()
   const dialog = page.getByRole('dialog', { name: /New project/ })
   await dialog.getByRole('textbox', { name: 'Project name' }).fill(name)
   await dialog.getByRole('button', { name: 'Create project' }).click()
   const folder = dialog.getByRole('textbox', { name: /folder/i })
-  // Session worktrees live in a folder the owner authorized above the repository.
-  await folder.fill(dirname(shell.repository))
-  await dialog.getByRole('button', { name: 'Authorize folder' }).click()
-  await expect(dialog).toContainText('will be added to this project')
+  if (options.authorizeParent) {
+    // Session worktrees live in a folder the owner authorized above the repository.
+    await folder.fill(dirname(shell.repository))
+    await dialog.getByRole('button', { name: 'Authorize folder' }).click()
+    await expect(dialog).toContainText('will be added to this project')
+  }
   await folder.fill(shell.repository)
   await dialog.getByRole('button', { name: 'Authorize folder' }).click()
   await expect(dialog).toContainText('repo will be added')
@@ -97,6 +103,30 @@ for (const window of MAC_WINDOWS) {
       await expect(tree.getByText('main', { exact: true })).toBeVisible()
       await expect(page.locator('body')).not.toContainText('refs/heads/')
       await expect(page.locator('body')).not.toContainText('runtime is not running yet')
+    })
+
+    test('a session on a repository with no authorized folder above it offers to authorize one', async ({
+      page,
+    }) => {
+      await openDev(page)
+      await addProjectWithRepository(page, 'Studio', { authorizeParent: false })
+
+      await page
+        .getByRole('treeitem', { name: /Studio/ })
+        .first()
+        .hover()
+      await page.getByRole('button', { name: 'New session in Studio' }).click()
+      const worktree = page.getByRole('dialog', { name: /New worktree in Studio/ })
+      await worktree.getByRole('textbox', { name: 'Branch name' }).fill('feature/hello')
+      await worktree.getByRole('button', { name: 'Create worktree' }).click()
+
+      // Not a dead end: the refusal says what is needed and offers it.
+      await expect(worktree).toContainText('Choose that folder to continue')
+      await expect(worktree).not.toContainText('authorized parent root')
+      await expectInsideWindow(page, worktree, 8)
+      await worktree.getByRole('button', { name: 'Choose the folder…' }).click()
+      await expect(worktree).toBeHidden()
+      await expect(page.getByRole('tree').getByText('feature/hello')).toBeVisible()
     })
 
     test('a person starts a session on a new branch and the terminal runs their commands', async ({

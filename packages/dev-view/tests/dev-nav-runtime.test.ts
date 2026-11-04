@@ -287,6 +287,7 @@ describe('Dev sidebar runtime mutations', () => {
     expect(await archiveWorktree(service, scope, record)).toEqual({
       ok: false,
       message: 'the worktree has live sessions',
+      code: 'invalid_state',
     })
     expect(
       await openWorktreeExternally(service, scope, { ...record, rootIdentity: undefined })

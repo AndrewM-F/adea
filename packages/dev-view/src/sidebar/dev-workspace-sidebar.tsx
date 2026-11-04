@@ -619,7 +619,13 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       baseRef: state.baseRef,
       branchName,
     })
-    if (!result.ok) return result.message
+    if (!result.ok) {
+      if (result.code === 'unauthorized_root' && props.pickFolder) {
+        setWorktreeNeedsRoot(true)
+        return 'Adea keeps each session’s worktree in a folder you authorize above the repository. Choose that folder to continue.'
+      }
+      return result.message
+    }
     props.announce(`Worktree ${branchName} created in ${state.project.name}.`)
     await afterWorktreeChange()
     // "New session" is how a person asks for a terminal: start the session on the worktree just
@@ -641,6 +647,24 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
       }
     }
     return undefined
+  }
+
+  // Set when a worktree could not be made for want of an authorized folder above the repository;
+  // the dialog then offers to authorize one and try again.
+  const [worktreeNeedsRoot, setWorktreeNeedsRoot] = createSignal(false)
+  const authorizeWorktreeRoot = async (
+    state: Extract<DialogState, { kind: 'new-worktree' }>,
+    branchName: string
+  ): Promise<string | undefined> => {
+    const scope = props.scope
+    if (!scope) return 'Dev Runtime is unavailable.'
+    const folder = await props.pickFolder?.().catch(() => null)
+    if (!folder) return 'No folder was chosen. Choose the folder that holds the repository.'
+    const actions = await loadActions()
+    const authorized = await actions.authorizeRoot(props.runtime, scope, folder)
+    if (!authorized.ok) return authorized.message
+    props.announce(`Authorized ${folder}. Creating the worktree…`)
+    return submitNewWorktree(state, branchName)
   }
 
   const confirmProject = async (
@@ -778,7 +802,18 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                   confirmLabel="Create worktree"
                   maxLength={200}
                   onSubmit={(branchName) => submitNewWorktree(state, branchName)}
-                  onClose={close}
+                  recovery={() =>
+                    worktreeNeedsRoot()
+                      ? {
+                          label: 'Choose the folder…',
+                          run: (branchName) => authorizeWorktreeRoot(state, branchName),
+                        }
+                      : undefined
+                  }
+                  onClose={() => {
+                    setWorktreeNeedsRoot(false)
+                    close()
+                  }}
                 />
               )
             if (state.kind === 'rename-worktree')
