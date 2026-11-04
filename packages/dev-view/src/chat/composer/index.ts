@@ -38,11 +38,19 @@ export type ComposerCustomization = Readonly<{
    * does not offer a location choice.
    */
   runtimeOptions?: readonly ComposerPinOption[]
+  /**
+   * The reasoning levels the chosen harness takes. Omitted or empty when it has no such control,
+   * in which case the composer does not show one: a level is never offered to a harness that would
+   * ignore it.
+   */
+  effortOptions?: readonly ComposerPinOption[]
   harnessId?: string
   modelId?: string
+  effortId?: string
   runtimeDefinitionId?: string
   onHarnessChange?: (harnessId: string) => void
   onModelChange?: (modelId: string) => void
+  onEffortChange?: (effortId: string | undefined) => void
   onRuntimeChange?: (runtimeDefinitionId: string) => void
 }>
 

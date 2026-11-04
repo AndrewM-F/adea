@@ -127,6 +127,7 @@ export function launchBody(
       ? { harnessInstallationId: input.harnessInstallationId }
       : {}),
     ...(input.modelId !== undefined ? { modelId: input.modelId } : {}),
+    ...(input.effort !== undefined ? { effort: input.effort } : {}),
     ...(input.initialPrompt !== undefined ? { initialPrompt: input.initialPrompt } : {}),
     ...(input.attachTerminal !== undefined ? { attachTerminal: input.attachTerminal } : {}),
   }

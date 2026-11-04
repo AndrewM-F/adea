@@ -10,6 +10,8 @@ const {
   LAUNCH_SELECTION_KEY,
   launchSelectionMemory,
   parseLaunchSelectionMemory,
+  rememberedLaunchEffort,
+  rememberLaunchEffort,
   rememberLaunchSelection,
   setRememberLaunchSelection,
   subscribeLaunchSelectionMemory,
@@ -21,6 +23,8 @@ afterEach(() => {
   for (const dispose of disposers.splice(0)) dispose()
   document.body.innerHTML = ''
   localStorage.clear()
+  // Off forgets everything, including the per-harness levels; on starts clean.
+  setRememberLaunchSelection(false)
   setRememberLaunchSelection(true)
   rememberLaunchSelection({})
   localStorage.clear()
@@ -31,7 +35,7 @@ afterAll(async () => {
 
 describe('the remembered pick', () => {
   test('is on by default with nothing remembered', () => {
-    expect(launchSelectionMemory()).toEqual({ remember: true, last: {} })
+    expect(launchSelectionMemory()).toEqual({ remember: true, last: {}, efforts: {} })
     expect(localStorage.getItem(LAUNCH_SELECTION_KEY)).toBeNull()
   })
 
@@ -43,6 +47,7 @@ describe('the remembered pick', () => {
     expect(parseLaunchSelectionMemory(localStorage.getItem(LAUNCH_SELECTION_KEY))).toEqual({
       remember: true,
       last: { harnessId: 'claude-code', modelId: 'sonnet' },
+      efforts: {},
     })
     expect(calls).toBe(1)
     stop()
@@ -58,23 +63,73 @@ describe('the remembered pick', () => {
   test('turning it off forgets the pick and keeps later picks out', () => {
     rememberLaunchSelection({ harnessId: 'codex', modelId: 'gpt' })
     setRememberLaunchSelection(false)
-    expect(launchSelectionMemory()).toEqual({ remember: false, last: {} })
+    expect(launchSelectionMemory()).toEqual({ remember: false, last: {}, efforts: {} })
     rememberLaunchSelection({ harnessId: 'claude-code' })
     expect(launchSelectionMemory().last).toEqual({})
     expect(JSON.parse(localStorage.getItem(LAUNCH_SELECTION_KEY)!)).toEqual({
       remember: false,
       last: {},
+      efforts: {},
     })
     setRememberLaunchSelection(true)
     expect(launchSelectionMemory().remember).toBe(true)
   })
 
   test('a damaged stored value is the default', () => {
-    expect(parseLaunchSelectionMemory('not json')).toEqual({ remember: true, last: {} })
+    expect(parseLaunchSelectionMemory('not json')).toEqual({
+      remember: true,
+      last: {},
+      efforts: {},
+    })
     expect(parseLaunchSelectionMemory('{"last":{"harnessId":7}}')).toEqual({
       remember: true,
       last: {},
+      efforts: {},
     })
+  })
+})
+
+describe('the remembered reasoning level', () => {
+  test("is kept per harness, so one harness's level never leaks into another", () => {
+    rememberLaunchEffort('claude-code', 'max')
+    rememberLaunchEffort('codex', 'low')
+    expect(rememberedLaunchEffort('claude-code')).toBe('max')
+    expect(rememberedLaunchEffort('codex')).toBe('low')
+    expect(rememberedLaunchEffort('pi')).toBeUndefined()
+    // Picking a harness or model leaves the levels alone.
+    rememberLaunchSelection({ harnessId: 'codex', modelId: 'gpt' })
+    expect(rememberedLaunchEffort('claude-code')).toBe('max')
+    expect(JSON.parse(localStorage.getItem(LAUNCH_SELECTION_KEY)!).efforts).toEqual({
+      'claude-code': 'max',
+      codex: 'low',
+    })
+  })
+
+  test('a level the harness does not take is not kept, and choosing the default clears it', () => {
+    rememberLaunchEffort('codex', 'max')
+    rememberLaunchEffort('opencode', 'high')
+    expect(launchSelectionMemory().efforts).toEqual({})
+    rememberLaunchEffort('pi', 'xhigh')
+    expect(rememberedLaunchEffort('pi')).toBe('xhigh')
+    rememberLaunchEffort('pi', undefined)
+    expect(rememberedLaunchEffort('pi')).toBeUndefined()
+    // With nothing left to remember, nothing is stored.
+    expect(localStorage.getItem(LAUNCH_SELECTION_KEY)).toBeNull()
+  })
+
+  test('survives a reload, drops a level its harness no longer takes, and turning it off forgets them', () => {
+    expect(
+      parseLaunchSelectionMemory(
+        '{"remember":true,"last":{},"efforts":{"claude-code":"high","codex":"max","pi":7,"x":"low"}}'
+      ).efforts
+    ).toEqual({ 'claude-code': 'high' })
+    rememberLaunchEffort('claude-code', 'xhigh')
+    setRememberLaunchSelection(false)
+    expect(rememberedLaunchEffort('claude-code')).toBeUndefined()
+    rememberLaunchEffort('claude-code', 'low')
+    expect(launchSelectionMemory().efforts).toEqual({})
+    setRememberLaunchSelection(true)
+    expect(rememberedLaunchEffort('claude-code')).toBeUndefined()
   })
 })
 
@@ -89,7 +144,7 @@ describe('the Settings row', () => {
     expect(toggle.checked).toBe(true)
     rememberLaunchSelection({ harnessId: 'codex' })
     toggle.click()
-    expect(launchSelectionMemory()).toEqual({ remember: false, last: {} })
+    expect(launchSelectionMemory()).toEqual({ remember: false, last: {}, efforts: {} })
     expect(toggle.checked).toBe(false)
     toggle.click()
     expect(launchSelectionMemory().remember).toBe(true)

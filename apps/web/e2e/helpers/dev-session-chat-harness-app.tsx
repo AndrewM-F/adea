@@ -20,6 +20,8 @@ let closes = 0
 let delayed = false
 const heldLists: Array<{ resolve(): void; reject(error: unknown): void }> = []
 let refuse = false
+// What each launch asked the machine to start, as the runtime received it.
+const launches: Record<string, unknown>[] = []
 function discardHeldLists(): void {
   if (!delayed) return
   delayed = false
@@ -111,8 +113,33 @@ const runtime: DevRuntimeService = {
           },
         ],
       }
+    } else if (command.operation === 'dev.session.create') {
+      const created: RuntimeSession = {
+        ...sessions[0]!,
+        id: '00000000-0000-4000-8000-0000000000a1',
+        displayName: 'Launched session',
+        generation: 1,
+        version: 1,
+      }
+      sessions.push(created)
+      value = created
+    } else if (command.operation === 'dev.session.get') {
+      const id = (command.body as { runtimeSessionId?: string }).runtimeSessionId
+      value = sessions.find((session) => session.id === id)
+    } else if (command.operation === 'dev.session.launchHarness') {
+      launches.push({ ...(command.body as Record<string, unknown>) })
+      value = {
+        id: '00000000-0000-4000-8000-0000000000b1',
+        scope,
+        runtimeSessionId: '00000000-0000-4000-8000-0000000000a1',
+        installationId: String((command.body as Record<string, unknown>).harnessInstallationId),
+        agentProfile: { id: 'p', version: 1, displayName: 'p', capabilityPolicyVersion: 1 },
+        state: 'starting',
+        generation: 1,
+        version: 1,
+      }
     } else if (command.operation === 'dev.harness.inventory') {
-      // What this machine can launch: one harness with two models.
+      // What this machine can launch: Claude Code with two models, and opencode with none.
       value = {
         scope,
         items: [
@@ -127,6 +154,15 @@ const runtime: DevRuntimeService = {
               { id: 'opus', displayName: 'Opus', capabilities: [] },
               { id: 'sonnet', displayName: 'Sonnet', capabilities: [] },
             ],
+          },
+          {
+            id: '00000000-0000-4000-8000-00000000000a',
+            scope,
+            family: 'opencode',
+            displayName: 'OpenCode',
+            acpAvailability: 'available',
+            eligibility: { eligible: true, blockers: [] },
+            models: [],
           },
         ],
         freshness: [],
@@ -163,7 +199,7 @@ const client = {
   getWorkspace: () =>
     Promise.reject(new Error('A Dev session chat must not depend on onboarding authorities')),
   // The workspace names no direct-session model, so a launch leaves the model to the harness.
-  getWorkspaceModelDefaults: async () => ({ availability: 'available', defaults: {} }),
+  getWorkspaceModelDefaults: async () => ({ availability: 'available', defaults: null }),
 } as unknown as AgentHqApiClient
 const [mounted, setMounted] = createSignal(true)
 const [selected, setSelected] = createSignal(firstId)
@@ -244,6 +280,7 @@ window.desktopRuntimeChatHarness = {
   },
   report: () => ({
     calls: [...calls],
+    launches: launches.map((launch) => ({ ...launch })),
     closes,
     terminalRequests,
     draft: host
@@ -266,6 +303,7 @@ declare global {
       recordFirstPrompt(text: string): void
       report(): {
         calls: string[]
+        launches: Record<string, unknown>[]
         closes: number
         terminalRequests: number
         draft?: string

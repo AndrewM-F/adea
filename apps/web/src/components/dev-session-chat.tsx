@@ -58,6 +58,8 @@ import {
 import { readCostLatencyPreference } from '@adea-ai/workspace-ui/cost-latency-preference'
 import {
   launchSelectionMemory,
+  rememberLaunchEffort,
+  rememberedLaunchEffort,
   rememberLaunchSelection,
 } from '@adea-ai/workspace-ui/launch-selection-memory'
 import {
@@ -66,6 +68,7 @@ import {
   readInstallations,
   effectiveLaunchFamily,
   launchCustomization,
+  launchSelectionWithEffort,
   rememberedLaunchSelection,
   readLaunchFacts,
   type LaunchFacts,
@@ -448,6 +451,7 @@ export function DevSessionChat(
       conversation: current,
       workspaceId: props.workspaceId,
       costLatencyPreference: readCostLatencyPreference,
+      effort: () => untrack(launchSelection).effort,
       loadFacts: async () => {
         const { readDirectLaunchModel } = await import('@adea-ai/workspace-ui/direct-session-model')
         const facts = await readLaunchFacts({
@@ -461,7 +465,13 @@ export function DevSessionChat(
         // Customize starts from the last pick the person made on this device, if it still exists here.
         const memory = launchSelectionMemory()
         if (memory.remember && untrack(launchSelection).harnessId === undefined)
-          setLaunchSelection(rememberedLaunchSelection(facts, memory.last))
+          setLaunchSelection(
+            launchSelectionWithEffort(
+              facts,
+              rememberedLaunchSelection(facts, memory.last),
+              memory.efforts
+            )
+          )
         return facts
       },
       onLaunched: (launched) => props.onLaunched?.(launched),
@@ -480,8 +490,16 @@ export function DevSessionChat(
             customization: launchCustomization(facts, launchSelection(), {
               // A model belongs to one harness, so a new harness clears the model pin.
               harness: (harnessId) => {
-                setLaunchSelection({ harnessId })
+                // The reasoning level belongs to the harness: the new one starts from its own.
+                const effort = rememberedLaunchEffort(harnessId)
+                setLaunchSelection({ harnessId, ...(effort ? { effort } : {}) })
                 rememberLaunchSelection({ harnessId })
+              },
+              effort: (level) => {
+                const { effort: _previous, ...rest } = untrack(launchSelection)
+                setLaunchSelection(level ? { ...rest, effort: level } : rest)
+                const family = effectiveLaunchFamily(facts, rest)
+                if (family) rememberLaunchEffort(family, level)
               },
               model: (modelId) => {
                 const next = { ...untrack(launchSelection), modelId }

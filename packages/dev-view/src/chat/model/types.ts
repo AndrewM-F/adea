@@ -83,6 +83,8 @@ export type ConversationCreateInput = Readonly<{
   agentProfileVersion?: number
   harnessInstallationId?: string
   modelId?: string
+  /** The reasoning level, for a harness that takes one. The host refuses one it does not. */
+  effort?: string
   initialPrompt?: string
   attachTerminal?: boolean
   idempotencyKey?: string

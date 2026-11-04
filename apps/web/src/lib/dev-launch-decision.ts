@@ -16,7 +16,12 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { harnessOrder } from '@adea-ai/workspace-ui/harness-order'
 import type { CostLatencyPreference } from '@adea-ai/workspace-ui/lead-model-ranking'
 import type { RuntimeConnectionInventorySnapshot, Scope } from '@adea-ai/types/dev-runtime'
-import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
+import {
+  DEVICE_LEAD_PROFILE_PIN,
+  HARNESS_EFFORT_LABELS,
+  harnessEffortLevels,
+  isHarnessEffort,
+} from '@adea-ai/types'
 
 /**
  * The families a machine can launch. Auto prefers them in the order the person arranged in
@@ -243,26 +248,38 @@ export function effectiveLaunchFamily(
   return selection.harnessId ?? launchableFamilies(facts)[0]
 }
 
-/** The Customize choices on offer, from what this machine reports. */
-export type LaunchSelection = Readonly<{ harnessId?: string; modelId?: string }>
+/**
+ * The Customize choices on offer, from what this machine reports. `effort` is a reasoning level
+ * for the harness in effect; it is only ever offered, and only ever sent, for a harness whose CLI
+ * takes one.
+ */
+export type LaunchSelection = Readonly<{ harnessId?: string; modelId?: string; effort?: string }>
 
 export function launchCustomization(
   facts: LaunchFacts,
   selection: LaunchSelection,
-  onChange: Readonly<{ harness(id: string): void; model(id: string): void }>
+  onChange: Readonly<{
+    harness(id: string): void
+    model(id: string): void
+    effort(level: string | undefined): void
+  }>
 ): ComposerCustomization {
   const families = launchableFamilies(facts)
   const family = selection.harnessId ?? families[0]
   const models = facts.installations
     .filter((installation) => installation.family === family)
     .flatMap((installation) => installation.models)
+  const levels = harnessEffortLevels(family)
   return {
     harnessOptions: families.map((id) => ({ id, label: id })),
     modelOptions: models.map((model) => ({ id: model.id, label: model.displayName })),
+    effortOptions: levels.map((level) => ({ id: level, label: HARNESS_EFFORT_LABELS[level] })),
     ...(selection.harnessId ? { harnessId: selection.harnessId } : {}),
     ...(selection.modelId ? { modelId: selection.modelId } : {}),
+    ...(isHarnessEffort(family, selection.effort) ? { effortId: selection.effort } : {}),
     onHarnessChange: onChange.harness,
     onModelChange: onChange.model,
+    onEffortChange: onChange.effort,
   }
 }
 
@@ -286,6 +303,21 @@ export function rememberedLaunchSelection(
     : { harnessId }
 }
 
+/**
+ * The selection with the reasoning level last chosen for the harness in effect, kept only while
+ * that harness still takes it. A selection that already holds a level is left as it is.
+ */
+export function launchSelectionWithEffort(
+  facts: LaunchFacts,
+  selection: LaunchSelection,
+  efforts: Readonly<Record<string, string>>
+): LaunchSelection {
+  if (selection.effort !== undefined) return selection
+  const family = effectiveLaunchFamily(facts, selection)
+  const effort = family === undefined ? undefined : efforts[family]
+  return isHarnessEffort(family, effort) ? { ...selection, effort } : selection
+}
+
 type DecisionInput = Readonly<{
   mode: 'auto' | 'customize'
   objective: string
@@ -293,7 +325,8 @@ type DecisionInput = Readonly<{
 }>
 
 /** What one launch asked for: the composer's input and the ordering preference at that moment. */
-type PendingDecision = DecisionInput & Readonly<{ costLatencyPreference: CostLatencyPreference }>
+type PendingDecision = DecisionInput &
+  Readonly<{ costLatencyPreference: CostLatencyPreference; effort?: string }>
 
 /** The request for one launch. Auto names the stored model; Customize carries the user's pins. */
 function buildRequest(
@@ -363,6 +396,8 @@ type ConsumerInput = Readonly<{
   loadFacts(): Promise<LaunchFacts>
   /** The person's Cost, Balanced or Latency preference, read when a launch is asked for. */
   costLatencyPreference?: () => CostLatencyPreference
+  /** The reasoning level chosen in Customize, read when a launch is asked for. */
+  effort?: () => string | undefined
   onLaunched(conversation: ChatConversation): void
 }>
 
@@ -393,7 +428,12 @@ export function createDevLaunchDecision(input: ConsumerInput): Readonly<{
         throw new Error('This message is too long to start a session.')
       const requestId = opaqueId('req')
       const costLatencyPreference = input.costLatencyPreference?.() ?? 'balanced'
-      pending.set(requestId, { ...request, costLatencyPreference })
+      const effort = input.effort?.()
+      pending.set(requestId, {
+        ...request,
+        costLatencyPreference,
+        ...(effort !== undefined ? { effort } : {}),
+      })
       return buildComposerDecisionRequest({
         caller: { servicePrincipalId: CALLER },
         requestId,
@@ -469,6 +509,11 @@ export function createDevLaunchDecision(input: ConsumerInput): Readonly<{
           ...(modelChoice.modelId === HARNESS_DEFAULT_MODEL
             ? {}
             : { modelId: modelChoice.modelId }),
+          // A level is the person's Customize pick for this launch, and only goes to a harness
+          // that takes it: the host refuses one that does not, so it is never sent blind.
+          ...(request.mode === 'customize' && isHarnessEffort(installation.family, request.effort)
+            ? { effort: request.effort }
+            : {}),
           initialPrompt: request.objective.trim(),
           // An ACP harness runs as its own process; any other runs in the session's terminal,
           // since a run with no process could not receive the prompt.

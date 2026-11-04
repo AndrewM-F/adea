@@ -499,6 +499,25 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                           : undefined
                       }
                     />
+                    <Show when={(customization().effortOptions ?? []).length > 0}>
+                      <Label for="dev-chat-composer-effort">Reasoning</Label>
+                      <NativeSelect
+                        size="sm"
+                        class="max-w-40"
+                        id="dev-chat-composer-effort"
+                        value={customization().effortId ?? ''}
+                        onChange={(event) =>
+                          customization().onEffortChange?.(event.currentTarget.value || undefined)
+                        }
+                        options={[
+                          { value: '', label: 'Harness default' },
+                          ...(customization().effortOptions ?? []).map((option) => ({
+                            value: option.id,
+                            label: option.label,
+                          })),
+                        ]}
+                      />
+                    </Show>
                     <Show when={(customization().runtimeOptions ?? []).length > 0}>
                       <Label for="dev-chat-composer-runtime">Location</Label>
                       <NativeSelect

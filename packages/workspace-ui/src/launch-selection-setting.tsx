@@ -14,7 +14,7 @@ export function LaunchSelectionSetting() {
   return (
     <SettingsRow
       label="Remember harness and model"
-      help="Dev chat's Customize starts from the harness and model you picked last, as long as this machine still offers them. Turning it off forgets them. Kept on this device."
+      help="Dev chat's Customize starts from the harness and model you picked last, and the reasoning level you chose for each harness, as long as this machine still offers them. Turning it off forgets them. Kept on this device."
     >
       <Switch
         checked={remember()}

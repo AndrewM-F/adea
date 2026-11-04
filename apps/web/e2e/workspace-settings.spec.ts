@@ -181,15 +181,19 @@ test('Remember harness and model is on by default and can be turned off', async 
   await page.evaluate(() =>
     localStorage.setItem(
       'adea:launch-selection:v1',
-      JSON.stringify({ remember: true, last: { harnessId: 'codex', modelId: 'gpt' } })
+      JSON.stringify({
+        remember: true,
+        last: { harnessId: 'codex', modelId: 'gpt' },
+        efforts: { codex: 'low' },
+      })
     )
   )
   await remember.press('Space')
   await expect(remember).not.toBeChecked()
-  // Turning it off forgets what was picked.
+  // Turning it off forgets what was picked, including the reasoning level kept for each harness.
   await expect
     .poll(() => page.evaluate(() => localStorage.getItem('adea:launch-selection:v1')))
-    .toBe(JSON.stringify({ remember: false, last: {} }))
+    .toBe(JSON.stringify({ remember: false, last: {}, efforts: {} }))
   await remember.press('Space')
   await expect(remember).toBeChecked()
   expect(errors).toEqual([])

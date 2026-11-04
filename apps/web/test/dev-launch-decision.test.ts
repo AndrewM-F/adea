@@ -5,6 +5,7 @@ import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import {
   createDevLaunchDecision,
   launchCustomization,
+  launchSelectionWithEffort,
   preferredInstallation,
   readLaunchFacts,
   rememberedLaunchSelection,
@@ -414,7 +415,11 @@ test("customization offers the machine's families and the models of the chosen o
   const options = launchCustomization(
     facts(),
     { harnessId: 'claude-code' },
-    { harness: (id) => picked.push(id), model: (id) => picked.push(id) }
+    {
+      harness: (id) => picked.push(id),
+      model: (id) => picked.push(id),
+      effort: () => {},
+    }
   )
   expect(options.harnessOptions.map((item) => item.id)).toEqual(['pi', 'claude-code'])
   expect(options.modelOptions.map((item) => item.id)).toEqual(['sonnet'])
@@ -496,7 +501,7 @@ test('the harness the person put first in Settings starts new sessions, and the 
     const custom = launchCustomization(
       { ...facts(), installations: [claude, codex] },
       {},
-      { harness() {}, model() {} }
+      { harness() {}, model() {}, effort() {} }
     )
     expect(custom.harnessOptions.map((option) => option.id)).toEqual(['codex', 'claude-code'])
   } finally {
@@ -537,4 +542,97 @@ expect(
 test('a remembered harness and model are offered again only while this machine still has them', () => {
   expect(rememberedLaunchSelection(machine(), { harnessId: 'opencode', modelId: 'x' })).toEqual({})
   expect(rememberedLaunchSelection(machine(), {})).toEqual({})
+})
+
+test('the reasoning control is offered only for a harness that takes one, with the levels its CLI accepts', () => {
+  const none = { harness() {}, model() {}, effort() {} }
+  const claude = { id: 'c', family: 'claude-code', name: 'Claude', acp: true, models: [] }
+  const codex = { id: 'x', family: 'codex', name: 'Codex', acp: false, models: [] }
+  const opencode = { id: 'o', family: 'opencode', name: 'OpenCode', acp: true, models: [] }
+  const pi = { id: 'p', family: 'pi', name: 'Pi', acp: false, models: [] }
+  const loaded = { ...facts(), installations: [claude, codex, opencode, pi] }
+  const levels = (harnessId: string) =>
+    launchCustomization(loaded, { harnessId }, none).effortOptions?.map((option) => option.id)
+  expect(levels('claude-code')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+  expect(levels('codex')).toEqual(['low', 'medium', 'high'])
+  expect(levels('pi')).toEqual(['low', 'medium', 'high', 'xhigh'])
+  // opencode takes no reasoning level here, so none is offered.
+  expect(levels('opencode')).toEqual([])
+  // The pick shows only while it is one the harness takes.
+  expect(launchCustomization(loaded, { harnessId: 'codex', effort: 'high' }, none).effortId).toBe(
+    'high'
+  )
+  expect(
+    launchCustomization(loaded, { harnessId: 'codex', effort: 'max' }, none).effortId
+  ).toBeUndefined()
+  const labels = launchCustomization(loaded, { harnessId: 'claude-code' }, none).effortOptions
+  expect(labels?.find((option) => option.id === 'xhigh')?.label).toBe('Extra high')
+})
+
+test('a Customize launch sends the chosen level to a harness that takes it, and Auto sends none', async () => {
+  const created: Record<string, unknown>[] = []
+  let chosen: string | undefined = 'high'
+  const decision = decide({
+    effort: () => chosen,
+    loadFacts: async () => ({
+      local: true,
+      installations: [
+        { id: 'inst-claude', family: 'claude-code', name: 'Claude', acp: true, models: [] },
+        { id: 'inst-open', family: 'opencode', name: 'OpenCode', acp: true, models: [] },
+      ],
+      agent: facts().agent,
+    }),
+    runtime: runtimeWith([entry('inst-claude', 'claude-code'), entry('inst-open', 'opencode')]),
+    model: {
+      create: async (input: Record<string, unknown>) => (
+        created.push(input),
+        { runtimeSessionId: 's' }
+      ),
+    } as never,
+  })
+  const launch = async (mode: 'auto' | 'customize', harnessId: string) => {
+    const request = decision.decisionRequest({
+      mode,
+      objective: 'go',
+      explicitPins: mode === 'customize' ? { harness: { harnessId } } : {},
+    })
+    const decided = (await decision.decisionConsumer.client.resolve(request)) as any
+    await decision.decisionConsumer.onResolved(decided, request)
+  }
+  await launch('customize', 'claude-code')
+  await launch('customize', 'opencode')
+  await launch('auto', 'claude-code')
+  chosen = undefined
+  await launch('customize', 'claude-code')
+  expect(created.map((input) => [input.harnessInstallationId, input.effort])).toEqual([
+    ['inst-claude', 'high'],
+    // The level is read when the launch is asked for; a harness without one never gets it.
+    ['inst-open', undefined],
+    // Auto never carries a Customize pick.
+    ['inst-claude', undefined],
+    ['inst-claude', undefined],
+  ])
+})
+
+test('the level last chosen for a harness is seeded back only while it still takes it', () => {
+  const loaded = { ...facts(), installations: facts().installations }
+  const efforts = { 'claude-code': 'max', pi: 'xhigh', codex: 'low' }
+  expect(launchSelectionWithEffort(loaded, { harnessId: 'claude-code' }, efforts)).toEqual({
+    harnessId: 'claude-code',
+    effort: 'max',
+  })
+  // With nothing pinned, the harness that would start (the first launchable) supplies it.
+  expect(launchSelectionWithEffort(loaded, {}, efforts)).toEqual({ effort: 'xhigh' })
+  // A harness that is not on this machine, or a level it stopped taking, seeds nothing.
+  expect(launchSelectionWithEffort(loaded, { harnessId: 'codex' }, efforts)).toEqual({
+    harnessId: 'codex',
+    effort: 'low',
+  })
+  expect(launchSelectionWithEffort(loaded, { harnessId: 'codex' }, { codex: 'max' })).toEqual({
+    harnessId: 'codex',
+  })
+  // A level already on the selection is kept.
+  expect(
+    launchSelectionWithEffort(loaded, { harnessId: 'claude-code', effort: 'low' }, efforts)
+  ).toEqual({ harnessId: 'claude-code', effort: 'low' })
 })

@@ -97,9 +97,13 @@ test('Customize starts from the harness and model picked last, and nothing is ke
     .getByRole('option', { name: /Sonnet/ })
     .click()
   await expect(model.getByRole('button', { name: 'Model: Sonnet' })).toBeVisible()
-  await expect
-    .poll(remembered)
-    .toBe(JSON.stringify({ remember: true, last: { harnessId: 'claude-code', modelId: 'sonnet' } }))
+  await expect.poll(remembered).toBe(
+    JSON.stringify({
+      remember: true,
+      last: { harnessId: 'claude-code', modelId: 'sonnet' },
+      efforts: {},
+    })
+  )
 
   // A new window starts from that pick.
   await page.reload()
@@ -115,13 +119,80 @@ test('Customize starts from the harness and model picked last, and nothing is ke
     },
     '/@fs' + resolve(process.cwd(), 'packages/workspace-ui/src/launch-selection-memory.ts')
   )
-  expect(JSON.parse((await remembered())!)).toEqual({ remember: false, last: {} })
+  expect(JSON.parse((await remembered())!)).toEqual({
+    remember: false,
+    last: {},
+    efforts: {},
+  })
   await page.reload()
   await mount(page)
   const forgotten = await readMachine()
   await expect(
     forgotten.getByRole('button', { name: /^Model: Control Plane default/ })
   ).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('Customize offers a reasoning level only to a harness that takes one, sends it with the launch, and remembers it per harness', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const remembered = () => page.evaluate(() => localStorage.getItem('adea:launch-selection:v1'))
+  const launched = async () =>
+    (await page.evaluate(() => window.desktopRuntimeChatHarness.report())).launches
+  const customize = async () => {
+    // Asking for a launch is what reads the machine; this first one is an Auto launch.
+    await page.getByRole('textbox', { name: 'Message runtime' }).fill('Look at the failing build.')
+    await page.getByRole('button', { name: 'Resolve & launch' }).click()
+    await expect.poll(async () => (await launched()).length).toBeGreaterThan(0)
+    await page.getByLabel('Mode', { exact: true }).selectOption('customize')
+  }
+
+  await mount(page)
+  await customize()
+  const reasoning = page.getByLabel('Reasoning', { exact: true })
+  const harness = page.getByLabel('Harness', { exact: true })
+  // Claude Code is the first harness on this machine and takes five levels.
+  await expect(reasoning).toBeVisible()
+  await expect(reasoning.locator('option')).toHaveText([
+    'Harness default',
+    'Low',
+    'Medium',
+    'High',
+    'Extra high',
+    'Max',
+  ])
+  await reasoning.selectOption('xhigh')
+  await expect.poll(remembered).toContain('"claude-code":"xhigh"')
+
+  // opencode takes no level here, so the control is not offered at all.
+  await harness.selectOption('opencode')
+  await expect(reasoning).toHaveCount(0)
+  // Back on Claude Code the level chosen for it is still there.
+  await harness.selectOption('claude-code')
+  await expect(reasoning).toHaveValue('xhigh')
+
+  // The launch sends the level with the harness and the model's own request.
+  await page.getByRole('button', { name: 'Resolve & launch' }).click()
+  await expect.poll(async () => (await launched()).length).toBe(2)
+  const [auto, launch] = await launched()
+  // The first, Auto launch carried no pick.
+  expect(auto).not.toHaveProperty('effort')
+  expect(launch).toMatchObject({
+    harnessInstallationId: '00000000-0000-4000-8000-000000000009',
+    effort: 'xhigh',
+    attachTerminal: false,
+  })
+
+  // A new window starts from the level remembered for that harness.
+  await page.reload()
+  await mount(page)
+  await customize()
+  await expect(page.getByLabel('Reasoning', { exact: true })).toHaveValue('xhigh')
+  // Choosing the harness default clears it, and nothing stale is sent or kept.
+  await page.getByLabel('Reasoning', { exact: true }).selectOption('')
+  await expect.poll(remembered).not.toContain('xhigh')
   expect(errors).toEqual([])
 })
 
