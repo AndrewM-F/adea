@@ -23,6 +23,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'so
 import { keyedRows } from './keyed-rows'
 
 import { ModalDialog } from '@adea-ai/ui/components/ui/modal-dialog'
+import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { fuzzySearchMatch } from './workspace-text-match'
 import { searchSettings, settingResultId, settingsSectionName } from './settings-search'
 import type { PrivateContentResolver } from './platform'
@@ -251,7 +252,7 @@ export function WorkspaceSearchDialog(props: {
         id: 'mark-all-read',
         kind: 'action' as const,
         label: 'Mark all conversations read',
-        secondary: 'Read-state action · Mod+Shift+A',
+        secondary: `Marks every conversation read · ${platformModifierKey()}+Shift+A`,
         workspaceId: props.workspaceId,
       },
       {
@@ -267,16 +268,20 @@ export function WorkspaceSearchDialog(props: {
 
   const results = createMemo(() => {
     const debounced = debouncedQuery()
+    // Destinations, actions and settings are matched in memory, so they follow every keystroke;
+    // only the slower message and server search waits for typing to pause. Otherwise Enter pressed
+    // right after typing would open whatever the previous query had highlighted.
+    const live = query().trim()
     const paletteMatches = quickResults().filter(
       (result) =>
         !props.scopeChannelId &&
         ['action', 'settings'].includes(result.kind) &&
-        fuzzySearchMatch(`${result.label} ${result.secondary}`, debounced)
+        fuzzySearchMatch(`${result.label} ${result.secondary}`, live)
     )
     // Settings the query names, each opening its section and flashing its row.
     const settingMatches: readonly SearchResult[] = props.scopeChannelId
       ? []
-      : searchSettings(debounced).map((entry) => ({
+      : searchSettings(live).map((entry) => ({
           id: settingResultId(entry),
           kind: 'settings' as const,
           label: entry.title,
@@ -295,9 +300,9 @@ export function WorkspaceSearchDialog(props: {
       ]
     }
     if (props.scopeChannelId) return []
-    if (debounced)
+    if (live)
       return quickResults().filter((result) =>
-        fuzzySearchMatch(`${result.label} ${result.secondary}`, debounced)
+        fuzzySearchMatch(`${result.label} ${result.secondary}`, live)
       )
     return quickResults()
   })
@@ -306,6 +311,7 @@ export function WorkspaceSearchDialog(props: {
   const resultRows = keyedRows(results, searchResultKey)
 
   createEffect(() => {
+    void query().trim()
     void debouncedQuery()
     void props.scopeChannelId
     setSelectedIndex(0)
@@ -323,7 +329,7 @@ export function WorkspaceSearchDialog(props: {
       open={props.open}
       onClose={props.onClose}
       title={props.scopeChannelId ? 'Search this conversation' : 'Search workspace'}
-      description="Search Projects, conversations, Agents, Tasks, Artifacts, and cloud-safe message text."
+      description="Search projects, conversations, agents, tasks, artifacts and message text."
     >
       {/* The host owns ranking across quick destinations, local private hits,
           and remote hits; cmdk only owns selection and keyboard behavior. */}

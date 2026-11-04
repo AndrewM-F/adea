@@ -211,7 +211,7 @@ export function MessageComposer(props: {
           textarea = element
         }}
         inputId={`composer-${props.channelId}`}
-        inputDescription={`${composerSendHint(sendKey(), platformModifierKey())} · Mod+Shift+M focus`}
+        inputDescription={`${composerSendHint(sendKey(), platformModifierKey())} · ${platformModifierKey()}+Shift+M focus`}
         value={props.draft}
         onValueChange={props.onDraftChange}
         onSubmit={submit}

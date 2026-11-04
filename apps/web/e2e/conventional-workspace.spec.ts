@@ -924,7 +924,7 @@ test('submits channel messages with mentions, artifacts, and Shift+Enter newline
   const describedBy = await composer.getAttribute('aria-describedby')
   expect(describedBy).toBeTruthy()
   await expect(page.locator(`#${describedBy}`)).toContainText(
-    'Enter to send · Shift+Enter newline · Mod+Shift+M focus'
+    'Enter to send · Shift+Enter newline · Ctrl+Shift+M focus'
   )
   await expect(composer).toHaveAttribute('id', 'composer-channel-product')
   await expect(page.getByRole('button', { name: 'Start dictation' })).toBeDisabled()
@@ -1134,7 +1134,7 @@ test('keeps thread reply metadata separate from the project draft', async ({ pag
   const threadDescribedBy = await threadComposer.getAttribute('aria-describedby')
   expect(threadDescribedBy).toBeTruthy()
   await expect(page.locator(`#${threadDescribedBy}`)).toContainText(
-    'Enter to send · Shift+Enter newline · Mod+Shift+M focus'
+    'Enter to send · Shift+Enter newline · Ctrl+Shift+M focus'
   )
   // The reply strip names the thread the composer answers.
   await expect(page.getByText(/^Replying to /)).toBeVisible()

@@ -14,6 +14,7 @@ import {
   useMessageListQuery,
   usePrefetchThreadMessages,
 } from '@adea-ai/data'
+import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { Info, MailOpen, Search } from 'lucide-solid'
 import {
   batch,
@@ -736,7 +737,7 @@ export function ConversationSurface(props: {
                     variant="ghost"
                     size="icon-sm"
                     aria-label="Search this conversation"
-                    tooltip="Search this conversation (Mod+F)"
+                    tooltip={`Search this conversation (${platformModifierKey()}+F)`}
                     tooltipSide="top"
                     onClick={() => props.onOpenSearch()}
                   >
@@ -746,7 +747,7 @@ export function ConversationSurface(props: {
                     variant="ghost"
                     size="icon-sm"
                     aria-label="Mark conversation unread"
-                    tooltip="Mark conversation unread (Mod+Shift+U)"
+                    tooltip={`Mark conversation unread (${platformModifierKey()}+Shift+U)`}
                     tooltipSide="top"
                     onClick={() => void props.onMarkUnread()}
                   >
