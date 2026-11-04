@@ -218,8 +218,13 @@ test.describe('appearance', () => {
     await modeGroup(panel).getByText('Dark', { exact: true }).click()
     await expect(page.locator('html')).toHaveClass(/dark/)
 
+    // The pointer still rests on the Dark card, so its tooltip is the topmost layer and the first
+    // Escape would only close that. Move off it so Escape reaches the panel, as it does for a
+    // keyboard user.
+    await page.mouse.move(0, 0)
+    await expect(page.locator('[role="tooltip"]')).toHaveCount(0)
     await page.keyboard.press('Escape')
-    await expect(page.getByRole('dialog', { name: 'Settings' })).toBeHidden()
+    await expect(panel).toBeHidden()
     await expect(page.locator('html')).not.toHaveClass(/dark/)
     expect(await page.evaluate(() => window.localStorage.getItem('appearance'))).toBeNull()
   })
