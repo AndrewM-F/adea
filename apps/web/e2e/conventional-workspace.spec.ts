@@ -1195,6 +1195,9 @@ test('renders empty and populated workspace states', async ({ page }) => {
   ).toBeVisible()
   // The sidebar holds the selected workspace alone: no account-wide block.
   await expect(page.getByText('Across your workspaces')).toHaveCount(0)
+  // The Threads pane's machine picker arrives with the presence read; the committed screenshot
+  // holds it, so wait for it instead of racing it.
+  await expect(page.getByText(/Main machine \(main\)/)).toBeVisible({ timeout: 15_000 })
   await expect(page).toHaveScreenshot('workspace-empty-light.png', { animations: 'disabled' })
 
   await page.unrouteAll({ behavior: 'wait' })
