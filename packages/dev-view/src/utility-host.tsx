@@ -156,9 +156,13 @@ export function SharedDevUtilityHost(props: {
     if (pane === 'agents')
       return (
         <Suspense fallback={placeholder(false)}>
-          <HarnessStatusSection context={context} />
-          <MachinesSection context={context} />
-          <ActivityPane context={context} />
+          {/* One scroller for the three sections: the panel content area clips, so without it the
+              Add machine form and the activity list run past the pane with no way to reach them. */}
+          <div class="dev-agents-pane">
+            <HarnessStatusSection context={context} />
+            <MachinesSection context={context} />
+            <ActivityPane context={context} />
+          </div>
         </Suspense>
       )
     return (

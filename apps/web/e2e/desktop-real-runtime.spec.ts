@@ -207,6 +207,16 @@ for (const window of MAC_WINDOWS) {
       const headingBox = await heading.boundingBox()
       const noteBox = await note.boundingBox()
       expect(Math.abs((noteBox?.x ?? 0) - (headingBox?.x ?? 99))).toBeLessThanOrEqual(2)
+
+      // The Add machine form is longer than the pane at this size; the pane scrolls to its end.
+      await page.getByRole('button', { name: 'Add machine' }).click()
+      const cancel = page.getByRole('button', { name: 'Cancel' })
+      await expect(cancel).toBeVisible()
+      await page.mouse.move((headingBox?.x ?? 1040) + 20, (headingBox?.y ?? 400) + 80)
+      await page.mouse.wheel(0, 1500)
+      await expect(async () => {
+        await expectInsideWindow(page, cancel, 0)
+      }).toPass()
     })
 
     test('a person starts a session on a new branch and the terminal runs their commands', async ({
