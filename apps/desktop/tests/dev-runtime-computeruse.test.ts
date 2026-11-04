@@ -1695,7 +1695,9 @@ describe('desktop-frames publication (read direction, #624)', () => {
     expect(engine.captures).toBeGreaterThanOrEqual(1)
     const handler = session as unknown as { onFrame?: (frame: unknown) => void }
     handler.onFrame?.({ type: 'ack', throughSequence: '0', availableCreditBytes: 1_000_000 })
-    await Bun.sleep(60)
+    // The pacer sends on its own timer; wait for the frame instead of a fixed pause, which a
+    // loaded runner can outlast.
+    for (let waited = 0; waited < 1500 && sent.length === 0; waited += 20) await Bun.sleep(20)
     ;(session as unknown as { onClose?: () => void }).onClose?.()
     expect(sent.length).toBeGreaterThanOrEqual(1)
   }, 2000)
