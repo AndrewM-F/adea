@@ -18,6 +18,11 @@ export type HarnessLaunchOptions = Readonly<{ modelId?: string; effort?: string 
 /** A model name safe to hand a CLI as one argument: no leading dash, no spaces or control bytes. */
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+[\]-]{0,255}$/
 
+/** Whether `value` is a model name this host will start a harness with. */
+export function isLaunchableModelId(value: string): boolean {
+  return MODEL_ID.test(value)
+}
+
 /** Families whose CLI takes `--model` / `-m` when launched by this host. */
 const MODEL_FLAG: Readonly<Record<string, readonly string[]>> = {
   'claude-code': ['--model'],

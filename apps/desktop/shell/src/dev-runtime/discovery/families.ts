@@ -14,6 +14,23 @@ import type { HarnessProtocol } from './types'
 
 type HarnessFamilyId = 'claude-code' | 'codex' | 'opencode' | 'pi'
 
+/**
+ * Where a family's launchable models come from, in order of trust: the CLI's own listing, else a
+ * curated list for a CLI that has none. A family with neither reports no models.
+ * - `codex-catalog`: `codex debug models`, the offline JSON catalog Codex ships (entries it lists).
+ * - `pi-table`: `pi --list-models`, a table of `provider model ...` rows; offered as `provider/model`.
+ * - `curated`: Claude Code has no listing command, so its `--model` aliases are fixed here.
+ */
+export type HarnessModelSource =
+  | Readonly<{
+      kind: 'cli'
+      argv: readonly string[]
+      /** Extra environment for the listing child, never a credential. */
+      env?: Readonly<Record<string, string>>
+      format: 'codex-catalog' | 'pi-table'
+    }>
+  | Readonly<{ kind: 'curated'; models: readonly Readonly<{ id: string; displayName: string }>[] }>
+
 export type HarnessFamilySpec = Readonly<{
   family: HarnessFamilyId
   displayName: string
@@ -47,6 +64,8 @@ export type HarnessFamilySpec = Readonly<{
   acpServer?: boolean
   /** Inclusive minimum supported version; unset accepts every parseable one. */
   minimumVersion?: string
+  /** How this family's models are read; unset reports none. */
+  modelSource?: HarnessModelSource
 }>
 
 // Capability names are stable strings, not authority: launch-time revalidation
@@ -70,6 +89,16 @@ export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
     limitations: ['history_is_native_not_adea'],
     requiredCapabilities: ['native'],
     acpServer: true,
+    // `claude --help` names these aliases for `--model`; the CLI has no command that lists models.
+    modelSource: {
+      kind: 'curated',
+      models: [
+        { id: 'fable', displayName: 'Fable' },
+        { id: 'opus', displayName: 'Opus' },
+        { id: 'sonnet', displayName: 'Sonnet' },
+        { id: 'haiku', displayName: 'Haiku' },
+      ],
+    },
   },
   {
     family: 'codex',
@@ -86,6 +115,7 @@ export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
     entitlementHints: ['user_managed', 'native_auth'],
     limitations: ['history_is_native_not_adea'],
     requiredCapabilities: ['native'],
+    modelSource: { kind: 'cli', argv: ['debug', 'models'], format: 'codex-catalog' },
   },
   {
     family: 'opencode',
@@ -103,6 +133,8 @@ export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
     limitations: ['history_is_native_not_adea'],
     requiredCapabilities: ['native'],
     acpServer: true,
+    // No `modelSource`: a launch passes opencode no model flag, so a listed model would be a choice
+    // the harness never receives. Its `opencode models` listing is unverified here.
   },
   {
     family: 'pi',
@@ -122,6 +154,13 @@ export const harnessFamilySpecs: readonly HarnessFamilySpec[] = [
     entitlementHints: ['user_managed'],
     limitations: ['history_is_native_not_adea', 'managed_lifecycle_owned_by_m10_31'],
     requiredCapabilities: ['native'],
+    // Offline: list what is configured, never refresh from the network.
+    modelSource: {
+      kind: 'cli',
+      argv: ['--list-models'],
+      env: { PI_OFFLINE: '1' },
+      format: 'pi-table',
+    },
   },
 ]
 

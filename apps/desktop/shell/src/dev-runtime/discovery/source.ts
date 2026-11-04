@@ -12,6 +12,7 @@
 import { realpathSync, statSync } from 'node:fs'
 
 import type { HarnessFamilySpec } from './families'
+import { readHarnessModels, type ModelListingRunner } from './models'
 import {
   compareVersions,
   resolveExecutable,
@@ -33,6 +34,8 @@ export type LocalDiscoverySourceOptions = {
   probe?: PathProbe
   versionProbe?: VersionProbe
   driverVersion?: string
+  /** Runs a harness's model listing; tests inject a stub, the default spawns the CLI. */
+  modelListing?: ModelListingRunner
 }
 
 const LOCAL_EXECUTABLE_DRIVER_ID = 'local-executable'
@@ -74,7 +77,8 @@ export function createLocalExecutableDiscoverySource(
   const driverVersion = options.driverVersion ?? LOCAL_EXECUTABLE_DRIVER_VERSION
 
   async function discover(request: { now: string }): Promise<HarnessSourceReport> {
-    const candidates: HarnessCandidate[] = []
+    // Healthy installs read their models alongside one another, so one slow listing never stacks.
+    const candidates: Array<HarnessCandidate | Promise<HarnessCandidate>> = []
     const diagnostics: DiscoveryDiagnostic[] = []
 
     for (const spec of specs) {
@@ -140,7 +144,7 @@ export function createLocalExecutableDiscoverySource(
           observedAt: request.now,
         })
       }
-      candidates.push({
+      const candidate: HarnessCandidate = {
         family: spec.family,
         displayName: spec.displayName,
         provenance: 'user_managed',
@@ -157,10 +161,21 @@ export function createLocalExecutableDiscoverySource(
         entitlementHints: spec.entitlementHints,
         limitations: spec.limitations,
         models: [],
-      })
+      }
+      // A harness this build cannot drive reports no models: nothing could launch one.
+      candidates.push(
+        belowMinimum
+          ? candidate
+          : readHarnessModels({
+              source: spec.modelSource,
+              executable: resolved.identity,
+              env,
+              run: options.modelListing,
+            }).then((models) => ({ ...candidate, models }))
+      )
     }
 
-    return { connections: candidates, diagnostics }
+    return { connections: await Promise.all(candidates), diagnostics }
   }
 
   return {
