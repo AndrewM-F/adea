@@ -25,6 +25,7 @@ export function RelaySessionPanel(props: {
   const [asked, setAsked] = createSignal(false)
   const [notice, setNotice] = createSignal<string | null>(null)
   const [busy, setBusy] = createSignal(false)
+  const [unreachable, setUnreachable] = createSignal(false)
   let session:
     | Pick<MachineRelaySession, 'identity' | 'approval' | 'requestApproval' | 'trustPrimary'>
     | undefined
@@ -35,7 +36,9 @@ export function RelaySessionPanel(props: {
       setFingerprint((await session.identity()).fingerprint)
       setState(await session.approval())
       setNotice(null)
+      setUnreachable(false)
     } catch (error) {
+      setUnreachable(!(error instanceof Error && error.message === 'RELAY_PRIMARY_CHANGED'))
       setNotice(
         error instanceof Error && error.message === 'RELAY_PRIMARY_CHANGED'
           ? 'Your main machine changed, or someone is trying to impersonate it. This browser stopped trusting it. Ask for help before you continue.'
@@ -66,11 +69,30 @@ export function RelaySessionPanel(props: {
     }
   }
 
+  const statusLabel = () => {
+    switch (state()?.state) {
+      case 'approved':
+        return 'Approved'
+      case 'confirm_primary':
+        return 'Confirm code'
+      case 'revoked':
+        return 'Removed'
+      case 'pending':
+        return 'Not approved'
+      default:
+        return unreachable() ? 'Unavailable' : 'Checking…'
+    }
+  }
   return (
-    <SettingsSection title="This browser" help={HELP} bodyLayout="content">
-      <EmptyDescription role="status">
-        {relayApprovalCopy(state()?.state ?? 'unknown')}
-      </EmptyDescription>
+    <SettingsSection title="This browser" help={HELP}>
+      <SettingsRow
+        label="Relay approval"
+        description={unreachable() ? undefined : relayApprovalCopy(state()?.state ?? 'unknown')}
+      >
+        <Badge variant={state()?.state === 'approved' ? 'secondary' : 'outline'} role="status">
+          {statusLabel()}
+        </Badge>
+      </SettingsRow>
       <Show when={notice()}>
         {(text) => <EmptyDescription role="alert">{text()}</EmptyDescription>}
       </Show>
@@ -87,7 +109,14 @@ export function RelaySessionPanel(props: {
         )}
       </Show>
       <Show when={state()?.state === 'pending' || state()?.state === 'revoked'}>
-        <div class="flex flex-wrap items-center gap-2">
+        <SettingsRow
+          label="Approval"
+          description={
+            asked()
+              ? 'Approve on your main machine if the codes match. This page updates on its own.'
+              : undefined
+          }
+        >
           <Button
             size="sm"
             disabled={busy()}
@@ -100,12 +129,7 @@ export function RelaySessionPanel(props: {
           >
             {asked() ? 'Ask again' : 'Ask my main machine'}
           </Button>
-          <Show when={asked()}>
-            <EmptyDescription role="status">
-              Approve on your main machine if the codes match. This page updates on its own.
-            </EmptyDescription>
-          </Show>
-        </div>
+        </SettingsRow>
       </Show>
       <Show
         when={(() => {
@@ -132,9 +156,6 @@ export function RelaySessionPanel(props: {
             </div>
           </SettingsRow>
         )}
-      </Show>
-      <Show when={state()?.state === 'approved'}>
-        <Badge variant="secondary">Approved</Badge>
       </Show>
     </SettingsSection>
   )

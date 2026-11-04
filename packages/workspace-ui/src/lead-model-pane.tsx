@@ -225,107 +225,34 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
         </Button>
       }
     >
-      <WorkspaceLeadStatus client={props.client} workspaceId={props.workspaceId} />
-      <Show when={connections.isFetching || defaults.isFetching}>
-        <EmptyDescription role="status">Checking model connections…</EmptyDescription>
-      </Show>
-      <Show
-        when={
-          connections.isError ||
-          defaults.isError ||
-          inventory()?.availability === 'unavailable' ||
-          configured()?.availability === 'unavailable'
-        }
-      >
-        <EmptyDescription role="status">
-          Model setup is unavailable. Your lead customization, drafts and independent direct
-          sessions are preserved.
-        </EmptyDescription>
-      </Show>
-      <Show when={notice()}>
-        {(message) => <EmptyDescription role="status">{message()}</EmptyDescription>}
-      </Show>
-      <Show when={canManage() && settledData(credentials)?.canManage}>
-        <For each={availableCredentials()}>
-          {(credential) => (
-            <SettingsRow
-              label={`Review ${credential.provider} for model use`}
-              help="The server checks provider account, model and grant eligibility. A provider key alone does not qualify a model."
-            >
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={register.isPending || disconnect.isPending}
-                onClick={() =>
-                  void manageConnection(
-                    () =>
-                      register.mutateAsync({
-                        credentialRef: credential.credentialId,
-                        credentialRevision: credential.revision,
-                        idempotencyKey: createClientRequestId(),
-                      }),
-                    'Model connection registered. Refresh model readiness before choosing a default.'
-                  )
-                }
+      <WorkspaceLeadStatus client={props.client} workspaceId={props.workspaceId} layout="rows" />
+      <div class="divide-y divide-border rounded-xl border border-border [&>[data-slot=empty-description]]:p-4">
+        <Show when={connections.isFetching || defaults.isFetching}>
+          <EmptyDescription role="status">Checking model connections…</EmptyDescription>
+        </Show>
+        <Show
+          when={
+            connections.isError ||
+            defaults.isError ||
+            inventory()?.availability === 'unavailable' ||
+            configured()?.availability === 'unavailable'
+          }
+        >
+          <EmptyDescription role="status">
+            Model setup is unavailable. Your lead customization, drafts and independent direct
+            sessions are preserved.
+          </EmptyDescription>
+        </Show>
+        <Show when={notice()}>
+          {(message) => <EmptyDescription role="status">{message()}</EmptyDescription>}
+        </Show>
+        <Show when={canManage() && settledData(credentials)?.canManage}>
+          <For each={availableCredentials()}>
+            {(credential) => (
+              <SettingsRow
+                label={`Review ${credential.provider} for model use`}
+                help="The server checks provider account, model and grant eligibility. A provider key alone does not qualify a model."
               >
-                Register model connection
-              </Button>
-            </SettingsRow>
-          )}
-        </For>
-      </Show>
-      <For each={roles}>
-        {({ role, label, help }) => (
-          <ModelDefaultRow
-            label={label}
-            help={help}
-            options={rowOptions(role)}
-            selected={selectedOption(role)}
-            placeholder={defaultLabel(role)}
-            // Not disabled while a save is in flight: the trigger keeps focus, so Escape
-            // still reaches the dialog. setDefault ignores a second choice until it settles.
-            disabled={!canManage()}
-            onSelect={(option) => void setDefault(role, option.choice)}
-          />
-        )}
-      </For>
-      <Show
-        when={inventory()?.availability === 'available' && inventory()?.connections.length === 0}
-      >
-        <EmptyDescription role="status">
-          No model connections are available. Add a provider key in Connections, then refresh.
-        </EmptyDescription>
-      </Show>
-      <For each={inventory()?.connections ?? []}>
-        {(connection) => (
-          <SettingsRow
-            label={`${connection.provider} · ${connection.accountRef}`}
-            help={`Authentication: ${connection.authKind} · Funding: ${connection.fundingSource} · Location: ${inventory()?.target?.location ?? 'unavailable'}`}
-          >
-            <div class="flex flex-wrap items-center gap-2">
-              <For each={connection.models}>
-                {(model) => {
-                  const readiness = () => projectModelReadiness(model.readiness)
-                  return (
-                    <Badge
-                      variant={
-                        readiness().ready && connection.status === 'active'
-                          ? 'secondary'
-                          : 'outline'
-                      }
-                      title={readiness().ready ? undefined : readiness().remedy?.message}
-                    >
-                      {model.providerModel}
-                      {connection.status === 'revoked'
-                        ? ' · Revoked'
-                        : readiness().ready
-                          ? ''
-                          : ' · Setup required'}
-                    </Badge>
-                  )
-                }}
-              </For>
-              <Show when={canManage() && connection.status === 'active'}>
                 <Button
                   size="sm"
                   variant="outline"
@@ -333,22 +260,97 @@ function LeadModelContent(props: { client: AgentHqApiClient; workspaceId: string
                   onClick={() =>
                     void manageConnection(
                       () =>
-                        disconnect.mutateAsync({
-                          connectionRef: connection.connectionRef,
-                          expectedRevision: connection.revision,
+                        register.mutateAsync({
+                          credentialRef: credential.credentialId,
+                          credentialRevision: credential.revision,
                           idempotencyKey: createClientRequestId(),
                         }),
-                      'Model connection revoked. Existing drafts and direct sessions are preserved.'
+                      'Model connection registered. Refresh model readiness before choosing a default.'
                     )
                   }
                 >
-                  Revoke model connection
+                  Register model connection
                 </Button>
-              </Show>
-            </div>
-          </SettingsRow>
-        )}
-      </For>
+              </SettingsRow>
+            )}
+          </For>
+        </Show>
+        <For each={roles}>
+          {({ role, label, help }) => (
+            <ModelDefaultRow
+              label={label}
+              help={help}
+              options={rowOptions(role)}
+              selected={selectedOption(role)}
+              placeholder={defaultLabel(role)}
+              // Not disabled while a save is in flight: the trigger keeps focus, so Escape
+              // still reaches the dialog. setDefault ignores a second choice until it settles.
+              disabled={!canManage()}
+              onSelect={(option) => void setDefault(role, option.choice)}
+            />
+          )}
+        </For>
+        <Show
+          when={inventory()?.availability === 'available' && inventory()?.connections.length === 0}
+        >
+          <EmptyDescription role="status">
+            No model connections are available. Add a provider key in Connections, then refresh.
+          </EmptyDescription>
+        </Show>
+        <For each={inventory()?.connections ?? []}>
+          {(connection) => (
+            <SettingsRow
+              label={`${connection.provider} · ${connection.accountRef}`}
+              help={`Authentication: ${connection.authKind} · Funding: ${connection.fundingSource} · Location: ${inventory()?.target?.location ?? 'unavailable'}`}
+            >
+              <div class="flex flex-wrap items-center gap-2">
+                <For each={connection.models}>
+                  {(model) => {
+                    const readiness = () => projectModelReadiness(model.readiness)
+                    return (
+                      <Badge
+                        variant={
+                          readiness().ready && connection.status === 'active'
+                            ? 'secondary'
+                            : 'outline'
+                        }
+                        title={readiness().ready ? undefined : readiness().remedy?.message}
+                      >
+                        {model.providerModel}
+                        {connection.status === 'revoked'
+                          ? ' · Revoked'
+                          : readiness().ready
+                            ? ''
+                            : ' · Setup required'}
+                      </Badge>
+                    )
+                  }}
+                </For>
+                <Show when={canManage() && connection.status === 'active'}>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={register.isPending || disconnect.isPending}
+                    onClick={() =>
+                      void manageConnection(
+                        () =>
+                          disconnect.mutateAsync({
+                            connectionRef: connection.connectionRef,
+                            expectedRevision: connection.revision,
+                            idempotencyKey: createClientRequestId(),
+                          }),
+                        'Model connection revoked. Existing drafts and direct sessions are preserved.'
+                      )
+                    }
+                  >
+                    Revoke model connection
+                  </Button>
+                </Show>
+              </div>
+            </SettingsRow>
+          )}
+        </For>
+      </div>
     </SettingsSection>
   )
 }

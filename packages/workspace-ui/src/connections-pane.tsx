@@ -149,9 +149,13 @@ export function ConnectionsPane(props: { service?: WorkspaceConnectionsService }
           : undefined
       }
       fallback={
-        <EmptyDescription role="status">
-          {state().kind === 'loading' ? 'Loading…' : (state() as { text: string }).text}
-        </EmptyDescription>
+        <SettingsSection title="Device connections">
+          <SettingsRow label="Status">
+            <span role="status" class="text-sm text-muted-foreground">
+              {state().kind === 'loading' ? 'Loading…' : (state() as { text: string }).text}
+            </span>
+          </SettingsRow>
+        </SettingsSection>
       }
     >
       {(ready) => (
