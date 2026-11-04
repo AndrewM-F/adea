@@ -320,15 +320,13 @@ function ProviderState(props: {
       >
         <Show
           when={props.state}
-          fallback={`${props.title} requires ${props.capability ?? 'a runtime capability'}, which is unavailable until the runtime reports its status.`}
+          fallback={`${props.title} is available once this device’s runtime is running.`}
         >
           <Show
             when={props.state!.granted}
-            fallback={`${props.title} requires ${props.capability ?? 'a runtime capability'}, which is unavailable${
-              props.state!.reason ? ` (${props.state!.reason})` : ''
-            }.`}
+            fallback={`${props.title} is not available on this device.`}
           >
-            {`${props.title} is connected through ${props.capability ?? 'a runtime capability'}. Its interactive surface is delivered by the owning provider slice.`}
+            {`${props.title} is connected.`}
           </Show>
         </Show>
       </Show>

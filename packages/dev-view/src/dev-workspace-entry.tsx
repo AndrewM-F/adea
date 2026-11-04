@@ -1572,15 +1572,13 @@ function PaneProviderState(props: {
       <p class="dev-pane-state__line">
         <Show
           when={props.state}
-          fallback={`Requires ${props.capability}, which has not been reported by this provider yet.`}
+          fallback={`${props.title} is available once this device’s runtime is running.`}
         >
           <Show
             when={props.state!.granted}
-            fallback={`${props.title} requires ${props.capability}, which is unavailable${
-              props.state!.reason ? ` (${props.state!.reason})` : ''
-            }.`}
+            fallback={`${props.title} is not available on this device.`}
           >
-            {`${props.title} is connected through ${props.capability}. This pane's interactive surface is delivered by its owning provider slice.`}
+            {`${props.title} is connected.`}
           </Show>
         </Show>
       </p>

@@ -109,7 +109,7 @@ export function ArchiveShelf(props: {
                 {props.state.status === 'loading'
                   ? 'Loading archived sessions…'
                   : props.state.status === 'unavailable'
-                    ? `Archived sessions are unavailable (${props.state.reason ?? 'provider unavailable'}).`
+                    ? 'Archived sessions appear here once this device’s runtime is running.'
                     : 'Loading archived sessions…'}
               </EmptyDescription>
             }
