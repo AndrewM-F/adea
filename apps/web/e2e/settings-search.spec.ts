@@ -45,9 +45,7 @@ for (const view of ['agent', 'dev'] as const) {
   })
 }
 
-test('a synonym finds Appearance', async ({
-  page,
-}) => {
+test('a synonym finds Appearance', async ({ page }) => {
   await page.goto('/?view=agent&scene=home')
   await expect(page.getByLabel('Adea toolbar')).toBeVisible()
   const palette = await openPalette(page)
