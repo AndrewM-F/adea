@@ -728,6 +728,7 @@ export function DevWorkspaceSidebar(props: DevWorkspaceSidebarProps) {
                 onSelectLeaf={(leaf, project) => selectLeaf(leaf, project, closeSheet)}
                 onCreateProject={props.fixture ? undefined : () => openNewProject()}
                 createDisabled={!production()}
+                createDisabledReason="Add project is available once this device’s runtime is running."
                 onOpenProjectSettings={openProjectSettings}
                 onCreateLeaf={createLeaf}
                 onLeafMenuAction={leafAction}

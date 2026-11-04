@@ -18,6 +18,14 @@ for (const window of MAC_WINDOWS) {
       )
       await page.getByRole('button', { name: 'Dev view', exact: true }).click()
 
+      // Adding a project needs the runtime; the disabled button says so instead of sitting dead.
+      const addProject = page.getByRole('button', { name: 'Add project', exact: true })
+      await expect(addProject).toHaveAttribute('aria-disabled', 'true')
+      await addProject.hover()
+      await expect(page.getByRole('tooltip')).toHaveText(
+        'Add project is available once this device’s runtime is running.'
+      )
+
       await page.getByRole('button', { name: 'Archived sessions', exact: true }).click()
       await expect(page.getByRole('status').filter({ hasText: 'Archived sessions' })).toContainText(
         'once this device’s runtime is running'
@@ -25,7 +33,9 @@ for (const window of MAC_WINDOWS) {
 
       await page.getByRole('button', { name: 'Expand left utility sidebar' }).click()
       await expect(
-        page.getByText('is available once this device’s runtime is running')
+        page.locator('.dev-pane-state__line', {
+          hasText: 'is available once this device’s runtime is running',
+        })
       ).toBeVisible()
 
       await page.getByRole('button', { name: 'Runtime resources', exact: true }).click()

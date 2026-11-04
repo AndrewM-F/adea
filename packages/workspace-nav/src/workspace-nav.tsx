@@ -57,6 +57,8 @@ export type WorkspaceNavProps = {
    * control reads as "not yet", an absent one as "never".
    */
   createDisabled?: boolean
+  /** Why adding is unavailable; shown in the tooltip and read by assistive tech while disabled. */
+  createDisabledReason?: string
   /** Opens a project's settings; each project row shows the button only when present. */
   onOpenProjectSettings?: (project: NavProject) => void
   onCreateLeaf?: (project: NavProject) => void
@@ -180,8 +182,15 @@ export function WorkspaceNav(props: WorkspaceNavProps) {
                 variant="ghost"
                 size="icon-xs"
                 disabled={props.createDisabled}
-                tooltip={props.tooltips === false ? undefined : adapter().createProjectLabel}
+                tooltip={
+                  props.tooltips === false
+                    ? undefined
+                    : props.createDisabled && props.createDisabledReason
+                      ? props.createDisabledReason
+                      : adapter().createProjectLabel
+                }
                 aria-label={adapter().createProjectLabel}
+                aria-description={props.createDisabled ? props.createDisabledReason : undefined}
                 data-slot="workspace-nav-add-project"
                 onClick={() => props.onCreateProject?.()}
               >

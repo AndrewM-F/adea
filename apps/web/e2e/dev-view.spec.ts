@@ -480,7 +480,9 @@ test('Dev shell stays usable while its central layout loads', async ({ page }) =
 
 test('production unavailable state does not fabricate projects or sessions', async ({ page }) => {
   await page.goto('/?view=dev')
-  await expect(page.getByText('No runtime projects available.')).toBeVisible({ timeout: 30_000 })
+  await expect(
+    page.getByText('This device’s runtime is not running yet. Projects appear here once it is.')
+  ).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText('Example project')).toHaveCount(0)
 })
 

@@ -1287,7 +1287,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           status={
             !fixtureMode() && !activeScope() ? (
               <Text as="p" variant="caption" tone="muted" role="status">
-                No runtime projects available.
+                This device’s runtime is not running yet. Projects appear here once it is.
               </Text>
             ) : undefined
           }
