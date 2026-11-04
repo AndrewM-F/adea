@@ -396,7 +396,7 @@ for (const window of SETTINGS_WINDOWS) {
       await open()
       await dialog.getByRole('tab', { name: 'Integrations & capabilities', exact: true }).click()
       await expect(dialog.getByRole('tabpanel')).toContainText('Octy')
-      await expect(dialog.getByRole('tabpanel')).not.toContainText(/prf_|vpfv_/)
+      await expect(dialog.getByRole('tabpanel')).not.toContainText(/prf_|pfv_|vpfv_/)
 
       // System Settings only exists on a Mac: elsewhere the Permissions page must not offer it.
       await open()

@@ -569,7 +569,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               {(entry) => (
                 <SettingsRow
                   label={entry.item().name}
-                  description={`Version ${entry.item().profile.version}`}
+                  description={entry.item().lifecycleState.replace('_', ' ')}
                 />
               )}
             </For>
