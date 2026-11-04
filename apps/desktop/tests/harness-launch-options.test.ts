@@ -43,11 +43,18 @@ describe('harness launch flags', () => {
 
   test('only the levels a family takes are offered, and only those pass', () => {
     expect(harnessEffortLevels('claude-code')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
-    expect(harnessEffortLevels('codex')).toEqual(['low', 'medium', 'high'])
+    expect(harnessEffortLevels('codex')).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
     expect(harnessEffortLevels('pi')).toEqual(['low', 'medium', 'high', 'xhigh'])
     expect(harnessEffortLevels('opencode')).toEqual([])
     expect(checkLaunchOptions('claude-code', { effort: 'max' })).toEqual({ ok: true })
-    expect(checkLaunchOptions('codex', { effort: 'max' })).toMatchObject({ ok: false })
+    // Codex takes whatever level its models advertise; one no Codex model has is refused.
+    expect(checkLaunchOptions('codex', { effort: 'ultra' })).toEqual({ ok: true })
+    expect(checkLaunchOptions('codex', { effort: 'extreme' })).toMatchObject({ ok: false })
+    expect(checkLaunchOptions('pi', { effort: 'max' })).toMatchObject({ ok: false })
+    expect(harnessLaunchArgs('codex', { effort: 'ultra' })).toEqual([
+      '-c',
+      'model_reasoning_effort="ultra"',
+    ])
     expect(checkLaunchOptions('opencode', { effort: 'low' })).toMatchObject({
       ok: false,
       message: expect.stringContaining('no reasoning level'),

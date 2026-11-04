@@ -196,6 +196,56 @@ test('Customize offers a reasoning level only to a harness that takes one, sends
   expect(errors).toEqual([])
 })
 
+test('Customize offers a Codex model only the reasoning levels it advertises, and sends a level only to a model that has it', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  const launched = async () =>
+    (await page.evaluate(() => window.desktopRuntimeChatHarness.report())).launches
+  await mount(page)
+  await page.getByRole('textbox', { name: 'Message runtime' }).fill('Look at the failing build.')
+  await page.getByRole('button', { name: 'Resolve & launch' }).click()
+  await expect.poll(async () => (await launched()).length).toBeGreaterThan(0)
+  await page.getByLabel('Mode', { exact: true }).selectOption('customize')
+  await page.getByLabel('Harness', { exact: true }).selectOption('codex')
+
+  const reasoning = page.getByLabel('Reasoning', { exact: true })
+  const model = page.getByRole('group', { name: 'Model', exact: true })
+  const pick = async (name: RegExp) => {
+    await model.getByRole('button', { name: /^Model:/ }).click()
+    await page.getByRole('listbox').getByRole('option', { name }).click()
+  }
+  // The harness picks the model, so only the three every Codex model takes.
+  await expect(reasoning.locator('option')).toHaveText(['Harness default', 'Low', 'Medium', 'High'])
+
+  await pick(/GPT Big/)
+  await expect(reasoning.locator('option')).toHaveText([
+    'Harness default',
+    'Low',
+    'High',
+    'Max',
+    'Ultra',
+  ])
+  await reasoning.selectOption('ultra')
+
+  // A model without that level offers neither it nor the old choice.
+  await pick(/GPT Small/)
+  await expect(reasoning.locator('option')).toHaveText(['Harness default', 'Low', 'High'])
+  await expect(reasoning).toHaveValue('')
+
+  await pick(/GPT Big/)
+  await expect(reasoning).toHaveValue('ultra')
+  await page.getByRole('button', { name: 'Resolve & launch' }).click()
+  await expect.poll(async () => (await launched()).length).toBe(2)
+  expect((await launched())[1]).toMatchObject({
+    harnessInstallationId: '00000000-0000-4000-8000-00000000000b',
+    modelId: 'gpt-big',
+    effort: 'ultra',
+  })
+  expect(errors).toEqual([])
+})
+
 test('a Dev session chat keeps its draft when it flips to the terminal and back', async ({
   page,
 }) => {

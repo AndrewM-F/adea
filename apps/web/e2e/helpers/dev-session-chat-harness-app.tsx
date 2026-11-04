@@ -139,7 +139,8 @@ const runtime: DevRuntimeService = {
         version: 1,
       }
     } else if (command.operation === 'dev.harness.inventory') {
-      // What this machine can launch: Claude Code with two models, and opencode with none.
+      // What this machine can launch: Claude Code with two models, opencode with none, and Codex with
+      // two models that each advertise their own reasoning levels.
       value = {
         scope,
         items: [
@@ -163,6 +164,27 @@ const runtime: DevRuntimeService = {
             acpAvailability: 'available',
             eligibility: { eligible: true, blockers: [] },
             models: [],
+          },
+          {
+            // Codex lists each model with the reasoning levels that model advertises.
+            id: '00000000-0000-4000-8000-00000000000b',
+            scope,
+            family: 'codex',
+            displayName: 'Codex',
+            acpAvailability: 'unavailable',
+            eligibility: { eligible: true, blockers: [] },
+            models: [
+              {
+                id: 'gpt-big',
+                displayName: 'GPT Big',
+                capabilities: ['effort:low', 'effort:high', 'effort:max', 'effort:ultra'],
+              },
+              {
+                id: 'gpt-small',
+                displayName: 'GPT Small',
+                capabilities: ['effort:low', 'effort:high'],
+              },
+            ],
           },
         ],
         freshness: [],

@@ -4,12 +4,15 @@ import {
   HARNESS_EFFORT_LEVELS,
   harnessEffortLevels,
   isHarnessEffort,
+  offeredEffortLevels,
 } from '../src/harness-launch-options.ts'
+
+const model = (...levels: string[]) => ({ capabilities: levels.map((l) => `effort:${l}`) })
 
 describe('harness launch options', () => {
   test('offers each family only the levels its CLI takes', () => {
     expect(harnessEffortLevels('claude-code')).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
-    expect(harnessEffortLevels('codex')).toEqual(['low', 'medium', 'high'])
+    expect(harnessEffortLevels('codex')).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
     expect(harnessEffortLevels('pi')).toEqual(['low', 'medium', 'high', 'xhigh'])
   })
 
@@ -20,7 +23,9 @@ describe('harness launch options', () => {
 
   test('accepts only a level the family takes', () => {
     expect(isHarnessEffort('claude-code', 'max')).toBe(true)
-    expect(isHarnessEffort('codex', 'max')).toBe(false)
+    expect(isHarnessEffort('codex', 'ultra')).toBe(true)
+    expect(isHarnessEffort('codex', 'extreme')).toBe(false)
+    expect(isHarnessEffort('pi', 'max')).toBe(false)
     expect(isHarnessEffort('codex', 'high')).toBe(true)
     expect(isHarnessEffort('opencode', 'low')).toBe(false)
     expect(isHarnessEffort(undefined, 'low')).toBe(false)
@@ -30,5 +35,31 @@ describe('harness launch options', () => {
   test('every offered level has a label', () => {
     for (const levels of Object.values(HARNESS_EFFORT_LEVELS))
       for (const level of levels) expect(HARNESS_EFFORT_LABELS[level]).toBeTruthy()
+  })
+
+  test('a Codex model offers the levels it advertises, in family order, and the common three otherwise', () => {
+    expect(offeredEffortLevels('codex', model('ultra', 'low', 'high', 'max'))).toEqual([
+      'low',
+      'high',
+      'max',
+      'ultra',
+    ])
+    // A level the family does not know is not offered, and nothing advertised means the common three.
+    expect(offeredEffortLevels('codex', model('low', 'bogus'))).toEqual(['low'])
+    expect(offeredEffortLevels('codex', model('bogus'))).toEqual(['low', 'medium', 'high'])
+    expect(offeredEffortLevels('codex', { capabilities: ['vision'] })).toEqual([
+      'low',
+      'medium',
+      'high',
+    ])
+    expect(offeredEffortLevels('codex')).toEqual(['low', 'medium', 'high'])
+  })
+
+  test('other families ignore what a model advertises', () => {
+    expect(offeredEffortLevels('pi', { capabilities: ['effort:ultra'] })).toEqual(
+      harnessEffortLevels('pi')
+    )
+    expect(offeredEffortLevels('opencode', { capabilities: ['effort:low'] })).toEqual([])
+    expect(offeredEffortLevels(undefined)).toEqual([])
   })
 })

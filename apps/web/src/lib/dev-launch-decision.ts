@@ -16,12 +16,7 @@ import type { AgentHqApiClient } from '@adea-ai/api-client'
 import { harnessOrder } from '@adea-ai/workspace-ui/harness-order'
 import type { CostLatencyPreference } from '@adea-ai/workspace-ui/lead-model-ranking'
 import type { RuntimeConnectionInventorySnapshot, Scope } from '@adea-ai/types/dev-runtime'
-import {
-  DEVICE_LEAD_PROFILE_PIN,
-  HARNESS_EFFORT_LABELS,
-  harnessEffortLevels,
-  isHarnessEffort,
-} from '@adea-ai/types'
+import { DEVICE_LEAD_PROFILE_PIN, HARNESS_EFFORT_LABELS, offeredEffortLevels } from '@adea-ai/types'
 
 /**
  * The families a machine can launch. Auto prefers them in the order the person arranged in
@@ -46,7 +41,7 @@ type LaunchInstallation = Readonly<{
   name: string
   /** The harness speaks ACP here, so it runs as its own process and streams its replies. */
   acp: boolean
-  models: readonly Readonly<{ id: string; displayName: string }>[]
+  models: readonly Readonly<{ id: string; displayName: string; capabilities: readonly string[] }>[]
 }>
 
 /** The model a locally decided launch names when nothing chose one: the harness's own default. */
@@ -94,6 +89,7 @@ function installationsOf(snapshot: RuntimeConnectionInventorySnapshot): LaunchIn
       models: (entry.models ?? []).map((model) => ({
         id: model.id,
         displayName: model.displayName,
+        capabilities: model.capabilities ?? [],
       })),
     }))
 }
@@ -269,14 +265,18 @@ export function launchCustomization(
   const models = facts.installations
     .filter((installation) => installation.family === family)
     .flatMap((installation) => installation.models)
-  const levels = harnessEffortLevels(family)
+  // A model advertises the levels it takes (Codex); the harness's own pick has none to go on.
+  const levels = offeredEffortLevels(
+    family,
+    models.find((model) => model.id === selection.modelId)
+  )
   return {
     harnessOptions: families.map((id) => ({ id, label: id })),
     modelOptions: models.map((model) => ({ id: model.id, label: model.displayName })),
     effortOptions: levels.map((level) => ({ id: level, label: HARNESS_EFFORT_LABELS[level] })),
     ...(selection.harnessId ? { harnessId: selection.harnessId } : {}),
     ...(selection.modelId ? { modelId: selection.modelId } : {}),
-    ...(isHarnessEffort(family, selection.effort) ? { effortId: selection.effort } : {}),
+    ...(levels.some((level) => level === selection.effort) ? { effortId: selection.effort } : {}),
     onHarnessChange: onChange.harness,
     onModelChange: onChange.model,
     onEffortChange: onChange.effort,
@@ -315,7 +315,13 @@ export function launchSelectionWithEffort(
   if (selection.effort !== undefined) return selection
   const family = effectiveLaunchFamily(facts, selection)
   const effort = family === undefined ? undefined : efforts[family]
-  return isHarnessEffort(family, effort) ? { ...selection, effort } : selection
+  const model = facts.installations
+    .filter((installation) => installation.family === family)
+    .flatMap((installation) => installation.models)
+    .find((candidate) => candidate.id === selection.modelId)
+  return offeredEffortLevels(family, model).some((level) => level === effort)
+    ? { ...selection, effort }
+    : selection
 }
 
 type DecisionInput = Readonly<{
@@ -511,7 +517,11 @@ export function createDevLaunchDecision(input: ConsumerInput): Readonly<{
             : { modelId: modelChoice.modelId }),
           // A level is the person's Customize pick for this launch, and only goes to a harness
           // that takes it: the host refuses one that does not, so it is never sent blind.
-          ...(request.mode === 'customize' && isHarnessEffort(installation.family, request.effort)
+          ...(request.mode === 'customize' &&
+          offeredEffortLevels(
+            installation.family,
+            installation.models.find((model) => model.id === modelChoice.modelId)
+          ).some((level) => level === request.effort)
             ? { effort: request.effort }
             : {}),
           initialPrompt: request.objective.trim(),

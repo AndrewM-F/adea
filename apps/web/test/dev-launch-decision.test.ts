@@ -55,9 +55,14 @@ const facts = (): LaunchFacts => ({
       id: 'inst-claude',
       family: 'claude-code',
       name: 'Claude',
-      models: [{ id: 'sonnet', displayName: 'Sonnet' }],
+      models: [{ id: 'sonnet', displayName: 'Sonnet', capabilities: [] }],
     },
-    { id: 'inst-pi', family: 'pi', name: 'Pi', models: [{ id: 'pi-model', displayName: 'Pi' }] },
+    {
+      id: 'inst-pi',
+      family: 'pi',
+      name: 'Pi',
+      models: [{ id: 'pi-model', displayName: 'Pi', capabilities: [] }],
+    },
   ],
   agent: {
     profileId: 'prf_01K8Z0CTYEAD0000000000000A',
@@ -635,4 +640,102 @@ test('the level last chosen for a harness is seeded back only while it still tak
   expect(
     launchSelectionWithEffort(loaded, { harnessId: 'claude-code', effort: 'low' }, efforts)
   ).toEqual({ harnessId: 'claude-code', effort: 'low' })
+})
+
+const codexModel = (id: string, levels: string[]) => ({
+  id,
+  displayName: id,
+  capabilities: levels.map((level) => `effort:${level}`),
+})
+
+test('a Codex model offers the reasoning levels it advertises, and the common three when it advertises none', () => {
+  const none = { harness() {}, model() {}, effort() {} }
+  const codex = {
+    id: 'x',
+    family: 'codex',
+    name: 'Codex',
+    acp: false,
+    models: [
+      codexModel('big', ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']),
+      codexModel('small', ['low', 'medium', 'high', 'xhigh']),
+      codexModel('unlisted', []),
+    ],
+  }
+  const loaded = { ...facts(), installations: [codex] }
+  const offered = (modelId?: string, effort?: string) => {
+    const custom = launchCustomization(loaded, { harnessId: 'codex', modelId, effort }, none)
+    return [custom.effortOptions?.map((option) => option.id), custom.effortId]
+  }
+  expect(offered('big')[0]).toEqual(['low', 'medium', 'high', 'xhigh', 'max', 'ultra'])
+  expect(offered('small')[0]).toEqual(['low', 'medium', 'high', 'xhigh'])
+  expect(offered('unlisted')[0]).toEqual(['low', 'medium', 'high'])
+  // The harness picks the model: nothing is known about it, so only the common three.
+  expect(offered(undefined)[0]).toEqual(['low', 'medium', 'high'])
+  expect(
+    launchCustomization(loaded, { harnessId: 'codex', modelId: 'big' }, none).effortOptions?.find(
+      (option) => option.id === 'ultra'
+    )?.label
+  ).toBe('Ultra')
+  // A level shows as chosen only on a model that advertises it.
+  expect(offered('big', 'max')[1]).toBe('max')
+  expect(offered('small', 'max')[1]).toBeUndefined()
+  // A remembered level is seeded back only for a model that takes it.
+  expect(
+    launchSelectionWithEffort(loaded, { harnessId: 'codex', modelId: 'big' }, { codex: 'ultra' })
+  ).toEqual({
+    harnessId: 'codex',
+    modelId: 'big',
+    effort: 'ultra',
+  })
+  expect(
+    launchSelectionWithEffort(loaded, { harnessId: 'codex', modelId: 'small' }, { codex: 'ultra' })
+  ).toEqual({
+    harnessId: 'codex',
+    modelId: 'small',
+  })
+})
+
+test('a launch sends a Codex level only if the model that starts advertises it', async () => {
+  const created: Record<string, unknown>[] = []
+  let chosen: string | undefined = 'ultra'
+  const codexEntry = {
+    ...entry('inst-codex', 'codex'),
+    models: [codexModel('big', ['low', 'high', 'ultra']), codexModel('small', ['low', 'high'])],
+  }
+  const decision = decide({
+    effort: () => chosen,
+    loadFacts: async () => ({
+      local: true,
+      installations: [
+        { id: 'inst-codex', family: 'codex', name: 'Codex', acp: false, models: codexEntry.models },
+      ],
+      agent: facts().agent,
+    }),
+    runtime: runtimeWith([codexEntry]),
+    model: {
+      create: async (input: Record<string, unknown>) => (
+        created.push(input),
+        { runtimeSessionId: 's' }
+      ),
+    } as never,
+  })
+  const launch = async (modelId: string) => {
+    const request = decision.decisionRequest({
+      mode: 'customize',
+      objective: 'go',
+      explicitPins: { harness: { harnessId: 'codex' }, model: { modelId } },
+    })
+    const decided = (await decision.decisionConsumer.client.resolve(request)) as any
+    await decision.decisionConsumer.onResolved(decided, request)
+  }
+  await launch('big')
+  await launch('small')
+  chosen = 'high'
+  await launch('small')
+  expect(created.map((input) => [input.modelId, input.effort])).toEqual([
+    ['big', 'ultra'],
+    // A level the model does not advertise is not sent, so Codex never gets one it would refuse.
+    ['small', undefined],
+    ['small', 'high'],
+  ])
 })

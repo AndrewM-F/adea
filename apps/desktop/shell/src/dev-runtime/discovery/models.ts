@@ -8,6 +8,7 @@
 // reaches a diagnostic, a log or the inventory.
 import { spawn } from 'node:child_process'
 
+import { MODEL_EFFORT_CAPABILITY_PREFIX } from '../../../../../../packages/types/src/harness-launch-options'
 import { isLaunchableModelId } from '../harness/launch-options'
 import type { DiscoveryEnv } from './probe'
 import type { HarnessModelSource } from './families'
@@ -73,8 +74,22 @@ const spawnModelListing: ModelListingRunner = (executable, argv, env) =>
     })
   })
 
+/** A Codex model's `supported_reasoning_levels` as `effort:<level>` capabilities; junk is dropped. */
+function advertisedEffortCapabilities(levels: unknown): string[] {
+  if (!Array.isArray(levels)) return []
+  const capabilities = new Set<string>()
+  for (const entry of levels) {
+    const effort = (entry as { effort?: unknown } | null)?.effort
+    if (typeof effort === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(effort))
+      capabilities.add(`${MODEL_EFFORT_CAPABILITY_PREFIX}${effort}`)
+  }
+  return [...capabilities].slice(0, 16)
+}
+
 /** Keep valid, unique models in first-seen order, bounded. */
-function keepModels(models: Iterable<{ id: unknown; displayName: unknown }>): ListedModel[] {
+function keepModels(
+  models: Iterable<{ id: unknown; displayName: unknown; capabilities?: readonly string[] }>
+): ListedModel[] {
   const seen = new Set<string>()
   const kept: ListedModel[] = []
   for (const model of models) {
@@ -83,7 +98,11 @@ function keepModels(models: Iterable<{ id: unknown; displayName: unknown }>): Li
       continue
     seen.add(model.id)
     const name = typeof model.displayName === 'string' ? model.displayName.trim() : ''
-    kept.push({ id: model.id, displayName: (name || model.id).slice(0, 256), capabilities: [] })
+    kept.push({
+      id: model.id,
+      displayName: (name || model.id).slice(0, 256),
+      capabilities: [...(model.capabilities ?? [])],
+    })
   }
   return kept
 }
@@ -101,11 +120,21 @@ export function parseCodexCatalog(text: string): ListedModel[] {
   return keepModels(
     entries
       .filter(
-        (entry): entry is { slug?: unknown; display_name?: unknown; visibility?: unknown } =>
-          typeof entry === 'object' && entry !== null
+        (
+          entry
+        ): entry is {
+          slug?: unknown
+          display_name?: unknown
+          visibility?: unknown
+          supported_reasoning_levels?: unknown
+        } => typeof entry === 'object' && entry !== null
       )
       .filter((entry) => entry.visibility === 'list')
-      .map((entry) => ({ id: entry.slug, displayName: entry.display_name }))
+      .map((entry) => ({
+        id: entry.slug,
+        displayName: entry.display_name,
+        capabilities: advertisedEffortCapabilities(entry.supported_reasoning_levels),
+      }))
   )
 }
 

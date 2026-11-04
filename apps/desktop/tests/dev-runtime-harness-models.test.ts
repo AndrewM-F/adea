@@ -30,7 +30,19 @@ const scope = {
 // The shape `codex debug models` prints (trimmed): hidden entries are not offered.
 const CODEX_CATALOG = JSON.stringify({
   models: [
-    { slug: 'gpt-6-astra', display_name: 'GPT-6-Astra', visibility: 'list' },
+    {
+      slug: 'gpt-6-astra',
+      display_name: 'GPT-6-Astra',
+      visibility: 'list',
+      supported_reasoning_levels: [
+        { effort: 'low', description: 'Fast' },
+        { effort: 'high', description: 'Deep' },
+        { effort: 'ultra', description: 'Delegates' },
+        { effort: 'high', description: 'Repeated' },
+        { effort: 'Not A Level!', description: 'Junk' },
+        { description: 'No effort' },
+      ],
+    },
     { slug: 'gpt-5.5', display_name: 'GPT-5.5', visibility: 'list' },
     { slug: 'codex-auto-review', display_name: 'Auto review', visibility: 'hide' },
     { slug: '--not-a-model', display_name: 'Leading dash', visibility: 'list' },
@@ -50,7 +62,12 @@ const PI_TABLE = [
 describe('reading a harness catalog', () => {
   test('Codex: lists the visible models by slug and display name, and drops the rest', () => {
     expect(parseCodexCatalog(CODEX_CATALOG)).toEqual([
-      { id: 'gpt-6-astra', displayName: 'GPT-6-Astra', capabilities: [] },
+      {
+        id: 'gpt-6-astra',
+        displayName: 'GPT-6-Astra',
+        // The levels the model advertises, as Codex's own catalog lists them.
+        capabilities: ['effort:low', 'effort:high', 'effort:ultra'],
+      },
       { id: 'gpt-5.5', displayName: 'GPT-5.5', capabilities: [] },
     ])
   })
@@ -156,6 +173,11 @@ describe('models through discovery', () => {
 
       expect(found['codex']!.models.map((model) => model.id)).toEqual(['gpt-6-astra', 'gpt-5.5'])
       expect(found['codex']!.models[0]!.displayName).toBe('GPT-6-Astra')
+      // Each Codex model keeps the reasoning levels it advertises; one that advertises none has none.
+      expect(found['codex']!.models.map((model) => model.capabilities)).toEqual([
+        ['effort:low', 'effort:high', 'effort:ultra'],
+        [],
+      ])
       // Pi stays offline for the listing, and its table arrives on stderr.
       expect(found['pi']!.models.map((model) => model.id)).toEqual([
         'anthropic/claude-sonnet-4-5',
