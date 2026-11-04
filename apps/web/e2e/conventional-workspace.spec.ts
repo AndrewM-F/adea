@@ -770,6 +770,18 @@ async function mockConnectedWorkspace(page: Page) {
         status: 201,
       })
     }
+    // A rename: the server applies the title and returns the channel at its next version.
+    const renamed = url.pathname.match(/\/channels\/([^/]+)$/)
+    if (request.method() === 'PATCH' && renamed) {
+      const channel = mutableChannels.find((candidate) => candidate.id === renamed[1])
+      if (!channel || String(channel.version) !== request.headers()['if-match'])
+        return route.fulfill({ contentType: 'application/json', json: {}, status: 409 })
+      Object.assign(channel, {
+        ...(request.postDataJSON() as { title?: string }),
+        version: channel.version + 1,
+      })
+      return route.fulfill({ contentType: 'application/json', json: { channel } })
+    }
     if (request.method() === 'POST' && url.pathname.endsWith('/channels')) {
       const body = request.postDataJSON() as { agentId?: string; kind: string; title: string }
       if (body.kind === 'direct_agent') {
@@ -3429,6 +3441,41 @@ test('Virtual sidebar creates a group conversation through workspace services', 
     'page'
   )
   await expect(page.getByText('Group conversation', { exact: true })).toBeVisible()
+})
+
+test('renames a conversation from its row menu, keeps the rename on the server version, and labels the row', async ({
+  page,
+}) => {
+  await mockConnectedWorkspace(page)
+  const patches: { ifMatch: string | undefined; body: unknown }[] = []
+  page.on('request', (request) => {
+    if (request.method() === 'PATCH' && request.url().includes('/channels/'))
+      patches.push({ ifMatch: request.headers()['if-match'], body: request.postDataJSON() })
+  })
+  await page.goto('/?view=agent')
+  const sidebar = page.getByRole('complementary', { name: 'Workspace navigation' })
+  await sidebar.getByRole('button', { name: 'Conversation options for Research Agent' }).click()
+  await page.getByRole('menuitem', { name: 'Rename' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Rename conversation', exact: true })
+  await dialog.getByLabel('Conversation name').fill('Pricing research')
+  await dialog.getByRole('button', { name: 'Save title', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(patches).toEqual([{ ifMatch: '1', body: { title: 'Pricing research' } }])
+  // The default lane read as the Agent; a named topic reads "<Agent> · <title>".
+  await expect(
+    sidebar.getByRole('button', {
+      name: 'Conversation options for Research Agent · Pricing research',
+    })
+  ).toBeVisible()
+  // A second rename carries the new version, so it is not a stale write.
+  await sidebar
+    .getByRole('button', { name: 'Conversation options for Research Agent · Pricing research' })
+    .click()
+  await page.getByRole('menuitem', { name: 'Rename' }).click()
+  await dialog.getByLabel('Conversation name').fill('Pricing and plans')
+  await dialog.getByRole('button', { name: 'Save title', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(patches.at(-1)).toEqual({ ifMatch: '2', body: { title: 'Pricing and plans' } })
 })
 
 test.describe('touch workspace sidebar actions', () => {
