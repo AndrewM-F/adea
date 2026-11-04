@@ -321,3 +321,78 @@ for (const window of MAC_WINDOWS) {
     })
   })
 }
+
+// Settings against the real runtime, at the two Mac windows and a 768 px tablet width: every page
+// fits its dialog across, and its last control can be scrolled to with the wheel (a clipped page
+// that cannot scroll is the failure this catches).
+const SETTINGS_WINDOWS = [{ name: 'narrow', width: 768, height: 1024 }, ...MAC_WINDOWS]
+for (const window of SETTINGS_WINDOWS) {
+  test.describe(`settings at a ${window.name} window`, () => {
+    test.use({ viewport: { width: window.width, height: window.height } })
+
+    test('every page fits across and scrolls to its last control, with no raw ids', async ({
+      page,
+    }) => {
+      test.setTimeout(150_000)
+      await openDev(page)
+      const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
+      const open = async () => {
+        if (await dialog.count()) return
+        await page.getByRole('button', { name: 'User settings' }).click()
+        await page.getByRole('menuitem', { name: /^Settings/ }).click()
+        await expect(dialog).toBeVisible()
+      }
+      await open()
+      const tabs = await dialog.getByRole('tab').allInnerTexts()
+      expect(tabs.length).toBeGreaterThan(8)
+      for (const name of tabs) {
+        // Appearance is its own panel, covered by the appearance baselines.
+        if (name === 'Appearance') continue
+        await open()
+        await dialog.getByRole('tab', { name, exact: true }).first().click()
+        const panel = dialog.getByRole('tabpanel')
+        await expect(panel).toBeVisible()
+        await expectInsideWindow(page, dialog, 0)
+        const box = await dialog.boundingBox()
+        const wide = await panel.evaluate((root) =>
+          [...root.querySelectorAll<HTMLElement>('*')]
+            .filter(
+              (element) =>
+                // Icon wrappers (a few rem wide) round their glyph box; only boxes that hold text count.
+                element.clientWidth > 40 &&
+                element.scrollWidth > element.clientWidth + 1 &&
+                getComputedStyle(element).overflowX !== 'visible' &&
+                !element.classList.contains('sr-only') &&
+                element.getBoundingClientRect().height > 8
+            )
+            .map((element) => `${element.tagName}.${String(element.className).slice(0, 40)}`)
+        )
+        expect(wide, `${name}: content wider than its box`).toEqual([])
+        // Wheel to the end of the page and check its last control is inside the dialog.
+        await page.mouse.move((box?.x ?? 0) + (box?.width ?? 0) * 0.7, (box?.y ?? 0) + 200)
+        await page.mouse.wheel(0, 5000)
+        await page.waitForTimeout(150)
+        const last = await panel.evaluate((root) => {
+          const dialogBox = root.closest('[role="dialog"]')!.getBoundingClientRect()
+          const controls = [
+            ...root.querySelectorAll<HTMLElement>(
+              'button:not([disabled]),input:not([disabled]),select,textarea,a[href],[role="switch"]'
+            ),
+          ].filter((element) => element.getBoundingClientRect().height > 0)
+          const final = controls.at(-1)
+          if (!final) return { found: false, inside: true }
+          const rect = final.getBoundingClientRect()
+          return {
+            found: true,
+            inside: rect.bottom <= dialogBox.bottom + 1 && rect.top >= dialogBox.top,
+          }
+        })
+        expect(last.inside, `${name}: last control is out of reach`).toBe(true)
+      }
+      await open()
+      await dialog.getByRole('tab', { name: 'Integrations & capabilities', exact: true }).click()
+      await expect(dialog.getByRole('tabpanel')).toContainText('Octy')
+      await expect(dialog.getByRole('tabpanel')).not.toContainText(/prf_|vpfv_/)
+    })
+  })
+}
