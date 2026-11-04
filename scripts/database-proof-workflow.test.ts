@@ -48,6 +48,7 @@ describe('the database proof lane proves only a disposable local instance', () =
   test('it runs one disposable proof and its own fail-closed gate', () => {
     expect(Object.keys(jobs).toSorted()).toEqual([
       'built_worker_desktop_auth_proof',
+      'changes',
       'disposable_postgres_gate',
       'disposable_postgres_proof',
       'fresh_account_acceptance_proof',
@@ -441,6 +442,7 @@ describe('the fresh-account acceptance job wires the acceptance lane into CI', (
     expect(gate.name).toBe('Prove Disposable PostgreSQL')
     expect(gate['timeout-minutes']).toBe(5)
     expect([...(gate.needs as string[])]).toEqual([
+      'changes',
       'disposable_postgres_proof',
       'fresh_account_acceptance_proof',
       'built_worker_desktop_auth_proof',
@@ -571,5 +573,61 @@ describe('the built-Worker desktop auth job wires the qualification into CI', ()
     expect(gate).toContain('counters do not match the assertions it carries')
     // The artifact has to name the build it proved.
     expect(gate).toContain('no usable artifact digest')
+  })
+})
+
+describe('database applicability keeps the required gate fail-closed', () => {
+  test('selection uses the shallow event merge and unknown input keeps every proof', () => {
+    const changes = jobs.changes!
+    expect(changes.if).toBe('github.event.pull_request.draft == false')
+    const checkout = stepNamed(changes, 'Checkout the event merge for immutable change selection')
+    expect(checkout.with?.['fetch-depth']).toBe(2)
+    expect(checkout.with?.['persist-credentials']).toBe(false)
+    expect(stepNamed(changes, 'Select whether database proofs apply').run).toBe(
+      'node scripts/ci-lane-selection.mjs database'
+    )
+    for (const id of [
+      'disposable_postgres_proof',
+      'fresh_account_acceptance_proof',
+      'built_worker_desktop_auth_proof',
+    ]) {
+      expect(jobs[id]!.needs).toBe('changes')
+      expect(jobs[id]!.if).toContain("needs.changes.outputs.applicable == 'true'")
+    }
+  })
+
+  test('the actual gate accepts only a proven skip or three successful proofs', () => {
+    const gate = stepNamed(
+      jobs.disposable_postgres_gate!,
+      'Require the disposable proof to succeed'
+    )
+    const check = (changes: string, applicable: string, proofs: string[]) =>
+      spawnSync('bash', ['-c', gate.run ?? 'exit 99'], {
+        env: {
+          ...process.env,
+          CHANGES_RESULT: changes,
+          APPLICABLE: applicable,
+          PROOF_RESULT: proofs[0],
+          ACCEPTANCE_RESULT: proofs[1],
+          WORKER_RESULT: proofs[2],
+        },
+        encoding: 'utf8',
+      }).status
+    expect(check('success', 'false', ['skipped', 'skipped', 'skipped'])).toBe(0)
+    expect(check('success', 'true', ['success', 'success', 'success'])).toBe(0)
+    for (const state of ['failure', 'cancelled', 'skipped', '']) {
+      expect(check(state, 'false', ['skipped', 'skipped', 'skipped'])).not.toBe(0)
+      for (let index = 0; index < 3; index++) {
+        const proofs = ['success', 'success', 'success']
+        proofs[index] = state
+        expect(check('success', 'true', proofs)).not.toBe(0)
+      }
+    }
+    for (const applicable of ['', 'unknown']) {
+      expect(check('success', applicable, ['success', 'success', 'success'])).not.toBe(0)
+    }
+    expect(check('success', 'false', ['failure', 'skipped', 'skipped'])).not.toBe(0)
+    expect(gate.env?.CHANGES_RESULT).toBe('${{ needs.changes.result }}')
+    expect(gate.env?.APPLICABLE).toBe('${{ needs.changes.outputs.applicable }}')
   })
 })

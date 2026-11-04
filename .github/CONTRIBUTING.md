@@ -273,3 +273,37 @@ For an urgent production or security issue:
 CI bypasses are for documented infrastructure emergencies only and require a follow-up fix. Never use a bypass to hide a code or test failure.
 
 <!-- /code-foundry-managed: security-and-emergencies -->
+
+## Path-sensitive validation
+
+The visual, Host, and Desktop shell lanes select work using the immutable
+pull-request event. `scripts/ci-changed-paths.mjs` verifies that GitHub's
+synthetic merge has the event's exact base and head parents, then compares the
+base with the merge result. This avoids treating unrelated changes on `main`
+as changes in a behind-main pull request. Local complete checkouts without a
+synthetic merge use the unique merge base instead. Renames retain both paths,
+and any missing, invalid, ambiguous, or unreadable diff runs the full lane.
+
+Database Proof skips its three expensive proofs only for a positively
+identified prose-documentation-only change: root `README.md`, `CHANGELOG.md`,
+`LICENSE`, `NOTICE`, or Markdown under `docs/`. Structured specs, SQL fixtures,
+unknown paths, shared dependencies, selectors, and workflow changes still run
+all proofs. Because two proofs execute the exact PR head rather than the
+merge, database selection also includes the event's base-to-head differences.
+It deliberately runs on a behind-main head whose relevant content differs,
+even when merging would add only docs. `Prove Disposable PostgreSQL` retains
+its name and requires either
+a successful documentation-only selection with all proofs skipped, or all
+three proofs successful. A failed selector or an unexpected skip fails the
+gate. A skipped proof publishes no qualification receipt.
+
+Changes to this selection policy require the real-Git regression tests and the
+workflow gate tests:
+
+```sh
+bun test scripts/ci-changed-paths.test.ts scripts/ci-lane-selection.test.ts scripts/desktop-shell-changes.test.ts scripts/database-proof-workflow.test.ts
+```
+
+Keep these checks in addition to the repository-wide validation before marking
+a pull request ready. Changing shard counts requires a comparison of total
+runner time and elapsed time with the same complete test inventory.

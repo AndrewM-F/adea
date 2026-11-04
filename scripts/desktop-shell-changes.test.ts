@@ -69,6 +69,7 @@ function select(repository: Repository, eventName: 'pull_request' | 'push', even
       cwd: repository.directory,
       env: {
         ...process.env,
+        GITHUB_SHA: '',
         GITHUB_EVENT_NAME: eventName,
         GITHUB_EVENT_PATH: eventPath,
         GITHUB_OUTPUT: outputPath,
@@ -87,6 +88,19 @@ function pullRequest(base: string, head: string) {
 function push(before: string, after: string) {
   return { before, after }
 }
+
+test('a docs-only PR behind main does not inherit unrelated desktop changes', () => {
+  withRepository((repository) => {
+    const ancestor = repository.head()
+    repository.git('checkout', '-qb', 'topic')
+    repository.write('docs/note.md', 'Documentation only.\n')
+    const head = repository.commit('topic docs')
+    repository.git('checkout', '--detach', ancestor)
+    repository.write('apps/desktop/shell/src/main.ts', 'export const changed = true\n')
+    const base = repository.commit('unrelated main desktop change')
+    expect(select(repository, 'pull_request', pullRequest(base, head))).toBe('desktop=false')
+  })
+})
 
 // These integration cases spawn Git and selector processes against disposable repos.
 // Keep their deadline local so the other boundary tests retain their existing timeout.
@@ -113,6 +127,8 @@ test(
       ['apps/web/vite.desktop.config.ts', 'export default { build: { target: "desktop" } }\n'],
       ['bun.lock', 'lockfileVersion = 1\n'],
       ['.github/workflows/desktop-shell.yml', 'name: Desktop shell\n'],
+      ['scripts/ci-changed-paths.mjs', 'export const changed = true\n'],
+      ['scripts/ci-changed-paths.test.ts', 'test("changed", () => {})\n'],
       ['scripts/desktop-shell-changes.mjs', 'export const changed = true\n'],
       ['scripts/desktop-shell-changes.test.ts', 'test("changed", () => {})\n'],
       ['scripts/check-desktop-client-browser.mjs', 'export const changed = true\n'],

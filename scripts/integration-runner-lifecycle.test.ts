@@ -612,6 +612,9 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
   const bin = join(directory, 'bin')
   mkdirSync(scripts)
   mkdirSync(bin)
+  // Keep home-dependent runtime helpers isolated from the operator's configuration.
+  const home = join(directory, 'home')
+  mkdirSync(home)
   const calls = join(directory, 'calls')
   const ready = join(directory, 'ready')
   const fixtureLog = `import { appendFileSync, writeFileSync } from 'node:fs';
@@ -741,6 +744,7 @@ async function exerciseBun(signal?: 'SIGINT' | 'SIGTERM', failMigration = false)
     child = spawn(process.execPath, [join(scripts, 'test-integration.mjs')], {
       env: {
         PATH: bin,
+        HOME: home,
         FIXTURE_CALLS: calls,
         FIXTURE_READY: ready,
         FIXTURE_INTERRUPT: signal ? '1' : '',
@@ -828,6 +832,9 @@ async function exerciseRealLifecycle(
   const bin = join(directory, 'bin')
   mkdirSync(scripts)
   mkdirSync(bin)
+  // Keep home-dependent runtime helpers isolated from the operator's configuration.
+  const home = join(directory, 'home')
+  mkdirSync(home)
   const eventsPath = join(directory, 'events')
   const ready = join(directory, 'ready')
   const descendants = join(directory, 'descendants')
@@ -1040,6 +1047,7 @@ async function exerciseRealLifecycle(
     child = spawn(process.execPath, [join(scripts, 'test-integration.mjs')], {
       env: {
         PATH: bin,
+        HOME: home,
         FIXTURE_DIRECTORY: directory,
         FIXTURE_MODE: mode,
         FIXTURE_EXISTING_POSTGRES: String(databasePath === 'reused'),

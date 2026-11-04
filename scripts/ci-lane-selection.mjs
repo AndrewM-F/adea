@@ -1,5 +1,5 @@
 import { appendFileSync, readFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { pullRequestChangedPaths } from './ci-changed-paths.mjs'
 import { fileURLToPath } from 'node:url'
 
 // Selects what the path-sensitive pull-request lanes (the workspace visual lane and the Start host
@@ -24,6 +24,9 @@ const webInputs = [
 ]
 
 const lanes = {
+  // Only prose documentation is proven irrelevant. Unknown paths, structured
+  // specs, SQL, all product code, dependencies and workflow edits still run.
+  database: [],
   visual: [...webInputs, /^\.github\/workflows\/visual-lane\.yml$/],
   host: [
     ...webInputs,
@@ -48,11 +51,14 @@ const visualSuites = {
 // weights cannot affect a pixel result. Keep the broader scripts/ input rule
 // for every other script rather than hiding unknown script changes.
 const visualLaneNonInputs = new Set(['scripts/e2e-playwright.mjs'])
-const eventRefFetchTimeoutMs = 20_000
 
 export function selectLane(lane, paths) {
   const inputs = lanes[lane]
   if (!inputs) throw new Error(`Unknown lane: ${lane}`)
+  if (lane === 'database') {
+    const documentation = /^(?:README\.md|CHANGELOG\.md|LICENSE|NOTICE|docs\/.*\.md)$/
+    return { applicable: paths.some((path) => !documentation.test(path)) }
+  }
   const relevant = paths.filter(
     (path) =>
       inputs.some((pattern) => pattern.test(path)) &&
@@ -75,58 +81,6 @@ export function fullSelection(lane) {
     : { applicable: true }
 }
 
-function isFullGitSha(value) {
-  return typeof value === 'string' && /^[a-f0-9]{40}$/.test(value) && !/^0{40}$/.test(value)
-}
-
-function hasCommit(sha) {
-  try {
-    execFileSync('git', ['cat-file', '-e', `${sha}^{commit}`], {
-      stdio: 'ignore',
-    })
-    return true
-  } catch {
-    return false
-  }
-}
-
-function ensureEventCommitsAvailable(shas) {
-  const missing = [...new Set(shas)].filter((sha) => !hasCommit(sha))
-  if (!missing.length) return
-
-  // The change-detection checkout is intentionally shallow. Fetch only the
-  // validated immutable event object IDs that are absent; do not put event
-  // data into a shell command, and do not persist or request credentials. The
-  // public origin can serve these objects read-only; failure is handled by the
-  // caller's conservative full-suite fallback.
-  execFileSync('git', ['fetch', '--no-tags', '--depth=1', 'origin', ...missing], {
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-    stdio: 'ignore',
-    timeout: eventRefFetchTimeoutMs,
-  })
-  if (missing.some((sha) => !hasCommit(sha))) {
-    throw new Error('Could not resolve the exact pull request commits')
-  }
-}
-
-function changedPaths(event) {
-  const before = event.pull_request?.base?.sha
-  const after = event.pull_request?.head?.sha
-  if (!isFullGitSha(before) || !isFullGitSha(after)) {
-    throw new Error('Missing or invalid immutable event refs')
-  }
-  ensureEventCommitsAvailable([before, after])
-  // Compare the event's exact trees. Disabling rename detection keeps the removed path in the
-  // result when an input is renamed elsewhere.
-  return execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', before, after], {
-    encoding: 'utf8',
-    maxBuffer: 16 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'ignore'],
-  })
-    .split('\0')
-    .filter(Boolean)
-}
-
 function main() {
   const lane = process.argv[2]
   if (!lanes[lane])
@@ -135,7 +89,12 @@ function main() {
   if (process.env['GITHUB_EVENT_NAME'] === 'pull_request') {
     try {
       const event = JSON.parse(readFileSync(process.env['GITHUB_EVENT_PATH'], 'utf8'))
-      selection = selectLane(lane, changedPaths(event))
+      selection = selectLane(
+        lane,
+        pullRequestChangedPaths(event, process.env['GITHUB_SHA'], {
+          includeHead: lane === 'database',
+        })
+      )
     } catch {
       console.warn(`::warning::Change detection failed; running the full ${lane} lane.`)
     }

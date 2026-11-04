@@ -12,7 +12,8 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
 import {
   browserConditionLane,
   buildCertificationMap,
@@ -59,6 +60,14 @@ const ROOT_COMMIT = 'c'.repeat(40)
 const CONTRACT = 'pi-durable-2026-10'
 
 const sha256Of = (bytes) => createHash('sha256').update(bytes).digest('hex')
+
+function linkCertificationParser(directory: string) {
+  const require = createRequire(import.meta.url)
+  const parser = dirname(require.resolve('saxes/package.json'))
+  const modules = join(directory, 'node_modules')
+  mkdirSync(modules)
+  symlinkSync(parser, join(modules, 'saxes'), 'dir')
+}
 
 /** A checkout fake whose committed blobs are keyed `<sha>:<path>`. */
 function checkoutFake({ commits = [SHA], blobs = {} } = {}) {
@@ -1417,6 +1426,10 @@ describe('fail-closed certification boundaries', () => {
         'integration-inventory.mjs',
       ])
         writeFileSync(join(scratch, 'scripts', file), readFileSync(join(root, 'scripts', file)))
+      // The real CLI imports the lockfile-installed XML parser. Keep dependencies
+      // outside the committed proof tree while preserving the clean/dirty checks.
+      writeFileSync(join(scratch, '.gitignore'), 'node_modules\n')
+      linkCertificationParser(scratch)
       git('init', '-q', '-b', 'main')
       const commit = () => {
         git('add', '.')
@@ -1633,6 +1646,7 @@ test('a depth-one synthetic merge reports unavailable historical comparison with
       join(repo, 'docs/plans/m18-evidence-manifest.json'),
       readFileSync(join(root, 'docs/plans/m18-evidence-manifest.json'))
     )
+    writeFileSync(join(repo, '.gitignore'), 'node_modules\n')
     git('init', '-q', '-b', 'main')
     git('config', 'user.email', 'source@example.invalid')
     git('config', 'user.name', 'Source')
@@ -1652,6 +1666,7 @@ test('a depth-one synthetic merge reports unavailable historical comparison with
     })
     expect(clone.status, clone.stderr).toBe(0)
     expect(existsSync(join(shallow, '.git/shallow'))).toBe(true)
+    linkCertificationParser(shallow)
     for (const strict of [false, true]) {
       const result = spawnSync(
         'bun',

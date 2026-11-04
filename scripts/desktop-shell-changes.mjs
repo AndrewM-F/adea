@@ -1,5 +1,5 @@
 import { appendFileSync, readFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { pullRequestChangedPaths, pushChangedPaths } from './ci-changed-paths.mjs'
 
 const desktopPaths = [
   /^apps\/desktop\//,
@@ -15,48 +15,19 @@ const desktopPaths = [
   /^scripts\/check-desktop-client-browser\.mjs$/,
   /^scripts\/test-suite-boundary\.test\.ts$/,
   /^scripts\/desktop-shell-changes\.mjs$/,
+  /^scripts\/ci-changed-paths\.(mjs|test\.ts)$/,
   /^bun\.lock$/,
   /^\.github\/workflows\/desktop-shell\.yml$/,
 ]
-
-function isFullGitSha(value) {
-  return typeof value === 'string' && /^[a-f0-9]{40}$/.test(value) && !/^0{40}$/.test(value)
-}
-
-function changedPaths(eventName, event) {
-  let before
-  let after
-
-  if (eventName === 'pull_request') {
-    before = event.pull_request?.base?.sha
-    after = event.pull_request?.head?.sha
-  } else if (eventName === 'push') {
-    before = event.before
-    after = event.after
-  } else {
-    throw new Error('Unsupported event for desktop change selection')
-  }
-
-  if (!isFullGitSha(before) || !isFullGitSha(after)) {
-    throw new Error('Missing or invalid immutable event refs')
-  }
-
-  // Compare the event's exact trees. Disabling rename detection keeps the
-  // removed path in the result when a desktop input is renamed elsewhere.
-  return execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', before, after], {
-    encoding: 'utf8',
-    maxBuffer: 16 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'ignore'],
-  })
-    .split('\0')
-    .filter(Boolean)
-}
 
 let desktop = true
 
 try {
   const event = JSON.parse(readFileSync(process.env['GITHUB_EVENT_PATH'], 'utf8'))
-  const paths = changedPaths(process.env['GITHUB_EVENT_NAME'], event)
+  const eventName = process.env['GITHUB_EVENT_NAME']
+  if (eventName !== 'pull_request' && eventName !== 'push') throw new Error('Unsupported event')
+  const paths =
+    eventName === 'pull_request' ? pullRequestChangedPaths(event) : pushChangedPaths(event)
   desktop = paths.some((path) => desktopPaths.some((pattern) => pattern.test(path)))
 } catch {
   // A selector failure must not turn a required build into a successful skip.

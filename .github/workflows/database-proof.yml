@@ -7,7 +7,8 @@
 # authorizes at release time, never by a pull-request lane.
 #
 # The gate reports on every ready pull request, so the check never blocks an
-# unrelated pull request, and a draft pull request runs no job at all.
+# unrelated pull request. A proven prose-docs-only change skips the proofs;
+# unknown inputs or diff failures run all three. Draft pull requests run no job.
 
 name: Database Proof
 
@@ -28,10 +29,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Database changes
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      applicable: ${{ steps.select.outputs.applicable }}
+    steps:
+      - name: Checkout the event merge for immutable change selection
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Select whether database proofs apply
+        id: select
+        run: node scripts/ci-lane-selection.mjs database
+
   disposable_postgres_proof:
     name: Disposable PostgreSQL Proof
     # A draft pull request runs no job, so a draft update allocates no runner.
-    if: github.event.pull_request.draft == false
+    needs: changes
+    if: github.event.pull_request.draft == false && needs.changes.outputs.applicable == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -78,9 +99,10 @@ jobs:
   # handed, and it changes nothing in the lane.
   fresh_account_acceptance_proof:
     name: Fresh account acceptance proof
-    # A draft pull request allocates no runner and a ready one does: the same
-    # filter the disposable proof job uses.
-    if: github.event.pull_request.draft == false
+    # Drafts and proven prose-docs-only changes allocate no proof runner;
+    # every other ready change uses the same filter as the disposable proof.
+    needs: changes
+    if: github.event.pull_request.draft == false && needs.changes.outputs.applicable == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -209,9 +231,10 @@ jobs:
   # wiring for it, and it changes nothing in the qualification.
   built_worker_desktop_auth_proof:
     name: Built Worker desktop auth proof
-    # A draft pull request allocates no runner and a ready one does: the same
-    # filter the disposable proof job uses.
-    if: github.event.pull_request.draft == false
+    # Drafts and proven prose-docs-only changes allocate no proof runner;
+    # every other ready change uses the same filter as the disposable proof.
+    needs: changes
+    if: github.event.pull_request.draft == false && needs.changes.outputs.applicable == 'true'
     runs-on: ubuntu-latest
     # The qualification builds the web application itself, and its own build
     # budget is thirty minutes, so the job needs more room than that.
@@ -334,14 +357,18 @@ jobs:
           retention-days: 14
 
   disposable_postgres_gate:
-    # The same fail-closed shape as before: it passes only when the disposable
-    # proof succeeds, and a failed, cancelled, skipped or missing result fails
-    # it. The fresh-account acceptance proof and the built-Worker desktop auth
-    # proof are part of the same aggregate, so a run that failed or left its
-    # instance behind fails this gate too. Draft pull requests skip it.
+    # All applicable proofs must succeed; failed, cancelled, skipped or missing
+    # proof results fail the gate. Only a successful selector reporting a
+    # prose-docs-only change may skip all three proofs. A missing or invalid
+    # selection fails the gate, and draft pull requests skip it.
     name: Prove Disposable PostgreSQL
     needs:
-      [disposable_postgres_proof, fresh_account_acceptance_proof, built_worker_desktop_auth_proof]
+      [
+        changes,
+        disposable_postgres_proof,
+        fresh_account_acceptance_proof,
+        built_worker_desktop_auth_proof,
+      ]
     if: >-
       always() && github.event.pull_request.draft == false &&
       (github.event.action == 'synchronize' || github.event.action == 'ready_for_review')
@@ -350,10 +377,22 @@ jobs:
     steps:
       - name: Require the disposable proof to succeed
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          APPLICABLE: ${{ needs.changes.outputs.applicable }}
           PROOF_RESULT: ${{ needs.disposable_postgres_proof.result }}
           ACCEPTANCE_RESULT: ${{ needs.fresh_account_acceptance_proof.result }}
           WORKER_RESULT: ${{ needs.built_worker_desktop_auth_proof.result }}
         run: |
+          set -euo pipefail
+          test "$CHANGES_RESULT" = success
+          if [ "$APPLICABLE" = false ]; then
+            test "$PROOF_RESULT" = skipped
+            test "$ACCEPTANCE_RESULT" = skipped
+            test "$WORKER_RESULT" = skipped
+            echo 'PASS: only prose documentation changed; no database proof input changed.'
+            exit 0
+          fi
+          test "$APPLICABLE" = true
           echo "proof=$PROOF_RESULT"
           echo "acceptance=$ACCEPTANCE_RESULT"
           echo "worker=$WORKER_RESULT"

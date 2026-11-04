@@ -29,6 +29,8 @@ test('shared product code runs both pixel suites instead of one sampled suite', 
     'scripts/build-cloudflare.mjs',
     'scripts/e2e-run.mjs',
     'scripts/ci-lane-selection.mjs',
+    'scripts/ci-changed-paths.mjs',
+    'scripts/ci-changed-paths.test.ts',
     'bun.lock',
     'package.json',
     'playwright.config.ts',
@@ -140,7 +142,8 @@ function runSelector(
   directory: string,
   lane: string,
   eventName: string,
-  event: object
+  event: object,
+  mergeSha = ''
 ): { output: string; stdout: string } {
   const runner = mkdtempSync(join(tmpdir(), 'adea-lane-selection-event-'))
   const eventPath = join(runner, 'event.json')
@@ -153,6 +156,7 @@ function runSelector(
       encoding: 'utf8',
       env: {
         ...process.env,
+        GITHUB_SHA: mergeSha,
         GITHUB_EVENT_NAME: eventName,
         GITHUB_EVENT_PATH: eventPath,
         GITHUB_OUTPUT: outputPath,
@@ -167,6 +171,42 @@ function runSelector(
 
 const pullRequest = (base: string, head: string) => ({
   pull_request: { base: { sha: base }, head: { sha: head } },
+})
+
+test('a docs-only PR behind main does not inherit unrelated main product changes', () => {
+  withRepository((directory, git) => {
+    const ancestor = commit(directory, git, 'README.md')
+    git('checkout', '-qb', 'topic')
+    const head = commit(directory, git, 'docs/note.md')
+    git('checkout', '--detach', ancestor)
+    const base = commit(directory, git, 'packages/ui/src/styles/theme.css')
+    expect(runSelector(directory, 'visual', 'pull_request', pullRequest(base, head)).output).toBe(
+      'applicable=false\nworkspace=false\nchat=false'
+    )
+    expect(runSelector(directory, 'host', 'pull_request', pullRequest(base, head)).output).toBe(
+      'applicable=false'
+    )
+  })
+})
+
+test('database proofs skip only a positively identified documentation-only change', () => {
+  expect(selectLane('database', ['README.md', 'docs/guides/setup.md'])).toEqual({
+    applicable: false,
+  })
+  for (const path of [
+    'packages/db/src/schema/index.ts',
+    'packages/ui/src/styles/theme.css',
+    'apps/web/src/server/auth.ts',
+    'scripts/ci-lane-selection.mjs',
+    'scripts/ci-changed-paths.mjs',
+    '.github/workflows/database-proof.yml',
+    'bun.lock',
+    'docs/specs/runtime.json',
+    'docs/fixture.sql',
+    'unknown-new-input',
+  ]) {
+    expect(selectLane('database', ['README.md', path])).toEqual({ applicable: true })
+  }
 })
 
 test(
@@ -332,6 +372,7 @@ async function selectorEntry(
     if (simulateFetchTimeout && gitArgs?.[0] === 'fetch') {
       throw new Error('spawnSync git ETIMEDOUT')
     }
+    if (gitArgs?.[0] === 'merge-base') return 'a'.repeat(40)
     return diff
   }) as never)
   try {
@@ -366,17 +407,19 @@ test('instrumented selector binds its diff to exact immutable event refs and pre
     'packages/ui/name\nwith-newline.ts\0'
   )
   expect(result.output).toBe('applicable=true\nworkspace=true\nchat=true\n')
-  expect(result.gitCalls).toHaveLength(3)
+  expect(result.gitCalls).toHaveLength(4)
   expect(result.gitCalls[0]?.[0]).toBe('git')
   expect(result.gitCalls[0]?.[1]).toEqual(['cat-file', '-e', `${before}^{commit}`])
   expect(result.gitCalls[1]?.[1]).toEqual(['cat-file', '-e', `${after}^{commit}`])
-  expect(result.gitCalls[2]?.[1]).toEqual([
+  expect(result.gitCalls[2]?.[1]).toEqual(['merge-base', '--all', before, after])
+  expect(result.gitCalls[3]?.[1]).toEqual([
     'diff',
     '--no-renames',
     '--name-only',
     '-z',
     before,
     after,
+    '--',
   ])
   const decoy = await selectorEntry(
     'visual',
@@ -384,7 +427,7 @@ test('instrumented selector binds its diff to exact immutable event refs and pre
     'docs/note\npackages/ui/decoy.ts\0'
   )
   expect(decoy.output).toBe('applicable=false\nworkspace=false\nchat=false\n')
-  expect(decoy.gitCalls).toHaveLength(3)
+  expect(decoy.gitCalls).toHaveLength(4)
 })
 
 test('event commit fetch is bounded and non-interactive, with timeout falling back to all suites', async () => {
@@ -406,7 +449,7 @@ test('event commit fetch is bounded and non-interactive, with timeout falling ba
   expect(fetchArgs.slice(0, 5)).toEqual([
     'fetch',
     '--no-tags',
-    '--depth=1',
+    '--depth=2',
     'origin',
     'a'.repeat(40),
   ])
@@ -440,4 +483,17 @@ test('instrumented selector skips docs-only input and never guesses an invalid e
   expect(dispatched.output).toBe('applicable=true\n')
   expect(dispatched.gitCalls).toHaveLength(0)
   await expect(selectorEntry('unknown', {}, '')).rejects.toThrow('Usage:')
+})
+
+test('a mismatched synthetic merge makes every selector run its full lane', () => {
+  withRepository((directory, git) => {
+    const base = commit(directory, git, 'README.md')
+    const head = commit(directory, git, 'docs/note.md')
+    for (const lane of ['visual', 'host', 'database']) {
+      const result = runSelector(directory, lane, 'pull_request', pullRequest(base, head), head)
+      expect(result.output).toBe(
+        lane === 'visual' ? 'applicable=true\nworkspace=true\nchat=true' : 'applicable=true'
+      )
+    }
+  })
 })

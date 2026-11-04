@@ -497,6 +497,7 @@ describe('test suite boundaries', () => {
           name?: string
           needs?: string | string[]
           'timeout-minutes': number
+          permissions?: Record<string, string>
           strategy?: unknown
           steps: { name?: string; run?: string }[]
         }
@@ -514,17 +515,28 @@ describe('test suite boundaries', () => {
     // else: no hosted branch, no provider API and no secret. The fresh-account
     // acceptance job is a second disposable loopback proof: it provisions its
     // own instance and reaches no hosted database.
+    // The extra job only selects applicability with a read-only checkout;
+    // it is not another proof and must not provision a database.
+    const changes = databaseWorkflow.jobs.changes!
+    expect(changes.permissions).toEqual({ contents: 'read' })
+    expect(changes.strategy).toBeUndefined()
+    expect(changes['timeout-minutes']).toBe(5)
+    expect(changes.steps.flatMap((step) => (step.run ? [step.run] : []))).toEqual([
+      'node scripts/ci-lane-selection.mjs database',
+    ])
     expect(Object.keys(databaseWorkflow.jobs).toSorted()).toEqual([
       'built_worker_desktop_auth_proof',
+      'changes',
       'disposable_postgres_gate',
       'disposable_postgres_proof',
       'fresh_account_acceptance_proof',
     ])
     expect(databaseWorkflow.jobs.disposable_postgres_gate!.name).toBe('Prove Disposable PostgreSQL')
-    // The aggregate covers every disposable proof: the boundary proof, the
-    // fresh-account acceptance proof and the built-Worker desktop auth proof,
-    // which also prove a disposable loopback instance and nothing else.
+    // The aggregate covers selection and every disposable proof: the boundary
+    // proof, the fresh-account acceptance proof and the built-Worker desktop
+    // auth proof, which also prove a disposable loopback instance and nothing else.
     expect(databaseWorkflow.jobs.disposable_postgres_gate!.needs).toEqual([
+      'changes',
       'disposable_postgres_proof',
       'fresh_account_acceptance_proof',
       'built_worker_desktop_auth_proof',

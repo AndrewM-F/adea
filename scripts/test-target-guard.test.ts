@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -390,7 +391,7 @@ describe('lanes that load the guard', () => {
     )
   })
 
-  test('Playwright binds the dev Worker and Node fixtures to the same validated database', () => {
+  test('Playwright binds the dev Worker and Node fixtures to the same validated database', async () => {
     const binding = 'CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE'
     const authBinding = 'CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_AUTH_HYPERDRIVE'
     const scenarios = [
@@ -402,33 +403,39 @@ describe('lanes that load the guard', () => {
       },
       { env: {} },
     ]
-    for (const scenario of scenarios) {
-      const code = `
+    // Playwright needs a home directory; never expose the operator's configuration.
+    const home = await mkdtemp(join(tmpdir(), 'adea-target-guard-home-'))
+    try {
+      for (const scenario of scenarios) {
+        const code = `
         const { default: config } = await import(${JSON.stringify(join(root, 'playwright.config.ts'))});
         const env = config.webServer.env;
         console.log(JSON.stringify({ database: env.DATABASE_URL, hyperdrive: env[${JSON.stringify(binding)}], authHyperdrive: env[${JSON.stringify(authBinding)}] }));
       `
-      const result = spawnSync(process.execPath, ['--eval', code], {
-        cwd: root,
-        encoding: 'utf8',
-        env: { PATH: process.env.PATH, ...scenario.env, [binding]: local },
-        timeout: 10_000,
-      })
-      expect(result.status).toBe(0)
-      const targets = JSON.parse(result.stdout.trim()) as {
-        database: string
-        hyperdrive: string
-        authHyperdrive: string
+        const result = spawnSync(process.execPath, ['--eval', code], {
+          cwd: root,
+          encoding: 'utf8',
+          env: { PATH: process.env.PATH, HOME: home, ...scenario.env, [binding]: local },
+          timeout: 10_000,
+        })
+        expect(result.status).toBe(0)
+        const targets = JSON.parse(result.stdout.trim()) as {
+          database: string
+          hyperdrive: string
+          authHyperdrive: string
+        }
+        expect(targets.hyperdrive).toBe(targets.database)
+        if (scenario.env.AUTH_DATABASE_URL) {
+          expect(targets.authHyperdrive).toBe(scenario.env.AUTH_DATABASE_URL)
+          expect(targets.authHyperdrive).not.toBe(targets.database)
+        } else {
+          expect(new URL(targets.authHyperdrive).hostname).toBe('127.0.0.1')
+          expect(new URL(targets.authHyperdrive).username).toBe('auth_fixture')
+        }
+        expect(targets.database).toBe(scenario.env.DATABASE_URL ?? local + '?sslmode=disable')
       }
-      expect(targets.hyperdrive).toBe(targets.database)
-      if (scenario.env.AUTH_DATABASE_URL) {
-        expect(targets.authHyperdrive).toBe(scenario.env.AUTH_DATABASE_URL)
-        expect(targets.authHyperdrive).not.toBe(targets.database)
-      } else {
-        expect(new URL(targets.authHyperdrive).hostname).toBe('127.0.0.1')
-        expect(new URL(targets.authHyperdrive).username).toBe('auth_fixture')
-      }
-      expect(targets.database).toBe(scenario.env.DATABASE_URL ?? local + '?sslmode=disable')
+    } finally {
+      await rm(home, { recursive: true, force: true })
     }
     // Each scenario starts a Node process that loads the Playwright config, so
     // the case is slower than the default per-test ceiling on a loaded or

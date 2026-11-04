@@ -8,6 +8,8 @@ import { createRequire } from 'node:module'
 test('dedicated Worker builds for workerd and Wrangler and fails closed without bindings', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'sim-host-build-'))
   try {
+    const home = join(dir, 'home')
+    await mkdir(home)
     const outputDir = join(dir, 'dist-sim-host')
     await mkdir(outputDir)
     const build = Bun.spawnSync([process.execPath, 'scripts/build-sim-host.ts', outputDir], {
@@ -82,6 +84,8 @@ test('dedicated Worker builds for workerd and Wrangler and fails closed without 
         timeout: 30_000,
         env: {
           PATH: process.env.PATH ?? '',
+          // Wrangler must not read the operator's Cloudflare credentials or config.
+          HOME: home,
           CI: 'true',
           WRANGLER_LOG_PATH: dir,
           WRANGLER_WRITE_LOGS: 'false',
@@ -91,7 +95,7 @@ test('dedicated Worker builds for workerd and Wrangler and fails closed without 
       }
     )
     const wranglerOutput = `${wrangler.stdout.toString()}\n${wrangler.stderr.toString()}`
-    expect(wrangler.exitCode).toBe(0)
+    expect(wrangler.exitCode, wranglerOutput).toBe(0)
     expect(wranglerOutput).toContain('No bindings found.')
     expect(wranglerOutput).toContain('--dry-run: exiting now.')
   } finally {
