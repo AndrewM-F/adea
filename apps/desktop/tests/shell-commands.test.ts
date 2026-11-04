@@ -280,6 +280,40 @@ describe('desktop shell command surface', () => {
     }
   })
 
+  test('default_editor_* lists installed editors, keeps one choice and refuses an unknown id', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      let installed = [
+        { id: 'vscode', label: 'Visual Studio Code' },
+        { id: 'zed', label: 'Zed' },
+      ]
+      const invoke = createCommandSurface(dataDir, { externalEditors: () => installed })
+      expect(await invoke('default_editor_get')).toEqual({
+        ok: true,
+        value: { installed, selected: null },
+      })
+      expect(await invoke('default_editor_set', { id: 'zed' })).toEqual({
+        ok: true,
+        value: { installed, selected: 'zed' },
+      })
+      // Not installed, not a string, or a path: nothing is stored and the choice stands.
+      for (const id of ['cursor', '../../bin/sh', 7, undefined])
+        expect(await invoke('default_editor_set', { id })).toMatchObject({ ok: false })
+      expect(await invoke('default_editor_get')).toMatchObject({ value: { selected: 'zed' } })
+      // An editor that was uninstalled reads as no choice, and the choice returns with the app.
+      const zed = installed[1]!
+      installed = [installed[0]!]
+      expect(await invoke('default_editor_get')).toMatchObject({ value: { selected: null } })
+      installed = [...installed, zed]
+      expect(await invoke('default_editor_get')).toMatchObject({ value: { selected: 'zed' } })
+      expect(await invoke('default_editor_set', { id: null })).toMatchObject({
+        value: { selected: null },
+      })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
   test('login_item_* answers unsupported without a shell login item and validates the change', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
     try {

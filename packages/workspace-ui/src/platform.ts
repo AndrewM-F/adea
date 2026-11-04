@@ -417,6 +417,11 @@ export type WorkspacePlatformServices = Readonly<{
    * it cannot register one (a development build, or a platform without it).
    */
   loginItem?: LoginItemService
+  /**
+   * Desktop-only choice of the code editor a worktree opens in; omitted on the web, which cannot
+   * open a folder on the machine.
+   */
+  defaultEditor?: DefaultEditorService
   client?: AgentHqApiClient
   capabilities?: CapabilityProvider
   /** Workspace connections; omitted where no Dev Runtime exists (web). */
@@ -515,6 +520,18 @@ export type SyncedBridge = Readonly<{
   open(id: string): Promise<SyncedBridgeContent>
   /** The whole item, for saving. */
   download(id: string): Promise<Readonly<{ bytes: string }>>
+}>
+
+/** The code editors found on this machine and the one the person chose, if any. */
+export type DefaultEditorState = Readonly<{
+  installed: readonly Readonly<{ id: string; label: string }>[]
+  selected: string | null
+}>
+
+export type DefaultEditorService = Readonly<{
+  get(): Promise<DefaultEditorState>
+  /** Chooses an installed editor, or none with null; resolves the state after the change. */
+  set(id: string | null): Promise<DefaultEditorState>
 }>
 
 /** Whether the desktop app opens when the person logs in to this computer. */

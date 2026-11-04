@@ -39,6 +39,7 @@ import { desktopCortanaAddOn } from '../lib/desktop-cortana-add-on'
 import { useDesktopCortanaMemoryProposals } from '../lib/desktop-cortana-memory-proposals'
 import { desktopMemoryService } from '../lib/desktop-memory'
 import { desktopRelayApprovals, desktopSpendAlert } from '../lib/desktop-relay-approvals'
+import { desktopDefaultEditorService } from '../lib/desktop-default-editor'
 import {
   desktopAppIconService,
   desktopLoginItemService,
@@ -687,6 +688,7 @@ function DesktopWorkspace(props: {
     app: { name: 'Adea', platform: 'desktop', version: props.appVersion },
     appIcon: desktopAppIconService,
     loginItem: desktopLoginItemService,
+    defaultEditor: desktopDefaultEditorService,
     capabilities: desktopCapabilityProvider,
     client: props.client,
     connections,

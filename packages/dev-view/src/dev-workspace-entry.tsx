@@ -186,6 +186,8 @@ export type DevWorkspaceEntryProps = Readonly<{
    * the host has one; the typed path input remains the fallback.
    */
   pickFolder?: () => Promise<string | null | undefined>
+  /** The person's chosen code editor on this machine; see `DevWorkspaceSidebarProps.openInEditor`. */
+  openInEditor?: () => Readonly<{ id: string; label: string }> | undefined
   /**
    * The host's chat surface for one session: the same RuntimeSession's
    * structured transcript, composer and lead handoff. It replaces the
@@ -1297,6 +1299,7 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
             />
           }
           pickFolder={props.pickFolder}
+          openInEditor={props.openInEditor}
           onSelectSession={selectSession}
           selectedLocationId={selectedLocation()?.leafId}
           onSelectLocation={setSelectedLocation}

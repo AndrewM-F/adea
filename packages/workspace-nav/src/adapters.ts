@@ -15,6 +15,8 @@ export type NavMenuItemId =
   | 'copy-link'
   | 'copy-path'
   | 'open-in-finder'
+  /** Dev: open the worktree in the person's chosen code editor (the host supplies the label). */
+  | 'open-in-editor'
   | 'switch-branch'
   /** Dev: bind a local repository to a project that has none on this device. */
   | 'add-repository'

@@ -128,6 +128,7 @@ import type { WorkspaceSearch } from '../start/routes/__root'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import { bindDesktopChatPresentation } from '../lib/desktop-chat-presentation'
 import { isDesktopRuntime, openExternalUrl, pickDesktopFolder } from '../lib/desktop-bridge'
+import { defaultEditorChoice, desktopDefaultEditorService } from '../lib/desktop-default-editor'
 import { adeaFeedbackUrl } from '../lib/feedback'
 import lazyComponent from './lazy-component'
 import { workspaceHelpLinks, workspaceHelpShortcuts } from './workspace-help'
@@ -182,6 +183,7 @@ const DevWorkspace = lazyComponent(
           onBreadcrumbChange?: (crumb: DevBreadcrumbSelection | undefined) => void
           workspaceNav?: DevWorkspaceNavHost
           pickFolder?: () => Promise<string | null | undefined>
+          openInEditor?: () => Readonly<{ id: string; label: string }> | undefined
           sessionChat?: DevSessionChatSlots
         }) => {
           const unavailable =
@@ -227,6 +229,7 @@ const DevWorkspace = lazyComponent(
               onBreadcrumbChange={entryProps.onBreadcrumbChange}
               workspaceNav={entryProps.workspaceNav}
               pickFolder={entryProps.pickFolder}
+              openInEditor={entryProps.openInEditor}
               renderSessionChat={entryProps.sessionChat?.renderSessionChat}
               renderFirstRun={entryProps.sessionChat?.renderFirstRun}
             />
@@ -635,6 +638,12 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // only on the desktop runtime; on web the typed path input stays the sole
   // way in.
   const pickFolder = isDesktopRuntime() ? () => pickDesktopFolder() : undefined
+  // The worktree menu's "Open in <editor>" exists only on the desktop, where the shell can open a
+  // folder; the choice itself is made in Settings.
+  const openInEditor = isDesktopRuntime() ? defaultEditorChoice : undefined
+  onMount(() => {
+    if (isDesktopRuntime()) void desktopDefaultEditorService.get().catch(() => undefined)
+  })
   const [sidebarActionMount, setSidebarActionMount] = createSignal<HTMLDivElement>()
   const [toolbarMount, setToolbarMount] = createSignal<HTMLDivElement>()
   // The Agent shell reports its bootstrap fallback: while it renders the
@@ -1850,6 +1859,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
                                       onBreadcrumbChange={setDevBreadcrumb}
                                       workspaceNav={devNavHost}
                                       pickFolder={pickFolder}
+                                      openInEditor={openInEditor}
                                       sessionChat={props.devSessionChat}
                                     />
                                   }

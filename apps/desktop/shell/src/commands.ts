@@ -21,6 +21,7 @@ import {
   type DesktopAuthKeychainPort,
 } from './desktop-auth-store'
 import { isAppIconVariant, type AppIconVariant } from './app-icon'
+import { installedExternalEditors, type ExternalEditor } from './external-editors'
 import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
@@ -274,6 +275,11 @@ export function createCommandSurface(
      */
     loginItem?: LoginItem
     /**
+     * The editors this machine can open a worktree in (`default_editor_*`, external-editors.ts).
+     * Defaults to the apps found in `/Applications`; tests inject a list.
+     */
+    externalEditors?: () => readonly ExternalEditor[]
+    /**
      * Settings › Device sync (`device_sync_*`, device-sync-settings.ts). Absent, every
      * `device_sync_*` command refuses with `device_sync_unavailable`.
      */
@@ -359,6 +365,23 @@ export function createCommandSurface(
     return Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')
   }
 
+  const editorsInstalled = (): readonly ExternalEditor[] =>
+    (options?.externalEditors ?? installedExternalEditors)()
+  /** The installed editors and the chosen one; a choice that is no longer installed reads as none. */
+  function defaultEditorReply(): {
+    installed: readonly ExternalEditor[]
+    selected: string | null
+  } {
+    const installed = editorsInstalled()
+    const stored = (readJson('default-editor.json') as { id?: unknown } | null)?.id
+    return {
+      installed,
+      selected:
+        typeof stored === 'string' && installed.some((editor) => editor.id === stored)
+          ? stored
+          : null,
+    }
+  }
   function readJson(name: string): unknown {
     try {
       return JSON.parse(readFileSync(join(stateDir, name), 'utf8'))
@@ -550,6 +573,15 @@ export function createCommandSurface(
       return Promise.resolve(options?.setAppIcon?.(variant)).then((applied) => ({
         applied: applied ?? false,
       }))
+    },
+    default_editor_get: () => defaultEditorReply(),
+    default_editor_set: (args) => {
+      const id = args?.id
+      if (id !== null && typeof id !== 'string') throw new Error('invalid editor')
+      if (id !== null && !editorsInstalled().some((editor) => editor.id === id))
+        throw new Error('editor_unavailable')
+      writeJson('default-editor.json', { id })
+      return defaultEditorReply()
     },
     login_item_status: () => options?.loginItem?.status() ?? { supported: false, enabled: false },
     login_item_set: (args) => {

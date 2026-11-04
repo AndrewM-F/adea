@@ -59,6 +59,11 @@ import type {
   SearchMatch,
 } from '../../../../../../packages/types/src/dev-runtime'
 import { devOperationDecoders } from '../../../../../../packages/types/src/dev-runtime'
+import {
+  externalEditorBundle,
+  installedExternalEditors,
+  openInEditorArgv,
+} from '../../external-editors'
 import type { ChannelAuthority } from '../channel/authority'
 import type { FileIdentityValue } from '../worktrees/identity'
 
@@ -1716,7 +1721,7 @@ export function registerFilesRuntime(input: FilesRegistrarInput): {
       proveContainment(canonicalRoot, absolute)
       assertExpectedIdentity(absolute, body.expectedIdentity as FileIdentity)
       const applicationId = typeof body.applicationId === 'string' ? body.applicationId : undefined
-      const installed = input.openApplications?.() ?? []
+      const installed = (input.openApplications ?? installedExternalEditors)()
       if (applicationId !== undefined && !installed.some((entry) => entry.id === applicationId))
         throw devError(
           'not_found',
@@ -2074,22 +2079,34 @@ type OpenHandoff = Readonly<{
  *  platform opener cannot address a line, so it reports no position. */
 function defaultOpenPath(
   absolutePath: string,
-  _target?: Readonly<{ applicationId?: string; column?: number; line?: number }>
+  target?: Readonly<{ applicationId?: string; column?: number; line?: number }>
 ): Promise<string | OpenHandoff | undefined> {
   if (process.platform !== 'darwin')
     return Promise.reject(
       devError('unavailable', 'no external-open handoff is wired for this platform')
     )
+  // A named editor opens through its own bundle; the id was already checked against the installed
+  // list, so a miss here means it vanished since.
+  const bundle =
+    target?.applicationId === undefined ? undefined : externalEditorBundle(target.applicationId)
+  if (target?.applicationId !== undefined && !bundle)
+    return Promise.reject(devError('unavailable', 'that editor is no longer installed'))
+  const label = installedExternalEditors().find(
+    (entry) => entry.id === target?.applicationId
+  )?.label
   try {
-    const proc = Bun.spawnSync(['open', absolutePath], {
-      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' },
-      stdout: 'ignore',
-      stderr: 'ignore',
-      timeout: 10_000,
-    })
+    const proc = Bun.spawnSync(
+      bundle ? [...openInEditorArgv(bundle, absolutePath)] : ['open', absolutePath],
+      {
+        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', LC_ALL: 'C' },
+        stdout: 'ignore',
+        stderr: 'ignore',
+        timeout: 10_000,
+      }
+    )
     if (proc.exitCode !== 0)
       return Promise.reject(devError('unavailable', 'the external-open handoff failed'))
-    return Promise.resolve(undefined)
+    return Promise.resolve(label)
   } catch {
     return Promise.reject(devError('unavailable', 'the external-open handoff failed'))
   }

@@ -183,11 +183,15 @@ export function commitWorktreeCleanup(
   })
 }
 
-/** Reveal a worktree's root in the system file manager (`dev.files.openExternal`). */
+/**
+ * Open a worktree's root outside the app (`dev.files.openExternal`): in the system file manager, or
+ * in the editor named by `applicationId`.
+ */
 export function openWorktreeExternally(
   runtime: Execute,
   scope: Scope,
-  record: DevNavWorktreeRecord
+  record: DevNavWorktreeRecord,
+  applicationId?: string
 ): Promise<DevNavActionResult<unknown>> {
   if (!record.rootIdentity)
     return Promise.resolve({ ok: false, message: 'This worktree has no verified root yet.' })
@@ -197,6 +201,7 @@ export function openWorktreeExternally(
       worktreeId: record.id,
       path: { worktreeId: record.id, rootIdentity: record.rootIdentity, relativePath: '' },
       expectedIdentity: record.rootIdentity,
+      ...(applicationId !== undefined ? { applicationId } : {}),
     },
     resource: worktreeResource(record, 'workspace_root'),
   })

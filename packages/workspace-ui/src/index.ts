@@ -72,6 +72,8 @@ export type {
   CapabilityState,
   CapabilityStatus,
   DeviceSyncService,
+  DefaultEditorService,
+  DefaultEditorState,
   LoginItemService,
   LoginItemStatus,
   DeviceSyncState,

@@ -221,7 +221,8 @@ describe('Dev sidebar runtime mutations', () => {
     await renameWorktree(service, scope, record, 'New title')
     await archiveWorktree(service, scope, record)
     await openWorktreeExternally(service, scope, record)
-    const [rename, archive, open] = service.commands
+    await openWorktreeExternally(service, scope, record, 'cursor')
+    const [rename, archive, open, openInEditor] = service.commands
     expect(rename!.body).toEqual({ worktreeId: 'wt-1', expectedVersion: 7, title: 'New title' })
     expect(rename!.resource).toEqual({ kind: 'worktree', id: 'wt-1', generation: 4 })
     expect(archive!.body).toEqual({ worktreeId: 'wt-1', expectedGeneration: 4 })
@@ -232,6 +233,9 @@ describe('Dev sidebar runtime mutations', () => {
       path: { worktreeId: 'wt-1', relativePath: '' },
       expectedIdentity: record.rootIdentity,
     })
+    expect(open!.body).not.toHaveProperty('applicationId')
+    // A chosen editor travels as the application the shell checks against what it found installed.
+    expect(openInEditor!.body).toMatchObject({ worktreeId: 'wt-1', applicationId: 'cursor' })
   })
 
   test('delete plans first, words every step, and commits the reviewed plan', async () => {
