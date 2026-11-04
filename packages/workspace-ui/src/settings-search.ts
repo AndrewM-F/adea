@@ -94,6 +94,9 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   'input-notifications': [
     ['Composer', ['message box', 'chat input']],
     ['Send messages with', ['enter', 'ctrl enter', 'cmd enter', 'newline', 'send key', 'return']],
+    ['Files editor', ['editor', 'code editor', 'files']],
+    ['Word wrap', ['wrap', 'long lines', 'soft wrap', 'editor']],
+    ['Autosave', ['auto save', 'save automatically', 'editor', 'files']],
     ['Composer dictation', ['microphone', 'voice', 'speech', 'dictate', 'speech to text']],
     ['Dictation language', ['voice language', 'speech language']],
     [

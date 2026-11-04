@@ -37,14 +37,20 @@ export type MirrorOptions = Readonly<{
   editable: boolean
   onDocChanged(edited: boolean): void
   onSave(): void
+  /** Wrap long lines instead of scrolling sideways. Defaults to off. */
+  lineWrapping?: boolean
+  /** The editor lost focus. */
+  onBlur?(): void
 }>
 
 export type MirrorHandle = Readonly<{
   getText(): string
   setEditable(editable: boolean): void
+  setLineWrapping(wrapping: boolean): void
   destroy(): void
 }>
 
+const wrapCompartment = new Compartment()
 const languageCompartment = new Compartment()
 const editableCompartment = new Compartment()
 
@@ -138,6 +144,11 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
   const markEdited = EditorView.updateListener.of((update) => {
     if (update.docChanged) options.onDocChanged(true)
   })
+  const reportBlur = EditorView.domEventHandlers({
+    blur: () => {
+      options.onBlur?.()
+    },
+  })
   const saveKeymap = keymap.of([
     {
       key: 'Mod-s',
@@ -162,6 +173,8 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
       history(),
       languageCompartment.of([]),
       editableCompartment.of(EditorView.editable.of(options.editable)),
+      wrapCompartment.of(options.lineWrapping ? EditorView.lineWrapping : []),
+      reportBlur,
       saveKeymap,
       keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap, indentWithTab]),
       markEdited,
@@ -173,6 +186,11 @@ export function createMirror(options: MirrorOptions): MirrorHandle {
     setEditable: (editable: boolean) => {
       view.dispatch({
         effects: editableCompartment.reconfigure(EditorView.editable.of(editable)),
+      })
+    },
+    setLineWrapping: (wrapping: boolean) => {
+      view.dispatch({
+        effects: wrapCompartment.reconfigure(wrapping ? EditorView.lineWrapping : []),
       })
     },
     destroy: () => view.destroy(),

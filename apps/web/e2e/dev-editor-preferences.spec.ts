@@ -1,0 +1,136 @@
+import { expect, test, type Page } from '@playwright/test'
+import { resolve } from 'node:path'
+
+// The Files editor with its two Settings choices, through the real editor over an in-memory file:
+// word wrap follows the switch while the file is open, and autosave writes after a pause or when
+// focus leaves, never over a file that changed on disk.
+test.use({ headless: true })
+
+const PATH = '/__dev-editor'
+const PREFERENCES_KEY = 'adea:files-editor:v1'
+
+type Harness = Window & {
+  devEditorHarness: {
+    report(): { text: string; writes: string[] }
+    changeOnDisk(next: string): void
+  }
+}
+
+async function mountEditor(page: Page, preferences?: object) {
+  await page.addInitScript(
+    ([key, value]) => {
+      if (value) localStorage.setItem(key as string, value as string)
+    },
+    [PREFERENCES_KEY, preferences ? JSON.stringify(preferences) : '']
+  )
+  await page.route('**' + PATH + '**', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Editor</title></head><body><div id="harness-root"></div></body></html>',
+    })
+  )
+  await page.goto(PATH)
+  await page.addScriptTag({
+    type: 'module',
+    content: `import '/@fs${resolve(process.cwd(), 'apps/web/e2e/helpers/dev-editor-harness-app.tsx')}'`,
+  })
+  const editor = page.getByRole('region', { name: 'Editor: notes.txt' })
+  await expect(editor.locator('.cm-content')).toBeVisible()
+  return editor
+}
+
+const report = (page: Page) =>
+  page.evaluate(() => (window as unknown as Harness).devEditorHarness.report())
+
+async function typeAtEnd(page: Page, editor: ReturnType<Page['getByRole']>, text: string) {
+  await editor.locator('.cm-content').click()
+  await page.keyboard.press('ControlOrMeta+End')
+  await page.keyboard.type(text)
+}
+
+const lineHeight = (editor: ReturnType<Page['getByRole']>) =>
+  editor
+    .locator('.cm-line')
+    .first()
+    .evaluate((line) => line.getBoundingClientRect().height)
+
+test('with word wrap saved, a long line wraps onto several rows', async ({ page }) => {
+  const editor = await mountEditor(page, { wordWrap: true, autosave: 'off' })
+  await expect(editor.locator('.cm-lineWrapping')).toHaveCount(1)
+  const wrapped = await lineHeight(editor)
+  expect(wrapped).toBeGreaterThan(40)
+})
+
+test('the switch in Settings reaches an open editor without a reload', async ({ page }) => {
+  const editor = await mountEditor(page)
+  await expect(editor.locator('.cm-lineWrapping')).toHaveCount(0)
+  await page.evaluate(async () => {
+    const module =
+      await import('/@fs/home/user/adea/packages/dev-view/src/editor/editor-preferences.ts')
+    module.setEditorPreferences({ wordWrap: true })
+  })
+  await expect(editor.locator('.cm-lineWrapping')).toHaveCount(1)
+  await page.evaluate(async () => {
+    const module =
+      await import('/@fs/home/user/adea/packages/dev-view/src/editor/editor-preferences.ts')
+    module.setEditorPreferences({ wordWrap: false })
+  })
+  await expect(editor.locator('.cm-lineWrapping')).toHaveCount(0)
+})
+
+test('autosave off keeps the file as edited until Save', async ({ page }) => {
+  const editor = await mountEditor(page)
+  await typeAtEnd(page, editor, 'typed')
+  await expect(editor.locator('.dev-files__badge')).toBeVisible()
+  await page.waitForTimeout(1600)
+  expect((await report(page)).writes).toHaveLength(0)
+  await editor.getByRole('button', { name: 'Save file' }).click()
+  await expect.poll(async () => (await report(page)).writes.length).toBe(1)
+})
+
+test('autosave after a pause writes the file once typing stops', async ({ page }) => {
+  const editor = await mountEditor(page, { wordWrap: false, autosave: 'delay' })
+  await typeAtEnd(page, editor, 'one')
+  await expect(editor.locator('.dev-files__badge')).toBeVisible()
+  await expect(editor.locator('.dev-files__badge')).toHaveCount(0, { timeout: 5000 })
+  const { text, writes } = await report(page)
+  expect(writes).toHaveLength(1)
+  expect(text).toContain('second lineone\n')
+})
+
+test('autosave when focus leaves writes on blur only', async ({ page }) => {
+  const editor = await mountEditor(page, { wordWrap: false, autosave: 'blur' })
+  await typeAtEnd(page, editor, 'blur')
+  await page.waitForTimeout(1600)
+  expect((await report(page)).writes).toHaveLength(0)
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+  await expect.poll(async () => (await report(page)).writes.length).toBe(1)
+  await expect(editor.locator('.dev-files__badge')).toHaveCount(0)
+})
+
+test('autosave never overwrites a file that changed on disk: it stops at the conflict', async ({
+  page,
+}) => {
+  const editor = await mountEditor(page, { wordWrap: false, autosave: 'delay' })
+  await page.evaluate(() =>
+    (window as unknown as Harness).devEditorHarness.changeOnDisk('changed elsewhere\n')
+  )
+  await typeAtEnd(page, editor, 'mine')
+  await expect(editor.getByRole('alert')).toBeVisible({ timeout: 5000 })
+  await page.waitForTimeout(2500)
+  const { text, writes } = await report(page)
+  expect(writes).toHaveLength(0)
+  expect(text).toBe('changed elsewhere\n')
+  // It asks the person instead of trying again.
+  await expect(editor.getByRole('button', { name: 'Overwrite' })).toBeVisible()
+})
+
+test('keeps typing made while a save is running as an edit', async ({ page }) => {
+  const editor = await mountEditor(page, { wordWrap: false, autosave: 'delay' })
+  await typeAtEnd(page, editor, 'first')
+  await expect.poll(async () => (await report(page)).writes.length).toBe(1)
+  await page.keyboard.type(' second')
+  await expect(editor.locator('.dev-files__badge')).toBeVisible()
+  await expect.poll(async () => (await report(page)).writes.length).toBe(2)
+  expect((await report(page)).text).toContain('first second')
+})

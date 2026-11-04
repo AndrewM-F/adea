@@ -10,6 +10,12 @@ import { cn } from '@adea-ai/app-ui/lib/utils'
 import { RefreshCw, Save } from 'lucide-solid'
 import { For, Show, onCleanup, onMount, createSignal, type JSX } from 'solid-js'
 
+import { createAutosave, type AutosaveController } from './editor-autosave'
+import {
+  AUTOSAVE_DELAY_MS,
+  editorPreferences,
+  subscribeEditorPreferences,
+} from './editor-preferences'
 import { executeOperation, type WorktreeContext } from '../files/worktree-context'
 import type { DevRuntimeService } from '../platform'
 import {
@@ -46,6 +52,7 @@ export type CodeEditorProps = Readonly<{
 type MirrorHandle = {
   getText(): string
   setEditable(editable: boolean): void
+  setLineWrapping(wrapping: boolean): void
   destroy(): void
 }
 
@@ -83,11 +90,27 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
   const [status, setStatus] = createSignal<'loading' | 'ready' | 'failed'>('loading')
   const [previewText, setPreviewText] = createSignal<string | undefined>()
 
+  // Autosave follows the Settings choice live; it never writes a file with nothing to save, one in
+  // a conflict (that needs the person's choice), or one that is read-only.
+  const autosave: AutosaveController = createAutosave({
+    mode: editorPreferences().autosave,
+    delayMs: AUTOSAVE_DELAY_MS,
+    canSave: () => dirty() && !cas().conflict && !readOnlyReason() && mirror() !== undefined,
+    save: () => save(),
+  })
+
   onMount(() => {
     void load()
+    const stopPreferences = subscribeEditorPreferences(() => {
+      const preferences = editorPreferences()
+      mirror()?.setLineWrapping(preferences.wordWrap)
+      autosave.setMode(preferences.autosave)
+    })
+    onCleanup(stopPreferences)
   })
 
   onCleanup(() => {
+    autosave.dispose()
     mirror()?.destroy()
   })
 
@@ -148,8 +171,13 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         parent: container,
         initialText: parsed.text,
         editable: true,
-        onDocChanged: (edited) => setDirty(edited),
+        onDocChanged: (edited) => {
+          setDirty(edited)
+          autosave.edited()
+        },
         onSave: () => void save(),
+        lineWrapping: editorPreferences().wordWrap,
+        onBlur: () => autosave.blurred(),
       })
       setMirror(handle)
     } catch (reply) {
@@ -209,7 +237,8 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
     const handle = mirror()
     const scope = props.runtime.preferenceScope?.()
     if (!currentDocument || !handle || !scope) return
-    const content = documentToBytes(currentDocument, handle.getText(), 'preserve')
+    const text = handle.getText()
+    const content = documentToBytes(currentDocument, text, 'preserve')
     try {
       let savedIdentity: FileIdentity | undefined
       if (content.byteLength > CONTROL_INLINE_MAX && streamTransportOf(props.runtime)) {
@@ -218,7 +247,8 @@ export function CodeEditor(props: CodeEditorProps): JSX.Element {
         savedIdentity = await controlSave(content)
       }
       setCas((current) => editorCasAfterSave(current, { kind: 'saved' }, savedIdentity))
-      setDirty(false)
+      // Typing during the write leaves the file edited: only a still-matching text is clean.
+      setDirty(mirror()?.getText() !== text)
       setNotice(undefined)
     } catch (reply) {
       const decision = classifySaveReply(reply)

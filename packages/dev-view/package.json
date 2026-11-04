@@ -150,6 +150,13 @@
       "development": "./src/resources/resources-sheet.tsx",
       "import": "./dist/resources/resources-sheet.js"
     },
+    "./editor-preferences": {
+      "types": "./dist/editor/editor-preferences.d.ts",
+      "solid": "./src/editor/editor-preferences.ts",
+      "development": "./src/editor/editor-preferences.ts",
+      "import": "./dist/editor/editor-preferences.js",
+      "default": "./dist/editor/editor-preferences.js"
+    },
     "./shortcuts": {
       "types": "./dist/shortcuts.d.ts",
       "solid": "./src/shortcuts.ts",

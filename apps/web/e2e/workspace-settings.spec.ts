@@ -150,6 +150,30 @@ test('a rejected microphone permission check stays recoverable and retries', asy
   expect(errors).toEqual([])
 })
 
+test('Files editor choices are kept on this device and cleared when back at the defaults', async ({
+  page,
+}) => {
+  const errors = await openSettingsHarness(page)
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  const panel = settingsPanel(page, 'Input & notifications')
+  const wrap = panel.getByRole('switch', { name: 'Word wrap' })
+  await expect(wrap).not.toBeChecked()
+  await wrap.press('Space')
+  await expect(wrap).toBeChecked()
+  await panel.getByRole('combobox', { name: 'Autosave' }).selectOption('delay')
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('adea:files-editor:v1')))
+    .toBe(JSON.stringify({ wordWrap: true, autosave: 'delay' }))
+  // Back to the defaults leaves nothing stored.
+  await wrap.press('Space')
+  await panel.getByRole('combobox', { name: 'Autosave' }).selectOption('off')
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('adea:files-editor:v1')))
+    .toBeNull()
+  expect(await dialog.getByRole('tab', { name: 'Input & notifications' }).count()).toBe(1)
+  expect(errors).toEqual([])
+})
+
 test('Device sync on the web is a read-only note that sync runs in the desktop app', async ({
   page,
 }) => {

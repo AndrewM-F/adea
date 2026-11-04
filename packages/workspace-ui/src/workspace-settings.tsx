@@ -31,6 +31,7 @@ import {
   workspaceScopedSettingsSections,
   type SettingsSection,
 } from './settings-section'
+import { FilesEditorSettings } from './files-editor-settings'
 import { WorkspaceSettingsSectionBody } from './workspace-settings-panels'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -420,6 +421,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         <Section title="Composer">
           <ComposerSendKeySetting />
         </Section>
+        <FilesEditorSettings />
         <Section title="Dictation">
           <SettingsRow
             label="Composer dictation"
