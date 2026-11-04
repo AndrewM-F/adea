@@ -195,6 +195,13 @@
       "import": "./dist/lead-model-ranking.js",
       "default": "./dist/lead-model-ranking.js"
     },
+    "./composer-send-key": {
+      "types": "./dist/composer-send-key.d.ts",
+      "solid": "./src/composer-send-key.ts",
+      "development": "./src/composer-send-key.ts",
+      "import": "./dist/composer-send-key.js",
+      "default": "./dist/composer-send-key.js"
+    },
     "./rail-preferences": {
       "types": "./dist/rail-preferences.d.ts",
       "solid": "./src/rail-preferences.ts",

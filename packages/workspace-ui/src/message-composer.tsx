@@ -1,6 +1,8 @@
 import type { AgentSummary, ArtifactSummary, ConversationParticipantRef } from '@adea-ai/types'
 import { AtSign, Check, Mic, MicOff } from 'lucide-solid'
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
+import { composerSendHint, composerSendKey, subscribeComposerSendKey } from './composer-send-key'
 
 import {
   ComposerAttachmentButton,
@@ -198,6 +200,9 @@ export function MessageComposer(props: {
     </>
   )
 
+  const [sendKey, setSendKey] = createSignal(composerSendKey())
+  onCleanup(subscribeComposerSendKey(() => setSendKey(composerSendKey())))
+
   return (
     <section aria-label={props.replyTo ? `Reply to ${props.replyTo.label}` : 'Message composer'}>
       <Show when={submissionError()}>{(message) => <p role="status">{message()}</p>}</Show>
@@ -206,7 +211,7 @@ export function MessageComposer(props: {
           textarea = element
         }}
         inputId={`composer-${props.channelId}`}
-        inputDescription="Enter to send · Shift+Enter newline · Mod+Shift+M focus"
+        inputDescription={`${composerSendHint(sendKey(), platformModifierKey())} · Mod+Shift+M focus`}
         value={props.draft}
         onValueChange={props.onDraftChange}
         onSubmit={submit}

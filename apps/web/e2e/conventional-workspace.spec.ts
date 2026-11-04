@@ -1072,6 +1072,51 @@ test('keeps the project draft and attachments after a failed send, then clears o
   await expect(page.getByLabel('Selected attachments')).toHaveCount(0)
 })
 
+test('sends with Ctrl+Enter once chosen in Settings, and Enter then writes a new line', async ({
+  page,
+}) => {
+  await mockWorkspace(page)
+  const submissions = await captureMessageSubmissions(page)
+  await page.goto('/')
+  await expect(workspaceSwitcher(page, 'Work')).toBeVisible()
+  await page.evaluate(() => {
+    window.location.hash = '#settings/input-notifications'
+  })
+  const settings = page.getByRole('dialog', { name: 'Settings' })
+  await expect(settings).toBeVisible()
+  await settings.getByRole('combobox', { name: 'Send messages with' }).selectOption('mod-enter')
+  await page.keyboard.press('Escape')
+  await expect(settings).toBeHidden()
+  await openProjectConversation(page, 'Product')
+
+  const composer = page.getByRole('textbox', { name: 'Message' }).first()
+  const describedBy = await composer.getAttribute('aria-describedby')
+  await expect(page.locator(`#${describedBy}`)).toContainText('Ctrl+Enter to send · Enter newline')
+  await composer.click()
+  await composer.type('first line')
+  await composer.press('Enter')
+  await composer.type('second line')
+  await page.waitForTimeout(300)
+  expect(submissions).toHaveLength(0)
+  await expect(composer).toHaveValue('first line\nsecond line')
+
+  await composer.press('Control+Enter')
+  await expect.poll(() => submissions.length).toBe(1)
+  expect(submissions[0]).toMatchObject({ bodyText: 'first line\nsecond line' })
+  await expect(composer).toHaveValue('')
+
+  // The choice is kept on this device: back to Enter sends again.
+  await page.evaluate(() => {
+    window.location.hash = '#settings/input-notifications'
+  })
+  await settings.getByRole('combobox', { name: 'Send messages with' }).selectOption('enter')
+  await page.keyboard.press('Escape')
+  await composer.fill('plain enter')
+  await composer.press('Enter')
+  await expect.poll(() => submissions.length).toBe(2)
+  expect(submissions[1]).toMatchObject({ bodyText: 'plain enter' })
+})
+
 test('keeps thread reply metadata separate from the project draft', async ({ page }) => {
   await mockWorkspace(page)
   const submissions = await captureMessageSubmissions(page)

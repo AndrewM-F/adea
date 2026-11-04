@@ -92,6 +92,8 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
     ['Your agents', ['agent list', 'roster']],
   ],
   'input-notifications': [
+    ['Composer', ['message box', 'chat input']],
+    ['Send messages with', ['enter', 'ctrl enter', 'cmd enter', 'newline', 'send key', 'return']],
     ['Composer dictation', ['microphone', 'voice', 'speech', 'dictate', 'speech to text']],
     ['Dictation language', ['voice language', 'speech language']],
     [

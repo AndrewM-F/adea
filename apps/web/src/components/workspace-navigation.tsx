@@ -44,6 +44,7 @@ import type {
   WorkspacePluginsProvider,
 } from '@adea-ai/workspace-ui/platform'
 import type { RegistryPluginsProviderOptions } from '@adea-ai/workspace-ui/plugins'
+import { installComposerSendKey } from '@adea-ai/workspace-ui/composer-send-key'
 import type { RailPreferencesV1 } from '@adea-ai/workspace-ui/rail-preferences'
 import {
   defaultRailPreferences,
@@ -650,6 +651,8 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // folder; the choice itself is made in Settings.
   const openInEditor = isDesktopRuntime() ? defaultEditorChoice : undefined
   const externalOpen = isDesktopRuntime() ? { openerFor: openerForPath } : undefined
+  // The composers send on Enter; a person who chose ⌘/Ctrl+Enter in Settings has that applied here.
+  onMount(() => onCleanup(installComposerSendKey()))
   onMount(() => {
     if (isDesktopRuntime()) void desktopDefaultEditorService.get().catch(() => undefined)
   })

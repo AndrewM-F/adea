@@ -3,6 +3,7 @@ import type { AgentSummary, WorkspaceSummary, WorkspaceUpdate } from '@adea-ai/t
 import { MusicToggle } from '@adea-ai/audio'
 import { DefaultEditorSetting } from './default-editor-setting'
 import { FileOpenersSetting } from './file-openers-setting'
+import { ComposerSendKeySetting } from './composer-send-key-setting'
 import { LoginItemSetting } from './login-item-setting'
 import { AppIconSetting } from './app-icon-picker'
 import { createPreferenceSaver } from './preference-saver'
@@ -416,6 +417,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
         </Section>
       </Show>
       <Show when={props.section === 'input-notifications'}>
+        <Section title="Composer">
+          <ComposerSendKeySetting />
+        </Section>
         <Section title="Dictation">
           <SettingsRow
             label="Composer dictation"

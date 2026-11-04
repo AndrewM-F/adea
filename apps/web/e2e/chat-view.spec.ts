@@ -1347,3 +1347,21 @@ test('a removal the host refuses keeps the file and says so', async ({ page }) =
   ).toBeVisible()
   expect(errors).toEqual([])
 })
+
+test('with Ctrl+Enter chosen as the send key, Enter writes a new line in the chat composer', async ({
+  page,
+}) => {
+  const errors = trackPageErrors(page)
+  await page.addInitScript(() => localStorage.setItem('adea:composer-send-key:v1', 'mod-enter'))
+  await openChatFixture(page, 'conversation')
+  const composer = page.locator('[data-dev-chat] textarea[data-slot="composer-input"]')
+  await composer.click()
+  await composer.type('first line')
+  await composer.press('Enter')
+  await composer.type('second line')
+  await page.waitForTimeout(300)
+  await expect(composer).toHaveValue('first line\nsecond line')
+  await composer.press('Control+Enter')
+  await expect(composer).toHaveValue('')
+  expect(errors).toEqual([])
+})
