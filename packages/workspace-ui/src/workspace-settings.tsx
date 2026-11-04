@@ -562,8 +562,8 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             <For each={topAgentRows()}>
               {(entry) => (
                 <SettingsRow
-                  label={`${entry.item().profile.id} v${entry.item().profile.version}`}
-                  description={entry.item().name}
+                  label={entry.item().name}
+                  description={`Version ${entry.item().profile.version}`}
                 />
               )}
             </For>
