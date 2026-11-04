@@ -129,6 +129,21 @@ describe('deriveChatNotifications', () => {
     ).toEqual([])
   })
 
+  test('reports failed runs, and delivers only the kinds the person turned on', () => {
+    const input = {
+      currentRuns: [run('failed')],
+      previousRuns: [run('working', 1)],
+      sessions: [session],
+      windowFocused: false,
+    }
+    expect(deriveChatNotifications(input)).toMatchObject([
+      { kind: 'failed', body: 'Conversation hit an error' },
+    ])
+    expect(deriveChatNotifications({ ...input, enabledKinds: new Set(['completed']) })).toEqual([])
+    expect(deriveChatNotifications({ ...input, enabledKinds: new Set(['failed']) })).toHaveLength(1)
+    expect(deriveChatNotifications({ ...input, enabledKinds: new Set() })).toEqual([])
+  })
+
   test('publishes through an injected sink without retaining notification state', () => {
     const seen: string[] = []
     const count = publishChatNotifications(

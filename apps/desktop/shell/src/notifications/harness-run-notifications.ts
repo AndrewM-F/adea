@@ -10,7 +10,17 @@ type HarnessRun = ChatNotificationInput['currentRuns'][number]
 export type NativeNotificationRequest = Readonly<{
   title: string
   body: string
+  /** Set only when the person turned the sound off; the OS default plays otherwise. */
+  silent?: boolean
 }>
+
+/** Fixed, value-free text per kind; nothing from the session or the run reaches the OS. */
+const NATIVE_BODIES: Readonly<Record<ChatNotification['kind'], string>> = {
+  awaiting_input: 'A conversation needs your input.',
+  awaiting_approval: 'A conversation needs your approval.',
+  completed: 'A conversation finished.',
+  failed: 'A conversation hit an error.',
+}
 
 export type NativeNotificationApi = Readonly<{
   showNotification?: (request: NativeNotificationRequest) => void
@@ -38,12 +48,17 @@ export type RunNotificationPublisher = Readonly<{
  */
 export function requestNativeChatNotification(
   api: NativeNotificationApi | undefined,
-  _intent: ChatNotification
+  intent: ChatNotification,
+  options: Readonly<{ sound?: boolean }> = {}
 ): NativeNotificationRequestStatus {
   if (!api || typeof api.showNotification !== 'function')
     return { status: 'unavailable', reason: 'api_missing' }
   try {
-    api.showNotification({ title: 'Adea', body: 'A conversation needs your attention.' })
+    api.showNotification({
+      title: 'Adea',
+      body: NATIVE_BODIES[intent.kind] ?? 'A conversation needs your attention.',
+      ...(options.sound === false ? { silent: true } : {}),
+    })
     return { status: 'requested' }
   } catch {
     return { status: 'unavailable', reason: 'request_failed' }
@@ -60,6 +75,8 @@ export function createHarnessRunNotificationPublisher(input: {
   focusedSessionId: () => string | undefined
   windowFocused: () => boolean
   request: DesktopNotificationSink
+  /** The kinds the person turned on, read at each event so a change applies at once. */
+  enabledKinds?: () => ReadonlySet<ChatNotification['kind']>
 }): RunNotificationPublisher {
   let previousRuns: readonly HarnessRun[] | undefined
   let disposed = false
@@ -113,6 +130,7 @@ export function createHarnessRunNotificationPublisher(input: {
           sessions: [],
           focusedSessionId: input.focusedSessionId(),
           windowFocused: input.windowFocused(),
+          ...(input.enabledKinds ? { enabledKinds: input.enabledKinds() } : {}),
         },
         (intent) => {
           try {

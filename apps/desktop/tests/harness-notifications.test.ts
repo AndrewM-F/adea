@@ -50,7 +50,7 @@ describe('native harness notification requests', () => {
         intent
       )
     ).toEqual({ status: 'requested' })
-    expect(requests).toEqual([{ title: 'Adea', body: 'A conversation needs your attention.' }])
+    expect(requests).toEqual([{ title: 'Adea', body: 'A conversation needs your input.' }])
   })
 
   test('reports missing or throwing APIs as silent typed outcomes', () => {
@@ -155,5 +155,67 @@ describe('canonical run-status notification publisher', () => {
     publisher.onPublishedEvent('dev.harness.updated', { kind: 'run.status' })
 
     expect(notifications).toEqual(['completed'])
+  })
+})
+
+describe('native notification text and sound', () => {
+  const intentFor = (kind: 'awaiting_input' | 'awaiting_approval' | 'completed' | 'failed') => ({
+    id: 'run',
+    kind,
+    runtimeSessionId: SESSION_ID,
+    title: 'Private title',
+    body: 'Private body',
+    generation: 1,
+  })
+
+  test('each kind has its own fixed text, and the sound stays on unless it was turned off', () => {
+    const requests: NativeNotificationRequest[] = []
+    const api = { showNotification: (request: NativeNotificationRequest) => requests.push(request) }
+    for (const kind of ['awaiting_input', 'awaiting_approval', 'completed', 'failed'] as const)
+      requestNativeChatNotification(api, intentFor(kind))
+    expect(requests.map((request) => request.body)).toEqual([
+      'A conversation needs your input.',
+      'A conversation needs your approval.',
+      'A conversation finished.',
+      'A conversation hit an error.',
+    ])
+    expect(requests.every((request) => request.silent === undefined)).toBe(true)
+
+    requests.length = 0
+    requestNativeChatNotification(api, intentFor('completed'), { sound: true })
+    requestNativeChatNotification(api, intentFor('completed'), { sound: false })
+    expect(requests.map((request) => request.silent)).toEqual([undefined, true])
+  })
+
+  test('the publisher delivers only the kinds that are turned on, read at each event', () => {
+    let current = [run('working', 1)]
+    let enabled = new Set<'completed' | 'failed' | 'awaiting_approval' | 'awaiting_input'>([
+      'completed',
+    ])
+    const seen: string[] = []
+    const publisher = createHarnessRunNotificationPublisher({
+      readRuns: () => current,
+      windowFocused: () => false,
+      focusedSessionId: () => undefined,
+      enabledKinds: () => enabled,
+      request: (intent) => seen.push(intent.kind),
+    })
+    publisher.seed()
+    const step = (state: HarnessRun['state'], version: number) => {
+      current = [run(state, version)]
+      publisher.onPublishedEvent('dev.harness.updated', { kind: 'run.status' })
+    }
+    step('awaiting_approval', 2)
+    step('working', 3)
+    step('failed', 4)
+    expect(seen).toEqual([])
+    enabled = new Set(['failed', 'awaiting_approval'])
+    step('working', 5)
+    step('failed', 6)
+    step('working', 7)
+    step('awaiting_approval', 8)
+    step('working', 9)
+    step('completed', 10)
+    expect(seen).toEqual(['failed', 'awaiting_approval'])
   })
 })

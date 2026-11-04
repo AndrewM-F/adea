@@ -1,6 +1,6 @@
 import type { HarnessRun, RuntimeSession } from '@adea-ai/types/dev-runtime'
 
-export type ChatNotificationKind = 'awaiting_input' | 'awaiting_approval' | 'completed'
+export type ChatNotificationKind = 'awaiting_input' | 'awaiting_approval' | 'completed' | 'failed'
 
 export type ChatNotification = Readonly<{
   id: string
@@ -19,6 +19,8 @@ export type ChatNotificationInput = Readonly<{
   windowFocused: boolean
   /** A background terminal owns attention while its session is active. */
   authoritySessionId?: string
+  /** The kinds the person turned on; absent means all of them. */
+  enabledKinds?: ReadonlySet<ChatNotificationKind>
 }>
 
 /** Scan disjoint PEM spans without retrying a body match at each opening delimiter. */
@@ -69,6 +71,7 @@ function notificationFor(
     awaiting_input: 'Conversation needs your input',
     awaiting_approval: 'Conversation needs approval',
     completed: 'Conversation completed',
+    failed: 'Conversation hit an error',
   }
   return {
     id: `${run.id}:${run.version}:${kind}`,
@@ -101,8 +104,11 @@ export function deriveChatNotifications(input: ChatNotificationInput): readonly 
           ? 'awaiting_approval'
           : run.state === 'completed'
             ? 'completed'
-            : undefined
-    if (kind) notifications.push(notificationFor(run, sessions.get(run.runtimeSessionId), kind))
+            : run.state === 'failed'
+              ? 'failed'
+              : undefined
+    if (kind && (input.enabledKinds === undefined || input.enabledKinds.has(kind)))
+      notifications.push(notificationFor(run, sessions.get(run.runtimeSessionId), kind))
   }
   return notifications
 }

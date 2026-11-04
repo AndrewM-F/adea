@@ -60,7 +60,7 @@ declare module 'electrobun/bun' {
     on(name: 'application-menu-clicked', handler: (event: unknown) => void): void
   }
   export const Utils: {
-    showNotification(request: { title: string; body: string }): void
+    showNotification(request: { title: string; body: string; silent?: boolean }): void
     /**
      * Native modal message box; resolves the index of the button the user chose, or `cancelId`
      * when the box is dismissed.

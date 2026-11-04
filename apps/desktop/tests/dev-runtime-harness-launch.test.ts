@@ -1043,7 +1043,7 @@ describe('observed run status through the gate (#400)', () => {
           .harness?.history.list()
           .map((item) => item.state)
       ).toEqual(['awaiting_input'])
-      expect(requests).toEqual([{ title: 'Adea', body: 'A conversation needs your attention.' }])
+      expect(requests).toEqual([{ title: 'Adea', body: 'A conversation needs your input.' }])
     } finally {
       publisher.dispose()
       rmSync(shell.dataDir, { recursive: true, force: true })

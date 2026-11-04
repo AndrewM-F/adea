@@ -110,8 +110,15 @@ export type WorkspacePreferences = Readonly<{
    */
   appIcon: AppIconVariant
   dictationLocale: string
-  notifyMentions: boolean
-  notifyTasks: boolean
+  /**
+   * Native desktop notifications, one switch per event: a turn finished, a session needs approval,
+   * a session needs input, a run failed. `notificationSound` lets them play the system sound.
+   */
+  notifyFinished: boolean
+  notifyApprovals: boolean
+  notifyInput: boolean
+  notifyErrors: boolean
+  notificationSound: boolean
   privateNotificationPreviews: boolean
   /**
    * The glass appearance setting mirrored for the native window: only
@@ -153,8 +160,11 @@ export type CapabilityProvider = Readonly<{
 export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   appIcon: 'white',
   dictationLocale: '',
-  notifyMentions: true,
-  notifyTasks: true,
+  notifyFinished: true,
+  notifyApprovals: true,
+  notifyInput: true,
+  notifyErrors: true,
+  notificationSound: true,
   privateNotificationPreviews: false,
   windowSurface: 'theme',
   version: 1,

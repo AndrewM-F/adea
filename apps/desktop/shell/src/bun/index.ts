@@ -72,6 +72,7 @@ import {
   requestNativeChatNotification,
   type RunNotificationPublisher,
 } from '../notifications/harness-run-notifications'
+import { readNotificationPreferences } from '../notifications/notification-preferences'
 import { createFileStreamRelay } from '../dev-runtime/stream-relay'
 import { createOwnerApprovalVerifier } from '../dev-runtime/authority'
 import {
@@ -603,8 +604,11 @@ function composeHost(scope = identity.currentScope()): {
     readRuns: () => composedHost?.harness?.history.list() ?? [],
     focusedSessionId: () => presentedRuntimeSession.current(),
     windowFocused: () => desktopWindowFocused,
+    enabledKinds: () => readNotificationPreferences(DATA_DIR).enabledKinds,
     request: (intent) => {
-      requestNativeChatNotification(Utils, intent)
+      requestNativeChatNotification(Utils, intent, {
+        sound: readNotificationPreferences(DATA_DIR).sound,
+      })
     },
   })
   let nextHost: DevRuntimeHost

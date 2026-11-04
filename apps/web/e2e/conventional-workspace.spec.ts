@@ -2706,7 +2706,7 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
 
   await settings.getByRole('tab', { name: 'Input & notifications' }).click()
   await expect(settings.getByRole('button', { name: 'Check microphone' })).toBeDisabled()
-  const mentionSwitch = settings.getByRole('switch', { name: 'Mention notifications' })
+  const mentionSwitch = settings.getByRole('switch', { name: 'Approval needed' })
   const mentionSwitchControl = mentionSwitch.locator('xpath=following-sibling::*[1]')
   await mentionSwitchControl.click()
   await expect(mentionSwitch).not.toBeChecked()
@@ -2718,16 +2718,14 @@ test('deep-links settings and customizes an Agent without fabricating runtime st
     .poll(() =>
       page.evaluate(() => {
         const raw = localStorage.getItem('adea:workspace-preferences:v1')
-        return raw ? JSON.parse(raw).notifyMentions : undefined
+        return raw ? JSON.parse(raw).notifyApprovals : undefined
       })
     )
     .toBe(false)
   await page.reload()
   const reloadedSettings = page.getByRole('dialog', { name: 'Settings' })
   await expect(reloadedSettings).toBeVisible()
-  await expect(
-    reloadedSettings.getByRole('switch', { name: 'Mention notifications' })
-  ).not.toBeChecked()
+  await expect(reloadedSettings.getByRole('switch', { name: 'Approval needed' })).not.toBeChecked()
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await expect(page).toHaveScreenshot('workspace-settings-light.png', { animations: 'disabled' })
   await page.evaluate(() => {

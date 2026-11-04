@@ -214,7 +214,7 @@ test('the Input & notifications section renders without the app sound providers'
   await expect(panel.getByText('Composer dictation')).toBeVisible()
   await expect(panel.getByText('Dictation language')).toBeVisible()
   await expect(panel.getByText('Workspace soundtrack')).toBeVisible()
-  await expect(panel.getByText('Mention notifications')).toBeVisible()
+  await expect(panel.getByText('Approval needed')).toBeVisible()
   // The soundtrack row composes the shared music toggle, which must render
   // (and stay operable) even though this tree has no SoundProvider.
   const musicToggle = panel.getByRole('button', { name: /music/ })
@@ -245,7 +245,7 @@ test('desktop settings stay operable with a missing preferences file and null sa
   const inputPanel = settingsPanel(page, 'Input & notifications')
   const locale = inputPanel.getByRole('textbox', { name: 'Dictation language' })
   await expect(locale).toHaveValue('')
-  const mentions = inputPanel.getByRole('switch', { name: 'Mention notifications' })
+  const mentions = inputPanel.getByRole('switch', { name: 'Approval needed' })
   await expect(mentions).toBeChecked()
   await mentions.press('Space')
   await expect(mentions).not.toBeChecked()
@@ -274,7 +274,7 @@ test('a failed native settings write leaves the dialog operable and the next sav
 }) => {
   const errors = await openSettingsHarness(page, undefined, true, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
-  const mentions = dialog.getByRole('switch', { name: 'Mention notifications' })
+  const mentions = dialog.getByRole('switch', { name: 'Approval needed' })
   await mentions.press('Space')
   await expect(dialog.getByText('Settings could not be saved', { exact: true })).toHaveCount(1)
   await expect(dialog).toBeVisible()
@@ -698,7 +698,7 @@ test('settings notes keep the shared palette and sized marks', async ({ page }) 
   // page's `alert` count.
   const panelLocator = settingsPanel(page, 'Input & notifications')
   const noteLocator = panelLocator.getByRole('note').filter({
-    hasText: 'Notifications are not delivered yet',
+    hasText: 'Notifications come from the desktop app',
   })
   await expect(noteLocator).toBeVisible()
   await expect(noteLocator).toHaveAttribute('data-slot', 'alert')

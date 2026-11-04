@@ -291,8 +291,15 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
   // A pick that did not persist is not kept on screen.
   const saveAppIcon = (variant: AppIconVariant) =>
     preferenceSaver.saveOrRevert((current) => ({ ...current, appIcon: variant }))
-  const toggle = (key: 'notifyMentions' | 'notifyTasks' | 'privateNotificationPreviews') =>
-    void save({ ...preferences(), [key]: !preferences()[key] })
+  const toggle = (
+    key:
+      | 'notifyFinished'
+      | 'notifyApprovals'
+      | 'notifyInput'
+      | 'notifyErrors'
+      | 'notificationSound'
+      | 'privateNotificationPreviews'
+  ) => void save({ ...preferences(), [key]: !preferences()[key] })
 
   return (
     <>
@@ -452,12 +459,18 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             />
           </SettingsRow>
         </Section>
-        <Section title="Notifications" help="Saved on this device.">
+        <Section
+          title="Notifications"
+          help="The desktop app sends these when Adea is in the background or the session isn't the one you're looking at. They carry no message text. Saved on this device."
+        >
           <For
             each={
               [
-                { key: 'notifyMentions', label: 'Mention notifications' },
-                { key: 'notifyTasks', label: 'Task notifications' },
+                { key: 'notifyApprovals', label: 'Approval needed' },
+                { key: 'notifyInput', label: 'Input needed' },
+                { key: 'notifyFinished', label: 'Turn finished' },
+                { key: 'notifyErrors', label: 'Errors' },
+                { key: 'notificationSound', label: 'Play a sound' },
               ] as const
             }
           >
@@ -473,12 +486,13 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             )}
           </For>
         </Section>
-        <Alert role="note" icon={<Bell aria-hidden="true" />}>
-          <AlertDescription>
-            Notifications are not delivered yet. Your choices are saved and will apply when they
-            are.
-          </AlertDescription>
-        </Alert>
+        <Show when={props.services?.app?.platform !== 'desktop'}>
+          <Alert role="note" icon={<Bell aria-hidden="true" />}>
+            <AlertDescription>
+              Notifications come from the desktop app. Your choices are saved here and apply there.
+            </AlertDescription>
+          </Alert>
+        </Show>
         <Section title="Sound">
           <SettingsRow
             label="Workspace soundtrack"
@@ -508,7 +522,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           />
           <SettingsRow
             label="Private notification previews"
-            help="Off by default. When notifications are delivered, turning this on lets desktop previews show the text of private messages."
+            help="Off by default. Turning this on is reserved for desktop previews that show the text of private messages; today notifications carry no message text."
           >
             <Switch
               checked={preferences().privateNotificationPreviews}
