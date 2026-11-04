@@ -244,7 +244,7 @@ test('ChatView requires both decision inputs, resets hidden Customize state, and
   ])
   expect(decision.clientRequests).toEqual([
     {
-      contractVersion: { major: 1, minor: 0 },
+      contractVersion: { major: 1, minor: 1 },
       workspaceId: '00000000-0000-4000-8000-000000000102',
       objective: 'Inspect the selected release candidate.',
       explicitPins: {},
