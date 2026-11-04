@@ -69,6 +69,23 @@ async function addProjectWithRepository(
   await expect(dialog).toBeHidden()
 }
 
+/** Adds the shell's repository as a project and opens a terminal on a new session branch. */
+async function openSessionTerminal(page: Page, branch: string) {
+  await openDev(page)
+  await addProjectWithRepository(page, 'Studio')
+  await page
+    .getByRole('treeitem', { name: /Studio/ })
+    .first()
+    .hover()
+  await page.getByRole('button', { name: 'New session in Studio' }).click()
+  const worktree = page.getByRole('dialog', { name: /New worktree in Studio/ })
+  await worktree.getByRole('textbox', { name: 'Branch name' }).fill(branch)
+  await worktree.getByRole('button', { name: 'Create worktree' }).click()
+  await expect(worktree).toBeHidden()
+  await page.getByRole('button', { name: 'New terminal' }).click()
+  await expect(page.locator('.xterm-screen')).toBeVisible()
+}
+
 /** Polls for a file in any worktree the runtime made for the shell's repository. */
 async function worktreeHas(file: string): Promise<boolean> {
   const base = join(dirname(shell.repository), 'adea-worktrees', 'repo')
@@ -217,6 +234,61 @@ for (const window of MAC_WINDOWS) {
       await expect(async () => {
         await expectInsideWindow(page, cancel, 0)
       }).toPass()
+    })
+
+    test('the terminal toolbar and its menus stay inside the window beside two panes', async ({
+      page,
+    }) => {
+      await openSessionTerminal(page, 'feature/toolbar')
+      await page.getByRole('button', { name: 'Customize toolbar' }).click()
+      await expectInsideWindow(page, page.locator('[role="menu"][data-expanded]'), 0)
+      await page.keyboard.press('Escape')
+      await page.getByRole('button', { name: 'Open shell menu' }).click()
+      await expectInsideWindow(page, page.locator('[role="menu"][data-expanded]'), 0)
+      await page.keyboard.press('Escape')
+
+      // A second pane, with both utility sidebars open: every control is on screen and each
+      // terminal keeps a width a person can read.
+      await page.getByRole('button', { name: 'Split pane' }).click()
+      await page.getByRole('button', { name: 'New terminal' }).click()
+      await page.getByRole('button', { name: 'Expand left utility sidebar' }).click()
+      await page.getByRole('button', { name: 'Expand utility sidebar' }).click()
+      await expect(page.locator('.xterm-screen')).toHaveCount(2)
+      for (const control of await page
+        .getByRole('button', { name: /^(Send to active terminal|Raw mode|Close terminal pane)$/ })
+        .all())
+        await expectInsideWindow(page, control, 0)
+      for (const screen of await page.locator('.xterm-screen').all())
+        expect((await screen.boundingBox())?.width ?? 0).toBeGreaterThanOrEqual(240)
+    })
+
+    test('the message box sends to the terminal and a reload finds the terminal still running', async ({
+      page,
+    }) => {
+      await openSessionTerminal(page, 'feature/compose')
+      await page
+        .getByRole('textbox', { name: /message|command|terminal/i })
+        .last()
+        .fill('touch sent-from-the-box')
+      await page.getByRole('button', { name: 'Send to active terminal' }).click()
+      await expect.poll(() => worktreeHas('sent-from-the-box'), { timeout: 20_000 }).toBe(true)
+
+      // The terminal belongs to Herdr Core, not to the page: after a reload the same shell is
+      // still there, so a variable set before the reload is still set.
+      await page.locator('.xterm-screen').click()
+      await page.keyboard.type('export KEPT=still-here; touch before-reload')
+      await page.keyboard.press('Enter')
+      await expect.poll(() => worktreeHas('before-reload'), { timeout: 20_000 }).toBe(true)
+      await page.reload()
+      await expect(page.getByRole('button', { name: 'Add project' }).first()).toBeEnabled({
+        timeout: 60_000,
+      })
+      await page.getByRole('treeitem', { name: /feature\/compose/ }).click()
+      await expect(page.locator('.xterm-screen')).toBeVisible({ timeout: 30_000 })
+      await page.locator('.xterm-screen').click()
+      await page.keyboard.type('touch "$KEPT"')
+      await page.keyboard.press('Enter')
+      await expect.poll(() => worktreeHas('still-here'), { timeout: 20_000 }).toBe(true)
     })
 
     test('a person starts a session on a new branch and the terminal runs their commands', async ({
