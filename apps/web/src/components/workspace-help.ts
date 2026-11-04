@@ -1,3 +1,4 @@
+import { shortcutRows, shortcutsForView } from '@adea-ai/dev-view/shortcuts'
 import type { HelpLink, HelpShortcut } from '@adea-ai/app-framework/app-help'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
@@ -10,18 +11,10 @@ import type { WorkspaceView } from '@adea-ai/workspace-ui/workspace-view-toggle'
  */
 export function workspaceHelpShortcuts(view: WorkspaceView): readonly HelpShortcut[] {
   const mod = platformModifierKey()
-  if (view === 'dev')
-    return [
-      { label: 'Toggle focus mode', keys: [mod, '⇧', 'F'] },
-      { label: 'Move the focused pane', keys: [mod, 'Alt', '←/→/↑/↓'] },
-    ]
-  return [
-    { label: 'Search the conversation', keys: [mod, 'F'] },
-    { label: 'Mark everything as read', keys: [mod, '⇧', 'A'] },
-    { label: 'Mark the channel unread', keys: [mod, '⇧', 'U'] },
-    { label: 'Focus the composer', keys: [mod, '⇧', 'M'] },
-    { label: 'Move between channels', keys: ['Alt', '↑/↓'] },
-  ]
+  return shortcutRows(shortcutsForView(view === 'dev' ? 'dev' : 'agent'), mod).map((row) => ({
+    label: row.label,
+    keys: [...row.keys],
+  }))
 }
 
 /** The project resources the Help Center links to. */

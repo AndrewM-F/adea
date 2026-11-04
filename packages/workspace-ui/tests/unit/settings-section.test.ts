@@ -33,6 +33,7 @@ describe('Adea settings sections', () => {
       'workspace-connections',
       'agents',
       'input-notifications',
+      'keyboard',
       'privacy-data',
       'device-sync',
       'integrations',

@@ -53,3 +53,15 @@ export function HarnessMark(props: {
     </>
   )
 }
+
+const displayNames: Readonly<Record<string, string>> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  pi: 'Pi',
+}
+
+/** The harness's name as a person says it; an unknown id is shown as it is. */
+export function harnessDisplayName(harnessId: string): string {
+  return displayNames[harnessId] ?? harnessId
+}

@@ -150,6 +150,13 @@
       "development": "./src/resources/resources-sheet.tsx",
       "import": "./dist/resources/resources-sheet.js"
     },
+    "./shortcuts": {
+      "types": "./dist/shortcuts.d.ts",
+      "solid": "./src/shortcuts.ts",
+      "development": "./src/shortcuts.ts",
+      "import": "./dist/shortcuts.js",
+      "default": "./dist/shortcuts.js"
+    },
     "./session-surface": {
       "types": "./dist/session-surface.d.ts",
       "solid": "./src/session-surface.ts",

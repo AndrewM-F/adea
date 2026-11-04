@@ -1,0 +1,71 @@
+import { describe, expect, test } from 'bun:test'
+
+import {
+  matchShortcut,
+  matchingShortcut,
+  shortcutConflicts,
+  shortcutRegistry,
+  shortcutRows,
+  shortcutsForView,
+} from '../src/shortcuts'
+
+describe('shortcut registry', () => {
+  test('every chord has a unique id and no two chords in one view share keys', () => {
+    const ids = shortcutRegistry.map((entry) => entry.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect([...shortcutConflicts()]).toEqual([])
+  })
+
+  test('a chord matches only its exact modifiers', () => {
+    expect(matchShortcut({ key: 'K', metaKey: true }, 'app.search')).toBe(true)
+    expect(matchShortcut({ key: 'k', ctrlKey: true }, 'app.search')).toBe(true)
+    expect(matchShortcut({ key: 'k', metaKey: true, shiftKey: true }, 'app.search')).toBe(false)
+    expect(matchShortcut({ key: 'k' }, 'app.search')).toBe(false)
+    expect(matchShortcut({ key: 'ArrowUp', altKey: true }, 'agent.channel-previous')).toBe(true)
+    // Alt+Up with Cmd held is the Dev pane move, not a channel move.
+    expect(
+      matchShortcut({ key: 'ArrowUp', altKey: true, metaKey: true }, 'agent.channel-previous')
+    ).toBe(false)
+    expect(matchingShortcut({ key: 'ArrowUp', altKey: true, metaKey: true }, 'dev')?.id).toBe(
+      'dev.pane-move-up'
+    )
+  })
+
+  test('a view lists its own chords, and the app-wide ones only when asked', () => {
+    expect(shortcutsForView('dev').every((entry) => entry.scope === 'dev')).toBe(true)
+    expect(shortcutsForView('agent', true).some((entry) => entry.id === 'app.settings')).toBe(true)
+    expect(shortcutsForView('agent').some((entry) => entry.id === 'app.settings')).toBe(false)
+  })
+
+  test('the Help Center rows read as before: arrow chords collapse to one row', () => {
+    expect(shortcutRows(shortcutsForView('dev'), '⌘')).toEqual([
+      { id: 'dev.focus-mode', label: 'Toggle focus mode', keys: ['⌘', '⇧', 'F'], conflicts: [] },
+      {
+        id: 'dev.pane-move',
+        label: 'Move the focused pane',
+        keys: ['⌘', 'Alt', '←/→/↑/↓'],
+        conflicts: [],
+      },
+    ])
+    const agent = shortcutRows(shortcutsForView('agent'), 'Ctrl')
+    expect(agent.map((row) => row.label)).toEqual([
+      'Search the conversation',
+      'Mark everything as read',
+      'Mark the channel unread',
+      'Focus the composer',
+      'Move between channels',
+    ])
+    expect(agent.at(-1)?.keys).toEqual(['Alt', '↑/↓'])
+  })
+
+  test('a duplicated chord is reported on both entries', () => {
+    const duplicated = [
+      shortcutRegistry.find((entry) => entry.id === 'agent.focus-composer')!,
+      { ...shortcutRegistry.find((entry) => entry.id === 'agent.mark-unread')!, key: 'm' },
+    ]
+    expect([...shortcutConflicts(duplicated)]).toEqual([
+      ['agent.focus-composer', ['agent.mark-unread']],
+      ['agent.mark-unread', ['agent.focus-composer']],
+    ])
+  })
+})

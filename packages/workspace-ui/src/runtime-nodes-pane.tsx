@@ -4,6 +4,11 @@ import { useRuntimeNodesQuery, useRuntimeNodeConnectionsQuery } from '@adea-ai/d
 import { SettingsRow, SettingsSection } from '@adea-ai/ui/components/composites/settings'
 import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@adea-ai/ui/components/ui/collapsible'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import {
@@ -15,6 +20,7 @@ import {
   runtimeStateLabel,
   type NodeProof,
 } from './runtime-inventory-model'
+import { HarnessMark, harnessDisplayName } from './harness-mark'
 import { NativeSessionInventoryDiagnostic } from './native-session-inventory-diagnostic'
 import { RelaySessionPanel } from './relay-session-panel'
 import type { NativeSessionInventoryDiagnosticService } from './platform'
@@ -173,6 +179,10 @@ function RuntimeConnectionsContent(props: {
       ? result
       : undefined
   }
+  // The harnesses this machine reported, once each, in the order it listed them.
+  const harnessFamilies = () => [
+    ...new Set((page()?.connections ?? []).map((entry) => entry.family)),
+  ]
   const next = () => {
     const nextCursor = page()?.nextCursor
     if (!nextCursor) return
@@ -188,10 +198,16 @@ function RuntimeConnectionsContent(props: {
     <>
       <SettingsSection
         title={`Runtimes on ${props.node.displayName}`}
+        description={[
+          props.node.platform,
+          `v${props.node.softwareVersion}`,
+          props.node.lastSeenAt ? `seen ${new Date(props.node.lastSeenAt).toLocaleString()}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')}
         help="Host health, runtime connections and access requirements. Availability is checked again when work starts."
         bodyLayout="content"
-      >
-        <div class="flex flex-wrap items-center gap-2">
+        action={
           <Button
             size="sm"
             variant="outline"
@@ -200,7 +216,20 @@ function RuntimeConnectionsContent(props: {
           >
             Refresh runtimes
           </Button>
-        </div>
+        }
+      >
+        <Show when={harnessFamilies().length > 0}>
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1" data-slot="machine-harnesses">
+            <For each={harnessFamilies()}>
+              {(family) => (
+                <span class="inline-flex items-center gap-1.5 text-sm">
+                  <HarnessMark harnessId={family} class="size-4" />
+                  {harnessDisplayName(family)}
+                </span>
+              )}
+            </For>
+          </div>
+        </Show>
         <Show when={connections.isFetching}>
           <EmptyDescription role="status">Loading runtimes…</EmptyDescription>
         </Show>
@@ -339,9 +368,23 @@ function RuntimeConnectionDetails(props: {
           {runtimeInspectionState(connection(), props.node, props.now())}
         </Badge>
       </SettingsRow>
-      <For each={detail()}>
-        {([label, description]) => <SettingsRow label={label!} description={description!} />}
-      </For>
+      <Collapsible>
+        <div class="px-4 pb-3">
+          <CollapsibleTrigger
+            as={Button}
+            variant="ghost"
+            size="sm"
+            aria-label={`Details for ${connection().runtimeDefinitionId}`}
+          >
+            Show details
+          </CollapsibleTrigger>
+        </div>
+        <CollapsibleContent>
+          <For each={detail()}>
+            {([label, description]) => <SettingsRow label={label!} description={description!} />}
+          </For>
+        </CollapsibleContent>
+      </Collapsible>
       <Show when={connection().eligibility.state !== 'eligible'}>
         <EmptyDescription role="status">
           This runtime reports restrictions. Review host compatibility, project grants, entitlement,

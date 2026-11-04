@@ -12,6 +12,7 @@ import { createSignal, For, lazy, onCleanup, onMount, Show } from 'solid-js'
 
 import { CapabilityList } from './capability-card'
 import { DeviceSyncSettings } from './device-sync-settings'
+import { KeyboardShortcutsSettings } from './keyboard-shortcuts-settings'
 import { keyedRows } from './keyed-rows'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
 import {
@@ -474,6 +475,9 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             <MusicToggle />
           </SettingsRow>
         </Section>
+      </Show>
+      <Show when={props.section === 'keyboard'}>
+        <KeyboardShortcutsSettings />
       </Show>
       <Show when={props.section === 'privacy-data'}>
         <Section

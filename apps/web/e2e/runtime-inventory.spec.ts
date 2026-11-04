@@ -27,6 +27,12 @@ async function openInventory(page: Page, mode = 'inventory', section = 'connecti
   return errors
 }
 
+/** Opens every runtime's details, which start closed so the machine reads as a summary. */
+async function expandDetails(page: Page) {
+  for (const toggle of await page.getByRole('button', { name: /^Details for / }).all())
+    await toggle.click()
+}
+
 type RecordedRequest = { method: string; path: string }
 
 /** Every request the harness recorded, by method and path (bodies are not compared here). */
@@ -67,6 +73,7 @@ test('inventory is lazy, separates health/grants and keeps pagination within the
   await expect(page.getByRole('button', { name: 'View runtimes on Laptop' })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByText('Reported eligible', { exact: true })).toBeVisible()
+  await expandDetails(page)
   await expect(
     page.getByText('Not reported by discovery; the actual execution reports its transport.')
   ).toBeVisible()
@@ -76,6 +83,8 @@ test('inventory is lazy, separates health/grants and keeps pagination within the
   await page.getByRole('button', { name: 'Previous runtimes', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Managed Pi', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'View runtimes on Home server' }).click()
+  await expect(page.getByText('Reported ineligible', { exact: true })).toBeVisible()
+  await expandDetails(page)
   await expect(page.getByText('offline · health offline', { exact: true })).toBeVisible()
   await expect(
     page.getByText('disconnected · health unavailable · offline', { exact: true })
@@ -239,6 +248,8 @@ test('reported capabilities remain visible when detailed support is unreported',
 }) => {
   const errors = await openInventory(page, 'capability-details-unreported')
   await page.getByRole('button', { name: 'View runtimes on Laptop' }).click()
+  await expect(page.getByRole('button', { name: /^Details for / }).first()).toBeVisible()
+  await expandDetails(page)
   await expect(page.getByText('execute', { exact: true })).toBeVisible()
   expect(errors).toEqual([])
 })

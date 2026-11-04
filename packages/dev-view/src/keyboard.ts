@@ -1,3 +1,5 @@
+import { matchShortcut } from './shortcuts'
+
 /**
  * Centrally registered Dev keyboard shortcuts. Every handler is registered on
  * one target and removed on dispose so a pane unmount can never leak global
@@ -26,33 +28,27 @@ export type DevShortcut = Readonly<{
 }>
 
 export function devShortcuts(actions: DevShortcutActions): readonly DevShortcut[] {
+  const move = (id: string, step: 1 | -1, direction: 'row' | 'column'): DevShortcut => ({
+    id,
+    test: (event) => matchShortcut(event, id),
+    run: (event) => {
+      event.preventDefault()
+      actions.moveFocusedPane({ step, direction })
+    },
+  })
   return [
     {
       id: 'dev.focus-mode',
-      test: (event) =>
-        (event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey
-          ? event.key.toLowerCase() === 'f'
-          : false,
+      test: (event) => matchShortcut(event, 'dev.focus-mode'),
       run: (event) => {
         event.preventDefault()
         actions.toggleFocusMode()
       },
     },
-    {
-      id: 'dev.pane-move',
-      test: (event) =>
-        (event.metaKey || event.ctrlKey) && event.altKey && !event.shiftKey
-          ? event.key.startsWith('Arrow')
-          : false,
-      run: (event) => {
-        event.preventDefault()
-        if (event.key === 'ArrowRight') actions.moveFocusedPane({ step: 1, direction: 'row' })
-        else if (event.key === 'ArrowLeft') actions.moveFocusedPane({ step: -1, direction: 'row' })
-        else if (event.key === 'ArrowDown')
-          actions.moveFocusedPane({ step: 1, direction: 'column' })
-        else if (event.key === 'ArrowUp') actions.moveFocusedPane({ step: -1, direction: 'column' })
-      },
-    },
+    move('dev.pane-move-right', 1, 'row'),
+    move('dev.pane-move-left', -1, 'row'),
+    move('dev.pane-move-down', 1, 'column'),
+    move('dev.pane-move-up', -1, 'column'),
   ]
 }
 

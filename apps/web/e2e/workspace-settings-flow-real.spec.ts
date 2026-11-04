@@ -75,3 +75,24 @@ test('a custom accent is one button that opens the color field, with no hex box'
     'true'
   )
 })
+
+test('Keyboard shortcuts lists every chord by where it works and filters as you type', async ({
+  page,
+}) => {
+  await createWorkspace(page.context(), 'Shortcuts flow')
+  await page.goto('/#settings/keyboard', { timeout: 120_000 })
+  const dialog = page.getByRole('dialog', { name: 'Settings', exact: true })
+  await expect(dialog).toBeVisible({ timeout: 120_000 })
+  const panel = dialog.getByRole('tabpanel', { name: 'Keyboard shortcuts', exact: true })
+  for (const group of ['Everywhere', 'Agent view', 'Dev view'])
+    await expect(panel.getByRole('heading', { name: group, exact: true })).toBeVisible()
+  await expect(panel.getByText('Search the workspace', { exact: true })).toBeVisible()
+  await expect(panel.getByText('Move the focused pane', { exact: true })).toBeVisible()
+  const search = panel.getByRole('searchbox', { name: 'Search shortcuts' })
+  await search.fill('focus')
+  await expect(panel.getByText('Toggle focus mode', { exact: true })).toBeVisible()
+  await expect(panel.getByText('Focus the composer', { exact: true })).toBeVisible()
+  await expect(panel.getByText('Search the workspace', { exact: true })).toHaveCount(0)
+  await search.fill('zzzz')
+  await expect(panel.getByText('No shortcut matches.')).toBeVisible()
+})

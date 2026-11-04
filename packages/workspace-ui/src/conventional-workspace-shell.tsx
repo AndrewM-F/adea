@@ -1,3 +1,4 @@
+import { matchShortcut } from '@adea-ai/dev-view/shortcuts'
 import { createApiClient } from '@adea-ai/api-client'
 import { AlertTriangle, X } from 'lucide-solid'
 import {
@@ -210,46 +211,38 @@ export function ConventionalWorkspaceShell(props: {
         event.target instanceof HTMLElement &&
         Boolean(event.target.closest('[role="dialog"]'))
       const editable = editableTarget && !targetInClosingDialog
-      if (
-        !event.defaultPrevented &&
-        (event.metaKey || event.ctrlKey) &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === 'k'
-      ) {
+      if (!event.defaultPrevented && matchShortcut(event, 'app.search')) {
         event.preventDefault()
         setDialog('search')
       }
       if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === 'f' &&
+        matchShortcut(event, 'agent.search-conversation') &&
         controller.selectedChannel &&
         !editable
       ) {
         event.preventDefault()
         setDialog('conversation-search')
       }
-      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'a') {
+      if (matchShortcut(event, 'agent.mark-all-read')) {
         event.preventDefault()
         void controller.readStateActions.markAllRead()
       }
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        event.shiftKey &&
-        event.key.toLowerCase() === 'u' &&
-        controller.selectedChannel
-      ) {
+      if (matchShortcut(event, 'agent.mark-unread') && controller.selectedChannel) {
         event.preventDefault()
         void controller.readStateActions.markChannel({
           action: 'unread',
           channelId: controller.selectedChannel.id,
         })
       }
-      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'm') {
+      if (matchShortcut(event, 'agent.focus-composer')) {
         event.preventDefault()
         document.querySelector<HTMLTextAreaElement>('textarea[id^="composer-"]')?.focus()
       }
-      if (event.altKey && !editable && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+      const channelMove = [
+        matchShortcut(event, 'agent.channel-previous'),
+        matchShortcut(event, 'agent.channel-next'),
+      ].some(Boolean)
+      if (channelMove && !editable) {
         const destinations = controller.channels.filter(
           ({ lifecycleState }) => lifecycleState === 'active'
         )
@@ -259,7 +252,7 @@ export function ConventionalWorkspaceShell(props: {
             destinations.findIndex(({ id }) => id === selectedChannelId()),
             0
           )
-          const direction = event.key === 'ArrowDown' ? 1 : -1
+          const direction = matchShortcut(event, 'agent.channel-next') ? 1 : -1
           const next = (current + direction + destinations.length) % destinations.length
           selectChannel(destinations[next]!.id, destinations[next]!.projectId)
         }

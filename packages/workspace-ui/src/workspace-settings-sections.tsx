@@ -4,6 +4,7 @@ import {
   Boxes,
   Brain,
   EyeOff,
+  Keyboard,
   Link2,
   LockKeyhole,
   Mic,
@@ -29,6 +30,7 @@ const sectionIcons = {
   account: UserRound,
   agents: Bot,
   'input-notifications': Mic,
+  keyboard: Keyboard,
   'privacy-data': EyeOff,
   'device-sync': RefreshCw,
   integrations: Link2,
@@ -46,6 +48,7 @@ const sectionDescriptions: Record<
   account: 'Session and installed product information.',
   agents: 'How agent sessions open on this device, and your agents.',
   'input-notifications': 'Dictation, background music and notification preferences.',
+  keyboard: 'Every chord Adea binds, and where it works.',
   'privacy-data': 'What this device can read, and what never leaves it.',
   'device-sync':
     'Keep your files reachable from your other devices, the web and your phone, even when this computer is off.',
