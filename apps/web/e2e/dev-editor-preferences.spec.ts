@@ -8,6 +8,8 @@ test.use({ headless: true })
 
 const PATH = '/__dev-editor'
 const PREFERENCES_KEY = 'adea:files-editor:v1'
+const PREFERENCES_MODULE =
+  '/@fs' + resolve(process.cwd(), 'packages/dev-view/src/editor/editor-preferences.ts')
 
 type Harness = Window & {
   devEditorHarness: {
@@ -64,17 +66,15 @@ test('with word wrap saved, a long line wraps onto several rows', async ({ page 
 test('the switch in Settings reaches an open editor without a reload', async ({ page }) => {
   const editor = await mountEditor(page)
   await expect(editor.locator('.cm-lineWrapping')).toHaveCount(0)
-  await page.evaluate(async () => {
-    const module =
-      await import('/@fs/home/user/adea/packages/dev-view/src/editor/editor-preferences.ts')
+  await page.evaluate(async (path) => {
+    const module = await import(/* @vite-ignore */ path)
     module.setEditorPreferences({ wordWrap: true })
-  })
+  }, PREFERENCES_MODULE)
   await expect(editor.locator('.cm-lineWrapping')).toHaveCount(1)
-  await page.evaluate(async () => {
-    const module =
-      await import('/@fs/home/user/adea/packages/dev-view/src/editor/editor-preferences.ts')
+  await page.evaluate(async (path) => {
+    const module = await import(/* @vite-ignore */ path)
     module.setEditorPreferences({ wordWrap: false })
-  })
+  }, PREFERENCES_MODULE)
   await expect(editor.locator('.cm-lineWrapping')).toHaveCount(0)
 })
 

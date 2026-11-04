@@ -45,13 +45,16 @@ test('the naming style chosen in Settings renames an open conversation from its 
   // The title was attached before the message arrived; nothing renames it by itself.
   await expect(title).toHaveText('First canonical session')
 
+  const threadTitleModule =
+    '/@fs' + resolve(process.cwd(), 'packages/dev-view/src/chat/model/thread-title.ts')
   const setStyle = (style: string) =>
-    page.evaluate(async (value) => {
-      const module = await import(
-        /* @vite-ignore */ '/@fs/home/user/adea/packages/dev-view/src/chat/model/thread-title.ts'
-      )
-      module.setThreadTitleStyle(value)
-    }, style)
+    page.evaluate(
+      async ({ path, value }) => {
+        const module = await import(/* @vite-ignore */ path)
+        module.setThreadTitleStyle(value)
+      },
+      { path: threadTitleModule, value: style }
+    )
 
   await setStyle('tidy')
   await expect(title).toHaveText('Refactor the conversation store so every…')
@@ -105,12 +108,13 @@ test('Customize starts from the harness and model picked last, and nothing is ke
   await expect(again.getByRole('button', { name: 'Model: Sonnet' })).toBeVisible()
 
   // With remembering off the pick is forgotten, and the next window starts from the default.
-  await page.evaluate(async () => {
-    const module = await import(
-      /* @vite-ignore */ '/@fs/home/user/adea/packages/workspace-ui/src/launch-selection-memory.ts'
-    )
-    module.setRememberLaunchSelection(false)
-  })
+  await page.evaluate(
+    async (path) => {
+      const module = await import(/* @vite-ignore */ path)
+      module.setRememberLaunchSelection(false)
+    },
+    '/@fs' + resolve(process.cwd(), 'packages/workspace-ui/src/launch-selection-memory.ts')
+  )
   expect(JSON.parse((await remembered())!)).toEqual({ remember: false, last: {} })
   await page.reload()
   await mount(page)
