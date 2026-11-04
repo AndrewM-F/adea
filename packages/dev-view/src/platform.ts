@@ -9,9 +9,16 @@ import type {
 } from '@adea-ai/types/dev-runtime'
 import { devOperationCapabilities } from '@adea-ai/types/dev-runtime-operation-metadata'
 
+/** Which piece of the system keyring is missing, when that is why the runtime cannot start (Linux). */
+export type DevKeyringProblem =
+  | 'no_session_bus'
+  | 'no_secret_service'
+  | 'keyring_locked'
+  | 'keyring_unknown'
+
 export type DevRuntimeAvailability =
   | Readonly<{ status: 'ready' }>
-  | Readonly<{ status: 'unavailable'; reason: DevErrorCode }>
+  | Readonly<{ status: 'unavailable'; reason: DevErrorCode; keyringProblem?: DevKeyringProblem }>
 
 /**
  * The authoritative Dev workspace projection: groups, projects, and canonical

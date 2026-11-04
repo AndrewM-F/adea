@@ -1,0 +1,19 @@
+import { expect, test } from 'bun:test'
+
+import { keyringNoticeCopy, keyringNoticeTitle } from '../src/keyring-notice'
+
+test('each way the keyring can be unusable names what is missing and how to fix it', () => {
+  expect(Object.keys(keyringNoticeCopy).toSorted()).toEqual([
+    'keyring_locked',
+    'keyring_unknown',
+    'no_secret_service',
+    'no_session_bus',
+  ])
+  for (const copy of Object.values(keyringNoticeCopy)) {
+    expect(copy.missing.length).toBeGreaterThan(10)
+    // Every fix ends by telling the person to start Adea again, and is not a raw error.
+    expect(copy.fix).toMatch(/restart Adea\.$/)
+    expect(`${copy.missing} ${copy.fix}`).not.toMatch(/org\.freedesktop|DBUS_|libsecret/i)
+  }
+  expect(keyringNoticeTitle).toMatch(/keyring/)
+})

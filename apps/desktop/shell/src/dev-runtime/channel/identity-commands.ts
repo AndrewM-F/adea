@@ -13,6 +13,7 @@
 // the request was already proven with the revoked channel's secret from the
 // trusted origin.
 import type { BridgeResult } from '../../commands'
+import type { KeyringProblem } from '../vault'
 import type { WorkspaceCleanup } from '../../workspace-cleanup'
 import { ChannelRejection } from './authority'
 import type {
@@ -44,7 +45,12 @@ type IdentityCommand = (typeof IDENTITY_COMMANDS)[number]
  */
 export type DevRuntimeStatus =
   | Readonly<{ status: 'ready' }>
-  | Readonly<{ status: 'unavailable'; reason: 'credential_store_unavailable' }>
+  | Readonly<{
+      status: 'unavailable'
+      reason: 'credential_store_unavailable'
+      /** On Linux, which piece of the system keyring is missing; a fixed value, never the store's text. */
+      keyringProblem?: KeyringProblem
+    }>
 
 export type IdentityCommandSurface = Readonly<{
   handles(cmd: string): cmd is IdentityCommand

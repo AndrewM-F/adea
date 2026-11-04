@@ -27,7 +27,7 @@ try {
   digest = fingerprint(resolved.store.get('com.adea.desktop.dev-runtime', 'master-key-v1'))
   seed = fingerprint(resolved.store.get('com.adea.desktop.pi-device', 'node-seed-v1'))
 } catch (error) { thrown = error.code }
-console.log(JSON.stringify({ degraded: resolved.degraded, reason: resolved.reason, digest, seed, thrown }))
+console.log(JSON.stringify({ degraded: resolved.degraded, reason: resolved.reason, problem: resolved.problem, digest, seed, thrown }))
 `
 
 function filesUnder(directory: string): string[] {
@@ -38,11 +38,21 @@ function filesUnder(directory: string): string[] {
   })
 }
 
-function inSession(script: string, home: string, unlocked: boolean, bus = true) {
+// A session bus with no service files: a desktop session where no keyring program is installed.
+const EMPTY_BUS = `<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>`
+
+function inSession(script: string, home: string, unlocked: boolean, bus: boolean | 'empty' = true) {
   const setup = unlocked
     ? 'eval "$(printf test-password | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)"'
     : 'true'
-  const run = bus ? `dbus-run-session -- bash -c '${setup}; ${script}'` : `bash -c '${script}'`
+  const busConfig = join(home, 'empty-bus.conf')
+  if (bus === 'empty') writeFileSync(busConfig, EMPTY_BUS)
+  const run =
+    bus === 'empty'
+      ? `dbus-run-session --config-file=${busConfig} -- bash -c '${script}'`
+      : bus
+        ? `dbus-run-session -- bash -c '${setup}; ${script}'`
+        : `bash -c '${script}'`
   const env = {
     PATH: process.env.PATH ?? '',
     HOME: home,
@@ -83,6 +93,7 @@ describe.skipIf(!haveKeyring)('the Linux vault key in a real Secret Service', ()
       expect(result).toEqual({
         degraded: true,
         reason: 'the OS credential store is unavailable',
+        problem: 'keyring_locked',
         digest: null,
         seed: null,
         thrown: 'auth_required',
@@ -96,7 +107,21 @@ describe.skipIf(!haveKeyring)('the Linux vault key in a real Secret Service', ()
 
   test('with no session bus at all, the boot degrades and fails closed', () => {
     const [result] = inSession(script, scratch, false, false)
-    expect(result).toMatchObject({ degraded: true, digest: null, thrown: 'auth_required' })
+    expect(result).toMatchObject({
+      degraded: true,
+      problem: 'no_session_bus',
+      digest: null,
+      thrown: 'auth_required',
+    })
+  })
+
+  test('with a session bus but no keyring program, the problem is named', () => {
+    const [result] = inSession(script, scratch, false, 'empty')
+    expect(result).toMatchObject({
+      degraded: true,
+      problem: 'no_secret_service',
+      thrown: 'auth_required',
+    })
   })
 
   test('cleanup', () => rmSync(scratch, { recursive: true, force: true }))

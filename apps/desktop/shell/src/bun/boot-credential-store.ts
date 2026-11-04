@@ -24,7 +24,9 @@ import { DevAuthorityError } from '../dev-runtime/authority'
 import { PI_DEVICE_SEED_ACCOUNT, PI_DEVICE_SEED_SERVICE } from '../pi-device/identity'
 import {
   createBunSecretsVaultKeyStore,
+  KeyringUnavailableError,
   type BunSecretsApi,
+  type KeyringProblem,
   type VaultKeyStore,
 } from '../dev-runtime/vault'
 
@@ -39,6 +41,8 @@ export type BootCredentialStore = Readonly<{
   degraded: boolean
   /** The fixed reason for the degradation, or null when the store answered. */
   reason: string | null
+  /** On Linux, which piece of the keyring is missing, so the app can say how to fix it. */
+  problem: KeyringProblem | null
 }>
 
 /**
@@ -147,7 +151,7 @@ export async function resolveBootCredentialStore(
       extraSlots: [{ service: PI_DEVICE_SEED_SERVICE, account: PI_DEVICE_SEED_ACCOUNT }],
       runtimeVersion: dependencies.runtimeVersion,
     })
-    return { store: createFixedReasonKeyStore(store), degraded: false, reason: null }
+    return { store: createFixedReasonKeyStore(store), degraded: false, reason: null, problem: null }
   } catch (error) {
     // The vault owns this classification. A typed fault that is not the store
     // being unable to answer — two key stores that disagree, a key of the
@@ -160,6 +164,7 @@ export async function resolveBootCredentialStore(
       store: createUnavailableVaultKeyStore(),
       degraded: true,
       reason: UNAVAILABLE_CREDENTIAL_STORE_REASON,
+      problem: error instanceof KeyringUnavailableError ? error.problem : null,
     }
   }
 }

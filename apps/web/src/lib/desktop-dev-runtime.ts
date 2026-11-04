@@ -15,6 +15,7 @@ import type {
 import {
   createUnavailableDevRuntimeService,
   type DevEventSubscription,
+  type DevKeyringProblem,
   type DevGitStatusInvalidated,
   type DevProjectSource,
   type DevRuntimeService,
@@ -286,14 +287,29 @@ export function createDesktopDevRuntimeService(
   let bindRefusal: { code: string; message: string } | undefined
   // The shell could not compose its Dev Runtime host (a fixed, typed reason; no detail).
   let runtimeFault: DevErrorCode | undefined
+  let keyringProblem: DevKeyringProblem | undefined
   // The scope projection settles after the first render of any view that reads `state()`, so
   // the state is a tracked read: a view that rendered "unavailable" re-reads when it settles.
   const [settled, setSettled] = createSignal(0)
 
-  const readRuntimeFault = async (): Promise<DevErrorCode | undefined> => {
+  const KEYRING_PROBLEMS = new Set([
+    'no_session_bus',
+    'no_secret_service',
+    'keyring_locked',
+    'keyring_unknown',
+  ])
+  const readRuntimeFault = async (): Promise<
+    { code: DevErrorCode; keyringProblem?: DevKeyringProblem } | undefined
+  > => {
     try {
-      const status = await bridgeInvoke<{ status?: string }>('desktop_dev_runtime_status')
-      return status?.status === 'unavailable' ? 'auth_required' : undefined
+      const status = await bridgeInvoke<{ status?: string; keyringProblem?: unknown }>(
+        'desktop_dev_runtime_status'
+      )
+      if (status?.status !== 'unavailable') return undefined
+      const problem = status.keyringProblem
+      return typeof problem === 'string' && KEYRING_PROBLEMS.has(problem)
+        ? { code: 'auth_required', keyringProblem: problem as DevKeyringProblem }
+        : { code: 'auth_required' }
     } catch {
       // A shell without the command composes its host or fails to boot: no fault to report.
       return undefined
@@ -330,7 +346,9 @@ export function createDesktopDevRuntimeService(
       }
       bindRefusal = undefined
       shellScope = scope
-      runtimeFault = await readRuntimeFault()
+      const fault = await readRuntimeFault()
+      runtimeFault = fault?.code
+      keyringProblem = fault?.keyringProblem
       return scope
     } catch (error: unknown) {
       bindRefusal = {
@@ -384,7 +402,12 @@ export function createDesktopDevRuntimeService(
       settled()
       if (!shellScope)
         return { status: 'unavailable' as const, reason: 'channel_unauthenticated' as const }
-      if (runtimeFault) return { status: 'unavailable' as const, reason: runtimeFault }
+      if (runtimeFault)
+        return {
+          status: 'unavailable' as const,
+          reason: runtimeFault,
+          ...(keyringProblem ? { keyringProblem } : {}),
+        }
       return { status: 'ready' as const }
     },
     // Tracked like `state`: a view that read no scope while the shell was still binding must

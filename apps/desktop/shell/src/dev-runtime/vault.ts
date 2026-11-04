@@ -267,6 +267,36 @@ function assertVaultKey(key: Buffer, source: string): Buffer {
   return Buffer.from(key)
 }
 
+/** Why the Linux keyring could not be used, in the four ways a person can act on. */
+export type KeyringProblem =
+  | 'no_session_bus'
+  | 'no_secret_service'
+  | 'keyring_locked'
+  | 'keyring_unknown'
+
+/** A keyring refusal that says what is missing; the native message itself never leaves this file. */
+export class KeyringUnavailableError extends DevAuthorityError {
+  constructor(
+    readonly problem: KeyringProblem,
+    message: string
+  ) {
+    super('auth_required', message)
+    this.name = 'KeyringUnavailableError'
+  }
+}
+
+/** Reads the Secret Service's own error text into one fixed problem. The text is never kept. */
+export function classifyKeyringFailure(error: unknown): KeyringProblem {
+  const text = error instanceof Error ? error.message : ''
+  if (/autolaunch D-Bus|DBUS_SESSION_BUS_ADDRESS|Could not connect|Failed to connect/i.test(text))
+    return 'no_session_bus'
+  if (/not provided by any \.service files|ServiceUnknown|has no owner|not activatable/i.test(text))
+    return 'no_secret_service'
+  if (/locked|Object does not exist at path|collection|dismissed/i.test(text))
+    return 'keyring_locked'
+  return 'keyring_unknown'
+}
+
 function bunSecretsFailure(action: 'read' | 'write' | 'verify'): DevAuthorityError {
   // Bun's native errors can include account names or platform diagnostics.
   // Keep them out of the authority surface and logs.
@@ -320,20 +350,16 @@ function seedLegacyVaultKey(legacyStore: VaultKeyStore, key: Buffer): void {
   }
 }
 
-/**
- * Resolve the vault master key through Bun's native credential store during
- * application startup. The returned store keeps the existing synchronous
- * `VaultKeyStore` contract for the authority graph while the async Bun API is
- * used only during this bounded bootstrap step.
- *
- * The legacy `/usr/bin/security` slot is read before migration and is never
- * deleted. A Bun read/write/read-back failure refuses startup rather than
- * falling through to a new key, so an upgrade cannot strand existing sealed
- * credentials behind a fabricated replacement key. On macOS the established
- * adapter remains the production default; native API availability alone does
- * not qualify Bun.secrets for the packaged Worker. Explicitly supplied ports
- * remain available for tests/qualification.
- */
+function keyringFailure(
+  action: 'read' | 'write' | 'verify',
+  cause: unknown
+): KeyringUnavailableError {
+  return new KeyringUnavailableError(
+    classifyKeyringFailure(cause),
+    `the Bun credential store refused to ${action}`
+  )
+}
+
 export type KeySlot = Readonly<{ service: string; account: string }>
 
 /**
@@ -364,22 +390,22 @@ export async function createSecretServiceVaultKeyStore(options: {
       if (encoded !== null) key = decodeVaultKey(encoded, 'Secret Service')
     } catch (error) {
       if (error instanceof DevAuthorityError) throw error
-      throw bunSecretsFailure('read')
+      throw keyringFailure('read', error)
     }
     if (!key) {
       key = assertVaultKey(randomBytes(32), 'generated')
       try {
         await options.secrets.set({ ...slot, value: key.toString('base64') })
-      } catch {
-        throw bunSecretsFailure('write')
+      } catch (error) {
+        throw keyringFailure('write', error)
       }
       let verified: string | null
       try {
         verified = await options.secrets.get(slot)
-      } catch {
-        throw bunSecretsFailure('verify')
+      } catch (error) {
+        throw keyringFailure('verify', error)
       }
-      if (verified === null) throw bunSecretsFailure('verify')
+      if (verified === null) throw keyringFailure('verify', undefined)
       if (!decodeVaultKey(verified, 'Secret Service').equals(key)) {
         throw new DevAuthorityError('corrupt_state', 'Secret Service returned a different key')
       }
@@ -407,6 +433,20 @@ export async function createSecretServiceVaultKeyStore(options: {
   }
 }
 
+/**
+ * Resolve the vault master key through Bun's native credential store during
+ * application startup. The returned store keeps the existing synchronous
+ * `VaultKeyStore` contract for the authority graph while the async Bun API is
+ * used only during this bounded bootstrap step.
+ *
+ * The legacy `/usr/bin/security` slot is read before migration and is never
+ * deleted. A Bun read/write/read-back failure refuses startup rather than
+ * falling through to a new key, so an upgrade cannot strand existing sealed
+ * credentials behind a fabricated replacement key. On macOS the established
+ * adapter remains the production default; native API availability alone does
+ * not qualify Bun.secrets for the packaged Worker. Explicitly supplied ports
+ * remain available for tests/qualification.
+ */
 export async function createBunSecretsVaultKeyStore(options?: {
   /**
    * The macOS `security` slot. On Linux there is no legacy store: the Secret Service (through
@@ -426,7 +466,7 @@ export async function createBunSecretsVaultKeyStore(options?: {
     if (!secrets || (runtimeVersion !== undefined && !supportsBunSecrets(runtimeVersion))) {
       // No Secret Service API in this runtime and no other store: fail closed. A key held only in
       // memory or in a file would be replaced on the next start and strand the sealed vault.
-      throw new DevAuthorityError('auth_required', 'no system keyring is available')
+      throw new KeyringUnavailableError('keyring_unknown', 'no system keyring is available')
     }
     return createSecretServiceVaultKeyStore({ secrets, extraSlots: options?.extraSlots ?? [] })
   }

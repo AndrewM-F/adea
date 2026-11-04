@@ -53,6 +53,7 @@ import { sessionSurfaceFor, sessionSurfacePreferences, setSessionSurface } from 
 
 import { createDevKeyboardController } from './keyboard'
 import { DevEmptyView } from './dev-empty-view'
+import { KeyringNotice } from './keyring-notice'
 import {
   closePane,
   countLeaves,
@@ -1343,6 +1344,12 @@ export function DevWorkspaceEntry(props: DevWorkspaceEntryProps) {
           aria-label="Developer workspace panes"
           tabIndex={-1}
         >
+          <KeyringNotice
+            problem={(() => {
+              const state = runtimeState()
+              return state.status === 'unavailable' ? state.keyringProblem : undefined
+            })()}
+          />
           <Show
             when={selectedLocation()}
             fallback={

@@ -33,6 +33,11 @@ export type HeadlessShell = {
   stop(): Promise<void>
 }
 
+function withoutBus(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const { DBUS_SESSION_BUS_ADDRESS: _bus, ...rest } = env
+  return rest
+}
+
 function which(program: string): boolean {
   return spawnSync('sh', ['-c', `command -v ${program}`], { stdio: 'ignore' }).status === 0
 }
@@ -65,7 +70,31 @@ function run(command: string, args: string[], cwd: string): Promise<void> {
   })
 }
 
-export async function startHeadlessShell(port: number): Promise<HeadlessShell> {
+/**
+ * How the Linux keyring is set up for the shell. `unlocked` is the usual boot; the others leave out
+ * one piece so the shell cannot reach a keyring, as on a computer that lacks it: `locked` (the
+ * keyring program runs but nobody unlocked it), `no_service` (a desktop session with no keyring
+ * program), `no_bus` (no desktop session at all).
+ */
+export type HeadlessKeyring = 'unlocked' | 'locked' | 'no_service' | 'no_bus'
+
+// A session bus that has no service files, so nothing can answer for the keyring.
+const EMPTY_BUS = `<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>`
+
+/** Whether a real keyring (and so the keyring variants) can run here. */
+export function headlessKeyringAvailable(): boolean {
+  return (
+    process.platform === 'linux' &&
+    Boolean(which('dbus-run-session')) &&
+    Boolean(which('gnome-keyring-daemon'))
+  )
+}
+
+export async function startHeadlessShell(
+  port: number,
+  options: { keyring?: HeadlessKeyring } = {}
+): Promise<HeadlessShell> {
+  const keyring = options.keyring ?? 'unlocked'
   // Short paths: Core's unix sockets have a small length limit.
   const base = mkdtempSync(join(tmpdir(), 'adea-hs-'))
   const dataDir = join(base, 'data')
@@ -87,29 +116,27 @@ export async function startHeadlessShell(port: number): Promise<HeadlessShell> {
   // run's HOME), the shell boots through the shipped Linux vault store. Without one the vault key
   // stays in memory, as the macOS-only Keychain does not exist here either.
   const realKeyring =
-    process.env.ADEA_HEADLESS_KEYRING !== 'memory' &&
-    process.platform === 'linux' &&
-    Boolean(which('dbus-run-session')) &&
-    Boolean(which('gnome-keyring-daemon'))
+    (process.env.ADEA_HEADLESS_KEYRING !== 'memory' || keyring !== 'unlocked') &&
+    headlessKeyringAvailable()
   const shellArgs = ['--preload', '../tests/support/electrobun-headless.ts', 'src/bun/index.ts']
-  const [command, args] = realKeyring
-    ? [
-        'dbus-run-session',
-        [
-          '--',
-          'bash',
-          '-c',
-          'eval "$(printf adea-e2e | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)"; exec "$@"',
-          'shell',
-          'bun',
-          ...shellArgs,
-        ],
-      ]
-    : ['bun', shellArgs]
+  const unlock =
+    keyring === 'unlocked'
+      ? 'eval "$(printf adea-e2e | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)"; '
+      : ''
+  const busConfig = join(base, 'empty-bus.conf')
+  if (keyring === 'no_service') writeFileSync(busConfig, EMPTY_BUS)
+  const inBash = ['--', 'bash', '-c', `${unlock}exec "$@"`, 'shell', 'bun', ...shellArgs]
+  const [command, args] = !realKeyring
+    ? ['bun', shellArgs]
+    : keyring === 'no_bus'
+      ? ['bun', shellArgs]
+      : keyring === 'no_service'
+        ? ['dbus-run-session', [`--config-file=${busConfig}`, ...inBash]]
+        : ['dbus-run-session', inBash]
   const child: ChildProcess = spawn(command, args, {
     cwd: resolve(root, 'apps/desktop/shell'),
     env: {
-      ...process.env,
+      ...(keyring === 'no_bus' ? withoutBus(process.env) : process.env),
       ADEA_DATA_DIR: dataDir,
       ADEA_SHELL_PORT: String(port),
       HOME: home,

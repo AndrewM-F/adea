@@ -233,6 +233,36 @@ describe('desktop dev scope selection', () => {
     expect(JSON.stringify(runtime.state())).not.toContain('keychain')
   })
 
+  test('a missing keyring piece is passed on as one of four fixed problems, nothing else', async () => {
+    for (const problem of [
+      'no_session_bus',
+      'no_secret_service',
+      'keyring_locked',
+      'keyring_unknown',
+    ]) {
+      const shell = flakyShell('unavailable', 0, () => ({
+        status: 'unavailable',
+        reason: 'credential_store_unavailable',
+        keyringProblem: problem,
+      }))
+      const runtime = serviceFor(shell, [])
+      await runtime.ready
+      expect(runtime.state()).toEqual({
+        status: 'unavailable',
+        reason: 'auth_required',
+        keyringProblem: problem,
+      })
+    }
+    // Free text in that field is never shown: it reads as no named problem.
+    const shell = flakyShell('unavailable', 0, () => ({
+      status: 'unavailable',
+      keyringProblem: 'dbus said /run/user/1000/bus is gone',
+    }))
+    const runtime = serviceFor(shell, [])
+    await runtime.ready
+    expect(runtime.state()).toEqual({ status: 'unavailable', reason: 'auth_required' })
+  })
+
   test('a shell without the status command still reads ready', async () => {
     const shell = flakyShell('unavailable', 0)
     const runtime = serviceFor(shell, [])

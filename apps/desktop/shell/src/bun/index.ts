@@ -252,7 +252,7 @@ const bootCredentialStore = await resolveBootCredentialStore({ runtimeVersion: B
 const credentialStore = bootCredentialStore.store
 if (bootCredentialStore.degraded) {
   console.error(
-    `desktop shell: the OS credential store is unavailable (${bootCredentialStore.reason}); the Dev Runtime vault fails closed`
+    `desktop shell: the OS credential store is unavailable (${bootCredentialStore.reason}${bootCredentialStore.problem ? `: ${bootCredentialStore.problem}` : ''}); the Dev Runtime vault fails closed`
   )
 }
 
@@ -472,7 +472,13 @@ const identityCommands = createIdentityCommandSurface({
   // A host that could not compose says so with a fixed reason; the renderer shows a typed
   // unavailable state instead of a runtime that looks ready and refuses every command.
   runtimeStatus: (): DevRuntimeStatus =>
-    host ? { status: 'ready' } : { status: 'unavailable', reason: 'credential_store_unavailable' },
+    host
+      ? { status: 'ready' }
+      : {
+          status: 'unavailable',
+          reason: 'credential_store_unavailable',
+          ...(bootCredentialStore.problem ? { keyringProblem: bootCredentialStore.problem } : {}),
+        },
 })
 async function invoke(cmd: string, args?: Record<string, unknown>): Promise<BridgeResult> {
   if (identityCommands.handles(cmd)) return identityCommands.invoke(cmd, args)
