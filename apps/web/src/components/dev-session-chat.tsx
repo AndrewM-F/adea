@@ -20,6 +20,7 @@ import {
   resolveLeadHandoffSupply,
 } from '../lib/lead-handoff-supply'
 import { createLeadStatusPoll } from '../lib/lead-handoff-poll'
+import { subscribeThreadTitleStyle } from '@adea-ai/dev-view/chat/model/thread-title'
 import { createLeadChildSupply } from '../lib/lead-child-supply'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
 import type { DevSessionChatTarget } from '@adea-ai/dev-view'
@@ -148,6 +149,20 @@ export function DevSessionChat(
       })
   })
   onCleanup(() => lifecycle.invalidate())
+
+  // The naming style is chosen in Settings > Agents. A conversation that is already open takes the
+  // new name at once instead of keeping the one it was attached with.
+  onCleanup(
+    subscribeThreadTitleStyle(() => {
+      const active = untrack(conversation)
+      const current = untrack(model)
+      if (!active || !current) return
+      const fresh = current
+        .project()
+        .conversations.find((item) => item.runtimeSessionId === active.runtimeSessionId)
+      if (fresh && fresh.title !== active.title) setConversation({ ...active, title: fresh.title })
+    })
+  )
 
   // Workspace-lead handoff supply (#1177): resolved from canonical
   // services for the active conversation's workspace — the designated

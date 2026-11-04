@@ -30,6 +30,40 @@ test('a Dev session shown as chat offers Resolve & launch without reading anythi
   await expect(page.locator('[data-session-surface="chat"]')).toBeVisible()
 })
 
+test('the naming style chosen in Settings renames an open conversation from its first message', async ({
+  page,
+}) => {
+  const errors: string[] = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await mount(page)
+  const title = page.locator('[data-chat-title]')
+  await page.evaluate(() =>
+    window.desktopRuntimeChatHarness.recordFirstPrompt(
+      'Hey, can you please refactor the conversation store so every reducer is a pure function? Thanks'
+    )
+  )
+  // The title was attached before the message arrived; nothing renames it by itself.
+  await expect(title).toHaveText('First canonical session')
+
+  const setStyle = (style: string) =>
+    page.evaluate(async (value) => {
+      const module = await import(
+        /* @vite-ignore */ '/@fs/home/user/adea/packages/dev-view/src/chat/model/thread-title.ts'
+      )
+      module.setThreadTitleStyle(value)
+    }, style)
+
+  await setStyle('tidy')
+  await expect(title).toHaveText('Refactor the conversation store so every…')
+  await setStyle('typed')
+  await expect(title).toHaveText(
+    'Hey, can you please refactor the conversation store so every reducer is a pure f'
+  )
+  await setStyle('default')
+  await expect(title).toHaveText('First canonical session')
+  expect(errors).toEqual([])
+})
+
 test('a Dev session chat keeps its draft when it flips to the terminal and back', async ({
   page,
 }) => {

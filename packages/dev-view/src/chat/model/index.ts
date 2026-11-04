@@ -33,6 +33,7 @@ import { eventIdentity, openRuntimeEventStream, type RuntimeEventStream } from '
 import { createFollowUpQueuePort, type FollowUpQueuePort } from './follow-ups'
 import { createCheckpointRestorePort, type CheckpointRestorePort } from './checkpoint-restore'
 import { createAttachmentPort, type AttachmentPort } from './attachments'
+import { conversationTitle } from './thread-title'
 
 export * from './commands'
 export * from './handoff'
@@ -154,8 +155,7 @@ export function deriveConversationTitle(
       firstText = text
     }
   }
-  if (firstText) return Array.from(firstText).slice(0, 80).join('').trim()
-  return session.displayName?.trim() || 'New conversation'
+  return conversationTitle(firstText, session.displayName?.trim() || 'New conversation')
 }
 
 /** Lifecycle status comes from canonical session state/events only. */

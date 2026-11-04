@@ -157,6 +157,13 @@
       "import": "./dist/editor/editor-preferences.js",
       "default": "./dist/editor/editor-preferences.js"
     },
+    "./chat/model/thread-title": {
+      "types": "./dist/chat/model/thread-title.d.ts",
+      "solid": "./src/chat/model/thread-title.ts",
+      "development": "./src/chat/model/thread-title.ts",
+      "import": "./dist/chat/model/thread-title.js",
+      "default": "./dist/chat/model/thread-title.js"
+    },
     "./shortcuts": {
       "types": "./dist/shortcuts.d.ts",
       "solid": "./src/shortcuts.ts",

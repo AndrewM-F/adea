@@ -150,6 +150,26 @@ test('a rejected microphone permission check stays recoverable and retries', asy
   expect(errors).toEqual([])
 })
 
+test('Name conversations from is kept on this device and cleared when back at the default', async ({
+  page,
+}) => {
+  const errors = await openSettingsHarness(page)
+  const dialog = page.getByRole('dialog', { name: 'Settings' })
+  await dialog.getByRole('tab', { name: 'Agents', exact: true }).click()
+  const panel = settingsPanel(page, 'Agents')
+  const naming = panel.getByRole('combobox', { name: 'Name conversations from' })
+  await expect(naming).toHaveValue('typed')
+  await naming.selectOption('tidy')
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('adea:thread-title:v1')))
+    .toBe('tidy')
+  await naming.selectOption('typed')
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem('adea:thread-title:v1')))
+    .toBeNull()
+  expect(errors).toEqual([])
+})
+
 test('Files editor choices are kept on this device and cleared when back at the defaults', async ({
   page,
 }) => {

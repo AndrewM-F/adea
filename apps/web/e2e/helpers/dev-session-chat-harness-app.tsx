@@ -3,7 +3,7 @@ import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
-import type { DevCommand, RuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
+import type { DevCommand, RuntimeEvent, RuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
 import { DevSessionChat } from '../../src/components/dev-session-chat'
 import { createDesktopChatModelHost } from '../../src/lib/desktop-chat-host'
 
@@ -199,6 +199,26 @@ window.desktopRuntimeChatHarness = {
       },
       draft
     ),
+  // The person's first message reaches the model, as the transcript stream delivers it.
+  recordFirstPrompt: (text: string) => {
+    const session = sessions.find((item) => item.id === firstId)!
+    const prompt: RuntimeEvent = {
+      schemaVersion: 1,
+      eventId: 'first-prompt',
+      runtimeSessionId: firstId,
+      generation: 3,
+      seq: '1',
+      occurredAt: '2026-09-26T00:00:00.000Z',
+      receivedAt: '2026-09-26T00:00:00.000Z',
+      source: 'host',
+      sourceEventId: 'first-prompt',
+      confidence: 'authoritative',
+      classification: 'workspace_metadata',
+      kind: 'turn.user_input',
+      payload: { text },
+    }
+    host.get(scope).remember(session, [prompt])
+  },
   report: () => ({
     calls: [...calls],
     closes,
@@ -220,6 +240,7 @@ declare global {
       selectFirst(): void
       selectSecond(): void
       saveDraft(draft: string): unknown
+      recordFirstPrompt(text: string): void
       report(): {
         calls: string[]
         closes: number

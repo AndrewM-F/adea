@@ -88,6 +88,10 @@ const table: Readonly<Partial<Record<SettingsSearchSection, readonly Row[]>>> = 
   ],
   agents: [
     ['Open sessions as', ['terminal', 'chat', 'session ui', 'dev view']],
+    [
+      'Name conversations from',
+      ['thread name', 'title', 'rename', 'conversation title', 'chat name'],
+    ],
     ['Harnesses and accounts', ['claude code', 'codex', 'gemini', 'default harness']],
     ['Your agents', ['agent list', 'roster']],
   ],

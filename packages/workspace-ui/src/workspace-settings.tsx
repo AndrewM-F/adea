@@ -32,6 +32,7 @@ import {
   type SettingsSection,
 } from './settings-section'
 import { FilesEditorSettings } from './files-editor-settings'
+import { ThreadNamingSetting } from './thread-naming-setting'
 import { WorkspaceSettingsSectionBody } from './workspace-settings-panels'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -372,6 +373,7 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
               <ToggleGroupItem value="chat">Chat</ToggleGroupItem>
             </ToggleGroup>
           </SettingsRow>
+          <ThreadNamingSetting />
           <SettingsRow
             label="Harnesses and accounts"
             help="The harnesses installed on this machine, their order and the account each one uses."

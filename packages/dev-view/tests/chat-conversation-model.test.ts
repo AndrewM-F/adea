@@ -1614,6 +1614,37 @@ describe('conversation derivations from canonical events', () => {
     expect(title).toBe('first real prompt')
   })
 
+  test('the naming style chosen in Settings decides the title, and a change applies on the next read', async () => {
+    const { setThreadTitleStyle } = await import('../src/chat/model/thread-title')
+    const events = [
+      derived({
+        eventId: 'p',
+        sourceEventId: 'p',
+        seq: '1',
+        kind: 'turn.user_input',
+        payload: {
+          text: 'Hey, can you please fix the flaky checkout test in the payments package? It fails on CI only.',
+        },
+      }),
+    ]
+    try {
+      setThreadTitleStyle('tidy')
+      expect(deriveConversationTitle(subject, events)).toBe(
+        'Fix the flaky checkout test in the payments…'
+      )
+      setThreadTitleStyle('default')
+      expect(deriveConversationTitle(subject, events)).toBe('Aurora')
+      setThreadTitleStyle('typed')
+      expect(deriveConversationTitle(subject, events)).toBe(
+        'Hey, can you please fix the flaky checkout test in the payments package? It fails on CI '
+          .slice(0, 80)
+          .trim()
+      )
+    } finally {
+      setThreadTitleStyle('typed')
+    }
+  })
+
   test('the title ignores other sessions and later generations, and falls back truthfully', () => {
     const other = derived({
       eventId: 'o',
