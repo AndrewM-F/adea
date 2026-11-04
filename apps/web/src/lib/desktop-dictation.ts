@@ -4,7 +4,7 @@
 // helper), so Settings and the composer show their "not available" state instead of a dead button.
 import type { TranscriptionProvider } from '@adea-ai/workspace-ui/platform'
 
-import { invoke } from './desktop-bridge'
+import { invoke as bridgeInvoke } from './desktop-bridge'
 
 type DictationStatus = Readonly<{ available?: unknown; label?: unknown }>
 type Invoke = <T>(command: string, args?: Record<string, unknown>) => Promise<T>
@@ -13,20 +13,20 @@ const PERMISSIONS = new Set(['granted', 'denied', 'prompt', 'unavailable'])
 
 export function createDesktopTranscriptionProvider(
   label: string,
-  call: Invoke = invoke
+  invoke: Invoke = bridgeInvoke
 ): TranscriptionProvider {
   return {
     id: 'desktop-on-device',
     label,
     async requestPermission() {
-      const state = await call<unknown>('dictation_permission', { request: true })
+      const state = await invoke<unknown>('dictation_permission', { request: true })
       return typeof state === 'string' && PERMISSIONS.has(state)
         ? (state as 'granted' | 'denied' | 'prompt' | 'unavailable')
         : 'unavailable'
     },
     async start() {
       let cancelled = false
-      const completion = call<{ text?: unknown }>('dictation_start').then((result) => {
+      const completion = invoke<{ text?: unknown }>('dictation_start').then((result) => {
         if (cancelled) throw new Error('dictation_cancelled')
         return { text: typeof result?.text === 'string' ? result.text : '' }
       })
@@ -36,7 +36,7 @@ export function createDesktopTranscriptionProvider(
         completion,
         cancel() {
           cancelled = true
-          void call('dictation_cancel').catch(() => undefined)
+          void invoke('dictation_cancel').catch(() => undefined)
         },
       }
     },
@@ -48,16 +48,16 @@ export function createDesktopTranscriptionProvider(
  * older shell without the commands refuses them, which reads the same).
  */
 export async function loadDesktopTranscriptionProvider(
-  call: Invoke = invoke
+  invoke: Invoke = bridgeInvoke
 ): Promise<TranscriptionProvider | undefined> {
   try {
-    const status = await call<DictationStatus | null>('dictation_status')
+    const status = await invoke<DictationStatus | null>('dictation_status')
     if (status?.available !== true) return undefined
     return createDesktopTranscriptionProvider(
       typeof status.label === 'string' && status.label !== ''
         ? status.label
         : 'on-device dictation',
-      call
+      invoke
     )
   } catch {
     return undefined
