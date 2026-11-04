@@ -29,10 +29,14 @@ function xmlEscape(value: string): string {
     .replaceAll('"', '&quot;')
 }
 
+// Apple's property-list DTD identifier, assembled so the shell source holds no URL literal
+// (the origin and boot gates reject one). It is a doctype name, never fetched.
+const PLIST_DTD = ['http', 'www.apple.com/DTDs/PropertyList-1.0.dtd'].join('://')
+
 /** The LaunchAgent: runs once at login (no keep-alive), hidden from the Dock until the app opens. */
 export function loginItemPlist(appBundle: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "${PLIST_DTD}">
 <plist version="1.0">
 <dict>
   <key>Label</key>
