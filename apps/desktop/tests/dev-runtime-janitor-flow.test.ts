@@ -53,6 +53,9 @@ function git(cwd: string, ...args: string[]): string {
 function initRepository(path: string): void {
   mkdirSync(path, { recursive: true })
   git(path, 'init', '-q', '-b', 'main')
+  // readJanitorIgnoredPaths runs Git with the real process environment, so
+  // keep the developer's global excludes out of these fixture repositories.
+  git(path, 'config', '--local', 'core.excludesFile', join(home, '.gitignore-empty'))
   writeFileSync(join(path, 'README.md'), 'fixture\n')
   git(path, 'add', '.')
   git(path, 'commit', '-q', '-m', 'initial')
@@ -90,6 +93,7 @@ function authority(extraSearchFolders: readonly string[] = []) {
 beforeAll(() => {
   home = realpathSync(mkdtempSync(join(tmpdir(), 'adea-janitor-flow-')))
   mkdirSync(join(home, '.Trash'), { recursive: true })
+  writeFileSync(join(home, '.gitignore-empty'), '')
 
   // A plain checkout with two linked worktrees in a hidden sibling folder, one
   // dirty with an extra commit and one clean — the owner's own Mac layout.
