@@ -152,6 +152,10 @@ export type CreateJanitorAuthorityInput = Readonly<{
   gitWorktreeList?(root: string): Promise<string> | string
   /** Fixed-argv `git worktree prune` for one repository root. */
   gitWorktreePrune?(root: string): Promise<void> | void
+  /** Lock the linked worktree's admin directory before a recoverable move. */
+  gitWorktreeLock?(root: string, path: string, reason: string): Promise<void> | void
+  /** Repair the moved checkout's Git pointers without removing its lock. */
+  gitWorktreeRepair?(root: string, path: string): Promise<void> | void
   /** Canonical roots Adea registers; those keep their own lifecycle. */
   registeredRoots(): readonly string[]
   /** The configured scan roots; the composition defaults these to the
@@ -910,24 +914,87 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
     } catch {
       return { itemId: entry.id, outcome: 'failed', detail: 'the Trash is unavailable' }
     }
-    const destination = join(trashRoot, trashDestinationName(existing, trashBaseName(entry)))
+    let destination = join(trashRoot, trashDestinationName(existing, trashBaseName(entry)))
+    // A linked checkout's index, HEAD and reflog live outside its directory.
+    // Lock them BEFORE moving: an ordinary prune (including a later janitor
+    // prune item) must not discard staged-only data or detached history.
+    const recovery = entry.section === 'worktree'
+    if (recovery) {
+      if (!cached.repoRoot || !input.gitWorktreeLock || !input.gitWorktreeRepair) {
+        return { itemId: entry.id, outcome: 'failed', detail: 'Git recovery is unavailable' }
+      }
+      try {
+        await input.gitWorktreeLock(
+          cached.repoRoot,
+          entry.canonicalPath,
+          'Adea Trash recovery; restore and repair before unlocking'
+        )
+      } catch {
+        // An existing lock belongs to somebody else. A timeout may also have
+        // acquired a lock: never guess ownership or unlock after a failure.
+        return {
+          itemId: entry.id,
+          outcome: 'failed',
+          detail: 'Git recovery lock failed; not moved; a lock may remain; verify manually',
+        }
+      }
+      // Acquiring the lock is asynchronous. Re-prove the selected directory
+      // again with no await between this check and the rename.
+      if (!identityMatches(fs.lstat(entry.canonicalPath), entry.identity, entry.isDirectory)) {
+        return {
+          itemId: entry.id,
+          outcome: 'skipped',
+          detail: 'changed on disk; Git recovery lock may remain; verify manually',
+        }
+      }
+    }
     try {
+      // Another cleanup may have populated Trash while the Git lock awaited.
+      // Pick a fresh name with no await between deduplication and the rename.
+      if (recovery) {
+        destination = join(
+          trashRoot,
+          trashDestinationName(fs.readdir(trashRoot), trashBaseName(entry))
+        )
+      }
       fs.rename(entry.canonicalPath, destination)
     } catch (error) {
+      let recoveryDetail = ''
+      if (recovery) {
+        // Git's unlock operation has no ownership token. Another actor may
+        // have replaced our lock while this operation was running, even if
+        // the checkout's identity is unchanged. Leave any lock for review.
+        recoveryDetail = '; Git recovery lock may remain; verify manually'
+      }
       return {
         itemId: entry.id,
         outcome: 'failed',
-        detail: `move to Trash failed: ${(error as Error).message.slice(0, 400)}`,
+        detail: `move to Trash failed: ${(error as Error).message.slice(0, 350)}${recoveryDetail}`,
       }
     }
     // Post-move revalidation: the moved entry must be the same directory.
     const moved = fs.lstat(destination)
     if (!identityMatches(moved, entry.identity, entry.isDirectory)) {
-      return { itemId: entry.id, outcome: 'failed', detail: 'the moved entry changed identity' }
+      return {
+        itemId: entry.id,
+        outcome: 'failed',
+        detail: recovery
+          ? 'the moved entry changed identity; Git recovery lock may remain; verify manually'
+          : 'the moved entry changed identity',
+      }
     }
     const where = janitorPathLabel(home, destination)
-    const registry =
-      entry.section === 'worktree' ? await unregisterTrashedWorktree(cached) : undefined
+    let registry: string | undefined
+    if (recovery) {
+      try {
+        // This also repairs relative .git pointers. Keep the lock even after
+        // repair so pruning cannot destroy recovery if Trash is moved again.
+        await input.gitWorktreeRepair!(cached.repoRoot!, destination)
+        registry = 'Git recovery lock retained'
+      } catch {
+        registry = 'Git recovery lock retained; Git links need repair'
+      }
+    }
     return {
       itemId: entry.id,
       outcome: 'trashed',
@@ -948,30 +1015,6 @@ export function createJanitorAuthority(input: CreateJanitorAuthorityInput): {
       return `${parent}-${base}`
     }
     return base.startsWith(repo) ? base : `${repo}-${base}`
-  }
-
-  /** After a worktree directory moved to the Trash, Git still lists it as a
-   * stale registry entry. Unregister it only when it is the SOLE stale entry
-   * of its repository, so a prune can never also drop another worktree whose
-   * directory is merely offline (an unmounted volume); otherwise leave the
-   * entry for its own explicit prune item. */
-  async function unregisterTrashedWorktree(cached: CachedItem): Promise<string | undefined> {
-    if (!cached.repoRoot || !input.gitWorktreeList || !input.gitWorktreePrune) return undefined
-    try {
-      const listed = parseWorktreePorcelain(await input.gitWorktreeList(cached.repoRoot))
-      const stale = listed.filter(
-        (candidate, index) =>
-          index > 0 && !candidate.bare && !candidate.locked && candidate.prunable !== undefined
-      )
-      if (!stale.some((candidate) => candidate.path === cached.entry.canonicalPath)) {
-        return undefined
-      }
-      if (stale.length > 1) return 'other stale Git entries remain; prune them separately'
-      await input.gitWorktreePrune(cached.repoRoot)
-      return 'unregistered from Git'
-    } catch {
-      return 'Git still lists it; prune it separately'
-    }
   }
 
   const plans = new Map<string, PlanEntry>()

@@ -819,32 +819,65 @@ describe('janitor home-wide discovery', () => {
     expect(temp?.skipPrefixes).toContain('com.apple.')
   })
 
-  test('trashing a worktree unregisters it only when it is the sole stale Git entry', async () => {
-    async function run(otherStale: boolean) {
+  test('worktree Trash preserves Git metadata and never auto-prunes', async () => {
+    async function run(otherStale: boolean, failure?: string) {
       const machine = junkMachine()
       const dev = machine.get('Users')!.children!.get('dev')!.children!
       dev.set('elsewhere', dir({ scratch: dir({ '.git': file(40) }) }))
+      const fs = fixtureFs(machine)
       const header = ['worktree /Users/dev/projects/primary', 'branch refs/heads/main', '']
-      const scratch = (stale: boolean) => [
-        'worktree /Users/dev/elsewhere/scratch',
-        'branch refs/heads/scratch',
-        ...(stale ? ['prunable gitdir file points to non-existent location'] : []),
-        '',
-      ]
+      const scratch = ['worktree /Users/dev/elsewhere/scratch', 'branch refs/heads/scratch', '']
       const offline = [
         'worktree /Volumes/Offline/wt',
         'branch refs/heads/offline',
         'prunable gitdir file points to non-existent location',
         '',
       ]
-      let moved = false
-      const pruned: string[] = []
+      const calls: string[] = []
+      let lockOwner: string | undefined
       const { janitor, report } = await scanned(machine, {
+        fs: {
+          ...fs,
+          rename(from: string, to: string) {
+            calls.push('rename')
+            if (failure === 'lock replaced') {
+              // Another Git user unlocked our lock and installed their own
+              // before the rename failed. Git unlock has no owner token.
+              lockOwner = 'other'
+              throw new Error('EXDEV')
+            }
+            if (failure === 'rename') throw new Error('EXDEV')
+            fs.rename(from, to)
+            if (failure === 'changed after move') {
+              dev.get('.Trash')!.children!.set(to.slice(to.lastIndexOf('/') + 1), dir())
+            }
+            if (failure === 'uncertain rename') throw new Error('outcome uncertain')
+          },
+        },
         scanRoots: () => ['/Users/dev/projects/primary'],
-        gitWorktreeList: () =>
-          [...header, ...scratch(moved), ...(otherStale ? offline : [])].join('\n'),
-        gitWorktreePrune: (root: string) => {
-          pruned.push(root)
+        gitWorktreeList: () => [...header, ...scratch, ...(otherStale ? offline : [])].join('\n'),
+        gitWorktreePrune: () => {
+          calls.push('prune')
+        },
+        gitWorktreeLock:
+          failure === 'unavailable'
+            ? undefined
+            : () => {
+                calls.push('lock')
+                if (failure === 'lock') throw new Error('already locked')
+                lockOwner = 'janitor'
+                if (failure === 'changed') {
+                  dev
+                    .get('elsewhere')!
+                    .children!.set('scratch', dir({ '.git': file(40), replaced: file(1) }))
+                }
+                if (failure === 'collision') {
+                  dev.get('.Trash')!.children!.set('primary-scratch', dir())
+                }
+              },
+        gitWorktreeRepair: () => {
+          calls.push('repair')
+          if (failure === 'repair') throw new Error('repair failed')
         },
       })
       const item = report.items.find((candidate) => candidate.section === 'worktree')!
@@ -852,24 +885,65 @@ describe('janitor home-wide discovery', () => {
         itemIds: [item.id],
         expectedGeneration: report.observationGeneration,
       })
-      moved = true
       const result = await janitor.commit(
         { planId: planned.plan.id, planDigest: planned.plan.digest },
         planned.plan.resource
       )
-      return { result, pruned }
+      return { outcome: result.outcomes[0], calls, fs, lockOwner }
     }
-    const sole = await run(false)
-    expect(sole.result.outcomes[0]?.outcome).toBe('trashed')
-    expect(sole.result.outcomes[0]?.detail).toContain('unregistered from Git')
-    expect(sole.pruned).toEqual(['/Users/dev/projects/primary'])
+    for (const otherStale of [false, true]) {
+      const done = await run(otherStale)
+      expect(done.outcome?.outcome).toBe('trashed')
+      expect(done.outcome?.detail).toContain('Git recovery lock retained')
+      expect(done.calls).toEqual(['lock', 'rename', 'repair'])
+    }
+    // A newly added user lock or an unavailable protection seam must leave
+    // the checkout alone; neither path owns a lock it can release.
+    for (const failure of ['unavailable', 'lock']) {
+      const refused = await run(false, failure)
+      expect(refused.outcome?.outcome).toBe('failed')
+      expect(refused.calls).toEqual(failure === 'lock' ? ['lock'] : [])
+      expect(refused.fs.lstat('/Users/dev/elsewhere/scratch')).toBeDefined()
+      if (failure === 'lock') expect(refused.outcome?.detail).toContain('a lock may remain')
+    }
+    const changed = await run(false, 'changed')
+    expect(changed.outcome?.outcome).toBe('skipped')
+    expect(changed.calls).toEqual(['lock'])
+    expect(changed.outcome?.detail).toContain('Git recovery lock may remain')
 
-    // An offline volume's worktree is also "stale" to Git: pruning would drop
-    // it too, so the janitor leaves every registry entry for an explicit prune.
-    const shared = await run(true)
-    expect(shared.result.outcomes[0]?.outcome).toBe('trashed')
-    expect(shared.result.outcomes[0]?.detail).toContain('prune them separately')
-    expect(shared.pruned).toEqual([])
+    const collision = await run(false, 'collision')
+    expect(collision.outcome?.outcome).toBe('trashed')
+    expect(collision.calls).toEqual(['lock', 'rename', 'repair'])
+    expect(collision.fs.readdir('/Users/dev/.Trash/primary-scratch')).toEqual([])
+    expect(collision.outcome?.detail).not.toBe(
+      '~/.Trash/primary-scratch · Git recovery lock retained'
+    )
+
+    const failed = await run(false, 'rename')
+    expect(failed.outcome?.outcome).toBe('failed')
+    expect(failed.calls).toEqual(['lock', 'rename'])
+    expect(failed.outcome?.detail).toContain('Git recovery lock may remain')
+    expect(failed.fs.lstat('/Users/dev/elsewhere/scratch')).toBeDefined()
+
+    const replaced = await run(false, 'lock replaced')
+    expect(replaced.outcome?.outcome).toBe('failed')
+    expect(replaced.lockOwner).toBe('other')
+    expect(replaced.calls).toEqual(['lock', 'rename'])
+
+    const uncertain = await run(false, 'uncertain rename')
+    expect(uncertain.outcome?.outcome).toBe('failed')
+    expect(uncertain.calls).toEqual(['lock', 'rename'])
+    expect(uncertain.outcome?.detail).toContain('Git recovery lock may remain')
+
+    const movedChanged = await run(false, 'changed after move')
+    expect(movedChanged.outcome?.outcome).toBe('failed')
+    expect(movedChanged.calls).toEqual(['lock', 'rename'])
+    expect(movedChanged.outcome?.detail).toContain('Git recovery lock may remain')
+
+    const repairFailed = await run(false, 'repair')
+    expect(repairFailed.outcome?.outcome).toBe('trashed')
+    expect(repairFailed.calls).toEqual(['lock', 'rename', 'repair'])
+    expect(repairFailed.outcome?.detail).toContain('Git links need repair')
   })
 })
 

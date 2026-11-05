@@ -13,14 +13,16 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 
 import {
   createJanitorAuthority,
@@ -85,6 +87,12 @@ function authority(extraSearchFolders: readonly string[] = []) {
       runGitChecked(['worktree', 'list', '--porcelain'], { cwd: root }).then((r) => r.stdout),
     gitWorktreePrune: (root) =>
       runGitChecked(['worktree', 'prune'], { cwd: root }).then(() => undefined),
+    gitWorktreeLock: (root, path, reason) =>
+      runGitChecked(['worktree', 'lock', '--reason', reason, '--', path], { cwd: root }).then(
+        () => undefined
+      ),
+    gitWorktreeRepair: (root, path) =>
+      runGitChecked(['worktree', 'repair', '--', path], { cwd: root }).then(() => undefined),
     gitWorktreeFacts: readJanitorWorktreeFacts,
     gitIgnoredPaths: readJanitorIgnoredPaths,
   })
@@ -104,13 +112,18 @@ beforeAll(() => {
     'feature/a'
   )
   populate(join(home, 'Developer', '.worktrees', 'a-feature'), { 'scratch.txt': 'uncommitted\n' })
+  const feature = join(home, 'Developer', '.worktrees', 'a-feature')
+  writeFileSync(join(feature, 'proof.txt'), 'staged-only-version\n')
+  git(feature, 'add', 'proof.txt')
+  writeFileSync(join(feature, 'proof.txt'), 'unstaged-version\n')
   git(
     join(home, 'Developer', '.worktrees', 'a-feature'),
     'commit',
     '-q',
     '--allow-empty',
     '-m',
-    'local only'
+    'local only',
+    '--only'
   )
   addWorktree(
     join(home, 'Developer', 'proj-a'),
@@ -228,7 +241,7 @@ describe('janitor flow: junk anywhere, previewed, confirmed, recoverable', () =>
     for (const item of page.items) expect(item.bytes).toBeDefined()
   })
 
-  test('plan, confirm, and recover: worktrees land in the Trash and Git forgets them', async () => {
+  test('plan, confirm, and recover: Trash preserves worktree Git recovery state', async () => {
     const janitor = authority()
     const report = await janitor.scan()
     const pick = (path: string) =>
@@ -251,6 +264,10 @@ describe('janitor flow: junk anywhere, previewed, confirmed, recoverable', () =>
     expect(planned.totalBytes).toBeDefined()
     // Nothing moved yet: planning is read-only.
     expect(existsSync(join(home, 'Developer', '.worktrees', 'a-feature'))).toBe(true)
+    const feature = join(home, 'Developer', '.worktrees', 'a-feature')
+    const beforeHead = git(feature, 'rev-parse', 'HEAD')
+    const beforeReflog = git(feature, 'reflog', 'show', 'HEAD', '--format=%H %gs')
+    const beforeIndex = readFileSync(git(feature, 'rev-parse', '--git-path', 'index').trim())
 
     const result = await janitor.commit(
       { planId: planned.plan.id, planDigest: planned.plan.digest },
@@ -275,13 +292,24 @@ describe('janitor flow: junk anywhere, previewed, confirmed, recoverable', () =>
     expect(existsSync(join(home, '.Trash', 'proj-a-a-feature', 'scratch.txt'))).toBe(true)
     expect(existsSync(join(home, 'Developer', '.worktrees', 'a-feature'))).toBe(false)
     expect(
-      result.outcomes.filter((outcome) => outcome.detail?.includes('unregistered from Git'))
+      result.outcomes.filter((outcome) => outcome.detail?.includes('Git recovery lock retained'))
     ).toHaveLength(3)
 
-    // Git's registry is consistent: only the primary checkouts remain, and the
-    // branch (with its local-only commit) is still in the repository.
+    // Linked admin directories remain locked and point at Trash. Neither an
+    // immediate prune nor GC may lose the index's staged-only contents.
     const listed = git(join(home, 'Developer', 'proj-a'), 'worktree', 'list', '--porcelain')
-    expect(listed.match(/^worktree /gm)).toHaveLength(1)
+    expect(listed.match(/^worktree /gm)).toHaveLength(3)
+    expect(listed.match(/^locked /gm)).toHaveLength(2)
+    git(join(home, 'Developer', 'proj-a'), 'worktree', 'prune', '--expire', 'now')
+    git(join(home, 'Developer', 'proj-a'), 'gc', '--prune=now')
+    const recovered = join(home, '.Trash', 'proj-a-a-feature')
+    expect(git(recovered, 'show', ':proof.txt')).toBe('staged-only-version\n')
+    expect(readFileSync(join(recovered, 'proof.txt'), 'utf8')).toBe('unstaged-version\n')
+    expect(git(recovered, 'rev-parse', 'HEAD')).toBe(beforeHead)
+    expect(git(recovered, 'reflog', 'show', 'HEAD', '--format=%H %gs')).toBe(beforeReflog)
+    expect(readFileSync(git(recovered, 'rev-parse', '--git-path', 'index').trim())).toEqual(
+      beforeIndex
+    )
     expect(git(join(home, 'Developer', 'proj-a'), 'branch', '--list', 'feature/a')).toContain(
       'feature/a'
     )
@@ -313,6 +341,69 @@ describe('janitor flow: junk anywhere, previewed, confirmed, recoverable', () =>
       janitor.plan({ itemIds: ids, expectedGeneration: report.observationGeneration })
     ).rejects.toMatchObject({ code: 'invalid_state' })
   })
+})
+
+describe('janitor flow: detached and staged-only recovery', () => {
+  test.each(['absolute', 'relative'])(
+    '%s Git pointer survives Trash, GC and restore',
+    async (mode) => {
+      const repo = join(home, `recovery-${mode}`)
+      const checkout = join(home, `recover-${mode}`)
+      const trashed = join(home, '.Trash', `recovery-${mode}-recover-${mode}`)
+      try {
+        initRepository(repo)
+        addWorktree(repo, checkout, `recovery-${mode}`)
+        git(checkout, 'checkout', '--detach')
+        git(checkout, 'commit', '-q', '--allow-empty', '-m', 'detached history')
+        const reflogOnly = git(checkout, 'rev-parse', 'HEAD').trim()
+        git(checkout, 'reset', '--hard', 'HEAD~1')
+        writeFileSync(join(checkout, 'proof.txt'), 'staged-only-version\n')
+        git(checkout, 'add', 'proof.txt')
+        writeFileSync(join(checkout, 'proof.txt'), 'unstaged-version\n')
+        const admin = git(checkout, 'rev-parse', '--absolute-git-dir').trim()
+        if (mode === 'relative') {
+          writeFileSync(join(checkout, '.git'), `gitdir: ${relative(checkout, admin)}\n`)
+        }
+        const head = git(checkout, 'rev-parse', 'HEAD')
+        const reflog = git(checkout, 'reflog', 'show', 'HEAD', '--format=%H %gs')
+        const index = readFileSync(join(admin, 'index'))
+        const janitor = authority()
+        const report = await janitor.scan()
+        const item = report.items.find((candidate) => candidate.pathLabel === `~/recover-${mode}`)!
+        const planned = await janitor.plan({
+          itemIds: [item.id],
+          expectedGeneration: report.observationGeneration,
+        })
+        const result = await janitor.commit(
+          { planId: planned.plan.id, planDigest: planned.plan.digest },
+          planned.plan.resource
+        )
+        expect(result.outcomes[0]?.outcome).toBe('trashed')
+        expect(result.outcomes[0]?.detail).not.toContain('need repair')
+        git(repo, 'worktree', 'prune', '--expire', 'now')
+        git(repo, 'gc', '--prune=now')
+        expect(git(trashed, 'show', ':proof.txt')).toBe('staged-only-version\n')
+        expect(git(trashed, 'rev-parse', 'HEAD')).toBe(head)
+        expect(git(trashed, 'reflog', 'show', 'HEAD', '--format=%H %gs')).toBe(reflog)
+        expect(git(trashed, 'cat-file', '-t', reflogOnly)).toBe('commit\n')
+        expect(readFileSync(join(admin, 'index'))).toEqual(index)
+        expect(existsSync(join(admin, 'locked'))).toBe(true)
+
+        // Restoring the directory is not enough for relative pointers. Repair
+        // its registration, verify recovery, and explicitly release the lock.
+        renameSync(trashed, checkout)
+        git(repo, 'worktree', 'repair', '--', checkout)
+        expect(git(checkout, 'show', ':proof.txt')).toBe('staged-only-version\n')
+        expect(readFileSync(join(checkout, 'proof.txt'), 'utf8')).toBe('unstaged-version\n')
+        expect(git(checkout, 'status', '--porcelain')).toContain('AM proof.txt')
+        expect(git(checkout, 'reflog', 'show', 'HEAD', '--format=%H %gs')).toBe(reflog)
+        git(repo, 'worktree', 'unlock', '--', checkout)
+        expect(existsSync(join(admin, 'locked'))).toBe(false)
+      } finally {
+        for (const path of [checkout, trashed, repo]) rmSync(path, { recursive: true, force: true })
+      }
+    }
+  )
 })
 
 describe('janitor flow: stale dependencies and build output', () => {
@@ -363,7 +454,10 @@ describe('janitor flow: stale dependencies and build output', () => {
     )
     const outcome = (id: string) => result.outcomes.find((entry) => entry.itemId === id)
     expect(outcome(dist.id)?.outcome).toBe('trashed')
-    expect(outcome(modules.id)).toMatchObject({ outcome: 'skipped', detail: 'used since the scan' })
+    expect(outcome(modules.id)).toMatchObject({
+      outcome: 'skipped',
+      detail: 'used since the scan',
+    })
     expect(existsSync(join(home, 'Developer', 'old-proj', 'dist'))).toBe(false)
     expect(existsSync(join(home, 'Developer', 'old-proj', 'node_modules', 'dep'))).toBe(true)
     expect(readdirSync(join(home, '.Trash')).some((name) => name.includes('dist'))).toBe(true)

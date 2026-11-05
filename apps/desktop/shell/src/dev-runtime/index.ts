@@ -1017,6 +1017,16 @@ export function createDevRuntimeHost(input: CreateDevRuntimeHostInput): DevRunti
               runGitChecked(['worktree', 'prune'], { cwd: root, timeoutMs: 10_000 }).then(
                 () => undefined
               ),
+            gitWorktreeLock: (root, path, reason) =>
+              runGitChecked(['worktree', 'lock', '--reason', reason, '--', path], {
+                cwd: root,
+                timeoutMs: 5_000,
+              }).then(() => undefined),
+            gitWorktreeRepair: (root, path) =>
+              runGitChecked(['worktree', 'repair', '--', path], {
+                cwd: root,
+                timeoutMs: 5_000,
+              }).then(() => undefined),
             // Junk exists wherever it was made: besides the user's configured
             // project roots, a bounded read-only search of the home finds the
             // repositories whose worktrees Adea never created.

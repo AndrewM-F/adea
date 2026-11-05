@@ -7524,11 +7524,25 @@ Safety contract (non-negotiable, enforced by the provider design):
   commit time) offers `prune` (fixed-argv `git worktree prune` scoped to the
   reporting repository), and a healthy unregistered worktree — any worktree the
   user created outside Adea included — offers `trash` like the junk roots. A
-  trashed worktree is also unregistered from Git (`git worktree prune`), but
-  only when it is the sole stale entry of its repository, so a prune can never
-  drop another worktree whose directory is merely offline (an unmounted
-  volume); otherwise the outcome says so and the entry waits for its own
-  explicit prune item.
+  linked worktree is locked in Git before the rename; if protection fails,
+  nothing moves. Its index, HEAD and reflog live in the main repository's
+  admin directory, not in the checkout, so a Trash move never prunes that
+  directory. After re-proving the moved identity, `git worktree repair` updates
+  the Git pointers to the Trash path (including relative pointers). The lock
+  remains across Trash moves and later prunes so staged-only contents and
+  detached history remain available through their retained Git metadata. Git
+  can still expire reflogs and collect otherwise unreachable commits; a lock
+  does not preserve detached history indefinitely. Repair failures and failed
+  renames report that a recovery lock may remain. Git has no unlock ownership
+  token, so the operation never unlocks a lock that another actor may have
+  replaced. Existing user locks are never released. Retention assumes other
+  actors do not independently remove the lock; a timed-out lock or changed
+  checkout reports that a lock may remain and needs manual verification.
+  To restore, move the checkout out of Trash, run `git worktree repair <path>`
+  from its main repository, verify the staged files and history, then run
+  `git worktree unlock <path>`. The main repository must be retained. Emptying
+  Trash does not automatically remove the recovery lock or Git metadata;
+  discarding that remaining recovery state is a separate deliberate action.
 - Discovery and sizing are read-only: `readdir`/`lstat` at the item roots,
   never symlink-following, and fixed-argv git. The scan universe is closed
   over first-level entries of the well-known roots (Derived Data, Caches,
