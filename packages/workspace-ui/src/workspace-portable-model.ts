@@ -1,11 +1,8 @@
 import { ApiClientError } from '@adea-ai/api-client'
+import { PORTABLE_WORKSPACE_EXPORT_MAX_BYTES } from '@adea-ai/types/portable-export'
 
-/**
- * The largest portable bundle the API reads or emits. Mirrors the server bound
- * (`PORTABLE_WORKSPACE_EXPORT_MAX_BYTES`); the server repeats the check, so this only saves a
- * round trip for a file that cannot be restored.
- */
-export const PORTABLE_MAX_BYTES = 8 * 1024 * 1024
+/** The largest portable bundle accepted by the API; this preflight avoids an impossible restore round trip. */
+export const PORTABLE_MAX_BYTES = PORTABLE_WORKSPACE_EXPORT_MAX_BYTES
 
 const PORTABLE_FORMAT = 'adea.portable-workspace-export'
 

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import { ApiClientError } from '@adea-ai/api-client'
+import { PORTABLE_WORKSPACE_EXPORT_MAX_BYTES } from '@adea-ai/types/portable-export'
 
 import {
   countPortableRecords,
@@ -65,8 +66,15 @@ describe('readPortableFile', () => {
       expect(readPortableFile(text, text.length)).toEqual({ ok: false, reason: 'invalid' })
   })
 
-  test('refuses a file over the size bound before parsing it', () => {
-    expect(readPortableFile('{', PORTABLE_MAX_BYTES + 1)).toEqual({
+  test('uses the canonical limit and rejects a file one byte over before parsing it', () => {
+    expect(PORTABLE_MAX_BYTES).toBe(PORTABLE_WORKSPACE_EXPORT_MAX_BYTES)
+    const exactBoundary = bundle().padEnd(PORTABLE_WORKSPACE_EXPORT_MAX_BYTES, ' ')
+    expect(exactBoundary.length).toBe(PORTABLE_WORKSPACE_EXPORT_MAX_BYTES)
+    expect(readPortableFile(exactBoundary, exactBoundary.length)).toMatchObject({
+      ok: true,
+    })
+    const overBoundary = `${exactBoundary} `
+    expect(readPortableFile(overBoundary, overBoundary.length)).toEqual({
       ok: false,
       reason: 'too_large',
     })
