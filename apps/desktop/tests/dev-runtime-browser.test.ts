@@ -34,6 +34,7 @@ import {
   SCREENCAST_BUDGET_DEFAULTS,
 } from '../shell/src/dev-runtime/browser/screencast'
 import { createScreenshotStore } from '../shell/src/dev-runtime/browser/screenshots'
+import { BROWSER_VIDEO_FRAME_BYTES_MAX } from '../../../packages/types/src/dev-runtime'
 
 const scope = {
   accountId: '00000000-0000-4000-8000-000000000001',
@@ -398,9 +399,16 @@ describe('screencast flow control', () => {
 
   test('oversized and empty frames are refused outright', () => {
     const screencast = createLaneScreencast()
-    expect(screencast.publish(frame(1, 8 * 1024 * 1024 + 1))).toBe('rejected')
+    expect(screencast.publish(frame(1, BROWSER_VIDEO_FRAME_BYTES_MAX + 1))).toBe('rejected')
     expect(screencast.publish(frame(2, 0))).toBe('rejected')
     expect(screencast.publish(frame(3, 10))).toBe('published')
+  })
+
+  test('the shared protocol maximum is accepted at the default frame boundary', () => {
+    expect(SCREENCAST_BUDGET_DEFAULTS.maxFrameBytes).toBe(BROWSER_VIDEO_FRAME_BYTES_MAX)
+    expect(createLaneScreencast().publish(frame(1, BROWSER_VIDEO_FRAME_BYTES_MAX))).toBe(
+      'published'
+    )
   })
 
   test('stale generations and stale viewport sequences are inert', () => {
@@ -427,7 +435,7 @@ describe('screencast flow control', () => {
 
   test('spec defaults match the consolidated limits registry', () => {
     expect(SCREENCAST_BUDGET_DEFAULTS.maxFps).toBe(15)
-    expect(SCREENCAST_BUDGET_DEFAULTS.maxFrameBytes).toBe(8 * 1024 * 1024)
+    expect(SCREENCAST_BUDGET_DEFAULTS.maxFrameBytes).toBe(BROWSER_VIDEO_FRAME_BYTES_MAX)
     expect(SCREENCAST_BUDGET_DEFAULTS.maxInputPerSecond).toBe(240)
   })
 })

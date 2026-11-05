@@ -8,6 +8,8 @@
 // eed74bde2f4797714335ac10c56c0b0244c1def4) and Orca's frame pacer (MIT,
 // revision 403b62a8d8fa6e896a93acc4c15405be0f0b7dc7), with Adea's
 // generation/sequence authorization added on top.
+import { BROWSER_VIDEO_FRAME_BYTES_MAX } from '../../../../../../packages/types/src/dev-runtime'
+
 export type ScreencastFrame = Readonly<{
   sequence: string
   generation: number
@@ -30,7 +32,7 @@ export type ScreencastBudget = Readonly<{
 
 export const SCREENCAST_BUDGET_DEFAULTS: ScreencastBudget = Object.freeze({
   maxFps: 15,
-  maxFrameBytes: 8 * 1024 * 1024,
+  maxFrameBytes: BROWSER_VIDEO_FRAME_BYTES_MAX,
   maxWidth: 4096,
   maxHeight: 4096,
   maxInputPerSecond: 240,

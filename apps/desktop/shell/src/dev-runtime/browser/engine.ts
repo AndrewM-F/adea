@@ -10,8 +10,11 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-import type { DevStreamFrame } from '../../../../../../packages/types/src/dev-runtime'
-import { decodeCbor } from '../../../../../../packages/types/src/dev-runtime'
+import {
+  BROWSER_VIDEO_FRAME_BYTES_MAX,
+  decodeCbor,
+  type DevStreamFrame,
+} from '../../../../../../packages/types/src/dev-runtime'
 import type { StreamProvider } from '../channel/server'
 
 import { createLaneScreencast, type LaneScreencast } from './screencast'
@@ -398,7 +401,7 @@ export function createBunWebViewLaneEngine(
       })
       return
     }
-    if (bytes.byteLength === 0 || bytes.byteLength > 8 * 1024 * 1024) return
+    if (bytes.byteLength === 0 || bytes.byteLength > BROWSER_VIDEO_FRAME_BYTES_MAX) return
     state.frameSequence += 1n
     const metadata =
       data.metadata && typeof data.metadata === 'object'
