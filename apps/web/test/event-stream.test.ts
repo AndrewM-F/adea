@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { MAX_WORKSPACE_EVENT_FRAME_LENGTH } from '@adea-ai/types'
 
 import {
   decodeWorkspaceEventCursor,
@@ -136,6 +137,24 @@ describe('workspace event stream protocol', () => {
       'schemaVersion',
       'workspaceSequence',
     ])
+  })
+
+  test('server enforces the complete frame budget without truncation', () => {
+    const baseline = eventFrame(event, 'cursor')
+    const padding = MAX_WORKSPACE_EVENT_FRAME_LENGTH - baseline.length
+    const atLimit = { ...event, aggregateId: event.aggregateId + 'x'.repeat(padding) }
+    expect(eventFrame(atLimit, 'cursor').length).toBe(MAX_WORKSPACE_EVENT_FRAME_LENGTH)
+    expect(() =>
+      eventFrame({ ...atLimit, aggregateId: atLimit.aggregateId + 'x' }, 'cursor')
+    ).toThrow('workspace event frame exceeds wire budget')
+    const maximalPayloadEvent = {
+      ...event,
+      aggregateId: 'x'.repeat(8000),
+      payload: { messageId: 'x'.repeat(8000) },
+    }
+    expect(eventFrame(maximalPayloadEvent, 'cursor').length).toBeLessThan(
+      MAX_WORKSPACE_EVENT_FRAME_LENGTH
+    )
   })
 
   test('a withheld event carries only its sequence and cursor', () => {

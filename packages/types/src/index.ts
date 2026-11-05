@@ -649,3 +649,6 @@ export const workspaceMemoryLimits = Object.freeze({
   /** UTF-8 bytes of the compiled launch preamble. */
   preambleMaxBytes: 16 * 1024,
 })
+
+/** Maximum UTF-16 code units in one serialized workspace SSE frame, including its blank line. */
+export const MAX_WORKSPACE_EVENT_FRAME_LENGTH = 64 * 1024

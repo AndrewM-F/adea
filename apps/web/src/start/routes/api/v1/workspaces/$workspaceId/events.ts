@@ -36,6 +36,7 @@ import {
   resyncFrame,
   revalidationOutcome,
   StreamConnections,
+  WorkspaceEventFrameTooLargeError,
   type ResyncReason,
   STREAM_HEARTBEAT_MS,
   STREAM_IDLE_POLL_MAX_MS,
@@ -192,7 +193,16 @@ async function get(
             workspaceId,
           })
           if (stopped()) return 'stopped'
-          send(deliveryFrame(delivery, cursor ?? ''))
+          try {
+            send(deliveryFrame(delivery, cursor ?? ''))
+          } catch (error) {
+            if (error instanceof WorkspaceEventFrameTooLargeError)
+              console.error('[workspace-events] oversized event frame', {
+                workspaceId,
+                workspaceSequence: event.workspaceSequence,
+              })
+            throw error
+          }
         }
         return 'sent'
       }

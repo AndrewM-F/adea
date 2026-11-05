@@ -19,7 +19,7 @@
 // condition):
 //   bun test --conditions=react-server apps/web/test/integration/event-stream-lifecycle.test.ts
 
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 
 mock.module('@tanstack/solid-router', () => ({
   createFileRoute: (path: string) => (options: unknown) => ({ path, options }),
@@ -383,6 +383,41 @@ describe('workspace event stream: request-scoped client lifecycle', () => {
     expect(opsOn('mark')).toBe(0)
     expect(opsOn('list')).toBe(1)
     expect(closes()).toEqual([1])
+  })
+
+  test('oversized replay logs safe identifiers and closes without marking or skipping the event', async () => {
+    const workspaceId = `ws_${crypto.randomUUID()}`
+    const cursor = (await encodeWorkspaceEventCursor({ sequence: 2, workspaceId }))!
+    const event = {
+      aggregateId: 'private-canary-' + 'x'.repeat(70_000),
+      aggregateType: 'message',
+      actor: null,
+      eventId: 'event-3',
+      eventType: 'message.created',
+      occurredAt: new Date(),
+      payload: {},
+      schemaVersion: 1,
+      workspaceSequence: 3,
+    }
+    ctl.behavior.window = async () => ({ earliest: 1, latest: 3 })
+    ctl.behavior.list = async () => [event]
+    ctl.behavior.classify = async () => [{ kind: 'deliver', event }]
+    const log = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const stream = await connect(workspaceId, cursor)
+      await stream.done
+      await until(() => closes()[0] === 1, 'the client to close')
+      expect(log).toHaveBeenCalledTimes(1)
+      expect(log.mock.calls[0]).toEqual([
+        '[workspace-events] oversized event frame',
+        { workspaceId, workspaceSequence: 3 },
+      ])
+      expect(JSON.stringify(log.mock.calls)).not.toContain('private-canary')
+      expect(stream.text()).not.toContain('event: workspace.event')
+      expect(opsOn('mark')).toBe(0)
+    } finally {
+      log.mockRestore()
+    }
   })
 
   test('a failing poll read ends the stream and closes the client once', async () => {

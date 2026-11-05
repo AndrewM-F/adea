@@ -177,6 +177,15 @@ execution's configuration or current compatibility.
   hosted latency bound is promised. A direct-native host regression verifies
   idle and active disconnects, one original database-connection close, and three
   settled ten-second windows without SQL; its no-flag control must still poll.
+- **Frame budget.** The server refuses a serialized workspace event frame larger than
+  65,536 UTF-16 code units, including its terminator. The client applies the same
+  per-frame bound to all incoming frames, including incomplete ones, cancels an
+  oversized stream and reconnects with normal backoff from the last applied cursor.
+  The 8 KiB payload budget is separate; an oversized historical event is not
+  skipped and requires operator investigation if it prevents replay. The server logs
+  the workspace id and sequence, without event contents or cursor, on that refusal.
+  A transport chunk may contain any number of individually bounded frames; decoding
+  is incremental even for a single large chunk.
 - **Liveness.** Heartbeats every 15 seconds, `retry: 1000` guidance, bounded
   catch-up reads (a lost wake-up loses no event) every second while the stream is
   active, backing off one second per five empty reads to a five-second ceiling when

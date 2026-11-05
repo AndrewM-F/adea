@@ -119,6 +119,209 @@ describe('workspace event client', () => {
     ])
   })
 
+  test('oversized split frames reconnect with the last applied cursor and backoff', async () => {
+    const { client } = fakeQueryClient()
+    const storage = memoryStorage()
+    const requests: string[] = []
+    const delays: number[] = []
+    let retry: (() => void) | undefined
+    let cancelled = false
+    const fetchImpl = (async (target: string) => {
+      requests.push(target)
+      if (requests.length > 1) return new Response(null, { status: 503 })
+      const encoder = new TextEncoder()
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(encoder.encode(frame(envelope(1), 'first.cursor')))
+            controller.enqueue(encoder.encode('data: ' + 'x'.repeat(40_000)))
+            controller.enqueue(encoder.encode('x'.repeat(40_000)))
+          },
+          cancel() {
+            cancelled = true
+          },
+        })
+      )
+    }) as unknown as typeof fetch
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl,
+      queryClient: client,
+      storage,
+      url,
+      workspaceId,
+      random: noJitter,
+      schedule: (run, delay) => {
+        retry = run
+        delays.push(delay)
+        return () => undefined
+      },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(subscription.appliedSequence()).toBe(1)
+    expect(cancelled).toBe(true)
+    expect(delays).toEqual([500])
+    retry?.()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(requests[1]).toBe(`${url}?cursor=first.cursor`)
+    expect(delays).toEqual([500, 1000])
+    subscription.stop()
+  })
+
+  test('accepts many small frames in one large chunk and a frame split across chunks', async () => {
+    const { client } = fakeQueryClient()
+    const many = Array.from({ length: 500 }, (_, i) =>
+      frame(envelope(i + 1), `c${i + 1}.cursor`)
+    ).join('')
+    const last = frame(envelope(501), 'last.cursor')
+    const storage = memoryStorage()
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl: streamFetch([many + last.slice(0, -1), last.slice(-1)]),
+      queryClient: client,
+      storage,
+      url,
+      workspaceId,
+      schedule: immediateScheduler([]),
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(subscription.appliedSequence()).toBe(501)
+    expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('last.cursor')
+    subscription.stop()
+  })
+
+  test('limits decoder input even for a single large transport chunk', async () => {
+    const OriginalDecoder = globalThis.TextDecoder
+    let largest = 0
+    class ObservedDecoder extends OriginalDecoder {
+      decode(input?: AllowSharedBufferSource, options?: TextDecodeOptions): string {
+        if (input) largest = Math.max(largest, input.byteLength)
+        return super.decode(input, options)
+      }
+    }
+    globalThis.TextDecoder = ObservedDecoder as typeof TextDecoder
+    const { client } = fakeQueryClient()
+    const many = Array.from({ length: 500 }, (_, i) =>
+      frame(envelope(i + 1), `c${i + 1}.cursor`)
+    ).join('')
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl: streamFetch([many]),
+      queryClient: client,
+      url,
+      workspaceId,
+      storage: memoryStorage(),
+      schedule: immediateScheduler([]),
+    })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(subscription.appliedSequence()).toBe(500)
+      expect(largest).toBeLessThanOrEqual(16_384)
+    } finally {
+      subscription.stop()
+      globalThis.TextDecoder = OriginalDecoder
+    }
+  })
+
+  test('accepts the exact frame limit and rejects the next code unit without moving the cursor', async () => {
+    const { client } = fakeQueryClient()
+    const storage = memoryStorage()
+    const first = frame(envelope(1), 'first.cursor')
+    const exact = ': ' + 'x'.repeat(65_536 - first.length - 3) + '\n' + first
+    const oversized =
+      ': ' +
+      'x'.repeat(65_536 - frame(envelope(2), 'bad.cursor').length - 2) +
+      '\n' +
+      frame(envelope(2), 'bad.cursor')
+    expect(exact.length).toBe(65_536)
+    expect(oversized.length).toBe(65_537)
+    let cancelled = false
+    const fetchImpl = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(exact + oversized))
+          },
+          cancel() {
+            cancelled = true
+          },
+        })
+      )) as typeof fetch
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl,
+      queryClient: client,
+      storage,
+      url,
+      workspaceId,
+      schedule: immediateScheduler([]),
+    })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(subscription.appliedSequence()).toBe(1)
+      expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('first.cursor')
+      expect(cancelled).toBe(true)
+    } finally {
+      subscription.stop()
+    }
+  })
+
+  test('decodes multibyte characters split across transport reads', async () => {
+    const { client } = fakeQueryClient()
+    const storage = memoryStorage()
+    const encoded = new TextEncoder().encode(frame(envelope(1), 'unicode.😀'))
+    const position = encoded.indexOf(0xf0)
+    const fetchImpl = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            for (const chunk of [
+              encoded.subarray(0, position + 1),
+              encoded.subarray(position + 1, position + 3),
+              encoded.subarray(position + 3),
+            ])
+              controller.enqueue(chunk)
+            controller.close()
+          },
+        })
+      )) as typeof fetch
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl,
+      queryClient: client,
+      storage,
+      url,
+      workspaceId,
+      schedule: immediateScheduler([]),
+    })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(subscription.appliedSequence()).toBe(1)
+      expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('unicode.😀')
+    } finally {
+      subscription.stop()
+    }
+  })
+
+  test('keeps multibyte characters intact across internal decoder slices', async () => {
+    const { client } = fakeQueryClient()
+    const storage = memoryStorage()
+    const actual = frame(envelope(1), 'unicode.😀')
+    const prefix = ': ' + 'x'.repeat(16_383 - 2 - 'id: unicode.'.length - 1) + '\n'
+    const encoded = new TextEncoder().encode(prefix + actual)
+    expect(encoded[16_383]).toBe(0xf0)
+    const subscription = createWorkspaceEventSubscription({
+      fetchImpl: streamFetch([prefix + actual]),
+      queryClient: client,
+      storage,
+      url,
+      workspaceId,
+      schedule: immediateScheduler([]),
+    })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(subscription.appliedSequence()).toBe(1)
+      expect(storage.getItem(`adea:workspace-events-resume:${workspaceId}`)).toBe('unicode.😀')
+    } finally {
+      subscription.stop()
+    }
+  })
+
   test('passes terminated empty and missing-data workspace frames to validation', () => {
     expect(
       parseEventFrames(

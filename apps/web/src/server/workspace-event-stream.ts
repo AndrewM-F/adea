@@ -4,6 +4,7 @@
  * browser bundles instead.
  */
 import type { WorkspaceEventDelivery, WorkspaceEventView } from '@adea-ai/db'
+import { MAX_WORKSPACE_EVENT_FRAME_LENGTH } from '@adea-ai/types'
 
 /**
  * Wire format and delivery decisions for the authenticated workspace event
@@ -15,6 +16,14 @@ import type { WorkspaceEventDelivery, WorkspaceEventView } from '@adea-ai/db'
 /** Comment frame the server emits on an idle connection. */
 export function heartbeatFrame(): string {
   return ': heartbeat\n\n'
+}
+
+/** Identifies an event that cannot fit on the stream without exposing its contents. */
+export class WorkspaceEventFrameTooLargeError extends Error {
+  constructor() {
+    super('workspace event frame exceeds wire budget')
+    this.name = 'WorkspaceEventFrameTooLargeError'
+  }
 }
 
 /** One durable event. `id` is the opaque cursor, never the raw sequence. */
@@ -30,13 +39,15 @@ export function eventFrame(event: WorkspaceEventView, cursor: string): string {
     schemaVersion: event.schemaVersion,
     workspaceSequence: event.workspaceSequence,
   }
-  return [
+  const frame = [
     `id: ${cursor}`,
     'event: workspace.event',
     `data: ${JSON.stringify(payload)}`,
     '',
     '',
   ].join('\n')
+  if (frame.length > MAX_WORKSPACE_EVENT_FRAME_LENGTH) throw new WorkspaceEventFrameTooLargeError()
+  return frame
 }
 
 /**

@@ -1,3 +1,4 @@
+import { MAX_WORKSPACE_EVENT_FRAME_LENGTH } from '@adea-ai/types'
 import type { QueryClient } from '@tanstack/solid-query'
 import { runtimeNodeQueryKeys } from './runtime-nodes'
 
@@ -80,6 +81,8 @@ export const INITIAL_RECONNECT_DELAY_MS = 1_000
 export const MAX_RECONNECT_DELAY_MS = 30_000
 /** A connection that stays up this long is considered stable and resets backoff. */
 export const STABLE_CONNECTION_MS = 10_000
+/** Bound transient UTF-8 decoding even when a transport read is very large. */
+const DECODE_SLICE_BYTES = 16 * 1024
 
 /** Query groups one event type invalidates. Prefix matching keeps it total. */
 export function queryKeysForEvent(
@@ -512,15 +515,32 @@ export function createWorkspaceEventSubscription(
         for (;;) {
           const { done, value } = await reader.read()
           if (done || signal.aborted || paused || stopped) break
-          buffer += decoder.decode(value, { stream: true })
-          // Frames are separated by a blank line; keep the trailing partial frame.
-          const boundary = buffer.lastIndexOf('\n\n')
-          if (boundary === -1) continue
-          const chunk = buffer.slice(0, boundary + 2)
-          buffer = buffer.slice(boundary + 2)
-          for (const frame of parseEventFrames(chunk)) handleFrame(frame)
+          for (let byteOffset = 0; byteOffset < value.length; byteOffset += DECODE_SLICE_BYTES) {
+            const decoded = decoder.decode(
+              value.subarray(byteOffset, byteOffset + DECODE_SLICE_BYTES),
+              { stream: true }
+            )
+            let offset = 0
+            // Bound each frame, not the transport chunk: one read may contain
+            // many legitimate frames. Include a separator split between reads.
+            while (offset < decoded.length) {
+              const splitBoundary = buffer.endsWith('\n') && decoded[offset] === '\n'
+              const boundary = splitBoundary ? offset - 1 : decoded.indexOf('\n\n', offset)
+              const end = splitBoundary ? offset + 1 : boundary < 0 ? decoded.length : boundary + 2
+              if (buffer.length + end - offset > MAX_WORKSPACE_EVENT_FRAME_LENGTH)
+                throw new StreamUnavailable('event frame too large')
+              buffer += decoded.slice(offset, end)
+              offset = end
+              if (boundary < 0 && !splitBoundary) break
+              for (const frame of parseEventFrames(buffer)) handleFrame(frame)
+              buffer = ''
+            }
+          }
           flushRefresh()
         }
+      } catch (error) {
+        controller.abort()
+        throw error
       } finally {
         signal.removeEventListener('abort', cancelReader)
         reader.releaseLock()
