@@ -349,6 +349,12 @@ desktop sessions share one path, and the cursor travels explicitly.
   cursor. Pausing changes no authorization or replay decision. A stale cursor
   still receives the server's ordinary resync response.
 - One subscription is mounted in the workspace navigation shell — above view
+  switching — only while the workspace is hosted. Device-local Home has no
+  hosted event log: it opens no cloud event request, reads no cloud credential
+  for this subscription, and schedules no reconnect. Switching to a local scope
+  stops the previous hosted subscription; returning to a hosted scope starts one.
+  Browser and hosted desktop workspaces retain the same authenticated stream.
+- The hosted subscription stays above view
   switching — so conventional, spatial, and dev surfaces read the same query
   state without reconnecting on each surface change, and transient UI
   coordination stays in the Solid workspace store (`solid-js/store`; decision

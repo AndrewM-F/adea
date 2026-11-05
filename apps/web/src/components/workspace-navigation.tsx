@@ -723,6 +723,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // cache, so one subscription keeps every lane's lists fresh instead of
   // reconnecting and replaying on each surface change.
   useWorkspaceEventStream({
+    enabled: () => !props.deviceLocal,
     headers: () => props.client.eventStreamHeaders(),
     url: () => {
       const id = props.activeWorkspace?.id

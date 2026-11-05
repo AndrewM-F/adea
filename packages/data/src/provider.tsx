@@ -56,6 +56,8 @@ export function AgentHqQueryProvider(props: ParentProps) {
  */
 export function useWorkspaceEventStream(
   options: Readonly<{
+    /** Device-local workspaces have no hosted event log to subscribe to. */
+    enabled?: MaybeAccessor<boolean>
     workspaceId: MaybeAccessor<string | undefined>
     url: MaybeAccessor<string | undefined>
     headers?: () => Record<string, string>
@@ -67,6 +69,7 @@ export function useWorkspaceEventStream(
   // object keeps the subscription identity tied to the workspace rather than to
   // a render.
   createEffect(() => {
+    if (options.enabled !== undefined && !resolveAccessor(options.enabled)) return
     const workspaceId = resolveAccessor(options.workspaceId)
     const url = resolveAccessor(options.url)
     if (!workspaceId || !url) return
