@@ -17,6 +17,8 @@ import {
   detectCookieSources,
   readCookieSource,
 } from '../shell/src/dev-runtime/browser/cookie-sources'
+import { COOKIE_IMPORT_MAX_SERIALIZED_BYTES } from '../shell/src/dev-runtime/browser/cookie-limits'
+import { createCookieImportService } from '../shell/src/dev-runtime/browser/cookie-import'
 
 const SALT = 'saltysalt'
 
@@ -520,6 +522,49 @@ describe('cookie source reading (#610)', () => {
       expect(result).toMatchObject({ ok: false, code: 'limit_exceeded' })
       // The production cap is the spec's 10,000, not a smaller default.
       expect(COOKIE_IMPORT_MAX_COOKIES).toBe(10_000)
+    } finally {
+      cleanup()
+    }
+  })
+
+  test('serialized source limits count UTF-8 bytes and allow the exact boundary', () => {
+    const { home, cleanup } = scratch()
+    try {
+      const path = join(home, 'cookies.sqlite')
+      const rows = [{ domain: '.example.com', name: 'session', value: 'é' }]
+      firefoxStore(path, rows)
+      const source = {
+        id: 'firefox:multibyte',
+        kind: 'firefox' as const,
+        label: 'Firefox',
+        storePath: path,
+        availability: 'available' as const,
+      }
+      const serialized = JSON.stringify([
+        {
+          domain: '.example.com',
+          name: 'session',
+          value: 'é',
+          path: '/',
+          secure: true,
+          httpOnly: false,
+          sameSite: 'lax',
+          expiresAt: new Date(1_800_000_000 * 1000).toISOString(),
+        },
+      ])
+      const byteLength = new TextEncoder().encode(serialized).byteLength
+      expect(byteLength).toBeGreaterThan(serialized.length)
+      expect(readCookieSource(source, { maxSerializedBytes: byteLength })).toMatchObject({
+        ok: true,
+      })
+      expect(readCookieSource(source, { maxSerializedBytes: byteLength - 1 })).toMatchObject({
+        ok: false,
+        code: 'limit_exceeded',
+      })
+      expect(COOKIE_IMPORT_MAX_SERIALIZED_BYTES).toBe(16 * 1024 * 1024)
+      expect(createCookieImportService().static.MAX_SERIALIZED_BYTES).toBe(
+        COOKIE_IMPORT_MAX_SERIALIZED_BYTES
+      )
     } finally {
       cleanup()
     }

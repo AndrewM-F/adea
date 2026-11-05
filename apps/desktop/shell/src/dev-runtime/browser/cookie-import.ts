@@ -12,6 +12,12 @@
 // are preserved verbatim on both staging and rollback.
 import { createHash } from 'node:crypto'
 
+import {
+  COOKIE_IMPORT_MAX_COOKIES as MAX_COOKIES,
+  COOKIE_IMPORT_MAX_SERIALIZED_BYTES as MAX_SERIALIZED_BYTES,
+  serializedCookieByteLength,
+} from './cookie-limits'
+
 export type ImportedCookie = Readonly<{
   name: string
   value: string
@@ -54,8 +60,6 @@ export type CookieImportPolicyVerdict = Readonly<{
 // domains, matching the family and everything under it.
 const NON_TRANSPLANTABLE_FAMILIES: readonly string[] = ['google.com']
 
-const MAX_COOKIES = 10_000
-const MAX_SERIALIZED_BYTES = 16 * 1024 * 1024
 const MAX_DOMAINS = 128
 
 /**
@@ -203,10 +207,6 @@ export type CookieImportCommitResult = Readonly<{
   observedAt: string
 }>
 
-function serializedByteLength(cookies: readonly ImportedCookie[]): number {
-  return new TextEncoder().encode(JSON.stringify(cookies)).byteLength
-}
-
 export class CookieImportError extends Error {
   readonly code: string
   constructor(code: string, message: string) {
@@ -287,7 +287,7 @@ export function createCookieImportService(
       }
       if (stagedWrites.length > MAX_COOKIES)
         throw new CookieImportError('limit_exceeded', 'plan exceeds 10,000 cookies')
-      if (serializedByteLength(stagedWrites) > MAX_SERIALIZED_BYTES)
+      if (serializedCookieByteLength(stagedWrites) > MAX_SERIALIZED_BYTES)
         throw new CookieImportError('limit_exceeded', 'plan exceeds 16 MiB serialized')
       // Replacement is scoped to the imported families: existing target
       // cookies under those families are removed; everything else survives.

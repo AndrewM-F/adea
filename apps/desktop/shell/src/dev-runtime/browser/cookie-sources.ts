@@ -27,6 +27,11 @@ import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import type { ImportedCookie } from './cookie-import'
+import {
+  COOKIE_IMPORT_MAX_COOKIES,
+  COOKIE_IMPORT_MAX_SERIALIZED_BYTES,
+  serializedCookieByteLength,
+} from './cookie-limits'
 
 type CookieSourceKind = 'chrome' | 'chromium' | 'brave' | 'edge' | 'firefox' | 'safari'
 
@@ -80,9 +85,8 @@ export type CookieSourceDeps = Readonly<{
   maxSerializedBytes?: number
 }>
 
-/** The spec's cookie-import bounds (docs/specs/dev-runtime.md). */
-export const COOKIE_IMPORT_MAX_COOKIES = 10_000
-const COOKIE_IMPORT_MAX_SERIALIZED_BYTES = 16 * 1024 * 1024
+/** The shared spec bounds remain exported from this module for existing callers. */
+export { COOKIE_IMPORT_MAX_COOKIES }
 
 /** Chromium-family vendors: profile root under Application Support, Keychain service. */
 const CHROMIUM_VENDORS: ReadonlyArray<
@@ -350,7 +354,7 @@ function oversize(
       remediation: { action: 'cookieImport.narrowDomains' },
     }
   }
-  if (JSON.stringify(cookies).length > maxBytes) {
+  if (serializedCookieByteLength(cookies) > maxBytes) {
     return {
       ok: false,
       code: 'limit_exceeded',
