@@ -156,9 +156,17 @@ export function workspaceScopeKeys(workspaceId: string): readonly (readonly unkn
   return [['workspaces', workspaceId]]
 }
 
-/** Erase resident data before refetching: invalidation and removal alone keep active observers stale. */
-function clearWorkspaceAudienceData(queryClient: QueryClient, workspaceId: string): void {
-  for (const queryKey of [...workspaceScopeKeys(workspaceId), accountQueryKeys.all]) {
+/**
+ * Erase resident data before refetching: invalidation and removal alone keep
+ * active observers stale. Inactive entries are removed after cancellation;
+ * active observers keep their query object but immediately receive an empty
+ * pending state, then the caller can refetch it under the current authority.
+ */
+function clearQueryData(
+  queryClient: QueryClient,
+  queryKeys: readonly (readonly unknown[])[]
+): void {
+  for (const queryKey of queryKeys) {
     void queryClient.cancelQueries({ queryKey }, { revert: false, silent: true })
     for (const query of queryClient.getQueryCache().findAll({ queryKey })) {
       // resetQueries restores initialData, which may itself contain revoked history.
@@ -173,6 +181,28 @@ function clearWorkspaceAudienceData(queryClient: QueryClient, workspaceId: strin
       if (!query.getObserversCount())
         queryClient.removeQueries({ queryKey: query.queryKey, exact: true })
     }
+  }
+}
+
+/** Clears one workspace's authorization-shaped cache after its audience changes. */
+function clearWorkspaceAudienceData(queryClient: QueryClient, workspaceId: string): void {
+  clearQueryData(queryClient, [...workspaceScopeKeys(workspaceId), accountQueryKeys.all])
+}
+
+/**
+ * Clears every principal-shaped query when the caller identity changes. The
+ * workspace root includes queries whose keys are workspace-only but whose
+ * results depend on the caller's memberships (channels, messages, read state,
+ * search, and sharing) plus the account-wide lists and bootstrap. Active reads
+ * are invalidated after their old data has been erased so they run under the
+ * newly current client identity. `dev-runtime` has its own account id in each
+ * key and remains isolated by that scope.
+ */
+export function clearPrincipalScopedQueryData(queryClient: QueryClient): void {
+  const queryKeys = [workspaceQueryKeys.all, accountQueryKeys.all] as const
+  clearQueryData(queryClient, queryKeys)
+  for (const queryKey of queryKeys) {
+    void queryClient.invalidateQueries({ queryKey })
   }
 }
 

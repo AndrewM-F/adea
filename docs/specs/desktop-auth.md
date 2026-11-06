@@ -148,6 +148,12 @@ between the guest scope and a cloud workspace is deliberately out of scope
 until a remote feature ships; today a bind starts authoring NEW work under the
 cloud scope and existing guest-keyed data stays device-local.
 
+Legacy Pi host PID files do not prove process ownership and never authorize a signal.
+Startup retires those records without inspecting or killing their current PID owner.
+An occupied preferred port uses the existing free-loopback-port fallback. A host left
+behind by a crash may keep running until separately stopped; automatic cleanup requires
+strong instance ownership evidence and is not inferred from a command name.
+
 The machine's durable Pi agent follows the same rule. With no signed-in session, no hosted
 workspace or no network, the shell starts the pinned Pi host on a device-local pairing
 (`pi-device/local-pairing.ts`): a workspace, runtime node and primary device derived from the

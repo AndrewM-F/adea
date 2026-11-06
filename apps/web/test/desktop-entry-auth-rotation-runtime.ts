@@ -7,8 +7,13 @@ import {
   rotationPrincipal,
   rotationSessions,
   rotationWorkspace,
+  rotationWorkspaces,
+  recordClientCreated,
   unexpectedOperation,
+  holdAccountBootstrap,
 } from './desktop-entry-auth-rotation-state'
+
+let storedGuestCredential: string | null = null
 
 const runtime: DesktopRuntime = {
   beginAuthorization: async () => unexpectedOperation('beginAuthorization'),
@@ -25,11 +30,47 @@ const runtime: DesktopRuntime = {
   },
   authorizationUrl: () => unexpectedOperation('authorizationUrl'),
   createClient(session?: DesktopSession) {
+    recordClientCreated(session)
     // The real bootstrap function and deletion attachment use this external API
     // double. Unimplemented cloud operations must fail instead of reaching HTTP.
     return {
+      useLocalAgent() {},
       async bootstrapWorkspace() {
         recordBootstrap(session)
+        if (new URLSearchParams(window.location.search).get('flow') === 'guest-claim') {
+          if (!session) {
+            return {
+              activeWorkspace: { ...rotationWorkspace },
+              principal: { temporary: true },
+              temporaryCredential: 'adea_tmp_fixture_guest_credential',
+              sessionRotated: false,
+              workspaces: [{ ...rotationWorkspace }],
+            }
+          }
+          if (session.sessionId === rotationSessions[0]!.sessionId) {
+            return {
+              activeWorkspace: { ...rotationWorkspace },
+              principal: {
+                displayName: 'Original fixture account',
+                temporary: false,
+                userId: 'fixture-user-a',
+              },
+              sessionRotated: false,
+              workspaces: [{ ...rotationWorkspace }],
+            }
+          }
+          await holdAccountBootstrap()
+          return {
+            activeWorkspace: { ...rotationWorkspace },
+            principal: {
+              displayName: 'Fixture account',
+              temporary: false,
+              userId: 'fixture-user-b',
+            },
+            sessionRotated: false,
+            workspaces: [{ ...rotationWorkspace }],
+          }
+        }
         return {
           activeWorkspace: { ...rotationWorkspace },
           principal: {
@@ -38,11 +79,17 @@ const runtime: DesktopRuntime = {
             userId: rotationPrincipal(session),
           },
           sessionRotated: false,
-          workspaces: [{ ...rotationWorkspace }],
+          workspaces: rotationWorkspaces.map((workspace) => ({ ...workspace })),
         }
       },
       deleteWorkspace: async () => unexpectedOperation('deleteWorkspace'),
-      claimTemporaryWorkspace: async () => unexpectedOperation('claimTemporaryWorkspace'),
+      claimTemporaryWorkspace: async (credential: string) => {
+        if (new URLSearchParams(window.location.search).get('flow') !== 'guest-claim')
+          return unexpectedOperation('claimTemporaryWorkspace')
+        if (!session || credential !== 'adea_tmp_fixture_guest_credential')
+          return unexpectedOperation('invalid temporary workspace claim')
+        return { claimed: true as const }
+      },
     } as unknown as AgentHqApiClient
   },
   createAccountDirectoryClient: () => ({}) as AccountDirectoryApiClient,
@@ -53,12 +100,26 @@ const runtime: DesktopRuntime = {
       return { status: 'authenticated', session: rotationSessions[1]! }
     },
     revoke: async () => unexpectedOperation('revoke'),
-    signOut: async () => unexpectedOperation('signOut'),
+    signOut: async () => {
+      if (new URLSearchParams(window.location.search).get('flow') !== 'guest-claim')
+        return unexpectedOperation('signOut')
+    },
   },
   temporaryVault: {
-    load: async () => null,
-    clear: async () => unexpectedOperation('clear guest credential'),
-    save: async () => unexpectedOperation('save guest credential'),
+    load: async () => storedGuestCredential,
+    clear: async () => {
+      if (new URLSearchParams(window.location.search).get('flow') !== 'guest-claim')
+        return unexpectedOperation('clear guest credential')
+      storedGuestCredential = null
+    },
+    save: async (credential: string) => {
+      if (
+        new URLSearchParams(window.location.search).get('flow') !== 'guest-claim' ||
+        credential !== 'adea_tmp_fixture_guest_credential'
+      )
+        return unexpectedOperation('save guest credential')
+      storedGuestCredential = credential
+    },
   },
   getUserVersion: async () => '0.0.0-fixture',
 }

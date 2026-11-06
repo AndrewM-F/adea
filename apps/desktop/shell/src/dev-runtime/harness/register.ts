@@ -34,6 +34,7 @@ import type { HarnessDiscoverySource } from '../discovery/types'
 import type { ChannelAuthority, ChannelIdentity } from '../channel/authority'
 import type { ChannelGateway, StreamProvider } from '../channel/server'
 import type {
+  AcpConnection,
   AcpConnectionState,
   DevCommand,
   DevError,
@@ -551,6 +552,73 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
   }
 
+  /** Resolve account and eligibility before any process-owning seam runs.
+   * Only the PTY seam can deliver a workspace credential today; a structured
+   * driver must never silently use its ambient account in that binding's place. */
+  function admitLaunch(
+    installation: ResolvedHarnessInstallation,
+    attachTerminal: boolean,
+    operation = 'dev.session.launchHarness'
+  ): { account: HarnessAccountResolution | undefined; injectAccount: boolean } {
+    const account =
+      installation.family !== undefined && input.resolveHarnessAccount
+        ? input.resolveHarnessAccount({ harnessId: installation.family, operation })
+        : undefined
+    const injectAccount = account?.connection === 'workspace' && attachTerminal
+    if (account?.connection === 'workspace' && !injectAccount) {
+      throw devError(
+        'capability_unavailable',
+        'this workspace account requires a terminal launch; structured account delivery is unavailable'
+      )
+    }
+    requireAutoLaunchable(installation, { accountInjected: injectAccount })
+    return { account, injectAccount }
+  }
+
+  function accountBinding(account: HarnessAccountResolution | undefined): string {
+    return account?.connection === 'workspace'
+      ? JSON.stringify([
+          account.harnessId,
+          account.profileId,
+          account.profileVersion,
+          account.envKey,
+        ])
+      : 'device_default'
+  }
+
+  /** A handshake/spawn can yield while the session or account changes. */
+  function revalidateLaunch(
+    session: RuntimeSession,
+    installation: ResolvedHarnessInstallation,
+    attachTerminal: boolean,
+    account: HarnessAccountResolution | undefined,
+    operation = 'dev.session.launchHarness'
+  ): void {
+    const currentSession = resolveSessionOrThrow(session.id)
+    if (
+      currentSession.generation !== session.generation ||
+      currentSession.worktreeId !== session.worktreeId
+    ) {
+      throw devError('stale_generation', 'the session changed while the harness was starting')
+    }
+    requireLaunchableSession(currentSession)
+    const currentInstallation = requireLaunchInstallation(installation.id)
+    if (
+      currentInstallation.executableIdentity !== installation.executableIdentity ||
+      currentInstallation.version !== installation.version ||
+      currentInstallation.family !== installation.family
+    ) {
+      throw devError('invalid_state', 'the installation changed while the harness was starting')
+    }
+    const current = admitLaunch(currentInstallation, attachTerminal, operation)
+    if (accountBinding(current.account) !== accountBinding(account)) {
+      throw devError(
+        'auth_required',
+        'the workspace account changed while the harness was starting'
+      )
+    }
+  }
+
   function appendEventFact(event: {
     session: RuntimeSession
     harnessRunId?: string
@@ -723,6 +791,8 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     session: RuntimeSession
     run: HarnessRun
     prompt: string
+    /** The admitted transport, captured before run creation; never select a later lane. */
+    connection?: AcpConnection
     /** Original user input only; never the memory preamble prepended to delivery. */
     userPrompt?: string
     /** Counts of the memory preamble leading `prompt`, when one does. */
@@ -736,7 +806,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       ? { memoryEntries: params.memory.entries, memoryBytes: params.memory.bytes }
       : {}
     const content = params.userPrompt !== undefined ? transcriptPromptText(params.userPrompt) : {}
-    const liveLane = lane.readyFor(params.session.id)
+    const liveLane = params.connection
     if (liveLane) {
       // Subscribed before delivery so no update the harness sends first is missed. A driver
       // without the seam subscribes nothing, and then no structured event is recorded.
@@ -1135,9 +1205,28 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     }
     const optionsVerdict = checkLaunchOptions(installation.family, options)
     if (!optionsVerdict.ok) throw devError('invalid_state', optionsVerdict.message)
+    const attachTerminal = params.attachTerminal
+    const { account, injectAccount } = admitLaunch(installation, attachTerminal === true)
+    if (injectAccount && lane.readyFor(params.session.id)) {
+      throw devError(
+        'invalid_state',
+        'close the existing structured connection before launching with a workspace account'
+      )
+    }
+    const existingLane = lane.readyFor(params.session.id)
+    if (
+      attachTerminal !== true &&
+      existingLane &&
+      existingLane.harnessInstallationId !== installation.id
+    ) {
+      throw devError(
+        'invalid_state',
+        'close the existing connection before launching another harness'
+      )
+    }
     // No terminal intent and no live lane: a harness that speaks ACP runs on the structured lane
     // (its own process, its replies in the transcript). Anything else keeps the terminal path.
-    const attachTerminal = params.attachTerminal
+    let connected: AcpConnection | undefined
     if (
       attachTerminal !== true &&
       !lane.readyFor(params.session.id) &&
@@ -1145,7 +1234,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
     ) {
       const cwd = input.resolveWorktreeRoot?.(params.session.worktreeId)
       try {
-        await lane.connect({
+        connected = await lane.connect({
           runtimeSessionId: params.session.id,
           installation,
           ...(cwd ? { cwd } : {}),
@@ -1154,19 +1243,18 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       } catch {
         // The lane records why it refused; the launch carries on without it.
       }
-    }
-    // Workspace connections (ADR 0012): the active workspace's account
-    // binding for this harness family, resolved fail-closed. Only ids reach
-    // provenance; the secret is unsealed below, at the spawn seam only.
-    const account: HarnessAccountResolution | undefined =
-      installation.family !== undefined && input.resolveHarnessAccount
-        ? input.resolveHarnessAccount({
-            harnessId: installation.family,
-            operation: 'dev.session.launchHarness',
+      try {
+        revalidateLaunch(params.session, installation, false, account)
+      } catch (error) {
+        if (connected) {
+          await lane.close({
+            acpConnectionId: connected.id,
+            expectedGeneration: connected.generation,
           })
-        : undefined
-    const injectAccount = account?.connection === 'workspace' && attachTerminal === true
-    requireAutoLaunchable(installation, { accountInjected: injectAccount })
+        }
+        throw error
+      }
+    }
     // #400 residue: harness-in-PTY spawn (pre-`starting`, pre-record). The
     // argv template is the host-resolved installation executable identity —
     // never renderer input. The terminal runtime owns the process: this
@@ -1192,6 +1280,26 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
         throw devError('spawn_failed', `harness terminal spawn failed: ${spawn.message}`)
       }
       spawned = { terminalId: spawn.terminalId, terminalGeneration: spawn.terminalGeneration }
+      revalidateLaunch(params.session, installation, true, account)
+      if (injectAccount && lane.readyFor(params.session.id)) {
+        throw devError(
+          'invalid_state',
+          'a structured connection became ready while the workspace-account terminal was starting'
+        )
+      }
+    }
+    const deliveryConnection = attachTerminal === true ? undefined : (connected ?? existingLane)
+    if (deliveryConnection && deliveryConnection.harnessInstallationId !== installation.id) {
+      if (connected) {
+        await lane.close({
+          acpConnectionId: connected.id,
+          expectedGeneration: connected.generation,
+        })
+      }
+      throw devError(
+        'invalid_state',
+        'the structured transport changed while the harness was starting'
+      )
     }
     // ADR 0012: the session's OWN workspace memory, compiled before the run
     // record exists so a bounded overflow is recorded with the run from birth.
@@ -1313,6 +1421,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       await deliverInitialPrompt({
         session: nextSession,
         run,
+        ...(deliveryConnection ? { connection: deliveryConnection } : {}),
         prompt: [memoryText, prompt].filter((part) => part !== undefined).join('\n\n'),
         ...(prompt !== undefined ? { userPrompt: prompt } : {}),
         ...(memoryText !== undefined && memory.preamble
@@ -1548,6 +1657,7 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       requireGeneration(command, session)
       requireLaunchableSession(session)
       const installation = requireLaunchInstallation(body.harnessInstallationId as string)
+      const { account } = admitLaunch(installation, false, 'dev.harness.acpConnect')
       const cwd = input.resolveWorktreeRoot?.(session.worktreeId)
       const connection = await lane.connect({
         runtimeSessionId: session.id,
@@ -1557,6 +1667,15 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
           ? { protocolVersion: body.protocolVersion }
           : {}),
       })
+      try {
+        revalidateLaunch(session, installation, false, account, 'dev.harness.acpConnect')
+      } catch (error) {
+        await lane.close({
+          acpConnectionId: connection.id,
+          expectedGeneration: connection.generation,
+        })
+        throw error
+      }
       publish('acpConnection.ready', {
         acpConnectionId: connection.id,
         runtimeSessionId: session.id,

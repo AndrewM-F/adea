@@ -294,6 +294,8 @@ export type WorkspacePlugin = WorkspacePluginDefinition &
   }>
 
 export type WorkspacePluginsProvider = Readonly<{
+  /** Stable workspace/principal cache scope; reading it may track the caller identity. */
+  cacheIdentity?(): string
   list(): Promise<readonly WorkspacePlugin[]>
   requestInstall(pluginId: string): Promise<readonly WorkspacePlugin[]>
   /** Uninstalls the workspace's installation of a plugin; absent when unsupported. */

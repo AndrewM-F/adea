@@ -5986,6 +5986,27 @@ A timeout/ambiguous acknowledgement does not retry prompt delivery blindly.
 The user chooses reconcile/retry after querying session truth. Partial failure
 retains ready worktree and terminal.
 
+Account resolution and auth/health eligibility precede every structured process
+spawn, including explicit `dev.harness.acpConnect`. A refusal starts no child
+and creates no connection or run when admission fails before dispatch.
+After an awaited handshake or terminal spawn, the host rechecks the session's
+generation, archive/worktree state, installation identity, and account binding
+before creating a run or sending a prompt. A stale structured launch closes
+only its own returned connection; a terminal remains owned by the terminal
+runtime, with no prompt delivered and no run fabricated by this register.
+Initial prompt delivery is pinned to the admitted connection or explicit
+terminal intent, never a different connection that became ready meanwhile.
+Unbound device-local/guest launches retain
+the harness's own sign-in and do not require an Adea account. The structured
+drivers currently have no workspace-credential delivery seam: a bound account
+requires `attachTerminal: true`; otherwise launch refuses
+`capability_unavailable` rather than substituting ambient device credentials.
+A bound terminal launch also refuses `invalid_state` while an older structured
+connection is ready, so its initial prompt cannot be routed to that connection.
+The existing connection must be closed explicitly before that terminal launch.
+Pre-dispatch refusals do not unseal a secret; all refusals leave the workspace
+binding unchanged.
+
 Changing AgentProfile does not silently select credentials. Changing harness
 does not rename the profile. A linked donor persona's inherited provider/model
 behavior is not the Adea identity model.

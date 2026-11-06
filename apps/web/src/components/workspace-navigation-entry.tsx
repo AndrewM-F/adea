@@ -8,7 +8,7 @@ import { useWorkspaceState } from '@adea-ai/state'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
 import { createBrowserSettingsProvider } from '@adea-ai/workspace-ui/preferences'
 import { isDesktopRuntime } from '../lib/desktop-bridge'
-import { lazy } from 'solid-js'
+import { createMemo, lazy } from 'solid-js'
 import { createDeferredPluginsProvider, WorkspaceNavigation } from './workspace-navigation'
 import type { WorkspaceShellProps } from './workspace-shell'
 import { version as appVersion } from '../../package.json'
@@ -68,6 +68,13 @@ function WebNavigationEntry(props: {
     bootstrapData()?.workspaces.find(({ scene }) => scene === requestedScene()) ??
     bootstrapData()?.activeWorkspace
   const principal = () => bootstrapData()?.principal
+  // Undefined only until the first bootstrap settles. A later refetch or cache
+  // clear (an archive, an invalidation) must not make the identity unknown
+  // again: that would unmount the whole workspace under an open dialog.
+  const accountPrincipalId = createMemo<string | null | undefined>((previous) => {
+    const current = principal()
+    return current ? (current.userId ?? null) : previous
+  })
   const accountAuthenticated = () => Boolean(principal() && !principal()!.temporary)
   const accountLabel = () =>
     accountAuthenticated() ? (principal()?.displayName ?? 'Account') : 'Not signed in'
@@ -101,7 +108,10 @@ function WebNavigationEntry(props: {
         onSignIn: () => services.account?.onSignIn(),
         onSignOut: () => services.account?.onSignOut(),
       }}
-      accountPrincipalId={() => principal()?.userId ?? null}
+      accountPrincipalId={accountPrincipalId}
+      initialBootstrap={bootstrapData}
+      bootstrapFailed={() => bootstrap.isError}
+      retryBootstrap={() => void bootstrap.refetch()}
       activeWorkspace={activeWorkspace() ?? undefined}
       client={client}
       platform="web"

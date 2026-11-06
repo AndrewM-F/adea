@@ -5,7 +5,7 @@ export type WorkspaceStatePersister<State extends PersistedWorkspaceState> = {
   /** Coalesces bursts of store changes into one trailing write. */
   save: (state: State) => void
   /** Writes any pending state immediately (tab hide, page hide, unmount). */
-  flush: () => void
+  flush: () => boolean
 }
 
 /**
@@ -17,7 +17,7 @@ export type WorkspaceStatePersister<State extends PersistedWorkspaceState> = {
  * away before the timer fires (tab hidden, page hidden, unmount).
  */
 export function createWorkspaceStatePersister<State extends PersistedWorkspaceState>(
-  write: (state: State) => void,
+  write: (state: State) => void | boolean,
   delayMs = 300
 ): WorkspaceStatePersister<State> {
   let pendingState: State | null = null
@@ -28,10 +28,13 @@ export function createWorkspaceStatePersister<State extends PersistedWorkspaceSt
       clearTimeout(timer)
       timer = null
     }
-    if (pendingState === null) return
+    if (pendingState === null) return true
     const state = pendingState
-    pendingState = null
-    write(state)
+    // Keep the latest snapshot queued when storage reports a failed write so
+    // pagehide, owner cleanup, or a later save can retry it.
+    if (write(state) === false) return false
+    if (pendingState === state) pendingState = null
+    return pendingState === null
   }
 
   return {

@@ -20,6 +20,10 @@ import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { createEffect, createMemo, createSignal, lazy, Show, Suspense } from 'solid-js'
 
 import { createClientRequestId } from './request-id'
+import {
+  captureWorkspaceSelectionAuthority,
+  isWorkspaceSelectionAuthorityCurrent,
+} from './workspace-selection-authority'
 import type { GroupCreateRequest } from './group-audience'
 import { useWorkspacePersistence } from './use-workspace-persistence'
 import { projectWorkspaceNavigation, reconcileWorkspaceChannelSelection } from './workspace-model'
@@ -71,9 +75,9 @@ export function VirtualRoomControls(props: {
     const list = settledConversationPage(channels, audienceEpoch())
     return list?.conversationWorkspaceId === workspaceId() ? list : undefined
   }
-  const selectionAuthority = () => ({ workspaceId: workspaceId(), epoch: audienceEpoch() })
+  const selectionAuthority = () => captureWorkspaceSelectionAuthority(workspaceId())
   const currentSelectionAuthority = (authority: ReturnType<typeof selectionAuthority>) =>
-    authority.workspaceId === workspaceId() && authority.epoch === audienceEpoch()
+    isWorkspaceSelectionAuthorityCurrent(authority, workspaceId())
   const navigation = createMemo(() => projectWorkspaceNavigation([], channelData() ?? []))
 
   createEffect(() => {

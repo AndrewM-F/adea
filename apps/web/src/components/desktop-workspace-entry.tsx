@@ -63,6 +63,7 @@ import {
   prepareDeviceLocalWorkspace,
   desktopWorkspaceFailureMessage,
   createWorkspaceRequestGuard,
+  transitionDesktopWorkspaceIdentity,
   loadTemporaryWorkspaceCredential,
   type DesktopWorkspaceBootstrap,
 } from '../lib/desktop-workspace-session'
@@ -81,6 +82,7 @@ import { Heading } from '@adea-ai/ui/components/ui/typography'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import {
   desktopWorkspaceDeletion,
+  retryPendingWorkspaceCloudCleanup,
   type PendingWorkspaceCleanup,
 } from '../lib/desktop-workspace-deletion'
 
@@ -134,6 +136,7 @@ export function DesktopWorkspaceEntry(props: {
   const selectedWorkspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
   let temporaryCredential: string | null = null
   let clientRef: AgentHqApiClient | undefined
+  let identityEpoch = 0
   const [pendingCleanup, setPendingCleanup] = createSignal<readonly PendingWorkspaceCleanup[]>([])
   const [cleanupBusy, setCleanupBusy] = createSignal(false)
   const deletion = desktopWorkspaceDeletion({
@@ -141,21 +144,19 @@ export function DesktopWorkspaceEntry(props: {
     pending: setPendingCleanup,
   })
   async function retryCleanup() {
+    const retryEpoch = identityEpoch
+    const isCurrentIdentity = () => identityEpoch === retryEpoch
+    const client = clientRef
     setCleanupBusy(true)
     try {
-      const pending = await deletion.resume()
-      for (const receipt of pending.filter((item) => item.state === 'local_complete')) {
-        const client = clientRef
-        if (!client) continue
-        const { workspace } = await client.getWorkspace(receipt.workspaceId)
-        await client.deleteWorkspace(receipt.workspaceId, {
-          confirmationName: workspace.name,
-          expectedVersion: workspace.version,
-        })
-      }
+      const pending = await deletion.resume(isCurrentIdentity)
+      if (!isCurrentIdentity()) return
+      await retryPendingWorkspaceCloudCleanup(client, pending, isCurrentIdentity)
+      if (!isCurrentIdentity()) return
       await openWorkspace(session())
     } catch {
-      await deletion.refreshPending().catch(() => undefined)
+      if (isCurrentIdentity())
+        await deletion.refreshPending(isCurrentIdentity).catch(() => undefined)
     } finally {
       setCleanupBusy(false)
     }
@@ -242,7 +243,22 @@ export function DesktopWorkspaceEntry(props: {
     // Drop captured output and abort an old read before changing app identity.
     // A replacement is admitted only after this bootstrap's scope selection.
     setNativeInventoryAuthorizationContext(undefined)
-    setSession(activeSession)
+    const currentState = workspaceState()
+    transitionDesktopWorkspaceIdentity({
+      currentSession: session(),
+      nextSession: activeSession,
+      workspaceIds: [activeWorkspace()?.id, selectedWorkspaceId(), currentState?.workspace?.id],
+      invalidateWorkspace: (workspaceId) =>
+        workspaceStore.getState().invalidateConversationAudience(workspaceId),
+      // Unmount principal-bound views and their query client before the
+      // replacement session can be observed by the client factory.
+      retireWorkspace: () => {
+        identityEpoch += 1
+        clientRef = undefined
+        setWorkspaceState(null)
+      },
+      setSession,
+    })
     setStatus('loading')
     setMessage(
       activeSession ? 'Opening your saved workspace…' : 'Opening a private guest workspace…'
@@ -277,7 +293,7 @@ export function DesktopWorkspaceEntry(props: {
       if (!requestIsCurrent()) return
       temporaryCredential = nextWorkspace.temporaryCredential
       // Resume before switching the device authority away from the old scope.
-      await deletion.resume().catch(() => undefined)
+      await deletion.resume(requestIsCurrent).catch(() => undefined)
       // Select the Dev scope for the bootstrapped workspace before Dev mounts.
       // A refusal never blocks the workspace: Dev reports itself unavailable.
       if (nextWorkspace.workspace)
@@ -415,8 +431,6 @@ export function DesktopWorkspaceEntry(props: {
   async function signOut() {
     setUpdatesOpen(false)
     await runtime.sessionManager.signOut().catch(() => undefined)
-    setSession(undefined)
-    setWorkspaceState(null)
     await openWorkspace()
   }
 
@@ -454,6 +468,7 @@ export function DesktopWorkspaceEntry(props: {
       </Show>
       <Show
         when={activeWorkspace()}
+        keyed
         fallback={
           <Show
             when={workspaceState() && workspaceState()!.workspaces.length === 0 && client()}
@@ -480,22 +495,31 @@ export function DesktopWorkspaceEntry(props: {
         }
       >
         {(workspace) => (
-          // Keyed by workspace id: Dev's runtime, utility owner and chat host
-          // bind one verified scope for their lifetime, so a switch remounts
-          // them under the newly selected scope instead of reusing the old one.
-          <Show when={workspace().id} keyed>
-            {(workspaceId) => (
+          // Dev services and post-await callbacks belong to both the workspace
+          // and principal. A same-workspace account claim must retire their
+          // closures just like a workspace switch does.
+          <Show
+            when={JSON.stringify([
+              workspace.id,
+              workspaceState() ? (workspaceState()!.userId ?? null) : undefined,
+            ])}
+            keyed
+          >
+            {(_identityKey) => (
               <DesktopWorkspace
                 accountLabel={workspaceState()?.accountLabel ?? undefined}
-                activeWorkspace={workspace()}
+                activeWorkspace={workspace}
                 deviceLocal={workspaceState()?.deviceLocal === true}
                 devScope={devScope}
-                devScopeWorkspaceId={workspaceId}
+                devScopeWorkspaceId={workspace.id}
                 hostedWorkspaceReachable={!workspaceState()?.deviceLocal && status() !== 'offline'}
                 appVersion={appVersion()}
                 busy={busy()}
                 client={client()!}
-                accountPrincipalId={() => workspaceState()?.userId ?? null}
+                accountPrincipalId={() => {
+                  const state = workspaceState()
+                  return state ? (state.userId ?? null) : undefined
+                }}
                 plugins={plugins}
                 characterDesigner={props.characterDesigner ?? false}
                 roomDesigner={props.roomDesigner ?? false}
@@ -559,6 +583,31 @@ function DesktopWorkspace(props: {
   workspaces: readonly WorkspaceSummary[]
 }) {
   const signedIn = () => Boolean(props.session)
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+  const selectionAuthority = () => ({
+    audienceEpoch:
+      workspaceStore.getState().conversationAudienceEpochs[props.activeWorkspace.id] ?? 0,
+    principalId: props.accountPrincipalId(),
+    workspaceId: props.activeWorkspace.id,
+  })
+  const isCurrentSelectionAuthority = (authority: ReturnType<typeof selectionAuthority>) => {
+    if (disposed) return false
+    const selectedWorkspaceId = workspaceStore.getState().selectedWorkspaceId
+    if (selectedWorkspaceId !== null && selectedWorkspaceId !== authority.workspaceId) return false
+    const current = selectionAuthority()
+    return (
+      current.audienceEpoch === authority.audienceEpoch &&
+      current.principalId === authority.principalId &&
+      current.workspaceId === authority.workspaceId
+    )
+  }
+  // Async launch callbacks retain this authority. If the shell replaces the
+  // account or workspace while they are in flight, they cannot select a
+  // session or rewrite the shared URL afterward.
+  const mountedAuthority = selectionAuthority()
   // Without an Adea account the workspace's conversations live on this machine: its own store and
   // its own Pi host serve the Agent view, so nothing here waits on a sign-in. A signed-in session
   // keeps using Adea's workspace. Registered while the component is built, so the surfaces below
@@ -647,8 +696,12 @@ function DesktopWorkspace(props: {
   onCleanup(() => utilityOwner.dispose())
   // Opening a lead's remote child shows it in Dev in place of the local view.
   const openRemoteDev = (selection: RemoteChildSelection) =>
-    showRemoteDev({ ...selection, kind: 'remote-child' })
-  const showRemoteDev = (selection: NonNullable<ReturnType<typeof remoteDevSelection>>) => {
+    showRemoteDev({ ...selection, kind: 'remote-child' }, mountedAuthority)
+  const showRemoteDev = (
+    selection: NonNullable<ReturnType<typeof remoteDevSelection>>,
+    authority: ReturnType<typeof selectionAuthority>
+  ) => {
+    if (!isCurrentSelectionAuthority(authority)) return
     setRemoteDevSelection(selection)
     const nextUrl = new URL(window.location.href)
     nextUrl.searchParams.set('view', 'dev')
@@ -662,11 +715,14 @@ function DesktopWorkspace(props: {
   // it in a project's list, so it opens in the read-only Octy session view. A project's own
   // session returns false and opens through the usual deep link.
   const openAgentSession = async (runtimeSessionId: string) => {
+    const authority = mountedAuthority
+    if (!isCurrentSelectionAuthority(authority)) return false
     const scope = devRuntime.preferenceScope?.()
     if (!scope || devRuntime.state().status !== 'ready') return false
     const session = await readAgentSessionRecord(devRuntime, scope, runtimeSessionId)
+    if (!isCurrentSelectionAuthority(authority)) return false
     if (session.projectId) return false
-    showRemoteDev({ kind: 'agent-session', scope, runtimeSessionId })
+    showRemoteDev({ kind: 'agent-session', scope, runtimeSessionId }, authority)
     return true
   }
   const chatHost = (): DevSessionChatHost => ({
@@ -732,7 +788,10 @@ function DesktopWorkspace(props: {
         }}
         activeWorkspace={props.activeWorkspace}
         deviceLocal={props.deviceLocal}
-        onWorkspaceDeleted={props.onWorkspaceDeleted}
+        onWorkspaceDeleted={(result) => {
+          if (!isCurrentSelectionAuthority(mountedAuthority)) return
+          props.onWorkspaceDeleted(result)
+        }}
         remoteDevActive={() => Boolean(remoteDevSelection())}
         openAgentSession={openAgentSession}
         remoteDevEntry={() => {
@@ -757,8 +816,12 @@ function DesktopWorkspace(props: {
             <DevSessionChat
               {...chatHost()}
               target={target}
-              onShowTerminal={() => setSessionSurface(target.runtimeSessionId, 'terminal')}
+              onShowTerminal={() => {
+                if (!isCurrentSelectionAuthority(mountedAuthority)) return
+                setSessionSurface(target.runtimeSessionId, 'terminal')
+              }}
               onLaunched={(conversation) => {
+                if (!isCurrentSelectionAuthority(mountedAuthority)) return
                 setSessionSurface(conversation.runtimeSessionId, 'chat')
                 const store = workspaceStore.getState()
                 store.setSelectedDevProjectId(conversation.projectId)
@@ -773,6 +836,7 @@ function DesktopWorkspace(props: {
               onAddProject={context.onAddProject}
               projectCount={context.projectCount}
               onAttached={(conversation) => {
+                if (!isCurrentSelectionAuthority(mountedAuthority)) return
                 setSessionSurface(conversation.runtimeSessionId, 'chat')
                 const store = workspaceStore.getState()
                 store.setSelectedDevProjectId(conversation.projectId)
@@ -785,8 +849,23 @@ function DesktopWorkspace(props: {
         }}
         client={props.client}
         accountPrincipalId={props.accountPrincipalId}
+        initialBootstrap={() => {
+          const userId = props.accountPrincipalId()
+          return {
+            activeWorkspace: props.activeWorkspace,
+            principal: {
+              ...(props.accountLabel ? { displayName: props.accountLabel } : {}),
+              temporary: !signedIn(),
+              ...(userId === undefined || userId === null ? {} : { userId }),
+            },
+            sessionRotated: false,
+            workspaces: props.workspaces,
+          }
+        }}
         onAuthorizeWorkspace={async (workspaceId) => {
+          if (!isCurrentSelectionAuthority(mountedAuthority)) return
           await localContentAuthority.authorizeWorkspace(workspaceId)
+          if (!isCurrentSelectionAuthority(mountedAuthority)) return
           // Switching workspaces switches the Dev scope before the store does;
           // the selection result is awaited, never thrown.
           await props.devScope.select(workspaceId)

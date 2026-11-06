@@ -74,6 +74,7 @@ const seededClient = () => {
   queryClient.setQueryData(['account', 'inbox', {}], { conversations: [] })
   queryClient.setQueryData(['account', 'summary'], {})
   queryClient.setQueryData(['workspaces', 'workspace-1', 'agents', 'list'], [])
+  queryClient.setQueryData(['verified-catalog', 'global'], { plugins: [] })
   return queryClient
 }
 
@@ -186,7 +187,7 @@ if (isServer) {
     })
   })
 
-  describe('account-identity cache guard', () => {
+  describe('principal-identity cache guard', () => {
     test('clears only the account-scoped entries', () => {
       const queryClient = seededClient()
       clearAccountScopedCache(queryClient)
@@ -209,21 +210,28 @@ if (isServer) {
         await tick()
         expect(queryClient.getQueryData(['account', 'summary'])).toEqual({})
 
-        // A real account change wipes the account-scoped caches.
+        // A real principal change wipes account lists and the whole workspace
+        // query root, including same-workspace authorization-shaped rows.
         setPrincipalId('user-2')
         await tick()
         expect(queryClient.getQueryData(['account', 'summary'])).toBeUndefined()
         expect(queryClient.getQueryData(['account', 'directory', { limit: 25 }])).toBeUndefined()
-        expect(queryClient.getQueryData(['workspaces', 'workspace-1', 'agents', 'list'])).toEqual(
-          []
-        )
+        expect(
+          queryClient.getQueryData(['workspaces', 'workspace-1', 'agents', 'list'])
+        ).toBeUndefined()
+        expect(queryClient.getQueryData(['verified-catalog', 'global'])).toEqual({ plugins: [] })
 
-        // The same identity again clears nothing; switching to signed-out does.
+        // The same identity again clears nothing. Unknown and anonymous are
+        // distinct owners, so each transition clears resident account data.
         queryClient.setQueryData(['account', 'summary'], {})
         setPrincipalId('user-2')
         await tick()
         expect(queryClient.getQueryData(['account', 'summary'])).toEqual({})
         setPrincipalId(undefined)
+        await tick()
+        expect(queryClient.getQueryData(['account', 'summary'])).toBeUndefined()
+        queryClient.setQueryData(['account', 'summary'], {})
+        setPrincipalId(null)
         await tick()
         expect(queryClient.getQueryData(['account', 'summary'])).toBeUndefined()
       } finally {

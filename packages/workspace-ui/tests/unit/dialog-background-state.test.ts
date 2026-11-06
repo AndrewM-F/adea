@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import {
   captureDialogBackgroundState,
   hasVisibleModal,
+  releaseFrameBackgroundAfterModal,
   restoreDialogBackgroundState,
 } from '../../src/dialog-background-state'
 
@@ -186,4 +187,55 @@ test('a capture from a frame with no other modal keeps restoring its own record'
   // The captured value was not another modal's containment, so it is the
   // frame's own baseline and is restored, not cleared.
   expect(element.getAttribute('aria-hidden')).toBe('false')
+})
+
+test('a write that lands after the close is released, and the release stops at its window', async () => {
+  const element = { ...fakeElement(), isConnected: true }
+  const captured = captureDialogBackgroundState(element, body())
+  const listeners: (() => void)[] = []
+  let observing = true
+  const root = { body: body(), querySelectorAll: () => [] }
+  const cancel = releaseFrameBackgroundAfterModal({
+    frame: element,
+    captured,
+    root,
+    windowMs: 30,
+    observe: (_frame, listener) => {
+      listeners.push(listener)
+      return () => {
+        observing = false
+      }
+    },
+  })
+  element.setAttribute('aria-hidden', 'true')
+  listeners[0]!()
+  expect(element.getAttribute('aria-hidden')).toBeNull()
+  await new Promise((done) => setTimeout(done, 60))
+  expect(observing).toBe(false)
+  cancel()
+})
+
+test('a visible modal keeps the frame hidden and a disconnected frame is left alone', () => {
+  const element = { ...fakeElement(), isConnected: true }
+  const captured = captureDialogBackgroundState(element, body())
+  const listeners: (() => void)[] = []
+  const visibleDialog = { getClientRects: () => [{}] }
+  const root = { body: body(), querySelectorAll: () => [visibleDialog] }
+  const cancel = releaseFrameBackgroundAfterModal({
+    frame: element,
+    captured,
+    root,
+    observe: (_frame, listener) => {
+      listeners.push(listener)
+      return () => undefined
+    },
+  })
+  element.setAttribute('aria-hidden', 'true')
+  listeners[0]!()
+  expect(element.getAttribute('aria-hidden')).toBe('true')
+  element.isConnected = false
+  root.querySelectorAll = () => []
+  listeners[0]!()
+  expect(element.getAttribute('aria-hidden')).toBe('true')
+  cancel()
 })

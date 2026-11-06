@@ -47,11 +47,11 @@ export function desktopWorkspaceDeletion(options: {
 }) {
   const invoke = options.invoke ?? bridgeInvoke
   const attached = new WeakSet<AgentHqApiClient>()
-  async function refreshPending() {
+  async function refreshPending(isCurrent: () => boolean = () => true) {
     const records = await invoke<PendingWorkspaceCleanup[]>(
       'desktop_identity_workspace_cleanup_pending'
     )
-    options.pending(records)
+    if (isCurrent()) options.pending(records)
     return records
   }
   function credential() {
@@ -59,15 +59,19 @@ export function desktopWorkspaceDeletion(options: {
     if (!value) throw new WorkspaceCleanupRefusal()
     return value
   }
-  async function resume() {
+  async function resume(isCurrent: () => boolean = () => true) {
     const proof = credential()
-    for (const receipt of await refreshPending()) {
+    const records = await refreshPending(isCurrent)
+    if (!isCurrent()) return records
+    for (const receipt of records) {
+      if (!isCurrent()) break
       try {
         await invoke('desktop_identity_workspace_cleanup_commit', {
           operationId: receipt.operationId,
           credential: proof,
         })
       } catch {
+        if (!isCurrent()) break
         // Only a fresh owner proof of an existing workspace can cancel a
         // prepared operation. An uncertain/deleted outcome stays fenced.
         await invoke('desktop_identity_workspace_cleanup_cancel', {
@@ -76,7 +80,8 @@ export function desktopWorkspaceDeletion(options: {
         }).catch(() => undefined)
       }
     }
-    return refreshPending()
+    if (!isCurrent()) return records
+    return refreshPending(isCurrent)
   }
   return {
     refreshPending,
@@ -137,4 +142,24 @@ export function desktopWorkspaceDeletion(options: {
       return client
     },
   }
+}
+
+/** Runs the cloud half of pending cleanup only while its captured identity is current. */
+export async function retryPendingWorkspaceCloudCleanup(
+  client: AgentHqApiClient | undefined,
+  pending: readonly PendingWorkspaceCleanup[],
+  isCurrent: () => boolean
+): Promise<boolean> {
+  if (!client) return isCurrent()
+  for (const receipt of pending.filter((item) => item.state === 'local_complete')) {
+    if (!isCurrent()) return false
+    const { workspace } = await client.getWorkspace(receipt.workspaceId)
+    if (!isCurrent()) return false
+    await client.deleteWorkspace(receipt.workspaceId, {
+      confirmationName: workspace.name,
+      expectedVersion: workspace.version,
+    })
+    if (!isCurrent()) return false
+  }
+  return isCurrent()
 }

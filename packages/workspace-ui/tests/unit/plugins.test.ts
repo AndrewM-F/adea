@@ -34,6 +34,14 @@ function pagedInstallation(n: number) {
   }
 }
 
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  const promise = new Promise<T>((complete) => {
+    resolve = complete
+  })
+  return { promise, resolve }
+}
+
 async function fixtureArtifacts(options: { catalogIndexUrl?: string } = {}): Promise<{
   artifacts: RegistryArtifactBundle
   catalog: RegistryCatalog
@@ -378,6 +386,67 @@ describe('registry marketplace catalog', () => {
     await expect(provider.requestUninstall!(installation.pluginId)).rejects.toMatchObject({
       state: 'unavailable',
     })
+  })
+
+  test('same-workspace principal changes reject late catalog reads and keep installation caches separate', async () => {
+    const fixture = await fixtureArtifacts()
+    const [mapped] = mapRegistryCatalog(fixture.catalog, [])
+    const installation = (installationId: string) => ({
+      canonicalContentDigest: mapped!.canonicalContentDigest!,
+      installationId,
+      pluginId: mapped!.id,
+      releaseId: mapped!.releaseId!,
+      state: 'installed' as const,
+    })
+    const storage = installInMemoryStorage()
+    let principal = 'user-a'
+    const reads: Array<ReturnType<typeof deferred<{ principal: string }>>> = []
+    const client = {
+      getMarketplaceCatalog: async () => {
+        const pending = deferred<{ principal: string }>()
+        reads.push(pending)
+        const scope = await pending.promise
+        return {
+          artifacts: fixture.artifacts,
+          catalogId: fixture.catalog.catalogId,
+          installations: [installation(scope.principal === 'user-a' ? 'install-a' : 'install-b')],
+          releaseId: fixture.catalog.catalogId,
+          state: 'ready' as const,
+        }
+      },
+    } as unknown as AgentHqApiClient
+    const provider = createRegistryPluginsProvider({
+      client,
+      getWorkspaceId: () => 'workspace-1',
+      getUserId: () => principal,
+    })
+
+    try {
+      const userAList = provider.list()
+      expect(reads).toHaveLength(1)
+      principal = 'user-b'
+      const userBList = provider.list()
+      expect(reads).toHaveLength(2)
+
+      reads[1]!.resolve({ principal: 'user-b' })
+      const userBPlugins = await userBList
+      expect(userBPlugins[0]).toMatchObject({ installed: true, installationId: 'install-b' })
+
+      reads[0]!.resolve({ principal: 'user-a' })
+      await expect(userAList).rejects.toThrow('workspace identity changed')
+
+      // A new provider for the same workspace/principal reads the B snapshot;
+      // the late A response did not replace it in memory or persistent storage.
+      const cachedProvider = createRegistryPluginsProvider({
+        client,
+        getWorkspaceId: () => 'workspace-1',
+        getUserId: () => 'user-b',
+      })
+      const cachedBPlugins = await cachedProvider.list()
+      expect(cachedBPlugins[0]).toMatchObject({ installed: true, installationId: 'install-b' })
+    } finally {
+      storage.restore()
+    }
   })
 
   test('follows the installation cursor until the Control Plane reports no next page', async () => {

@@ -263,7 +263,7 @@ export function startPiHost(
     setTimer?: (callback: () => void, ms: number) => unknown
     clearTimer?: (timer: unknown) => void
     onState?: (state: PiHostState) => void
-    /** Where the running host's pid is recorded, so a later start can stop a leftover one. */
+    /** Legacy pid bookkeeping only; this record never authorizes a later process signal. */
     pidFile?: string
     /** The host reported its spend crossing the alert line. */
     onSpendAlert?: (alert: PiHostSpendAlert) => void

@@ -390,9 +390,19 @@ trees therefore retain ordinary native/periodic behavior, not a promise of rapid
 reconciliation. No path, signature or file content is logged.
 
 A first complete snapshot requests one reconciliation to close startup races.
-Subsequent identical snapshots request no sync. Changed snapshots and native events
-share the existing two-second coalescing window, anchored to the FIRST event so
-continuous writes cannot postpone syncing indefinitely. Events during a round queue
+Subsequent identical snapshots request no sync. With reconciliation enabled,
+native callbacks are hints for the next bounded metadata scan, not direct cloud
+requests: a late callback for an already-reconciled edit is quiet. Hints arriving
+during a scan remain pending for its successor; they never start overlapping or
+faster scans. If the scan fails or exceeds its cap, a pending native hint still
+requests the existing coalesced sync. Native events during scanner error backoff
+also retain that fallback without shortening the 60-second scanner retry delay.
+If reconciler initialization fails, native watching still uses its original
+coalesced path. With reconciliation explicitly disabled, that native-only path
+is also unchanged.
+Changed snapshots and unverifiable native hints share the existing two-second
+coalescing window, anchored to the FIRST event so continuous writes cannot
+postpone syncing indefinitely. Events during a round queue
 one trailing round; rounds never overlap. For a small accessible folder, missing
 native delivery is normally detected in one scan interval plus traversal and the
 coalescing window. This is not a hard network-completion guarantee or a repair of

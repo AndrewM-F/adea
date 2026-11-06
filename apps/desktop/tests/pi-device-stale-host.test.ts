@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -15,28 +15,48 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true })
 })
 
-describe('stale Pi host', () => {
-  test('records the pid and stops a leftover that is still a Pi host, once', () => {
+describe('legacy Pi host records', () => {
+  test('retires a pid-only record without inspecting or signalling its current owner', () => {
     const file = pidFile()
-    const child = Bun.spawn(['sleep', '30'])
-    recordPiHostPid(file, child.pid)
-    expect(readFileSync(file, 'utf8')).toBe(String(child.pid))
-    expect(reapStalePiHost(file, () => 'bun /app/pi-host/pi-host.js')).toBe(true)
-    expect(existsSync(file)).toBe(false)
-    expect(reapStalePiHost(file)).toBe(false)
-    child.kill()
+    const kill = spyOn(process, 'kill').mockImplementation(() => true)
+    const inspect = spyOn(Bun, 'spawnSync').mockImplementation(() => {
+      throw new Error('a command-name match cannot prove ownership')
+    })
+    try {
+      recordPiHostPid(file, 424242)
+      expect(readFileSync(file, 'utf8')).toBe('424242')
+      expect(reapStalePiHost(file)).toBe(false)
+      expect(existsSync(file)).toBe(false)
+      expect(reapStalePiHost(file)).toBe(false)
+      expect(kill).not.toHaveBeenCalled()
+      expect(inspect).not.toHaveBeenCalled()
+    } finally {
+      kill.mockRestore()
+      inspect.mockRestore()
+    }
   })
 
-  test('never stops a pid that is no longer a Pi host, or an unusable record', () => {
+  test('malformed, current, system and absent pid records never authorize a signal', () => {
     const file = pidFile()
-    const child = Bun.spawn(['sleep', '30'])
-    recordPiHostPid(file, child.pid)
-    expect(reapStalePiHost(file, () => '/usr/bin/vim notes.txt')).toBe(false)
-    expect(child.killed).toBe(false)
-    child.kill()
-    recordPiHostPid(file, 1)
-    expect(reapStalePiHost(file, () => 'pi-host')).toBe(false)
-    recordPiHostPid(file, process.pid)
-    expect(reapStalePiHost(file, () => 'pi-host')).toBe(false)
+    const kill = spyOn(process, 'kill').mockImplementation(() => true)
+    try {
+      mkdirSync(join(file, '..'), { recursive: true })
+      for (const value of ['pi-host', '', '1', String(process.pid), '-2', '1.5']) {
+        writeFileSync(file, value)
+        expect(reapStalePiHost(file)).toBe(false)
+        expect(existsSync(file)).toBe(false)
+      }
+      expect(reapStalePiHost(file)).toBe(false)
+      expect(kill).not.toHaveBeenCalled()
+    } finally {
+      kill.mockRestore()
+    }
+  })
+
+  test('an unremovable record fails closed without blocking startup', () => {
+    const file = pidFile()
+    mkdirSync(file, { recursive: true })
+    expect(reapStalePiHost(file)).toBe(false)
+    expect(existsSync(file)).toBe(true)
   })
 })

@@ -1,7 +1,7 @@
-// A Pi host the shell started and did not get to stop (a quit that ran no handler, or a crash)
-// keeps running and keeps its port. The shell records each host's pid and, on the next start,
-// stops the one it recorded, so a leftover never outlives the run that made it.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+// Legacy Pi host pid records are bookkeeping, not proof of process ownership.
+// A recycled pid or another Pi host can have the same command name. Never signal
+// a process from this record; startup uses the existing free-loopback-port fallback.
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 export function recordPiHostPid(pidFile: string, pid: number): void {
@@ -9,38 +9,20 @@ export function recordPiHostPid(pidFile: string, pid: number): void {
     mkdirSync(dirname(pidFile), { recursive: true, mode: 0o700 })
     writeFileSync(pidFile, String(pid), { mode: 0o600 })
   } catch {
-    // Failing to record only means a leftover cannot be reaped later.
+    // Bookkeeping failure does not affect the running host.
   }
 }
 
-/** Stops the host recorded in `pidFile` when that process is still a Pi host. Never throws. */
-export function reapStalePiHost(
-  pidFile: string,
-  describe: (pid: number) => string = processCommand
-): boolean {
-  let pid: number
+/**
+ * Retires a legacy pid-only record without signalling any process.
+ * The name and false return preserve the existing startup call contract.
+ * Safe automatic reaping needs instance ownership evidence, not a pid or argv match.
+ */
+export function reapStalePiHost(pidFile: string): boolean {
   try {
-    pid = Number(readFileSync(pidFile, 'utf8').trim())
+    rmSync(pidFile, { force: true })
   } catch {
-    return false
+    // An unreadable or unremovable record must not prevent startup.
   }
-  rmSync(pidFile, { force: true })
-  if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return false
-  // The pid may belong to something else by now: only a process that is a Pi host is stopped.
-  if (!describe(pid).includes('pi-host')) return false
-  try {
-    process.kill(pid, 'SIGTERM')
-    return true
-  } catch {
-    return false
-  }
-}
-
-function processCommand(pid: number): string {
-  try {
-    const result = Bun.spawnSync(['ps', '-p', String(pid), '-o', 'command='])
-    return result.stdout.toString()
-  } catch {
-    return ''
-  }
+  return false
 }

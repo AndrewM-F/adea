@@ -199,6 +199,29 @@ export const workspaceStore = {
     if (replace) setStore(reconcile(next as WorkspaceState))
     else setStore(next)
   },
+  /** Replaces the persisted workspace substate, removing stale nested owner data. */
+  replaceConventionalState(
+    next: Partial<
+      Pick<
+        WorkspaceState,
+        | 'activeSurface'
+        | 'collapsedProjectIds'
+        | 'drafts'
+        | 'selectedAgentId'
+        | 'selectedChannelId'
+        | 'selectedProjectId'
+        | 'selectedTaskId'
+        | 'selectedWorkspaceId'
+        | 'sidebarGroupBy'
+        | 'threadRootMessageId'
+      >
+    >
+  ): void {
+    const { drafts, sidebarGroupBy, ...rest } = next
+    if (drafts !== undefined) setStore('drafts', reconcile(drafts))
+    if (sidebarGroupBy !== undefined) setStore('sidebarGroupBy', reconcile(sidebarGroupBy))
+    setStore(rest)
+  },
   /**
    * Subscribes to every field the listener reads. Runs the listener once for
    * the current state, then again whenever a read field changes.

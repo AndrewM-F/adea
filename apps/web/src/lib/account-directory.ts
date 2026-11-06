@@ -14,8 +14,17 @@ import type {
 } from '@adea-ai/types/account-directory'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { accountQueryKeys, accountQueryOptions } from '@adea-ai/data'
+import { clearPrincipalScopedQueryData } from '@adea-ai/data/events'
 import { QueryClient, createQueries, useQueryClient } from '@tanstack/solid-query'
-import { createEffect, createMemo, createSignal, on, onCleanup, type Accessor } from 'solid-js'
+import {
+  createComputed,
+  createEffect,
+  createMemo,
+  createSignal,
+  on,
+  onCleanup,
+  type Accessor,
+} from 'solid-js'
 import { ApiClientError } from '@adea-ai/api-client'
 
 /** Page size requested for every account-wide page. The server clamps 1..100. */
@@ -412,18 +421,14 @@ export function clearAccountScopedCache(queryClient: QueryClient): void {
 }
 
 /**
- * Where the current cache owner is remembered: on the QueryClient the entries
+ * Where the current principal is remembered: on the QueryClient the entries
  * live on, not in the guard's closure. The guard mounts and unmounts with the
- * navigation, but the app-level QueryClient (`AgentHqQueryProvider`) outlives
- * it — the desktop sign-out drops the navigation subtree while the workspace
- * mount keeps the client — so a closure-local baseline forgets the previous
- * identity exactly when a DIFFERENT account remounts the navigation: the fresh
- * guard would adopt that account as its baseline and never clear the previous
- * account's rows. The key sits OUTSIDE the `['account']` prefix on purpose:
- * `clearAccountScopedCache` must not erase the owner marker that makes the
- * next reconciliation correct.
+ * navigation, but the app-level QueryClient outlives it. Keeping the marker on
+ * that client lets a remounted guard compare the new principal with the owner
+ * of the resident account and workspace queries. The key stays outside every
+ * cleared prefix so reconciliation remains correct after each transition.
  *
- * The marker is ALSO immune to entry garbage collection for the client's
+ * The marker is also immune to entry garbage collection for the client's
  * whole lifetime (`gcTime: Infinity` defaults installed below). Without that,
  * the default five-minute entry GC collects the marker — it is never
  * observed, only read and written — while actively observed account rows
@@ -434,34 +439,52 @@ export function clearAccountScopedCache(queryClient: QueryClient): void {
  * itself (it survives `clear()` and every remount), so this is ownership for
  * exactly the QueryClient's lifetime: a fresh client starts unowned.
  */
-const ACCOUNT_IDENTITY_OWNER_KEY = ['account-identity', 'owner'] as const
+const PRINCIPAL_IDENTITY_OWNER_KEY = ['principal-identity', 'owner', 2] as const
+
+type PrincipalIdentityOwner =
+  | Readonly<{ kind: 'anonymous' }>
+  | Readonly<{ kind: 'unknown' }>
+  | Readonly<{ kind: 'principal'; principalId: string }>
+
+function principalIdentityOwner(principalId: string | null | undefined): PrincipalIdentityOwner {
+  if (principalId === undefined) return { kind: 'unknown' }
+  if (principalId === null) return { kind: 'anonymous' }
+  return { kind: 'principal', principalId }
+}
+
+function samePrincipalIdentity(left: PrincipalIdentityOwner, right: PrincipalIdentityOwner) {
+  return (
+    left.kind === right.kind &&
+    (left.kind !== 'principal' ||
+      (right.kind === 'principal' && left.principalId === right.principalId))
+  )
+}
 
 /**
- * Records `principalId` as the cache owner and clears the account-scoped
- * entries when a DIFFERENT owner left them behind. A missing marker (a fresh
- * client — a page load, or the provider's own `clear()`) keeps the baseline
- * rule: whoever is observed first owns the caches that exist, which is nobody.
- * Signed-out states (`null`/`undefined`) are one owner: neither can hold rows,
- * because account reads answer 401 without a session.
+ * Records the principal as the cache owner and clears principal-shaped data
+ * when that owner changes. An absent marker means a fresh QueryClient, so its
+ * first observation is the baseline. `undefined` marks an unresolved identity;
+ * explicit `null` marks a known anonymous state, and transitions between them
+ * clear data too.
  */
-function reconcileAccountCacheOwner(
+function reconcilePrincipalCacheOwner(
   queryClient: QueryClient,
-  principalId: string | null | undefined
+  identity: PrincipalIdentityOwner,
+  onIdentityChanged?: () => void
 ): void {
-  const owner = queryClient.getQueryData<string | null>(ACCOUNT_IDENTITY_OWNER_KEY)
-  queryClient.setQueryData(ACCOUNT_IDENTITY_OWNER_KEY, principalId ?? null)
-  if (owner !== undefined && owner !== (principalId ?? null)) {
-    clearAccountScopedCache(queryClient)
+  const owner = queryClient.getQueryData<PrincipalIdentityOwner>(PRINCIPAL_IDENTITY_OWNER_KEY)
+  queryClient.setQueryData(PRINCIPAL_IDENTITY_OWNER_KEY, identity)
+  if (owner !== undefined && !samePrincipalIdentity(owner, identity)) {
+    clearPrincipalScopedQueryData(queryClient)
+    onIdentityChanged?.()
   }
 }
 
 /**
- * Watches the signed-in principal and clears the account-scoped caches when
- * the identity changes — to another account or to signed-out. The first
- * observed value is a baseline (a fresh client's caches belong to whoever is
- * signed in already, and a page reload rebuilds the cache anyway); every later
- * change clears. An uncertain identity (a failed bootstrap) also clears:
- * dropping cache entries is cheap, leaking them is not.
+ * Watches the current principal and clears account- and workspace-shaped
+ * query data when the identity changes. The first observed value is a baseline
+ * for a fresh client; every later transition clears, including transitions to
+ * or from an unresolved identity.
  *
  * The baseline is the CLIENT's memory, not the guard's: it is recorded on the
  * QueryClient and reconciled SYNCHRONOUSLY at mount, so it survives the
@@ -470,24 +493,26 @@ function reconcileAccountCacheOwner(
  * observers can read the previous account's entries. The first observation
  * takes effect before the first effect flush for the same reason.
  *
- * Workspace switches deliberately do NOT clear these keys — that independence
- * is the point of the account-wide query keys (see `@adea-ai/data`).
+ * Workspace switches alone do not clear the account-wide keys. A principal
+ * change clears both those account lists and the workspace query root because
+ * workspace-only keys can still hold principal-filtered rows.
  */
 export function watchAccountIdentity(
   queryClient: QueryClient,
-  principalId: Accessor<string | null | undefined>
+  principalId: Accessor<string | null | undefined>,
+  onIdentityChanged?: () => void
 ): void {
   // QueryClient-lifetime ownership: the marker must outlive every entry-GC
   // sweep for as long as the client itself lives. Installed (idempotently)
   // on every mount so clients built before this guard ever ran are covered.
-  queryClient.setQueryDefaults(ACCOUNT_IDENTITY_OWNER_KEY, { gcTime: Infinity })
-  let previous: string | null | undefined = principalId()
-  reconcileAccountCacheOwner(queryClient, previous)
-  createEffect(() => {
-    const id = principalId()
-    if (id === previous) return
-    previous = id
-    reconcileAccountCacheOwner(queryClient, id)
+  queryClient.setQueryDefaults(PRINCIPAL_IDENTITY_OWNER_KEY, { gcTime: Infinity })
+  let previous = principalIdentityOwner(principalId())
+  reconcilePrincipalCacheOwner(queryClient, previous)
+  createComputed(() => {
+    const identity = principalIdentityOwner(principalId())
+    if (samePrincipalIdentity(identity, previous)) return
+    previous = identity
+    reconcilePrincipalCacheOwner(queryClient, identity, onIdentityChanged)
   })
 }
 

@@ -202,3 +202,75 @@ test('unavailable scans back off instead of repeatedly traversing an oversized t
     reconciler.stop()
   }
 })
+
+test('a hint arriving during a scan survives for its successor without overlapping scans', async () => {
+  const f = fixture()
+  let scans = 0
+  let changes = 0
+  const pending: Array<{ resolve(value: MetadataSnapshot): void; reject(error: Error): void }> = []
+  const reconciler = createSyncReconciler({
+    ...f,
+    intervalMs: 5,
+    onChange: () => changes++,
+    onError: () => {},
+    scan: async () => {
+      scans++
+      return new Promise((resolve, reject) => pending.push({ resolve, reject }))
+    },
+  })
+  try {
+    reconciler.start()
+    pending.shift()!.resolve(new Map([['file', 'same']]))
+    await until(() => scans === 2)
+    for (let i = 0; i < 100; i++) reconciler.notifyNativeEvent()
+    await Bun.sleep(20)
+    expect(scans).toBe(2)
+    pending.shift()!.resolve(new Map([['file', 'same']]))
+    await until(() => scans === 3)
+    expect(changes).toBe(1)
+    // The hint arrived after scan two began, so an unavailable scan three
+    // cannot silently erase it. The engine coalesces this fallback request.
+    pending.shift()!.reject(new Error('unavailable'))
+    await until(() => changes === 2)
+    reconciler.stop()
+    reconciler.notifyNativeEvent()
+    expect(changes).toBe(2)
+  } finally {
+    reconciler.stop()
+  }
+})
+
+test('native hints preserve fallback for capped trees without bypassing scan backoff', async () => {
+  const f = fixture()
+  writeFileSync(join(f.root, 'one.txt'), 'one')
+  writeFileSync(join(f.root, 'two.txt'), 'two')
+  let scans = 0
+  let changes = 0
+  const errors: string[] = []
+  const reconciler = createSyncReconciler({
+    ...f,
+    intervalMs: 1,
+    onChange: () => changes++,
+    onError: (code) => errors.push(code),
+    scan: async (root, identity, stopped) => {
+      scans++
+      return scanSyncMetadata(root, identity, stopped, { entriesPerSlice: 1, maxEntries: 1 })
+    },
+  })
+  try {
+    reconciler.start()
+    reconciler.notifyNativeEvent()
+    await until(() => errors.length === 1)
+    expect(errors).toEqual(['SYNC_RECONCILE_LIMIT'])
+    expect(changes).toBe(1)
+    reconciler.notifyNativeEvent()
+    expect(changes).toBe(2)
+    await Bun.sleep(30)
+    expect(scans).toBe(1)
+    reconciler.stop()
+    reconciler.notifyNativeEvent()
+    expect(changes).toBe(2)
+  } finally {
+    reconciler.stop()
+  }
+})

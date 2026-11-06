@@ -503,6 +503,11 @@ export function PluginsDialog(props: {
   skills?: { client?: AgentHqApiClient; workspaceId: string }
 }) {
   const [plugins, setPlugins] = createSignal<readonly WorkspacePlugin[]>([])
+  const [loadedIdentity, setLoadedIdentity] = createSignal<string>()
+  const cacheIdentity = createMemo(() => props.provider?.cacheIdentity?.() ?? 'unscoped')
+  // Hide the previous scope synchronously in the same reactive turn as the
+  // provider's principal changes; the effect below then loads the new list.
+  const displayedPlugins = createMemo(() => (loadedIdentity() === cacheIdentity() ? plugins() : []))
   const [filterOpen, setFilterOpen] = createSignal(false)
   const [query, setQuery] = createSignal('')
   const [selectedId, setSelectedId] = createSignal<string | null>(null)
@@ -537,9 +542,9 @@ export function PluginsDialog(props: {
     return current === 'navigation' || current === 'skills' ? 'marketplace' : current
   }
   const visible = createMemo(() =>
-    filterWorkspacePlugins(plugins(), browserTab(), query(), activeFilter())
+    filterWorkspacePlugins(displayedPlugins(), browserTab(), query(), activeFilter())
   )
-  const entries = createMemo(() => plugins().map(toCatalogEntry))
+  const entries = createMemo(() => displayedPlugins().map(toCatalogEntry))
   const groups = createMemo<readonly CatalogBrowserGroup<WorkspacePlugin>[]>(() => {
     const grouped = groupWorkspacePlugins(visible())
     const showPopular =
@@ -620,23 +625,32 @@ export function PluginsDialog(props: {
   let installRevision = 0
   createEffect(() => {
     const provider = props.provider
+    const identity = cacheIdentity()
     installRevision += 1
     setInstallFailure(undefined)
+    if (loadedIdentity() !== identity) {
+      setLoadedIdentity(undefined)
+      setPlugins([])
+      setSelectedId(null)
+    }
     if (!props.open) return
     setCatalogFailed(false)
     setStatus('loading')
     setCatalogState('loading')
     let active = true
+    const current = () =>
+      active && props.open && props.provider === provider && cacheIdentity() === identity
     void provider
       ?.list()
       .then((items) => {
-        if (!active) return
+        if (!current()) return
         setPlugins(items)
+        setLoadedIdentity(identity)
         setStatus('idle')
         setCatalogState(provider.getState?.() ?? 'ready')
       })
       .catch(() => {
-        if (!active) return
+        if (!current()) return
         setCatalogState(provider?.getState?.() ?? 'unavailable')
         setCatalogFailed(true)
         setStatus('idle')
@@ -661,8 +675,13 @@ export function PluginsDialog(props: {
   const update = async (plugin: WorkspacePlugin) => {
     const provider = props.provider
     if (!props.open || !provider || status() === 'saving') return
+    const identity = cacheIdentity()
     const revision = installRevision
-    const current = () => revision === installRevision && props.open && provider === props.provider
+    const current = () =>
+      revision === installRevision &&
+      props.open &&
+      provider === props.provider &&
+      identity === cacheIdentity()
     setInstallFailure(undefined)
     setStatus('saving')
     try {
@@ -685,8 +704,13 @@ export function PluginsDialog(props: {
   const uninstall = async (plugin: WorkspacePlugin) => {
     const provider = props.provider
     if (!props.open || !provider?.requestUninstall || status() === 'saving') return
+    const identity = cacheIdentity()
     const revision = installRevision
-    const current = () => revision === installRevision && props.open && provider === props.provider
+    const current = () =>
+      revision === installRevision &&
+      props.open &&
+      provider === props.provider &&
+      identity === cacheIdentity()
     setInstallFailure(undefined)
     setStatus('saving')
     try {

@@ -56,16 +56,18 @@ export const defaultPluginFilter: WorkspacePluginFilter = Object.freeze({
 export type RegistryPluginsProviderOptions = Readonly<{
   client: AgentHqApiClient | (() => AgentHqApiClient)
   getWorkspaceId: () => string | undefined
-  getUserId: () => string | undefined
+  getUserId: () => string | null | undefined
   requestedHarness?: string
 }>
 
-const PLUGIN_CACHE_STORAGE_KEY = 'adea:plugin-catalog-cache:v1'
+const PLUGIN_CACHE_STORAGE_KEY = 'adea:plugin-catalog-cache:v2'
 // The verified catalog itself is global (identical for every workspace), so
 // the primary snapshot persists under a workspace-independent key: guest
 // workspaces are ephemeral (a new id on every bootstrap) and would otherwise
-// never hit any workspace-keyed cache.
-const GLOBAL_CATALOG_CACHE_KEY = 'adea:plugin-catalog-global:v1'
+// never hit any workspace-keyed cache. The global snapshot contains no
+// installation rows; those are principal-shaped and use the scoped cache.
+// Bump the key so older snapshots that included installation rows are ignored.
+const GLOBAL_CATALOG_CACHE_KEY = 'adea:plugin-catalog-global:v2'
 const PLUGIN_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000
 const PLUGIN_REFRESH_INTERVAL_MS = 15 * 60 * 1000
 
@@ -96,6 +98,16 @@ function isCatalogSnapshot(entry: unknown): entry is PersistedGlobalCatalog {
     typeof candidate.cachedAt === 'number' &&
     Date.now() - candidate.cachedAt <= PLUGIN_CACHE_MAX_AGE_MS
   )
+}
+
+function pluginCacheIdentity(workspaceId: string | undefined, userId: string | null | undefined) {
+  const principal =
+    userId === undefined
+      ? { kind: 'unknown' }
+      : userId === null
+        ? { kind: 'anonymous' }
+        : { kind: 'principal', userId }
+  return JSON.stringify([workspaceId ?? null, principal])
 }
 
 /**
@@ -134,19 +146,25 @@ function writePersistedGlobalCatalog(entry: PersistedGlobalCatalog): void {
   writePersisted(browserStorage(), GLOBAL_CATALOG_CACHE_KEY, entry)
 }
 
-function readPersistedPlugins(workspaceId: string): PersistedPluginCache | undefined {
-  // Same boundary, same rules: this workspace's entry must still be fresh.
+function readPersistedPlugins(
+  workspaceId: string,
+  userId: string | null | undefined
+): PersistedPluginCache | undefined {
+  // Each installation snapshot belongs to one workspace/principal pair.
   return readPersisted(browserStorage(), PLUGIN_CACHE_STORAGE_KEY, (parsed) => {
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
-    const entry = (parsed as Record<string, unknown>)[workspaceId]
+    const entry = (parsed as Record<string, unknown>)[pluginCacheIdentity(workspaceId, userId)]
     return isCatalogSnapshot(entry) ? entry : undefined
   }).value
 }
 
-function writePersistedPlugins(workspaceId: string, entry: PersistedPluginCache): void {
-  // Read-modify-write over the per-workspace map: other workspaces' entries
-  // survive, and the read goes through the same boundary so unparseable text
-  // is quarantined rather than overwritten.
+function writePersistedPlugins(
+  workspaceId: string,
+  userId: string | null | undefined,
+  entry: PersistedPluginCache
+): void {
+  // Read-modify-write over scoped entries; other workspace/principal snapshots
+  // survive, and malformed storage is not overwritten.
   const current = readPersisted(browserStorage(), PLUGIN_CACHE_STORAGE_KEY, (parsed) =>
     parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)
       ? undefined
@@ -154,7 +172,7 @@ function writePersistedPlugins(workspaceId: string, entry: PersistedPluginCache)
   ).value
   writePersisted(browserStorage(), PLUGIN_CACHE_STORAGE_KEY, {
     ...current,
-    [workspaceId]: entry,
+    [pluginCacheIdentity(workspaceId, userId)]: entry,
   })
 }
 
@@ -162,14 +180,44 @@ export function createRegistryPluginsProvider(
   options: RegistryPluginsProviderOptions
 ): WorkspacePluginsProvider {
   let cache: VerifiedRegistryCatalog | undefined
-  let cacheWorkspaceId: string | undefined
   let state: WorkspacePluginsProviderState = 'idle'
   const apiClient = () => (typeof options.client === 'function' ? options.client() : options.client)
 
   let lastFetchAt = 0
+  let cacheIdentity: string | undefined
+  let cacheGeneration = 0
 
-  const refresh = async (): Promise<VerifiedRegistryCatalog> => {
+  const currentScope = () => {
     const workspaceId = options.getWorkspaceId()
+    const userId = options.getUserId()
+    const identity = pluginCacheIdentity(workspaceId, userId)
+    if (cacheIdentity !== identity) {
+      cache = undefined
+      cacheIdentity = identity
+      cacheGeneration += 1
+      lastFetchAt = 0
+      state = 'idle'
+    }
+    return { generation: cacheGeneration, identity, userId, workspaceId }
+  }
+
+  const scopeIsCurrent = (scope: ReturnType<typeof currentScope>) => {
+    const current = currentScope()
+    return current.generation === scope.generation && current.identity === scope.identity
+  }
+
+  const assertScopeIsCurrent = (scope: ReturnType<typeof currentScope>) => {
+    if (!scopeIsCurrent(scope))
+      throw new MarketplaceCatalogError(
+        'unavailable',
+        'The workspace identity changed while loading plugins'
+      )
+  }
+
+  const refresh = async (
+    scope: ReturnType<typeof currentScope>
+  ): Promise<VerifiedRegistryCatalog> => {
+    const { userId, workspaceId } = scope
     if (!workspaceId) {
       state = 'unavailable'
       throw new MarketplaceCatalogError('unavailable', 'A workspace is required to load plugins')
@@ -187,82 +235,94 @@ export function createRegistryPluginsProvider(
         known.catalogId === cache.catalog.catalogId &&
         (await probePublishedCatalogId(indexUrl)) === cache.catalog.catalogId
       ) {
+        assertScopeIsCurrent(scope)
         lastFetchAt = Date.now()
         return cache
       }
     }
     const verified = await loadRegistryArtifacts(apiClient(), workspaceId)
+    assertScopeIsCurrent(scope)
     // Browsing reads the published index when the release provides one, which is
     // a few hundred kilobytes against tens of megabytes. Every failure path falls
     // back to the catalog, so this cannot break rendering.
     const fresh: VerifiedRegistryCatalog = {
       ...verified,
+      // Without a known principal, keep the shared catalog but withhold any
+      // installation list the current client happened to return.
+      installations: userId ? verified.installations : [],
       browsingCatalog: await loadBrowsingCatalog(verified),
     }
+    assertScopeIsCurrent(scope)
     cache = fresh
-    cacheWorkspaceId = workspaceId
     lastFetchAt = Date.now()
     state = fresh.state === 'stale' ? 'stale' : 'ready'
     const catalogIndexUrl = navigationCatalogIndexUrl(fresh.artifacts['categories.v1.json'])
-    writePersistedPlugins(workspaceId, {
+    const mapped = mapRegistryCatalog(
+      fresh.browsingCatalog ?? fresh.catalog,
+      fresh.installations,
+      fresh.brandMarks
+    )
+    writePersistedPlugins(workspaceId, userId, {
       catalogId: fresh.catalog.catalogId,
       cachedAt: lastFetchAt,
-      plugins: mapRegistryCatalog(
-        fresh.browsingCatalog ?? fresh.catalog,
-        fresh.installations,
-        fresh.brandMarks
-      ),
+      plugins: mapped,
       ...(catalogIndexUrl === undefined ? {} : { catalogIndexUrl }),
     })
     writePersistedGlobalCatalog({
       catalogId: fresh.catalog.catalogId,
       cachedAt: lastFetchAt,
-      plugins: mapRegistryCatalog(
-        fresh.browsingCatalog ?? fresh.catalog,
-        fresh.installations,
-        fresh.brandMarks
-      ),
+      plugins: mapRegistryCatalog(fresh.browsingCatalog ?? fresh.catalog, [], fresh.brandMarks),
       ...(catalogIndexUrl === undefined ? {} : { catalogIndexUrl }),
     })
     return fresh
   }
 
   const list = async (): Promise<readonly WorkspacePlugin[]> => {
-    const workspaceId = options.getWorkspaceId()
+    const scope = currentScope()
+    const { userId, workspaceId } = scope
     if (!workspaceId) {
       state = 'unavailable'
       throw new MarketplaceCatalogError('unavailable', 'A workspace is required to load plugins')
     }
-    if (cacheWorkspaceId !== workspaceId) {
-      cache = undefined
-      cacheWorkspaceId = workspaceId
-    }
-    // The global snapshot renders the browser almost immediately — before the
-    // workspace-scoped cache is even consulted — because guest workspaces are
-    // ephemeral and change id on every bootstrap. A single background refresh
-    // keeps it current for subsequent loads.
     if (!cache) {
-      const global = readPersistedGlobalCatalog()
-      if (global) {
-        state = 'ready'
-        void refresh().catch(() => undefined)
-        return global.plugins
-      }
-    }
-    // A persisted snapshot renders the browser almost immediately; a single
-    // background refresh keeps it current for subsequent loads.
-    if (!cache) {
-      const persisted = readPersistedPlugins(workspaceId)
+      // Prefer a snapshot scoped to this workspace and principal so a shared
+      // catalog snapshot cannot hide this principal's installation state.
+      const persisted = readPersistedPlugins(workspaceId, userId)
       if (persisted) {
         state = 'ready'
-        void refresh().catch(() => undefined)
+        void refresh(scope).catch(() => undefined)
         return persisted.plugins
       }
-    } else if (Date.now() - lastFetchAt > PLUGIN_REFRESH_INTERVAL_MS) {
+      const global = readPersistedGlobalCatalog()
+      // The global snapshot contains no installation rows. It can serve an
+      // anonymous catalog immediately; identified users wait for this scoped
+      // refresh so installed rows are present in this dialog's first list.
+      if (global && userId == null) {
+        state = 'ready'
+        void refresh(scope).catch(() => undefined)
+        return global.plugins
+      }
+      if (global) {
+        state = 'loading'
+        try {
+          const fresh = await refresh(scope)
+          return mapRegistryCatalog(
+            fresh.browsingCatalog ?? fresh.catalog,
+            fresh.installations,
+            fresh.brandMarks
+          )
+        } catch (error) {
+          if (!scopeIsCurrent(scope)) throw error
+          state = 'stale'
+          return global.plugins
+        }
+      }
+    }
+    if (cache && Date.now() - lastFetchAt > PLUGIN_REFRESH_INTERVAL_MS) {
       // The cached catalog renders immediately and the refresh it schedules is
       // the only read this call may cause: falling through to the awaited
       // refresh below would read the catalog twice on every stale call.
-      void refresh().catch(() => undefined)
+      void refresh(scope).catch(() => undefined)
       state = cache.state === 'stale' ? 'stale' : 'ready'
       return mapRegistryCatalog(
         cache.browsingCatalog ?? cache.catalog,
@@ -272,13 +332,14 @@ export function createRegistryPluginsProvider(
     }
     state = 'loading'
     try {
-      const fresh = await refresh()
+      const fresh = await refresh(scope)
       return mapRegistryCatalog(
         fresh.browsingCatalog ?? fresh.catalog,
         fresh.installations,
         fresh.brandMarks
       )
     } catch (error) {
+      if (!scopeIsCurrent(scope)) throw error
       if (error instanceof MarketplaceCatalogError && error.state === 'verification-failure') {
         state = 'verification-failure'
         throw error
@@ -297,8 +358,8 @@ export function createRegistryPluginsProvider(
   }
 
   const requestInstall = async (pluginId: string): Promise<readonly WorkspacePlugin[]> => {
-    const workspaceId = options.getWorkspaceId()
-    const userId = options.getUserId()
+    const scope = currentScope()
+    const { userId, workspaceId } = scope
     if (!workspaceId || !userId) {
       state = 'unavailable'
       throw new MarketplaceCatalogError(
@@ -307,7 +368,8 @@ export function createRegistryPluginsProvider(
       )
     }
     // Installs need the verified artifacts, not just the mapped plugin list.
-    if (!cache) await refresh()
+    if (!cache) await refresh(scope)
+    assertScopeIsCurrent(scope)
     if (!cache)
       throw new MarketplaceCatalogError('unavailable', 'The plugin catalog is unavailable')
     if (cache.state !== 'ready') {
@@ -345,6 +407,7 @@ export function createRegistryPluginsProvider(
       userId,
       workspaceId,
     })
+    assertScopeIsCurrent(scope)
     const installationInstanceId = `marketplace:${installationInstanceDigest.slice('sha256:'.length)}`
     let installationPlan: WorkspacePluginDefinition['installationPlan']
     if (release.agentPlugins) {
@@ -355,6 +418,7 @@ export function createRegistryPluginsProvider(
         requestedHarness,
         workspaceIdentity: { userId, workspaceId },
       })
+      assertScopeIsCurrent(scope)
       if (
         plan.planVersion !== 2 ||
         plan.pluginId !== pluginId ||
@@ -386,6 +450,7 @@ export function createRegistryPluginsProvider(
       userId,
       workspaceId,
     })
+    assertScopeIsCurrent(scope)
     const response = await apiClient().requestMarketplaceInstall(workspaceId, {
       pluginId,
       releaseId: release.releaseId,
@@ -395,6 +460,9 @@ export function createRegistryPluginsProvider(
       workspaceIdentity: { userId, workspaceId },
       idempotencyKey: `marketplace:${idempotencyDigest.slice('sha256:'.length)}`,
     })
+    assertScopeIsCurrent(scope)
+    if (!cache)
+      throw new MarketplaceCatalogError('unavailable', 'The plugin catalog is unavailable')
     const installations = cache.installations.filter((candidate) => candidate.pluginId !== pluginId)
     cache = {
       ...cache,
@@ -422,15 +490,17 @@ export function createRegistryPluginsProvider(
   }
 
   const requestUninstall = async (pluginId: string): Promise<readonly WorkspacePlugin[]> => {
-    const workspaceId = options.getWorkspaceId()
-    if (!workspaceId || !options.getUserId()) {
+    const scope = currentScope()
+    const { userId, workspaceId } = scope
+    if (!workspaceId || !userId) {
       state = 'unavailable'
       throw new MarketplaceCatalogError(
         'unavailable',
         'A workspace and user identity are required to uninstall a plugin'
       )
     }
-    if (!cache) await refresh()
+    if (!cache) await refresh(scope)
+    assertScopeIsCurrent(scope)
     if (!cache)
       throw new MarketplaceCatalogError('unavailable', 'The plugin catalog is unavailable')
     const installation = cache.installations.find(
@@ -445,6 +515,7 @@ export function createRegistryPluginsProvider(
       workspaceId,
       installation.installationId
     )
+    assertScopeIsCurrent(scope)
     if (
       response.installation.installationId !== installation.installationId ||
       response.installation.state !== 'uninstalled'
@@ -466,7 +537,11 @@ export function createRegistryPluginsProvider(
   }
 
   return {
-    getState: () => state,
+    cacheIdentity: () => pluginCacheIdentity(options.getWorkspaceId(), options.getUserId()),
+    getState: () => {
+      currentScope()
+      return state
+    },
     list,
     requestInstall,
     requestUninstall,

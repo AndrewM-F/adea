@@ -566,7 +566,10 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
           watcher = watch(folder, { recursive: true }, (_event, name) => {
             // The engine's own temporary files and machine noise never start a round.
             if (name && isIgnoredName(basename(String(name)))) return
-            schedule()
+            // Late native callbacks can describe edits the metadata observer has
+            // already synced. Verify the hint before spending a cloud request.
+            if (options.reconcile === false || !reconciler) schedule()
+            else reconciler.notifyNativeEvent()
           })
           watcher.on('error', () => {
             log('SYNC_WATCH_FAILED')

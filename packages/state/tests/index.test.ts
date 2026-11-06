@@ -58,6 +58,18 @@ test('the store keeps only ephemeral UI and Dev selection state', () => {
   ])
 })
 
+test('conventional state replacement removes stale nested owner data', () => {
+  workspaceStore.setState({
+    drafts: { 'old-owner-channel': 'private draft' },
+    sidebarGroupBy: { 'old-owner-workspace': 'project' },
+  })
+
+  workspaceStore.replaceConventionalState({ drafts: {}, sidebarGroupBy: {} })
+
+  expect(workspaceStore.getState().drafts).toEqual({})
+  expect(workspaceStore.getState().sidebarGroupBy).toEqual({})
+})
+
 test('conversation audience invalidation clears channel/thread without resetting direct runtime sessions', () => {
   workspaceStore.setState({
     selectedWorkspaceId: 'work',

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { ApiWorkspaceBootstrapResponse } from '@adea-ai/api-client'
+import type { DesktopSession } from '@adea-ai/auth/desktop'
 
 import {
   bootstrapDesktopWorkspace,
@@ -8,6 +9,8 @@ import {
   deviceLocalWorkspace,
   prepareDeviceLocalWorkspace,
   loadTemporaryWorkspaceCredential,
+  transitionDesktopWorkspaceIdentity,
+  type DesktopWorkspaceBootstrap,
 } from '../src/lib/desktop-workspace-session'
 
 const workspace = {
@@ -34,6 +37,119 @@ function bootstrap(
 }
 
 describe('desktop workspace session', () => {
+  test('retires the guest view before switching clients while a same-workspace claim is pending', async () => {
+    const guestState: DesktopWorkspaceBootstrap = {
+      accountLabel: null,
+      temporary: true,
+      temporaryCredential: `adea_tmp_${'g'.repeat(43)}`,
+      temporaryCredentialPersisted: true,
+      workspace,
+      workspaces: [workspace],
+    }
+    const accountState: DesktopWorkspaceBootstrap = {
+      accountLabel: 'Adea account',
+      temporary: false,
+      temporaryCredential: null,
+      temporaryCredentialPersisted: false,
+      userId: 'account-user',
+      workspace,
+      workspaces: [workspace],
+    }
+    const accountSession: DesktopSession = {
+      credential: 'account-session-token',
+      expiresAt: '2030-01-01T00:00:00.000Z',
+      sessionId: 'account-session',
+    }
+    let activeSession: DesktopSession | undefined
+    let workspaceState: DesktopWorkspaceBootstrap | null = guestState
+    let mountedPrincipal: string | null | undefined = null
+    const events: string[] = []
+    let resolveBootstrap!: (result: DesktopWorkspaceBootstrap) => void
+    const heldBootstrap = new Promise<DesktopWorkspaceBootstrap>((resolve) => {
+      resolveBootstrap = resolve
+    })
+
+    const opening = (async () => {
+      transitionDesktopWorkspaceIdentity({
+        currentSession: activeSession,
+        nextSession: accountSession,
+        workspaceIds: [workspaceState?.workspace?.id],
+        invalidateWorkspace: (workspaceId) => events.push(`invalidate:${workspaceId}`),
+        retireWorkspace: () => {
+          workspaceState = null
+          mountedPrincipal = undefined
+          events.push('retire-view')
+        },
+        setSession: (next) => {
+          activeSession = next
+          events.push('publish-session')
+        },
+      })
+      expect(workspaceState).toBeNull()
+      expect(mountedPrincipal).toBeUndefined()
+      const next = await heldBootstrap
+      workspaceState = next
+      mountedPrincipal = next.userId ?? null
+      events.push('mount-account-view')
+    })()
+
+    // The old view is gone throughout the network wait, even though the claim
+    // returns the same workspace id under a different principal.
+    expect(workspace.id).toBe(accountState.workspace?.id)
+    expect(activeSession).toEqual(accountSession)
+    expect(workspaceState).toBeNull()
+    expect(events).toEqual([`invalidate:${workspace.id}`, 'retire-view', 'publish-session'])
+    resolveBootstrap(accountState)
+    await opening
+    expect(workspaceState?.workspace?.id).toBe(workspace.id)
+    expect(mountedPrincipal).toBe('account-user')
+    expect(events.at(-1)).toBe('mount-account-view')
+  })
+
+  test('does not retire a workspace when retrying with the same session', () => {
+    const session: DesktopSession = {
+      credential: 'same-session-token',
+      expiresAt: '2030-01-01T00:00:00.000Z',
+      sessionId: 'same-session',
+    }
+    const events: string[] = []
+    expect(
+      transitionDesktopWorkspaceIdentity({
+        currentSession: session,
+        nextSession: { ...session },
+        workspaceIds: ['workspace-1'],
+        invalidateWorkspace: () => events.push('invalidate'),
+        retireWorkspace: () => events.push('retire'),
+        setSession: () => events.push('session'),
+      })
+    ).toBeFalse()
+    expect(events).toEqual(['session'])
+  })
+
+  test('retires the old principal when authentication reuses a session id with a new credential', () => {
+    const previous: DesktopSession = {
+      credential: 'previous-principal-token',
+      expiresAt: '2030-01-01T00:00:00.000Z',
+      sessionId: 'rotated-session-id',
+    }
+    const next: DesktopSession = {
+      ...previous,
+      credential: 'next-principal-token',
+    }
+    const events: string[] = []
+    expect(
+      transitionDesktopWorkspaceIdentity({
+        currentSession: previous,
+        nextSession: next,
+        workspaceIds: ['workspace-1'],
+        invalidateWorkspace: (workspaceId) => events.push(`invalidate:${workspaceId}`),
+        retireWorkspace: () => events.push('retire'),
+        setSession: () => events.push('session'),
+      })
+    ).toBeTrue()
+    expect(events).toEqual(['invalidate:workspace-1', 'retire', 'session'])
+  })
+
   test('prevents an older workspace request from overwriting a newer callback request', () => {
     const guard = createWorkspaceRequestGuard()
     const guestRequestIsCurrent = guard.begin()

@@ -202,6 +202,13 @@
       "import": "./dist/lead-model-ranking.js",
       "default": "./dist/lead-model-ranking.js"
     },
+    "./dialog-background-state": {
+      "types": "./dist/dialog-background-state.d.ts",
+      "solid": "./src/dialog-background-state.ts",
+      "development": "./src/dialog-background-state.ts",
+      "import": "./dist/dialog-background-state.js",
+      "default": "./dist/dialog-background-state.js"
+    },
     "./composer-send-key": {
       "types": "./dist/composer-send-key.d.ts",
       "solid": "./src/composer-send-key.ts",

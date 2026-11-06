@@ -118,8 +118,13 @@ export const PACKAGE_RULES = {
     ],
   },
   'packages/data': {
-    // `controller-audience.test.ts` reads the workspace controller source.
-    test: ['packages/workspace-ui/src/**'],
+    // `controller-audience.test.ts` reads the workspace controller source; `workspace-event-provider.test.ts`
+    // reads the workspace navigation and desktop entry that mount the principal query provider.
+    test: [
+      'packages/workspace-ui/src/**',
+      'apps/web/src/components/workspace-navigation.tsx',
+      'apps/web/src/components/desktop-workspace-entry.tsx',
+    ],
   },
   'packages/remote-content': {
     // Its `test` script runs `bun run build` first, so `dist` is rewritten by the task: it is a product of the

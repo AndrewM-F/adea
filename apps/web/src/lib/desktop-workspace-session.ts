@@ -24,6 +24,36 @@ export type DesktopWorkspaceBootstrap = Readonly<{
   workspaces: ApiWorkspaceBootstrapResponse['workspaces']
 }>
 
+/** Retires principal-bound workspace state before a replacement session is visible. */
+export function transitionDesktopWorkspaceIdentity({
+  currentSession,
+  nextSession,
+  workspaceIds,
+  invalidateWorkspace,
+  retireWorkspace,
+  setSession,
+}: Readonly<{
+  currentSession: DesktopSession | undefined
+  nextSession: DesktopSession | undefined
+  workspaceIds: readonly (string | null | undefined)[]
+  invalidateWorkspace(workspaceId: string): void
+  retireWorkspace(): void
+  setSession(session: DesktopSession | undefined): void
+}>): boolean {
+  const sameSession =
+    currentSession?.sessionId === nextSession?.sessionId &&
+    currentSession?.credential === nextSession?.credential &&
+    currentSession?.expiresAt === nextSession?.expiresAt
+  if (!sameSession) {
+    for (const workspaceId of new Set(workspaceIds)) {
+      if (workspaceId) invalidateWorkspace(workspaceId)
+    }
+    retireWorkspace()
+  }
+  setSession(nextSession)
+  return !sameSession
+}
+
 export function createWorkspaceRequestGuard() {
   let latestRequest = 0
   return Object.freeze({

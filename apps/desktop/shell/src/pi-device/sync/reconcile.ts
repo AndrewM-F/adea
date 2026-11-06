@@ -91,6 +91,7 @@ function equalSnapshots(a: MetadataSnapshot, b: MetadataSnapshot): boolean {
 export function createSyncReconciler(input: {
   root: string
   identity: Identity
+  /** Request a coalesced sync for changed metadata or an unverifiable native hint. */
   onChange(): void
   onError(code: ReconcileCode): void
   /** Internal testing seams; production uses the bounded metadata scanner above. */
@@ -103,11 +104,15 @@ export function createSyncReconciler(input: {
   let timer: ReturnType<typeof setTimeout> | undefined
   let previous: MetadataSnapshot | undefined
   let lastFailure: ReconcileCode | undefined
+  let nativeHint = false
   const scan = input.scan ?? scanSyncMetadata
   async function run() {
+    const hintedBeforeScan = nativeHint
+    nativeHint = false
     try {
       const snapshot = await scan(input.root, input.identity, () => stopped)
-      if (stopped || !snapshot) return
+      if (stopped) return
+      if (!snapshot) throw new ReconcileFailure('SYNC_RECONCILE_UNAVAILABLE')
       lastFailure = undefined
       const changed = previous === undefined || !equalSnapshots(previous, snapshot)
       previous = snapshot
@@ -118,6 +123,10 @@ export function createSyncReconciler(input: {
       const code = error instanceof ReconcileFailure ? error.code : 'SYNC_RECONCILE_UNAVAILABLE'
       if (lastFailure !== code) input.onError(code)
       lastFailure = code
+      // An incomplete snapshot cannot disprove a native event. Preserve the
+      // original coalesced native path for oversized/unavailable trees.
+      if (hintedBeforeScan || nativeHint) input.onChange()
+      nativeHint = false
     } finally {
       // Delay from completion, never from start: slow I/O cannot overlap scans.
       if (!stopped)
@@ -135,10 +144,23 @@ export function createSyncReconciler(input: {
       started = true
       void run()
     },
+    notifyNativeEvent() {
+      if (!started || stopped) return
+      if (lastFailure) {
+        // Keep the scanner's error backoff; the engine bounds this native fallback
+        // with its existing coalescer and single-flight sync round.
+        input.onChange()
+      } else {
+        // The next already-scheduled bounded scan checks the hint. Retain hints
+        // arriving during a scan for its successor, without starting extra scans.
+        nativeHint = true
+      }
+    },
     stop() {
       stopped = true
       if (timer) clearTimeout(timer)
       previous = undefined
+      nativeHint = false
     },
   }
 }

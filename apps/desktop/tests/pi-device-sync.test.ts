@@ -733,6 +733,169 @@ describe('desktop synced folder', () => {
     expect(w.server.log).toHaveLength(2)
   })
 
+  test('native watching remains usable when reconciler initialization fails', async () => {
+    if (process.env.ADEA_SYNC_RECONCILE_INIT_FAILURE !== '1') {
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          'test',
+          import.meta.path,
+          '--test-name-pattern',
+          'native watching remains usable when reconciler initialization fails$',
+        ],
+        {
+          env: { ...process.env, ADEA_SYNC_RECONCILE_INIT_FAILURE: '1' },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      )
+      const timer = setTimeout(() => child.kill('SIGKILL'), 6_000)
+      try {
+        const [exit, stdout, stderr] = await Promise.all([
+          child.exited,
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+        ])
+        expect({ exit, stdout, stderr }).toMatchObject({ exit: 0 })
+        expect(stderr).toContain('1 pass')
+      } finally {
+        clearTimeout(timer)
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        await child.exited
+      }
+      return
+    }
+    const filesystem = await import('node:fs')
+    const readStat = filesystem.lstatSync
+    const w = await world()
+    mkdirSync(w.a.root, { recursive: true })
+    const root = filesystem.realpathSync(w.a.root)
+    let failInitialization = true
+    let nativeEvent!: (event: string, name: string) => void
+    mock.module('node:fs', () => ({
+      ...filesystem,
+      watch: (_root: string, _options: unknown, listener: typeof nativeEvent) => {
+        nativeEvent = listener
+        return { on: () => undefined, close: () => undefined }
+      },
+      lstatSync: (...args: Parameters<typeof readStat>) => {
+        if (failInitialization && String(args[0]) === root) {
+          failInitialization = false
+          throw new Error('transient initialization failure')
+        }
+        return readStat(...args)
+      },
+    }))
+    const logs: string[] = []
+    const engine = createPiSyncEngine({
+      root: w.a.root,
+      statePath: join(w.directory, 'init-failed.json'),
+      keyId: w.a.key.keyId,
+      client: () => w.rawA(),
+      intervalMs: 60_000,
+      debounceMs: 20,
+      log: (code) => logs.push(code),
+    })
+    const until = async (done: () => boolean) => {
+      const deadline = Date.now() + 3_000
+      while (!done() && Date.now() < deadline) await Bun.sleep(20)
+      expect(done()).toBe(true)
+    }
+    try {
+      engine.start()
+      await until(() => engine.status().state === 'synced')
+      expect(logs).toContain('SYNC_RECONCILE_UNAVAILABLE')
+      w.a.write('native.txt', 'still observed')
+      nativeEvent('rename', 'native.txt')
+      await until(() => w.server.log.length === 1)
+    } finally {
+      engine.stop()
+    }
+  }, 8_000)
+
+  test('a delayed duplicate native callback makes no cloud request after reconciliation', async () => {
+    if (process.env.ADEA_SYNC_LATE_NATIVE_EVENT !== '1') {
+      const child = Bun.spawn(
+        [
+          process.execPath,
+          'test',
+          import.meta.path,
+          '--test-name-pattern',
+          'a delayed duplicate native callback makes no cloud request after reconciliation$',
+        ],
+        {
+          env: { ...process.env, ADEA_SYNC_LATE_NATIVE_EVENT: '1' },
+          stdout: 'pipe',
+          stderr: 'pipe',
+        }
+      )
+      const timer = setTimeout(() => child.kill('SIGKILL'), 8_000)
+      try {
+        const [exit, stdout, stderr] = await Promise.all([
+          child.exited,
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+        ])
+        expect({ exit, stdout, stderr }).toMatchObject({ exit: 0 })
+        expect(stderr).toContain('1 pass')
+      } finally {
+        clearTimeout(timer)
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+        await child.exited
+      }
+      return
+    }
+    const filesystem = await import('node:fs')
+    let nativeEvent!: (event: string, name: string) => void
+    mock.module('node:fs', () => ({
+      ...filesystem,
+      watch: (_root: string, _options: unknown, listener: typeof nativeEvent) => {
+        nativeEvent = listener
+        return { on: () => undefined, close: () => undefined }
+      },
+    }))
+    const w = await world()
+    const engine = createPiSyncEngine({
+      root: w.a.root,
+      statePath: join(w.directory, 'delayed.json'),
+      keyId: w.a.key.keyId,
+      client: () => w.rawA(),
+      intervalMs: 60_000,
+      debounceMs: 20,
+      log: () => undefined,
+    })
+    const until = async (done: () => boolean) => {
+      const deadline = Date.now() + 3_000
+      while (!done() && Date.now() < deadline) await Bun.sleep(20)
+      expect(done()).toBe(true)
+    }
+    try {
+      engine.start()
+      await until(() => engine.status().state === 'synced')
+      w.a.write('late.txt', 'already reconciled')
+      await until(() => w.server.log.length === 1 && engine.status().state === 'synced')
+      await Bun.sleep(1_300)
+      const requests = w.server.requests.length
+      // Deliver the real callback seam late, after metadata already caused the sync.
+      nativeEvent('change', 'late.txt')
+      await Bun.sleep(100)
+      expect(w.server.requests).toHaveLength(requests)
+      await Bun.sleep(1_100)
+      expect(w.server.requests).toHaveLength(requests)
+      // A hint for a genuinely new write still converges within the unchanged deadline.
+      w.a.write('new.txt', 'not yet reconciled')
+      nativeEvent('rename', 'new.txt')
+      await until(() => w.server.log.length === 2 && engine.status().state === 'synced')
+      engine.stop()
+      const stoppedRequests = w.server.requests.length
+      nativeEvent('change', 'new.txt')
+      await Bun.sleep(100)
+      expect(w.server.requests).toHaveLength(stoppedRequests)
+    } finally {
+      engine.stop()
+    }
+  }, 10_000)
+
   for (const nativeWatch of [false, true])
     test(`local reconciliation syncs before the remote pull interval (native watch: ${nativeWatch})`, async () => {
       const w = await world()

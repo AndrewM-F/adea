@@ -135,6 +135,8 @@ describe('desktop packaging and single-UI client boundary', () => {
       '@adea-ai/dev-view': 'workspace:*',
       // The device relay's signed keyrings and sealed envelopes.
       '@adea-ai/runtime-gateway-protocol': '1.17.0',
+      // The host notification preference projection shared with the web client.
+      '@adea-ai/types': 'workspace:*',
     })
     expect(manifest.devDependencies).toBeUndefined()
     // The client build is the web app's own build pipeline, preceded by the
@@ -247,7 +249,7 @@ describe('desktop packaging and single-UI client boundary', () => {
 
     expect(client).toContain('bootstrapDesktopWorkspace')
     expect(client).toContain('<DesktopStartSurface')
-    expect(client).toContain('setSession(activeSession)')
+    expect(client).toContain('      setSession,')
     expect(client).toContain('Try again')
     expect(navigation).toContain('<ApplicationShell')
     expect(navigation).toContain('globalWorkspaceRailSlots(')

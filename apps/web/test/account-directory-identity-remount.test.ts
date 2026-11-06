@@ -22,13 +22,18 @@ import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import type { AccountDirectoryApiClient } from '@adea-ai/api-client/account-directory'
 import type { DesktopSession } from '@adea-ai/auth/desktop'
-import { accountQueryKeys } from '@adea-ai/data'
+import {
+  accountQueryKeys,
+  channelQueryKeys,
+  readStateQueryKeys,
+  workspaceQueryKeys,
+} from '@adea-ai/data'
 import type {
   AccountConversationInboxEntry,
   AccountDirectoryAgent,
 } from '@adea-ai/types/account-directory'
-import { QueryClient } from '@tanstack/solid-query'
-import { createRoot, createSignal, type Accessor } from 'solid-js'
+import { MutationObserver, QueryClient, QueryObserver } from '@tanstack/solid-query'
+import { createComponent, createRoot, createSignal, type Accessor } from 'solid-js'
 import { isServer as isServerSolid } from 'solid-js/web'
 
 import {
@@ -37,10 +42,18 @@ import {
   watchAccountIdentity,
 } from '../src/lib/account-directory'
 import { desktopRuntime } from '../src/lib/desktop-runtime'
+import { WorkspacePrincipalQueryProvider } from '@adea-ai/data/provider'
 
 const tick = () => new Promise<void>((done) => setTimeout(done, 0))
 const settle = async () => {
   for (let index = 0; index < 8; index += 1) await tick()
+}
+const deferred = <T>() => {
+  let resolve!: (value: T | PromiseLike<T>) => void
+  const promise = new Promise<T>((complete) => {
+    resolve = complete
+  })
+  return { promise, resolve }
 }
 
 const agent = (id: string): AccountDirectoryAgent => ({
@@ -271,6 +284,127 @@ if (isServer) {
       }
     } finally {
       queryClient.clear()
+    }
+  })
+
+  test('a same-workspace identity change removes principal-shaped data from active observers', async () => {
+    const queryClient = mountQueryClient()
+    const [principalId, setPrincipalId] = createSignal<string | null | undefined>('guest-user')
+    const key = readStateQueryKeys.detail('workspace-1')
+    const guestState = { readState: [{ channelId: 'guest-private-channel' }] }
+    const accountState = { readState: [{ channelId: 'account-private-channel' }] }
+    const lateGuestState = deferred<typeof guestState>()
+    let guestRequestSignal: AbortSignal | undefined
+    queryClient.setQueryData(key, guestState)
+    queryClient.setQueryData(channelQueryKeys.list('workspace-1'), [
+      { id: 'guest-private-channel', title: 'Guest-only group' },
+    ])
+    queryClient.setQueryData(workspaceQueryKeys.bootstrap, { principal: { userId: 'guest-user' } })
+    queryClient.setQueryData(['verified-catalog', 'global'], { plugins: ['shared'] })
+    const observer = new QueryObserver(queryClient, {
+      queryKey: key,
+      queryFn: ({ signal }) => {
+        if (principalId() === 'guest-user') {
+          guestRequestSignal = signal
+          return lateGuestState.promise
+        }
+        return Promise.resolve(accountState)
+      },
+      staleTime: 30_000,
+    })
+    const dispose = createRoot((rootDispose) => {
+      watchAccountIdentity(queryClient, principalId)
+      const unsubscribe = observer.subscribe(() => {})
+      return () => {
+        unsubscribe()
+        rootDispose()
+      }
+    })
+
+    try {
+      expect(observer.getCurrentResult().data).toEqual(guestState)
+      const oldRequest = observer.refetch()
+      await tick()
+      expect(guestRequestSignal).toBeDefined()
+
+      setPrincipalId('account-user')
+      // Clearing is synchronous with the identity transition, before the
+      // mounted view can render another result from the same workspace key.
+      expect(observer.getCurrentResult().data).toBeUndefined()
+      expect(guestRequestSignal?.aborted).toBe(true)
+      await settle()
+
+      expect(observer.getCurrentResult().data).toEqual(accountState)
+      expect(queryClient.getQueryData(channelQueryKeys.list('workspace-1'))).toBeUndefined()
+      expect(queryClient.getQueryData(workspaceQueryKeys.bootstrap)).toBeUndefined()
+      expect(queryClient.getQueryData(['verified-catalog', 'global'])).toEqual({
+        plugins: ['shared'],
+      })
+
+      lateGuestState.resolve(guestState)
+      await oldRequest
+      await settle()
+      expect(observer.getCurrentResult().data).toEqual(accountState)
+    } finally {
+      dispose()
+      queryClient.clear()
+    }
+  })
+
+  test('a principal change remounts the query client and fences a late unmodified mutation write', async () => {
+    // A desktop guest has a known anonymous identity and must mount the same
+    // workspace surfaces without waiting for an Adea account id.
+    const [principalId, setPrincipalId] = createSignal<string | null | undefined>(null)
+    const clients: QueryClient[] = []
+    const dispose = createRoot((rootDispose) => {
+      createComponent(WorkspacePrincipalQueryProvider, {
+        identity: principalId,
+        initialize: (client) => {
+          clients.push(client)
+          client.setQueryData(workspaceQueryKeys.bootstrap, {
+            principal: { userId: principalId() },
+          })
+        },
+        get children() {
+          return null
+        },
+      })
+      return rootDispose
+    })
+
+    try {
+      expect(clients).toHaveLength(1)
+      const guestClient = clients[0]!
+      const key = ['workspaces', 'workspace-1', 'projects', 'list'] as const
+      guestClient.setQueryData(key, [{ id: 'guest-project' }])
+      const lateResult = deferred<{ id: string }>()
+      const mutation = new MutationObserver(guestClient, {
+        mutationFn: () => lateResult.promise,
+        onSuccess: (result) => guestClient.setQueryData(key, [{ id: result.id }]),
+      })
+      const pendingMutation = mutation.mutate({})
+
+      setPrincipalId('account-user')
+      await tick()
+      expect(clients).toHaveLength(2)
+      const accountClient = clients[1]!
+      expect(accountClient).not.toBe(guestClient)
+      expect(accountClient.getQueryData(workspaceQueryKeys.bootstrap)).toEqual({
+        principal: { userId: 'account-user' },
+      })
+      accountClient.setQueryData(key, [{ id: 'account-project' }])
+      setPrincipalId('account-user')
+      await tick()
+      expect(clients).toHaveLength(2)
+
+      lateResult.resolve({ id: 'late-guest-project' })
+      await pendingMutation
+      expect(accountClient.getQueryData(key)).toEqual([{ id: 'account-project' }])
+      // The old callback did run against its captured client, proving the
+      // isolation boundary—not mutation-specific callback edits—contains it.
+      expect(guestClient.getQueryData(key)).toEqual([{ id: 'late-guest-project' }])
+    } finally {
+      dispose()
     }
   })
 

@@ -1,6 +1,9 @@
 import { expect, test } from 'bun:test'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
-import { desktopWorkspaceDeletion } from '../src/lib/desktop-workspace-deletion'
+import {
+  desktopWorkspaceDeletion,
+  retryPendingWorkspaceCloudCleanup,
+} from '../src/lib/desktop-workspace-deletion'
 const credential = { kind: 'temporary' as const, credential: 'test-guest-credential' }
 const receipt = { operationId: 'operation', workspaceId: 'workspace', state: 'prepared' }
 const result = { deleted: true as const, workspaceId: 'workspace', workspaces: [] }
@@ -183,4 +186,58 @@ test('restart retry preserves unverified pending receipts and never asks cloud t
     'cancel',
     'pending',
   ])
+})
+
+test('retry stops before cloud deletion when identity changes during workspace lookup', async () => {
+  const calls: string[] = []
+  let resolveWorkspace!: (value: { workspace: { name: string; version: number } }) => void
+  const heldWorkspace = new Promise<{ workspace: { name: string; version: number } }>((resolve) => {
+    resolveWorkspace = resolve
+  })
+  let identityCurrent = true
+  const client = {
+    getWorkspace: async () => {
+      calls.push('get-workspace')
+      return heldWorkspace
+    },
+    deleteWorkspace: async () => {
+      calls.push('delete-workspace')
+      return result
+    },
+  } as unknown as AgentHqApiClient
+  const retry = retryPendingWorkspaceCloudCleanup(
+    client,
+    [{ ...receipt, state: 'local_complete' }],
+    () => identityCurrent
+  )
+
+  expect(calls).toEqual(['get-workspace'])
+  identityCurrent = false
+  resolveWorkspace({ workspace: { name: 'Work', version: 1 } })
+  await expect(retry).resolves.toBeFalse()
+  expect(calls).toEqual(['get-workspace'])
+})
+
+test('resume stops committing receipts after its identity becomes stale', async () => {
+  let resolvePending!: (value: (typeof receipt)[]) => void
+  const heldPending = new Promise<(typeof receipt)[]>((resolve) => {
+    resolvePending = resolve
+  })
+  let identityCurrent = true
+  const calls: string[] = []
+  const deletion = desktopWorkspaceDeletion({
+    credential: () => credential,
+    pending: () => calls.push('publish-pending'),
+    invoke: async <T>(cmd: string) => {
+      calls.push(cmd.replace('desktop_identity_workspace_cleanup_', ''))
+      if (cmd.endsWith('_pending')) return heldPending as Promise<T>
+      return {} as T
+    },
+  })
+  const retry = deletion.resume(() => identityCurrent)
+
+  identityCurrent = false
+  resolvePending([{ ...receipt, state: 'prepared' }])
+  await expect(retry).resolves.toEqual([{ ...receipt, state: 'prepared' }])
+  expect(calls).toEqual(['pending'])
 })

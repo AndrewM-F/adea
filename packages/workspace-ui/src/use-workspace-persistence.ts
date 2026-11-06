@@ -1,171 +1,578 @@
-import { isSidebarGroupMode } from '@adea-ai/types'
-import { createEffect, createRoot, createSignal, onCleanup, onMount, type Accessor } from 'solid-js'
-import { browserStorage, readPersisted, workspaceStore, type WorkspaceState } from '@adea-ai/state'
+import {
+  createContext,
+  createComponent,
+  createEffect,
+  createRoot,
+  createSignal,
+  onCleanup,
+  onMount,
+  Show,
+  useContext,
+  type Accessor,
+  type JSX,
+} from 'solid-js'
+import { workspaceStore, type WorkspaceState } from '@adea-ai/state'
 
 import { createWorkspaceStatePersister } from './workspace-state-persister'
+import {
+  browserWorkspacePersistenceStorage,
+  createWorkspacePersistenceWriter,
+  emptyPersistedWorkspaceState,
+  readWorkspacePersistenceSnapshot,
+  workspacePersistenceRecordPrefix,
+  type PersistedWorkspaceState,
+  type WorkspacePersistenceOwner,
+  type WorkspacePersistenceStatus,
+} from './workspace-persistence-storage'
 
-const STORAGE_KEY = 'adea:conventional-workspace:v2'
-type PersistedState = Pick<
-  WorkspaceState,
-  | 'activeSurface'
-  | 'collapsedProjectIds'
-  | 'drafts'
-  | 'selectedAgentId'
-  | 'selectedChannelId'
-  | 'selectedProjectId'
-  | 'selectedTaskId'
-  | 'selectedWorkspaceId'
-  | 'sidebarGroupBy'
-  | 'threadRootMessageId'
->
+export {
+  MAX_WORKSPACE_PERSISTENCE_RECORDS,
+  createWorkspacePersistenceWriter,
+  readWorkspacePersistenceSnapshot,
+  validatePersistedState,
+  workspacePersistenceOwnerKey,
+  workspacePersistenceRecordKey,
+  workspacePersistenceRecordPrefix,
+} from './workspace-persistence-storage'
+export type {
+  DraftCandidate,
+  DraftVersion,
+  PersistedWorkspaceState,
+  WorkspaceDraftConflicts,
+  WorkspacePersistenceOwner,
+  WorkspacePersistenceProblem,
+  WorkspacePersistenceSnapshot,
+  WorkspacePersistenceStatus,
+  WorkspacePersistenceWriteResult,
+} from './workspace-persistence-storage'
 
-const ACTIVE_SURFACES = new Set(['agents', 'conversation', 'synced', 'tasks'])
-const NULLABLE_ID_FIELDS = [
-  'selectedAgentId',
-  'selectedChannelId',
-  'selectedProjectId',
-  'selectedTaskId',
-  'selectedWorkspaceId',
-  'threadRootMessageId',
-] as const
+const NEVER_READY: Accessor<boolean> = () => false
+const EMPTY_STATUS: WorkspacePersistenceStatus = { conflicts: {}, recordCount: 0 }
+const STORAGE_READ_RETRY_MS = 1_000
+const ACTIVE_WRITE_RETRY_LIMIT = 3
 
-/**
- * Validates a persisted blob for `restoreConventionalState`, which merges what
- * it is handed straight into the store. A field that is PRESENT with the wrong
- * type rejects the whole blob (corruption); a MISSING field is accepted (an
- * older shape), so a legacy blob still restores what it has. Exported so the
- * rejection rules are pinned by tests rather than by reading the store.
- */
-export function validatePersistedState(parsed: unknown): Partial<PersistedState> | undefined {
-  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
-  const candidate = parsed as Record<string, unknown>
-  const restored: Partial<PersistedState> = {}
+type PersistenceContextValue = Readonly<{
+  ready: Accessor<boolean>
+  status: Accessor<WorkspacePersistenceStatus>
+  continueSessionOnly: Accessor<() => void>
+}>
 
-  if ('activeSurface' in candidate) {
-    if (
-      typeof candidate.activeSurface !== 'string' ||
-      !ACTIVE_SURFACES.has(candidate.activeSurface)
-    )
-      return undefined
-    restored.activeSurface = candidate.activeSurface as PersistedState['activeSurface']
-  }
-  if ('collapsedProjectIds' in candidate) {
-    const ids = candidate.collapsedProjectIds
-    if (!Array.isArray(ids) || !ids.every((entry) => typeof entry === 'string')) return undefined
-    restored.collapsedProjectIds = ids as readonly string[]
-  }
-  if ('drafts' in candidate) {
-    const drafts = candidate.drafts
-    if (
-      drafts === null ||
-      typeof drafts !== 'object' ||
-      Array.isArray(drafts) ||
-      !Object.values(drafts as Record<string, unknown>).every((entry) => typeof entry === 'string')
-    )
-      return undefined
-    restored.drafts = drafts as Readonly<Record<string, string>>
-  }
-  if ('sidebarGroupBy' in candidate) {
-    const groupBy = candidate.sidebarGroupBy
-    if (
-      groupBy === null ||
-      typeof groupBy !== 'object' ||
-      Array.isArray(groupBy) ||
-      !Object.values(groupBy as Record<string, unknown>).every(isSidebarGroupMode)
-    )
-      return undefined
-    restored.sidebarGroupBy = groupBy as PersistedState['sidebarGroupBy']
-  }
-  for (const field of NULLABLE_ID_FIELDS) {
-    if (!(field in candidate)) continue
-    const value = candidate[field]
-    if (value !== null && typeof value !== 'string') return undefined
-    restored[field] = value
-  }
-  return restored
+type PersistenceLease = Readonly<{
+  update(owner: WorkspacePersistenceOwner | undefined): void
+  continueSessionOnly(): void
+  dispose(): void
+}>
+
+type PersistenceSession = Readonly<{
+  ownerKey: string
+  unsubscribe: () => void
+  cleanupListeners: () => void
+  deactivate: () => void
+  flush: () => boolean
+  flushLatest: () => boolean
+}>
+
+type RetiredPersistenceSession = Readonly<{
+  ownerKey: string
+  flush: () => boolean
+}>
+
+const PersistenceContext = createContext<PersistenceContextValue>()
+
+function ownerToken(owner: WorkspacePersistenceOwner | undefined): string | undefined {
+  if (!owner || !owner.id.trim()) return undefined
+  return JSON.stringify([owner.kind, owner.id])
 }
 
-function persistedState(state: WorkspaceState): PersistedState {
+/**
+ * Resolve the local persistence owner from the host's stable principal or
+ * durable device-local workspace identity. A guest principal deliberately uses
+ * the same key before and after a same-id claim; a claim onto an existing
+ * account naturally selects that account's separate key.
+ */
+export function resolveWorkspacePersistenceOwner(
+  input: Readonly<{
+    principalId?: string | null
+    deviceLocal?: boolean
+    deviceLocalWorkspaceId?: string
+  }>
+): WorkspacePersistenceOwner | undefined {
+  if (input.deviceLocal) {
+    const id = input.deviceLocalWorkspaceId?.trim()
+    return id ? { kind: 'device-local', id } : undefined
+  }
+  const id = input.principalId?.trim()
+  return id ? { kind: 'principal', id } : undefined
+}
+
+function persistedState(state: WorkspaceState): PersistedWorkspaceState {
   return {
     activeSurface: state.activeSurface,
-    collapsedProjectIds: state.collapsedProjectIds,
-    drafts: state.drafts,
+    collapsedProjectIds: [...state.collapsedProjectIds],
+    drafts: { ...state.drafts },
     selectedAgentId: state.selectedAgentId,
     selectedChannelId: state.selectedChannelId,
     selectedProjectId: state.selectedProjectId,
     selectedTaskId: state.selectedTaskId,
     selectedWorkspaceId: state.selectedWorkspaceId,
-    sidebarGroupBy: state.sidebarGroupBy,
+    sidebarGroupBy: { ...state.sidebarGroupBy },
     threadRootMessageId: state.threadRootMessageId,
   }
 }
 
-/**
- * Restores the persisted workspace state once per app lifetime, then keeps it
- * written back. This is a module singleton: both the chat controller and the
- * virtual room controls mount it, and each mount used to re-restore from
- * storage (racing any state written since) and register a second store
- * subscription plus pagehide listener. One shared root means one restore,
- * one writer, and persistence that survives view switches.
- *
- * Returns an accessor: callers must read it inside a reactive scope so the
- * workspace waits for the restore (and writes) to arm before rendering.
- */
-export function useWorkspacePersistence(): Accessor<boolean> {
-  persistenceReady ??= createRoot(createPersistence)
-  return persistenceReady
-}
+const resetPersistedState = () =>
+  workspaceStore.replaceConventionalState(emptyPersistedWorkspaceState())
 
-let persistenceReady: Accessor<boolean> | undefined
+function createPersistenceCoordinator() {
+  const leases = new Map<
+    symbol,
+    {
+      owner: WorkspacePersistenceOwner | undefined
+      setReady: (ready: boolean) => void
+      setStatus: (status: WorkspacePersistenceStatus) => void
+    }
+  >()
+  let activeOwnerKey: string | undefined
+  let sessionOnlyOwnerKey: string | undefined
+  let currentSession: PersistenceSession | undefined
+  let currentStatus = EMPTY_STATUS
+  let storageReadRetry: ReturnType<typeof setTimeout> | undefined
+  const retiredSessions = new Map<number, RetiredPersistenceSession>()
+  let nextRetiredSessionId = 0
+  let retiredRetry: ReturnType<typeof setTimeout> | undefined
+  let activeWriteRetry: ReturnType<typeof setTimeout> | undefined
 
-function createPersistence(): Accessor<boolean> {
-  const [ready, setReady] = createSignal(false)
+  const cancelStorageReadRetry = () => {
+    if (storageReadRetry === undefined) return
+    clearTimeout(storageReadRetry)
+    storageReadRetry = undefined
+  }
 
-  // One-time restore: it tracks nothing, so onMount says what the effect was
-  // silently relying on.
-  onMount(() => {
-    // Through the persistence boundary (#302): malformed text is quarantined
-    // rather than deleted, and a blob whose present fields are the wrong type
-    // is dropped instead of being merged into the store — restoreConventionalState
-    // writes what it is given straight into the store.
-    const { value } = readPersisted(browserStorage(), STORAGE_KEY, validatePersistedState)
-    if (value) workspaceStore.getState().restoreConventionalState(value)
-    setReady(true)
-  })
+  const cancelActiveWriteRetry = () => {
+    if (activeWriteRetry === undefined) return
+    clearTimeout(activeWriteRetry)
+    activeWriteRetry = undefined
+  }
 
-  createEffect(() => {
-    if (!ready()) return
-    const persister = createWorkspaceStatePersister<PersistedState>((state) => {
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
-      } catch {
-        // Private browsing or storage pressure must not break the workspace.
+  const publishReady = (ready: boolean) => {
+    for (const lease of leases.values()) lease.setReady(ready)
+  }
+  const publishStatus = (status: WorkspacePersistenceStatus) => {
+    currentStatus = status
+    const visibleStatus =
+      retiredSessions.size > 0 &&
+      status.problem !== 'storage-read-failed' &&
+      status.problem !== 'storage-unavailable' &&
+      status.problem !== 'session-only'
+        ? { ...status, problem: 'storage-write-failed' as const }
+        : status
+    for (const lease of leases.values()) lease.setStatus(visibleStatus)
+  }
+
+  const hasRunnableRetiredSessions = () =>
+    [...retiredSessions.values()].some((session) => session.ownerKey !== sessionOnlyOwnerKey)
+
+  const cancelRetiredRetryIfPaused = () => {
+    if (hasRunnableRetiredSessions() || retiredRetry === undefined) return
+    clearTimeout(retiredRetry)
+    retiredRetry = undefined
+  }
+
+  const scheduleRetiredRetry = () => {
+    if (retiredRetry !== undefined || !hasRunnableRetiredSessions()) return
+    retiredRetry = setTimeout(() => {
+      retiredRetry = undefined
+      let stillPending = false
+      for (const [id, session] of retiredSessions) {
+        if (session.ownerKey === sessionOnlyOwnerKey) {
+          stillPending = true
+          continue
+        }
+        if (session.flush()) retiredSessions.delete(id)
+        else stillPending = true
       }
+      publishStatus(currentStatus)
+      reconcile()
+      if (stillPending) scheduleRetiredRetry()
+    }, STORAGE_READ_RETRY_MS)
+  }
+
+  const flushRetiredSessions = () => {
+    for (const [id, session] of retiredSessions) {
+      if (session.ownerKey === sessionOnlyOwnerKey) continue
+      if (session.flush()) retiredSessions.delete(id)
+    }
+    publishStatus(currentStatus)
+    if (retiredSessions.size > 0) scheduleRetiredRetry()
+  }
+
+  const closeSession = () => {
+    const session = currentSession
+    currentSession = undefined
+    if (!session) return
+    session.unsubscribe()
+    session.cleanupListeners()
+    cancelActiveWriteRetry()
+    // A retired owner's write result must not publish conflicts/status into
+    // the newly active owner's UI while its queued flush is retried.
+    session.deactivate()
+    // The session's writer captured its owner and key. A delayed flush from
+    // this point can only save to that previous owner's record namespace.
+    // Retry once at the owner boundary so a transient final-write failure does
+    // not discard the old owner's pending snapshot when the session is retired.
+    if (!session.flushLatest() && !session.flushLatest()) {
+      retiredSessions.set(++nextRetiredSessionId, session)
+      publishStatus(currentStatus)
+      scheduleRetiredRetry()
+    }
+  }
+
+  const hasRetiredOwner = (key: string) =>
+    [...retiredSessions.values()].some((session) => session.ownerKey === key)
+
+  const activate = (owner: WorkspacePersistenceOwner, key: string): boolean => {
+    resetPersistedState()
+    const storage = browserWorkspacePersistenceStorage()
+    const snapshot = readWorkspacePersistenceSnapshot(storage, owner)
+    if (!storage || snapshot.problem === 'storage-read-failed') {
+      // Do not restore defaults or write a fresh record when local storage is
+      // unavailable or the owner's records could not be read: a newer empty
+      // snapshot could supersede saved state. Keep the surface gated and retry.
+      const problem = snapshot.problem ?? 'storage-unavailable'
+      publishStatus({
+        conflicts: {},
+        recordCount: snapshot.records.length,
+        problem,
+      })
+      publishReady(false)
+      storageReadRetry = setTimeout(() => {
+        storageReadRetry = undefined
+        reconcile()
+      }, STORAGE_READ_RETRY_MS)
+      return false
+    }
+    workspaceStore.getState().restoreConventionalState(snapshot.state)
+
+    const writerId = createWriterId()
+    const write = createWorkspacePersistenceWriter(
+      storage,
+      owner,
+      writerId,
+      workspaceStore.getState().drafts
+    )
+    let sessionActive = true
+    let remainingWriteRetries = ACTIVE_WRITE_RETRY_LIMIT
+    let persister: ReturnType<typeof createWorkspaceStatePersister<PersistedWorkspaceState>>
+    const scheduleActiveWriteRetry = () => {
+      if (!sessionActive || activeWriteRetry !== undefined || remainingWriteRetries <= 0) return
+      remainingWriteRetries -= 1
+      activeWriteRetry = setTimeout(() => {
+        activeWriteRetry = undefined
+        if (!sessionActive) return
+        persister.flush()
+      }, STORAGE_READ_RETRY_MS)
+    }
+    persister = createWorkspaceStatePersister<PersistedWorkspaceState>((state) => {
+      const result = write(state)
+      if (sessionActive) {
+        publishStatus({
+          conflicts: result.conflicts,
+          recordCount: result.recordCount,
+          ...(result.problem ? { problem: result.problem } : {}),
+        })
+        if (!result.saved) scheduleActiveWriteRetry()
+        else {
+          remainingWriteRetries = ACTIVE_WRITE_RETRY_LIMIT
+          cancelActiveWriteRetry()
+        }
+      }
+      return result.saved
     })
-    // Reading the persisted fields inside the subscription is what makes the
-    // subscription track them; passing the raw store only captures a live
-    // proxy whose later reads would not retrigger the write.
-    const writeNow = (state: WorkspaceState) => persister.save(persistedState(state))
+    const writeNow = (state: WorkspaceState) => {
+      remainingWriteRetries = ACTIVE_WRITE_RETRY_LIMIT
+      cancelActiveWriteRetry()
+      persister.save(persistedState(state))
+    }
     writeNow(workspaceStore.getState())
     const unsubscribe = workspaceStore.subscribe(writeNow)
-    if (typeof window === 'undefined') {
-      onCleanup(unsubscribe)
+    const flushLatest = () => {
+      writeNow(workspaceStore.getState())
+      return persister.flush()
+    }
+    if (typeof window !== 'undefined') {
+      const flushWhenHidden = () => {
+        if (document.visibilityState === 'hidden') {
+          flushLatest()
+          flushRetiredSessions()
+        }
+      }
+      const flushOnPageHide = () => {
+        flushLatest()
+        flushRetiredSessions()
+      }
+      const refreshOwnerStatus = (event: StorageEvent) => {
+        if (
+          !sessionActive ||
+          currentSession?.ownerKey !== key ||
+          activeOwnerKey !== key ||
+          sessionOnlyOwnerKey === key ||
+          event.storageArea !== storage ||
+          (event.key !== null && !event.key.startsWith(workspacePersistenceRecordPrefix(owner)))
+        )
+          return
+
+        const latest = readWorkspacePersistenceSnapshot(storage, owner)
+        if (latest.problem) {
+          publishStatus({
+            ...currentStatus,
+            recordCount: latest.records.length,
+            problem: latest.problem,
+          })
+          return
+        }
+
+        // Another tab may have a newer draft in the same channel. Surface its
+        // conflict candidates, but leave this tab's live store untouched; the
+        // owner can choose what to restore without losing an in-memory edit.
+        publishStatus({
+          conflicts: latest.conflicts,
+          recordCount: latest.records.length,
+          ...(currentStatus.problem ? { problem: currentStatus.problem } : {}),
+        })
+      }
+      window.addEventListener('pagehide', flushOnPageHide)
+      window.addEventListener('storage', refreshOwnerStatus)
+      document.addEventListener('visibilitychange', flushWhenHidden)
+      currentSession = {
+        ownerKey: key,
+        unsubscribe,
+        cleanupListeners: () => {
+          window.removeEventListener('pagehide', flushOnPageHide)
+          window.removeEventListener('storage', refreshOwnerStatus)
+          document.removeEventListener('visibilitychange', flushWhenHidden)
+        },
+        deactivate: () => {
+          sessionActive = false
+        },
+        flush: persister.flush,
+        flushLatest,
+      }
+    } else {
+      currentSession = {
+        ownerKey: key,
+        unsubscribe,
+        cleanupListeners: () => undefined,
+        deactivate: () => {
+          sessionActive = false
+        },
+        flush: persister.flush,
+        flushLatest,
+      }
+    }
+    activeOwnerKey = key
+    publishStatus({
+      conflicts: snapshot.conflicts,
+      recordCount: snapshot.records.length,
+      ...(snapshot.problem ? { problem: snapshot.problem } : {}),
+    })
+    return true
+  }
+
+  const reconcile = () => {
+    cancelStorageReadRetry()
+    const entries = [...leases.values()]
+    if (entries.length === 0) {
+      publishReady(false)
+      if (currentSession) {
+        closeSession()
+        activeOwnerKey = undefined
+        resetPersistedState()
+        publishStatus(EMPTY_STATUS)
+      }
       return
     }
-    // The debounced write must not lose the latest state when the app goes
-    // away before the timer fires.
-    const flushWhenHidden = () => {
-      if (document.visibilityState === 'hidden') persister.flush()
-    }
-    window.addEventListener('pagehide', persister.flush)
-    document.addEventListener('visibilitychange', flushWhenHidden)
-    onCleanup(() => {
-      unsubscribe()
-      window.removeEventListener('pagehide', persister.flush)
-      document.removeEventListener('visibilitychange', flushWhenHidden)
-      persister.flush()
-    })
-  })
 
-  return ready
+    const tokens = entries.map(({ owner }) => ownerToken(owner))
+    const targetToken = tokens[0]
+    const consistent = Boolean(targetToken) && tokens.every((token) => token === targetToken)
+    if (!consistent || !targetToken) {
+      publishReady(false)
+      if (currentSession) {
+        closeSession()
+        activeOwnerKey = undefined
+        resetPersistedState()
+        publishStatus(EMPTY_STATUS)
+      }
+      if (sessionOnlyOwnerKey !== undefined) {
+        sessionOnlyOwnerKey = undefined
+        resetPersistedState()
+        publishStatus(EMPTY_STATUS)
+        scheduleRetiredRetry()
+      }
+      return
+    }
+
+    if (targetToken === activeOwnerKey && currentSession) {
+      publishStatus(currentStatus)
+      publishReady(true)
+      return
+    }
+
+    if (targetToken === sessionOnlyOwnerKey) {
+      publishReady(true)
+      return
+    }
+
+    publishReady(false)
+    closeSession()
+    activeOwnerKey = undefined
+    if (sessionOnlyOwnerKey !== undefined) {
+      sessionOnlyOwnerKey = undefined
+      resetPersistedState()
+      scheduleRetiredRetry()
+    }
+    publishStatus(EMPTY_STATUS)
+    const owner = entries[0]!.owner!
+    if (hasRetiredOwner(targetToken)) {
+      // Do not reopen this owner's UI while its previous session can still
+      // publish a stale full snapshot. Drain the owner-bound retry first; then
+      // restore from its final record and let new edits start a fresh session.
+      publishStatus({ conflicts: {}, recordCount: 0, problem: 'storage-write-failed' })
+      scheduleRetiredRetry()
+      return
+    }
+    if (activate(owner, targetToken)) publishReady(true)
+  }
+
+  return {
+    register(
+      owner: WorkspacePersistenceOwner | undefined,
+      setReady: (ready: boolean) => void,
+      setStatus: (status: WorkspacePersistenceStatus) => void
+    ): PersistenceLease {
+      const id = Symbol('workspace-persistence-owner')
+      leases.set(id, { owner, setReady, setStatus })
+      setReady(false)
+      setStatus(currentStatus)
+      reconcile()
+      return {
+        update(nextOwner) {
+          const entry = leases.get(id)
+          if (!entry || ownerToken(entry.owner) === ownerToken(nextOwner)) return
+          entry.owner = nextOwner
+          reconcile()
+        },
+        continueSessionOnly() {
+          const entries = [...leases.values()]
+          const tokens = entries.map(({ owner: leaseOwner }) => ownerToken(leaseOwner))
+          const targetToken = ownerToken(leases.get(id)?.owner)
+          if (
+            !targetToken ||
+            tokens.length === 0 ||
+            tokens.some((token) => token !== targetToken) ||
+            (currentStatus.problem !== 'storage-unavailable' &&
+              currentStatus.problem !== 'storage-read-failed' &&
+              !(
+                currentStatus.problem === 'storage-write-failed' &&
+                !currentSession &&
+                hasRetiredOwner(targetToken)
+              ))
+          )
+            return
+          closeSession()
+          cancelStorageReadRetry()
+          activeOwnerKey = undefined
+          sessionOnlyOwnerKey = targetToken
+          resetPersistedState()
+          publishReady(true)
+          publishStatus({ ...currentStatus, conflicts: {}, problem: 'session-only' })
+          cancelRetiredRetryIfPaused()
+        },
+        dispose() {
+          if (!leases.delete(id)) return
+          setReady(false)
+          if (leases.size === 0 && sessionOnlyOwnerKey !== undefined) {
+            sessionOnlyOwnerKey = undefined
+            resetPersistedState()
+            publishStatus(EMPTY_STATUS)
+            scheduleRetiredRetry()
+          }
+          reconcile()
+        },
+      }
+    },
+  }
+}
+
+// Created outside a component owner so one short-lived mount cannot dispose
+// the shared persistence coordinator while another view still uses it.
+const persistenceCoordinator = createRoot(createPersistenceCoordinator)
+
+function createWriterId(): string {
+  try {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+      return crypto.randomUUID()
+  } catch {
+    // Non-secure or constrained webviews can omit randomUUID.
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+}
+
+/** One app-level persistence owner shared by the three workspace hook sites. */
+export function WorkspacePersistenceProvider(props: {
+  owner: Accessor<WorkspacePersistenceOwner | undefined>
+  children: JSX.Element
+}) {
+  const [ready, setReady] = createSignal(false)
+  const [status, setStatus] = createSignal<WorkspacePersistenceStatus>(EMPTY_STATUS)
+  const [continueSessionOnly, setContinueSessionOnly] = createSignal<() => void>(() => undefined)
+  let lease: PersistenceLease | undefined
+
+  onMount(() => {
+    if (typeof window === 'undefined') return
+    lease = persistenceCoordinator.register(props.owner(), setReady, setStatus)
+    setContinueSessionOnly(() => () => lease?.continueSessionOnly())
+  })
+  createEffect(() => {
+    const owner = props.owner()
+    lease?.update(owner)
+  })
+  onCleanup(() => lease?.dispose())
+
+  return createComponent(PersistenceContext.Provider, {
+    value: { ready, status, continueSessionOnly },
+    get children() {
+      return props.children
+    },
+  })
+}
+
+/** Returns false outside the host's owner provider; unscoped callers fail closed. */
+export function useWorkspacePersistence(): Accessor<boolean> {
+  return useContext(PersistenceContext)?.ready ?? NEVER_READY
+}
+
+/** Keeps owner-sensitive workspace content unmounted until its cache is safe. */
+export function WorkspacePersistenceGate(props: { fallback: JSX.Element; children: JSX.Element }) {
+  const ready = useWorkspacePersistence()
+  return createComponent(Show, {
+    get when() {
+      return ready()
+    },
+    keyed: true,
+    fallback: props.fallback,
+    get children() {
+      return props.children
+    },
+  })
+}
+
+/** Persistence and conflict state for the workspace host's recovery notice. */
+export function useWorkspacePersistenceStatus(): Accessor<WorkspacePersistenceStatus> {
+  return useContext(PersistenceContext)?.status ?? (() => EMPTY_STATUS)
+}
+
+/** Explicitly continues in volatile memory after the user accepts session-only use. */
+export function useContinueWorkspaceSessionOnly(): Accessor<() => void> {
+  return useContext(PersistenceContext)?.continueSessionOnly ?? (() => () => undefined)
 }

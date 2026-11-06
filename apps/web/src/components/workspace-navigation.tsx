@@ -9,6 +9,7 @@ import {
   on,
   onCleanup,
   onMount,
+  For,
   Show,
   Suspense,
   type Accessor,
@@ -16,10 +17,14 @@ import {
 } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { useNavigate, useSearch } from '@tanstack/solid-router'
-import { useQueryClient } from '@tanstack/solid-query'
-import type { AgentHqApiClient, ApiWorkspaceDeleteResponse } from '@adea-ai/api-client'
+import type {
+  AgentHqApiClient,
+  ApiWorkspaceBootstrapResponse,
+  ApiWorkspaceDeleteResponse,
+} from '@adea-ai/api-client'
 import {
   settledData,
+  workspaceQueryKeys,
   useAgentListQuery,
   useCreateWorkspaceMutation,
   useReorderWorkspacesMutation,
@@ -27,7 +32,7 @@ import {
   useWorkspaceListQuery,
   useWorkspaceMembersQuery,
 } from '@adea-ai/data'
-import { useWorkspaceEventStream } from '@adea-ai/data/provider'
+import { useWorkspaceEventStream, WorkspacePrincipalQueryProvider } from '@adea-ai/data/provider'
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { parseSimCharacterValue } from '@adea-ai/spatial/sim-bridge'
 import { Button } from '@adea-ai/ui/components/ui/button'
@@ -45,6 +50,10 @@ import type {
 } from '@adea-ai/workspace-ui/platform'
 import type { RegistryPluginsProviderOptions } from '@adea-ai/workspace-ui/plugins'
 import { installComposerSendKey } from '@adea-ai/workspace-ui/composer-send-key'
+import {
+  captureDialogBackgroundState,
+  releaseFrameBackgroundAfterModal,
+} from '@adea-ai/workspace-ui/dialog-background-state'
 import type { RailPreferencesV1 } from '@adea-ai/workspace-ui/rail-preferences'
 import {
   defaultRailPreferences,
@@ -105,16 +114,25 @@ import {
   workspaceApps,
   type WorkspaceAppId,
 } from '@adea-ai/workspace-ui/workspace-apps'
-import { useWorkspacePersistence } from '@adea-ai/workspace-ui/use-workspace-persistence'
+import {
+  resolveWorkspacePersistenceOwner,
+  useWorkspacePersistence,
+  useWorkspacePersistenceStatus,
+  useContinueWorkspaceSessionOnly,
+  WorkspacePersistenceGate,
+  WorkspacePersistenceProvider,
+} from '@adea-ai/workspace-ui/use-workspace-persistence'
+import type { WorkspacePersistenceProblem } from '@adea-ai/workspace-ui/use-workspace-persistence'
 import {
   devBreadcrumbs,
   type DevBreadcrumbSelection,
   type WorkspaceBreadcrumb,
 } from '@adea-ai/workspace-ui/workspace-breadcrumbs'
 import { workspaceTopBarSlots } from './workspace-top-bar'
-import { watchAccountIdentity } from '../lib/account-directory'
 import { createRestoredWorkspaceOpener } from '../lib/open-restored-workspace'
+import { createWorkspaceSelectionAuthorityGuard } from '../lib/workspace-selection-authority'
 import { createDeepLinkAttempts } from '../lib/workspace-deep-link'
+import { openThreadSessionWithFallback } from '../lib/workspace-thread-session'
 import {
   legacyDirectoryIntentRouteKey,
   normalizeLegacyDirectorySearch,
@@ -365,6 +383,67 @@ function WorkspaceEntryLoading() {
   )
 }
 
+function WorkspaceBootstrapFailure(props: { retry?: () => void }) {
+  return (
+    <main class="conventional-workspace conventional-workspace--loading" role="alert">
+      <p>Could not open the workspace.</p>
+      <Show when={props.retry}>
+        <Button type="button" variant="outline" onClick={() => props.retry?.()}>
+          Try again
+        </Button>
+      </Show>
+    </main>
+  )
+}
+
+function workspacePersistenceProblemMessage(problem: WorkspacePersistenceProblem): string {
+  switch (problem) {
+    case 'storage-unavailable':
+      return 'Adea cannot access local storage. Session-only changes will not survive a reload.'
+    case 'storage-read-failed':
+      return 'Adea could not read saved drafts. Existing saved records were left untouched.'
+    case 'session-only':
+      return 'Adea is using session-only mode. Changes will not survive a reload; saved records remain untouched.'
+    case 'storage-write-failed':
+      return 'A local save is still pending. Adea will retry it before reopening this owner’s workspace.'
+    case 'storage-cleanup-failed':
+      return 'Adea saved your latest draft, but could not consolidate older local copies.'
+    case 'record-limit':
+      return 'Adea paused another local save to protect the saved draft records. Copy your current draft before leaving.'
+  }
+}
+
+function WorkspacePersistenceLoading() {
+  const status = useWorkspacePersistenceStatus()
+  const continueSessionOnly = useContinueWorkspaceSessionOnly()
+  return (
+    <main class="conventional-workspace conventional-workspace--loading" aria-busy="true">
+      <Show when={status().problem}>
+        {(problem) => (
+          <Alert role="status">
+            <AlertDescription>
+              {workspacePersistenceProblemMessage(problem())}
+              <Show
+                when={
+                  problem() === 'storage-unavailable' ||
+                  problem() === 'storage-read-failed' ||
+                  problem() === 'storage-write-failed'
+                }
+              >
+                <p>Continue without restoring or saving drafts on this device?</p>
+                <Button onClick={() => continueSessionOnly()()}>
+                  Continue in session-only mode
+                </Button>
+              </Show>
+            </AlertDescription>
+          </Alert>
+        )}
+      </Show>
+      <p>Opening workspace…</p>
+    </main>
+  )
+}
+
 // Fetch a view's chunk on hover/focus so the switch feels instant. The
 // specifiers match the lazy boundaries above, so the module map deduplicates
 // a preload that races the mount itself.
@@ -446,6 +525,17 @@ export function createDeferredPluginsProvider(
     return provider
   }
   return {
+    cacheIdentity: () => {
+      const workspaceId = options.getWorkspaceId()
+      const userId = options.getUserId()
+      const principal =
+        userId === undefined
+          ? { kind: 'unknown' }
+          : userId === null
+            ? { kind: 'anonymous' }
+            : { kind: 'principal', userId }
+      return JSON.stringify([workspaceId ?? null, principal])
+    },
     getState: () => loaded?.getState?.() ?? 'idle',
     list: () => load().then((value) => value.list()),
     requestInstall: (pluginId) => load().then((value) => value.requestInstall(pluginId)),
@@ -503,6 +593,11 @@ export type WorkspaceNavigationProps = Readonly<{
    * the guard stays inert.
    */
   accountPrincipalId?: () => string | null | undefined
+  /** Already-authorized bootstrap data, seeded before principal-scoped queries mount. */
+  initialBootstrap?: () => ApiWorkspaceBootstrapResponse | undefined
+  /** The outer bootstrap owns loading and retry while identity is still unknown. */
+  bootstrapFailed?: () => boolean
+  retryBootstrap?: () => void
   client: AgentHqApiClient
   /** Desktop authorizes local content per workspace before switching. */
   onAuthorizeWorkspace?(workspaceId: string): Promise<void>
@@ -598,7 +693,71 @@ function appLibraryMoveAnnouncementFor(
 // the active view visible even when it is hidden. Unknown ids preserved by
 // the preference (contributions from other builds) never reach the rail.
 
+const ANONYMOUS_BROWSER_OWNER_ID = 'anonymous-browser'
+
 export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
+  const identity = () => (props.accountPrincipalId ? props.accountPrincipalId() : null)
+  const identityKnown = () => identity() !== undefined
+  const persistenceOwner = () =>
+    resolveWorkspacePersistenceOwner({
+      principalId: identity() ?? null,
+      // Desktop local Home is minted once per shell data directory. Its
+      // workspace id comes from that durable local Scope and is the owner even
+      // when no cloud principal is available.
+      deviceLocal: props.deviceLocal === true || identity() === null,
+      // No account is required, so a signed-out web visitor has neither a
+      // principal id nor a device-local Home. Its browser profile is then the
+      // owner; without one, persistence would never become ready and the
+      // workspace would stay on its loading screen.
+      deviceLocalWorkspaceId:
+        props.deviceLocal === true ? props.activeWorkspace?.id : ANONYMOUS_BROWSER_OWNER_ID,
+    })
+  return (
+    <WorkspacePrincipalQueryProvider
+      enabled={identityKnown}
+      fallback={
+        <Show when={props.bootstrapFailed?.()} fallback={<WorkspaceEntryLoading />}>
+          <WorkspaceBootstrapFailure retry={props.retryBootstrap} />
+        </Show>
+      }
+      identity={identity}
+      onIdentityChange={() => {
+        // Fence late selection callbacks from the retired principal before the
+        // new client and its observers mount. Bumping both ids covers bootstrap
+        // moments where the active workspace prop and store selection differ.
+        const workspaceIds = new Set([
+          props.activeWorkspace?.id,
+          workspaceStore.getState().selectedWorkspaceId ?? undefined,
+        ])
+        for (const workspaceId of workspaceIds) {
+          if (workspaceId) workspaceStore.getState().invalidateConversationAudience(workspaceId)
+        }
+      }}
+      initialize={(queryClient) => {
+        const bootstrap = props.initialBootstrap?.()
+        const principalId = identity()
+        if (
+          bootstrap &&
+          (principalId === undefined || (bootstrap.principal.userId ?? null) === principalId)
+        ) {
+          // The bootstrap query establishes/rotates the desktop guest session.
+          // Copy the already-authorized response into the isolated cache so a
+          // principal switch never sends a second bootstrap POST.
+          queryClient.setQueryData(workspaceQueryKeys.bootstrap, bootstrap)
+        }
+        queryClient.setQueryData(workspaceQueryKeys.list, props.workspaces)
+      }}
+    >
+      <WorkspacePersistenceProvider owner={persistenceOwner}>
+        <WorkspacePersistenceGate fallback={<WorkspacePersistenceLoading />}>
+          <WorkspaceNavigationContent {...props} />
+        </WorkspacePersistenceGate>
+      </WorkspacePersistenceProvider>
+    </WorkspacePrincipalQueryProvider>
+  )
+}
+
+function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
   const workspaceList = useWorkspaceListQuery(props.client)
   const orderedWorkspaces = () => settledData(workspaceList) ?? props.workspaces
   const unavailableRuntime = createUnavailableDevUtilityRuntime('channel_unauthenticated')
@@ -725,6 +884,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   useWorkspaceEventStream({
     enabled: () => !props.deviceLocal,
     headers: () => props.client.eventStreamHeaders(),
+    identity: () => props.accountPrincipalId?.(),
     url: () => {
       const id = props.activeWorkspace?.id
       return id ? props.client.workspaceEventStreamUrl(id) : undefined
@@ -734,13 +894,17 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   const search = useSearch({ strict: false })
   const navigate = useNavigate()
 
-  // Account-wide cache hygiene (M11.03): the directory and inbox keys live
-  // outside the per-workspace prefix on purpose, so an account identity change
-  // — and only that — clears them. A workspace switch keeps them, which is the
-  // query-key independence the surface is built on. The identity accessor is
-  // the lane's own principal source (the cookie bootstrap on web, the shell
-  // session state on desktop) — never a second session-establishing bootstrap.
-  watchAccountIdentity(useQueryClient(), () => props.accountPrincipalId?.() ?? null)
+  const audienceEpoch = useWorkspaceState(
+    (state) => state.conversationAudienceEpochs[props.activeWorkspace?.id ?? ''] ?? 0
+  )
+  const selectionAuthorityGuard = createWorkspaceSelectionAuthorityGuard({
+    audienceEpoch,
+    principalId: () => props.accountPrincipalId?.(),
+    workspaceId: () => props.activeWorkspace?.id,
+  })
+  onCleanup(() => selectionAuthorityGuard.dispose())
+  const selectionAuthority = () => selectionAuthorityGuard.capture()
+  const isCurrentSelectionAuthority = selectionAuthorityGuard.isCurrent
 
   const requestedAppId = () =>
     currentSearch().app ??
@@ -995,11 +1159,13 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     if (!options.fromDeepLink) setLegacyDirectoryIntent(undefined)
     if (workspace.id === props.activeWorkspace?.id) return Promise.resolve(false)
     if (switchingWorkspaceId()) return Promise.resolve(false)
+    const authority = selectionAuthority()
     setSwitchingWorkspaceId(workspace.id)
     return Promise.resolve(props.onAuthorizeWorkspace?.(workspace.id))
       .then(() => {
         // The person may have walked away while the switch was authorised.
-        if (options.isCurrent && !options.isCurrent()) return false
+        if (!isCurrentSelectionAuthority(authority) || (options.isCurrent && !options.isCurrent()))
+          return false
         workspaceStore.getState().switchWorkspace(workspace.id)
         // The scene is a router fact: this navigation is the single write.
         void setScene(workspace.scene)
@@ -1045,6 +1211,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // that would call it "already there" against the bootstrap fallback, drop the
   // param, and then lose to the restored selection of another workspace.
   const persistenceReady = useWorkspacePersistence()
+  const persistenceStatus = useWorkspacePersistenceStatus()
   createEffect(() => {
     if (!persistenceReady()) return
     const requestedWorkspace = currentSearch().workspace
@@ -1133,6 +1300,8 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // Settings is the framework's shared dialog, controlled from here: the account
   // menu, the settings chord and `#settings/<section>` links ask it to open, and
   // the top bar and Agent view's search open it through the same state.
+  let stopFrameRelease: (() => void) | undefined
+  let pendingFrameRelease: (() => () => void) | undefined
   const [hashSettingsOpen, setHashSettingsOpen] = createSignal(false)
   const [settingsSection, setSettingsSection] = createSignal<string>('account')
   const settingsOpen = () => globalPanel() === 'settings' || hashSettingsOpen()
@@ -1142,6 +1311,40 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
     if (isSettingsLink(window.location.hash))
       window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`)
   }
+  // The frame leaves the accessibility tree while Settings is open. Kobalte's
+  // deferred aria-hidden write can land after the dialog closes (notably when
+  // the workspace behind it changes, as after an archive) and stick, so the
+  // frame's state from before the open is restored after the close.
+  createEffect(
+    on(settingsOpen, (isOpen, wasOpen) => {
+      if (typeof document === 'undefined') return
+      if (isOpen && !wasOpen) {
+        const frame = document.querySelector<HTMLElement>('.workspace-frame')
+        const captured = captureDialogBackgroundState(frame, document.body)
+        const release = () =>
+          releaseFrameBackgroundAfterModal({
+            frame,
+            captured,
+            root: document,
+            observe: (target, onMutation) => {
+              const observer = new MutationObserver(onMutation)
+              observer.observe(target as HTMLElement, {
+                attributes: true,
+                attributeFilter: ['aria-hidden', 'inert'],
+              })
+              return () => observer.disconnect()
+            },
+          })
+        stopFrameRelease = undefined
+        pendingFrameRelease = release
+      } else if (!isOpen && wasOpen) {
+        stopFrameRelease?.()
+        stopFrameRelease = pendingFrameRelease?.()
+        pendingFrameRelease = undefined
+      }
+    })
+  )
+  onCleanup(() => stopFrameRelease?.())
   const [creatingWorkspace, setCreatingWorkspace] = createSignal(false)
   const createWorkspace = useCreateWorkspaceMutation(props.client)
   const reorderWorkspaces = useReorderWorkspacesMutation(props.client)
@@ -1256,14 +1459,13 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // Threads opens a lead's or child's session: the host's Octy session view when it has one,
   // otherwise (or if that read fails) the usual Dev deep link.
   const openThreadSession = (runtimeSessionId: string) => {
-    const open = props.openAgentSession
-    if (!open) return openDevSession({ runtimeSessionId })
-    void open(runtimeSessionId).then(
-      (handled) => {
-        if (!handled) openDevSession({ runtimeSessionId })
-      },
-      () => openDevSession({ runtimeSessionId })
-    )
+    void openThreadSessionWithFallback({
+      authority: selectionAuthority(),
+      isCurrentAuthority: isCurrentSelectionAuthority,
+      runtimeSessionId,
+      openAgentSession: props.openAgentSession,
+      openDevSession,
+    })
   }
   // Tasks are listed on the Kanban app only. A search result or link to a Task
   // opens it there; with Kanban turned off the board opens inside Agent view instead.
@@ -1410,6 +1612,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
   // A new workspace needs a name; the switcher and Settings share one dialog,
   // and the new workspace becomes the active one.
   const createNamedWorkspace = async (name: string) => {
+    const authority = selectionAuthority()
     const result = await createWorkspace.mutateAsync({
       // A fresh key per attempt: a retry after a failure is a new request,
       // while a network replay of this one stays a single create.
@@ -1417,6 +1620,7 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       name,
       scene: 'home',
     })
+    if (!isCurrentSelectionAuthority(authority)) return
     await switchToWorkspace(result.workspace)
   }
   const openSearch = () => {
@@ -1758,6 +1962,32 @@ export function WorkspaceNavigation(props: WorkspaceNavigationProps) {
       actions={topBar.actions}
       content={
         <>
+          <Show when={persistenceStatus().problem}>
+            {(problem) => (
+              <Alert variant="destructive" role="status">
+                <AlertDescription>{workspacePersistenceProblemMessage(problem())}</AlertDescription>
+              </Alert>
+            )}
+          </Show>
+          <Show when={Object.keys(persistenceStatus().conflicts).length > 0}>
+            <Alert role="status">
+              <AlertDescription>
+                Draft text was changed in multiple tabs. Adea kept each latest version on this
+                device. The newest version is shown in its composer; copy an older version below if
+                you want to restore it.
+                <div>
+                  <For each={Object.entries(persistenceStatus().conflicts)}>
+                    {([channelId, candidates]) => (
+                      <details>
+                        <summary>Preserved drafts for channel {channelId}</summary>
+                        <For each={candidates}>{(candidate) => <pre>{candidate.value}</pre>}</For>
+                      </details>
+                    )}
+                  </For>
+                </div>
+              </AlertDescription>
+            </Alert>
+          </Show>
           <Portal>
             <Toaster position="bottom-right" />
           </Portal>

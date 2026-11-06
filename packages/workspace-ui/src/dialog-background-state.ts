@@ -117,3 +117,53 @@ export function restoreDialogBackgroundState(options: {
   }
   return changed
 }
+
+/**
+ * Releases the frame after a modal closes, for a close that is not owned by a
+ * panel with its own lease (the global Settings dialog). Kobalte's deferred
+ * `aria-hidden` write can land after the close and stick, so this restores the
+ * frame's accessible baseline on the same deferral boundary and on attribute
+ * mutations for a bounded window. It skips while another modal is visible and
+ * stops early when the frame leaves the document. Returns its canceller.
+ */
+export function releaseFrameBackgroundAfterModal(options: {
+  frame: (DialogBackgroundElement & { isConnected: boolean }) | null | undefined
+  captured: DialogBackgroundState | undefined
+  root: DialogQueryRoot & { body: { style: { pointerEvents: string } } }
+  observe?: (frame: unknown, onMutation: () => void) => () => void
+  windowMs?: number
+}): () => void {
+  const { frame, captured, root } = options
+  if (!frame || !captured) return () => undefined
+  let cancelled = false
+  let stopObserving: (() => void) | undefined
+  const timers: ReturnType<typeof setTimeout>[] = []
+  const cancel = () => {
+    cancelled = true
+    stopObserving?.()
+    for (const timer of timers) clearTimeout(timer)
+  }
+  const restore = () => {
+    if (cancelled) return
+    if (!frame.isConnected) {
+      cancel()
+      return
+    }
+    restoreDialogBackgroundState({
+      element: frame,
+      body: root.body,
+      captured,
+      capturedWhileOtherModalOpen: true,
+      hasOtherModal: () => hasVisibleModal(root),
+    })
+  }
+  stopObserving = options.observe?.(frame, restore)
+  timers.push(
+    setTimeout(() => {
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(restore)
+      else restore()
+    })
+  )
+  timers.push(setTimeout(cancel, options.windowMs ?? 2000))
+  return cancel
+}

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal } from 'solid-js'
+import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
 import { createApiClient, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { ChannelSummary, TaskSummary } from '@adea-ai/types'
 import {
@@ -45,6 +45,10 @@ import { projectWorkspaceNavigation, reconcileWorkspaceChannelSelection } from '
 import { useWorkspacePersistence } from './use-workspace-persistence'
 import type { GroupCreateRequest, GroupScope } from './group-audience'
 import { createClientRequestId } from './request-id'
+import {
+  captureWorkspaceSelectionAuthority,
+  isWorkspaceSelectionAuthorityCurrent,
+} from './workspace-selection-authority'
 
 const taskInput = (task: TaskSummary, prefix: string) => command(prefix, task.version)
 
@@ -87,9 +91,9 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
     const list = settledConversationPage(channels, audienceEpoch())
     return list?.conversationWorkspaceId === workspaceId() ? list : undefined
   }
-  const selectionAuthority = () => ({ workspaceId: workspaceId(), epoch: audienceEpoch() })
+  const selectionAuthority = () => captureWorkspaceSelectionAuthority(workspaceId())
   const currentSelectionAuthority = (authority: ReturnType<typeof selectionAuthority>) =>
-    authority.workspaceId === workspaceId() && authority.epoch === audienceEpoch()
+    isWorkspaceSelectionAuthorityCurrent(authority, workspaceId())
   const navigation = createMemo(() =>
     projectWorkspaceNavigation(settledData(projects) ?? [], channelData() ?? [])
   )
@@ -131,7 +135,10 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
   })
 
   let explicitSelection: string | null = null
-  let selectionScope = selectionAuthority()
+  // Untracked: the authority reads the store directly, and a tracked read here would
+  // subscribe whatever scope instantiated the controller to the audience epoch and
+  // re-run (and dispose) it on every revocation.
+  let selectionScope = untrack(selectionAuthority)
   createEffect(() => {
     if (!currentSelectionAuthority(selectionScope)) {
       explicitSelection = null
@@ -234,8 +241,11 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
       }
     },
     createProject: async (input: Readonly<{ iconKey: string; name: string }>) => {
+      const authority = selectionAuthority()
       const result = await createProject.mutateAsync(input)
+      if (!currentSelectionAuthority(authority)) return
       const refreshedChannels = await channels.refetch()
+      if (!currentSelectionAuthority(authority)) return
       const primaryChannel = settledData(refreshedChannels)?.find(
         (channel) =>
           channel.kind === 'project' &&
@@ -374,6 +384,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
           taskId: task.id,
         }),
       openConversation: async (task: TaskSummary) => {
+        const authority = selectionAuthority()
         let channelId = task.conversation.channelId
         if (!channelId && task.projectId)
           channelId = navigation().projects.find(
@@ -386,7 +397,7 @@ export function useWorkspaceController(providedClient?: AgentHqApiClient) {
             conversation: { channelId },
             taskId: task.id,
           })
-        selectChannel(channelId, task.projectId)
+        if (currentSelectionAuthority(authority)) selectChannel(channelId, task.projectId)
       },
       queue: (task: TaskSummary) =>
         taskMutation(queueTask, { command: taskInput(task, 'queue'), taskId: task.id }),
