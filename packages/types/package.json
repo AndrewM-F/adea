@@ -86,6 +86,11 @@
       "development": "./src/account-directory.ts",
       "import": "./dist/account-directory.js"
     },
+    "./portable-export-limits": {
+      "types": "./dist/portable-export-limits.d.ts",
+      "development": "./src/portable-export-limits.ts",
+      "import": "./dist/portable-export-limits.js"
+    },
     "./portable-export": {
       "types": "./dist/portable-export.d.ts",
       "development": "./src/portable-export.ts",

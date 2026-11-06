@@ -1,5 +1,5 @@
 import { ApiClientError } from '@adea-ai/api-client'
-import { PORTABLE_WORKSPACE_EXPORT_MAX_BYTES } from '@adea-ai/types/portable-export'
+import { PORTABLE_WORKSPACE_EXPORT_MAX_BYTES } from '@adea-ai/types/portable-export-limits'
 
 /** The largest portable bundle accepted by the API; this preflight avoids an impossible restore round trip. */
 export const PORTABLE_MAX_BYTES = PORTABLE_WORKSPACE_EXPORT_MAX_BYTES

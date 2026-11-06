@@ -60,8 +60,7 @@ export const PORTABLE_EXTERNAL_DOMAIN_CLASSES = [
 
 export const PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS = 10_000
 export const PORTABLE_WORKSPACE_EXPORT_MAX_MESSAGE_TEXT_LENGTH = 100_000
-/** The API reads and emits portable bundles through the same exact byte bound. */
-export const PORTABLE_WORKSPACE_EXPORT_MAX_BYTES = 8 * 1024 * 1024
+export { PORTABLE_WORKSPACE_EXPORT_MAX_BYTES } from './portable-export-limits'
 
 const portableJsonTextEncoder = new TextEncoder()
 

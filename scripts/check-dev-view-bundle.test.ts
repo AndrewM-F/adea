@@ -39,8 +39,7 @@ function devEntry(bytes: number, gzipBytes = 1_000) {
     file: 'src-entry.js',
     bytes,
     gzipBytes,
-    source:
-      'const paneLabel="Developer workspace panes";const empty="No runtime projects available.";import(`./layout-view.js`);',
+    source: 'const paneLabel="Developer workspace panes";import(`./layout-view.js`);',
   }
 }
 
@@ -84,7 +83,7 @@ test('fails closed when the Dev entry does not dynamically import the measured r
     inspectDevViewChunks([
       {
         ...devEntry(40_000),
-        source: 'const a="Developer workspace panes";const b="No runtime projects available.";',
+        source: 'const a="Developer workspace panes";',
       },
       layoutRenderer(34_209),
     ])

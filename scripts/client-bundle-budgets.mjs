@@ -187,7 +187,19 @@ export const CLIENT_BUNDLE_BUDGETS = {
   // 1,126,094 gzip across 185 files on main 1907dbff, over the 3,572,000 / 1,077 KiB / 176 caps.
   // The two Herdr panes are about 25 KB of it; the rest is spread over many small commits and no
   // single chunk. Raw ratchets to 3,704,000, gzip to 1,121 KiB and file count to 188 (~2% each).
-  total: { rawBytes: 3_704_000, gzipBytes: 1121 * 1024, fileCount: 188 },
+  // Growth since then (2026-11-06): the aggregate measures 3,720,105 raw / 1,159,894 gzip across
+  // 195 files on main 57e9fd10, against 3,627,892 / 1,126,094 / 185 on 1907dbff. Attributed per
+  // chunk, it is shipped features, not one regression: the Settings pages (shortcuts, file openers,
+  // default terminal and editor, harness accounts, launch memory, thread naming, dictation, login
+  // item) are about a third of it and mostly lazy; device-local workspace persistence, the shared
+  // shortcut registry and settings search land in the startup set (startup 728,055 -> 762,266 raw,
+  // 238,430 -> 250,610 gzip, 30 -> 32 files, inside its own caps); the Dev empty view, keyring
+  // notice, chat, editor and Files preferences and the janitor view model add the rest. The one
+  // avoidable cost, the portable-export validator bundled into Settings for a size constant, moved
+  // to its own module (8 KB raw). The gate had not run since 7b31e7e00 removed a Dev entry marker
+  // string (fixed in the same change), so none of this was caught earlier. Raw ratchets to
+  // 3,795,000, gzip to 1,156 KiB and file count to 200 (~2% each; file count on its 5-file step).
+  total: { rawBytes: 3_795_000, gzipBytes: 1156 * 1024, fileCount: 200 },
   // Startup measured 732,351 raw / 239,561 gzip on the same build; raw had
   // 0.67% headroom. Raw ratchets to 730 KiB; gzip to 239 KiB (~2% each).
   // Re-measured for the account-wide directory and inbox (#1174): the
@@ -525,7 +537,9 @@ export const CLIENT_BUNDLE_BUDGETS = {
 }
 
 const THEME_CATALOGUE_MARKERS = ['Catppuccin Mocha', 'Tokyo Night Storm', 'Solarized Light']
-const DEV_ENTRY_MARKERS = ['Developer workspace panes', 'No runtime projects available.']
+// The entry's pane landmark (aria-label in dev-workspace-entry.tsx). The empty
+// state copy lives in DevEmptyView, so it is not a marker for the entry itself.
+const DEV_ENTRY_MARKERS = ['Developer workspace panes']
 const DEV_LAYOUT_MARKER = 'Developer center panes'
 const SHARED_UTILITY_HOST_MARKER = 'Shared developer utilities'
 

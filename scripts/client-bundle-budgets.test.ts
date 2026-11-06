@@ -58,7 +58,7 @@ function fixture(): ClientChunk[] {
     chunk('input-library.js', 'export const input = true;', 2, 1),
     chunk(
       'src-dev.js',
-      'import "./shared-shell.js"; import "./dev-helper.js"; import "./utility-host-main.js"; import("./layout-view.js"); import("./other-pane.js"); import("./runtime-terminal-pane-main.js"); import("./code-editor-main.js"); import("./repo-registry-panel-main.js"); import("./location-terminal-pane-main.js"); const a = "Developer workspace panes"; const b = "No runtime projects available.";',
+      'import "./shared-shell.js"; import "./dev-helper.js"; import "./utility-host-main.js"; import("./layout-view.js"); import("./other-pane.js"); import("./runtime-terminal-pane-main.js"); import("./code-editor-main.js"); import("./repo-registry-panel-main.js"); import("./location-terminal-pane-main.js"); const a = "Developer workspace panes";',
       20,
       10
     ),

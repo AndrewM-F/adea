@@ -6,7 +6,9 @@ import { gzipSync } from 'node:zlib'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const assets = path.join(root, 'apps/web/dist/client/start-assets')
 
-const DEV_ENTRY_MARKERS = ['Developer workspace panes', 'No runtime projects available.']
+// The entry's pane landmark (aria-label in dev-workspace-entry.tsx). The empty
+// state copy lives in DevEmptyView, so it is not a marker for the entry itself.
+const DEV_ENTRY_MARKERS = ['Developer workspace panes']
 // The layout renderer's own landmark label: minified output drops comments,
 // so the marker must be a runtime string (the same one the client budget gate
 // keys on).

@@ -2273,9 +2273,9 @@ absent archive timestamps are labeled unavailable rather than implying
 recency. A successful restore returns focus to the persistent shelf control if
 its removed button still held focus. Restore calls the authenticated unarchive
 contract, and deletion still requires confirmation and reports the missing
-host contract rather than fabricating success. An unavailable runtime shows
-"No runtime projects available." above the tree; it never authorizes mock
-data. Dev focus mode and full-width utility surfaces suppress conflicting
+host contract rather than fabricating success. With no project selected the
+center shows the one standard Dev empty view ("Select a project") rather than a
+second empty state; it never authorizes mock data. Dev focus mode and full-width utility surfaces suppress conflicting
 contextual navigation while the shared owner remains mounted; the global rail
 remains visible.
 
