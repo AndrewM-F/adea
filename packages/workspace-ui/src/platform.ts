@@ -1,6 +1,7 @@
 import type { CortanaAddOnLibraryService, CortanaMemoryProposalService } from './cortana-add-on'
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { SyncedSnapshot } from '@adea-ai/api-client/synced-library'
+import type { UpdateChannel } from '@adea-ai/app-framework/release-version'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
 import { defaultNotificationPreferences } from '@adea-ai/types/notification-preferences'
 import type {
@@ -577,11 +578,8 @@ export type AppIconService = Readonly<{
   apply(variant: AppIconVariant): Promise<boolean>
 }>
 
-/** The update channel an installation follows. 'stable' is the batch-soaked
- * feed, 'pre-release' the daily builds, 'dev' every build of main. Kept as a
- * local literal union: the shell owns the authoritative type and this package
- * does not import from the shell. */
-export type UpdateChannelSetting = 'stable' | 'pre-release' | 'dev'
+/** The update channel an installation follows, as defined by the shared framework. */
+export type UpdateChannelSetting = UpdateChannel
 
 export type UpdatesService = Readonly<{
   channel(): Promise<UpdateChannelSetting>
