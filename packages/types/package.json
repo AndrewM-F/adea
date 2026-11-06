@@ -91,6 +91,11 @@
       "development": "./src/portable-export.ts",
       "import": "./dist/portable-export.js"
     },
+    "./notification-preferences": {
+      "types": "./dist/notification-preferences.d.ts",
+      "development": "./src/notification-preferences.ts",
+      "import": "./dist/notification-preferences.js"
+    },
     "./desktop-permissions": {
       "types": "./dist/desktop-permissions.d.ts",
       "development": "./src/desktop-permissions.ts",

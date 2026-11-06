@@ -2,6 +2,7 @@ import type { CortanaAddOnLibraryService, CortanaMemoryProposalService } from '.
 import type { AgentHqApiClient } from '@adea-ai/api-client'
 import type { SyncedSnapshot } from '@adea-ai/api-client/synced-library'
 import type { AppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
+import { defaultNotificationPreferences } from '@adea-ai/types/notification-preferences'
 import type {
   MigrationSnapshotSection,
   WorkspaceMemoryEntry,
@@ -160,11 +161,7 @@ export type CapabilityProvider = Readonly<{
 export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
   appIcon: 'white',
   dictationLocale: '',
-  notifyFinished: true,
-  notifyApprovals: true,
-  notifyInput: true,
-  notifyErrors: true,
-  notificationSound: true,
+  ...defaultNotificationPreferences,
   privateNotificationPreviews: false,
   windowSurface: 'theme',
   version: 1,

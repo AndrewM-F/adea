@@ -1,4 +1,5 @@
 import { defaultAppIcon, isAppIconVariant } from '@adea-ai/app-ui/lib/app-icon'
+import { normalizeNotificationPreferences } from '@adea-ai/types/notification-preferences'
 
 import {
   defaultWorkspacePreferences,
@@ -10,18 +11,12 @@ export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferen
   if (!value || typeof value !== 'object') return defaultWorkspacePreferences
   const candidate = value as Partial<WorkspacePreferences>
   return Object.freeze({
+    ...normalizeNotificationPreferences(candidate),
     appIcon: isAppIconVariant(candidate.appIcon) ? candidate.appIcon : defaultAppIcon,
     dictationLocale:
       typeof candidate.dictationLocale === 'string'
         ? candidate.dictationLocale.trim().slice(0, 35)
         : '',
-    notifyFinished: typeof candidate.notifyFinished === 'boolean' ? candidate.notifyFinished : true,
-    notifyApprovals:
-      typeof candidate.notifyApprovals === 'boolean' ? candidate.notifyApprovals : true,
-    notifyInput: typeof candidate.notifyInput === 'boolean' ? candidate.notifyInput : true,
-    notifyErrors: typeof candidate.notifyErrors === 'boolean' ? candidate.notifyErrors : true,
-    notificationSound:
-      typeof candidate.notificationSound === 'boolean' ? candidate.notificationSound : true,
     privateNotificationPreviews:
       typeof candidate.privateNotificationPreviews === 'boolean'
         ? candidate.privateNotificationPreviews

@@ -5,14 +5,19 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+import {
+  normalizeNotificationPreferences,
+  type NotificationPreferenceValues,
+} from '@adea-ai/types/notification-preferences'
 import type { ChatNotificationKind } from '@adea-ai/dev-view/chat/notifications'
 
-const KIND_PREFERENCE: Readonly<Record<ChatNotificationKind, string>> = {
-  awaiting_approval: 'notifyApprovals',
-  awaiting_input: 'notifyInput',
-  completed: 'notifyFinished',
-  failed: 'notifyErrors',
-}
+const KIND_PREFERENCE: Readonly<Record<ChatNotificationKind, keyof NotificationPreferenceValues>> =
+  {
+    awaiting_approval: 'notifyApprovals',
+    awaiting_input: 'notifyInput',
+    completed: 'notifyFinished',
+    failed: 'notifyErrors',
+  }
 
 export type NotificationPreferences = Readonly<{
   enabledKinds: ReadonlySet<ChatNotificationKind>
@@ -20,17 +25,16 @@ export type NotificationPreferences = Readonly<{
 }>
 
 export function readNotificationPreferences(dataDir: string): NotificationPreferences {
-  let saved: Record<string, unknown> = {}
+  let saved: unknown
   try {
-    const raw: unknown = JSON.parse(
-      readFileSync(join(dataDir, 'desktop-state', 'preferences.json'), 'utf8')
-    )
-    if (raw && typeof raw === 'object') saved = raw as Record<string, unknown>
+    saved = JSON.parse(readFileSync(join(dataDir, 'desktop-state', 'preferences.json'), 'utf8'))
   } catch {
     // No saved preferences yet: everything is on.
   }
+
+  const preferences = normalizeNotificationPreferences(saved)
   const enabled = new Set<ChatNotificationKind>()
   for (const [kind, key] of Object.entries(KIND_PREFERENCE))
-    if (saved[key] !== false) enabled.add(kind as ChatNotificationKind)
-  return { enabledKinds: enabled, sound: saved.notificationSound !== false }
+    if (preferences[key]) enabled.add(kind as ChatNotificationKind)
+  return { enabledKinds: enabled, sound: preferences.notificationSound }
 }

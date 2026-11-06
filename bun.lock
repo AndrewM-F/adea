@@ -36,6 +36,7 @@
         "@adea-ai/auth": "workspace:*",
         "@adea-ai/dev-view": "workspace:*",
         "@adea-ai/runtime-gateway-protocol": "1.17.0",
+        "@adea-ai/types": "workspace:*",
       },
     },
     "apps/mobile": {
