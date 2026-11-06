@@ -564,6 +564,12 @@ export function registerHarnessRuntime(input: HarnessRuntimeInput): HarnessRunti
       installation.family !== undefined && input.resolveHarnessAccount
         ? input.resolveHarnessAccount({ harnessId: installation.family, operation })
         : undefined
+    if (account?.connection === 'workspace' && attachTerminal) {
+      throw devError(
+        'capability_unavailable',
+        'workspace-bound terminal credential handoff is temporarily unavailable'
+      )
+    }
     const injectAccount = account?.connection === 'workspace' && attachTerminal
     if (account?.connection === 'workspace' && !injectAccount) {
       throw devError(

@@ -101,6 +101,7 @@ function fixture(
     connections: [] as string[],
     closedConnections: [] as string[],
     secret: undefined as VaultSecret | undefined,
+    sessionWrites: 0,
   }
   const runtime = registerHarnessRuntime({
     authority: {
@@ -113,6 +114,7 @@ function fixture(
     dataDir,
     resolveSession: (id) => (id === session.id ? session : undefined),
     persistSession: (next) => {
+      state.sessionWrites += 1
       session = next
     },
     resolveWorktreeRoot: () => dataDir,
@@ -275,6 +277,23 @@ describe('harness pre-spawn admission', () => {
         f.cleanup()
       }
     })
+    test(`${operation} preserves an explicit device-default ACP path`, async () => {
+      const f = fixture({
+        account: () => ({ connection: 'device_default', harnessId: 'claude-code' }),
+      })
+      try {
+        await f.execute(
+          operation,
+          operation === 'dev.harness.acpConnect' ? {} : { initialPrompt: 'local prompt' }
+        )
+        expect(f.state.structuredSpawns).toBe(1)
+        expect(f.state.terminalSpawns).toBe(0)
+        expect(f.state.prompts).toBe(operation === 'dev.harness.acpConnect' ? 0 : 1)
+        expect(f.state.secret).toBeUndefined()
+      } finally {
+        f.cleanup()
+      }
+    })
     for (const family of ['claude-code', 'opencode'] as const) {
       test(`${operation} preserves unbound local ${family} without an Adea account resolver`, async () => {
         const f = fixture({ family })
@@ -292,34 +311,68 @@ describe('harness pre-spawn admission', () => {
       })
     }
   }
-  test('a bound PTY still receives its existing launch credential exactly once', async () => {
-    let reads = 0
-    const secret = new VaultSecret('fixture-only')
-    const profileId = randomUUID()
-    const f = fixture({
-      auth: 'required',
-      account: () => ({
-        connection: 'workspace',
-        harnessId: 'claude-code',
-        profileId,
-        profileVersion: 1,
-        envKey: 'ANTHROPIC_API_KEY',
-        readSecret: () => {
-          reads += 1
-          return secret
-        },
-      }),
-    })
-    try {
-      await f.execute('dev.session.launchHarness', { attachTerminal: true })
-      expect(reads).toBe(1)
-      expect(f.state.terminalSpawns).toBe(1)
-      expect(f.state.structuredSpawns).toBe(0)
-      expect(f.state.secret).toBe(secret)
-    } finally {
-      f.cleanup()
+  for (const operation of ['dev.session.launchHarness', 'dev.session.launchDefault'] as const) {
+    for (const binding of ['active', 'replaced', 'revoked'] as const) {
+      test(`${operation} defers ${binding} workspace PTY admission before any side effect`, async () => {
+        let reads = 0
+        const f = fixture({
+          auth: 'required',
+          account: () => {
+            if (binding === 'revoked')
+              throw { code: 'auth_required', message: 'fixture revoked account' }
+            return {
+              connection: 'workspace',
+              harnessId: 'claude-code',
+              profileId: binding === 'replaced' ? 'replacement-profile' : 'active-profile',
+              profileVersion: 1,
+              envKey: 'ANTHROPIC_API_KEY',
+              readSecret: () => {
+                reads += 1
+                return new VaultSecret('fixture-only')
+              },
+            }
+          },
+        })
+        try {
+          await expect(
+            f.execute(operation, { attachTerminal: true, initialPrompt: 'private prompt' })
+          ).rejects.toMatchObject({
+            code: binding === 'revoked' ? 'auth_required' : 'capability_unavailable',
+          })
+          expect(reads).toBe(0)
+          expect(f.state.terminalSpawns).toBe(0)
+          expect(f.state.structuredSpawns).toBe(0)
+          expect(f.state.sessionWrites).toBe(0)
+          expect(f.state.prompts).toBe(0)
+          expect(f.state.terminalPrompts).toBe(0)
+          expect(f.runtime.lane.list()).toEqual([])
+          expect(f.runtime.history.list()).toEqual([])
+        } finally {
+          f.cleanup()
+        }
+      })
     }
-  })
+    for (const account of ['unbound', 'device_default'] as const) {
+      test(`${operation} preserves ${account} PTY launch`, async () => {
+        const f = fixture(
+          account === 'unbound'
+            ? {}
+            : {
+                account: () => ({ connection: 'device_default', harnessId: 'claude-code' }),
+              }
+        )
+        try {
+          await f.execute(operation, { attachTerminal: true, initialPrompt: 'local prompt' })
+          expect(f.state.terminalSpawns).toBe(1)
+          expect(f.state.structuredSpawns).toBe(0)
+          expect(f.state.terminalPrompts).toBe(1)
+          expect(f.state.secret).toBeUndefined()
+        } finally {
+          f.cleanup()
+        }
+      })
+    }
+  }
   test('a workspace-bound terminal launch cannot deliver through an older ambient structured lane', async () => {
     let bound = false
     let reads = 0
@@ -347,7 +400,7 @@ describe('harness pre-spawn admission', () => {
           attachTerminal: true,
           initialPrompt: 'private prompt',
         })
-      ).rejects.toMatchObject({ code: 'invalid_state' })
+      ).rejects.toMatchObject({ code: 'capability_unavailable' })
       expect(f.state.structuredSpawns).toBe(1)
       expect(f.state.terminalSpawns).toBe(0)
       expect(f.state.prompts).toBe(0)
@@ -433,57 +486,6 @@ describe('harness admission after an awaited spawn', () => {
     }
   }
 
-  for (const change of ['revoked', 'replaced', 'unbound'] as const) {
-    test(`bound PTY admission rechecks an account that is ${change} during spawn`, async () => {
-      const entered = deferred()
-      const release = deferred()
-      const profileId = randomUUID()
-      let changed = false
-      let reads = 0
-      const f = fixture({
-        account: () => {
-          if (changed && change === 'revoked') throw { code: 'auth_required' }
-          if (changed && change === 'unbound')
-            return { connection: 'device_default', harnessId: 'claude-code' }
-          return {
-            connection: 'workspace',
-            harnessId: 'claude-code',
-            profileId: changed ? 'replacement-profile' : profileId,
-            profileVersion: 1,
-            envKey: 'ANTHROPIC_API_KEY',
-            readSecret: () => {
-              reads += 1
-              return new VaultSecret('fixture-only')
-            },
-          }
-        },
-        beforeTerminal: async () => {
-          entered.resolve()
-          await release.promise
-        },
-      })
-      const launching = f.execute('dev.session.launchHarness', {
-        attachTerminal: true,
-        initialPrompt: 'private prompt',
-      })
-      try {
-        await entered.promise
-        changed = true
-        release.resolve()
-        await expect(launching).rejects.toMatchObject({ code: 'auth_required' })
-        expect(reads).toBe(1)
-        expect(f.state.terminalSpawns).toBe(1)
-        expect(f.state.prompts).toBe(0)
-        expect(f.state.terminalPrompts).toBe(0)
-        expect(f.runtime.history.list()).toEqual([])
-      } finally {
-        release.resolve()
-        await launching.catch(() => undefined)
-        f.cleanup()
-      }
-    })
-  }
-
   test('a pending ambient ACP connection cannot steal a workspace-bound PTY prompt', async () => {
     const entered = deferred()
     const release = deferred()
@@ -515,13 +517,16 @@ describe('harness admission after an awaited spawn', () => {
       connect = f.execute('dev.harness.acpConnect')
       await entered.promise
       bound = true
-      await f.execute('dev.session.launchHarness', {
-        attachTerminal: true,
-        initialPrompt: 'private bound prompt',
-      })
+      await expect(
+        f.execute('dev.session.launchHarness', {
+          attachTerminal: true,
+          initialPrompt: 'private bound prompt',
+        })
+      ).rejects.toMatchObject({ code: 'capability_unavailable' })
+      release.resolve()
       await expect(connect).rejects.toMatchObject({ code: 'capability_unavailable' })
       expect(f.state.prompts).toBe(0)
-      expect(f.state.terminalPrompts).toBe(1)
+      expect(f.state.terminalPrompts).toBe(0)
       expect(f.state.closedConnections).toEqual(f.state.connections)
       expect(f.runtime.lane.list({ state: 'ready' })).toEqual([])
     } finally {

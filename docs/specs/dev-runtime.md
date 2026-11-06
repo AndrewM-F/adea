@@ -5968,14 +5968,10 @@ Launch transaction:
    `expired` one;
 3. idempotently create/attach the canonical `RuntimeSession` and acquire leases;
 4. wait for authenticated shell readiness;
-5. launch argv/cwd/sanitized environment; a bound harness account adds its
-   one provider key (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, the launch-
-   credential allowlist — any other key is refused before spawn) read from the
-   vault at this step only and handed to the harness through an owner-only
-   pipe, never through Core's persisted `env`, and `run.created` records
-   `accountConnection` plus `accountProfileId`/`accountProfileVersion`,
-   never the secret. A platform with no launch pipe refuses the launch
-   (`spawn_failed`) rather than dropping the credential;
+5. launch argv/cwd/sanitized environment. Workspace-bound credential delivery
+   is temporarily unavailable: a new workspace-bound terminal launch refuses
+   before reading the secret or starting a process. Restoring it requires a
+   verified credential-release fence and safe failed-admission cleanup;
 6. attach native/ACP, else authenticated hook, else mark terminal fallback;
 7. compile the session workspace's memory preamble (ADR 0012) and deliver it
    with the initial prompt through native/ACP, harness API, or guarded PTY in
@@ -5997,13 +5993,12 @@ runtime, with no prompt delivered and no run fabricated by this register.
 Initial prompt delivery is pinned to the admitted connection or explicit
 terminal intent, never a different connection that became ready meanwhile.
 Unbound device-local/guest launches retain
-the harness's own sign-in and do not require an Adea account. The structured
-drivers currently have no workspace-credential delivery seam: a bound account
-requires `attachTerminal: true`; otherwise launch refuses
-`capability_unavailable` rather than substituting ambient device credentials.
-A bound terminal launch also refuses `invalid_state` while an older structured
-connection is ready, so its initial prompt cannot be routed to that connection.
-The existing connection must be closed explicitly before that terminal launch.
+the harness's own sign-in and do not require an Adea account. Structured
+drivers have no workspace-credential delivery seam, and terminal delivery is
+temporarily deferred. A new launch resolved to a workspace-bound account
+refuses `capability_unavailable` on either path rather than substituting ambient
+device credentials. Existing matching active runs are returned idempotently;
+that return does not deliver a new initial prompt.
 Pre-dispatch refusals do not unseal a secret; all refusals leave the workspace
 binding unchanged.
 
