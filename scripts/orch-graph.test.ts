@@ -85,7 +85,6 @@ describe('orch task graph mirrors the package manifests', () => {
     expect(tasks['orch:desktop:test'].dependsOn).toContain('orch:desktop-watcher')
     expect(tasks['orch:desktop:test'].command).toContain('--path-ignore-patterns=')
     expect(tasks['orch:desktop-watcher'].command).toContain('tests/git-status-watcher.test.ts')
-    expect(tasks['orch:coverage'].dependsOn).toContain('orch:remote-content:test')
   })
 
   test('has a build, typecheck, lint and test task for exactly the packages that define the script', () => {

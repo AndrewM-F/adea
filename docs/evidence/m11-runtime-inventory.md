@@ -112,7 +112,7 @@ is private. Its
 [v1 protocol](https://github.com/adea-ai/control-plane/blob/5314fa17906d17cf83cbe76cdcd80fa2d5d296a3/packages/remote-control-relay/src/protocol.ts)
 uses a flat envelope/header, different identifiers/payload types and different
 canonical associated data from Adea's current nested
-[RemoteContentEnvelope](../specs/remote-content.md). The HPKE algorithms match;
+[RemoteContentEnvelope](https://github.com/adea-ai/adea/blob/7f85cb3/docs/specs/remote-content.md). The HPKE algorithms match;
 the authenticated wire profiles do not. Relabelling encrypted fields cannot
 translate their authenticated bytes.
 

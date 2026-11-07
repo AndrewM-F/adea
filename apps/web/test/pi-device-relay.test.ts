@@ -730,6 +730,214 @@ test('a queued command and its answer never hold the plaintext: a canary prompt 
   expect(everything).not.toContain(Buffer.from(canary).toString('base64url'))
 })
 
+/** A sealed-looking envelope with the routing fields the relay reads, and nothing it can open. */
+function queuedEnvelope(commandId: string, at: number, lifetimeMs = 10 * 60_000) {
+  return JSON.stringify({
+    targetDeviceId: runtimeNodeRefId,
+    commandId,
+    issuedAt: new Date(at).toISOString(),
+    expiresAt: new Date(at + lifetimeMs).toISOString(),
+    ciphertext: 'opaque',
+  })
+}
+
+/** Answers each frame the socket was sent, in order, with what `reply` says for it. */
+async function answerFrames(
+  hub: PiDeviceRelayHub<FakeSocket>,
+  socket: FakeSocket,
+  count: number,
+  reply: (sent: { type: string; id: string; envelope?: string; keyring?: string }) => number
+) {
+  for (let index = 0; index < count; index += 1) {
+    while (socket.sent.length <= index) await Bun.sleep(0)
+    const sent = JSON.parse(socket.sent[index]!)
+    hub.message(
+      socket,
+      JSON.stringify({ type: 'response', id: sent.id, status: reply(sent), body: '' })
+    )
+  }
+}
+
+test('a command kept while its machine was offline goes out only after the machine took the newest keyring', async () => {
+  const stored = new Map<string, unknown>()
+  const relayState = { ...state(), storage: memoryStorage(stored) }
+  const at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub(relayState, 1_000, () => at)
+  // While the machine is offline a session queues a command, and then the primary device revokes
+  // that session and publishes the keyring that says so.
+  expect(
+    await hub.enqueue({
+      deviceId: runtimeNodeRefId,
+      principalId: 'user:alice',
+      frame: { type: 'envelope', id: 'a'.repeat(32), envelope: queuedEnvelope('cmd_revoked0', at) },
+    })
+  ).toMatchObject({})
+  expect(await hub.publishKeyring(JSON.stringify({ workspaceId, revision: 3 }), 3)).toBeUndefined()
+
+  // The machine refuses the keyring (or does not answer): the command is not sent and stays
+  // queued, so it is never checked against the keyring the machine held before.
+  const refusing = new FakeSocket()
+  hub.connect(refusing, runtimeNodeRefId, at + 3_600_000)
+  const refused = hub.catchUp(refusing, runtimeNodeRefId)
+  await answerFrames(hub, refusing, 1, () => 400)
+  expect(await refused).toBe(0)
+  expect(refusing.sent.map((text) => JSON.parse(text).type)).toEqual(['keyring'])
+  expect(await hub.queuedResult('user:alice', 'cmd_revoked0')).toMatchObject({ state: 'queued' })
+
+  // Next connection: the keyring goes first, and the command follows only once it was taken.
+  const socket = new FakeSocket()
+  hub.connect(socket, runtimeNodeRefId, at + 3_600_000)
+  const caughtUp = hub.catchUp(socket, runtimeNodeRefId)
+  while (socket.sent.length === 0) await Bun.sleep(0)
+  await Bun.sleep(5)
+  expect(socket.sent).toHaveLength(1)
+  expect(JSON.parse(socket.sent[0]!).type).toBe('keyring')
+  // The machine verifies the revocation and refuses the command with its own code.
+  await answerFrames(hub, socket, 2, (sent) => (sent.type === 'keyring' ? 204 : 401))
+  expect(await caughtUp).toBe(1)
+  expect(JSON.parse(socket.sent[1]!).type).toBe('envelope')
+  expect(await hub.queuedResult('user:alice', 'cmd_revoked0')).toMatchObject({
+    state: 'answered',
+    status: 401,
+  })
+})
+
+test('two quick reconnects deliver each queued command once and in order, including one kept meanwhile', async () => {
+  const stored = new Map<string, unknown>()
+  const at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  const keep = (index: number) =>
+    hub.enqueue({
+      deviceId: runtimeNodeRefId,
+      principalId: 'user:alice',
+      frame: {
+        type: 'envelope',
+        id: `${index}`.padStart(32, '0'),
+        envelope: queuedEnvelope(`cmd_${String(index).padStart(8, '0')}`, at),
+      },
+    })
+  for (const index of [1, 2, 3]) expect(await keep(index)).toMatchObject({})
+  const socket = new FakeSocket()
+  hub.connect(socket, runtimeNodeRefId, at + 3_600_000)
+  // Two deliveries start at once, as two connections in quick succession would start them.
+  const first = hub.deliverQueued(runtimeNodeRefId)
+  const second = hub.deliverQueued(runtimeNodeRefId)
+  while (socket.sent.length === 0) await Bun.sleep(0)
+  // A fourth command is kept while the first is still out; it goes after the third.
+  expect(await keep(4)).toMatchObject({})
+  await answerFrames(hub, socket, 4, () => 200)
+  expect((await first) + (await second)).toBe(4)
+  expect(
+    socket.sent.map((text) => JSON.parse(JSON.parse(text).envelope).commandId as string)
+  ).toEqual(['cmd_00000001', 'cmd_00000002', 'cmd_00000003', 'cmd_00000004'])
+})
+
+test('a command sent while queued commands are still going out waits behind them', async () => {
+  const stored = new Map<string, unknown>()
+  const at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  expect(
+    await hub.enqueue({
+      deviceId: runtimeNodeRefId,
+      principalId: 'user:alice',
+      frame: { type: 'envelope', id: 'q'.repeat(32), envelope: queuedEnvelope('cmd_queued00', at) },
+    })
+  ).toMatchObject({})
+  const socket = new FakeSocket()
+  hub.connect(socket, runtimeNodeRefId, at + 3_600_000)
+  const draining = hub.deliverQueued(runtimeNodeRefId)
+  while (socket.sent.length === 0) await Bun.sleep(0)
+  // The session sends its next command now; the relay holds it until the queued one is answered.
+  const live = handleRelayObjectRequest(
+    hub,
+    new Request('https://pi-device-relay.invalid/envelope', {
+      method: 'POST',
+      headers: to(runtimeNodeRefId),
+      body: JSON.stringify({
+        type: 'envelope',
+        id: 'l'.repeat(32),
+        envelope: queuedEnvelope('cmd_live0000', at),
+      }),
+    }),
+    accept
+  )
+  await Bun.sleep(5)
+  expect(socket.sent).toHaveLength(1)
+  await answerFrames(hub, socket, 2, () => 200)
+  expect(await draining).toBe(1)
+  expect((await live).status).toBe(200)
+  expect(
+    socket.sent.map((text) => JSON.parse(JSON.parse(text).envelope).commandId as string)
+  ).toEqual(['cmd_queued00', 'cmd_live0000'])
+})
+
+test('a queued command whose machine dropped before answering stays queued and its result is collected later', async () => {
+  const stored = new Map<string, unknown>()
+  const at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  for (const id of ['cmd_flapped0', 'cmd_behind00'])
+    expect(
+      await hub.enqueue({
+        deviceId: runtimeNodeRefId,
+        principalId: 'user:alice',
+        frame: { type: 'envelope', id: id.padEnd(32, 'x'), envelope: queuedEnvelope(id, at) },
+      })
+    ).toMatchObject({})
+  const first = new FakeSocket()
+  hub.connect(first, runtimeNodeRefId, at + 3_600_000)
+  const dropped = hub.deliverQueued(runtimeNodeRefId)
+  while (first.sent.length === 0) await Bun.sleep(0)
+  // The socket drops while the first command is out: nothing is recorded as its result, and the
+  // command behind it is not sent on a socket that is gone.
+  first.close()
+  hub.closed(first)
+  expect(await dropped).toBe(0)
+  expect(first.sent).toHaveLength(1)
+  expect(await hub.queuedResult('user:alice', 'cmd_flapped0')).toMatchObject({ state: 'queued' })
+
+  // The machine reconnects: the same command goes again first, and the machine's answer (here
+  // the result it kept from the first run) waits for the session.
+  const second = new FakeSocket()
+  hub.connect(second, runtimeNodeRefId, at + 3_600_000)
+  const redelivered = hub.deliverQueued(runtimeNodeRefId)
+  await answerFrames(hub, second, 2, () => 200)
+  expect(await redelivered).toBe(2)
+  expect(
+    second.sent.map((text) => JSON.parse(JSON.parse(text).envelope).commandId as string)
+  ).toEqual(['cmd_flapped0', 'cmd_behind00'])
+  expect(await hub.queuedResult('user:alice', 'cmd_flapped0')).toMatchObject({
+    state: 'answered',
+    status: 200,
+  })
+})
+
+test('a queued command the machine could not take yet (its host was not ready) stays queued', async () => {
+  const stored = new Map<string, unknown>()
+  const at = Date.parse('2026-10-31T12:00:00.000Z')
+  const hub = new PiDeviceRelayHub({ ...state(), storage: memoryStorage(stored) }, 1_000, () => at)
+  expect(
+    await hub.enqueue({
+      deviceId: runtimeNodeRefId,
+      principalId: 'user:alice',
+      frame: { type: 'envelope', id: 'h'.repeat(32), envelope: queuedEnvelope('cmd_notready', at) },
+    })
+  ).toMatchObject({})
+  const socket = new FakeSocket()
+  hub.connect(socket, runtimeNodeRefId, at + 3_600_000)
+  const refused = hub.deliverQueued(runtimeNodeRefId)
+  await answerFrames(hub, socket, 1, () => 503)
+  expect(await refused).toBe(0)
+  expect(await hub.queuedResult('user:alice', 'cmd_notready')).toMatchObject({ state: 'queued' })
+  // Once the host is ready, the next delivery runs it and its answer waits for the session.
+  const retried = hub.deliverQueued(runtimeNodeRefId)
+  await answerFrames(hub, socket, 2, () => 200)
+  expect(await retried).toBe(1)
+  expect(await hub.queuedResult('user:alice', 'cmd_notready')).toMatchObject({
+    state: 'answered',
+    status: 200,
+  })
+})
+
 test('the relay object keeps one sync budget per account for its workspace', async () => {
   const hub = new PiDeviceRelayHub(state(), 50, () => 0)
   const take = (principal: string) =>

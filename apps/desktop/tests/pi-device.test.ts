@@ -457,6 +457,50 @@ describe('Pi device relay client', () => {
     relay.stop()
   })
 
+  test('a frame that follows a keyring reaches the host only after the host answered the keyring', async () => {
+    const order: string[] = []
+    let releaseKeyring: (() => void) | undefined
+    const hostFetch = (async (input: URL) => {
+      const path = new URL(String(input)).pathname
+      order.push(`start ${path}`)
+      if (path === '/v1/relay/keyring')
+        await new Promise<void>((resolve) => {
+          releaseKeyring = resolve
+        })
+      order.push(`end ${path}`)
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    const { sockets, relay } = relayHarness(hostFetch)
+    const socket = sockets[0]!
+    socket.emit('open')
+    // The relay hands a reconnecting machine the keyring first, then a command kept while it was
+    // offline. The host is slow to store the keyring.
+    socket.emit('message', {
+      data: frame({
+        type: 'keyring',
+        id: 'keyring-0123456789ab',
+        keyring: '{}',
+        envelope: undefined,
+      }),
+    })
+    socket.emit('message', { data: frame() })
+    await settle()
+    expect(order).toEqual(['start /v1/relay/keyring'])
+    releaseKeyring!()
+    await settle()
+    expect(order).toEqual([
+      'start /v1/relay/keyring',
+      'end /v1/relay/keyring',
+      'start /v1/relay/envelopes',
+      'end /v1/relay/envelopes',
+    ])
+    expect(socket.sent.map((text) => JSON.parse(text).id)).toEqual([
+      'keyring-0123456789ab',
+      'envelope-0123456789ab',
+    ])
+    relay.stop()
+  })
+
   test('refuses every frame with 503 while the host is not ready, and re-checks after a failure', async () => {
     const seen: string[] = []
     let status = 200

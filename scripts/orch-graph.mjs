@@ -126,11 +126,6 @@ export const PACKAGE_RULES = {
       'apps/web/src/components/desktop-workspace-entry.tsx',
     ],
   },
-  'packages/remote-content': {
-    // Its `test` script runs `bun run build` first, so `dist` is rewritten by the task: it is a product of the
-    // run, not an input (it is a function of `src`, which is an input).
-    rebuildsDistInTest: true,
-  },
   'packages/ui': {
     // `tests/shared-ui-boundary.test.ts` scans these sources.
     test: ['apps/web/src/**', 'packages/workspace-nav/src/**', 'packages/workspace-ui/src/**'],
@@ -336,7 +331,7 @@ export function buildTasks(root, toolchainId, platform = process.platform) {
           }
         : cached(run(workspace, 'test'), selfBuild, {
             input: [
-              ...own(workspace, { includeDist: !rule.rebuildsDistInTest }),
+              ...own(workspace, { includeDist: true }),
               ...transitive.flatMap((dep) => wholeDependency(dep)),
               ...(rule.test ?? []),
               ...TEST_INPUTS,
@@ -349,15 +344,11 @@ export function buildTasks(root, toolchainId, platform = process.platform) {
 
   for (const kind of Object.keys(all)) tasks[`orch:${kind}`] = group(all[kind])
   // Coverage imports built workspace outputs. Wait for every build and for
-  // tests that rewrite shared outputs or the source-contract fixture, and the
+  // the web test, which rewrites the source-contract fixture, and the
   // latency-sensitive desktop watcher proof, before running it alongside the
   // remaining independent package tests.
   const coveragePrerequisites = workspaces
-    .filter(
-      (workspace) =>
-        has(workspace, 'test') &&
-        (workspace.dir === 'apps/web' || PACKAGE_RULES[workspace.dir]?.rebuildsDistInTest)
-    )
+    .filter((workspace) => has(workspace, 'test') && workspace.dir === 'apps/web')
     .map((workspace) => taskName(workspace, 'test'))
   tasks['orch:coverage'] = {
     command: 'bun run test:coverage',

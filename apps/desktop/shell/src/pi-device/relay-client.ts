@@ -7,7 +7,9 @@
 //
 // The socket is opened with a connect assertion signed by the node key and lives only until that
 // assertion expires, so the client opens the next socket before then; Adea replaces the old one.
-// A dropped socket reconnects with capped backoff. The client bounds each answer a second time,
+// A dropped socket reconnects with capped backoff. A keyring frame is a barrier: frames that
+// arrive after it reach the host only once the host has answered it, so a command that follows a
+// revocation is always checked against the keyring that carries the revocation. The client bounds each answer a second time,
 // never logs a frame, and holds nothing after a frame is answered. While the host is not ready
 // (its GET /ready does not answer 200) every frame is refused with 503 without reaching it.
 import {
@@ -121,6 +123,8 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
   let attempt = 0
   let inFlight = 0
   let stopped = false
+  // Settles once every keyring frame received so far has been answered by the host.
+  let keyringBarrier: Promise<unknown> = Promise.resolve()
 
   const schedule = (callback: () => void, ms: number) => {
     if (timer !== undefined) clearTimer(timer)
@@ -168,7 +172,11 @@ export function startPiDeviceRelay(options: RelayClientOptions): { stop(): void 
         return
       }
       inFlight += 1
-      void answerRelayEnvelope(frame, options.hostOrigin, options.fetchImpl)
+      const answering = keyringBarrier.then(() =>
+        answerRelayEnvelope(frame, options.hostOrigin, options.fetchImpl)
+      )
+      if (frame.type === 'keyring') keyringBarrier = answering.catch(() => undefined)
+      void answering
         .then((response) => {
           if (response.status >= 500) options.recheckHost?.()
           // A frame answered after its socket closed is dropped: Adea has already failed it.

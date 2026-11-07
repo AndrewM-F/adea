@@ -99,6 +99,8 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     string,
     { socket: Socket; settle: (frame: { status: number; body: string } | null) => void }
   >()
+  /** Each machine's delivery of its queued commands, one at a time, so none runs twice or early. */
+  readonly #drains = new Map<string, Promise<number>>()
 
   constructor(
     readonly state: RelayState<Socket>,
@@ -120,15 +122,37 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
     void this.#seen(runtimeNodeRefId)
   }
 
-  /** Hands a newly connected machine the newest keyring, without waiting for its answer. */
-  async sendStoredKeyring(socket: Socket): Promise<void> {
+  /**
+   * Hands a newly connected machine the newest keyring and waits for its answer. True when the
+   * machine took it, or when there is no keyring to hand over; false when it refused it, failed or
+   * did not answer in time.
+   */
+  async sendStoredKeyring(socket: Socket): Promise<boolean> {
     const keyring = await this.state.storage?.get(KEYRING_KEY)
-    if (typeof keyring !== 'string') return
-    try {
-      socket.send(JSON.stringify({ type: 'keyring', id: frameId(), keyring }))
-    } catch {
-      // The socket closed; the next connection receives it.
-    }
+    if (typeof keyring !== 'string') return true
+    const answer = await this.#send(socket, { type: 'keyring', id: frameId(), keyring })
+    return answer !== null && answer.status >= 200 && answer.status < 300
+  }
+
+  /**
+   * Brings a machine that just connected up to date: first the newest keyring, then the commands
+   * kept for it. A command kept while the machine was offline goes out only after the machine took
+   * the keyring, so a session revoked in the meantime is refused by the machine instead of being
+   * checked against the keyring the machine held before. When the machine does not take the
+   * keyring, the commands stay queued for its next connection or until they expire.
+   */
+  async catchUp(socket: Socket, deviceId: string): Promise<number> {
+    if (!(await this.sendStoredKeyring(socket))) return 0
+    if (this.current(deviceId) !== socket) return 0
+    return this.deliverQueued(deviceId)
+  }
+
+  /**
+   * Resolves once the machine's queued commands have gone out, so a command sent now cannot pass
+   * one that was kept earlier.
+   */
+  async drained(deviceId: string): Promise<void> {
+    await this.#drains.get(deviceId)?.catch(() => 0)
   }
 
   /**
@@ -360,9 +384,12 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
       commandId,
       expiresAt,
     }
-    // Keys sort in arrival order, so the machine receives its commands in the order they came.
+    // Keys sort in arrival order, so the machine receives its commands in the order they came. A
+    // command kept in the same millisecond as the last one still sorts after it.
+    const last = queued.at(-1)?.[0].split(':')[2]
+    const position = Math.max(at, last === undefined ? 0 : Number(last) + 1)
     await storage.put(
-      `${QUEUE_PREFIX}${input.deviceId}:${String(at).padStart(15, '0')}:${input.frame.id}`,
+      `${QUEUE_PREFIX}${input.deviceId}:${String(position).padStart(15, '0')}:${input.frame.id}`,
       entry
     )
     return { expiresAt }
@@ -383,18 +410,32 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
 
   /**
    * Hands a machine that just connected the commands queued for it, one at a time in order. Each
-   * leaves the queue before it is sent, so it is delivered at most once; the machine's replay store
-   * refuses a copy anyway. Its sealed answer waits for the sending session for 24 hours.
+   * leaves the queue while it is out, and goes back in its place when no answer came, so a dropped
+   * socket never loses its result; the machine's replay store answers a resent copy without
+   * running it again. Its sealed answer waits for the sending session for 24 hours. Only one
+   * delivery runs per machine: a second call waits for the first and then delivers whatever was
+   * kept since, so two quick reconnects never send one command twice or out of order.
    */
-  async deliverQueued(deviceId: string): Promise<number> {
+  deliverQueued(deviceId: string): Promise<number> {
+    const previous = this.#drains.get(deviceId)
+    const run = (previous ?? Promise.resolve(0)).catch(() => 0).then(() => this.#drain(deviceId))
+    this.#drains.set(deviceId, run)
+    const forget = () => {
+      if (this.#drains.get(deviceId) === run) this.#drains.delete(deviceId)
+    }
+    run.then(forget, forget)
+    return run
+  }
+
+  async #drain(deviceId: string): Promise<number> {
     const storage = this.state.storage
     if (!storage) return 0
     let delivered = 0
-    for (const [key, entry] of await this.#queue(deviceId)) {
-      if (!(this.now() < entry.expiresAt)) {
-        await storage.delete(key)
-        continue
-      }
+    // Read the queue again after each command, so one kept during delivery still goes out in turn.
+    for (;;) {
+      const [next] = await this.#queue(deviceId)
+      if (!next) break
+      const [key, entry] = next
       const socket = this.current(deviceId)
       if (!socket) break
       await storage.delete(key)
@@ -403,12 +444,21 @@ export class PiDeviceRelayHub<Socket extends RelaySocket = RelaySocket> {
         id: entry.frameId,
         envelope: entry.envelope,
       })
+      if (answer === null || answer.status === 503) {
+        // No answer: the socket dropped or the machine did not answer in time, and it may have run
+        // the command. Or 503: the machine's Pi host was not ready (an upgrade or restart), so the
+        // command never reached it. Keep it under the same key and expiry, so the next connection
+        // sends it again in its turn; the machine's replay store answers a copy of one that ran
+        // instead of running it twice.
+        if (this.now() < entry.expiresAt) await storage.put(key, entry)
+        break
+      }
       delivered += 1
       const result: QueuedResult = {
         principalId: entry.principalId,
         deviceId,
-        status: answer?.status ?? 502,
-        body: answer?.body ?? '',
+        status: answer.status,
+        body: answer.body,
         expiresAt: this.now() + PI_DEVICE_RELAY_RESULT_TTL_MS,
       }
       await storage.put(`${RESULT_PREFIX}${entry.commandId}`, result)
@@ -575,9 +625,10 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
       return new Response(null, { status: 400 })
     const { client, server } = accept()
     hub.connect(server, runtimeNodeRefId, expiresAt)
-    await hub.sendStoredKeyring(server)
-    // Commands kept while the machine was offline follow the keyring, in order.
-    hub.deliverQueued(runtimeNodeRefId).catch(() => undefined)
+    // The keyring goes first, and commands kept while the machine was offline follow it in order
+    // once the machine has taken it. Neither can be awaited here: the socket opens only once this
+    // answer is returned.
+    hub.catchUp(server, runtimeNodeRefId).catch(() => undefined)
     return new Response(null, { status: 101, webSocket: client } as ResponseInit)
   }
   if (url.pathname === '/envelope' && request.method === 'POST') {
@@ -591,7 +642,9 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
       !USER_PRINCIPAL.test(principalId)
     )
       return new Response(null, { status: 400 })
-    // An envelope goes to the machine it names, or nowhere: never to another machine.
+    // An envelope goes to the machine it names, or nowhere: never to another machine. It waits
+    // for the commands kept for that machine to go out first, so it cannot overtake them.
+    await hub.drained(device)
     const answer = await hub.forward(frame, device)
     if (answer !== undefined || request.headers.get('x-pi-relay-queue') !== '1')
       return answered(frame.id, answer)
