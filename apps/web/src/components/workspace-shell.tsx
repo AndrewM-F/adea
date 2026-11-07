@@ -7,7 +7,11 @@ import { hqHomeManifest, hqWorkManifest, type SceneStartPosition } from '@adea-a
 // re-exports the dialogs and the conventional shell, which would otherwise be
 // preloaded with the virtual scene.
 import { VirtualRoomControls } from '@adea-ai/workspace-ui/virtual-room-controls'
-import { VirtualSceneMap, type VirtualWireScene } from '@adea-ai/workspace-ui/virtual-scene-map'
+import {
+  sceneMapProfiler,
+  VirtualSceneMap,
+  type VirtualWireScene,
+} from '@adea-ai/workspace-ui/virtual-scene-map'
 import { HostedSimEntry } from './hosted-sim-entry'
 import type { WorkspaceNavHost } from '@adea-ai/workspace-ui/conventional-workspace-shell'
 import type { WorkspacePlatformServices } from '@adea-ai/workspace-ui/platform'
@@ -99,6 +103,7 @@ export function WorkspaceShell(props: WorkspaceShellProps) {
           onOpenConversation={openConversation}
           onOpenAgents={openAgents}
           onScene={setWireScene}
+          profiler={sceneMapProfiler()}
         />
       </div>
     </main>

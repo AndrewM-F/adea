@@ -2,10 +2,13 @@ import type { AgentHqApiClient, ApiLeadTurnChild, ApiLeadTurnStatus } from '@ade
 import {
   buildSceneGraph,
   createSceneEntityRegistry,
+  createSceneProfiler,
   isActiveStatus,
   layoutSceneGraph,
+  profiledSceneBinding,
   sceneEntityId,
   type SceneEntity,
+  type SceneProfiler,
 } from '@adea-ai/app-core/scene-graph'
 import {
   settledConversationPage,
@@ -47,13 +50,42 @@ import { sceneWireEntities } from './virtual-scene-wire'
 import { focusedConversations, virtualSceneInput } from './virtual-scene-model'
 import { projectWorkspaceNavigation } from './workspace-model'
 
+/** The local-storage key that opts this browser into scene profiling. */
+export const SCENE_PROFILE_STORAGE_KEY = 'adea:scene-profile'
+
+/**
+ * The map's profiler when this browser opted in (`localStorage['adea:scene-profile'] = '1'`), else
+ * undefined, so an ordinary session pays nothing. An opted-in profiler is also reachable as
+ * `globalThis.adeaSceneProfile`, so `adeaSceneProfile.hotSpots()` in the console ranks where
+ * the map's time goes (#27). It only holds phase names and durations, never workspace content.
+ */
+export function sceneMapProfiler(
+  storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage
+): SceneProfiler | undefined {
+  let enabled = false
+  try {
+    enabled = storage?.getItem(SCENE_PROFILE_STORAGE_KEY) === '1'
+  } catch {
+    // Storage that refuses to be read leaves profiling off.
+  }
+  if (!enabled) return undefined
+  const holder = globalThis as { adeaSceneProfile?: SceneProfiler }
+  holder.adeaSceneProfile ??= createSceneProfiler()
+  return holder.adeaSceneProfile
+}
+
 export type VirtualWireScene = Readonly<{
   workspaceId: string
   entities: readonly SimSceneEntity[]
 }>
 
-/** How often the focused conversations' lead turns are read again while the map is open. */
+/**
+ * How often the focused conversations' lead turns are read again while the map is open: the
+ * cadence Threads uses, so the two never show the same turn in different states for long.
+ */
 export const VIRTUAL_SCENE_REFRESH_MS = 15_000
+/** While a focused turn is live, the map reads as often as Threads does for a live turn. */
+export const VIRTUAL_SCENE_LIVE_REFRESH_MS = 5_000
 /** The same window Threads reads, cut to what the map shows per area. */
 const MAP_TURNS = 6
 
@@ -71,7 +103,12 @@ export function VirtualSceneMap(props: {
   onOpenAgents: () => void
   /** The map's scene as the Agent Sim scene channel sends it; undefined while there is none. */
   onScene?: (scene: VirtualWireScene | undefined) => void
+  /** Times every update phase and binding call (#27); see `sceneMapProfiler` for the opt-in. */
+  profiler?: SceneProfiler
 }) {
+  const profiler = props.profiler
+  const timed = <T,>(phase: string, run: () => T): T =>
+    profiler ? profiler.measure(phase, run) : run()
   const bootstrap = useWorkspaceBootstrapQuery(props.client)
   const selectedWorkspaceId = useWorkspaceState((state) => state.selectedWorkspaceId)
   const selectedChannelId = useWorkspaceState((state) => state.selectedChannelId)
@@ -104,7 +141,9 @@ export function VirtualSceneMap(props: {
   // The same read state the sidebar orders by, from the same cache entry.
   const readStateQuery = useReadStateQuery(props.client, workspaceId)
   const readState = () => settledData(readStateQuery)?.readState ?? []
-  const navigation = createMemo(() => projectWorkspaceNavigation([], channelData() ?? []))
+  const navigation = createMemo(() =>
+    timed('conversation_list.project', () => projectWorkspaceNavigation([], channelData() ?? []))
+  )
   const focus = createMemo(
     () => focusedConversations(navigation(), agents(), selectedChannelId()).join('\u0000'),
     ''
@@ -117,16 +156,26 @@ export function VirtualSceneMap(props: {
     new Map()
   )
   const [tick, setTick] = createSignal(0)
-  onMount(() => {
-    const timer = setInterval(() => {
-      if (typeof document === 'undefined' || document.visibilityState !== 'hidden')
-        setTick((value) => value + 1)
-    }, VIRTUAL_SCENE_REFRESH_MS)
+  const anyLive = createMemo(() =>
+    [...leadTurns().values()].some((turns) => turns[0] !== undefined && liveTurn(turns[0]))
+  )
+  createEffect(() => {
+    const timer = setInterval(
+      () => {
+        if (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+          setTick((value) => value + 1)
+      },
+      anyLive() ? VIRTUAL_SCENE_LIVE_REFRESH_MS : VIRTUAL_SCENE_REFRESH_MS
+    )
     onCleanup(() => clearInterval(timer))
   })
   let epoch = 0
   createEffect(() => {
     void tick()
+    // Every message and channel event, and every resync, refetches the conversation list, so the
+    // map re-reads lead turns then too: a turn started from Agent view shows up without waiting
+    // for the next tick, and a replay or resync converges the map with the durable state (#27).
+    void channels.data
     const id = workspaceId()
     const ids = focus() ? focus().split('\u0000') : []
     const current = ++epoch
@@ -204,16 +253,18 @@ export function VirtualSceneMap(props: {
   })
   const graph = createMemo(() => {
     const value = input()
-    return value ? buildSceneGraph(value.snapshot) : undefined
+    return value ? timed('update.build', () => buildSceneGraph(value.snapshot)) : undefined
   })
   const layout = createMemo(() => {
     const value = input()
     const current = graph()
     return value && current
-      ? layoutSceneGraph(current, {
-          conversationOrder: value.conversationOrder,
-          turnOrder: value.turnOrder,
-        })
+      ? timed('update.layout', () =>
+          layoutSceneGraph(current, {
+            conversationOrder: value.conversationOrder,
+            turnOrder: value.turnOrder,
+          })
+        )
       : undefined
   })
 
@@ -227,7 +278,11 @@ export function VirtualSceneMap(props: {
         : undefined
     )
   })
-  onCleanup(() => props.onScene?.(undefined))
+  onCleanup(() => {
+    // A read still in flight when the map closes never lands.
+    epoch += 1
+    props.onScene?.(undefined)
+  })
 
   const conversationOf = (entity: SceneEntity): string | undefined => {
     let current: SceneEntity | undefined = entity
@@ -267,15 +322,17 @@ export function VirtualSceneMap(props: {
   let areas!: SVGGElement
   let points!: SVGGElement
   onMount(() => {
+    const binding = createSceneMapBinding({ areas, points }, { activate })
     const registry = createSceneEntityRegistry<SceneMapHandle>(
-      createSceneMapBinding({ areas, points }, { activate })
+      profiler ? profiledSceneBinding(binding, profiler) : binding
     )
     createEffect(() => {
       const next = graph()
       const placed = layout()
       untrack(() => {
-        registry.apply(next)
-        if (next && placed) placeSceneHandles(next.entities, registry.get, placed)
+        timed('update.apply', () => registry.apply(next))
+        if (next && placed)
+          timed('update.place', () => placeSceneHandles(next.entities, registry.get, placed))
       })
     })
     createEffect(() => {

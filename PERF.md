@@ -58,6 +58,45 @@ The map draws at most 6 turn markers per conversation and counts the rest, so a 
 never grows the DOM. Frame time, memory and asset load time of the hosted Agent Sim engine are not
 measured here: that engine is private and is measured with its own pack.
 
+### Cross-view consistency and lifecycle qualification (2026-11-07, #27)
+
+`packages/workspace-ui/tests/unit/spatial-list-consistency.test.tsx` mounts Virtual view's list
+(`VirtualRoomControls`) and map (`VirtualSceneMap`) on one query cache against a fake durable
+store, replays the realtime path through `queryKeysForEvent` / `workspaceScopeKeys`, and compares
+the two surfaces and a fresh load. The event re-read and timer teardown checks were each
+shown to fail with their code reverted (negative controls).
+
+| Guarantee                                                                                        | Result (fixture)          |
+| ------------------------------------------------------------------------------------------------ | ------------------------- |
+| Same conversations, same names in list and map (default 1:1 lane reads as its Agent; #1937)      | pass                      |
+| One selection: choosing in either surface marks it in the other                                  | pass                      |
+| Rename, archive, create, then a lead turn, each reach both surfaces through their event          | pass; turn needed the fix |
+| Dropped events, then resync: list and map equal a fresh load on a new cache                      | pass                      |
+| No message body or `message:` entity in scene state, wire payload or map DOM (canary)            | pass                      |
+| 12 remounts with workspace switches: 0 intervals, 0 window listeners, 0 query observers, 0 nodes | pass                      |
+| Scene size per round equals the workspace on screen (bounded, no growth)                         | pass                      |
+
+Fixed while qualifying: the map only re-read lead turns on its 15 s timer, so a turn started from
+Agent view or recovered by a resync lagged. The map now re-reads whenever the conversation list
+refetches (every message and channel event, and every resync) and every 5 s while a focused turn
+is live, as Threads does. Naming and order were aligned separately in #1937.
+
+Not covered by fixtures, so still owed to integrated qualification: frame time, GPU memory and
+asset load on the reference Mac and a lower-end target; the hosted Agent Sim engine's own
+resource disposal; real relay replay and cursor resync against a server; message ordering, edits,
+deletions and replies inside a transcript (Virtual view has no transcript of its own: it opens the
+conversation in Agent view, so there is one Message timeline by construction).
+
+### Diagnostics
+
+`createSceneProfiler` (`@adea-ai/app-core/scene-graph`) ranks hot spots by phase across four
+areas: `update` (build, layout, diff, apply, place, and the renderer binding per entity kind),
+`conversation_list`, `asset` and `animation`. Adea times `update` and `conversation_list`; the
+Agent Sim engine's `ScenePerformanceReport.milestones.phasesMs` entries go in with `record`. To
+profile the map in a browser, set `localStorage['adea:scene-profile'] = '1'`, reload, open
+Virtual view, then run `adeaSceneProfile.hotSpots()` in the console. Off by default; it holds
+phase names and durations only.
+
 ## Rules
 
 - New perf claims need a same-method before/after measurement (this skill's
