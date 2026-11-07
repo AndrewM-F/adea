@@ -337,4 +337,35 @@ describe('Synced section', () => {
     button('plan.md')!.click()
     await waitFor(() => text().includes('## Q3 plan'), 'the preview')
   })
+
+  test('session history labels Octy and harness sessions and the machine each came from', async () => {
+    mount(
+      fakeLibrary(async () =>
+        snapshot({
+          items: [
+            item('lead', {
+              kind: 'sessions',
+              name: 'part 001.json',
+              folder: 'Octy lead 2026-11-07 1403Z a1a1a1',
+            }),
+            item('cc', {
+              kind: 'sessions',
+              name: 'part 001.json',
+              folder: 'Claude Code 2026-11-07 0930Z c3c3c3',
+            }),
+          ],
+        })
+      ).library
+    )
+    await waitFor(() => text().includes('Session history2'), 'the sessions')
+    const sessions = [...document.querySelectorAll('[role="tab"]')].find((tab) =>
+      tab.textContent?.startsWith('Session history')
+    ) as HTMLElement
+    sessions.click()
+    await waitFor(() => text().includes('Claude Code · harness session'), 'the harness label')
+    expect(text()).toContain('Octy lead')
+    expect(text()).not.toContain('Octy lead · harness session')
+    const rows = [...document.querySelectorAll('tbody tr')].map((row) => row.textContent ?? '')
+    expect(rows.find((row) => row.includes('Claude Code'))).toContain('MacBook Pro')
+  })
 })

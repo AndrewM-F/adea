@@ -309,3 +309,40 @@ export function syncedIsStale(
   const at = Date.parse(input.readAt)
   return !Number.isFinite(at) || now - at > staleAfterMs
 }
+
+/**
+ * Who a synced session belongs to, read from the folder the desktop files its parts under
+ * (apps/desktop/shell/src/pi-device/sync: `sessions.ts` writes "Octy lead|Octy child job <stamp>
+ * <id>", `harness-sessions.ts` writes "<harness name> [<stamp>] <id>"). Octy's own sessions are
+ * Pi's; anything else is a harness's (Claude Code, Codex, OpenCode...) history, shown as that
+ * harness's and never as Octy's. `title` is what the row shows: the owner and its start time.
+ */
+export type SyncedSessionOwner = Readonly<{
+  owner: 'octy' | 'harness'
+  /** "Octy lead", "Octy child job", or the harness's display name. */
+  label: string
+  /** The session's start, as the folder recorded it, when it did. */
+  startedAt?: string
+}>
+
+const SESSION_FOLDER = /^(.+?)(?: (\d{4}-\d{2}-\d{2}) (\d{2})(\d{2})Z)? (\S{1,6})$/
+const OCTY_LABELS = new Set(['Octy lead', 'Octy child job'])
+
+export function syncedSessionOwner(
+  item: Pick<SyncedItem, 'kind' | 'folder'>
+): SyncedSessionOwner | undefined {
+  if (item.kind !== 'sessions' || item.folder === undefined) return undefined
+  // A session's parts live one level down; only the top folder names the session.
+  const top = item.folder.split('/')[0] ?? item.folder
+  const match = SESSION_FOLDER.exec(top)
+  if (!match) return undefined
+  const label = match[1]!.trim()
+  if (label === '') return undefined
+  const startedAt =
+    match[2] === undefined ? undefined : `${match[2]}T${match[3]}:${match[4]}:00.000Z`
+  return {
+    owner: OCTY_LABELS.has(label) ? 'octy' : 'harness',
+    label,
+    ...(startedAt === undefined ? {} : { startedAt }),
+  }
+}

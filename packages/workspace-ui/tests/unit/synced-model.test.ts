@@ -14,6 +14,7 @@ import {
   syncedFailure,
   syncedFailureCopy,
   syncedIsStale,
+  syncedSessionOwner,
   syncedItemsFor,
   syncedNotice,
   syncedStorage,
@@ -213,4 +214,26 @@ test('a list is stale after a failed read or once it is older than the bound', (
     syncedIsStale({ readAt: '2026-11-07T11:58:00Z', lastReadFailed: false }, 60_000, now)
   ).toBe(true)
   expect(syncedIsStale({ readAt: undefined, lastReadFailed: true }, 60_000, now)).toBe(false)
+})
+
+test("a synced session says whose it is: Octy's own, or a harness's history", () => {
+  // Folders as apps/desktop/shell/src/pi-device/sync writes them (sessions.ts, harness-sessions.ts).
+  expect(
+    syncedSessionOwner({ kind: 'sessions', folder: 'Octy lead 2026-11-07 1403Z a1a1a1' })
+  ).toEqual({ owner: 'octy', label: 'Octy lead', startedAt: '2026-11-07T14:03:00.000Z' })
+  expect(
+    syncedSessionOwner({ kind: 'sessions', folder: 'Octy child job 2026-11-07 1403Z b2b2b2' })
+  ).toMatchObject({ owner: 'octy', label: 'Octy child job' })
+  expect(
+    syncedSessionOwner({ kind: 'sessions', folder: 'Claude Code 2026-11-06 0930Z c3c3c3' })
+  ).toEqual({ owner: 'harness', label: 'Claude Code', startedAt: '2026-11-06T09:30:00.000Z' })
+  // A harness run with no recorded start has no stamp.
+  expect(syncedSessionOwner({ kind: 'sessions', folder: 'Codex d4d4d4' })).toEqual({
+    owner: 'harness',
+    label: 'Codex',
+  })
+  expect(syncedSessionOwner({ kind: 'files', folder: 'Claude Code 2026-11-06 0930Z c3c3c3' })).toBe(
+    undefined
+  )
+  expect(syncedSessionOwner({ kind: 'sessions' })).toBeUndefined()
 })

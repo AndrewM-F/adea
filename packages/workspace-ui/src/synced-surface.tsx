@@ -44,6 +44,7 @@ import {
   syncedFailureCopy,
   syncedIsStale,
   syncedReadAgo,
+  syncedSessionOwner,
   syncedItemsFor,
   syncedNotice,
   syncedStorage,
@@ -274,8 +275,30 @@ function ItemTable(props: {
                     <Show when={item.conflict}>
                       <Badge variant="warning">Conflict copy</Badge>
                     </Show>
-                    <Show when={item.folder}>
-                      <span class="text-muted-foreground text-xs">{item.folder}</span>
+                    <Show
+                      when={syncedSessionOwner(item)}
+                      fallback={
+                        <Show when={item.folder}>
+                          <span class="text-muted-foreground text-xs">{item.folder}</span>
+                        </Show>
+                      }
+                    >
+                      {(session) => (
+                        <>
+                          <Badge variant={session().owner === 'octy' ? 'info' : 'outline'}>
+                            {session().owner === 'octy'
+                              ? session().label
+                              : `${session().label} · harness session`}
+                          </Badge>
+                          <Show when={session().startedAt}>
+                            {(at) => (
+                              <span class="text-muted-foreground text-xs">
+                                Started {syncedWhen(at())}
+                              </span>
+                            )}
+                          </Show>
+                        </>
+                      )}
                     </Show>
                   </div>
                 </td>
