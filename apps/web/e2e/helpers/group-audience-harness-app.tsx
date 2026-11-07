@@ -15,6 +15,7 @@ import {
   GroupManageDialog,
   type GroupAudienceContext,
   type GroupCreateRequest,
+  type GroupGrantActions,
   type GroupRosterSaveRequest,
 } from '../../../../packages/workspace-ui/src/group-audience'
 
@@ -34,6 +35,7 @@ export const harnessIds = {
   ariaAcme: '5a1c0e11-0000-4000-8000-0000000000e1',
   ariaGlobex: '9f20b7c4-0000-4000-8000-0000000000e2',
   existingGroup: '33333333-0000-4000-8000-0000000000c3',
+  foreignAgent: 'f0e1d2c3-0000-4000-8000-0000000000e4',
   globex: '22222222-0000-4000-8000-0000000000b2',
   me: '44444444-0000-4000-8000-0000000000d9',
   otherGroup: '33333333-0000-4000-8000-0000000000c4',
@@ -76,6 +78,8 @@ export type AudienceHarness = {
     }[]
     saves: { expectedVersion: number; selection: ApiGroupSelection }[]
     staleReads: number
+    /** Grant actions the manage dialog sent, by member and what was asked. */
+    grants: { action: string; expiresInMs?: number; participant: ConversationParticipantRef }[]
   }
   /** Someone else adds Sam to the stored group: the server version moves under an open manage dialog. */
   concurrentEdit: () => void
@@ -134,7 +138,7 @@ const EARLIER_SECRET = 'Q3 acquisition target is Initech'
 const unavailable = () => new ApiClientError('Workspace unavailable', 404, 'workspace_unavailable')
 
 function build() {
-  const calls: AudienceHarness['calls'] = { created: [], saves: [], staleReads: 0 }
+  const calls: AudienceHarness['calls'] = { created: [], grants: [], saves: [], staleReads: 0 }
   const stored = new Map<string, { channel: ChannelSummary; fingerprint: string }>()
   let createMode: CreateMode = 'ok'
   let staleNext = false
@@ -299,13 +303,42 @@ function build() {
     },
   }
   window.audienceHarness = harness
-  return { onCreate, onSave, calls, refresh: () => void (calls.staleReads += 1) }
+  // The standing the server holds; revoking changes it, sharing does not show in it.
+  const [revoked, setRevoked] = createSignal<string[]>([])
+  const grants: GroupGrantActions = {
+    listForeignAgents: async () => [
+      { agentId: ids.foreignAgent, name: 'Scout', workspaceId: ids.globex },
+    ],
+    readStanding: async () =>
+      channel().participants.map((participant) => {
+        const id = participant.kind === 'user' ? participant.userId : participant.agentId
+        const gone = revoked().includes(id)
+        return {
+          expiresAt: null,
+          inForce: !gone,
+          joinedAt: '2026-11-01T09:30:00.000Z',
+          participant,
+          state: gone ? ('revoked' as const) : ('effective' as const),
+        }
+      }),
+    revoke: async (participant, scope) => {
+      calls.grants.push({ action: scope ? `revoke:${scope}` : 'revoke', participant })
+      if (scope) return { revoked: true }
+      const id = participant.kind === 'user' ? participant.userId : participant.agentId
+      setRevoked((value) => [...value, id])
+      return { revoked: true }
+    },
+    share: async (participant, expiresInMs) => {
+      calls.grants.push({ action: 'share', expiresInMs, participant })
+    },
+  }
+  return { onCreate, onSave, calls, grants, refresh: () => void (calls.staleReads += 1) }
 }
 
 function Harness() {
   const server = build()
   const [dialog, setDialog] = createSignal<
-    'create' | 'create-bare' | 'manage' | 'manage-readonly' | ''
+    'create' | 'create-bare' | 'manage' | 'manage-grants' | 'manage-readonly' | ''
   >('')
   const [opened, setOpened] = createSignal<string>('')
   const audience = createMemo<GroupAudienceContext>(() => ({
@@ -327,6 +360,7 @@ function Harness() {
       <Button onClick={() => setDialog('create')}>Open new group</Button>
       <Button onClick={() => setDialog('create-bare')}>Open the app's group dialog</Button>
       <Button onClick={() => setDialog('manage')}>Open manage</Button>
+      <Button onClick={() => setDialog('manage-grants')}>Open group access</Button>
       <output aria-label="Opened conversation">{opened()}</output>
       <Show when={dialog() === 'create'}>
         <CreateGroupDialog
@@ -356,6 +390,17 @@ function Harness() {
         <GroupManageDialog
           audience={audience()}
           channel={channel()}
+          onClose={() => setDialog('')}
+          onSave={server.onSave}
+          onStale={server.refresh}
+          open
+        />
+      </Show>
+      <Show when={dialog() === 'manage-grants'}>
+        <GroupManageDialog
+          audience={audience()}
+          channel={channel()}
+          grants={server.grants}
           onClose={() => setDialog('')}
           onSave={server.onSave}
           onStale={server.refresh}

@@ -438,6 +438,55 @@ test('the manage dialog shows the roster the server holds, with the history and 
   )
 })
 
+test('a manager sees join dates, shares earlier messages, and revokes access with a confirmation (#1178)', async ({
+  page,
+}) => {
+  await open(page)
+  await page.getByRole('button', { name: 'Open group access' }).click()
+  await expect(dialog(page)).toBeVisible()
+  const participants = roster(page, 'Participants')
+  await expect(participants.getByText(/^Joined /)).toHaveCount(3)
+  // A foreign Agent the server listed can be picked; picking it enlists nothing until saved.
+  await expect(agents(page).getByRole('checkbox', { name: /Scout/ })).toBeVisible()
+
+  await participants
+    .getByRole('button', { name: 'Share earlier messages with Alex · Member' })
+    .click()
+  await expect(dialog(page).locator('[data-group-grant-note="done"]')).toHaveText(
+    'Alex · Member can now read earlier messages.'
+  )
+
+  await participants.getByRole('button', { name: 'Revoke access for Alex · Member' }).click()
+  await expect(dialog(page).locator('[data-group-revoke-notice]')).toContainText(
+    'Jobs they already started keep running'
+  )
+  await participants
+    .getByRole('button', { name: 'Confirm revoking access for Alex · Member' })
+    .click()
+  await expect(dialog(page).locator('[data-group-grant-note="done"]')).toHaveText(
+    'Alex · Member no longer has access.'
+  )
+  await expect(participants.locator(`[data-roster-key="user:${ids.alexMember}"]`)).toContainText(
+    'Access revoked'
+  )
+  // A revoked member offers no more access actions, only removal.
+  await expect(
+    participants.getByRole('button', { name: 'Revoke access for Alex · Member' })
+  ).toHaveCount(0)
+
+  const { grants } = await harness(page, () => window.audienceHarness.calls)
+  expect(grants).toEqual([
+    {
+      action: 'share',
+      expiresInMs: 30 * 24 * 60 * 60 * 1000,
+      participant: { kind: 'user', userId: ids.alexMember },
+    },
+    { action: 'revoke', participant: { kind: 'user', userId: ids.alexMember } },
+  ])
+  expect(JSON.stringify(grants)).not.toMatch(/grantId|revision|issuedAt/)
+  expect(await dialog(page).innerText()).not.toContain(EARLIER_SECRET)
+})
+
 test('adding and removing saves against the version seen, naming everyone who stays', async ({
   page,
 }) => {

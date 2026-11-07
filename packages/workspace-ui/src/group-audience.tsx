@@ -3,6 +3,7 @@ import { settledData, useWorkspaceListQuery, useWorkspaceMembersQuery } from '@a
 import type {
   AgentSummary,
   ChannelSummary,
+  ConversationParticipantRef,
   QualifiedAgentIdentity,
   WorkspaceMemberSummary,
   WorkspaceSummary,
@@ -49,6 +50,13 @@ import {
   rosterChange,
   rosterKeys,
   runGroupSave,
+  foreignAgentSummaries,
+  GROUP_SHARE_WINDOW_MS,
+  groupGrantCopy,
+  standingByKey,
+  standingDetail,
+  type AudienceAgent,
+  type GroupStandingView,
   selectedChoices,
   toggleSelection,
   type AudienceChoices,
@@ -87,6 +95,27 @@ export type GroupAudienceContext = Readonly<{
   members?: readonly WorkspaceMemberSummary[]
   workspaceId: string
   workspaces: readonly WorkspaceSummary[]
+}>
+
+/**
+ * What a manager can do to one member's access besides adding and removing them (#1178). The host binds
+ * these to the group routes. Each acts on a member, never on a grant: the server resolves the grant and
+ * proves the caller's authority, so these only say who and what.
+ */
+export type GroupGrantActions = Readonly<{
+  /** Foreign Agents from other workspaces the caller administers; never enlists by itself. */
+  listForeignAgents?: () => Promise<
+    readonly Readonly<{ agentId: string; name: string; workspaceId: string }>[]
+  >
+  /** Each member's standing: when they joined, when access ends, and whether it was revoked. */
+  readStanding: () => Promise<readonly GroupStandingView[]>
+  /** Revoke a member's access, or with a scope only their share of earlier messages. */
+  revoke: (
+    participant: ConversationParticipantRef,
+    scope?: 'earlier_history'
+  ) => Promise<Readonly<{ revoked: boolean }>>
+  /** Share earlier messages with one current member for `expiresInMs`. */
+  share: (participant: ConversationParticipantRef, expiresInMs: number) => Promise<unknown>
 }>
 
 /**
@@ -627,6 +656,8 @@ export function ConnectedCreateGroupDialog(
 export function GroupManageDialog(props: {
   audience: GroupAudienceContext
   channel: ChannelSummary
+  /** Standing, revoke and share. Without it the dialog manages the roster only. */
+  grants?: GroupGrantActions
   onClose: () => void
   /** Called when the server reports a stale version, so the host re-reads the group. */
   onStale?: () => void
@@ -643,9 +674,19 @@ export function GroupManageDialog(props: {
   let inFlight = false
   // See CreateGroupDialog: an answer to a send that began before a switch is dropped even after switching back.
   let generation = 0
+  const [standing, setStanding] = createSignal<ReadonlyMap<string, GroupStandingView> | null>(null)
+  const [standingFailed, setStandingFailed] = createSignal(false)
+  const [foreign, setForeign] = createSignal<readonly AudienceAgent[]>([])
+  const [grantBusy, setGrantBusy] = createSignal<string | null>(null)
+  const [confirmRevoke, setConfirmRevoke] = createSignal<string | null>(null)
+  const [grantNote, setGrantNote] = createSignal<Readonly<{ error: boolean; text: string }> | null>(
+    null
+  )
+  // Fences grant reads and actions the same way `generation` fences roster saves.
+  let grantGeneration = 0
   const choices = createMemo(() =>
     audienceChoices({
-      agents: props.audience.agents,
+      agents: [...props.audience.agents, ...foreign()],
       members: props.audience.members ?? [],
       workspaces: props.audience.workspaces,
     })
@@ -657,6 +698,7 @@ export function GroupManageDialog(props: {
   // See CreateGroupDialog: closing or unmounting ends any send still waiting.
   const invalidate = () => {
     generation += 1
+    grantGeneration += 1
     inFlight = false
   }
   onCleanup(invalidate)
@@ -699,10 +741,105 @@ export function GroupManageDialog(props: {
         setSaved(false)
         setReviewed(props.channel.version)
         setRosterAtReview(props.channel.participants)
+        grantGeneration += 1
+        setStanding(null)
+        setStandingFailed(false)
+        setForeign([])
+        setGrantBusy(null)
+        setConfirmRevoke(null)
+        setGrantNote(null)
       },
       { defer: true }
     )
   )
+
+  const loadStanding = async () => {
+    const grants = props.grants
+    if (!grants || !sameWorkspace()) return
+    const started = grantGeneration
+    try {
+      const members = await grants.readStanding()
+      if (started !== grantGeneration) return
+      setStanding(standingByKey(members))
+      setStandingFailed(false)
+    } catch {
+      if (started !== grantGeneration) return
+      setStanding(null)
+      setStandingFailed(true)
+    }
+  }
+  const loadForeign = async () => {
+    const list = props.grants?.listForeignAgents
+    if (!list || !canManage() || !sameWorkspace()) return
+    const started = grantGeneration
+    try {
+      const candidates = await list()
+      if (started !== grantGeneration) return
+      setForeign(foreignAgentSummaries(candidates, props.audience.agents))
+    } catch {
+      // A failed candidate read offers no foreign Agents; it never reads as "there are none" elsewhere.
+      if (started !== grantGeneration) return
+      setForeign([])
+    }
+  }
+  createEffect(
+    on([() => props.open, context, () => props.channel.version], ([open]) => {
+      if (!open) return
+      void untrack(loadStanding)
+    })
+  )
+  createEffect(
+    on([() => props.open, context], ([open]) => {
+      if (!open) return
+      void untrack(loadForeign)
+    })
+  )
+
+  const participantOf = (key: string) =>
+    props.channel.participants.find((participant) => participantKey(participant) === key)
+  const grantAction = async (
+    key: string,
+    action: (participant: ConversationParticipantRef) => Promise<string>
+  ) => {
+    const participant = participantOf(key)
+    if (!participant || grantBusy() || !canChange()) return
+    const started = grantGeneration
+    setGrantBusy(key)
+    setGrantNote(null)
+    try {
+      const text = await action(participant)
+      if (started !== grantGeneration) return
+      setGrantNote({ error: false, text })
+    } catch {
+      if (started !== grantGeneration) return
+      setGrantNote({
+        error: true,
+        text: 'That change could not be made. The list below was refreshed; check it and try again.',
+      })
+    } finally {
+      if (started === grantGeneration) {
+        setGrantBusy(null)
+        setConfirmRevoke(null)
+        void loadStanding()
+        props.onStale?.()
+      }
+    }
+  }
+  const revokeAccess = (key: string, label: string) =>
+    grantAction(key, async (participant) => {
+      const result = await props.grants!.revoke(participant)
+      return result.revoked ? `${label} no longer has access.` : `${label} already had no access.`
+    })
+  const shareEarlier = (key: string, label: string) =>
+    grantAction(key, async (participant) => {
+      await props.grants!.share(participant, GROUP_SHARE_WINDOW_MS)
+      return `${label} can now read earlier messages.`
+    })
+  const stopSharing = (key: string, label: string) =>
+    grantAction(key, async (participant) => {
+      await props.grants!.revoke(participant, 'earlier_history')
+      return `${label} can no longer read earlier messages.`
+    })
 
   const review = () => {
     const next = rebaseDraft(draft(), props.channel.participants, choices())
@@ -733,6 +870,7 @@ export function GroupManageDialog(props: {
       return {
         key,
         kind: participant.kind,
+        detail: standingDetail(standing()?.get(key)),
         label: participantLabel(participant, choices(), props.audience.currentUserId),
         note: removing.has(key) ? 'Will be removed when you save.' : undefined,
         problem: failure()?.perParticipant[key],
@@ -918,19 +1056,108 @@ export function GroupManageDialog(props: {
             <RosterList label="Participants" rows={rows()}>
               {(row) => (
                 <Show when={canChange() && row.tone !== 'adding' && !unavailable()}>
-                  <Button
-                    size="xs"
-                    variant="outline"
-                    disabled={pending()}
-                    aria-pressed={row.tone === 'removing'}
-                    aria-label={`${row.tone === 'removing' ? 'Keep' : 'Remove'} ${row.label}`}
-                    onClick={() => toggleRemove(row.key)}
-                  >
-                    {row.tone === 'removing' ? 'Keep' : 'Remove'}
-                  </Button>
+                  <span class="flex flex-wrap gap-1.5" data-roster-actions="">
+                    <Show
+                      when={
+                        props.grants &&
+                        row.tone !== 'removing' &&
+                        standing()?.get(row.key)?.inForce === true
+                      }
+                    >
+                      <Show
+                        when={confirmRevoke() === row.key}
+                        fallback={
+                          <>
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              disabled={pending() || grantBusy() !== null}
+                              aria-label={`Share earlier messages with ${row.label}`}
+                              onClick={() => void shareEarlier(row.key, row.label)}
+                            >
+                              Share earlier
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="ghost"
+                              disabled={pending() || grantBusy() !== null}
+                              aria-label={`Stop sharing earlier messages with ${row.label}`}
+                              onClick={() => void stopSharing(row.key, row.label)}
+                            >
+                              Stop sharing
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="outline"
+                              disabled={pending() || grantBusy() !== null}
+                              aria-label={`Revoke access for ${row.label}`}
+                              onClick={() => setConfirmRevoke(row.key)}
+                            >
+                              Revoke access
+                            </Button>
+                          </>
+                        }
+                      >
+                        <Button
+                          size="xs"
+                          variant="destructive"
+                          disabled={grantBusy() !== null}
+                          aria-label={`Confirm revoking access for ${row.label}`}
+                          onClick={() => void revokeAccess(row.key, row.label)}
+                        >
+                          {grantBusy() === row.key ? 'Revoking…' : 'Revoke now'}
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
+                          disabled={grantBusy() !== null}
+                          onClick={() => setConfirmRevoke(null)}
+                        >
+                          Cancel
+                        </Button>
+                      </Show>
+                    </Show>
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      disabled={pending() || grantBusy() !== null}
+                      aria-pressed={row.tone === 'removing'}
+                      aria-label={`${row.tone === 'removing' ? 'Keep' : 'Remove'} ${row.label}`}
+                      onClick={() => toggleRemove(row.key)}
+                    >
+                      {row.tone === 'removing' ? 'Keep' : 'Remove'}
+                    </Button>
+                  </span>
                 </Show>
               )}
             </RosterList>
+            <Show when={confirmRevoke()}>
+              <Text variant="caption" tone="muted" role="status" data-group-revoke-notice="">
+                {groupGrantCopy.revoke}
+              </Text>
+            </Show>
+            <Show when={props.grants && canChange()}>
+              <Text variant="caption" tone="muted" data-group-share-notice="">
+                {groupGrantCopy.share}
+              </Text>
+            </Show>
+            <Show when={standingFailed()}>
+              <Text variant="caption" tone="muted" role="status" data-group-standing-failed="">
+                {groupGrantCopy.standingUnavailable}
+              </Text>
+            </Show>
+            <Show when={grantNote()}>
+              {(note) => (
+                <Text
+                  variant="caption"
+                  tone={note().error ? undefined : 'muted'}
+                  role={note().error ? 'alert' : 'status'}
+                  data-group-grant-note={note().error ? 'error' : 'done'}
+                >
+                  {note().text}
+                </Text>
+              )}
+            </Show>
           </section>
           <Show
             when={canChange()}

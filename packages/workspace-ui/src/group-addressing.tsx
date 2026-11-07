@@ -56,7 +56,11 @@ import {
   type QualifiedAgent,
 } from './addressed-turn-model'
 import { ConversationAvatar } from './conversation-avatar'
-import type { GroupAudienceContext, GroupRosterSaveRequest } from './group-audience'
+import type {
+  GroupAudienceContext,
+  GroupGrantActions,
+  GroupRosterSaveRequest,
+} from './group-audience'
 import { GroupLeadTurnRun } from './group-lead-turn-run'
 
 // The manage dialog loads from the module that holds every group dialog, only once someone opens it.
@@ -139,6 +143,8 @@ export type GroupAddressing = Readonly<{
     channel: Accessor<ChannelSummary>
     refresh: () => void
     save: (request: GroupRosterSaveRequest) => Promise<ChannelSummary>
+    /** Standing, revoke, share and foreign-Agent candidates, bound to the group routes. */
+    grants: GroupGrantActions
   }>
   setRecipients: (agentIds: readonly string[]) => void
   turns: Accessor<readonly ApiAddressedTurn[]>
@@ -347,6 +353,30 @@ export function GroupAddressingController(props: {
             selection: request.selection,
           })
           .then((result) => result.channel),
+      grants: {
+        listForeignAgents: async () => {
+          // Other workspaces this account belongs to; the server lists Agents only from those it
+          // administers, and a listing never enlists.
+          const others = (settledData(workspaces) ?? [])
+            .map(({ id }) => id)
+            .filter((id) => id !== props.workspaceId)
+            .slice(0, 16)
+          if (others.length === 0) return []
+          const listing = await props.client.listGroupAgentCandidates(props.workspaceId, others)
+          return listing.status === 'available' ? listing.candidates : []
+        },
+        readStanding: async () =>
+          (await props.client.getGroupStanding(props.workspaceId, props.channel.id)).standing
+            .members,
+        revoke: (participant, scope) =>
+          props.client.revokeGroupGrant(props.workspaceId, props.channel.id, participant, scope),
+        share: (participant, expiresInMs) =>
+          props.client.shareGroupHistory(props.workspaceId, props.channel.id, {
+            expiresInMs,
+            participant,
+            scope: 'earlier_history',
+          }),
+      },
     },
     mode,
     qualify: (turn) => qualifyTurnAgent(turn, context()),
@@ -432,6 +462,7 @@ export function GroupRoster(props: { addressing: GroupAddressing }) {
           <GroupManageDialog
             audience={props.addressing.manage.audience()}
             channel={props.addressing.manage.channel()}
+            grants={props.addressing.manage.grants}
             onClose={() => setManaging(false)}
             onSave={props.addressing.manage.save}
             onStale={props.addressing.manage.refresh}

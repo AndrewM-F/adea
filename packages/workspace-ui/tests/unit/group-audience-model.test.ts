@@ -3,6 +3,9 @@ import { ApiClientError } from '@adea-ai/api-client'
 import type { AgentSummary, WorkspaceMemberSummary, WorkspaceSummary } from '@adea-ai/types'
 
 import {
+  foreignAgentSummaries,
+  standingByKey,
+  standingDetail,
   agentKey,
   applyDraft,
   audienceChoices,
@@ -433,5 +436,55 @@ describe('roster drafts', () => {
     )
     expect(rebased.draft).toEqual(emptyDraft)
     expect(rebased.droppedAdds).toBe(1)
+  })
+})
+
+describe('group standing and foreign Agents (#1178)', () => {
+  const user = { kind: 'user' as const, userId: 'u1' }
+  const base = {
+    expiresAt: null,
+    inForce: true,
+    joinedAt: '2026-11-07T18:00:00.000Z',
+    participant: user,
+    state: 'effective' as const,
+  }
+
+  test('an effective member shows when they joined and when access ends', () => {
+    expect(standingDetail(base)).toStartWith('Joined ')
+    expect(standingDetail(base)).not.toContain('Access ends')
+    expect(standingDetail({ ...base, expiresAt: '2026-12-07T18:00:00.000Z' })).toContain(
+      ' · Access ends '
+    )
+  })
+
+  test('an ended standing says why instead of a join date', () => {
+    expect(standingDetail({ ...base, inForce: false, state: 'revoked' })).toBe('Access revoked')
+    expect(standingDetail({ ...base, inForce: false, state: 'expired' })).toBe('Access expired')
+    expect(standingDetail({ ...base, inForce: false, state: 'not_yet_issued' })).toBe(
+      'Access not active yet'
+    )
+    expect(standingDetail(undefined)).toBeUndefined()
+  })
+
+  test('standing is keyed by the roster key of each member', () => {
+    const enlisted = { ...base, participant: { agentId: 'a1', kind: 'agent' as const } }
+    const map = standingByKey([base, enlisted])
+    expect(map.get(humanKey('u1'))).toBe(base)
+    expect(map.get(agentKey('a1'))).toBe(enlisted)
+  })
+
+  test('foreign candidates join the picker as active Agents, without duplicating known ones', () => {
+    const known = [
+      { id: 'a1', lifecycleState: 'active' as const, name: 'Helper', workspaceId: 'w1' },
+    ]
+    expect(
+      foreignAgentSummaries(
+        [
+          { agentId: 'a1', name: 'Helper', workspaceId: 'w1' },
+          { agentId: 'a2', name: 'Helper', workspaceId: 'w2' },
+        ],
+        known
+      )
+    ).toEqual([{ id: 'a2', lifecycleState: 'active', name: 'Helper', workspaceId: 'w2' }])
   })
 })

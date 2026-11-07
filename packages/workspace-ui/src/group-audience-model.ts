@@ -91,8 +91,11 @@ function shortId(id: string) {
  * Choices come only from what the server lists for this tenant: its members and its active Agents.
  * `excludeUserId` leaves out the person who is creating or managing, who is never offered as someone to add.
  */
+/** The fields of an Agent the picker reads. A listed foreign candidate carries exactly these. */
+export type AudienceAgent = Pick<AgentSummary, 'id' | 'lifecycleState' | 'name' | 'workspaceId'>
+
 export function audienceChoices(input: {
-  agents: readonly AgentSummary[]
+  agents: readonly AudienceAgent[]
   excludeUserId?: string
   members: readonly WorkspaceMemberSummary[]
   workspaces: readonly WorkspaceSummary[]
@@ -593,4 +596,72 @@ export function canManageGroup(
 ) {
   const role = members.find(({ userId }) => userId === currentUserId)?.role
   return role === 'owner' || role === 'admin'
+}
+
+/** One member's standing as the server reports it (#1178). Carries no grant id, revision or content. */
+export type GroupStandingView = Readonly<{
+  expiresAt: string | null
+  inForce: boolean
+  joinedAt: string
+  participant: ConversationParticipantRef
+  state: 'effective' | 'expired' | 'not_yet_issued' | 'revoked'
+}>
+
+/** How long a share of earlier messages made from the manage dialog lasts. */
+const GROUP_SHARE_WINDOW_DAYS = 30
+export const GROUP_SHARE_WINDOW_MS = GROUP_SHARE_WINDOW_DAYS * 24 * 60 * 60 * 1000
+
+export const groupGrantCopy = {
+  revoke:
+    'Revoking access stops them reading this conversation and taking turns right away. Jobs they already started keep running, and their late results are held, not posted. To let them back in, remove them and add them again.',
+  share: `Sharing earlier messages lets this member read what was said before they joined, for ${GROUP_SHARE_WINDOW_DAYS} days. It ends if they are removed.`,
+  standingUnavailable: 'Join dates could not be loaded. The roster above is still current.',
+} as const
+
+const standingDate = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  month: 'short',
+})
+
+function readableInstant(value: string): string | null {
+  const time = Date.parse(value)
+  return Number.isNaN(time) ? null : standingDate.format(time)
+}
+
+/** The one line under a roster row: when they joined and when access ends, or why it has ended. */
+export function standingDetail(standing: GroupStandingView | undefined): string | undefined {
+  if (!standing) return undefined
+  if (standing.state === 'revoked') return 'Access revoked'
+  if (standing.state === 'expired') return 'Access expired'
+  if (standing.state === 'not_yet_issued') return 'Access not active yet'
+  const joined = readableInstant(standing.joinedAt)
+  const ends = standing.expiresAt ? readableInstant(standing.expiresAt) : null
+  return [joined ? `Joined ${joined}` : null, ends ? `Access ends ${ends}` : null]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+/** Standing indexed by the roster key, so each row finds its own. */
+export function standingByKey(
+  members: readonly GroupStandingView[]
+): ReadonlyMap<string, GroupStandingView> {
+  return new Map(members.map((member) => [participantKey(member.participant), member]))
+}
+
+/** A foreign Agent the server listed as a candidate, shaped as the picker's Agent input. */
+export function foreignAgentSummaries(
+  candidates: readonly Readonly<{ agentId: string; name: string; workspaceId: string }>[],
+  known: readonly AudienceAgent[]
+): AudienceAgent[] {
+  const present = new Set(known.map(({ id }) => id))
+  return candidates
+    .filter(({ agentId }) => !present.has(agentId))
+    .map((candidate) => ({
+      id: candidate.agentId,
+      lifecycleState: 'active' as const,
+      name: candidate.name,
+      workspaceId: candidate.workspaceId,
+    }))
 }
