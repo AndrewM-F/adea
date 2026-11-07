@@ -11,8 +11,9 @@
 // session sharing the task — or a newer turn for it — can never display as
 // this session's coordinator. A session without a task id costs zero reads
 // and attaches; several lead channels fail closed instead of picking one.
-import type { AgentHqApiClient } from '@adea-ai/api-client'
+import { ApiClientError, type AgentHqApiClient } from '@adea-ai/api-client'
 import type { HandoffLeadAgent, HandoffLeadTurn } from '@adea-ai/dev-view/chat'
+import { HandoffOutcomeUnknownError } from '@adea-ai/dev-view/chat/model'
 
 /** The structural client surface this resolver needs. Satisfied by the
  *  real AgentHqApiClient and by fixture fakes in tests. */
@@ -301,5 +302,67 @@ export async function requestLeadHandoff(
       ...(target.taskId !== undefined ? { taskId: target.taskId } : {}),
       observedGeneration: target.observedGeneration,
     },
+  }
+}
+
+const UNCERTAIN_STATUSES = new Set([408, 502, 503, 504])
+
+/**
+ * Whether a failure of an effectful request leaves its outcome unknown: the
+ * request may have reached the server before the answer was lost. A network
+ * failure (`fetch` rejects with a TypeError), an abort or timeout, and a
+ * gateway or timeout status qualify. Any other answer from the server is a
+ * definite outcome.
+ */
+export function isUncertainTransportFailure(error: unknown): boolean {
+  if (error instanceof HandoffOutcomeUnknownError) return true
+  if (error instanceof ApiClientError) return UNCERTAIN_STATUSES.has(error.status)
+  if (error instanceof TypeError) return true
+  return (
+    typeof DOMException !== 'undefined' &&
+    error instanceof DOMException &&
+    (error.name === 'AbortError' || error.name === 'TimeoutError')
+  )
+}
+
+/** A refusal because another tab or host changed the turn first; the surface re-reads. */
+export function isHandoffConflictError(error: unknown): boolean {
+  return error instanceof ApiClientError && error.status === 409
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : 'connection lost'
+}
+
+/**
+ * Runs the one effectful request of a handoff action (the admission post or
+ * the lead-turn cancel). An uncertain transport failure becomes a
+ * `HandoffOutcomeUnknownError`, so the surface asks for a status check
+ * instead of a blind retry; every other failure passes through unchanged.
+ * Reads before the effect stay outside, so their failures stay definite.
+ */
+export async function sendHandoffEffect<T>(effect: () => Promise<T>): Promise<T> {
+  try {
+    return await effect()
+  } catch (error) {
+    if (error instanceof HandoffOutcomeUnknownError || !isUncertainTransportFailure(error))
+      throw error
+    throw new HandoffOutcomeUnknownError(messageOf(error), { cause: error })
+  }
+}
+
+/**
+ * Reads after an effect the server already accepted. Any failure here leaves
+ * the effect applied but unconfirmed, which is an unknown outcome, never a
+ * plain failure.
+ */
+export async function confirmHandoffEffect<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read()
+  } catch (error) {
+    if (error instanceof HandoffOutcomeUnknownError) throw error
+    throw new HandoffOutcomeUnknownError(`its status could not be read: ${messageOf(error)}`, {
+      cause: error,
+    })
   }
 }

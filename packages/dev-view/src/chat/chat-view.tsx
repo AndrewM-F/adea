@@ -25,7 +25,9 @@ import { DirectSessionHandoffControls } from './handoff-controls'
 import {
   deriveDirectSessionHandoff,
   deriveHandoffInputFromConversation,
+  handoffUnknownOutcomeMessage,
   initialHandoffActionState,
+  isHandoffOutcomeUnknown,
   runHandoffActionOnce,
   type DirectSessionHandoffSupply,
   type DirectSessionHandoffView,
@@ -66,7 +68,14 @@ function HandoffLiveSection(props: {
   }
   const error = (): string | undefined => {
     const state = props.actionState()
-    return state.status === 'error' ? state.message : undefined
+    if (state.status !== 'error') return undefined
+    return state.outcomeUnknown === true
+      ? handoffUnknownOutcomeMessage(state.action, state.message)
+      : state.message
+  }
+  const outcomeUnknown = (): HandoffActionKind | undefined => {
+    const state = props.actionState()
+    return state.status === 'error' && state.outcomeUnknown === true ? state.action : undefined
   }
   return (
     <DirectSessionHandoffControls
@@ -86,6 +95,7 @@ function HandoffLiveSection(props: {
       leadUnwiredReason={props.leadUnwiredReason}
       busyAction={busy()}
       actionError={error()}
+      actionOutcomeUnknown={outcomeUnknown()}
     />
   )
 }
@@ -172,6 +182,14 @@ export type ChatViewProps = Readonly<{
   onRequestHandoff?: () => void | Promise<void>
   onReconnectHandoff?: () => void | Promise<void>
   onRefreshLead?: () => void | Promise<void>
+  /**
+   * Whether a failed handoff action's request may already have been applied
+   * (a transport loss after it left). Defaults to `HandoffOutcomeUnknownError`;
+   * the surface then asks for a status check instead of offering a blind retry.
+   */
+  isHandoffOutcomeUnknown?: (error: unknown) => boolean
+  /** Whether a failed handoff action lost a race with another tab or host; the lead facts are re-read. */
+  isHandoffConflict?: (error: unknown) => boolean
   readingPosition?: ChatTranscriptProps['readingPosition']
   onReadingPositionChange?: (
     identity: Readonly<{ runtimeSessionId: string; generation: number }>,
@@ -417,6 +435,10 @@ export function ChatView(props: ChatViewProps): JSX.Element {
       },
       isCurrent: () =>
         props.conversation.runtimeSessionId === fenceId && handoffEpoch() === admittedEpoch,
+      isUnknownOutcome: props.isHandoffOutcomeUnknown ?? isHandoffOutcomeUnknown,
+      ...(props.isHandoffConflict
+        ? { isConflict: props.isHandoffConflict, onConflict: () => void props.onRefreshLead?.() }
+        : {}),
       ...(onSuccess ? { onSuccess } : {}),
     })
   }

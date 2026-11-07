@@ -719,3 +719,65 @@ test.describe('reduced motion', () => {
     expectNoErrors(errors)
   })
 })
+
+test.describe('a lost answer is an unknown outcome, not a failure', () => {
+  test('a dropped admission says it may have applied and offers a status check', async ({
+    page,
+  }) => {
+    const errors = await openHarness(page)
+    await page.getByRole('button', { name: 'Hand off to lead', exact: true }).click()
+    await expect(page.getByLabel('Admission posts')).toHaveText('1')
+    await page.getByRole('button', { name: 'Drop admission connection' }).click()
+
+    const alert = section(page).locator('.dev-handoff__error').getByRole('alert')
+    await expect(alert).toHaveText(
+      'The handoff request may have been applied before the connection was lost (Failed to fetch). Check status before trying again.'
+    )
+    await expect(section(page).getByText(/Try the action again/)).toHaveCount(0)
+    await expect(page.getByLabel('Lead refreshes')).toHaveText('0')
+    await section(page).getByRole('button', { name: 'Check status', exact: true }).click()
+    await expect(page.getByLabel('Lead refreshes')).toHaveText('1')
+    // The row stays usable: the server dedupes a retried admission.
+    await expect(page.getByRole('button', { name: 'Hand off to lead', exact: true })).toBeEnabled()
+    expectNoErrors(errors)
+  })
+
+  test('a lead stop applied on the server but answered into a dropped connection', async ({
+    page,
+  }) => {
+    const errors = await openHarness(page)
+    await page.getByRole('button', { name: 'Observe live lead turn' }).click()
+    await page.getByRole('button', { name: 'Stop lead', exact: true }).click()
+    await page.getByRole('button', { name: 'Drop lead cancel answer' }).click()
+
+    await expect(section(page).locator('.dev-handoff__error').getByRole('alert')).toContainText(
+      'The lead stop may have been applied before the connection was lost'
+    )
+    await expect(page.getByLabel('Lead refreshes')).toHaveText('0')
+    const check = section(page).getByRole('button', { name: 'Check status', exact: true })
+    await check.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByLabel('Lead refreshes')).toHaveText('1')
+    await expect(page.getByLabel('Lead turn state')).toHaveText('cancelled')
+    await expect(page.getByLabel('Lead cancel calls')).toHaveText('1')
+    await expect(page.getByLabel('Session cancel calls')).toHaveText('0')
+    await expect(page.getByLabel('Active draft')).toHaveText('unsent coordination note')
+    expectNoErrors(errors)
+  })
+
+  test('a conflict re-reads the lead facts and keeps a plain retry', async ({ page }) => {
+    const errors = await openHarness(page)
+    await page.getByRole('button', { name: 'Observe live lead turn' }).click()
+    await page.getByRole('button', { name: 'Stop lead', exact: true }).click()
+    await page.getByRole('button', { name: 'Refuse lead cancel with conflict' }).click()
+
+    await expect(section(page).locator('p.dev-handoff__error[role="alert"]')).toHaveText(
+      'Lead turn changed Try the action again.'
+    )
+    await expect(page.getByLabel('Lead refreshes')).toHaveText('1')
+    await expect(
+      section(page).getByRole('button', { name: 'Check status', exact: true })
+    ).toHaveCount(0)
+    expectNoErrors(errors)
+  })
+})

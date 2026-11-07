@@ -112,6 +112,8 @@ export type DirectSessionHandoffControlsProps = Readonly<{
   busyAction?: HandoffActionKind
   /** The failed action's message, if any; the rows re-enable for an explicit retry. */
   actionError?: string
+  /** The failed action, when it may have been applied: a status check is offered before any retry. */
+  actionOutcomeUnknown?: HandoffActionKind
 }>
 
 function ControlRow(
@@ -490,9 +492,31 @@ export function DirectSessionHandoffControls(
         </For>
       </div>
       <Show when={props.actionError}>
-        <p class="dev-handoff__error" role="alert">
-          {props.actionError} Try the action again.
-        </p>
+        <Show
+          when={props.actionOutcomeUnknown}
+          fallback={
+            <p class="dev-handoff__error" role="alert">
+              {props.actionError} Try the action again.
+            </p>
+          }
+        >
+          <div class="dev-handoff__error" data-outcome="unknown">
+            <p role="alert">{props.actionError}</p>
+            <Show
+              when={
+                props.actionOutcomeUnknown === 'session_stop'
+                  ? props.onReconnect
+                  : (props.onRefreshLead ?? props.onReconnect)
+              }
+            >
+              {(check) => (
+                <Button type="button" variant="outline" size="sm" onClick={() => check()()}>
+                  Check status
+                </Button>
+              )}
+            </Show>
+          </div>
+        </Show>
       </Show>
       <Show when={props.view.draftPreserved}>
         <p class="dev-handoff__draft" role="status">

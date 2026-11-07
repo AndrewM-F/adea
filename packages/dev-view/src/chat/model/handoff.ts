@@ -997,6 +997,39 @@ export type HandoffActionState =
 
 export const initialHandoffActionState: HandoffActionState = { status: 'idle' }
 
+/**
+ * A coordination action whose request may have reached the host before the
+ * answer was lost: the effect may or may not have been applied. Hosts throw
+ * it (or classify their own errors through `isUnknownOutcome`) only for a
+ * failure after the effectful request left; a refusal before it left is an
+ * ordinary error. The surface then asks for a status check, never a blind
+ * "it failed, try again".
+ */
+export class HandoffOutcomeUnknownError extends Error {
+  constructor(message: string, options?: Readonly<{ cause?: unknown }>) {
+    super(message, options)
+    this.name = 'HandoffOutcomeUnknownError'
+  }
+}
+
+export function isHandoffOutcomeUnknown(error: unknown): boolean {
+  return error instanceof HandoffOutcomeUnknownError
+}
+
+const UNKNOWN_OUTCOME_SUBJECTS: Readonly<Record<HandoffActionKind, string>> = {
+  handoff_to_lead: 'The handoff request',
+  lead_stop: 'The lead stop',
+  session_stop: 'The session-run stop',
+}
+
+/**
+ * What the surface says after an unknown outcome: what may have happened and
+ * what to do first. The host's own message is kept as the cause.
+ */
+export function handoffUnknownOutcomeMessage(action: HandoffActionKind, cause: string): string {
+  return `${UNKNOWN_OUTCOME_SUBJECTS[action]} may have been applied before the connection was lost (${cause}). Check status before trying again.`
+}
+
 export type HandoffActionEvent =
   | Readonly<{ type: 'start'; action: HandoffActionKind }>
   | Readonly<{ type: 'succeed' }>

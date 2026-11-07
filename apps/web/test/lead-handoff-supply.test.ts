@@ -7,10 +7,16 @@ import type { LeadHandoffPort, LeadHandoffResolution } from '../src/lib/lead-han
 import {
   applyLeadTurnCancelReceipt,
   buildHandoffRequestBody,
+  confirmHandoffEffect,
   createOrderedScope,
+  isHandoffConflictError,
+  isUncertainTransportFailure,
   requestLeadHandoff,
   resolveLeadHandoffSupply,
+  sendHandoffEffect,
 } from '../src/lib/lead-handoff-supply'
+import { ApiClientError } from '@adea-ai/api-client'
+import { HandoffOutcomeUnknownError } from '@adea-ai/dev-view/chat/model'
 
 const LEAD = {
   id: '00000000-0000-4000-8000-0000000000b2',
@@ -610,5 +616,47 @@ describe('requestLeadHandoff', () => {
   test('the request body is fixed so retries stay byte-identical', () => {
     expect(buildHandoffRequestBody('session-1')).toBe(buildHandoffRequestBody('session-1'))
     expect(buildHandoffRequestBody('session-1')).toContain('session-1')
+  })
+})
+
+describe('handoff effect outcomes', () => {
+  test('only a lost connection or a gateway answer leaves the outcome unknown', () => {
+    expect(isUncertainTransportFailure(new TypeError('Failed to fetch'))).toBe(true)
+    expect(isUncertainTransportFailure(new DOMException('aborted', 'AbortError'))).toBe(true)
+    expect(isUncertainTransportFailure(new DOMException('slow', 'TimeoutError'))).toBe(true)
+    for (const status of [408, 502, 503, 504])
+      expect(isUncertainTransportFailure(new ApiClientError('x', status))).toBe(true)
+    for (const status of [400, 401, 403, 404, 409, 422, 500])
+      expect(isUncertainTransportFailure(new ApiClientError('x', status))).toBe(false)
+    expect(isUncertainTransportFailure(new Error('Lead admission returned another target'))).toBe(
+      false
+    )
+  })
+
+  test('a conflict is a 409 answer and nothing else', () => {
+    expect(isHandoffConflictError(new ApiClientError('changed', 409, 'turn_conflict'))).toBe(true)
+    expect(isHandoffConflictError(new ApiClientError('gone', 404))).toBe(false)
+    expect(isHandoffConflictError(new TypeError('Failed to fetch'))).toBe(false)
+  })
+
+  test('the effect turns a lost answer into an unknown outcome and keeps refusals as they are', async () => {
+    const lost = new TypeError('Failed to fetch')
+    const unknown = await sendHandoffEffect(() => Promise.reject(lost)).catch((error) => error)
+    expect(unknown).toBeInstanceOf(HandoffOutcomeUnknownError)
+    expect(unknown.message).toBe('Failed to fetch')
+    expect(unknown.cause).toBe(lost)
+    const refused = new ApiClientError('Forbidden', 403)
+    expect(await sendHandoffEffect(() => Promise.reject(refused)).catch((error) => error)).toBe(
+      refused
+    )
+    expect(await sendHandoffEffect(() => Promise.resolve(7))).toBe(7)
+  })
+
+  test('any failure confirming an accepted effect is an unknown outcome', async () => {
+    const error = await confirmHandoffEffect(() =>
+      Promise.reject(new ApiClientError('Not found', 404))
+    ).catch((caught) => caught)
+    expect(error).toBeInstanceOf(HandoffOutcomeUnknownError)
+    expect(error.message).toBe('its status could not be read: Not found')
   })
 })

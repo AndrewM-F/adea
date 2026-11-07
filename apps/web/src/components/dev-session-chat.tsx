@@ -14,10 +14,13 @@ import type {
 } from '@adea-ai/dev-view/chat'
 import {
   applyLeadTurnCancelReceipt,
+  confirmHandoffEffect,
   createOrderedScope,
+  isHandoffConflictError,
   leadTurnCanCancel,
   requestLeadHandoff,
   resolveLeadHandoffSupply,
+  sendHandoffEffect,
 } from '../lib/lead-handoff-supply'
 import { createLeadStatusPoll } from '../lib/lead-handoff-poll'
 import { subscribeThreadTitleStyle } from '@adea-ai/dev-view/chat/model/thread-title'
@@ -397,19 +400,23 @@ export function DevSessionChat(
     if (!lifecycle.isCurrent(request)) return
     if (!leadScope.isCurrent(epoch)) return
     if (conversation()?.runtimeSessionId !== sessionId) return
-    const confirmation = await requestLeadHandoff(props.client, {
-      workspaceId,
-      channelId,
-      runtimeSessionId: authority.runtimeSessionId,
-      taskId: authority.taskId,
-      expectedGeneration: authority.generation,
-    })
+    const confirmation = await sendHandoffEffect(() =>
+      requestLeadHandoff(props.client, {
+        workspaceId,
+        channelId,
+        runtimeSessionId: authority.runtimeSessionId,
+        taskId: authority.taskId,
+        expectedGeneration: authority.generation,
+      })
+    )
     if (!lifecycle.isCurrent(request)) return
     if (!leadScope.isCurrent(epoch)) return
     if (conversation()?.runtimeSessionId !== sessionId) return
     // The confirmation is used, not discarded: re-read the exact retained
     // intent so the surface binds to it rather than to a task-wide latest.
-    const status = await props.client.getLeadTurnStatus(workspaceId, confirmation.intentId)
+    const status = await confirmHandoffEffect(() =>
+      props.client.getLeadTurnStatus(workspaceId, confirmation.intentId)
+    )
     if (!lifecycle.isCurrent(request)) return
     if (!leadScope.isCurrent(epoch)) return
     if (conversation()?.runtimeSessionId !== sessionId) return
@@ -451,7 +458,9 @@ export function DevSessionChat(
     // The cancel is newer than any in-flight read: advance the epoch so a
     // late resolution cannot overwrite the receipt applied below.
     const epoch = leadScope.begin()
-    const response = await props.client.cancelLeadTurn(workspaceId, turn.intentId)
+    const response = await sendHandoffEffect(() =>
+      props.client.cancelLeadTurn(workspaceId, turn.intentId)
+    )
     if (!lifecycle.isCurrent(request)) return
     if (!leadScope.isCurrent(epoch)) return
     if (conversation()?.runtimeSessionId !== activeConversation.runtimeSessionId) return
@@ -662,6 +671,7 @@ export function DevSessionChat(
                 onLeadStop={leadSupply().turn ? cancelWorkspaceLead : undefined}
                 onRequestHandoff={requestWorkspaceHandoff}
                 onRefreshLead={() => resolveLeadSupply(true)}
+                isHandoffConflict={isHandoffConflictError}
                 readingPosition={props.modelHost.readingPosition(scope, active())}
                 onReadingPositionChange={(identity, position) => {
                   if (!lifecycle.isCurrent(request)) return

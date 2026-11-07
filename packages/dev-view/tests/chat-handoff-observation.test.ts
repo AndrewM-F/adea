@@ -8,7 +8,10 @@ import type { RuntimeSession, Scope } from '@adea-ai/types/dev-runtime'
 import {
   deriveDirectSessionHandoff,
   handoffActionReducer,
+  handoffUnknownOutcomeMessage,
+  HandoffOutcomeUnknownError,
   initialHandoffActionState,
+  isHandoffOutcomeUnknown,
   resolveLeadCoordination,
   runHandoffActionOnce,
   type DirectSessionHandoffInput,
@@ -431,6 +434,28 @@ describe('interrupted actions', () => {
     })
     expect(state.status).toBe('error')
     expect('outcomeUnknown' in state).toBe(false)
+  })
+
+  test('the typed unknown-outcome error is flagged by default and named per action', async () => {
+    let state: HandoffActionState = initialHandoffActionState
+    await runHandoffActionOnce({
+      current: () => state,
+      commit: (next) => {
+        state = next
+      },
+      action: 'lead_stop',
+      work: () => {
+        throw new HandoffOutcomeUnknownError('Failed to fetch')
+      },
+      isUnknownOutcome: isHandoffOutcomeUnknown,
+    })
+    expect(state).toMatchObject({ status: 'error', action: 'lead_stop', outcomeUnknown: true })
+    expect(isHandoffOutcomeUnknown(new Error('Failed to fetch'))).toBe(false)
+    expect(handoffUnknownOutcomeMessage('lead_stop', 'Failed to fetch')).toBe(
+      'The lead stop may have been applied before the connection was lost (Failed to fetch). Check status before trying again.'
+    )
+    expect(handoffUnknownOutcomeMessage('handoff_to_lead', 'x')).toMatch(/^The handoff request may/)
+    expect(handoffUnknownOutcomeMessage('session_stop', 'x')).toMatch(/^The session-run stop may/)
   })
 
   test('a second start while one is in flight is rejected without a second effect', async () => {

@@ -23,10 +23,13 @@ import {
 import type { HarnessRun, RuntimeEvent } from '@adea-ai/types/dev-runtime'
 import { resolveHandoffSessionAuthority } from '@adea-ai/dev-view/chat'
 import type { DevRuntimeService } from '@adea-ai/dev-view/platform'
+import { ApiClientError } from '@adea-ai/api-client'
 import {
   createOrderedScope,
+  isHandoffConflictError,
   requestLeadHandoff,
   resolveLeadHandoffSupply,
+  sendHandoffEffect,
   type LeadHandoffPort,
 } from '../../src/lib/lead-handoff-supply'
 
@@ -291,6 +294,7 @@ function Harness() {
     reject: (error: Error) => void
   }> = []
   const pendingLeadCancels: PendingLeadCancel[] = []
+  const [leadRefreshes, setLeadRefreshes] = createSignal(0)
   const pendingSessionCancels: PendingSessionCancel[] = []
 
   const active = createMemo(() => backend().sessions[activeId()]!)
@@ -479,13 +483,15 @@ function Harness() {
         observedGeneration: activeConversation.generation,
       }
     )
-    await requestLeadHandoff(port, {
-      workspaceId: SCOPE.workspaceId,
-      channelId,
-      runtimeSessionId: authority.runtimeSessionId,
-      taskId: authority.taskId,
-      expectedGeneration: authority.generation,
-    })
+    await sendHandoffEffect(() =>
+      requestLeadHandoff(port, {
+        workspaceId: SCOPE.workspaceId,
+        channelId,
+        runtimeSessionId: authority.runtimeSessionId,
+        taskId: authority.taskId,
+        expectedGeneration: authority.generation,
+      })
+    )
   }
 
   onMount(() => {
@@ -495,7 +501,7 @@ function Harness() {
   const cancelLeadTurn = async (): Promise<void> => {
     const current = supply().turn
     if (!current) return
-    await port.cancelLeadTurn(SCOPE.workspaceId, current.intentId)
+    await sendHandoffEffect(() => port.cancelLeadTurn(SCOPE.workspaceId, current.intentId))
   }
 
   const model = {
@@ -521,6 +527,26 @@ function Harness() {
         pendingSessionCancels.push({ resolve, reject, sessionId: runtimeSessionId })
       })
     },
+  }
+
+  // The cancel reaches the server and is applied, but its answer is lost on
+  // the way back: the surface must not call this a plain failure.
+  const dropLeadCancelAnswer = () => {
+    const pending = pendingLeadCancels.shift()
+    if (!pending) return
+    const entry = Object.entries(backend().turns).find(
+      ([, turn]) => turn.intentId === pending.intentId
+    )
+    updateBackend(
+      (previous) => ({
+        ...previous,
+        turns: entry
+          ? { ...previous.turns, [entry[0]]: { ...entry[1], state: 'cancelled' } }
+          : previous.turns,
+      }),
+      false
+    )
+    pending.reject(new TypeError('Failed to fetch'))
   }
 
   const resolveLeadCancel = () => {
@@ -697,6 +723,19 @@ function Harness() {
         <Button type="button" onClick={() => resolveLeadCancel()}>
           Resolve lead cancel
         </Button>
+        <Button type="button" onClick={() => dropLeadCancelAnswer()}>
+          Drop lead cancel answer
+        </Button>
+        <Button
+          type="button"
+          onClick={() =>
+            pendingLeadCancels
+              .shift()
+              ?.reject(new ApiClientError('Lead turn changed', 409, 'turn_conflict'))
+          }
+        >
+          Refuse lead cancel with conflict
+        </Button>
         <Button
           type="button"
           onClick={() => {
@@ -739,6 +778,12 @@ function Harness() {
           }}
         >
           Reject admission
+        </Button>
+        <Button
+          type="button"
+          onClick={() => pendingAdmissions.shift()?.reject(new TypeError('Failed to fetch'))}
+        >
+          Drop admission connection
         </Button>
         <Button
           type="button"
@@ -874,6 +919,7 @@ function Harness() {
         <output aria-label="Active draft">{active().draft}</output>
         <output aria-label="Active generation">{active().generation}</output>
         <output aria-label="Lead turn state">{supply().turn?.state ?? 'none'}</output>
+        <output aria-label="Lead refreshes">{leadRefreshes()}</output>
       </div>
       <ChatView
         conversation={active()}
@@ -890,7 +936,11 @@ function Harness() {
         }}
         onLeadStop={cancelLeadTurn}
         onRequestHandoff={requestHandoff}
-        onRefreshLead={() => void refreshSupply()}
+        onRefreshLead={() => {
+          setLeadRefreshes((count) => count + 1)
+          void refreshSupply()
+        }}
+        isHandoffConflict={isHandoffConflictError}
       />
     </main>
   )
