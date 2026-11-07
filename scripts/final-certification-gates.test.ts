@@ -104,6 +104,36 @@ describe('map validation', () => {
     expect(problems).toContain('adea#1 X1-02: package script no:such:script does not exist')
   })
 
+  test('checks a cross-repository row in CONTROL_PLANE_DIR, not in this repository', () => {
+    // scripts/final-certification-gates.mjs exists here, so resolving the
+    // Control Plane row against adea would pass a path the checkout lacks.
+    const row = {
+      id: 'X1-01',
+      requirement: 'r',
+      lane: 'offline',
+      requires: ['control-plane-checkout'],
+      command: [
+        'bash',
+        '-c',
+        'cd "$CONTROL_PLANE_DIR" && bun scripts/final-certification-gates.mjs',
+      ],
+    }
+    const previous = process.env.CONTROL_PLANE_DIR
+    const checkout = mkdtempSync(join(tmpdir(), 'cp-checkout-'))
+    try {
+      delete process.env.CONTROL_PLANE_DIR
+      expect(checkMap(tinyMap([row]), root)).toEqual([])
+      process.env.CONTROL_PLANE_DIR = checkout
+      expect(checkMap(tinyMap([row]), root)).toContain(
+        'adea#1 X1-01: scripts/final-certification-gates.mjs does not exist in CONTROL_PLANE_DIR'
+      )
+    } finally {
+      rmSync(checkout, { recursive: true, force: true })
+      if (previous === undefined) delete process.env.CONTROL_PLANE_DIR
+      else process.env.CONTROL_PLANE_DIR = previous
+    }
+  })
+
   test('refuses a live row without an exact command or prerequisites', () => {
     const problems = checkMap(tinyMap([{ id: 'X1-L1', requirement: 'r', lane: 'live' }]), root)
     expect(problems).toContain('adea#1 X1-L1: live row needs the exact command to run')

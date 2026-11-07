@@ -155,7 +155,7 @@
           "command": [
             "bash",
             "-c",
-            "cd \"$CONTROL_PLANE_DIR\" && bun scripts/final-certification-gates.mjs run --gate 74"
+            "cd \"$CONTROL_PLANE_DIR\" && bun scripts/final-certification-gates.ts run --gate 74"
           ]
         },
         {

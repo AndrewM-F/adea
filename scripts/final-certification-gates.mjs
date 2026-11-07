@@ -130,7 +130,21 @@ export function checkMap(map, root) {
           continue
         }
         // A row may run from a package directory (`cwd`, relative to the
-        // root); its paths and package scripts are checked there.
+        // root); its paths and package scripts are checked there. A
+        // cross-repository row runs inside CONTROL_PLANE_DIR, so its paths are
+        // checked in that checkout, and only when one is named: resolving
+        // them against this repository would pass on a same-named adea file.
+        const crossRepository = (row.requires ?? []).includes('control-plane-checkout')
+        if (crossRepository) {
+          const checkout = process.env.CONTROL_PLANE_DIR
+          if (typeof checkout === 'string' && existsSync(checkout)) {
+            for (const path of namedPaths(row.command)) {
+              if (!existsSync(join(checkout, path)))
+                problems.push(`${where}: ${path} does not exist in CONTROL_PLANE_DIR`)
+            }
+          }
+          continue
+        }
         const directory = join(root, row.cwd ?? '.')
         if (row.cwd !== undefined && !existsSync(directory)) {
           problems.push(`${where}: cwd ${row.cwd} does not exist`)
