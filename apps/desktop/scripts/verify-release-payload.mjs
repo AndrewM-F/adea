@@ -3,12 +3,31 @@
 // the installer, its embedded archive and the installed version; this checks
 // what only Adea knows the bundle must carry.
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { simPayloadOffenders } from '../../../scripts/check-desktop-sim-payload.mjs'
 import { assertReleaseTarget } from './verify-release-target.mjs'
 
 const PLATFORMS = ['macos-arm64', 'windows-x64', 'linux-x64']
+
+// The CEF render-process helpers (#1834). Stock Electrobun 2.0.5 helpers install
+// its native bridges in every frame, so a cross-origin iframe such as the hosted
+// Agent Sim could reach the internal RPC. The framework's build hook
+// (shell/scripts/secure-windows-build.ts) swaps them for the main-frame-only
+// build before signing; this gate refuses an archive that still ships the stock
+// bytes. The digests are the framework's pins (`stockHelperSha256` in
+// @adea-ai/app-framework/dist/native/cef-helper.js; a test keeps them equal).
+// macOS signs the helpers after the hook, so their file digest never equals the
+// stock pin there; the installed-app frame probe covers macOS
+// (scripts/installed_app_frame_bridge_probe.py).
+export const STOCK_CEF_HELPER_SHA256 = Object.freeze({
+  'linux-x64': 'e12d251e2aef2ebc950507075a51239726b4dcd807af4812b4ea762a69ef7ccd',
+  'windows-x64': '327e27822d813926bd03dba3caf1e12416981d4c6b973ba9f7cfd90b573e5a1b',
+})
+/** The framework's helper names: `<name> Helper`, its role variants, `.exe` on Windows. */
+const CEF_HELPER = /(?:^|\/)[^/]+ Helper(?: \((?:GPU|Renderer|Plugin|Alerts)\))?(?:\.exe)?$/
+const CEF_RUNTIME = { 'linux-x64': '/libcef.so', 'windows-x64': '/libcef.dll' }
 
 // Git for Windows supplies GNU tar, which otherwise treats a D: path as a remote host.
 const tarEnv =
@@ -17,11 +36,11 @@ const tarEnv =
     ? { ...process.env, TAR_OPTIONS: '--force-local' }
     : process.env
 
-function tar(args) {
+function tar(args, encoding = 'utf8') {
   const result = spawnSync('tar', ['--zstd', ...args], {
     env: tarEnv,
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
+    encoding,
+    maxBuffer: 512 * 1024 * 1024,
     timeout: 120_000,
   })
   if (result.error || result.status !== 0)
@@ -29,8 +48,32 @@ function tar(args) {
   return result.stdout
 }
 
-/** Throws unless `archive` is a release-built Adea app with every bundled component. */
-export function verifyReleasePayload(platform, archive) {
+/** Throws when the Linux or Windows archive lacks CEF helpers or ships a stock one. */
+function assertMainFrameOnlyHelpers(platform, archive, entries, stock) {
+  if (!stock) return 0
+  if (!entries.some((entry) => entry.endsWith(CEF_RUNTIME[platform])))
+    throw new Error(
+      `The app archive is missing the bundled CEF runtime (${CEF_RUNTIME[platform].slice(1)})`
+    )
+  const helpers = entries.filter((entry) => CEF_HELPER.test(entry))
+  if (!helpers.length) throw new Error('The app archive is missing the CEF helpers')
+  for (const helper of helpers) {
+    const digest = createHash('sha256')
+      .update(tar(['-xOf', archive, helper], 'buffer'))
+      .digest('hex')
+    if (digest === stock)
+      throw new Error(
+        `The app archive ships the stock CEF helper ${helper.replace(/^\.\//, '')}, which exposes the native bridges to every frame`
+      )
+  }
+  return helpers.length
+}
+
+/**
+ * Throws unless `archive` is a release-built Adea app with every bundled component.
+ * `stockCefHelperSha256` replaces the pinned stock helper digest (tests only).
+ */
+export function verifyReleasePayload(platform, archive, options = {}) {
   if (!PLATFORMS.includes(platform)) throw new Error('Unsupported release platform')
   const mac = platform === 'macos-arm64'
   const resources = mac ? 'Adea.app/Contents/Resources' : 'Adea/Resources'
@@ -60,10 +103,9 @@ export function verifyReleasePayload(platform, archive) {
         ]
       : []),
   ]
-  const paths = tar(['-tf', archive])
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((path) => path.replace(/^\.\//, ''))
+  // Entry names as stored (to extract by) and without a leading `./` (to match).
+  const entries = tar(['-tf', archive]).split(/\r?\n/).filter(Boolean)
+  const paths = entries.map((path) => path.replace(/^\.\//, ''))
   const listing = new Set(paths)
   const missing = required.filter((path) => !listing.has(path))
   // The managed agent installs from the bundled pinned archive; without it a
@@ -72,13 +114,19 @@ export function verifyReleasePayload(platform, archive) {
   if (!paths.some((path) => path.startsWith(managedPi) && path.endsWith('.archive')))
     missing.push(`${managedPi}*.archive`)
   if (missing.length) throw new Error(`The app archive is missing ${missing.join(', ')}`)
+  const cefHelpers = assertMainFrameOnlyHelpers(
+    platform,
+    archive,
+    entries,
+    options.stockCefHelperSha256 ?? STOCK_CEF_HELPER_SHA256[platform]
+  )
   const offenders = simPayloadOffenders(paths)
   if (offenders.length) throw new Error(`Desktop contains Sim payload: ${offenders.join(', ')}`)
   // A locally built or hosted-dev client would talk to the wrong cloud.
   const target = assertReleaseTarget(
     tar(['-xOf', archive, `${resources}/app/client/adea-desktop-target.json`])
   )
-  return { files: listing.size, cloudOrigin: target.cloudOrigin }
+  return { files: listing.size, cloudOrigin: target.cloudOrigin, cefHelpers }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

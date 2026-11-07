@@ -1,14 +1,22 @@
 // Adea's contents gate for the staged app archive (`release:inspect` in the
 // shared release-assets workflow): every bundled component, no Agent Sim
-// payload, and a client built for the release cloud origin.
+// payload, a client built for the release cloud origin, and on Linux and
+// Windows no stock CEF helper (#1834).
 import { describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { verifyReleasePayload } from '../apps/desktop/scripts/verify-release-payload.mjs'
+import { dirname, join, resolve } from 'node:path'
+import {
+  STOCK_CEF_HELPER_SHA256,
+  verifyReleasePayload,
+} from '../apps/desktop/scripts/verify-release-payload.mjs'
 
 const RELEASE = '{"mode":"release","cloudOrigin":"https://octy.ink"}'
+const PATCHED_HELPER = 'main-frame-only helper'
+const STOCK_HELPER = 'stock helper'
+const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 const LOCAL = '{"mode":"local","cloudOrigin":"http://localhost:3000"}'
 const HOSTED_DEV = '{"mode":"hosted-dev","cloudOrigin":"https://octy.ink"}'
 
@@ -17,7 +25,13 @@ type Platform = 'macos-arm64' | 'linux-x64' | 'windows-x64'
 function archive(
   directory: string,
   platform: Platform,
-  options: { target?: string | null; omit?: string; extra?: string } = {}
+  options: {
+    target?: string | null
+    omit?: string
+    omitPaths?: string[]
+    extra?: string
+    replace?: Record<string, string>
+  } = {}
 ) {
   const mac = platform === 'macos-arm64'
   const windows = platform === 'windows-x64'
@@ -36,6 +50,13 @@ function archive(
     [`${resources}/app/update-helper.js`]: '//',
     [`${resources}/app/managed-pi/managed-pi-0.1.42.archive`]: 'pi',
     ...(mac
+      ? {}
+      : {
+          [`bin/${windows ? 'libcef.dll' : 'libcef.so'}`]: 'cef',
+          [`bin/bun Helper${windows ? '.exe' : ''}`]: PATCHED_HELPER,
+          [`bin/bun Helper (Renderer)${windows ? '.exe' : ''}`]: PATCHED_HELPER,
+        }),
+    ...(mac
       ? {
           'Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework':
             'cef',
@@ -46,7 +67,9 @@ function archive(
   const target = options.target === undefined ? RELEASE : options.target
   if (target !== null) files[`${resources}/app/client/adea-desktop-target.json`] = target
   if (options.omit) delete files[`${resources}/${options.omit}`]
+  for (const path of options.omitPaths ?? []) delete files[path]
   if (options.extra) files[options.extra] = 'x'
+  if (options.replace) Object.assign(files, options.replace)
   const stage = join(directory, 'stage', top)
   for (const [path, content] of Object.entries(files)) {
     mkdirSync(dirname(join(stage, path)), { recursive: true })
@@ -119,6 +142,62 @@ describe('verifyReleasePayload', () => {
     withArchive('linux-x64', { extra: 'Resources/app/client/assets/agent-sim/engine.js' }, (path) =>
       expect(() => verifyReleasePayload('linux-x64', path)).toThrow('Sim payload')
     )
+  })
+
+  for (const platform of ['linux-x64', 'windows-x64'] as const) {
+    const exe = platform === 'windows-x64' ? '.exe' : ''
+    const stockCefHelperSha256 = sha256(STOCK_HELPER)
+
+    test(`passes ${platform} CEF helpers that are not the stock build (#1834)`, () => {
+      const result = withArchive(platform, {}, (path) =>
+        verifyReleasePayload(platform, path, { stockCefHelperSha256 })
+      )
+      expect(result.cefHelpers).toBe(2)
+    })
+
+    test(`rejects a ${platform} archive that still ships a stock CEF helper (#1834)`, () => {
+      withArchive(
+        platform,
+        { replace: { [`bin/bun Helper (Renderer)${exe}`]: STOCK_HELPER } },
+        (path) =>
+          expect(() => verifyReleasePayload(platform, path, { stockCefHelperSha256 })).toThrow(
+            'stock CEF helper Adea/bin/bun Helper (Renderer)'
+          )
+      )
+    })
+
+    test(`rejects a ${platform} archive without CEF or its helpers`, () => {
+      withArchive(platform, { omitPaths: [`bin/libcef.${exe ? 'dll' : 'so'}`] }, (path) =>
+        expect(() => verifyReleasePayload(platform, path)).toThrow('bundled CEF runtime')
+      )
+      withArchive(
+        platform,
+        { omitPaths: [`bin/bun Helper${exe}`, `bin/bun Helper (Renderer)${exe}`] },
+        (path) => expect(() => verifyReleasePayload(platform, path)).toThrow('CEF helpers')
+      )
+    })
+  }
+
+  test('pins the same stock CEF helper digests as the framework build hook', () => {
+    // The framework replaces exactly these stock bytes before signing; if it
+    // repins them, this gate must follow.
+    // The build hook's module sits beside the helper module that holds the pins.
+    const buildHook = Bun.resolveSync(
+      '@adea-ai/app-framework/desktop-build-hook',
+      resolve(import.meta.dir, '../apps/desktop')
+    )
+    const hook = readFileSync(join(dirname(buildHook), 'cef-helper.js'), 'utf8')
+    const pins = Object.fromEntries(
+      [
+        ...hook.matchAll(
+          /"(linux-x64|win-x64|macos-arm64)": \{[^}]*stockHelperSha256: "([0-9a-f]{64})"/g
+        ),
+      ].map((match) => [match[1], match[2]])
+    )
+    expect(STOCK_CEF_HELPER_SHA256).toEqual({
+      'linux-x64': pins['linux-x64'],
+      'windows-x64': pins['win-x64'],
+    })
   })
 
   test('rejects an unknown platform', () => {

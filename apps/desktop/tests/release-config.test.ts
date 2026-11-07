@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { discoveryPolicies, parseReleaseConfig } from '@adea-ai/app-framework/release-config'
 import { desktopWorkspaceFailureMessage } from '../../web/src/lib/desktop-workspace-session'
+import desktopPackage from '../package.json'
 import releaseConfig from '../release-config.json'
 import shellConfig from '../shell/electrobun.config'
 import { MANAGED_PI_PINNED_ARCHIVE_URL } from '../shell/src/dev-runtime/harness/managed-pi-driver'
@@ -32,6 +33,24 @@ test('builds the CEF renderer the release workflow qualifies on every platform',
     expect(platform.bundleCEF).toBe(true)
     expect(platform.defaultRenderer).toBe('cef')
   }
+})
+
+test('runs the framework build hook that ships main-frame-only CEF helpers (#1834)', () => {
+  // Stock Electrobun 2.0.5 CEF helpers install the native bridges in every
+  // frame, including the cross-origin hosted Agent Sim iframe. The framework's
+  // desktop-build-hook swaps them for the main-frame-only build before signing
+  // (framework >= 0.23.0); release:inspect then refuses stock Linux and Windows
+  // helpers (scripts/verify-release-payload.mjs).
+  expect(shellConfig.scripts.postBuild).toBe('scripts/secure-windows-build.ts')
+  const hook = readFileSync(
+    resolve(root, 'apps/desktop/shell/scripts/secure-windows-build.ts'),
+    'utf8'
+  )
+  expect(hook).toContain("export { default } from '@adea-ai/app-framework/desktop-build-hook'")
+  const [major, minor] = desktopPackage.dependencies['@adea-ai/app-framework']
+    .split('.')
+    .map(Number)
+  expect(major! > 0 || minor! >= 23).toBeTrue()
 })
 
 test('grants the framework assets workflow every permission its jobs request', () => {
