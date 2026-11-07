@@ -106,6 +106,10 @@ test('drift between the mirror and the Control Plane contract fails here', () =>
   const unknownDiagnostic = clone()
   unknownDiagnostic.diagnostics = ['SOMETHING_NEW']
 
+  // v1.2 denial-only codes come back as a 422, never inside a resolution.
+  const denialAsDiagnostic = clone()
+  denialAsDiagnostic.diagnostics = ['SANDBOX_PIN_MISMATCH']
+
   const missingDelegationIdentity = clone()
   delete (
     (missingDelegationIdentity.resolution as Record<string, unknown>).delegation as Record<
@@ -127,6 +131,7 @@ test('drift between the mirror and the Control Plane contract fails here', () =>
     ['a runtime without its host', missingHost],
     ['a resolution without its mode', missingMode],
     ['a diagnostic the contract does not name', unknownDiagnostic],
+    ['a denial-only code inside a resolution', denialAsDiagnostic],
     ['a delegation without its identity', missingDelegationIdentity],
   ] as const) {
     expect(() => decodeDecisionLayerResolution(drifted), label).toThrow(DecisionLayerProtocolError)

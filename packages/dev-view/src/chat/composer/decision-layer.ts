@@ -129,6 +129,27 @@ export function isDecisionResolutionDiagnostic(
   return (DECISION_RESOLUTION_DIAGNOSTICS as readonly unknown[]).includes(value)
 }
 
+/**
+ * Fail-closed denial codes (contract v1.2) the Control Plane returns only as a
+ * 422 from /v1/decisions/resolve, never inside a resolution's `diagnostics`.
+ * Kept apart so a response carrying one is still rejected as malformed.
+ */
+export const DECISION_RESOLUTION_DENIAL_ONLY_CODES = Object.freeze([
+  'REQUIRED_CAPABILITY_NOT_RESOLVED',
+  'SANDBOX_PIN_MISMATCH',
+] as const)
+
+export type DecisionResolutionDenial =
+  | DecisionResolutionDiagnostic
+  | (typeof DECISION_RESOLUTION_DENIAL_ONLY_CODES)[number]
+
+export function isDecisionResolutionDenial(value: unknown): value is DecisionResolutionDenial {
+  return (
+    isDecisionResolutionDiagnostic(value) ||
+    (DECISION_RESOLUTION_DENIAL_ONLY_CODES as readonly unknown[]).includes(value)
+  )
+}
+
 export type ResolvedOutput = Readonly<{
   source: ResolutionSource
   value: unknown
@@ -170,7 +191,7 @@ export type DecisionLayerFailure = Readonly<{
   status: DecisionLayerStatus
   action: 'sign_in' | 'retry'
   message: string
-  diagnostics?: readonly DecisionResolutionDiagnostic[]
+  diagnostics?: readonly DecisionResolutionDenial[]
 }>
 
 export type DecisionLayerOutcome =
@@ -188,9 +209,9 @@ export class DecisionLayerProtocolError extends Error {
 
 /** The Control Plane denied the request with one typed diagnostic. */
 export class DecisionLayerDeniedError extends Error {
-  readonly diagnostic: DecisionResolutionDiagnostic
+  readonly diagnostic: DecisionResolutionDenial
 
-  constructor(diagnostic: DecisionResolutionDiagnostic) {
+  constructor(diagnostic: DecisionResolutionDenial) {
     super(`The Control Plane denied the launch decision: ${diagnostic}.`)
     this.name = 'DecisionLayerDeniedError'
     this.diagnostic = diagnostic
@@ -391,7 +412,7 @@ export function createControlPlaneDecisionLayerClient(options: {
         typeof body === 'object' && body !== null
           ? (body as { error?: { code?: unknown } }).error?.code
           : undefined
-      if (status === 422 && isDecisionResolutionDiagnostic(code))
+      if (status === 422 && isDecisionResolutionDenial(code))
         throw new DecisionLayerDeniedError(code)
       if (status === 401)
         throw new DecisionLayerUnavailableError('auth_required', 'Sign in to the Control Plane.')

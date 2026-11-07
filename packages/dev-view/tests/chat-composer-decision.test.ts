@@ -174,6 +174,10 @@ describe('chat decision-layer consumer', () => {
     await expect(
       client(422, { error: { code: 'DELEGATION_BEYOND_POLICY' } }).resolve(request)
     ).rejects.toBeInstanceOf(DecisionLayerDeniedError)
+    for (const code of ['REQUIRED_CAPABILITY_NOT_RESOLVED', 'SANDBOX_PIN_MISMATCH'])
+      await expect(
+        resolveDecisionLayer(client(422, { error: { class: 'validation', code } }), request)
+      ).resolves.toMatchObject({ kind: 'failure', action: 'retry', diagnostics: [code] })
     await expect(resolveDecisionLayer(client(401, {}), request)).resolves.toMatchObject({
       kind: 'failure',
       status: 'auth_required',
