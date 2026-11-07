@@ -55,6 +55,7 @@ import {
 } from './addressed-turn-model'
 import { ConversationAvatar } from './conversation-avatar'
 import type { GroupAudienceContext, GroupRosterSaveRequest } from './group-audience'
+import { GroupLeadTurnRun } from './group-lead-turn-run'
 
 // The manage dialog loads from the module that holds every group dialog, only once someone opens it.
 const GroupManageDialog = lazy(() =>
@@ -141,6 +142,12 @@ export type GroupAddressing = Readonly<{
   turns: Accessor<readonly ApiAddressedTurn[]>
   agentAvatar: (agentId: string) => string | undefined
   audience: Accessor<string>
+  /** What the addresser's own admitted turn runs against: the same client and scope as a 1:1 lead. */
+  leadTurnHost: Readonly<{
+    client: AgentHqApiClient
+    workspaceId: string
+    channelId: Accessor<string>
+  }>
 }>
 
 /** Renders nothing. Runs the group's queries and hands the surface one `GroupAddressing`. */
@@ -276,6 +283,15 @@ export function GroupAddressingController(props: {
     },
     agentAvatar: (agentId) => context().agents.get(agentId)?.avatarRef,
     audience: () => audienceLabel(props.channel.visibility),
+    leadTurnHost: {
+      get client() {
+        return props.client
+      },
+      get workspaceId() {
+        return props.workspaceId
+      },
+      channelId: () => props.channel.id,
+    },
     cancel: async (turnId) => {
       setCancelState(turnId, { status: 'pending', text: null })
       try {
@@ -564,6 +580,9 @@ function TurnRow(props: {
   const canCancel = () =>
     isLiveAddressedTurn(props.turn) &&
     props.addressing.currentUserId() === props.turn.addresserUserId
+  // Only the addresser holds the intent (the server sends it to nobody else), and only a live turn runs.
+  const ownLeadIntent = () =>
+    canCancel() && props.turn.dispatched ? props.turn.leadTurnIntentId : null
   return (
     <li class="flex flex-col gap-0.5" data-addressed-turn={props.turn.state}>
       <span class="flex flex-wrap items-center gap-2">
@@ -649,6 +668,19 @@ function TurnRow(props: {
           <Text variant="caption" tone="muted" role="status">
             {text()}
           </Text>
+        )}
+      </Show>
+      <Show when={ownLeadIntent()} keyed>
+        {(intentId) => (
+          <GroupLeadTurnRun
+            client={props.addressing.leadTurnHost.client}
+            workspaceId={props.addressing.leadTurnHost.workspaceId}
+            channelId={props.addressing.leadTurnHost.channelId()}
+            audienceEpoch={props.addressing.audienceEpoch()}
+            intentId={intentId}
+            agentLabel={agent().label}
+            onTimelineChange={props.addressing.refresh}
+          />
         )}
       </Show>
       <Show when={props.requestStatus === 'pending' && delivery()?.failure?.text}>

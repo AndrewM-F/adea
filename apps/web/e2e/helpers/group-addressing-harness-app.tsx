@@ -68,6 +68,12 @@ type Harness = {
   releaseAddress: () => void
   humanMessage: (text: string) => void
   turns: () => ApiAddressedTurn[]
+  /** The admitted lead turn's machine is offline, so its prepare waits queued for that machine. */
+  machineOffline: (value: boolean) => void
+  /** Another member addressed this turn: the server then sends this reader no lead intent. */
+  addressedByOtherMember: (turnId: string) => void
+  /** Lead-turn status reads, by intent id. */
+  leadStatusReads: () => readonly string[]
 }
 declare global {
   interface Window {
@@ -98,6 +104,8 @@ function build() {
   let replayFails = false
   let turnsHidden = false
   let readerRevoked = false
+  let offline = false
+  const leadStatusReads: string[] = []
   let addressGate: { promise: Promise<void>; release: () => void } | undefined
   const stamp = () => new Date(Date.now() + tick++).toISOString()
   const message = (sender: OpenedMessage['sender'], bodyText: string): OpenedMessage => {
@@ -165,6 +173,30 @@ function build() {
           { displayName: 'Dana', role: 'member', userId: 'user-2' },
         ],
       })
+    const leadTurn = path.match(/\/lead-turns\/([^/]+)$/)
+    if (leadTurn && request.method === 'GET') {
+      const intentId = decodeURIComponent(leadTurn[1]!)
+      leadStatusReads.push(intentId)
+      const turn = turns.find((entry) => entry.leadTurnIntentId === intentId)
+      if (!turn) return json({ code: 'not_found', message: 'Lead turn unavailable' }, 404)
+      return json({
+        leadTurn: {
+          availability: 'available',
+          intentId,
+          messageId: turn.triggerMessageId,
+          schemaVersion: 'adea-lead-turn/v1',
+          state: 'blocked',
+        },
+        ...(offline
+          ? {
+              machineQueue: {
+                expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+                state: 'queued',
+              },
+            }
+          : {}),
+      })
+    }
     const cancel = path.match(/\/turns\/([^/]+)\/cancel$/)
     if (cancel) {
       calls.cancel += 1
@@ -363,6 +395,19 @@ function build() {
       supersedeLive()
     },
     turns: () => turns,
+    machineOffline: (value) => {
+      offline = value
+    },
+    addressedByOtherMember: (turnId) => {
+      const turn = turns.find(({ id }) => id === turnId)
+      if (turn)
+        Object.assign(turn, {
+          addresserUserId: 'user-2',
+          leadTurnIntentId: null,
+          updatedAt: stamp(),
+        })
+    },
+    leadStatusReads: () => leadStatusReads,
   }
   window.addressingHarness = harness
   return client

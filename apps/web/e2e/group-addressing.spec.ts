@@ -319,3 +319,38 @@ test('an address response that lands after access was denied restores nothing', 
   await expect(addressed(page)).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Cancel turn for/ })).toHaveCount(0)
 })
+
+test('the addresser runs their admitted group turn from its own intent, and an offline machine keeps it queued there', async ({
+  page,
+}) => {
+  await open(page)
+  await page.evaluate(() => window.addressingHarness.machineOffline(true))
+  await aria(page).click()
+  await send(page, 'Please run the release checklist')
+  await expect(addressed(page)).toContainText('Dispatched')
+  const run = addressed(page).getByRole('region', { name: 'Your turn for Aria · Acme' })
+  await expect(run).toBeVisible()
+  // The controls read this turn's own intent, never the group's latest turn.
+  await expect
+    .poll(() => page.evaluate(() => window.addressingHarness.leadStatusReads()))
+    .toContain('intent-1')
+  await expect(run).toContainText('is offline. This turn is queued for it')
+  await expect(run).toContainText('Nothing runs on another machine.')
+})
+
+test('a turn another member addressed shows its state without run controls', async ({ page }) => {
+  await open(page)
+  await aria(page).click()
+  await send(page, 'Dana asked for this one')
+  await expect(addressed(page)).toContainText('Dispatched')
+  await page.evaluate(() => {
+    const [turn] = window.addressingHarness.turns()
+    window.addressingHarness.addressedByOtherMember(turn!.id)
+  })
+  // The live replay refetches every 3 seconds and folds in the server's attribution.
+  await expect(page.getByRole('region', { name: /^Your turn for/ })).toHaveCount(0, {
+    timeout: 10_000,
+  })
+  await expect(addressed(page)).toContainText('Dispatched')
+  await expect(addressed(page).getByRole('button', { name: /^Cancel turn/ })).toHaveCount(0)
+})

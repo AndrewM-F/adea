@@ -151,7 +151,8 @@ export function turnPresentation(turn: ApiAddressedTurn): TurnPresentation {
           }
     case 'dispatching':
       return {
-        detail: 'Sent to the runtime. The answer appears in the conversation when it is published.',
+        detail:
+          'Admitted for this Agent’s machine. The member who addressed it runs it there; while that machine is offline it waits, and it never runs anywhere else. The answer appears in the conversation when it is published.',
         label: 'Dispatched',
         live: true,
         tone: 'pending',
