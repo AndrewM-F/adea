@@ -56,6 +56,7 @@ import {
   type DesktopFirstRunWorktree,
 } from '../lib/desktop-first-run-chat'
 import { readCostLatencyPreference } from '@adea-ai/workspace-ui/cost-latency-preference'
+import { leadChildCancelMessage } from '@adea-ai/workspace-ui/lead-child-jobs-state'
 import {
   launchSelectionMemory,
   rememberLaunchEffort,
@@ -257,6 +258,43 @@ export function DevSessionChat(
     },
     lifecycle
   )
+
+  // Cancel job on one child (#1177): the same lead-turn child cancel command the Agent view's
+  // child-job rows send. Only that child stops; the lead and its other jobs keep running. The
+  // control plane decides, and the children read is re-read straight after so the row shows it.
+  const [childCancelPending, setChildCancelPending] = createSignal<readonly string[]>([])
+  const [childCancelNotice, setChildCancelNotice] = createSignal<string>()
+  createEffect(() => {
+    void conversation()?.runtimeSessionId
+    void leadSupply().turn?.intentId
+    setChildCancelPending([])
+    setChildCancelNotice(undefined)
+  })
+  const cancelChild = async (delegationId: string, role: string): Promise<void> => {
+    const active = conversation()
+    const turn = leadSupply().turn
+    if (!active || !turn || childCancelPending().includes(delegationId)) return
+    const request = lifecycle.current()
+    const intentId = turn.intentId
+    const current = () => lifecycle.isCurrent(request) && leadSupply().turn?.intentId === intentId
+    setChildCancelPending([...childCancelPending(), delegationId])
+    setChildCancelNotice(undefined)
+    try {
+      const response = await props.client.cancelLeadTurnChild(
+        active.scope.workspaceId,
+        intentId,
+        delegationId
+      )
+      if (current()) setChildCancelNotice(leadChildCancelMessage(role, response.childCancel))
+    } catch {
+      if (current()) setChildCancelNotice(leadChildCancelMessage(role, 'request_failed'))
+    } finally {
+      if (current()) {
+        setChildCancelPending(childCancelPending().filter((id) => id !== delegationId))
+        childObservations.refresh()
+      }
+    }
+  }
 
   // The product read is an affordance check only. The host independently
   // rechecks authority and the current owner when the person opens the child.
@@ -618,6 +656,9 @@ export function DevSessionChat(
                 onOpenChild={leadSupply().turn ? openChild : undefined}
                 childOpening={remoteOpening()}
                 openableChildIds={openableChildIds()}
+                onCancelChild={leadSupply().turn ? cancelChild : undefined}
+                childCancelPending={childCancelPending()}
+                childCancelNotice={childCancelNotice()}
                 onLeadStop={leadSupply().turn ? cancelWorkspaceLead : undefined}
                 onRequestHandoff={requestWorkspaceHandoff}
                 onRefreshLead={() => resolveLeadSupply(true)}

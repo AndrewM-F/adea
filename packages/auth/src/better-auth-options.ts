@@ -1,4 +1,5 @@
 import type { BetterAuthOptions } from 'better-auth'
+import { APIError } from 'better-auth/api'
 
 import type { BetterAuthConfig } from './config'
 import type { AuthDelivery } from './delivery'
@@ -9,10 +10,27 @@ import type { AuthDelivery } from './delivery'
  * runtime expects, so both build their options here.
  */
 export type BetterAuthOptionSources = Readonly<{
+  /**
+   * Takes back the application side of an account before Better Auth deletes its user, sessions
+   * and credentials. Omitted, account deletion stays switched off and `/delete-user` answers 404.
+   */
+  accountDeletion?: AccountDeletionHook
   config: BetterAuthConfig
   database: NonNullable<BetterAuthOptions['database']>
   delivery: AuthDelivery
 }>
+
+/** Why the application refused to delete an account. Nothing has been changed. */
+export type AccountDeletionRefusalNotice = Readonly<{ code: string; message: string }>
+
+/**
+ * Runs before Better Auth deletes the account, with the Better Auth user id (the `better-auth`
+ * identity subject). It either finishes the application side and returns null, or refuses without
+ * changing anything; a refusal stops the deletion with HTTP 409.
+ */
+export type AccountDeletionHook = (
+  account: Readonly<{ subject: string }>
+) => Promise<AccountDeletionRefusalNotice | null>
 
 /**
  * The Better Auth options for the self-hosted service. Kept free of any
@@ -26,6 +44,7 @@ export type BetterAuthOptionSources = Readonly<{
  * configuration.
  */
 export function createBetterAuthOptions({
+  accountDeletion,
   config,
   database,
   delivery,
@@ -55,6 +74,9 @@ export function createBetterAuthOptions({
 
   return {
     advanced: {
+      // Better Auth skips its origin and callback-URL checks when NODE_ENV is `test`. Pin
+      // them on so the tests exercise the same checks production runs.
+      disableOriginCheck: false,
       defaultCookieAttributes: {
         httpOnly: true,
         sameSite: 'lax',
@@ -94,5 +116,20 @@ export function createBetterAuthOptions({
     // Better Auth only understands HTTP(S) origins. The custom `adea://`
     // callback stays owned by the desktop broker and is validated separately.
     trustedOrigins: config.trustedOrigins.filter((origin) => origin.startsWith('http')),
+    ...(accountDeletion
+      ? {
+          user: {
+            deleteUser: {
+              // The request path requires the account password on every delete (see
+              // handleBetterAuthRequest), so a stolen or idle session alone cannot delete.
+              enabled: true,
+              beforeDelete: async (user: { id: string }) => {
+                const refusal = await accountDeletion({ subject: user.id })
+                if (refusal) throw new APIError('CONFLICT', refusal)
+              },
+            },
+          },
+        }
+      : {}),
   }
 }

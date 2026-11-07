@@ -5,9 +5,10 @@
 // `deriveDirectSessionHandoff` view built from observed canonical lead-turn
 // facts plus register run facts. Stopping the LEAD runs only the
 // caller-supplied canonical lead-turn cancel handler; stopping the SESSION
-// run is a separate control on the bound harness run; job and descendant
-// cancellation stay disabled with the missing Control Plane J2/J4 contract
-// named; session-side handoff/return have no authorized path and fail
+// run is a separate control on the bound harness run; each reported child
+// job has its own Cancel job, sent by the host through the same lead-turn
+// child cancel command as the Agent view's child-job rows; descendant
+// cancellation stays disabled with the missing contract named; session-side handoff/return have no authorized path and fail
 // closed with the integration gap. All copy uses shared primitives so
 // keyboard, focus, screen-reader, zoom, and reduced-motion behavior comes
 // from the design system, not local markup.
@@ -93,6 +94,15 @@ export type DirectSessionHandoffControlsProps = Readonly<{
   onOpenChild?: (delegationId: string) => void | Promise<void>
   childOpening?: boolean
   openableChildIds?: readonly string[]
+  /**
+   * Cancels one reported child job by its delegation id, through the lead-turn child cancel
+   * command. Only that child stops; the lead and its other jobs keep running.
+   */
+  onCancelChild?: (delegationId: string, role: string) => void | Promise<void>
+  /** Delegations whose cancel request is in flight; their control pauses. */
+  childCancelPending?: readonly string[]
+  /** The outcome of the last child cancel request, in words. */
+  childCancelNotice?: string
   onRequestHandoff?: () => void | Promise<void>
   onReconnect?: () => void | Promise<void>
   onRefreshLead?: () => void | Promise<void>
@@ -218,7 +228,11 @@ function ChildEvidenceSection(props: {
   onOpenChild?: (delegationId: string) => void | Promise<void>
   childOpening?: boolean
   openableChildIds?: readonly string[]
+  onCancelChild?: (delegationId: string, role: string) => void | Promise<void>
+  childCancelPending?: readonly string[]
+  childCancelNotice?: string
 }): JSX.Element {
+  const baseId = createUniqueId()
   const rows = () =>
     props.evidence.kind === 'complete' || props.evidence.kind === 'partial'
       ? props.evidence.rows
@@ -262,13 +276,61 @@ function ChildEvidenceSection(props: {
                     Open read-only session
                   </Button>
                 </Show>
+                <Show when={props.onCancelChild}>
+                  {(cancel) => {
+                    const pending = () =>
+                      props.childCancelPending?.includes(row.delegationId) === true
+                    const reason = () =>
+                      !row.cancel.available
+                        ? row.cancel.reason
+                        : pending()
+                          ? 'A cancellation request for this job is in flight.'
+                          : undefined
+                    const reasonId = `${baseId}-child-${row.delegationId}-cancel`
+                    return (
+                      <>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={reason() !== undefined}
+                          aria-describedby={reason() === undefined ? undefined : reasonId}
+                          aria-label={`Cancel job: ${row.role}`}
+                          onClick={() => cancel()(row.delegationId, row.role)}
+                        >
+                          Cancel job
+                        </Button>
+                        <Show when={reason()}>
+                          {(text) => (
+                            <span id={reasonId} class="dev-handoff__reason">
+                              {text()}
+                            </span>
+                          )}
+                        </Show>
+                      </>
+                    )
+                  }}
+                </Show>
               </li>
             )}
           </For>
         </ul>
         <p class="dev-handoff__evidence-note">
-          Reported by the control plane for display. It grants no control over a child.
+          <Show
+            when={props.onCancelChild}
+            fallback="Reported by the control plane for display. It grants no control over a child."
+          >
+            Reported by the control plane. Cancel job stops only that child; the control plane
+            decides whether it takes effect.
+          </Show>
         </p>
+      </Show>
+      <Show when={props.childCancelNotice}>
+        {(notice) => (
+          <p class="dev-handoff__reason" role="status">
+            {notice()}
+          </p>
+        )}
       </Show>
       <Show when={props.jobs.length > 0}>
         <ul class="dev-handoff__job-list" aria-label="Observed child jobs">
@@ -406,6 +468,9 @@ export function DirectSessionHandoffControls(
         onOpenChild={props.onOpenChild}
         childOpening={props.childOpening}
         openableChildIds={props.openableChildIds}
+        onCancelChild={props.onCancelChild}
+        childCancelPending={props.childCancelPending}
+        childCancelNotice={props.childCancelNotice}
       />
       <div class="dev-handoff__controls">
         <For each={ROW_KINDS}>

@@ -30,6 +30,9 @@ function fakeClient(overrides: Partial<BetterAuthBrowserClient> = {}): BetterAut
     listSessions: async () => ({ data: [], error: null }),
     revokeSession: async () => ({ data: { status: true }, error: null }),
     sendVerificationEmail: async () => ({ data: { status: true }, error: null }),
+    requestPasswordReset: async () => ({ data: { status: true }, error: null }),
+    resetPassword: async () => ({ data: { status: true }, error: null }),
+    deleteUser: async () => ({ data: { success: true, message: 'User deleted' }, error: null }),
     signIn: { email: async () => ({ data: credentialPayload, error: null }) },
     signUp: { email: async () => ({ data: credentialPayload, error: null }) },
     signOut: async () => ({ data: { success: true }, error: null }),
@@ -362,5 +365,165 @@ describe('Better Auth browser client adapter', () => {
     expect(requests).toEqual(['POST /api/auth/send-verification-email'])
     expect(failure).toMatchObject({ code: 'over_request_rate_limit' })
     expect((failure as Error).message).not.toContain('private rate-limit detail')
+  })
+
+  test('a reset request sends only the email and the landing URL, and never reads a session', async () => {
+    const calls: unknown[] = []
+    let sessionReads = 0
+    const client = fakeClient({
+      requestPasswordReset: async (input) => {
+        calls.push(input)
+        return { data: { status: true }, error: null }
+      },
+      getSession: async () => {
+        sessionReads += 1
+        return { data: null, error: null }
+      },
+    })
+
+    await createAuthClientAdapter(client).requestPasswordReset({
+      email: 'operator@example.test',
+      redirectTo: 'https://octy.test/auth/reset-password',
+    })
+
+    expect(calls).toEqual([
+      { email: 'operator@example.test', redirectTo: 'https://octy.test/auth/reset-password' },
+    ])
+    expect(sessionReads).toBe(0)
+  })
+
+  test('setting a new password sends only the password and token; a refusal keeps only its code', async () => {
+    const calls: unknown[] = []
+    const accepted = fakeClient({
+      resetPassword: async (input) => {
+        calls.push(input)
+        return { data: { status: true }, error: null }
+      },
+    })
+    await createAuthClientAdapter(accepted).resetPassword({
+      newPassword: 'next password long enough',
+      token: 'reset-token-1',
+    })
+    expect(calls).toEqual([{ newPassword: 'next password long enough', token: 'reset-token-1' }])
+
+    const refused = fakeClient({
+      resetPassword: async () => ({
+        data: null,
+        error: { code: 'INVALID_TOKEN', message: 'private provider detail reset-token-1' },
+      }),
+    })
+    const failure = await capture(
+      createAuthClientAdapter(refused).resetPassword({
+        newPassword: 'next password long enough',
+        token: 'reset-token-1',
+      })
+    )
+    expect(failure).toMatchObject({ code: 'invalid_token' })
+    expect((failure as Error).message).not.toContain('reset-token-1')
+  })
+
+  test('deleting the account sends only the password; a refusal keeps only its code', async () => {
+    const calls: unknown[] = []
+    const accepted = fakeClient({
+      deleteUser: async (input) => {
+        calls.push(input)
+        return { data: { success: true, message: 'User deleted' }, error: null }
+      },
+    })
+    await createAuthClientAdapter(accepted).deleteAccount({ password: 'account password long' })
+    expect(calls).toEqual([{ password: 'account password long' }])
+
+    for (const [code, expected] of [
+      ['OWNS_WORKSPACES', 'owns_workspaces'],
+      ['PERSONAL_WORKSPACE_SHARED', 'personal_workspace_shared'],
+      ['INVALID_PASSWORD', 'invalid_password'],
+    ] as const) {
+      const refused = fakeClient({
+        deleteUser: async () => ({
+          data: null,
+          error: { code, message: 'private provider detail account password long' },
+        }),
+      })
+      const failure = await capture(
+        createAuthClientAdapter(refused).deleteAccount({ password: 'account password long' })
+      )
+      expect(failure).toMatchObject({ code: expected })
+      expect((failure as Error).message).not.toContain('account password long')
+    }
+  })
+
+  test('account deletion uses the pinned Better Auth browser endpoint', async () => {
+    const requests: Array<{ method: string; path: string; body: unknown }> = []
+    const client = createAuthClient({
+      baseURL: 'http://localhost:8787/api/auth',
+      fetchOptions: {
+        customFetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const href =
+            typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+          requests.push({
+            method: init?.method ?? 'GET',
+            path: new URL(href).pathname,
+            body: typeof init?.body === 'string' ? JSON.parse(init.body) : null,
+          })
+          return new Response(JSON.stringify({ success: true, message: 'User deleted' }), {
+            headers: { 'content-type': 'application/json' },
+            status: 200,
+          })
+        },
+      },
+    })
+    await createAuthClientAdapter(client).deleteAccount({ password: 'account password long' })
+    expect(requests).toEqual([
+      {
+        method: 'POST',
+        path: '/api/auth/delete-user',
+        body: { password: 'account password long' },
+      },
+    ])
+  })
+
+  test('password reset uses the pinned Better Auth browser endpoints', async () => {
+    const requests: Array<{ method: string; path: string; body: unknown }> = []
+    const client = createAuthClient({
+      baseURL: 'http://localhost:8787/api/auth',
+      fetchOptions: {
+        customFetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const href =
+            typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+          requests.push({
+            method: init?.method ?? 'GET',
+            path: new URL(href).pathname,
+            body: typeof init?.body === 'string' ? JSON.parse(init.body) : null,
+          })
+          return new Response(JSON.stringify({ status: true }), {
+            headers: { 'content-type': 'application/json' },
+            status: 200,
+          })
+        },
+      },
+    })
+    const adapter = createAuthClientAdapter(client)
+
+    await adapter.requestPasswordReset({
+      email: 'operator@example.test',
+      redirectTo: 'http://localhost:8787/auth/reset-password',
+    })
+    await adapter.resetPassword({ newPassword: 'next password long enough', token: 'tok' })
+
+    expect(requests).toEqual([
+      {
+        method: 'POST',
+        path: '/api/auth/request-password-reset',
+        body: {
+          email: 'operator@example.test',
+          redirectTo: 'http://localhost:8787/auth/reset-password',
+        },
+      },
+      {
+        method: 'POST',
+        path: '/api/auth/reset-password',
+        body: { newPassword: 'next password long enough', token: 'tok' },
+      },
+    ])
   })
 })

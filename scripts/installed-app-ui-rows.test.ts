@@ -103,7 +103,7 @@ function createApp(scenario: Scenario) {
     const view = current()
     if (view === 'library') {
       const defaults =
-        (scenario.libraryNamesDefaults ?? true) ? 'Chat and Dev are on by default.' : ''
+        (scenario.libraryNamesDefaults ?? true) ? 'Agent and Dev are on by default.' : ''
       const optional = (scenario.libraryOptional ?? ['Virtual', 'Kanban', 'Source control']).join(
         ' '
       )

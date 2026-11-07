@@ -156,7 +156,11 @@ export async function authorizeSyncRequest(input: {
     })
   } catch (error) {
     const code = error instanceof DeviceSyncError ? error.code : 'SYNC_SIGNATURE_INVALID'
-    return { status: code === 'SYNC_REQUEST_INVALID' ? 400 : 401, code }
+    // A revoked key is known and refused for good (403); anything else may be fixed by signing
+    // again (401), and a malformed header is a bad request (400).
+    const status =
+      code === 'SYNC_REQUEST_INVALID' ? 400 : code === 'SYNC_AUTHOR_REVOKED' ? 403 : 401
+    return { status, code }
   }
   // A member signs only for themselves: another member's key cannot ride this sign-in.
   if (author.principalId !== input.principalId) return { status: 403, code: 'SYNC_AUTHOR_MISMATCH' }

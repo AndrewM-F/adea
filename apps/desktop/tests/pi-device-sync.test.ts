@@ -1,4 +1,4 @@
-// The desktop synced folder (adea-ai/adea#1866): two devices sharing one in-memory sync route
+// The desktop synced folder (adea-ai/adea#1866), with its session history and artifacts: two devices sharing one in-memory sync route
 // and object store converge on adds, edits and deletes, keep concurrent edits as conflict copies,
 // refuse remote paths that would leave the folder, wait for a content key they lack, release
 // history after 30 days, and never hand the server a name, a path or a byte of content.
@@ -54,6 +54,15 @@ import {
   syncPathSegments,
 } from '../shell/src/pi-device/sync/paths'
 import { readPiSyncState, writePiSyncState } from '../shell/src/pi-device/sync/state'
+import {
+  createPiSyncPublisher,
+  type PiSyncSessionSource,
+} from '../shell/src/pi-device/sync/publish'
+import { createPiSyncRewrapper } from '../shell/src/pi-device/sync/rewrap'
+import { piSyncSession } from '../shell/src/pi-device/sync/sessions'
+import { harnessSyncSessions } from '../shell/src/pi-device/sync/harness-sessions'
+import { createSyncedLibrary } from '@adea-ai/api-client/synced-library'
+import type { HarnessRun, RuntimeEvent } from '../../../packages/types/src/dev-runtime'
 
 const ADEA_WORKSPACE = '6f1c2a3e-1b2c-4d5e-8f90-0a1b2c3d4e5f'
 const CP_WORKSPACE = 'wsp_01JABCDEF0123456789ABCDEFG'
@@ -180,7 +189,9 @@ function fakeServer(keyring: AuthorizedSenderKeyring, now: () => Date) {
   return { fetch: fetch as typeof globalThis.fetch, objects, log, released, requests }
 }
 
-async function world() {
+async function world(
+  extra: Partial<Record<'a' | 'b', Partial<Parameters<typeof createPiSyncEngine>[0]>>> = {}
+) {
   const keys = {
     a: await generateRelaySigningKeyPair('device'),
     b: await generateRelaySigningKeyPair('device'),
@@ -238,6 +249,7 @@ async function world() {
       watch: false,
       log: (code) => logs.push(code),
       client: (hlc) => client(key, () => held.keys, hlc),
+      ...extra[name],
     })
     const file = (path: string) => join(root, ...path.split('/'))
     return {
@@ -280,6 +292,11 @@ async function world() {
     directory,
     /** A raw client signing as device A, to write entries the engine itself would never write. */
     rawA: () => client(keys.a, () => [ck1]),
+    /** A client signing as device B, as a browser session reads the log with a key it holds. */
+    rawB: () => client(keys.b, () => [ck1]),
+    /** A client signing as either device, holding only the content keys `held` returns. */
+    raw: (name: 'a' | 'b', held: () => readonly ContentKey[]) => client(keys[name], held),
+    now,
   }
 }
 
@@ -1112,5 +1129,564 @@ describe('sync keys and codes', () => {
       'SYNC_FS_ENOENT'
     )
     expect(codeOf(new Error('open /Users/me/secret.txt failed'))).toBe('SYNC_FAILED')
+  })
+})
+
+describe('desktop session history and artifacts', () => {
+  const SESSION_ID = `pi-lead:dispatch_${'a1'.repeat(16)}`
+  const event = (
+    seq: number,
+    at: number,
+    kind: string,
+    payload: unknown,
+    classification = 'workspace_private'
+  ) =>
+    ({
+      schemaVersion: 1,
+      eventId: `evt_${String(seq).padStart(26, '0')}`,
+      runtimeSessionId: SESSION_ID,
+      generation: 1,
+      seq: String(seq),
+      occurredAt: new Date(at).toISOString(),
+      receivedAt: new Date(at).toISOString(),
+      source: 'native',
+      sourceEventId: `src-${seq}`,
+      confidence: 'authoritative',
+      classification,
+      kind,
+      payload,
+    }) as unknown as RuntimeEvent
+
+  /** A Pi host's sessions held in memory, paged like the host pages them. */
+  function fakeHost(startedAt: number) {
+    const session = {
+      runtimeSessionId: SESSION_ID,
+      role: 'lead' as const,
+      dispatchId: `dispatch_${'a1'.repeat(16)}`,
+      intentId: '0d9c4f5e-1a2b-4c3d-8e9f-0a1b2c3d4e5f',
+      executionId: 'exe_01JABCDEF0123456789ABCDEFG',
+      attemptId: 'att_01JABCDEF0123456789ABCDEFG',
+      state: 'running',
+      startedAt: new Date(startedAt).toISOString(),
+      updatedAt: new Date(startedAt).toISOString(),
+    }
+    const events: RuntimeEvent[] = []
+    const host = {
+      session,
+      events,
+      available: true,
+      reads: 0,
+      source: {
+        sessions: async () => {
+          if (!host.available) throw new Error('host down')
+          return [piSyncSession({ ...session })]
+        },
+        events: async (_id: string, afterSeq: number) => {
+          host.reads += 1
+          const page = events.filter((entry) => Number(entry.seq) > afterSeq).slice(0, 256)
+          return { events: page, complete: page.length === 0 }
+        },
+      },
+    }
+    return host
+  }
+
+  async function setup(extraSources: readonly PiSyncSessionSource[] = []) {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-publish-'))
+    const artifactsRoot = join(directory, 'Artifacts')
+    let host: ReturnType<typeof fakeHost> | undefined
+    const logs: string[] = []
+    const publisher = createPiSyncPublisher({
+      statePath: join(directory, 'published.json'),
+      sessions: [
+        {
+          sessions: () => host!.source.sessions(),
+          events: (id, after) => host!.source.events(id, after),
+        },
+        ...extraSources,
+      ],
+      artifactsRoot,
+      now: () => new Date(w.clock.ms),
+      log: (code) => logs.push(code),
+    })
+    const w = await world({ a: { publisher } })
+    host = fakeHost(w.clock.ms)
+    const browser = () => createSyncedLibrary(w.rawB())
+    const artifact = (path: string, bytes: string | Uint8Array) => {
+      mkdirSync(join(artifactsRoot, ...path.split('/').slice(0, -1)), { recursive: true })
+      writeFileSync(join(artifactsRoot, ...path.split('/')), bytes)
+    }
+    return { w, host, artifactsRoot, artifact, browser, logs, publisher }
+  }
+
+  const kinds = (snapshot: { items: readonly { kind: string; name: string; folder?: string }[] }) =>
+    snapshot.items.map((item) => `${item.kind}:${item.folder ? `${item.folder}/` : ''}${item.name}`)
+
+  test('with every machine stopped, a browser opens a session history and an artifact', async () => {
+    const { w, host, artifact, browser, logs } = await setup()
+    const t0 = w.clock.ms
+    host.events.push(
+      event(1, t0, 'turn.user_input', { text: 'Plan the release secret-prompt-41' }),
+      event(2, t0 + 1_000, 'turn.assistant_delta', { text: 'Pla' }),
+      event(3, t0 + 2_000, 'turn.assistant_message', { text: 'Here is the plan secret-answer-77' }),
+      event(4, t0 + 3_000, 'tool.completed', { token: 'secret-local-9' }, 'restricted_local'),
+      event(5, t0 + 4_000, 'session.completed', {})
+    )
+    host.session.state = 'completed'
+    artifact('Release plan.md', '# Release plan\nsecret-artifact-13\n')
+    w.a.write('notes.md', 'folder file')
+    expect(await w.a.sync()).toEqual({ status: 'synced' })
+    expect(logs).toEqual([])
+    w.a.engine.stop()
+
+    const library = browser()
+    const snapshot = await library.refresh()
+    const day = new Date(t0).toISOString().slice(0, 10)
+    expect(kinds(snapshot).toSorted()).toEqual(
+      [
+        'artifacts:Release plan.md',
+        'files:notes.md',
+        `sessions:Octy lead ${day} ${new Date(t0).toISOString().slice(11, 16).replace(':', '')}Z a1a1a1/part 001.json`,
+      ].toSorted()
+    )
+    const segment = snapshot.items.find((item) => item.kind === 'sessions')!
+    const opened = await library.open(segment)
+    expect(opened.kind).toBe('text')
+    const text = opened.kind === 'text' ? opened.text : ''
+    const parsed = JSON.parse(text) as {
+      format: string
+      part: number
+      session: { runtimeSessionId: string }
+      events: { seq: string; kind: string }[]
+    }
+    expect(parsed.format).toBe('adea-session-history-v1')
+    expect(parsed.session.runtimeSessionId).toBe(SESSION_ID)
+    // Transient deltas and private bodies never leave the machine; the history keeps the rest.
+    expect(parsed.events.map((entry) => entry.seq)).toEqual(['1', '3', '5'])
+    expect(text).toContain('secret-answer-77')
+    expect(text).not.toContain('secret-local-9')
+    const plan = snapshot.items.find((item) => item.kind === 'artifacts')!
+    expect(plan.contentType).toBe('text/markdown')
+    expect(await library.open(plan)).toEqual({
+      kind: 'text',
+      text: '# Release plan\nsecret-artifact-13\n',
+      truncated: false,
+    })
+
+    // Adea and the object store saw ciphertext only: no session id, title, path or byte.
+    const wire = w.server.requests.map((entry) => `${entry.url}\n${entry.body}`).join('\n')
+    for (const secret of [
+      'secret-prompt-41',
+      'secret-answer-77',
+      'secret-artifact-13',
+      'secret-local-9',
+      SESSION_ID,
+      'dispatch_a1a1',
+      'Octy lead',
+      'Release plan',
+      'adea-session-history',
+    ])
+      expect(wire).not.toContain(secret)
+  })
+
+  test('a running session sends closed segments only, splits at 1 MiB, and ends once', async () => {
+    const { w, host, browser } = await setup()
+    const t0 = w.clock.ms
+    host.events.push(
+      event(1, t0, 'turn.user_input', { text: 'first' }),
+      event(2, t0 + 10_000, 'turn.assistant_message', { text: 'second' })
+    )
+    // The open tail is younger than five minutes: nothing is sent yet.
+    await w.a.sync()
+    expect((await browser().refresh()).items).toEqual([])
+
+    // Five minutes on, the tail closes as part 1.
+    w.clock.ms += 5 * 60_000
+    await w.a.sync()
+    let items = (await browser().refresh()).items.filter((item) => item.kind === 'sessions')
+    expect(items.map((item) => item.name)).toEqual(['part 001.json'])
+
+    // Twenty events of 60 KB each are more than 1 MiB: they close in two parts when it ends.
+    const big = 'x'.repeat(60_000)
+    for (let index = 0; index < 20; index += 1)
+      host.events.push(event(3 + index, w.clock.ms + index, 'turn.assistant_message', { big }))
+    host.events.push(event(23, w.clock.ms + 30, 'session.completed', {}))
+    host.session.state = 'completed'
+    await w.a.sync()
+    const library = browser()
+    items = (await library.refresh()).items.filter((item) => item.kind === 'sessions')
+    expect(items.map((item) => item.name).toSorted()).toEqual([
+      'part 001.json',
+      'part 002.json',
+      'part 003.json',
+    ])
+    const seqs: string[] = []
+    for (const item of items.toSorted((left, right) => left.name.localeCompare(right.name))) {
+      expect(item.size).toBeLessThanOrEqual(1024 * 1024)
+      const opened = await library.open(item)
+      const text = opened.kind === 'text' && !opened.truncated ? opened.text : ''
+      if (text)
+        seqs.push(...(JSON.parse(text) as { events: { seq: string }[] }).events.map((e) => e.seq))
+    }
+    // Part 2 and 3 previews are cut at 256 KiB, so check the parts that open whole plus the sizes.
+    expect(seqs.slice(0, 2)).toEqual(['1', '2'])
+
+    // An ended session is read no more and nothing is sent again.
+    const entries = w.server.log.length
+    const reads = host.reads
+    await w.a.sync()
+    await w.a.sync()
+    expect(w.server.log.length).toBe(entries)
+    expect(host.reads).toBe(reads)
+  })
+
+  test('artifacts are sent once per content, a change is a new artifact, a removal removes nothing', async () => {
+    const { w, artifact, artifactsRoot, browser } = await setup()
+    artifact('report.txt', 'v1')
+    artifact('copy/report.txt', 'v1')
+    await w.a.sync()
+    let names = kinds(await browser().refresh())
+    // The same bytes under two names are one artifact.
+    expect(names.filter((name) => name.startsWith('artifacts:'))).toHaveLength(1)
+    artifact('report.txt', 'v2')
+    await w.a.sync()
+    names = kinds(await browser().refresh())
+    expect(names.filter((name) => name.startsWith('artifacts:'))).toHaveLength(2)
+    rmSync(join(artifactsRoot, 'report.txt'))
+    rmSync(join(artifactsRoot, 'copy'), { recursive: true })
+    const entries = w.server.log.length
+    await w.a.sync()
+    expect(w.server.log.length).toBe(entries)
+    expect(kinds(await browser().refresh()).filter((n) => n.startsWith('artifacts:'))).toHaveLength(
+      2
+    )
+  })
+
+  test('a crash after a send never writes the segment twice', async () => {
+    const { w, host } = await setup()
+    const t0 = w.clock.ms
+    host.events.push(event(1, t0, 'turn.user_input', { text: 'once' }))
+    host.events.push(event(2, t0 + 1, 'session.completed', {}))
+    host.session.state = 'completed'
+    // A publisher that dies right after its put landed, before it recorded the send.
+    const directory = mkdtempSync(join(tmpdir(), 'pi-publish-crash-'))
+    const statePath = join(directory, 'published.json')
+    const sessions = {
+      sessions: () => host.source.sessions(),
+      events: (id: string, after: number) => host.source.events(id, after),
+    }
+    const crashing = createPiSyncPublisher({
+      statePath,
+      sessions,
+      now: () => new Date(w.clock.ms),
+      log: () => {},
+    })
+    const raw = w.rawA()
+    await raw.pull(0)
+    await expect(
+      crashing.publish({
+        putObject: async (...args) => {
+          await raw.putObject(...args)
+          throw new Error('SYNC_CRASHED')
+        },
+      })
+    ).resolves.toBe(false)
+    const puts = () => w.server.log.length
+    expect(puts()).toBe(1)
+    // The restarted publisher sees its entry come back and records the send without a new one.
+    const restarted = createPiSyncPublisher({
+      statePath,
+      sessions,
+      now: () => new Date(w.clock.ms),
+    })
+    restarted.observe((await raw.pull(0)).entries)
+    await restarted.publish(raw)
+    expect(puts()).toBe(1)
+    // Had the entry never come back, the same item would be sent again, never a second item.
+    const lost = mkdtempSync(join(tmpdir(), 'pi-publish-lost-'))
+    const lostPath = join(lost, 'published.json')
+    const failing = createPiSyncPublisher({
+      statePath: lostPath,
+      sessions,
+      now: () => new Date(w.clock.ms),
+      log: () => {},
+    })
+    const tried: string[] = []
+    await failing.publish({
+      putObject: async (_namespace, itemId) => {
+        tried.push(itemId)
+        throw new Error('SYNC_OFFLINE')
+      },
+    })
+    await failing.publish({
+      putObject: async (_namespace, itemId) => {
+        tried.push(itemId)
+        return { entryId: 'sen_x' }
+      },
+    })
+    expect(tried).toHaveLength(2)
+    expect(tried[0]).toBe(tried[1])
+  })
+
+  test('a stopped Pi host sends no history, says so with a code, and the folder still syncs', async () => {
+    const { w, host, logs } = await setup()
+    host.available = false
+    w.a.write('notes.md', 'still syncing')
+    expect(await w.a.sync()).toEqual({ status: 'synced' })
+    expect(logs).toEqual(['SYNC_SESSIONS_UNAVAILABLE'])
+    expect(kinds(await createSyncedLibrary(w.rawB()).refresh())).toEqual(['files:notes.md'])
+  })
+
+  test('harness sessions join the history: per generation, redacted, only this workspace', async () => {
+    const HARNESS_SESSION = '7a7a7a7a-1111-4222-8333-444455556666'
+    const run = (
+      generation: number,
+      state: string,
+      workspaceId = ADEA_WORKSPACE,
+      id = HARNESS_SESSION
+    ) =>
+      ({
+        id: `run-${id}-${generation}`,
+        scope: { accountId: 'acct-1', workspaceId, runtimeNodeId: 'node-1' },
+        runtimeSessionId: id,
+        installationId: 'installation-1',
+        agentProfile: {
+          id: 'claude-code',
+          version: 1,
+          displayName: 'Claude Code',
+          capabilityPolicyVersion: 1,
+        },
+        state,
+        generation,
+        startedAt: '2026-10-31T09:30:00.000Z',
+        version: 1,
+      }) as unknown as HarnessRun
+    const at = Date.parse('2026-10-31T09:30:00.000Z')
+    const harnessEvent = (
+      id: string,
+      generation: number,
+      seq: number,
+      kind: string,
+      payload: unknown,
+      classification = 'workspace_private'
+    ) =>
+      ({
+        ...event(seq, at + seq * 1000, kind, payload, classification),
+        runtimeSessionId: id,
+        generation,
+      }) as RuntimeEvent
+    const OTHER = '9b9b9b9b-1111-4222-8333-444455556666'
+    const log: RuntimeEvent[] = [
+      harnessEvent(HARNESS_SESSION, 1, 1, 'turn.user_input', {
+        text: 'fix the build harness-prompt-5',
+      }),
+      harnessEvent(HARNESS_SESSION, 1, 2, 'turn.assistant_delta', { text: 'Fi' }),
+      harnessEvent(HARNESS_SESSION, 1, 3, 'turn.assistant_message', {
+        text: 'Done with key sk-live_abcdefgh1234 in /Users/andrew/project harness-answer-6',
+      }),
+      harnessEvent(
+        HARNESS_SESSION,
+        1,
+        4,
+        'tool.completed',
+        { out: 'harness-private-7' },
+        'restricted_local'
+      ),
+      // A resumed generation restarts its seqs, and its oldest event was already dropped.
+      harnessEvent(HARNESS_SESSION, 2, 2, 'turn.user_input', { text: 'resumed harness-resume-8' }),
+      harnessEvent(OTHER, 1, 1, 'turn.user_input', { text: 'other-workspace-9' }),
+    ]
+    const runs = [
+      run(1, 'completed'),
+      run(2, 'cancelled'),
+      run(1, 'completed', '00000000-0000-4000-8000-0000000000ff', OTHER),
+    ]
+    const harness = {
+      history: { list: () => runs },
+      events: {
+        read: (
+          id: string,
+          options: { fromSequence?: string; limit?: number; generation?: number } = {}
+        ) =>
+          log
+            .filter(
+              (entry) =>
+                entry.runtimeSessionId === id &&
+                (options.generation === undefined || entry.generation === options.generation) &&
+                Number(entry.seq) >= Number(options.fromSequence ?? '0')
+            )
+            .slice(0, options.limit ?? 100),
+      },
+    }
+    const { w, host, browser, logs } = await setup([
+      harnessSyncSessions({ workspaceId: ADEA_WORKSPACE, harness: () => harness }),
+    ])
+    host.session.state = 'completed'
+    expect(await w.a.sync()).toEqual({ status: 'synced' })
+    expect(logs).toEqual([])
+    w.a.engine.stop()
+
+    const library = browser()
+    const items = (await library.refresh()).items.filter((item) => item.kind === 'sessions')
+    expect(items.map((item) => `${item.folder}/${item.name}`).toSorted()).toEqual([
+      'Claude Code 2026-10-31 0930Z 556666/part 001.json',
+      'Claude Code 2026-10-31 0930Z 556666/part 001.json',
+    ])
+    const texts: string[] = []
+    for (const item of items) {
+      const opened = await library.open(item)
+      texts.push(opened.kind === 'text' ? opened.text : '')
+    }
+    const segments = texts.map(
+      (text) =>
+        JSON.parse(text) as {
+          session: { generation: number; harness: string }
+          events: { seq: string }[]
+        }
+    )
+    expect(
+      segments
+        .map(
+          (segment) => `${segment.session.generation}:${segment.events.map((e) => e.seq).join(',')}`
+        )
+        .toSorted()
+    ).toEqual(['1:1,3', '2:2'])
+    const all = texts.join('\n')
+    expect(all).toContain('harness-answer-6')
+    expect(all).toContain('harness-resume-8')
+    // The transcript projection redacts secrets and home paths; private bodies never leave.
+    expect(all).not.toContain('sk-live_abcdefgh1234')
+    expect(all).not.toContain('/Users/andrew')
+    expect(all).not.toContain('harness-private-7')
+    // Another workspace's run is never read.
+    expect(all).not.toContain('other-workspace-9')
+    const wire = w.server.requests.map((entry) => `${entry.url}\n${entry.body}`).join('\n')
+    for (const secret of ['harness-prompt-5', 'harness-answer-6', 'Claude Code', HARNESS_SESSION])
+      expect(wire).not.toContain(secret)
+
+    // Both generations ended: a second round reads and sends nothing.
+    const entries = w.server.log.length
+    await w.a.engine.syncOnce()
+    expect(w.server.log.length).toBe(entries)
+  })
+})
+
+describe('primary rewrap on a content key rotation', () => {
+  test('rewraps every live version, browser writes included; an old-key device reads nothing new', async () => {
+    const heads = join(mkdtempSync(join(tmpdir(), 'pi-sync-heads-')), 'heads.json')
+    const w = await world({ a: { rewrapper: createPiSyncRewrapper({ statePath: heads }) } })
+    w.a.write('one.txt', 'canary-rewrap-one')
+    await w.a.sync()
+    w.b.write('b.txt', 'canary-rewrap-b')
+    await w.b.sync()
+    // A browser session writes items in the other namespaces; only the log knows them.
+    const browser = w.rawB()
+    const artifact = newSyncItemId()
+    const session = newSyncItemId()
+    await browser.putObject('artifacts', artifact, new TextEncoder().encode('canary-artifact'), {
+      path: 'report.md',
+    })
+    await browser.putObject('sessions', session, new TextEncoder().encode('canary-session'), {
+      path: 'Octy lead/part 001.json',
+    })
+    await w.a.sync()
+    expect(w.server.log.every((entry) => entry.ckv === 1)).toBe(true)
+    const before = w.raw('a', () => [w.ck1]).fold((await w.raw('a', () => [w.ck1]).pull(0)).entries)
+    const newestOnly = w.raw('b', () => [w.ck2])
+    // Before the rewrap nothing opens without the old version.
+    for (const state of before.values())
+      expect(codeOf(await newestOnly.getObject(state.current!).catch((error) => error))).toBe(
+        'SYNC_KEY_UNAVAILABLE'
+      )
+
+    // The primary rotates (B is revoked and never receives ck 2), then writes on.
+    w.a.held.keys = [w.ck2, w.ck1]
+    w.a.write('two.txt', 'canary-rewrap-two')
+    expect(await w.a.sync()).toEqual({ status: 'synced' })
+    const current = w.raw('a', () => [w.ck2, w.ck1])
+    const entries = (await current.pull(0)).entries
+    const rewraps = entries.filter((entry) => entry.kind === 'rewrap')
+    expect(rewraps.map((entry) => entry.itemId).toSorted()).toEqual([...before.keys()].toSorted())
+    expect(rewraps.every((entry) => entry.authorKeyId === w.a.key.keyId)).toBe(true)
+    const length = w.server.log.length
+    expect(w.server.log.slice(-rewraps.length).every((entry) => entry.ckv === 2)).toBe(true)
+
+    // A device holding the newest key opens every live object, whoever wrote it.
+    const after = current.fold(entries)
+    expect(after.size).toBe(5)
+    const opened = new Map<string, string>()
+    for (const [itemId, state] of after) {
+      expect(state.current!.dataKey.ckv).toBe(2)
+      opened.set(itemId, new TextDecoder().decode(await newestOnly.getObject(state.current!)))
+    }
+    expect(opened.get(artifact)).toBe('canary-artifact')
+    expect(opened.get(session)).toBe('canary-session')
+    expect([...opened.values()].toSorted()).toEqual([
+      'canary-artifact',
+      'canary-rewrap-b',
+      'canary-rewrap-one',
+      'canary-rewrap-two',
+      'canary-session',
+    ])
+
+    // The old-key device stops at the first entry under ck 2: no new write, no new data key.
+    const old = await w.raw('b', () => [w.ck1]).pull(0)
+    expect(old.waitingForKey).toBe(true)
+    expect(old.entries.some((entry) => entry.kind === 'rewrap')).toBe(false)
+    expect(old.entries.map((entry) => entry.entryId)).not.toContain(
+      entries.find((entry) => entry.kind === 'put' && entry.path === 'two.txt')!.entryId
+    )
+    expect(await w.b.sync()).toEqual({ status: 'waiting_for_key' })
+    expect(w.b.exists('two.txt')).toBe(false)
+
+    // Once B holds ck 2 its folder follows, and its heads carry the rewrapped data keys.
+    w.b.held.keys = [w.ck2, w.ck1]
+    expect(await w.b.sync()).toEqual({ status: 'synced' })
+    expect(w.b.read('two.txt')).toBe('canary-rewrap-two')
+    for (const item of Object.values(readPiSyncState(w.b.statePath).items))
+      for (const head of item.heads) if (head.kind === 'put') expect(head.dataKey.ckv).toBe(2)
+
+    // Nothing is rewrapped twice, and the primary's view keeps no path or content.
+    await w.a.sync()
+    expect(w.server.log.length).toBe(length)
+    const view = readFileSync(heads, 'utf8')
+    expect(view).not.toContain('.txt')
+    expect(view).not.toContain('canary')
+    expect(view).not.toContain('report.md')
+  })
+
+  test('a primary that starts on an existing log catches its view up and rewraps only live versions', async () => {
+    const w = await world()
+    const browser = w.rawB()
+    for (let index = 0; index < 3; index += 1)
+      await browser.putObject('artifacts', newSyncItemId(), new Uint8Array([index]), {
+        path: `report-${index}.md`,
+      })
+    const replaced = newSyncItemId()
+    const first = await browser.putObject('files', replaced, new Uint8Array([7]), { path: 'r.txt' })
+    await browser.putObject('files', replaced, new Uint8Array([8]), {
+      path: 'r.txt',
+      parents: [first.entryId],
+    })
+    const deleted = newSyncItemId()
+    const gone = await browser.putObject('files', deleted, new Uint8Array([9]), { path: 'd.txt' })
+    await browser.deleteItem('files', deleted, { parents: [gone.entryId] })
+
+    const rewrapper = createPiSyncRewrapper({
+      statePath: join(mkdtempSync(join(tmpdir(), 'pi-sync-heads-')), 'heads.json'),
+    })
+    const primary = w.raw('a', () => [w.ck2, w.ck1])
+    // The engine's pull ran ahead of the view: the view reads the log itself to catch up.
+    rewrapper.observe([], 7, 7)
+    expect(await rewrapper.rewrap(primary)).toBe(true)
+    const rewraps = (await primary.pull(0)).entries.filter((entry) => entry.kind === 'rewrap')
+    // Three artifacts and the replacing version; never the replaced or the deleted item's object.
+    expect(rewraps).toHaveLength(4)
+    expect(rewraps.map((entry) => entry.objectId)).not.toContain(first.objectId)
+    expect(rewraps.map((entry) => entry.objectId)).not.toContain(gone.objectId)
+    expect(await rewrapper.rewrap(primary)).toBe(false)
+    expect((await primary.pull(0)).entries.filter((entry) => entry.kind === 'rewrap')).toHaveLength(
+      4
+    )
   })
 })

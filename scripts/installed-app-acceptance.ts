@@ -72,6 +72,7 @@ import {
   runLaunchedAcceptance,
   runNativeAcceptanceEntry,
 } from './installed-app-native-run'
+import { INSTALLED_APP_OPTIONAL_VIEW_ROW_IDS } from './installed-app-optional-view-verdicts'
 import { INSTALLED_APP_UI_ROW_IDS } from './installed-app-ui-rows'
 
 /** The loopback origin the packaged desktop shell serves its client on. */
@@ -1095,7 +1096,7 @@ export function launchDependentRows(missing: string): AcceptanceCheck[] {
         evidence: 'installed-app',
       })
     ),
-    ...INSTALLED_APP_UI_ROW_IDS.map((id) =>
+    ...[...INSTALLED_APP_UI_ROW_IDS, ...INSTALLED_APP_OPTIONAL_VIEW_ROW_IDS].map((id) =>
       acceptanceRow({
         id,
         expected: 'the client the installed application serves renders this flow',

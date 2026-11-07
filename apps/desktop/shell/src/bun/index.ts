@@ -936,6 +936,8 @@ const piDevice = createPiDeviceManager({
   confirmRelaySession: (prompt) => relayApprovals.confirm(prompt),
   // The encrypted synced folder, while the person has it on in Settings › Device sync.
   deviceSync: () => deviceSyncSettings.target(),
+  // Its harness sessions (Claude Code, Codex) join the synced session history too.
+  harnessSessions: () => host?.harness,
   cortanaLane: (workspaceId) => cortanaAddOn.access(workspaceId),
 })
 // A quit by signal (logout, Activity Monitor, `kill`) runs no 'exit' handler on its own, which left

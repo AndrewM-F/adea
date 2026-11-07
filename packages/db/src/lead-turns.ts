@@ -16,7 +16,13 @@ import {
 } from './conversations'
 import { evaluateGroupGrantWindow } from './group-participation-policy'
 import { parseHandoffTarget, type HandoffTarget } from './lead-turn-handoff-target'
-import { loadGroupAdmission, resolveGroupLeadAgentId } from './group-participation-store'
+import {
+  groupHistoryAccessByUser,
+  groupHistoryMessageAndThreadVisibleCondition,
+  loadGroupAdmission,
+  resolveGroupLeadAgentId,
+  type GroupHistoryAccess,
+} from './group-participation-store'
 import { filterVisibleMessageRows } from './message-visibility'
 import {
   agents,
@@ -564,7 +570,49 @@ type HistoricalChannel = Readonly<{
 
 type HistoricalAccess =
   | Readonly<{ lifecycleState: 'active'; channel: HistoricalChannel; authority: LockedAuthority }>
+  | Readonly<{
+      lifecycleState: 'active'
+      channel: HistoricalChannel
+      groupHistory: ReadonlyMap<string, GroupHistoryAccess>
+    }>
   | Readonly<{ lifecycleState: 'archived'; channel: HistoricalChannel }>
+
+/**
+ * The shared group history predicate (the one message reads use) applied to a lead turn's trigger
+ * message: the turn, and every child job reached through it, is visible exactly when its trigger
+ * is. A trigger before the reader's join point, not covered by an explicit earlier-history sharing
+ * grant, hides the turn.
+ */
+function groupTriggerVisible(groupHistory: ReadonlyMap<string, GroupHistoryAccess>) {
+  return groupHistoryMessageAndThreadVisibleCondition({
+    channelId: sql`${messages.channelId}`,
+    sequence: sql`${messages.sequence}`,
+    threadRootMessageId: sql`${messages.threadRootMessageId}`,
+    replyToMessageId: sql`${messages.replyToMessageId}`,
+    access: groupHistory,
+  })
+}
+
+/** Refuses, like a missing turn, a group turn whose trigger the reader may not see. */
+async function assertGroupTriggerReadable(
+  tx: AgentHqTransaction,
+  access: HistoricalAccess,
+  messageId: string
+) {
+  if (!('groupHistory' in access)) return
+  const [visible] = await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.id, messageId),
+        eq(messages.channelId, access.channel.id),
+        isNull(messages.deletedAt),
+        groupTriggerVisible(access.groupHistory)
+      )
+    )
+  if (!visible) throw new Error('Lead turn unavailable')
+}
 
 /**
  * Current access to archived history (REQ 045). It requires a live workspace membership and a
@@ -638,17 +686,60 @@ async function lockArchivedAccess(
 }
 
 /**
- * How an existing admission is reached. `read` never admits a group. `bind` writes the canonical
- * dispatch binding and `cancel` requests cancellation; both admit an active group only for its
- * original claim holder, with the full current authority of lockAuthority.
+ * How an existing admission is reached. `read` reaches an active group only through the reader's
+ * own effective audience grant and join point (see lockGroupHistoryRead). `bind` writes the
+ * canonical dispatch binding and `cancel` requests cancellation; both admit an active group only
+ * for its original claim holder, with the full current authority of lockAuthority.
  */
 export type HistoricalLeadTurnAccess = 'bind' | 'cancel' | 'read'
 
 /**
+ * Read access to an active group's lead turns (adea-ai/adea#1825). The reader needs a live
+ * workspace membership and a current participant row (lockArchivedAccess, without the actor-only
+ * role check), and an effective canonical audience grant (groupHistoryAccessByUser, the same
+ * join-point resolution message reads use). No runtime.invoke is needed: reading grants no effect.
+ * The channel row is share-locked first, so an archive or roster write orders before or after the
+ * decision. A missing, revoked or expired grant refuses like a missing turn; which turns are
+ * visible is then decided per trigger message by groupTriggerVisible.
+ */
+async function lockGroupHistoryRead(
+  tx: AgentHqTransaction,
+  workspaceId: string,
+  channelId: string,
+  principal: UserPrincipalRef
+): Promise<ReadonlyMap<string, GroupHistoryAccess>> {
+  const [locked] = await tx
+    .select({ id: channels.id })
+    .from(channels)
+    .where(
+      and(
+        eq(channels.id, channelId),
+        eq(channels.workspaceId, workspaceId),
+        eq(channels.kind, 'group'),
+        eq(channels.lifecycleState, 'active')
+      )
+    )
+    .for('share')
+  if (!locked) throw new Error('Lead turn unavailable')
+  await lockArchivedAccess(tx, workspaceId, channelId, principal, false)
+  // Trusted time is read after the locks, so a grant lapsing during a lock wait still denies.
+  const groupHistory = await groupHistoryAccessByUser(
+    tx,
+    principal.userId,
+    liveLeadClock(),
+    workspaceId
+  )
+  if (!groupHistory.has(channelId)) throw new Error('Lead turn unavailable')
+  return groupHistory
+}
+
+/**
  * Canonical historical access for an existing channel. Active direct channels keep their pinned
  * checks: `cancel` requires the full audience and role check, while `read` and `bind` keep the
- * participant check. Archived channels use lockArchivedAccess and are never admissible for a new
- * effect. Archived group admissions are denied for every access.
+ * participant check. An active group's `read` is lockGroupHistoryRead, and every caller then
+ * checks the turn's trigger with assertGroupTriggerReadable. Archived channels use
+ * lockArchivedAccess and are never admissible for a new effect. Archived group admissions are
+ * denied for every access.
  */
 async function lockHistoricalChannel(
   tx: AgentHqTransaction,
@@ -669,20 +760,16 @@ async function lockHistoricalChannel(
     })
     .from(channels)
     .where(and(eq(channels.id, channelId), eq(channels.workspaceId, workspaceId)))
-  // Group admissions (#1232) are reachable only through `bind` and `cancel`, and only for the original
-  // claim holder. An active group then takes the same current authority as an effect (effective
-  // admission, live lead, participants, audience and role) through lockAuthority. Reads never reach a
-  // group. Archived group admissions stay denied: the archived check pins a direct agent, and no group
-  // history rule exists yet.
+  // Group admissions (#1232) are reached by `bind` and `cancel` only for the original claim holder,
+  // with the same current authority as an effect (effective admission, live lead, participants,
+  // audience and role) through lockAuthority. A group `read` (#1825) needs the reader's own
+  // effective audience grant, and sees a turn only when it may see the turn's trigger. Archived
+  // group admissions stay denied for every access: the archived check pins a direct agent.
   if (
     !channel ||
     channel.taskId ||
-    (channel.kind !== 'direct_agent' && !(channel.kind === 'group' && access !== 'read'))
-  )
-    throw new Error('Lead turn unavailable')
-  if (
-    channel.kind === 'group' &&
-    (channel.lifecycleState !== 'active' || claimHolderUserId !== principal.userId)
+    (channel.kind !== 'direct_agent' && channel.kind !== 'group') ||
+    (channel.kind === 'group' && channel.lifecycleState !== 'active')
   )
     throw new Error('Lead turn unavailable')
   const summary: HistoricalChannel = {
@@ -691,6 +778,14 @@ async function lockHistoricalChannel(
     version: channel.version,
     lifecycleState: channel.lifecycleState,
   }
+  if (channel.kind === 'group' && access === 'read')
+    return {
+      lifecycleState: 'active',
+      channel: summary,
+      groupHistory: await lockGroupHistoryRead(tx, workspaceId, channelId, principal),
+    }
+  if (channel.kind === 'group' && claimHolderUserId !== principal.userId)
+    throw new Error('Lead turn unavailable')
   const requireAudienceMemberships = access === 'cancel' || channel.kind === 'group'
   if (channel.lifecycleState === 'active') {
     const authority = await lockAuthority(
@@ -708,6 +803,12 @@ async function lockHistoricalChannel(
 
 /** Pins an active admission to its live authority, or checks an archived admission's channel identity. */
 function assertHistoricalIntent(intent: Intent, access: HistoricalAccess) {
+  // A group read pins nothing: its authority is the reader's grant and the trigger's visibility,
+  // which assertGroupTriggerReadable checks against the intent's own message.
+  if ('groupHistory' in access) {
+    if (intent.channelId !== access.channel.id) throw new Error('Lead turn unavailable')
+    return
+  }
   if (access.lifecycleState === 'active') {
     assertPinned(intent, access.authority, false)
     return
@@ -952,6 +1053,7 @@ export async function getLeadTurnForUser(
       )
     if (!intent) return null
     assertHistoricalIntent(intent, access)
+    await assertGroupTriggerReadable(tx, access, intent.messageId)
     return receipt(intent)
   })
 }
@@ -1058,7 +1160,8 @@ export type HistoricalLeadTurnChannel = Readonly<{
 
 /**
  * Canonical boundary for an existing admission that is read, bound or cancelled. It never admits a
- * new effect. `read` is direct-only. `bind` lets any current direct participant record the dispatch
+ * new effect. `read` reaches a direct channel's participants and an active group's effectively
+ * granted audience, for turns whose trigger they may see. `bind` lets any current direct participant record the dispatch
  * binding, and lets an active group's original claim holder record it with current group authority.
  * `cancel` is the original actor's cancellation, with the same group and audience checks. Archived
  * direct channels stay observable and reconcilable; their new effects remain denied by
@@ -1097,6 +1200,7 @@ export async function withHistoricalLeadTurn<T>(
     // it must be visible to everything the operation reports.
     const intent = await reloadIntentUnderLock(tx, workspaceId, scoped)
     assertHistoricalIntent(intent, access)
+    await assertGroupTriggerReadable(tx, access, intent.messageId)
     const [message] = await tx
       .select()
       .from(messages)
@@ -1153,7 +1257,9 @@ export async function listRecentLeadTurnsForChannel(
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_RECENT_LEAD_TURNS)
     throw new Error('LEAD_TURN_LIMIT_INVALID')
   return database.transaction(async (tx) => {
-    await lockHistoricalChannel(tx, workspaceId, channelId, principal, 'read', null)
+    const access = await lockHistoricalChannel(tx, workspaceId, channelId, principal, 'read', null)
+    // A group lists only turns whose trigger the reader may see, before the limit applies, so
+    // hidden earlier turns neither fill the page nor refuse the list.
     const recent = await tx
       .select({ id: leadTurnIntents.id })
       .from(leadTurnIntents)
@@ -1162,7 +1268,8 @@ export async function listRecentLeadTurnsForChannel(
         and(
           eq(leadTurnIntents.workspaceId, workspaceId),
           eq(leadTurnIntents.channelId, channelId),
-          isNull(messages.deletedAt)
+          isNull(messages.deletedAt),
+          ...('groupHistory' in access ? [groupTriggerVisible(access.groupHistory)] : [])
         )
       )
       .orderBy(sql`${messages.sequence} desc`)

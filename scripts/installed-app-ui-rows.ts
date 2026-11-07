@@ -360,11 +360,13 @@ export async function runInstalledAppUiRows(
     add(
       row({
         id: 'ui-default-destinations-are-chat-and-dev',
-        expected: 'the App Library offers Chat and Dev as the destinations that are on by default',
-        actual: libraryText.includes('Chat and Dev are on by default')
-          ? 'the library states that Chat and Dev are on by default'
+        // The library's own words since Chat became the Agent view (#1383): "Agent and Dev are
+        // on by default." The row id keeps its historical name so earlier artifacts still match.
+        expected: 'the App Library offers Agent and Dev as the destinations that are on by default',
+        actual: libraryText.includes('Agent and Dev are on by default')
+          ? 'the library states that Agent and Dev are on by default'
           : 'the library did not state its default destinations',
-        status: libraryText.includes('Chat and Dev are on by default') ? 'pass' : 'fail',
+        status: libraryText.includes('Agent and Dev are on by default') ? 'pass' : 'fail',
         evidence: 'installed-app-origin',
         screenshot: await shoot('app-library-defaults'),
       })

@@ -12,10 +12,19 @@ import {
   createSyncedLibrary,
   type SyncedLibrary,
 } from '@adea-ai/api-client/synced-library'
+import type { PiDeviceLocalHost } from '../local-credentials'
 import { desktopHeaders, requestRelayDeviceApproval, type KeyringInput } from '../relay-keyring'
 import { syncContentKeys } from './content-keys'
 import { codeOf, createPiSyncEngine, type PiSyncEngineOptions } from './engine'
 import { syncKeyring } from './keyring'
+import {
+  createPiSyncPublisher,
+  defaultPiSyncArtifactsRoot,
+  piSyncPublishStatePath,
+} from './publish'
+import { harnessSyncSessions, type HarnessSessionAccess } from './harness-sessions'
+import { createPiSyncRewrapper, piSyncHeadsPath } from './rewrap'
+import { piHostSyncSessions } from './sessions'
 import { piSyncStatePath } from './state'
 import type { PiDeviceSyncHandle } from './surface'
 
@@ -26,6 +35,12 @@ export type PiDeviceSyncInput = KeyringInput &
     dataDir: string
     /** The synced folder. */
     root: string
+    /** This machine's Pi host, whose sessions become synced session history. */
+    piHost?: () => PiDeviceLocalHost | undefined
+    /** The Dev runtime's harness sessions (Claude Code, Codex), also synced as session history. */
+    harness?: () => HarnessSessionAccess | undefined
+    /** The artifacts folder; `~/Adea/Artifacts` unless given. */
+    artifactsRoot?: string
     log?: (code: string) => void
     engine?: Partial<Pick<PiSyncEngineOptions, 'intervalMs' | 'debounceMs' | 'watch' | 'now'>>
   }>
@@ -84,6 +99,33 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
           : { fingerprint: asked.fingerprint, expiresAt: asked.expiresAt }
       },
       client: (hlc) => syncClient(hlc),
+      publisher: createPiSyncPublisher({
+        statePath: piSyncPublishStatePath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
+        sessions: [
+          ...(input.piHost
+            ? [
+                piHostSyncSessions({
+                  controlPlaneWorkspaceId: input.pairing.controlPlaneWorkspaceId,
+                  host: input.piHost,
+                }),
+              ]
+            : []),
+          ...(input.harness
+            ? [harnessSyncSessions({ workspaceId: input.workspaceId, harness: input.harness })]
+            : []),
+        ],
+        artifactsRoot: input.artifactsRoot ?? defaultPiSyncArtifactsRoot(),
+        log,
+      }),
+      // The primary device makes every content key version, so it rewraps after each rotation.
+      ...(input.pairing.runtimeNodeRefId === input.pairing.relay.primaryDeviceId
+        ? {
+            rewrapper: createPiSyncRewrapper({
+              statePath: piSyncHeadsPath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
+              log,
+            }),
+          }
+        : {}),
     })
     engine.start()
   })().catch((error: unknown) => log(codeOf(error)))

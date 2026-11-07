@@ -71,23 +71,39 @@ export type PiSessionResolver = Readonly<{
   history(runtimeSessionId: string, read: PiSessionHistoryRead): Promise<RuntimeEventHistoryPage>
 }>
 
-export function createPiSessionResolver(input: {
-  scope: Scope
+/** The Pi host's own read API for the workspace it serves, signed with this machine's local key. */
+export type PiHostLeadRead = (
+  path: string,
+  operation: string,
+  parameters: Record<string, unknown>
+) => Promise<Record<string, unknown>>
+
+export const PI_HOST_SESSIONS_PATH = SESSIONS_PATH
+export const PI_HOST_SESSION_EVENTS_PATH = SESSION_EVENTS_PATH
+export const PI_HOST_EVENTS_PAGE_MAX = EVENTS_PAGE_MAX
+
+/**
+ * Reads one Pi host lead route: a short-lived `execution:read` assertion for the one workspace the
+ * host serves, a checked envelope, and only `data` back. `workspaceId` names the Dev or sync scope
+ * whose host is asked; any other host is refused before a call is made.
+ */
+export function createPiHostLeadRead(input: {
+  workspaceId: () => string
   host: () => PiDeviceLocalHost | undefined
   fetchImpl?: typeof fetch
   now?: () => number
-}): PiSessionResolver {
+}): PiHostLeadRead {
   const doFetch = input.fetchImpl ?? fetch
   const now = () => input.now?.() ?? Date.now()
 
   const currentHost = (): PiDeviceLocalHost => {
     const host = input.host()
-    if (!host || host.workspaceId !== input.scope.workspaceId || !host.ready())
+    if (!host || host.workspaceId !== input.workspaceId() || !host.ready())
       throw new DevAuthorityError('unavailable', "this workspace's Pi host is not running")
     return host
   }
 
-  const read = async (path: string, operation: string, parameters: Record<string, unknown>) => {
+  return async (path, operation, parameters) => {
     const host = currentHost()
     const at = now()
     const workspaceId = host.pairing.controlPlaneWorkspaceId
@@ -142,6 +158,20 @@ export function createPiSessionResolver(input: {
       throw new DevAuthorityError('unavailable', 'the Pi host answered out of contract')
     return envelope.data
   }
+}
+
+export function createPiSessionResolver(input: {
+  scope: Scope
+  host: () => PiDeviceLocalHost | undefined
+  fetchImpl?: typeof fetch
+  now?: () => number
+}): PiSessionResolver {
+  const read = createPiHostLeadRead({
+    workspaceId: () => input.scope.workspaceId,
+    host: input.host,
+    ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
+    ...(input.now ? { now: input.now } : {}),
+  })
 
   const get = async (runtimeSessionId: string): Promise<PiRuntimeSession | undefined> => {
     if (!isPiRuntimeSessionId(runtimeSessionId)) return undefined
@@ -224,9 +254,23 @@ export function createPiSessionResolver(input: {
   return Object.freeze({ get, history })
 }
 
-/** One `PiDurableSessionSchema` item as a Dev session in this scope. */
-function project(value: unknown, runtimeSessionId: string, scope: Scope): PiRuntimeSession {
-  const refuse = () => {
+/** One `PiDurableSessionSchema` item, checked field by field; anything else is refused. */
+export type PiHostSession = Readonly<{
+  runtimeSessionId: string
+  role: 'lead' | 'child'
+  dispatchId: string
+  intentId: string
+  delegationId?: string
+  executionId: string
+  attemptId: string
+  /** The host's `RuntimeExecutionStateSchema` value. */
+  state: string
+  startedAt: string
+  updatedAt: string
+}>
+
+export function piHostSession(value: unknown): PiHostSession {
+  const refuse = (): never => {
     throw new DevAuthorityError('unavailable', 'the Pi host answered out of contract')
   }
   if (!isRecord(value)) return refuse()
@@ -244,10 +288,12 @@ function project(value: unknown, runtimeSessionId: string, scope: Scope): PiRunt
     'updatedAt',
   ]
   if (keys.some((key) => !allowed.includes(key))) refuse()
-  const { role, dispatchId, intentId, delegationId, executionId, attemptId, state } = value
-  const lifecycle = typeof state === 'string' ? LIFECYCLE[state] : undefined
+  const { runtimeSessionId, role, dispatchId, intentId, delegationId, executionId, attemptId } =
+    value
+  const state = value.state
   if (
-    value.runtimeSessionId !== runtimeSessionId ||
+    typeof runtimeSessionId !== 'string' ||
+    !isPiRuntimeSessionId(runtimeSessionId) ||
     (role !== 'lead' && role !== 'child') ||
     typeof dispatchId !== 'string' ||
     !DISPATCH.test(dispatchId) ||
@@ -259,11 +305,50 @@ function project(value: unknown, runtimeSessionId: string, scope: Scope): PiRunt
     !OPAQUE('att').test(attemptId) ||
     (delegationId !== undefined &&
       (typeof delegationId !== 'string' || !OPAQUE('dlg').test(delegationId))) ||
-    !lifecycle ||
+    typeof state !== 'string' ||
+    !LIFECYCLE[state] ||
     !isInstant(value.startedAt) ||
     !isInstant(value.updatedAt)
   )
     return refuse()
+  return Object.freeze({
+    runtimeSessionId,
+    role,
+    dispatchId,
+    intentId,
+    ...(typeof delegationId === 'string' ? { delegationId } : {}),
+    executionId,
+    attemptId,
+    state,
+    startedAt: value.startedAt as string,
+    updatedAt: value.updatedAt as string,
+  })
+}
+
+/** Whether the host's session state is final: no further event will be appended. */
+export function piHostSessionSettled(state: string): boolean {
+  const lifecycle = LIFECYCLE[state]
+  return lifecycle === 'completed' || lifecycle === 'failed' || lifecycle === 'cancelled'
+}
+
+/** One `PiDurableSessionEventsResponseSchema` page, checked, with whether the host has no more. */
+export function piHostSessionEventsPage(
+  data: Record<string, unknown>,
+  runtimeSessionId: string,
+  afterSeq: number
+): Readonly<{ events: RuntimeEvent[]; complete: boolean }> {
+  return { events: eventsOf(data, runtimeSessionId, afterSeq), complete: data.complete === true }
+}
+
+/** One `PiDurableSessionSchema` item as a Dev session in this scope. */
+function project(value: unknown, runtimeSessionId: string, scope: Scope): PiRuntimeSession {
+  const refuse = () => {
+    throw new DevAuthorityError('unavailable', 'the Pi host answered out of contract')
+  }
+  const checked = piHostSession(value)
+  if (checked.runtimeSessionId !== runtimeSessionId) return refuse()
+  const { role, dispatchId, intentId, delegationId, executionId, attemptId } = checked
+  const lifecycle = LIFECYCLE[checked.state]!
   const session: PiRuntimeSession = {
     kind: 'pi_durable',
     id: runtimeSessionId,
@@ -280,8 +365,8 @@ function project(value: unknown, runtimeSessionId: string, scope: Scope): PiRunt
       ...(typeof delegationId === 'string' ? { delegationId } : {}),
       executionId,
       attemptId,
-      startedAt: value.startedAt as string,
-      updatedAt: value.updatedAt as string,
+      startedAt: checked.startedAt,
+      updatedAt: checked.updatedAt,
     },
   }
   try {

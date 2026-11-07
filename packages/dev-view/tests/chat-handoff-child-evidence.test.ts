@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  CHILD_ROW_CANCEL,
   deriveDirectSessionHandoff,
   deriveHandoffInputFromConversation,
 } from '../src/chat/model/handoff'
@@ -174,6 +175,57 @@ describe('child evidence', () => {
   })
 })
 
+function rowsOf(children: readonly HandoffObservedChild[]) {
+  const evidence = deriveChildEvidence({
+    availability: 'available',
+    children,
+    totalChildren: children.length,
+    complete: true,
+  })
+  if (evidence.kind !== 'complete') throw new Error(`expected complete, got ${evidence.kind}`)
+  return evidence.rows
+}
+
+describe('per-child Cancel job (#1177)', () => {
+  test('a live child may be asked to cancel, including one needing manual intervention', () => {
+    for (const state of [
+      'requested',
+      'dispatched',
+      'running',
+      'awaiting_input',
+      'manual_intervention',
+    ] as const) {
+      expect(rowsOf([child({ state })])[0]?.cancel).toEqual({ available: true })
+    }
+  })
+
+  test('an ended child offers nothing to cancel and says so', () => {
+    for (const state of ['completed', 'failed', 'cancelled'] as const) {
+      const cancel = rowsOf([child({ state })])[0]?.cancel
+      expect(cancel?.available).toBe(false)
+      expect(cancel && !cancel.available ? cancel.reason : '').toBe(
+        `This job is ${state}; there is nothing to cancel.`
+      )
+    }
+  })
+
+  test('a child already asked to stop never offers a second request', () => {
+    const cancel = rowsOf([child({ stopRequested: true })])[0]?.cancel
+    expect(cancel).toEqual({
+      available: false,
+      reason: 'Cancellation is already requested. It stays pending until the runtime confirms it.',
+    })
+  })
+
+  test('each child keeps its own cancel state', () => {
+    const rows = rowsOf([
+      child({ delegationId: 'dlg_aaaaaaaa11111111', state: 'running' }),
+      child({ delegationId: 'dlg_bbbbbbbb22222222', state: 'completed' }),
+    ])
+    expect(rows.map((row) => row.cancel.available)).toEqual([true, false])
+  })
+})
+
 describe('child evidence through the supplier', () => {
   const conversation: ChatConversation = {
     runtimeSessionId: 'session-1',
@@ -219,5 +271,27 @@ describe('child evidence through the supplier', () => {
 
   test('without a read the view says it is not connected', () => {
     expect(view().childEvidence.kind).toBe('not_connected')
+  })
+
+  test('with the child cancel wired, the Job cancel row points at the child rows', () => {
+    const observations = {
+      availability: 'available',
+      children: [child()],
+      totalChildren: 1,
+      complete: true,
+    } as const
+    const wired = deriveDirectSessionHandoff(
+      deriveHandoffInputFromConversation({
+        conversation,
+        connected: true,
+        childObservations: observations,
+        childCancelWired: true,
+      })
+    )
+    expect(wired.controls.job_cancel).toEqual({ available: false, reason: CHILD_ROW_CANCEL })
+    expect(wired.controls.descendant_cancel.available).toBe(false)
+    expect(wired.controls.lead_stop.available).toBe(false)
+    const unwired = view(observations)
+    expect(unwired.controls.job_cancel.reason).toContain('control-plane issue 935')
   })
 })

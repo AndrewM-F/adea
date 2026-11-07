@@ -21,7 +21,13 @@ describe('isClientOnlySolidSource', () => {
   })
 
   test('the pages the server renders and the client adopts stay hydratable', () => {
-    for (const name of ['sign-in-form', 'accept-invitation', 'desktop-auth-complete'])
+    for (const name of [
+      'sign-in-form',
+      'password-reset-form',
+      'delete-account-form',
+      'accept-invitation',
+      'desktop-auth-complete',
+    ])
       expect(isClientOnlySolidSource(`/repo/apps/web/src/components/${name}.tsx`)).toBe(false)
   })
 

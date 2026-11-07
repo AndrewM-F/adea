@@ -364,8 +364,33 @@ export async function handleBetterAuthRequest(
       return withNoStore(Response.json({ error: 'Forbidden' }, { status: 403 }))
     }
   }
+  if (method === 'POST' && new URL(request.url).pathname.endsWith('/delete-user')) {
+    const refusal = await refuseDeletionWithoutPassword(request)
+    if (refusal) return withNoStore(refusal)
+  }
 
   return withNoStore(await auth.handler(request))
+}
+
+/**
+ * Account deletion asks for the account password every time. Better Auth would otherwise accept a
+ * session younger than its fresh age with no password, or a token from an emailed link Adea never
+ * sends, so the body must carry a password and nothing else that deletes.
+ */
+async function refuseDeletionWithoutPassword(request: Request): Promise<Response | null> {
+  let body: unknown
+  try {
+    body = await request.clone().json()
+  } catch {
+    body = null
+  }
+  const fields = body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+  if (typeof fields['password'] === 'string' && fields['password'] !== '' && !('token' in fields))
+    return null
+  return Response.json(
+    { code: 'PASSWORD_REQUIRED', message: 'Enter the account password to delete the account.' },
+    { status: 400 }
+  )
 }
 
 // Auth responses carry cookies and session data; they must never be cached by a

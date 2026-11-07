@@ -15,15 +15,32 @@ const path = '/api/v1/workspaces/00000000-0000-4000-8000-000000000000/sync/uploa
 const objectId = `sob_${'a'.repeat(32)}`
 const sha = `sha256:${'b'.repeat(64)}`
 
-async function world(options: { readonly revokedAt?: string; readonly member?: string } = {}) {
-  const machine = await generateRelaySigningKeyPair('device')
-  const session = await generateRelaySigningKeyPair('session')
-  const stranger = await generateRelaySigningKeyPair('session')
+type World = Readonly<{
+  machine: Awaited<ReturnType<typeof generateRelaySigningKeyPair>>
+  session: Awaited<ReturnType<typeof generateRelaySigningKeyPair>>
+  stranger: Awaited<ReturnType<typeof generateRelaySigningKeyPair>>
+  keyring: Awaited<ReturnType<typeof signAuthorizedSenderKeyring>>
+  primary: Readonly<{ primaryDeviceId: string; primarySigningPublicKey: string }>
+}>
+
+async function world(
+  options: {
+    readonly revokedAt?: string
+    readonly member?: string
+    readonly workspace?: string
+    readonly revision?: number
+    /** Reuse these keys, as the primary device does when it signs a new keyring revision. */
+    readonly keys?: Pick<World, 'machine' | 'session' | 'stranger'>
+  } = {}
+): Promise<World> {
+  const machine = options.keys?.machine ?? (await generateRelaySigningKeyPair('device'))
+  const session = options.keys?.session ?? (await generateRelaySigningKeyPair('session'))
+  const stranger = options.keys?.stranger ?? (await generateRelaySigningKeyPair('session'))
   const keyring = await signAuthorizedSenderKeyring(
     {
       keyringVersion: 1,
-      workspaceId,
-      revision: 2,
+      workspaceId: options.workspace ?? workspaceId,
+      revision: options.revision ?? 2,
       issuedAt,
       primaryDeviceId: deviceId,
       primarySigningKeyId: machine.keyId,
@@ -56,21 +73,23 @@ async function world(options: { readonly revokedAt?: string; readonly member?: s
 }
 
 async function request(
-  setup: Awaited<ReturnType<typeof world>>,
+  setup: World,
   action: string,
   payload: unknown,
   overrides: Partial<Parameters<typeof authorizeSyncRequest>[0]> & {
     readonly signer?: Awaited<ReturnType<typeof generateRelaySigningKeyPair>>
     readonly signedPath?: string
+    readonly signedAt?: Date
   } = {}
 ) {
+  const { signer, signedPath, signedAt, ...rest } = overrides
   const body = new TextEncoder().encode(JSON.stringify(payload))
   const header = await signSyncRequest({
-    key: overrides.signer ?? setup.session,
+    key: signer ?? setup.session,
     method: 'POST',
-    path: overrides.signedPath ?? path,
+    path: signedPath ?? path,
     body,
-    now,
+    now: signedAt ?? now,
   })
   return authorizeSyncRequest({
     action: SYNC_ACTIONS[action]!,
@@ -83,11 +102,14 @@ async function request(
     workspaceId,
     principalId,
     now,
-    ...overrides,
+    ...rest,
   })
 }
 
 const upload = { objectId, size: 600, ciphertextSha256: sha }
+
+/** `now` shifted by `ms`. */
+const at = (ms: number) => new Date(now.getTime() + ms)
 
 describe('device sync request authorization', () => {
   test('names the signer as the upload author', async () => {
@@ -123,8 +145,9 @@ describe('device sync request authorization', () => {
       })
     ).toEqual({ status: 401, code: 'SYNC_SIGNATURE_INVALID' })
     const revoked = await world({ revokedAt: issuedAt })
-    expect(await request(revoked, 'uploads', upload)).toMatchObject({
-      status: 401,
+    expect(await request(revoked, 'uploads', upload)).toEqual({
+      status: 403,
+      code: 'SYNC_AUTHOR_REVOKED',
     })
     expect(await request(setup, 'uploads', upload, { header: 'not-a-signature' })).toEqual({
       status: 400,
@@ -172,5 +195,119 @@ describe('device sync request authorization', () => {
       status: 400,
       code: 'SYNC_REQUEST_INVALID',
     })
+  })
+
+  test('a key the primary device revokes gets 403 on its very next request', async () => {
+    const approved = await world()
+    expect(await request(approved, 'log', { afterSeq: 0, limit: 10 })).toMatchObject({
+      payload: { afterSeq: 0, limit: 10 },
+    })
+    // The next keyring revision, signed by the same primary device, revokes the session key.
+    const revoked = await world({ keys: approved, revision: 3, revokedAt: now.toISOString() })
+    for (const [action, payload] of [
+      ['log', { afterSeq: 0, limit: 10 }],
+      ['uploads', upload],
+      ['usage', {}],
+    ] as const)
+      expect(await request(revoked, action, payload)).toEqual({
+        status: 403,
+        code: 'SYNC_AUTHOR_REVOKED',
+      })
+    // The machine key, still in the keyring, keeps working.
+    expect(await request(revoked, 'usage', {}, { signer: revoked.machine })).toMatchObject({
+      payload: {},
+    })
+  })
+
+  test('a signature older or newer than five minutes is refused; the edge is accepted', async () => {
+    const setup = await world()
+    for (const skew of [-301_000, 301_000, -3_600_000])
+      expect(await request(setup, 'uploads', upload, { signedAt: at(skew) })).toEqual({
+        status: 401,
+        code: 'SYNC_REQUEST_EXPIRED',
+      })
+    for (const skew of [-300_000, 300_000])
+      expect(await request(setup, 'uploads', upload, { signedAt: at(skew) })).toMatchObject({
+        payload: upload,
+      })
+  })
+
+  test('a foreign workspace: its keyring, its keys and its scope are refused here', async () => {
+    const setup = await world()
+    const foreignWorkspace = `wsp_${'9'.repeat(26)}`
+    const foreign = await world({ workspace: foreignWorkspace })
+    // This workspace's keyring presented for another workspace does not verify.
+    expect(await request(setup, 'uploads', upload, { workspaceId: foreignWorkspace })).toEqual({
+      status: 409,
+      code: 'SYNC_KEYRING_UNAVAILABLE',
+    })
+    // Another workspace's keyring cannot stand in for this one's, even under its own primary.
+    expect(await request(foreign, 'uploads', upload, { primary: foreign.primary })).toEqual({
+      status: 409,
+      code: 'SYNC_KEYRING_UNAVAILABLE',
+    })
+    // A key approved in another workspace is unknown in this one.
+    expect(await request(setup, 'uploads', upload, { signer: foreign.session })).toEqual({
+      status: 401,
+      code: 'SYNC_AUTHOR_UNKNOWN',
+    })
+  })
+
+  test('no body field reaches a log line or a refusal on any path', async () => {
+    const canary = 'canary-7f3a'
+    const objectCanary = `sob_${'c'.repeat(32)}`
+    const sealed = Buffer.from(`${canary}-sealed`).toString('base64url')
+    const lines: string[] = []
+    const methods = ['log', 'info', 'warn', 'error', 'debug', 'trace'] as const
+    const saved = methods.map((method) => console[method])
+    for (const method of methods)
+      console[method] = (...args: unknown[]) => {
+        lines.push(
+          args.map((arg) => (typeof arg === 'string' ? arg : JSON.stringify(arg))).join(' ')
+        )
+      }
+    const answers: unknown[] = []
+    try {
+      const setup = await world()
+      const revoked = await world({ revokedAt: issuedAt })
+      const entry = {
+        entryId: `sen_${'e'.repeat(32)}`,
+        authorKeyId: setup.session.keyId,
+        objectIds: [objectCanary],
+        ckv: 1,
+        nonce: 'AAAAAAAAAAAAAAAA',
+        ciphertext: sealed,
+        signature: 'S'.repeat(86),
+      }
+      const bodies = [
+        ['append', { entries: [entry] }],
+        ['append', { entries: [{ ...entry, authorKeyId: setup.machine.keyId }] }],
+        ['append', { entries: [{ ...entry, path: `${canary}/secret.txt` }] }],
+        ['uploads', { objectId: objectCanary, size: 600, ciphertextSha256: sha, name: canary }],
+      ] as const
+      for (const [action, payload] of bodies) {
+        answers.push(await request(setup, action, payload))
+        answers.push(await request(revoked, action, payload))
+        answers.push(await request(setup, action, payload, { signer: setup.stranger }))
+        answers.push(await request(setup, action, payload, { primary: null }))
+        answers.push(
+          await request(setup, action, payload, { signedAt: new Date(now.getTime() - 900_000) })
+        )
+      }
+    } finally {
+      methods.forEach((method, index) => {
+        console[method] = saved[index]!
+      })
+    }
+    expect(lines.join('\n')).not.toContain(canary)
+    expect(lines.join('\n')).not.toContain(objectCanary)
+    expect(lines.join('\n')).not.toContain(sealed)
+    // A refusal carries only a status and a code; only an accepted request carries its payload.
+    for (const answer of answers) {
+      const value = answer as Record<string, unknown>
+      if ('payload' in value) continue
+      expect(Object.keys(value).toSorted()).toEqual(['code', 'status'])
+      expect(JSON.stringify(value)).not.toContain(canary)
+    }
   })
 })

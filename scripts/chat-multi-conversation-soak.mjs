@@ -1,0 +1,248 @@
+// The multi-conversation chat soak (#536): several conversations stream at once, for as long as
+// the run is given, and memory, disk and descriptors must stay bounded.
+//
+// What runs is the code that holds a desktop conversation:
+//   - the host's durable session event log (`createSessionEventLog`, the file the desktop writes
+//     under its data directory, bounded at 1,000 events a session and 5,000 overall);
+//   - for each open conversation, a client window fed by the log's live subscription through the
+//     transcript accumulator, projected and grouped into turns as the Agent view and Dev chat do.
+// Conversations take turns (a prompt, a streamed reply, its final message, a result); every few
+// turns one is archived and a new one opens, so subscriptions and windows churn too.
+//
+// The process is sampled every ADEA_CHAT_SOAK_SAMPLE_MS: heap after a forced collection, resident
+// set, the bytes of the data directory, and open descriptors (/proc/self/fd or /dev/fd). The
+// verdict (scripts/chat-soak-verdict.mjs) requires a flat steady state; a run too short for one
+// is inconclusive, never a pass.
+//
+//   ADEA_CHAT_SOAK_DURATION_MS     wall clock (default 20000; 86400000 for the 24-hour record)
+//   ADEA_CHAT_SOAK_CONVERSATIONS   concurrent conversations (default 6)
+//   ADEA_CHAT_SOAK_SAMPLE_MS       sampling interval (default: duration / 120, at least 250)
+//   ADEA_CHAT_SOAK_SMALL_BOUNDS=1  hold 600 events (120 a session) instead of the production
+//                                  5,000 (1,000), so a short smoke run reaches its steady state;
+//                                  the summary names the bounds, and the 24-hour record must not
+//                                  set it
+//
+// The summary is artifacts/dev-runtime/chat-soak-summary.json, with every sample. A short run is
+// a smoke test of the harness; only a run with ADEA_CHAT_SOAK_DURATION_MS=86400000 on the
+// packaged build's machine is the 24-hour record #536 asks for.
+import { mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+import {
+  MAX_EVENTS_PER_SESSION,
+  MAX_TOTAL_EVENTS,
+  createSessionEventLog,
+} from '../apps/desktop/shell/src/dev-runtime/harness/events.ts'
+import {
+  acceptRuntimeEvent,
+  createTranscriptAccumulator,
+} from '../packages/dev-view/src/chat/model/transcript.ts'
+import { buildChatTurns } from '../packages/dev-view/src/chat/model/turns.ts'
+import { projectTranscriptEvents } from '../packages/dev-view/src/chat/presentation.ts'
+import { writeLaneSummary } from './dev-runtime-lane-report.mjs'
+import { judgeChatSoak } from './chat-soak-verdict.mjs'
+
+function envNumber(name, fallback, min, max) {
+  const value = Number(process.env[name] ?? fallback)
+  if (!Number.isFinite(value) || value < min || value > max) {
+    console.error(`${name} must be a number from ${min} to ${max}`)
+    process.exit(2)
+  }
+  return value
+}
+
+const durationMs = envNumber('ADEA_CHAT_SOAK_DURATION_MS', 20_000, 1_000, 86_400_000)
+const conversations = envNumber('ADEA_CHAT_SOAK_CONVERSATIONS', 6, 1, 64)
+const sampleMs = envNumber(
+  'ADEA_CHAT_SOAK_SAMPLE_MS',
+  Math.max(250, Math.floor(durationMs / 120)),
+  50,
+  600_000
+)
+const smallBounds = process.env.ADEA_CHAT_SOAK_SMALL_BOUNDS === '1'
+const eventBounds = smallBounds
+  ? { maxTotal: 600, maxPerSession: 120 }
+  : { maxTotal: MAX_TOTAL_EVENTS, maxPerSession: MAX_EVENTS_PER_SESSION }
+const startedAt = new Date()
+const dataDir = mkdtempSync(join(tmpdir(), 'adea-chat-soak-'))
+const scope = {
+  accountId: '00000000-0000-4000-8000-0000000000a1',
+  workspaceId: '00000000-0000-4000-8000-0000000000a2',
+  runtimeNodeId: '00000000-0000-4000-8000-0000000000a3',
+}
+
+function directoryBytes(path) {
+  let total = 0
+  for (const entry of readdirSync(path, { withFileTypes: true })) {
+    const child = join(path, entry.name)
+    if (entry.isDirectory()) total += directoryBytes(child)
+    else if (entry.isFile()) total += statSync(child).size
+  }
+  return total
+}
+
+function openDescriptors() {
+  for (const directory of ['/proc/self/fd', '/dev/fd']) {
+    try {
+      return readdirSync(directory).length
+    } catch {
+      // Try the next one; a platform with neither reports null.
+    }
+  }
+  return null
+}
+
+function sample(elapsedMs) {
+  Bun.gc(true)
+  const memory = process.memoryUsage()
+  return {
+    elapsedMs: Math.round(elapsedMs),
+    heapBytes: memory.heapUsed,
+    rssBytes: memory.rss,
+    diskBytes: directoryBytes(dataDir),
+    descriptors: openDescriptors(),
+    retainedEvents: log.events().length,
+    atBound: log.events().length >= eventBounds.maxTotal,
+  }
+}
+
+const log = createSessionEventLog({ dataDir, scope, ...eventBounds })
+let sessionCounter = 0
+let eventsAppended = 0
+let turnsCompleted = 0
+let archived = 0
+let renders = 0
+
+function openConversation() {
+  sessionCounter += 1
+  const runtimeSessionId = `00000000-0000-4000-8000-${String(sessionCounter).padStart(12, '0')}`
+  const conversation = {
+    runtimeSessionId,
+    harnessRunId: `00000000-0000-4000-9000-${String(sessionCounter).padStart(12, '0')}`,
+    turn: 0,
+    window: createTranscriptAccumulator({ runtimeSessionId, generation: 1 }),
+    unsubscribe: () => undefined,
+  }
+  conversation.unsubscribe = log.subscribe(runtimeSessionId, (event) => {
+    conversation.window = acceptRuntimeEvent(conversation.window, event)
+  })
+  return conversation
+}
+
+function append(conversation, kind, payload, id) {
+  const event = log.append({
+    runtimeSessionId: conversation.runtimeSessionId,
+    harnessRunId: conversation.harnessRunId,
+    generation: 1,
+    kind,
+    source: 'native',
+    confidence: 'authoritative',
+    payload,
+    sourceEventId: `${conversation.runtimeSessionId}:${id}`,
+  })
+  if (event) eventsAppended += 1
+}
+
+/** One turn: a prompt, a streamed reply, the reply's final message and a result. */
+function takeTurn(conversation) {
+  conversation.turn += 1
+  const turn = conversation.turn
+  append(conversation, 'turn.user_input', { text: `Question ${turn}: what changed?` }, `u${turn}`)
+  const parts = ['Here is ', 'what changed ', `in turn ${turn}: `, 'nothing unexpected.']
+  const messageId = `m-${conversation.runtimeSessionId}-${turn}`
+  parts.forEach((text, deltaIndex) =>
+    append(
+      conversation,
+      'turn.assistant_delta',
+      { messageId, deltaIndex, text },
+      `d${turn}-${deltaIndex}`
+    )
+  )
+  append(
+    conversation,
+    'turn.assistant_message',
+    { messageId, supersedes: 'deltas', text: parts.join('') },
+    `m${turn}`
+  )
+  append(conversation, 'turn.result', { messageId, summary: `Turn ${turn} finished.` }, `r${turn}`)
+  // The client draws the conversation as the Agent view does.
+  const items = projectTranscriptEvents(conversation.window.events)
+  buildChatTurns(items)
+  renders += 1
+  turnsCompleted += 1
+}
+
+const open = Array.from({ length: conversations }, openConversation)
+const samples = []
+const laneStarted = performance.now()
+let nextSample = 0
+let failure
+try {
+  while (performance.now() - laneStarted < durationMs) {
+    for (let index = 0; index < open.length; index += 1) {
+      takeTurn(open[index])
+      // Every 25 turns a conversation is archived and a new one opens in its place.
+      if (open[index].turn % 25 === 0) {
+        open[index].unsubscribe()
+        open[index] = openConversation()
+        archived += 1
+      }
+    }
+    const elapsed = performance.now() - laneStarted
+    if (elapsed >= nextSample) {
+      samples.push(sample(elapsed))
+      nextSample = elapsed + sampleMs
+    }
+    // Yield, as a real host does between harness frames.
+    await sleep(1)
+  }
+  samples.push(sample(performance.now() - laneStarted))
+} catch (error) {
+  failure =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'object' && error !== null && 'message' in error
+        ? `${String(error.code ?? 'error')}: ${String(error.message)}`
+        : String(error)
+} finally {
+  for (const conversation of open) conversation.unsubscribe()
+}
+
+const windowsBounded = open.every((conversation) => conversation.window.events.length <= 1_000)
+const logBounded = log.events().length <= eventBounds.maxTotal
+const verdict = failure ? { status: 'failed', problems: [failure] } : judgeChatSoak(samples)
+if (!windowsBounded) verdict.problems.push('a client window held more than 1,000 events')
+if (!logBounded) verdict.problems.push('the event log held more than its bound')
+const status = failure || !windowsBounded || !logBounded ? 'failed' : verdict.status
+await writeLaneSummary('chat-soak', {
+  command: 'bun scripts/chat-multi-conversation-soak.mjs',
+  status: status === 'passed' ? 'passed' : 'failed',
+  startedAt,
+  details: {
+    verdict: status,
+    durationMs,
+    elapsedMs: Math.round(performance.now() - laneStarted),
+    concurrentConversations: conversations,
+    sessionsOpened: sessionCounter,
+    conversationsArchived: archived,
+    turnsCompleted,
+    eventsAppended,
+    renders,
+    retainedEvents: log.events().length,
+    sampleIntervalMs: sampleMs,
+    eventBounds: smallBounds
+      ? { ...eventBounds, kind: 'smoke' }
+      : { ...eventBounds, kind: 'production' },
+    is24HourRecord: durationMs >= 86_400_000 && !smallBounds,
+    ...verdict,
+    samples,
+  },
+})
+rmSync(dataDir, { recursive: true, force: true })
+console.log(
+  `chat soak ${status}: ${conversations} concurrent conversations, ${turnsCompleted} turns, ${eventsAppended} events, ${archived} archived, ${samples.length} samples over ${Math.round((performance.now() - laneStarted) / 1000)}s` +
+    (verdict.problems?.length ? `; ${verdict.problems.join('; ')}` : '')
+)
+process.exit(status === 'passed' ? 0 : 1)

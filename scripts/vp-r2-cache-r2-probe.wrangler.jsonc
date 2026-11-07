@@ -1,0 +1,10 @@
+// The #1621 R2 probe Worker. Run only with `wrangler dev --remote` after Andrew approves the
+// throwaway bucket named below; see scripts/vp-r2-cache-r2-probe-worker.mjs. Never deployed.
+{
+  "name": "adea-r2-cache-probe",
+  "main": "./vp-r2-cache-r2-probe-worker.mjs",
+  "compatibility_date": "2026-10-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "r2_buckets": [{ "binding": "PROBE_BUCKET", "bucket_name": "adea-vp-r2-cache-qualification" }],
+}

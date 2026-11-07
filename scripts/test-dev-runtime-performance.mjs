@@ -12,7 +12,8 @@ const startedAt = new Date()
 const command = 'bun run test:performance:dev-runtime'
 
 // The M12 performance lane currently exercises the bounded screenshot
-// retention store, whose budget is 5 seconds for 1,000 bounded captures.
+// retention store, whose budget is 5 seconds for 1,000 bounded captures, the
+// files/diff and resource-scale budgets, and the chat transcript budgets (#536).
 // Extend this file with further measured budgets (shell paint, terminal
 // input-to-paint p95, virtualization) as their harnesses land.
 try {
@@ -239,6 +240,17 @@ try {
     `Dev Runtime files/diff budgets passed: listing page p95 ${pageP95Ms.toFixed(1)}ms across ${pageDurations.length} pages (cold 100k merge ${mergeFullMs.toFixed(0)}ms, full flatten ${listingMs.toFixed(0)}ms / ${listingRowCount} rows), 10k-line document ${documentMs.toFixed(1)}ms, 10k-hunk split ${diffMs.toFixed(1)}ms, RSS ${(memoryAfterBytes / 1024 / 1024).toFixed(0)}MB`
   )
 
+  // ─── Chat transcript budgets (#536) ───────────────────────────────────────
+  // The Agent view / Dev chat transcript pipeline on a full 1,000-event window: the initial
+  // graph a conversation opens with, and the cost of each streamed delta. See
+  // scripts/chat-performance-budgets.mjs for the budgets and what they leave to the browser lane.
+  const { measureChatBudgets } = await import('./chat-performance-budgets.mjs')
+  const chat = measureChatBudgets()
+  if (chat.status !== 'passed') throw new Error(`chat budgets failed: ${chat.problems.join('; ')}`)
+  console.log(
+    `Chat transcript budgets passed: initial graph ${chat.initialGraphMs}ms for ${chat.windowEvents} events / ${chat.initialRows} rows (budget ${chat.initialGraphBudgetMs}ms); streamed delta p95 ${chat.streamDeltaP95Ms}ms, max ${chat.streamDeltaMaxMs}ms over ${chat.streamedDeltas} deltas (budget ${chat.streamDeltaP95BudgetMs}ms p95; one-frame target ${chat.streamDeltaFrameTargetMs}ms ${chat.streamDeltaFrameTargetMet ? 'met' : 'not met'})`
+  )
+
   const sortedDurations = rowDurationsMs.toSorted((left, right) => left - right)
   const rowP95Ms = sortedDurations[Math.ceil(sortedDurations.length * 0.95) - 1]
   if (rowP95Ms > 16)
@@ -270,6 +282,7 @@ try {
         rssAfterBytes: memoryAfterBytes,
         notCovered: 'first tree paint is measured in a browser lane, not here',
       },
+      chat,
       resourceScale: {
         kind: 'synthetic',
         processCount: observedPids.size,

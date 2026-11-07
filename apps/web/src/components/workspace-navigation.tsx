@@ -36,7 +36,10 @@ import { useWorkspaceEventStream, WorkspacePrincipalQueryProvider } from '@adea-
 import { useWorkspaceState, workspaceStore } from '@adea-ai/state'
 import { parseSimCharacterValue } from '@adea-ai/spatial/sim-bridge'
 import { Button } from '@adea-ai/ui/components/ui/button'
-import { SettingsRow } from '@adea-ai/ui/components/composites/settings'
+import {
+  SettingsRow,
+  SettingsSection as SettingsGroup,
+} from '@adea-ai/ui/components/composites/settings'
 import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Toaster } from '@adea-ai/ui/components/ui/toast'
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
@@ -565,6 +568,8 @@ type DevSessionChatSlots = Readonly<{
 type WorkspaceNavigationAccount = Readonly<{
   authenticated: boolean
   busy: boolean
+  /** The hosted page that deletes the signed-in account; omitted where no account cookie exists. */
+  deleteAccountHref?: string
   label: string
   onOpenUpdates?(opener: HTMLButtonElement | undefined): void
   onSignIn(): void
@@ -1697,6 +1702,31 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
             workspace={workspace()}
             workspaces={orderedWorkspaces()}
           />
+          <Show
+            when={
+              section === 'account' &&
+              props.account.authenticated &&
+              props.account.deleteAccountHref
+            }
+          >
+            {(href) => (
+              <SettingsGroup title="Delete account">
+                <SettingsRow
+                  label="Delete this account"
+                  description="Signs it out everywhere and removes it from every workspace. Your computers keep their data."
+                >
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    disabled={props.account.busy}
+                    onClick={() => window.location.assign(href())}
+                  >
+                    Delete account…
+                  </Button>
+                </SettingsRow>
+              </SettingsGroup>
+            )}
+          </Show>
         </Suspense>
       )}
     </Show>

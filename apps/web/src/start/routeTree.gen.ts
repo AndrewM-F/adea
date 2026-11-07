@@ -13,6 +13,8 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as InviteRouteImport } from './routes/invite'
 import { Route as ApiWebEntryRouteImport } from './routes/api/web-entry'
 import { Route as ApiWorkspacesRouteImport } from './routes/api/workspaces'
+import { Route as AuthDeleteAccountRouteImport } from './routes/auth/delete-account'
+import { Route as AuthResetPasswordRouteImport } from './routes/auth/reset-password'
 import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiMarketplaceCatalogRouteImport } from './routes/api/marketplace/catalog'
@@ -144,6 +146,16 @@ const ApiWebEntryRoute = ApiWebEntryRouteImport.update({
 const ApiWorkspacesRoute = ApiWorkspacesRouteImport.update({
   id: '/api/workspaces',
   path: '/api/workspaces',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthDeleteAccountRoute = AuthDeleteAccountRouteImport.update({
+  id: '/auth/delete-account',
+  path: '/auth/delete-account',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AuthResetPasswordRoute = AuthResetPasswordRouteImport.update({
+  id: '/auth/reset-password',
+  path: '/auth/reset-password',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthSignInRoute = AuthSignInRouteImport.update({
@@ -817,6 +829,8 @@ export interface FileRoutesByFullPath {
   '/invite': typeof InviteRoute
   '/api/web-entry': typeof ApiWebEntryRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
+  '/auth/delete-account': typeof AuthDeleteAccountRoute
+  '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/marketplace/catalog': typeof ApiMarketplaceCatalogRoute
@@ -935,6 +949,8 @@ export interface FileRoutesByTo {
   '/invite': typeof InviteRoute
   '/api/web-entry': typeof ApiWebEntryRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
+  '/auth/delete-account': typeof AuthDeleteAccountRoute
+  '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/marketplace/catalog': typeof ApiMarketplaceCatalogRoute
@@ -1054,6 +1070,8 @@ export interface FileRoutesById {
   '/invite': typeof InviteRoute
   '/api/web-entry': typeof ApiWebEntryRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
+  '/auth/delete-account': typeof AuthDeleteAccountRoute
+  '/auth/reset-password': typeof AuthResetPasswordRoute
   '/auth/sign-in': typeof AuthSignInRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/marketplace/catalog': typeof ApiMarketplaceCatalogRoute
@@ -1174,6 +1192,8 @@ export interface FileRouteTypes {
     | '/invite'
     | '/api/web-entry'
     | '/api/workspaces'
+    | '/auth/delete-account'
+    | '/auth/reset-password'
     | '/auth/sign-in'
     | '/api/auth/$'
     | '/api/marketplace/catalog'
@@ -1292,6 +1312,8 @@ export interface FileRouteTypes {
     | '/invite'
     | '/api/web-entry'
     | '/api/workspaces'
+    | '/auth/delete-account'
+    | '/auth/reset-password'
     | '/auth/sign-in'
     | '/api/auth/$'
     | '/api/marketplace/catalog'
@@ -1410,6 +1432,8 @@ export interface FileRouteTypes {
     | '/invite'
     | '/api/web-entry'
     | '/api/workspaces'
+    | '/auth/delete-account'
+    | '/auth/reset-password'
     | '/auth/sign-in'
     | '/api/auth/$'
     | '/api/marketplace/catalog'
@@ -1529,6 +1553,8 @@ export interface RootRouteChildren {
   InviteRoute: typeof InviteRoute
   ApiWebEntryRoute: typeof ApiWebEntryRoute
   ApiWorkspacesRoute: typeof ApiWorkspacesRouteWithChildren
+  AuthDeleteAccountRoute: typeof AuthDeleteAccountRoute
+  AuthResetPasswordRoute: typeof AuthResetPasswordRoute
   AuthSignInRoute: typeof AuthSignInRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiMarketplaceCatalogRoute: typeof ApiMarketplaceCatalogRoute
@@ -1616,6 +1642,20 @@ declare module '@tanstack/solid-router' {
       path: '/api/workspaces'
       fullPath: '/api/workspaces'
       preLoaderRoute: typeof ApiWorkspacesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/delete-account': {
+      id: '/auth/delete-account'
+      path: '/auth/delete-account'
+      fullPath: '/auth/delete-account'
+      preLoaderRoute: typeof AuthDeleteAccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/auth/reset-password': {
+      id: '/auth/reset-password'
+      path: '/auth/reset-password'
+      fullPath: '/auth/reset-password'
+      preLoaderRoute: typeof AuthResetPasswordRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/auth/sign-in': {
@@ -2813,6 +2853,8 @@ const rootRouteChildren: RootRouteChildren = {
   InviteRoute: InviteRoute,
   ApiWebEntryRoute: ApiWebEntryRoute,
   ApiWorkspacesRoute: ApiWorkspacesRouteWithChildren,
+  AuthDeleteAccountRoute: AuthDeleteAccountRoute,
+  AuthResetPasswordRoute: AuthResetPasswordRoute,
   AuthSignInRoute: AuthSignInRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiMarketplaceCatalogRoute: ApiMarketplaceCatalogRoute,

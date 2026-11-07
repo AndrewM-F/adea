@@ -61,6 +61,72 @@ test('the newest turn leads and earlier turns follow, each opening its session i
   expect(opened).toEqual(['s2'])
 })
 
+test("a group conversation's turns and their child jobs show as its threads", async () => {
+  // A group's lead turns are served to its granted readers (#1825) through the same channel read
+  // as a 1:1 conversation, so the panel asks with the group's id and draws each child job under
+  // the newest turn.
+  const asked: unknown[] = []
+  const client = {
+    getChannelLeadTurns: async (...args: unknown[]) => {
+      asked.push(['turns', ...args])
+      return {
+        leadTurns: [
+          { intentId: 'g2', state: 'completed', dispatchId: 'd2', messageId: 'm2' },
+          turn('g1', 'completed'),
+        ],
+      }
+    },
+    getLeadTurnChildren: async (...args: unknown[]) => {
+      asked.push(['children', ...args])
+      return {
+        childObservations: {
+          availability: 'available',
+          children: [
+            {
+              delegationId: 'dlg_1',
+              role: 'researcher',
+              state: 'running',
+              awaitingInput: false,
+              stopRequested: false,
+              revision: 1,
+            },
+          ],
+          totalChildren: 1,
+          complete: true,
+        },
+      }
+    },
+    leadTurnEvents: () => undefined,
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={client as never}
+        workspaceId="w"
+        channelId="group-1"
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  await settle()
+  expect(asked).toEqual([
+    ['turns', 'w', 'group-1', { limit: 20 }],
+    ['children', 'w', 'g2', { limit: 50 }],
+  ])
+  expect(document.querySelector('[aria-label="Lead child jobs"]')!.textContent).toContain(
+    'researcher'
+  )
+  expect(
+    [...document.querySelectorAll('[aria-label="Earlier threads"] li')].map(
+      (row) => row.textContent
+    )
+  ).toEqual(['Turn 1completed'])
+})
+
 test('approval requests sit above the threads', async () => {
   const root = document.createElement('div')
   document.body.append(root)

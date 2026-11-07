@@ -272,6 +272,49 @@ describe('session event log semantics', () => {
     }
   }, 30_000)
 
+  test('at the total bound a newly opened conversation keeps its events and can stream', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-events-new-session-bounds-'))
+    try {
+      const store = createSessionEventLog({
+        dataDir,
+        scope: SCOPE_A,
+        maxPerSession: 40,
+        maxTotal: 30,
+      })
+      const idle = '00000000-0000-4000-8000-0000000000b8'
+      for (let index = 0; index < 30; index += 1)
+        store.append(eventInput({ runtimeSessionId: idle, sourceEventId: `idle-${index}` }))
+      // The new conversation's sequences start at 1, below every idle one; the
+      // bound still drops the idle conversation's oldest events, not these.
+      const fresh = '00000000-0000-4000-8000-0000000000b9'
+      const reply = {
+        runtimeSessionId: fresh,
+        generation: 1,
+        harnessRunId: 'run-fresh',
+        kind: 'turn.assistant_delta' as const,
+        source: 'acp' as const,
+        confidence: 'authoritative' as const,
+        classification: 'workspace_private' as const,
+      }
+      for (let deltaIndex = 0; deltaIndex < 3; deltaIndex += 1)
+        expect(
+          store.append({
+            ...reply,
+            sourceEventId: `fresh-${deltaIndex}`,
+            payload: { messageId: 'fresh-message', deltaIndex, text: `part ${deltaIndex} ` },
+          })
+        ).toBeDefined()
+      const retained = store.events()
+      expect(retained).toHaveLength(30)
+      expect(retained.filter((event) => event.runtimeSessionId === fresh)).toHaveLength(3)
+      expect(
+        retained.filter((event) => event.runtimeSessionId === idle).map((event) => event.seq)[0]
+      ).toBe('4')
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true })
+    }
+  })
+
   test('retention orders generation-local sequences before evicting a session', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-events-generation-bounds-'))
     try {

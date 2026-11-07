@@ -302,3 +302,38 @@ principal fields, or model context. Those boundaries use `PrincipalRef`; user pr
 only the stable Adea `userId`. Account linking is intentionally not automatic: adding another
 provider identity to an existing user requires a future explicit, reauthenticated linking flow
 that preserves the one-provider-subject-to-one-user invariant.
+
+## Account deletion
+
+A signed-in person deletes their account on the hosted page `/auth/delete-account`, linked from the
+web Account settings. Every delete needs the account password: the auth route refuses
+`/api/auth/delete-user` without one (`PASSWORD_REQUIRED`), so a stolen or idle session cannot delete
+on its own. An account that signs in only with Google sets a password through "Forgot your
+password?" first. Better Auth's own deletion runs only when the web route injects the application
+hook; without it the endpoint answers 404.
+
+Before Better Auth deletes its user, sessions and credentials, the hook runs
+`deleteAccountForAuthIdentity` (`packages/db/src/account-deletion.ts`) in one transaction. The rule
+for workspaces the account owns is to refuse rather than orphan:
+
+- If the account owns any workspace besides its personal one, the delete is refused (409,
+  `OWNS_WORKSPACES`) and nothing changes. Ownership cannot be handed over yet, and permanent
+  workspace deletion stays off until the server can verify cleanup.
+- If anyone else is a member of its personal workspace, the delete is refused
+  (`PERSONAL_WORKSPACE_SHARED`) in the same way.
+- Otherwise the personal workspace is closed. Its owner's membership goes, nobody can reach it, and
+  its rows stay unreadable in place until server-verified workspace cleanup exists. Nothing in it is
+  handed to anyone.
+
+The same transaction removes every workspace and project membership. It deletes every desktop
+session and unused desktop authorization code. It revokes every machine the account paired, which
+stops relay, Pi service trust and device sync, and deletes every pairing challenge nobody used. It
+revokes every pending invitation the account sent and revokes its auth identity. The `users` row
+stays as a disabled tombstone with no name, because messages other members can still see name it as
+their author.
+
+The relay keyring and sealed content-key wraps live in each workspace's relay object and are signed by
+its primary device, so the server cannot rewrite them. They become unreachable because every relay
+and sync route resolves a live principal and a membership first. Nothing on the person's devices is
+touched. A desktop signed in to the account is signed out at its next refresh and keeps working as a
+signed-out local app.

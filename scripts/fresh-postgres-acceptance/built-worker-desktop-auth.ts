@@ -32,7 +32,7 @@
 // step that produced a response is judged by that response: a refusal is a
 // refusal, and a 5xx is not a refusal.
 
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 
 import {
   BuiltWorkerFailure,
@@ -45,17 +45,37 @@ import {
   withoutProviderSessionToken,
 } from './built-worker-failures'
 
-/** The route the built Worker serves for a desktop authorization request. */
-const DESKTOP_AUTHORIZE_PATH = '/api/auth/desktop/authorize'
+import {
+  DESKTOP_AUTHORIZE_PATH,
+  DESKTOP_CALLBACK_URI,
+  DESKTOP_COMPLETION_PATH,
+  DESKTOP_EXCHANGE_PATH,
+  DESKTOP_TRUSTED_ORIGIN,
+  HOSTILE_ORIGIN,
+  desktopAuthorizePath,
+  desktopExchangeRequest,
+  desktopNonceAndState,
+  desktopPkcePair,
+  readDesktopSession,
+  readIssuedAuthorizationCode,
+  type BuiltWorkerRequest,
+  type ValidatedDesktopSession,
+} from './desktop-auth-protocol'
 
-/** The route the built Worker serves for a desktop authorization exchange. */
-export const DESKTOP_EXCHANGE_PATH = '/api/auth/desktop/exchange'
-
-/** The redirect the desktop contract names, and the only one the routes accept. */
-export const DESKTOP_CALLBACK_URI = 'adea://auth/callback'
-
-/** The path the authorize route sends a completed request to. */
-const DESKTOP_COMPLETION_PATH = '/auth/desktop/complete'
+export {
+  DESKTOP_CALLBACK_URI,
+  DESKTOP_EXCHANGE_PATH,
+  DESKTOP_TRUSTED_ORIGIN,
+  HOSTILE_ORIGIN,
+  desktopAuthorizePath,
+  desktopExchangeRequest,
+  desktopNonceAndState,
+  desktopPkcePair,
+  readDesktopSession,
+  readIssuedAuthorizationCode,
+  type BuiltWorkerRequest,
+  type ValidatedDesktopSession,
+}
 
 /**
  * The transport envelopes the local runtime answers with.
@@ -71,22 +91,8 @@ const TRANSPORT_ENVELOPE_BODIES: readonly string[] = [
   'Error: The server closed the connection without sending a response.',
 ]
 
-/** The origin the desktop shell sends, and one the routes trust. */
-export const DESKTOP_TRUSTED_ORIGIN = 'http://127.0.0.1:4789'
-
-/** An origin no desktop request may come from. */
-export const HOSTILE_ORIGIN = 'https://hostile.example.test'
-
 /** The kind of proof this receipt is. */
 export const BUILT_WORKER_DESKTOP_AUTH_PROOF_KIND = 'built-worker-desktop-auth'
-
-/** One request the qualification makes against the built Worker. */
-export type BuiltWorkerRequest = {
-  readonly method: 'GET' | 'POST' | 'OPTIONS'
-  readonly path: string
-  readonly headers?: Readonly<Record<string, string>>
-  readonly body?: string
-}
 
 /** One response the built Worker returned. */
 export type BuiltWorkerResponse = {
@@ -269,64 +275,6 @@ function base64url(bytes: Buffer): string {
   return bytes.toString('base64url')
 }
 
-/** A fresh PKCE verifier and the challenge that names it. */
-export function desktopPkcePair(): { readonly verifier: string; readonly challenge: string } {
-  const verifier = base64url(randomBytes(48))
-  return {
-    verifier,
-    challenge: createHash('sha256').update(verifier).digest('base64url'),
-  }
-}
-
-/** A fresh bounded nonce and state, as the desktop contract requires. */
-export function desktopNonceAndState(): { readonly nonce: string; readonly state: string } {
-  return { nonce: base64url(randomBytes(24)), state: base64url(randomBytes(24)) }
-}
-
-/** The authorize request the desktop shell sends. */
-export function desktopAuthorizePath(input: {
-  readonly challenge: string
-  readonly nonce: string
-  readonly state: string
-  readonly extra?: string
-}): string {
-  const url = new URL(DESKTOP_AUTHORIZE_PATH, 'https://desktop.invalid')
-  url.searchParams.set('client', 'desktop')
-  url.searchParams.set('code_challenge', input.challenge)
-  url.searchParams.set('code_challenge_method', 'S256')
-  url.searchParams.set('nonce', input.nonce)
-  url.searchParams.set('redirect_uri', DESKTOP_CALLBACK_URI)
-  url.searchParams.set('response_type', 'code')
-  url.searchParams.set('state', input.state)
-  if (input.extra) url.searchParams.set(input.extra, 'unexpected')
-  return `${url.pathname}${url.search}`
-}
-
-/**
- * The authorization code the built Worker issued, read out of the completion
- * fragment the authorize route redirects to.
- *
- * The route sends the caller to the desktop completion page with the callback
- * in the fragment, so the code never travels in the query string.
- */
-export function readIssuedAuthorizationCode(location: string): {
-  readonly code: string
-  readonly nonce: string
-} {
-  const fragment = location.split('#')[1] ?? ''
-  const callback = new URLSearchParams(fragment).get('callback') ?? ''
-  let parsed: URL
-  try {
-    parsed = new URL(callback)
-  } catch {
-    return { code: '', nonce: '' }
-  }
-  return {
-    code: parsed.searchParams.get('code') ?? '',
-    nonce: parsed.searchParams.get('nonce') ?? '',
-  }
-}
-
 /** What a validated authorization carries. */
 export type ValidatedAuthorization = {
   readonly code: string
@@ -474,29 +422,6 @@ export function sessionCookieFrom(response: BuiltWorkerResponse): string {
   return cookies.join('; ')
 }
 
-/** The exchange request the desktop shell sends. */
-export function desktopExchangeRequest(input: {
-  readonly code: string
-  readonly verifier: string
-  readonly nonce: string
-  readonly origin: string
-}): BuiltWorkerRequest {
-  return {
-    method: 'POST',
-    path: DESKTOP_EXCHANGE_PATH,
-    headers: {
-      'content-type': 'application/json',
-      origin: input.origin,
-    },
-    body: JSON.stringify({
-      code: input.code,
-      codeVerifier: input.verifier,
-      nonce: input.nonce,
-      redirectUri: DESKTOP_CALLBACK_URI,
-    }),
-  }
-}
-
 /**
  * True when the response is the local runtime's own error envelope.
  *
@@ -540,64 +465,6 @@ function serverFailure(response: BuiltWorkerResponse, what: string): StepResult 
 
 /** True when the response body names a desktop session credential. */
 /**
- * The credential shape the real desktop client requires.
- *
- * The client's own patterns, mirrored here: the same base64url alphabet and
- * the same session id shape.
- */
-const CLIENT_BASE64_URL = /^[A-Za-z0-9_-]+$/u
-const CLIENT_SESSION_ID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
-
-/** The session the real desktop client reads out of an exchange response. */
-export type ValidatedDesktopSession = {
-  readonly credential: string
-  readonly expiresAt: string
-  readonly sessionId: string
-}
-
-/**
- * The session the real desktop client reads out of an exchange response.
- *
- * The client parses the complete JSON and requires a base64url credential of
- * 32 to 512 characters, a valid session id and a parseable expiry. A
- * truncated, a malformed or an incomplete answer is not a session, and the
- * qualification must not read one as the session the Worker issued.
- *
- * This is the client's contract, mirrored: the client's own parser is
- * private to the package, and the qualification has to judge the response the
- * same way the client will.
- */
-export function readDesktopSession(body: string): ValidatedDesktopSession | null {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(body)
-  } catch {
-    return null
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-  const candidate = parsed as Partial<ValidatedDesktopSession>
-  const expiresAt = candidate.expiresAt ? new Date(candidate.expiresAt) : undefined
-  if (
-    typeof candidate.credential !== 'string' ||
-    candidate.credential.length < 32 ||
-    candidate.credential.length > 512 ||
-    !CLIENT_BASE64_URL.test(candidate.credential) ||
-    typeof candidate.sessionId !== 'string' ||
-    !CLIENT_SESSION_ID.test(candidate.sessionId) ||
-    !expiresAt ||
-    Number.isNaN(expiresAt.valueOf())
-  ) {
-    return null
-  }
-  return {
-    credential: candidate.credential,
-    expiresAt: expiresAt.toISOString(),
-    sessionId: candidate.sessionId,
-  }
-}
-
-/**
  * A header that carries a credential when it is not empty.
  *
  * A session cookie counts: a refusal that sets one issued a session, whether
@@ -625,6 +492,23 @@ function responseCarriesCredentialMaterial(
   return Object.entries(response.headers).some(
     ([name, value]) => CREDENTIAL_HEADER.test(name) && value.length > 0
   )
+}
+
+/** A refresh, logout or revoke request on the existing HTTP session routes. */
+function desktopSessionRequest(
+  action: 'refresh' | 'logout' | 'revoke',
+  session: ValidatedDesktopSession,
+  origin: string | undefined
+): BuiltWorkerRequest {
+  return {
+    method: 'POST',
+    path: `/api/auth/desktop/${action}`,
+    headers: {
+      authorization: `Desktop ${session.credential}`,
+      'x-adea-desktop-session': session.sessionId,
+      ...(origin === undefined ? {} : { origin }),
+    },
+  }
 }
 
 /**
@@ -1521,19 +1405,6 @@ export async function runBuiltWorkerDesktopAuth(
 
   // These requests exercise the existing HTTP session routes. They do not
   // establish verification-required signup, outbound email or direct SQL readback.
-  const sessionRequest = (
-    action: 'refresh' | 'logout' | 'revoke',
-    session: ValidatedDesktopSession,
-    origin: string | undefined
-  ): BuiltWorkerRequest => ({
-    method: 'POST',
-    path: `/api/auth/desktop/${action}`,
-    headers: {
-      authorization: `Desktop ${session.credential}`,
-      'x-adea-desktop-session': session.sessionId,
-      ...(origin === undefined ? {} : { origin }),
-    },
-  })
 
   const unavailable: StepResult = {
     passed: false,
@@ -1568,7 +1439,7 @@ export async function runBuiltWorkerDesktopAuth(
         mutating: true,
         run: async () => {
           if (!activeSession) return unavailable
-          const index = await send(sessionRequest(action, activeSession, origin))
+          const index = await send(desktopSessionRequest(action, activeSession, origin))
           return refusal(responses[index]!, false)
         },
       })
@@ -1582,7 +1453,7 @@ export async function runBuiltWorkerDesktopAuth(
     run: async () => {
       if (!activeSession) return unavailable
       const before = activeSession
-      const index = await send(sessionRequest('refresh', before, desktopOrigin))
+      const index = await send(desktopSessionRequest('refresh', before, desktopOrigin))
       const response = responses[index]!
       if (response.status >= 500) return serverFailure(response, 'the refresh route returned ')
       const rotated = readDesktopSession(response.body)
@@ -1616,7 +1487,7 @@ export async function runBuiltWorkerDesktopAuth(
       run: async () => {
         const session = getSession()
         if (!session) return unavailable
-        const index = await send(sessionRequest('refresh', session, desktopOrigin))
+        const index = await send(desktopSessionRequest('refresh', session, desktopOrigin))
         return refusal(responses[index]!, true)
       },
     })
@@ -1634,7 +1505,7 @@ export async function runBuiltWorkerDesktopAuth(
       run: async () => {
         if (!activeSession) return unavailable
         const before = activeSession
-        const index = await send(sessionRequest(action, before, desktopOrigin))
+        const index = await send(desktopSessionRequest(action, before, desktopOrigin))
         const response = responses[index]!
         if (response.status >= 500) return serverFailure(response, 'the session route returned ')
         const passed =

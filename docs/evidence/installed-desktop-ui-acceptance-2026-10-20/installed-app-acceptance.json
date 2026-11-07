@@ -7,16 +7,28 @@
     "runPredates": "The safety repair of section 13 of the record, and every repair after it (sections 14 to 19). The lane's entry point was not executed again after those repairs.",
     "runPredatesMeaning": "The current source does not produce this artifact. The current source refuses to install, register or launch, so every row that needs the running application stays pending.",
     "artifactRows": 22,
-    "sourcePlannedRows": 26,
+    "sourcePlannedRows": 38,
     "rowsInSourceNotInArtifact": [
       "the-installed-application-recovers-when-the-cloud-returns",
       "the-installed-application-survives-an-unreachable-cloud",
       "the-run-log-recorded-everything",
-      "ui-interrupted-navigation-leaves-no-half-open-view"
+      "ui-disabling-removes-each-optional-view-across-reload",
+      "ui-enabled-views-survive-reload",
+      "ui-enabling-adds-each-optional-view",
+      "ui-first-install-enables-no-optional-view",
+      "ui-first-install-rail-shows-only-agent-and-dev",
+      "ui-interrupted-navigation-leaves-no-half-open-view",
+      "ui-no-agent-sim-request-before-opt-in",
+      "ui-older-record-keeps-its-explicit-views",
+      "ui-older-record-missing-a-core-view-is-completed",
+      "ui-optional-views-need-an-explicit-enable",
+      "ui-re-enabling-restores-the-view-across-reload",
+      "ui-unknown-view-ids-survive-a-write",
+      "ui-unreadable-record-falls-back-and-is-quarantined"
     ],
     "sourceRevisionMatch": {
       "matches": false,
-      "detail": "No committed revision of scripts/installed-app-acceptance.ts emits exactly this row set. 08faaa567 emits 22 planned rows, but two of them are the cloud-resilience rows this artifact does not contain, and two rows this artifact does contain were not yet in that source. ab85488b3 through c445d095b emit 24 planned rows, and 1097e41fa onward emit 26. The run was therefore produced from a working state that was never committed.",
+      "detail": "No committed revision of scripts/installed-app-acceptance.ts emits exactly this row set. 08faaa567 emits 22 planned rows, but two of them are the cloud-resilience rows this artifact does not contain, and two rows this artifact does contain were not yet in that source. ab85488b3 through c445d095b emit 24 planned rows, 1097e41fa through the #536 optional-view rows emit 26, and the source with those twelve rows emits 38. The run was therefore produced from a working state that was never committed.",
       "nearestRevisions": [
         {
           "commit": "08faaa567",

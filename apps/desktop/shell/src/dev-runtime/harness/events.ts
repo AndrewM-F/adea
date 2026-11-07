@@ -393,7 +393,11 @@ export function createSessionEventLog(input: {
     // Size the exact stored event: the allocated sequence can add a digit.
     assertAssistantEventFitsFrame(candidate)
     // Retention: oldest-first per session beyond the per-session bound, then
-    // a total bound across the scope so the durable file stays bounded.
+    // a total bound across the scope so the durable file stays bounded. The
+    // total bound drops in append order (records are kept in the order they
+    // were appended): sequences are per session, so ordering by them across
+    // sessions would drop a newly opened conversation's events, even the one
+    // being appended, before an idle conversation's oldest ones.
     const sessionEvents = records.filter(
       (event) => event.runtimeSessionId === candidate.runtimeSessionId
     )
@@ -409,7 +413,7 @@ export function createSessionEventLog(input: {
     }
     bounded = [...bounded, candidate]
     if (bounded.length > maxTotal) {
-      bounded = bounded.toSorted(compareRetentionOrder).slice(bounded.length - maxTotal)
+      bounded = bounded.slice(bounded.length - maxTotal)
     }
     // Persist: this scope's bounded window plus every other-scope record,
     // untouched (one durable file serves the host; scopes never mix).

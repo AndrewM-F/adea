@@ -32,6 +32,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { LAUNCH_DEPENDENT_ROW_IDS } from './installed-app-acceptance'
+import { INSTALLED_APP_OPTIONAL_VIEW_ROW_IDS } from './installed-app-optional-view-verdicts'
 import { INSTALLED_APP_UI_ROW_IDS } from './installed-app-ui-rows'
 
 const root = resolve(import.meta.dir, '..')
@@ -86,7 +87,12 @@ const INLINE_ROW_IDS = ['installed-bundle-identity'] as const
 
 /** The rows the source plans for a run, derived from the source itself. */
 function plannedRows(): string[] {
-  return [...INLINE_ROW_IDS, ...LAUNCH_DEPENDENT_ROW_IDS, ...INSTALLED_APP_UI_ROW_IDS].toSorted()
+  return [
+    ...INLINE_ROW_IDS,
+    ...LAUNCH_DEPENDENT_ROW_IDS,
+    ...INSTALLED_APP_UI_ROW_IDS,
+    ...INSTALLED_APP_OPTIONAL_VIEW_ROW_IDS,
+  ].toSorted()
 }
 
 type ArtifactCheck = {

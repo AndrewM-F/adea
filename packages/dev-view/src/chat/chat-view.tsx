@@ -51,6 +51,9 @@ function HandoffLiveSection(props: {
   onOpenChild?: (delegationId: string) => void | Promise<void>
   childOpening?: boolean
   openableChildIds?: readonly string[]
+  onCancelChild?: (delegationId: string, role: string) => void | Promise<void>
+  childCancelPending?: readonly string[]
+  childCancelNotice?: string
   onRequestHandoff?: () => void | Promise<void>
   onReconnect?: () => void | Promise<void>
   onRefreshLead?: () => void | Promise<void>
@@ -74,6 +77,9 @@ function HandoffLiveSection(props: {
       onOpenChild={props.onOpenChild}
       childOpening={props.childOpening}
       openableChildIds={props.openableChildIds}
+      onCancelChild={props.onCancelChild}
+      childCancelPending={props.childCancelPending}
+      childCancelNotice={props.childCancelNotice}
       onRequestHandoff={props.onRequestHandoff}
       onReconnect={props.onReconnect}
       onRefreshLead={props.onRefreshLead}
@@ -152,6 +158,17 @@ export type ChatViewProps = Readonly<{
   onOpenChild?: (delegationId: string) => void | Promise<void>
   childOpening?: boolean
   openableChildIds?: readonly string[]
+  /**
+   * Cancels one child reported by the children read, by delegation id: the lead-turn child
+   * cancel command the Agent view's child-job rows send. Only that child stops. The handler
+   * also marks the handoff supply as child-cancel wired, so the Job cancel row points at the
+   * child rows instead of naming a missing contract.
+   */
+  onCancelChild?: (delegationId: string, role: string) => void | Promise<void>
+  /** Delegations whose cancel request is in flight. */
+  childCancelPending?: readonly string[]
+  /** The outcome of the last child cancel request, in words. */
+  childCancelNotice?: string
   onRequestHandoff?: () => void | Promise<void>
   onReconnectHandoff?: () => void | Promise<void>
   onRefreshLead?: () => void | Promise<void>
@@ -460,6 +477,7 @@ export function ChatView(props: ChatViewProps): JSX.Element {
         leadChannelId: supply.leadChannelId,
         childJobs: supply.childJobs,
         jobCancelWired: supply.jobCancelWired,
+        childCancelWired: props.onCancelChild !== undefined,
         childObservations: supply.childObservations,
       })
     )
@@ -542,6 +560,9 @@ export function ChatView(props: ChatViewProps): JSX.Element {
                 onOpenChild={props.onOpenChild}
                 childOpening={props.childOpening}
                 openableChildIds={props.openableChildIds}
+                onCancelChild={props.onCancelChild}
+                childCancelPending={props.childCancelPending}
+                childCancelNotice={props.childCancelNotice}
                 onRequestHandoff={props.onRequestHandoff ? requestHandoffAction : undefined}
                 onRefreshLead={props.onRefreshLead}
                 onReconnect={

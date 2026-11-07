@@ -347,6 +347,12 @@ export type HandoffChildEvidenceRow = Readonly<{
   stateText: string
   qualifiers: readonly string[]
   updatedAt: string
+  /**
+   * Whether this child's own Cancel job may be asked for. The host sends the request through the
+   * same lead-turn child cancel command the Agent view uses, and the control plane decides; this
+   * flag only stops a second request for a job that has ended or is already being cancelled.
+   */
+  cancel: Readonly<{ available: true }> | Readonly<{ available: false; reason: string }>
 }>
 
 export type HandoffChildEvidence =
@@ -361,6 +367,26 @@ export type HandoffChildEvidence =
       rows: readonly HandoffChildEvidenceRow[]
       totalChildren: number
     }>
+
+const TERMINAL_CHILD_STATES: ReadonlySet<HandoffObservedChildState> = new Set([
+  'completed',
+  'failed',
+  'cancelled',
+])
+
+function childCancel(child: HandoffObservedChild): HandoffChildEvidenceRow['cancel'] {
+  if (TERMINAL_CHILD_STATES.has(child.state))
+    return {
+      available: false,
+      reason: `This job is ${stateText(child)}; there is nothing to cancel.`,
+    }
+  if (child.stopRequested)
+    return {
+      available: false,
+      reason: 'Cancellation is already requested. It stays pending until the runtime confirms it.',
+    }
+  return { available: true }
+}
 
 function stateText(child: HandoffObservedChild): string {
   return child.state.replaceAll('_', ' ')
@@ -409,6 +435,7 @@ export function deriveChildEvidence(
     stateText: stateText(child),
     qualifiers: qualifiersOf(child),
     updatedAt: child.updatedAt,
+    cancel: childCancel(child),
   }))
   // `complete` says the read reached its last page, not that this page holds every child:
   // a final cursor page can be complete with earlier children on pages not shown here.

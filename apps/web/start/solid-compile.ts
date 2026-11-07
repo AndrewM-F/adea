@@ -1,6 +1,6 @@
 /**
  * Solid compiles hydratable output by default here, because Start server-renders
- * the sign-in and invite pages and hydrates them. The workspace route is
+ * the sign-in, password-reset, delete-account and invite pages and hydrates them. The workspace route is
  * `ssr: false` and mounts inside `ClientOnly`, so the Dev View and the shared UI
  * components only it uses run in the browser alone: their client build is
  * compiled without the hydration helpers. The shared controls the server-rendered
@@ -19,7 +19,8 @@ const SERVER_RENDERED_UI =
   /\/components\/ui\/(?:alert|button|field|input|label|text-link|toggle|toggle-group|typography)\//
 
 /** The pages the server renders and the client adopts; they keep the hydratable compile. */
-const SERVER_RENDERED_PAGE = /\/(?:sign-in-form|accept-invitation|desktop-auth-complete)\.tsx$/
+const SERVER_RENDERED_PAGE =
+  /\/(?:sign-in-form|password-reset-form|delete-account-form|accept-invitation|desktop-auth-complete)\.tsx$/
 
 export function isClientOnlySolidSource(id: string): boolean {
   const path = id.replaceAll('\\', '/').replace(/\?.*$/, '')

@@ -294,6 +294,12 @@ artifact does carry were not yet in that source; `ab85488b3` through
 `c445d095b` emit 24, and `1097e41fa` onward emit 26. The run was therefore
 produced from a working state that was never committed.
 
+The #536 optional-view rows (`scripts/installed-app-optional-view-rows.ts`:
+first-install defaults, explicit opt-in, disable/re-enable/reload, older-record
+migration and no Agent Sim request before opt-in) add twelve planned rows, so
+the source now plans 38. The artifact does not carry any of them, and the
+provenance block lists each one as a row in the source and not in the artifact.
+
 The artifact now carries that provenance in an `evidenceProvenance` block, at
 the head of the file, so a reader who opens it alone is not left with 21
 green rows and no indication that they predate the repairs. The block is an

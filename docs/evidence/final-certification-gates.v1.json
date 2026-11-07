@@ -178,7 +178,7 @@
           "requirement": "Desktop journey on the packaged build: blocked before a key, key on the machine, lead turn with a child, child cancel, lead question, spend, revoke with no fallback.",
           "lane": "live",
           "needs": [
-            "Packaged dev build v0.112.0-dev.N or later pinning pi-host workspace-v7.1.0",
+            "A packaged dev build whose tag passes `bun scripts/live-run-build-check.mjs <tag>`: cut from origin/main and pinning pi-host workspace-v7.1.0 or later",
             "An OpenAI key",
             "Andrew at the Mac"
           ],
@@ -331,6 +331,20 @@
           "command": ["bun", "run", "test:security"]
         },
         {
+          "id": "A536-05",
+          "requirement": "The Agent view audit, chat budget, chat soak and optional-view row verdicts judge what they should, and the event log keeps a new conversation's events at its bound.",
+          "lane": "offline",
+          "command": [
+            "bun",
+            "test",
+            "scripts/agent-view-a11y-assessment.test.ts",
+            "scripts/chat-performance-verdict.test.ts",
+            "scripts/chat-soak-verdict.test.ts",
+            "scripts/installed-app-optional-view-verdicts.test.ts",
+            "apps/desktop/tests/dev-runtime-harness-events.test.ts"
+          ]
+        },
+        {
           "id": "A536-L1",
           "requirement": "Chat owner journey (onboard, converse, approve, steer, resume, search, archive) and repeated Dev/Chat switch on a fresh install of the automatic stable artifact.",
           "lane": "live",
@@ -345,21 +359,21 @@
           "requirement": "First-install navigation shows only Chat and Dev; optional views need opt-in; no Agent Sim asset or fetch before opt-in.",
           "lane": "live",
           "needs": ["A536-L1"],
-          "command": "bun scripts/installed-app-ui-rows.ts against the A536-L1 install, with network capture before and after opt-in."
+          "command": "The A536-L1 installed run: its UI rows (scripts/installed-app-ui-rows.ts) and the 12 optional-view rows (scripts/installed-app-optional-view-rows.ts) record first-install defaults, opt-in, disable/re-enable/reload, older-preference migration and every request before opt-in. Rehearsed against the web build by apps/web/e2e/installed-optional-view-rows.spec.ts."
         },
         {
           "id": "A536-L3",
           "requirement": "WCAG 2.2 AA audit of the Chat surface, including live-region announcements while streaming.",
           "lane": "live",
           "needs": ["A browser-capable runner", "The installed build"],
-          "command": "node scripts/audit-a11y-dev-view.mjs, then the manual keyboard and screen-reader pass recorded as in docs/evidence/m12-541-manual-a11y-certification-2026-10-06.md."
+          "command": "bun run test:a11y:agent-view (axe WCAG 2.2 AA, keyboard, focus and streaming live regions; artifacts/a11y/agent-view.json) and node scripts/audit-a11y-dev-view.mjs, then the manual keyboard and VoiceOver pass on the installed build, recorded as in docs/evidence/m12-541-manual-a11y-certification-2026-10-06.md."
         },
         {
           "id": "A536-L4",
           "requirement": "Chat performance budgets and a 24-hour multi-conversation soak with bounded memory, disk and descriptors.",
           "lane": "live",
           "needs": ["The Mac for 24 hours"],
-          "command": "bun run test:performance:dev-runtime && bun run test:soak:dev-runtime"
+          "command": "bun run test:performance:dev-runtime && bun run test:performance:agent-view && ADEA_DEV_RUNTIME_SOAK_DURATION_MS=86400000 ADEA_CHAT_SOAK_DURATION_MS=86400000 bun run test:soak:dev-runtime (the chat phase then streams for the full 24 hours at the production event-log bound; artifacts/dev-runtime/chat-soak-summary.json must say is24HourRecord: true)"
         },
         {
           "id": "A536-L5",

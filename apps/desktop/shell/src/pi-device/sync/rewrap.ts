@@ -1,0 +1,182 @@
+// The primary device's half of a content key rotation (adea-ai/adea#1866): every live version in
+// the sync log, in every namespace and whoever wrote it (a browser session included), gets its
+// data key sealed again under the newest content key version, so objects stay readable once the
+// older versions leave the window the relay keeps for each device. A `rewrap` entry is an ordinary
+// signed append; the object is never uploaded again.
+//
+// The view it works from is kept beside the folder state (components/pi-sync/<ws>.heads.json):
+// per item its namespace and the heads that no later entry replaces, with each put's object and
+// sealed data key. It holds no path and no content. It follows the folder engine's pulls while
+// they are contiguous with it, and reads the log itself only to catch up (its first run included).
+import { randomBytes } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+import type { ContentSeal } from '@adea-ai/runtime-gateway-protocol/content-key'
+import {
+  compareSyncHlc,
+  type SyncHlc,
+  type SyncNamespace,
+} from '@adea-ai/runtime-gateway-protocol/device-sync'
+
+import type { createDeviceSync, OpenedSyncEntry } from '@adea-ai/api-client/device-sync'
+import { codeOf } from './engine'
+
+/** Rewrap entries written per round at most; the rest follow in the next rounds. */
+export const PI_SYNC_REWRAP_BATCH = 64
+
+export type PiSyncRewrapClient = Pick<
+  ReturnType<typeof createDeviceSync>,
+  'pull' | 'rewrap' | 'contentKeyVersion'
+>
+
+type Head =
+  | { entryId: string; kind: 'delete' }
+  | {
+      entryId: string
+      kind: 'put'
+      objectId: string
+      dataKey: ContentSeal
+      /** The clock of the rewrap whose data key this holds, when one replaced the put's own. */
+      rewrapHlc?: SyncHlc
+    }
+
+type HeadsView = {
+  version: 1
+  /** The highest log seq folded into the view. */
+  cursor: number
+  items: Record<string, { namespace: SyncNamespace; heads: Head[] }>
+}
+
+export function piSyncHeadsPath(dataDir: string, controlPlaneWorkspaceId: string): string {
+  return join(dataDir, 'components', 'pi-sync', `${controlPlaneWorkspaceId}.heads.json`)
+}
+
+function readView(path: string): HeadsView {
+  let text: string
+  try {
+    text = readFileSync(path, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT')
+      return { version: 1, cursor: 0, items: {} }
+    throw error
+  }
+  const value = JSON.parse(text) as HeadsView
+  if (
+    value?.version !== 1 ||
+    !Number.isSafeInteger(value.cursor) ||
+    typeof value.items !== 'object'
+  )
+    throw new Error('SYNC_STATE_INVALID')
+  return value
+}
+
+function writeView(path: string, view: HeadsView) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const temporary = `${path}.${randomBytes(6).toString('hex')}.tmp`
+  try {
+    writeFileSync(temporary, `${JSON.stringify(view)}\n`, { mode: 0o600 })
+    renameSync(temporary, path)
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    throw error
+  }
+}
+
+/** Folds entries, in log order, onto the view's heads. */
+function fold(view: HeadsView, entries: readonly OpenedSyncEntry[]) {
+  for (const entry of entries) {
+    const item = view.items[entry.itemId]
+    if (entry.kind === 'rewrap') {
+      const head = item?.heads.find(
+        (candidate) => candidate.kind === 'put' && candidate.objectId === entry.objectId
+      )
+      if (
+        head?.kind === 'put' &&
+        (!head.rewrapHlc || compareSyncHlc(entry.hlc, head.rewrapHlc) > 0)
+      ) {
+        head.dataKey = entry.dataKey
+        head.rewrapHlc = entry.hlc
+      }
+      continue
+    }
+    if (item?.heads.some((head) => head.entryId === entry.entryId)) continue
+    const heads: Head[] = [
+      ...(item?.heads ?? []).filter((head) => !entry.parents.includes(head.entryId)),
+      entry.kind === 'put'
+        ? {
+            entryId: entry.entryId,
+            kind: 'put',
+            objectId: entry.objectId,
+            dataKey: entry.dataKey,
+          }
+        : { entryId: entry.entryId, kind: 'delete' },
+    ]
+    // An item with nothing but deletes left has no object to keep readable.
+    if (heads.some((head) => head.kind === 'put'))
+      view.items[entry.itemId] = { namespace: entry.namespace, heads }
+    else delete view.items[entry.itemId]
+  }
+}
+
+export function createPiSyncRewrapper(
+  options: Readonly<{ statePath: string; log?: (code: string) => void }>
+) {
+  const log = options.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
+  let view: HeadsView | undefined
+  // The furthest log seq the folder engine has read, so the view only reads the log when behind.
+  let seen: number | undefined
+  const current = () => (view ??= readView(options.statePath))
+  const save = () => {
+    if (view) writeView(options.statePath, view)
+  }
+
+  return {
+    /** Entries the folder engine pulled after `from`; kept when they continue the view. */
+    observe(entries: readonly OpenedSyncEntry[], from: number, to: number) {
+      const state = current()
+      seen = Math.max(seen ?? 0, to)
+      if (state.cursor !== from || to <= from) return
+      fold(state, entries)
+      state.cursor = to
+      save()
+    },
+
+    /**
+     * Catches the view up with the log, then rewraps every live version sealed under an older
+     * content key version than the newest one, up to a batch. True when it wrote anything.
+     */
+    async rewrap(sync: PiSyncRewrapClient): Promise<boolean> {
+      const state = current()
+      if (seen === undefined || state.cursor < seen) {
+        const pulled = await sync.pull(state.cursor)
+        fold(state, pulled.entries)
+        state.cursor = pulled.cursor
+        save()
+        // The primary derives every version it made; one it lacks means its key state is behind.
+        if (pulled.waitingForKey) return false
+      }
+      const newest = await sync.contentKeyVersion()
+      if (newest === undefined) return false
+      let written = 0
+      for (const [itemId, item] of Object.entries(state.items))
+        for (const head of item.heads) {
+          if (head.kind !== 'put' || head.dataKey.ckv >= newest) continue
+          if (written >= PI_SYNC_REWRAP_BATCH) return true
+          try {
+            const rewrapped = await sync.rewrap(item.namespace, itemId, head)
+            head.dataKey = rewrapped.dataKey
+            head.rewrapHlc = rewrapped.hlc
+            written += 1
+            save()
+          } catch (error) {
+            log(codeOf(error))
+            return written > 0
+          }
+        }
+      return written > 0
+    },
+  }
+}
+
+export type PiSyncRewrapper = ReturnType<typeof createPiSyncRewrapper>

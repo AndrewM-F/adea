@@ -2,6 +2,7 @@ import { authDatabaseConnectionForRequest } from '../../../../server/auth-databa
 import { createFileRoute } from '@tanstack/solid-router'
 import { handleAuthRequest } from '@adea-ai/auth/server'
 
+import { deleteApplicationAccount } from '../../../../server/account-deletion'
 import { authDeliveryForRequest } from '../../../../server/auth-delivery'
 import { withRequestScope } from '../../../../server/request-scope'
 
@@ -12,6 +13,7 @@ function proxy(method: RouteMethod) {
   return ({ request, params }: { request: Request; params: Record<string, string | undefined> }) =>
     withRequestScope(() =>
       handleAuthRequest(method, request, decodeURIComponent(params['_splat'] ?? ''), process.env, {
+        accountDeletion: deleteApplicationAccount,
         delivery: authDeliveryForRequest(process.env),
         databaseConnectionString: authDatabaseConnectionForRequest(),
       })

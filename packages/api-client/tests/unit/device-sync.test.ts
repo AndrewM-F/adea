@@ -370,6 +370,35 @@ describe('createDeviceSync', () => {
     expect(await w.desktop.getObject(current)).toEqual(canaryBody)
   })
 
+  test('rewraps a data key under the newest version; the object opens without the old one', async () => {
+    const w = await world()
+    const itemId = newSyncItemId()
+    await w.phone.putObject('artifacts', itemId, canaryBody, { path: 'report.md' })
+    expect(await w.desktop.contentKeyVersion()).toBe(1)
+    w.rotate()
+    expect(await w.desktop.contentKeyVersion()).toBe(2)
+    const before = w.desktop.fold((await w.desktop.pull(0)).entries).get(itemId)!.current!
+    expect(before.dataKey.ckv).toBe(1)
+
+    const rewrapped = await w.desktop.rewrap('artifacts', itemId, before)
+    expect(rewrapped.dataKey.ckv).toBe(2)
+    expect(w.server.log.map((entry) => entry.ckv)).toEqual([1, 2])
+    // The server sees which object the entry names, never its data key or its item.
+    expect(w.server.log[1]?.objectIds).toEqual([before.objectId])
+    expect(JSON.stringify(w.server.log[1])).not.toContain(itemId)
+
+    const after = w.desktop.fold((await w.desktop.pull(0)).entries).get(itemId)!.current!
+    expect(after.entryId).toBe(before.entryId)
+    expect(after.dataKey).toEqual(rewrapped.dataKey)
+    const newestOnly = w.holding(() => [w.ck2])
+    expect(await newestOnly.getObject(after)).toEqual(canaryBody)
+    expect(await code(newestOnly.getObject(before))).toBe('SYNC_KEY_UNAVAILABLE')
+    // A data key sealed under a version this client never held cannot be rewrapped by it.
+    expect(await code(w.holding(() => [w.ck2]).rewrap('artifacts', itemId, before))).toBe(
+      'SYNC_KEY_UNAVAILABLE'
+    )
+  })
+
   test('surfaces the server code and works the release and usage routes', async () => {
     const w = await world()
     w.server.fail(409, 'SYNC_KEYRING_UNAVAILABLE')

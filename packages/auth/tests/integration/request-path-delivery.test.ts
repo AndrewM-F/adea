@@ -421,6 +421,98 @@ describe.skipIf(!databaseUrl)('request-path authentication delivery (PostgreSQL)
     expect(current.status).toBe(200)
   }, 60_000)
 
+  test('the emailed reset link lands on the web reset page with its token, and only that page can use it', async () => {
+    const recorder = createRecordingAuthDelivery()
+    const landing = `${origin}/auth/reset-password?returnTo=%2Fworkspaces%2Fw1`
+    await handleAuthRequest(
+      'POST',
+      request('request-password-reset', { body: { email, redirectTo: landing } }),
+      'request-password-reset',
+      environment,
+      { delivery: recorder.delivery }
+    )
+    const reset = await waitForDelivery(recorder.sent, 'password-reset')
+
+    // The link in the email is the auth callback on this origin; it carries no password.
+    const emailed = new URL(reset.url)
+    expect(emailed.origin).toBe(origin)
+    expect(emailed.pathname).toBe(`/api/auth/reset-password/${reset.token}`)
+    expect(emailed.searchParams.get('callbackURL')).toBe(landing)
+
+    // Opening it redirects to the web page with the token, keeping returnTo.
+    const opened = await handleAuthRequest(
+      'GET',
+      new Request(emailed.href, { method: 'GET' }),
+      `reset-password/${reset.token}`,
+      environment,
+      { delivery: recorder.delivery }
+    )
+    expect([302, 303, 307]).toContain(opened.status)
+    const page = new URL(opened.headers.get('location')!)
+    expect(`${page.origin}${page.pathname}`).toBe(`${origin}/auth/reset-password`)
+    expect(page.searchParams.get('token')).toBe(reset.token)
+    expect(page.searchParams.get('returnTo')).toBe('/workspaces/w1')
+
+    // A tampered token lands on the same page with the error the page explains.
+    const tampered = await handleAuthRequest(
+      'GET',
+      new Request(
+        `${origin}/api/auth/reset-password/not-a-token?callbackURL=${encodeURIComponent(landing)}`
+      ),
+      'reset-password/not-a-token',
+      environment,
+      { delivery: recorder.delivery }
+    )
+    const refusedPage = new URL(tampered.headers.get('location')!)
+    expect(refusedPage.pathname).toBe('/auth/reset-password')
+    expect(refusedPage.searchParams.get('error')).toBe('INVALID_TOKEN')
+    expect(refusedPage.searchParams.get('token')).toBeNull()
+
+    // The page posts the token; the new password works and the old one stops.
+    const applied = await handleAuthRequest(
+      'POST',
+      request('reset-password', {
+        body: { newPassword: 'third password long enough', token: page.searchParams.get('token') },
+      }),
+      'reset-password',
+      environment,
+      { delivery: recorder.delivery }
+    )
+    expect(applied.status).toBe(200)
+    const signIn = await handleAuthRequest(
+      'POST',
+      request('sign-in/email', { body: { email, password: 'third password long enough' } }),
+      'sign-in/email',
+      environment,
+      { delivery: recorder.delivery }
+    )
+    expect(signIn.status).toBe(200)
+    const old = await handleAuthRequest(
+      'POST',
+      request('sign-in/email', { body: { email, password: nextPassword } }),
+      'sign-in/email',
+      environment,
+      { delivery: recorder.delivery }
+    )
+    expect(old.status).not.toBe(200)
+  }, 60_000)
+
+  test('a reset link that would land on another origin is refused and nothing is sent', async () => {
+    const recorder = createRecordingAuthDelivery()
+    const refused = await handleAuthRequest(
+      'POST',
+      request('request-password-reset', {
+        body: { email, redirectTo: 'https://attacker.example.test/auth/reset-password' },
+      }),
+      'request-password-reset',
+      environment,
+      { delivery: recorder.delivery }
+    )
+    expect(refused.status).toBe(403)
+    await Bun.sleep(100)
+    expect(recorder.sent.filter((entry) => entry.kind === 'password-reset')).toHaveLength(0)
+  }, 60_000)
+
   test('without an injected transport the request path fails closed and issues no session', async () => {
     const response = await handleAuthRequest(
       'POST',

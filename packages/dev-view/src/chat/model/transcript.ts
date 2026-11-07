@@ -85,8 +85,14 @@ function sequence(value: string): bigint {
   }
 }
 
-function eventKey(event: RuntimeEvent): string {
-  return `${event.runtimeSessionId}\u0000${event.generation}\u0000${event.source}\u0000${event.sourceEventId}`
+/** The host event log's dedupe key: session, generation, source and source event id. */
+function sameEventKey(left: RuntimeEvent, right: RuntimeEvent): boolean {
+  return (
+    left.sourceEventId === right.sourceEventId &&
+    left.source === right.source &&
+    left.generation === right.generation &&
+    left.runtimeSessionId === right.runtimeSessionId
+  )
 }
 
 // Both records already matched the full session/generation/source event key.
@@ -168,7 +174,7 @@ export function acceptRuntimeEvent(
   if (event.runtimeSessionId !== state.runtimeSessionId || event.generation !== state.generation)
     return state
 
-  const existing = state.events.find((candidate) => eventKey(candidate) === eventKey(event))
+  const existing = state.events.find((candidate) => sameEventKey(candidate, event))
   if (existing) {
     if (sameEvent(existing, event)) {
       // A resync can replay an event already held by backfill. It still
@@ -201,9 +207,16 @@ export function acceptRuntimeEvent(
     }
   }
 
-  const events = [...state.events, event].toSorted((left, right) =>
-    sequence(left.seq) < sequence(right.seq) ? -1 : 1
-  )
+  // Events almost always arrive in order. Appending after a lower last sequence gives exactly the
+  // order the sort would, without re-sorting the whole window for every streamed delta; anything
+  // else (an earlier sequence, an unparsable one) still takes the full sort.
+  const last = state.events.at(-1)
+  const events =
+    last === undefined || (eventSequence >= 0n && sequence(last.seq) < eventSequence)
+      ? [...state.events, event]
+      : [...state.events, event].toSorted((left, right) =>
+          sequence(left.seq) < sequence(right.seq) ? -1 : 1
+        )
   const nextSequence = (eventSequence + 1n).toString()
   const bounded =
     events.length > CHAT_EVENT_RETENTION_LIMIT ? events.slice(-CHAT_EVENT_RETENTION_LIMIT) : events

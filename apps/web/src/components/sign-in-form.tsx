@@ -4,6 +4,7 @@ import { Alert, AlertDescription } from '@adea-ai/ui/components/ui/alert'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { FormField } from '@adea-ai/ui/components/ui/field'
 import { Input } from '@adea-ai/ui/components/ui/input'
+import { TextLink } from '@adea-ai/ui/components/ui/text-link'
 import { ToggleGroup, ToggleGroupItem } from '@adea-ai/ui/components/ui/toggle-group'
 import { Heading } from '@adea-ai/ui/components/ui/typography'
 
@@ -284,6 +285,16 @@ export function SignInForm(props: {
                   size="lg"
                 />
               </FormField>
+
+              <Show when={mode() === 'sign-in'}>
+                <p class="-mt-2 text-right text-sm">
+                  <TextLink
+                    href={`/auth/reset-password?returnTo=${encodeURIComponent(props.returnTo)}`}
+                  >
+                    Forgot your password?
+                  </TextLink>
+                </p>
+              </Show>
 
               <div role="status" aria-live="polite">
                 <Show when={error()}>

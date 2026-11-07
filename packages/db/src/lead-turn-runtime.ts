@@ -191,7 +191,8 @@ async function readStoredRuntime(
 }
 
 /**
- * Stored runtime row. `read` is the default direct-only historical access. A mutation purpose is
+ * Stored runtime row. `read` is the default historical access: a direct participant, or an active
+ * group's granted reader for a turn whose trigger they may see. A mutation purpose is
  * for the runtime operation that has itself authorized it: `cancel` for the claim holder's active
  * group cancellation, or `effect` for the actor's prepare and dispatch. Each keeps its own
  * boundary check; no other purpose reaches a group.

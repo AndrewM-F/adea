@@ -376,6 +376,45 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       }
     },
 
+    /** The newest content key version this device or session holds, re-read from its keys. */
+    async contentKeyVersion(): Promise<number | undefined> {
+      return (await load(true))[0]?.ckv
+    },
+
+    /**
+     * Seals an object's data key again under the newest content key version and appends a signed
+     * `rewrap` entry for it, so the object opens without the version it was first sealed under.
+     * The object itself is not uploaded again. The primary device does this after a rotation.
+     */
+    async rewrap(
+      namespace: SyncNamespace,
+      itemId: string,
+      ref: Pick<DeviceSyncObjectRef, 'objectId' | 'dataKey'>
+    ): Promise<Readonly<{ entryId: string; seq: number; hlc: SyncHlc; dataKey: ContentSeal }>> {
+      const sealedUnder = await contentKey(ref.dataKey.ckv)
+      if (!sealedUnder) throw new DeviceSyncError('SYNC_KEY_UNAVAILABLE')
+      const key = await newestKey()
+      const dataKey = await openSyncDataKey(sealedUnder, binding(ref.objectId), ref.dataKey)
+      try {
+        const resealed = await sealSyncDataKey(key, binding(ref.objectId), dataKey)
+        const clock = await tick()
+        const entryId = newSyncEntryId()
+        const seq = await append({
+          entryVersion: 1,
+          entryId,
+          kind: 'rewrap',
+          namespace,
+          itemId,
+          hlc: clock,
+          objectId: ref.objectId,
+          dataKey: resealed,
+        })
+        return { entryId, seq, hlc: clock, dataKey: resealed }
+      } finally {
+        dataKey.fill(0)
+      }
+    },
+
     /** Tells the server these objects are no longer referenced, in batches. */
     async release(objectIds: readonly string[]): Promise<number> {
       let released = 0

@@ -18,7 +18,7 @@ export function createLeadChildSupply(
     Partial<Pick<AgentHqApiClient, 'publishLeadTurnChildren'>>,
   identity: () => LeadChildIdentity | undefined,
   lifecycle: Readonly<{ current(): number; isCurrent(value: number): boolean }>
-): () => HandoffChildObservations | undefined {
+): (() => HandoffChildObservations | undefined) & Readonly<{ refresh(): void }> {
   const key = createMemo(() => {
     const value = identity()
     return value
@@ -89,6 +89,8 @@ export function createLeadChildSupply(
     disposed = true
     epoch += 1
   })
-  return () =>
+  const observations = () =>
     supply().key === key() && supply().reader === reader() ? supply().observations : undefined
+  // Re-reads at once, for example after a child cancel, without waiting for the next poll.
+  return Object.assign(observations, { refresh: read })
 }

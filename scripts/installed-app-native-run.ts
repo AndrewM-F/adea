@@ -751,7 +751,15 @@ export async function runAdmittedNativeEntry(
       bundle: resolve(input.bundle),
       profile,
       isolationEvidence: input.evidence,
-      runUiRows: (origin) => runInstalledAppUiRows(origin, dirname(destination)),
+      // The optional-view rows (#536) follow the navigation rows on the same origin. They are
+      // loaded only for a launched run, so a run that never launches does not load Playwright
+      // twice; the acceptance lane still lists each of them as pending.
+      runUiRows: async (origin) => [
+        ...(await runInstalledAppUiRows(origin, dirname(destination))),
+        ...(await (
+          await import('./installed-app-optional-view-rows')
+        ).runInstalledAppOptionalViewRows(origin, dirname(destination))),
+      ],
       ...(input.stopCloudCommand
         ? {
             stopCloud: async () => {

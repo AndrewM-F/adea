@@ -326,6 +326,7 @@ describe('test suite boundaries', () => {
       'apps/web/e2e/workspace-lead-entry.spec.ts',
       'apps/web/e2e/lead-readiness-machine.spec.ts',
       'apps/web/e2e/agent-dev-same-session.spec.ts',
+      'apps/web/e2e/dev-child-cancel.spec.ts',
     ]) {
       expect(main!.args.filter((arg) => arg === spec)).toHaveLength(1)
       expect(existsSync(resolve(root, spec))).toBeTrue()
@@ -431,6 +432,10 @@ describe('test suite boundaries', () => {
     expect(soak).toContain('ADEA_DEV_RUNTIME_SOAK_ROUNDS ?? 20')
     expect(soak).toContain('rounds > 1000')
     expect(soak).toContain("writeLaneSummary('soak'")
+    expect(soak).toContain("if (laneStatus !== 'passed') process.exit(1)")
+    // The chat phase (#536) runs beside the terminal phase and can fail the lane.
+    expect(soak).toContain('scripts/chat-multi-conversation-soak.mjs')
+    expect(soak).toContain('chatExitCode !== 0')
     // The #424 scale lane is a named durable harness: it seeds the production
     // registrar seams at 100 sessions / 1,000 processes and pins the issue's
     // measured budgets (one fixed-argv ps per pull within the named PID cap,

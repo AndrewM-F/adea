@@ -9,6 +9,7 @@ import {
   type AuthRequestContextFactory,
   type BetterAuthInstance,
 } from './better-auth-server'
+import type { AccountDeletionHook } from './better-auth-options'
 import { readBetterAuthConfig, type AuthEnvironment, type BetterAuthConfig } from './config'
 import { createUnconfiguredDelivery, type AuthDelivery } from './delivery'
 
@@ -38,6 +39,11 @@ export type AuthServiceConsumer = Readonly<{
   delivery?: AuthDelivery
   /** Trusted platform pooler connection supplied by the hosting adapter. */
   databaseConnectionString?: string
+  /**
+   * Takes back the application side of an account the person deletes. Omitted, the service
+   * keeps account deletion switched off.
+   */
+  accountDeletion?: AccountDeletionHook
 }>
 
 /**
@@ -50,14 +56,20 @@ export type AuthServiceConsumer = Readonly<{
 export function createBetterAuthService(
   environment: AuthEnvironment = process.env,
   delivery: AuthDelivery = createUnconfiguredDelivery(),
-  databaseConnectionString?: string
+  databaseConnectionString?: string,
+  accountDeletion?: AccountDeletionHook
 ): BetterAuthService {
   const settings = readBetterAuthConfig(environment)
   // Validate canonical configuration even when the hosting adapter supplies a
   // request-owned Hyperdrive connection. Hyperdrive verifies origin TLS.
   const database = createPostgresAuthDatabase(databaseConnectionString ?? settings.databaseUrl)
   return {
-    auth: createBetterAuthServer({ config: settings, database: database.database, delivery }),
+    auth: createBetterAuthServer({
+      ...(accountDeletion ? { accountDeletion } : {}),
+      config: settings,
+      database: database.database,
+      delivery,
+    }),
     close: database.close,
     config: settings,
   }
@@ -93,7 +105,8 @@ export async function handleAuthRequest(
   const service = createBetterAuthService(
     environment,
     consumer.delivery,
-    consumer.databaseConnectionString
+    consumer.databaseConnectionString,
+    consumer.accountDeletion
   )
   try {
     return await handleBetterAuthRequest(service.auth, method, request, service.config)
@@ -151,3 +164,4 @@ export {
   type AuthMessageTransport,
   type ServerAuthDeliveryOptions,
 } from './delivery-server'
+export type { AccountDeletionHook, AccountDeletionRefusalNotice } from './better-auth-options'

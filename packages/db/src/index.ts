@@ -197,6 +197,13 @@ export {
   type StoredDesktopAuthorizationCode,
   type StoredDesktopSession,
 } from './desktop-auth'
+export {
+  accountDeletionRefusal,
+  AccountDeletionRefusedError,
+  deleteAccountForAuthIdentity,
+  type AccountDeletionRefusal,
+  type AccountDeletionResult,
+} from './account-deletion'
 export * from './schema'
 export {
   appendWorkspaceEvent,

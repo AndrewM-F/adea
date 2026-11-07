@@ -23,9 +23,32 @@ export type VerificationEmailRequest = Readonly<{
   callbackURL: string
 }>
 
+export type PasswordResetRequest = Readonly<{
+  email: string
+  /** Where the emailed link lands; Better Auth appends `?token=` or `?error=INVALID_TOKEN`. */
+  redirectTo: string
+}>
+
+export type PasswordResetCompletion = Readonly<{
+  newPassword: string
+  token: string
+}>
+
 export type AuthClientAdapter = AuthAdapter & {
   resendVerificationEmail(input: VerificationEmailRequest): Promise<void>
+  /** Asks for a reset link. It resolves the same way whether or not the address has an account. */
+  requestPasswordReset(input: PasswordResetRequest): Promise<void>
+  /** Sets a new password with the emailed token. The server revokes every existing session. */
+  resetPassword(input: PasswordResetCompletion): Promise<void>
+  /**
+   * Deletes the signed-in account after checking its password. The server refuses with
+   * `owns_workspaces` or `personal_workspace_shared` before changing anything, and with
+   * `invalid_password` for a wrong password.
+   */
+  deleteAccount(input: AccountDeletionRequest): Promise<void>
 }
+
+export type AccountDeletionRequest = Readonly<{ password: string }>
 
 type CredentialPayload = {
   token?: unknown
@@ -54,6 +77,9 @@ export type BetterAuthBrowserClient = {
   listSessions(): AuthResponse<Array<{ id: string; token: string }>>
   revokeSession(input: { token: string }): AuthResponse<unknown>
   sendVerificationEmail(input: { email: string; callbackURL?: string }): CredentialCallResult
+  requestPasswordReset(input: { email: string; redirectTo?: string }): CredentialCallResult
+  resetPassword(input: { newPassword: string; token?: string }): CredentialCallResult
+  deleteUser(input: { password: string }): CredentialCallResult
   signIn: { email(credentials: AuthCredentials): CredentialCallResult }
   signUp: { email(registration: AuthRegistration): CredentialCallResult }
   signOut(): AuthResponse<unknown>
@@ -72,6 +98,16 @@ function browserProviderError(error: unknown): AuthProviderError {
     return new AuthProviderError(AUTH_ERROR_CODES.overRequestRateLimit)
   }
   return providerError(error)
+}
+
+/** Runs a call whose only result is success; a provider error leaves as a sanitized code only. */
+async function resultlessCall(request: () => CredentialCallResult): Promise<void> {
+  try {
+    const result = await request()
+    if (result.error) throw browserProviderError(result.error)
+  } catch (error) {
+    throw browserProviderError(error)
+  }
 }
 
 /**
@@ -132,6 +168,15 @@ export function createAuthClientAdapter(
 
   return {
     ...adapter,
+    requestPasswordReset: (input) =>
+      resultlessCall(() =>
+        client.requestPasswordReset({ email: input.email, redirectTo: input.redirectTo })
+      ),
+    resetPassword: (input) =>
+      resultlessCall(() =>
+        client.resetPassword({ newPassword: input.newPassword, token: input.token })
+      ),
+    deleteAccount: (input) => resultlessCall(() => client.deleteUser({ password: input.password })),
     async resendVerificationEmail(input) {
       // Keep this at the Better Auth client boundary: the provider-neutral
       // credential adapter never needs to know about verification email

@@ -188,6 +188,13 @@
       "import": "./dist/launch-selection-memory.js",
       "default": "./dist/launch-selection-memory.js"
     },
+    "./lead-child-jobs-state": {
+      "types": "./dist/lead-child-jobs-state.d.ts",
+      "solid": "./src/lead-child-jobs-state.ts",
+      "development": "./src/lead-child-jobs-state.ts",
+      "import": "./dist/lead-child-jobs-state.js",
+      "default": "./dist/lead-child-jobs-state.js"
+    },
     "./cost-latency-preference": {
       "types": "./dist/cost-latency-preference.d.ts",
       "solid": "./src/cost-latency-preference.ts",

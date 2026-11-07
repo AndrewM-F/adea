@@ -43,6 +43,7 @@ import {
 } from './relay-keyring'
 import { pinRelayPrimary } from './relay-pin'
 import type { startPiDeviceSync } from './sync'
+import type { HarnessSessionAccess } from './sync/harness-sessions'
 import type { PiDeviceSyncHandle } from './sync/surface'
 
 /**
@@ -155,6 +156,8 @@ export function createPiDeviceManager(
      * next reconcile without restarting the host or the relay.
      */
     deviceSync?: Readonly<{ root: string }> | (() => Readonly<{ root: string }> | undefined)
+    /** The Dev runtime's harness sessions, which the synced folder adds to session history. */
+    harnessSessions?: () => HarnessSessionAccess | undefined
     /**
      * A machine that is not the workspace's primary device asks the primary to add its key to the
      * keyring. While it waits this names the code the person matches on the primary device
@@ -567,7 +570,14 @@ export function createPiDeviceManager(
     entry.sync = target
       ? {
           root: target.root,
-          handle: startSync({ ...entry.keyringInput, dataDir: options.dataDir, root: target.root }),
+          handle: startSync({
+            ...entry.keyringInput,
+            dataDir: options.dataDir,
+            root: target.root,
+            // The host's sessions join the log as session history; read on loopback each round.
+            piHost: () => (running === entry ? entry.local : undefined),
+            ...(options.harnessSessions ? { harness: options.harnessSessions } : {}),
+          }),
         }
       : undefined
   }

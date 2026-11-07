@@ -102,6 +102,9 @@ const specs = [
   // turn's session in the real Dev session chat; its terminal toggle keeps it; reads start nothing.
   // In-page fakes only. No database.
   'apps/web/e2e/agent-dev-same-session.spec.ts',
+  // Cancel job on one child from the Dev view session (#1177): the real handoff controls with the
+  // child cancel wired; only the asked child is sent, never twice. In-page fakes only. No database.
+  'apps/web/e2e/dev-child-cancel.spec.ts',
   // Real-backend deep link (#1267, receipt 1725): a `?workspace=` link selects its
   // target and a revisit by the same ID selects it again. No route mocks.
   'apps/web/e2e/workspace-deeplink-real.spec.ts',
@@ -160,6 +163,7 @@ const measuredSeconds = {
   'dev-add-project-bridge-fallback.spec.ts': 8,
   'dev-add-project.spec.ts': 17,
   'dev-browser-pane.spec.ts': 71,
+  'dev-child-cancel.spec.ts': 10,
   'dev-session-chat.spec.ts': 8,
   'dev-view-files-tree.spec.ts': 7,
   'dev-view-permissions.spec.ts': 19,

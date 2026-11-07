@@ -14,9 +14,21 @@
 // - scripts/dev-runtime-terminal-soak.mjs drives output floods, resize storms,
 //   attach/detach churn, and Core/holder crashes through the pinned Core
 //   binary; see that file for its parameters.
+//
+// #536 adds a chat phase beside the terminal phase:
+// scripts/chat-multi-conversation-soak.mjs streams several conversations
+// through the durable session event log and the transcript pipeline, and
+// fails unless memory, disk and descriptors stay flat once the log is at its
+// bound. It runs concurrently with the terminal phase for the remaining wall
+// clock (ADEA_CHAT_SOAK_DURATION_MS), or its own 20 s default in a rounds-only
+// run. A chat budget under ten minutes cannot fill the production bound, so it
+// holds the smoke bound (ADEA_CHAT_SOAK_SMALL_BOUNDS=1) unless that is set
+// explicitly; the chat summary names which bound it held.
+// ADEA_DEV_RUNTIME_SOAK_SKIP_CHAT=1 opts out.
 
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { performance } from 'node:perf_hooks'
+import { fileURLToPath } from 'node:url'
 
 import { writeLaneSummary } from './dev-runtime-lane-report.mjs'
 import {
@@ -24,6 +36,11 @@ import {
   HISTORY_WINDOW_MS,
   MAX_POINTS_PER_OWNER,
 } from '../apps/desktop/shell/src/dev-runtime/resources/metrics.ts'
+
+// Resolved from this file so the soak runs from any working directory.
+const CHAT_SOAK_SCRIPT = fileURLToPath(
+  new URL('./chat-multi-conversation-soak.mjs', import.meta.url)
+)
 
 const startedAt = new Date()
 const command = 'bun run test:soak:dev-runtime'
@@ -132,6 +149,31 @@ for (let round = 1; round <= rounds; round += 1) {
   }
 }
 
+// Chat phase (#536), started first so it runs beside the terminal phase.
+const CHAT_SMOKE_BELOW_MS = 600_000
+let chatPhase = null
+if (failure === null && process.env.ADEA_DEV_RUNTIME_SOAK_SKIP_CHAT !== '1') {
+  const chatEnv = { ...process.env }
+  if (durationMs > 0 && chatEnv.ADEA_CHAT_SOAK_DURATION_MS === undefined) {
+    const remaining = Math.round(durationMs - (performance.now() - laneStarted))
+    chatEnv.ADEA_CHAT_SOAK_DURATION_MS = String(Math.max(1_000, remaining))
+  }
+  const chatBudgetMs = Number(chatEnv.ADEA_CHAT_SOAK_DURATION_MS ?? 20_000)
+  if (chatEnv.ADEA_CHAT_SOAK_SMALL_BOUNDS === undefined && chatBudgetMs < CHAT_SMOKE_BELOW_MS)
+    chatEnv.ADEA_CHAT_SOAK_SMALL_BOUNDS = '1'
+  const chatStart = performance.now()
+  const child = spawn('bun', [CHAT_SOAK_SCRIPT], {
+    stdio: 'inherit',
+    env: chatEnv,
+  })
+  chatPhase = new Promise((resolveExit) => {
+    child.on('error', () => resolveExit({ exitCode: 1, elapsedMs: 0 }))
+    child.on('exit', (code) =>
+      resolveExit({ exitCode: code ?? 1, elapsedMs: Math.round(performance.now() - chatStart) })
+    )
+  })
+}
+
 // Real-Core terminal soak phase (#538). ADEA_DEV_RUNTIME_SOAK_SKIP_TERMINAL=1
 // opts out for a unit-rounds-only run; the named lane still reports the skip.
 let terminalExitCode = 0
@@ -163,22 +205,37 @@ if (failure === null && process.env.ADEA_DEV_RUNTIME_SOAK_SKIP_TERMINAL !== '1')
   terminalSkipped = true
 }
 
+const chat = chatPhase ? await chatPhase : null
+const chatExitCode = chat?.exitCode ?? 0
+
 const elapsedMs = Math.round(performance.now() - laneStarted)
+const laneStatus = failure || terminalExitCode !== 0 || chatExitCode !== 0 ? 'failed' : 'passed'
 await writeLaneSummary('soak', {
   command,
-  status: failure || terminalExitCode !== 0 ? 'failed' : 'passed',
+  status: laneStatus,
   startedAt,
   details: {
     rounds: failure ? failure.round : roundDurationsMs.length,
     requestedRounds: rounds,
     durationBudgetMs: durationMs,
     elapsedMs,
-    exitCode: failure ? failure.exitCode : terminalExitCode,
+    exitCode: failure ? failure.exitCode : terminalExitCode || chatExitCode,
     roundDurationsMs,
     storage,
     ...(probeFailure ? { storageProbeError: probeFailure } : {}),
     terminalPhase: terminalSkipped
       ? 'skipped (ADEA_DEV_RUNTIME_SOAK_SKIP_TERMINAL=1)'
       : 'ran; see artifacts/dev-runtime/terminal-soak-summary.json',
+    chatPhase: chat
+      ? {
+          exitCode: chat.exitCode,
+          elapsedMs: chat.elapsedMs,
+          summaryArtifact: 'artifacts/dev-runtime/chat-soak-summary.json',
+        }
+      : process.env.ADEA_DEV_RUNTIME_SOAK_SKIP_CHAT === '1'
+        ? 'skipped (ADEA_DEV_RUNTIME_SOAK_SKIP_CHAT=1)'
+        : 'not run (an earlier phase failed)',
   },
 })
+// The lane's exit code is its verdict: a failed phase must fail the command, not only its summary.
+if (laneStatus !== 'passed') process.exit(1)

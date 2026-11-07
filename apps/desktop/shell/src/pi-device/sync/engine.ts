@@ -1,5 +1,8 @@
 // The desktop end of encrypted device sync for the `files` namespace: one synced folder kept the
-// same on every device through the workspace's sealed, signed log (adea-ai/adea#1866).
+// same on every device through the workspace's sealed, signed log (adea-ai/adea#1866). Session
+// history and artifacts are written by the publisher (publish.ts), which each round runs after
+// the folder and before the closing pull. On the primary device the rewrapper (rewrap.ts) runs
+// last, sealing live versions' data keys again under a rotated content key.
 //
 // A round pulls and folds the log onto the heads this device knows, writes each item's winning
 // version into the folder, sends local adds, edits and deletes with the heads they replace as
@@ -43,6 +46,8 @@ import {
   type SyncedItem,
   type SyncHead,
 } from './state'
+import type { PiSyncPublisher } from './publish'
+import type { PiSyncRewrapper } from './rewrap'
 import { createSyncReconciler, createSyncTrigger } from './reconcile'
 import type { PiSyncApproval, PiSyncPhase, PiSyncStatus, PiSyncUsage } from './surface'
 
@@ -53,7 +58,14 @@ export const PI_SYNC_HISTORY_MS = 30 * 24 * 60 * 60_000
 
 export type PiSyncClient = Pick<
   ReturnType<typeof createDeviceSync>,
-  'clock' | 'putObject' | 'deleteItem' | 'pull' | 'getObject' | 'release'
+  | 'clock'
+  | 'putObject'
+  | 'deleteItem'
+  | 'pull'
+  | 'getObject'
+  | 'release'
+  | 'rewrap'
+  | 'contentKeyVersion'
 > &
   Partial<Pick<ReturnType<typeof createDeviceSync>, 'usage'>>
 
@@ -84,6 +96,10 @@ export type PiSyncEngineOptions = Readonly<{
    * as an author it does not know. Answers the fingerprint the person matches on the primary device.
    */
   requestApproval?: () => Promise<PiSyncApproval | 'primary' | 'refused'>
+  /** The writers for session history and artifacts, run after the folder each round. */
+  publisher?: Pick<PiSyncPublisher, 'observe' | 'publish'>
+  /** The primary device only: rewraps live versions after a content key rotation, each round. */
+  rewrapper?: Pick<PiSyncRewrapper, 'observe' | 'rewrap'>
 }>
 
 type Resolution = {
@@ -433,6 +449,9 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
   ): Promise<boolean> {
     const pulled = await sync.pull(current.cursor)
     for (const rejected of pulled.rejected) log(rejected.code)
+    // The writers record what came back before the cursor moves past it.
+    options.publisher?.observe(pulled.entries)
+    options.rewrapper?.observe(pulled.entries, current.cursor, pulled.cursor)
     foldIn(current, folder, pulled.entries)
     current.cursor = pulled.cursor
     save()
@@ -482,10 +501,15 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         log('SYNC_WAITING_FOR_KEY')
         return { status: 'waiting_for_key' }
       }
-      if (
-        (await pushLocal(current, folder, sync)) &&
-        (await pullRound(current, folder, sync, true))
-      ) {
+      const pushed = await pushLocal(current, folder, sync)
+      const published = (await options.publisher?.publish(sync)) ?? false
+      if ((pushed || published) && (await pullRound(current, folder, sync, true))) {
+        log('SYNC_WAITING_FOR_KEY')
+        return { status: 'waiting_for_key' }
+      }
+      // After the writers, so this round's own puts are in the view and rewrapped with the rest.
+      const rewrapped = (await options.rewrapper?.rewrap(sync)) ?? false
+      if (rewrapped && (await pullRound(current, folder, sync, true))) {
         log('SYNC_WAITING_FOR_KEY')
         return { status: 'waiting_for_key' }
       }

@@ -335,6 +335,11 @@ export type DirectSessionHandoffInput = Readonly<{
   childJobs?: readonly HandoffChildJob[]
   /** Whether the host wired the control-plane cancel-intent path. */
   jobCancelWired?: boolean
+  /**
+   * Whether the host wired the per-child Cancel job on the children read: the same lead-turn
+   * child cancel command the Agent view's child-job rows send.
+   */
+  childCancelWired?: boolean
   /** The control-plane children read: display-only, never authority. */
   childObservations?: HandoffChildObservations
   /** Evidence counted from the retained transcript window. */
@@ -415,6 +420,10 @@ export const HANDOFF_MODE_LABELS: Readonly<
 }
 const LEAD_INTEGRATION_GAP =
   'No lead-turn contract is connected in this surface: coordination is established through lead-turn admission, and stopping the lead goes through the canonical lead-turn cancel path (control-plane issue 933 family).'
+
+/** The job control lives on each child's own row once the host wires the child cancel command. */
+export const CHILD_ROW_CANCEL =
+  'Cancel a job from its own row under Child delegations. The lead and its other jobs keep running.'
 
 const CONTROL_PLANE_CANCEL_CONTRACT =
   'Unavailable: durable job cancellation requires the Control Plane J2 contract (control-plane issue 935), not yet in dev-runtime operations.'
@@ -682,10 +691,12 @@ export function deriveDirectSessionHandoff(
   })
   const jobCancel: HandoffControlState =
     childJobs.length === 0
-      ? blocked(
-          CONTROL_PLANE_CANCEL_CONTRACT,
-          'Coordinate with the control-plane issue 935 owner for the cancel-intent contract.'
-        )
+      ? input.childCancelWired === true
+        ? blocked(CHILD_ROW_CANCEL)
+        : blocked(
+            CONTROL_PLANE_CANCEL_CONTRACT,
+            'Coordinate with the control-plane issue 935 owner for the cancel-intent contract.'
+          )
       : childJobs.some((row) => row.job.available)
         ? { available: true }
         : blocked(childJobs[0]?.job.reason ?? CONTROL_PLANE_CANCEL_CONTRACT)
@@ -812,6 +823,8 @@ export type DirectSessionHandoffSupply = Readonly<{
   childJobs?: readonly HandoffChildJob[]
   /** The host wired the control-plane cancel-intent path. */
   jobCancelWired?: boolean
+  /** The host wired the per-child Cancel job (lead-turn child cancel command). */
+  childCancelWired?: boolean
   /** The control-plane children read (display-only). */
   childObservations?: HandoffChildObservations
 }>
@@ -854,6 +867,7 @@ export function deriveHandoffInputFromConversation(
     leadChannelId?: string
     childJobs?: readonly HandoffChildJob[]
     jobCancelWired?: boolean
+    childCancelWired?: boolean
     childObservations?: HandoffChildObservations
   }>
 ): DirectSessionHandoffInput {
@@ -934,6 +948,7 @@ export function deriveHandoffInputFromConversation(
           : 'none',
     ...(input.childJobs === undefined ? {} : { childJobs: input.childJobs }),
     ...(input.jobCancelWired === undefined ? {} : { jobCancelWired: input.jobCancelWired }),
+    ...(input.childCancelWired === undefined ? {} : { childCancelWired: input.childCancelWired }),
     ...(input.childObservations === undefined
       ? {}
       : { childObservations: input.childObservations }),

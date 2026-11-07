@@ -32,8 +32,9 @@ const ISSUED = '2026-10-01T00:00:00.000Z'
 const NOW = '2026-10-08T12:00:00.000Z'
 const LATER = '2026-10-08T13:00:00.000Z'
 
-// Group claim-holder cancellation and binding (#1220). Active group admissions are reachable only
-// through the `bind` and `cancel` historical purposes, and only for the original claim holder.
+// Group claim-holder cancellation and binding (#1220). Active group admissions are mutated only
+// through the `bind` and `cancel` historical purposes, and only for the original claim holder. The
+// plain `read` purpose serves any granted reader who may see the trigger (#1825) and mutates nothing.
 
 function T(name: string, fn: () => Promise<void>) {
   test(name, fn, 30_000)
@@ -567,11 +568,12 @@ describe.skipIf(!connectionUrl)('group lead-turn cancellation and binding', () =
             readLeadTurnRuntime(f.local.db, f.workspace.id, intentId, f.member, purpose)
           ).rejects.toThrow('Lead turn unavailable')
         }
-        await expect(
-          readLeadTurnRuntime(f.local.db, f.workspace.id, intentId, f.member)
-        ).rejects.toThrow('Lead turn unavailable')
+        // The plain read purpose is the reader's own audience grant (#1825), never a mutation.
+        expect(
+          (await readLeadTurnRuntime(f.local.db, f.workspace.id, intentId, f.member))?.dispatchId
+        ).toBe(dispatchId)
         await archiveGroup(f, channelId)
-        for (const purpose of ['cancel', 'effect'] as const) {
+        for (const purpose of ['cancel', 'effect', 'read'] as const) {
           await expect(
             readLeadTurnRuntime(f.local.db, f.workspace.id, intentId, f.owner, purpose)
           ).rejects.toThrow('Lead turn unavailable')
@@ -583,7 +585,7 @@ describe.skipIf(!connectionUrl)('group lead-turn cancellation and binding', () =
   )
 
   T(
-    'group read regression: historical read APIs refuse an active group admission before and after binding, for its claim holder and a participant',
+    'group read rule (#1825): historical read APIs serve an active group admission before and after binding, to its claim holder and a granted participant, and grant neither a mutation',
     async () => {
       const f = await isolatedFixture()
       try {
@@ -592,28 +594,31 @@ describe.skipIf(!connectionUrl)('group lead-turn cancellation and binding', () =
           .select({ messageId: schema.leadTurnIntents.messageId })
           .from(schema.leadTurnIntents)
           .where(eq(schema.leadTurnIntents.id, intentId))
-        const refuseReads = async () => {
+        const serveReads = async () => {
           for (const who of [f.owner, f.member]) {
-            await expect(
-              getLeadTurnForUser(f.local.db, f.workspace.id, intent!.messageId, who)
-            ).rejects.toThrow('Lead turn unavailable')
-            await expect(
-              getLatestLeadTurnForChannel(f.local.db, f.workspace.id, channelId, who)
-            ).rejects.toThrow('Lead turn unavailable')
-            await expect(
-              resolveLeadTurnAuthority(f.local.db, f.workspace.id, intentId, who)
-            ).rejects.toThrow('Lead turn unavailable')
-            await expect(
-              readLeadTurnRuntime(f.local.db, f.workspace.id, intentId, who)
-            ).rejects.toThrow('Lead turn unavailable')
-            await expect(
-              readLeadTurnRollbackState(f.local.db, f.workspace.id, intentId, who)
-            ).rejects.toThrow('Lead turn unavailable')
+            expect(
+              (await getLeadTurnForUser(f.local.db, f.workspace.id, intent!.messageId, who))
+                ?.intentId
+            ).toBe(intentId)
+            expect(
+              (await getLatestLeadTurnForChannel(f.local.db, f.workspace.id, channelId, who))
+                ?.intentId
+            ).toBe(intentId)
+            expect(
+              (await resolveLeadTurnAuthority(f.local.db, f.workspace.id, intentId, who)).intentId
+            ).toBe(intentId)
+            await readLeadTurnRuntime(f.local.db, f.workspace.id, intentId, who)
+            expect(
+              (await readLeadTurnRollbackState(f.local.db, f.workspace.id, intentId, who)).intentId
+            ).toBe(intentId)
           }
+          await expect(
+            resolveLeadTurnAuthority(f.local.db, f.workspace.id, intentId, f.member, 'cancel')
+          ).rejects.toThrow('Lead turn unavailable')
         }
-        await refuseReads()
+        await serveReads()
         await bindGroupAttempt(f, intentId, f.owner)
-        await refuseReads()
+        await serveReads()
       } finally {
         await f.local.close()
       }

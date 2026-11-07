@@ -31,13 +31,16 @@
     "test:e2e:visual": "playwright test --config=playwright.config.ts apps/web/e2e/conventional-workspace.spec.ts",
     "test:e2e:visual:chat": "playwright test --config=playwright.config.ts apps/web/e2e/chat-view-visual.spec.ts",
     "test:e2e:agent-view-local": "playwright test --config=playwright.config.ts apps/web/e2e/agent-view-local.spec.ts",
+    "test:a11y:agent-view": "playwright test --config=playwright.config.ts apps/web/e2e/agent-view-a11y-audit.spec.ts",
     "test:e2e:chat": "playwright test --config=playwright.config.ts apps/web/e2e/chat-view.spec.ts",
     "test:packaged": "bun scripts/test-dev-runtime-packaged.mjs",
     "test:packaged:owner-journey": "bun apps/desktop/shell/scripts/packaged-owner-journey.ts",
     "test:packaged:vault": "bun scripts/test-m10-33-packaged-vault.mjs",
     "test:security:dev-runtime": "bun scripts/test-dev-runtime-security.mjs",
     "test:performance:dev-runtime": "bun scripts/test-dev-runtime-performance.mjs",
+    "test:performance:agent-view": "playwright test --config=playwright.config.ts apps/web/e2e/agent-view-streaming-performance.spec.ts",
     "test:performance:web": "bun scripts/measure-web-performance.mjs",
+    "test:soak:chat": "bun scripts/chat-multi-conversation-soak.mjs",
     "test:soak:dev-runtime": "bun scripts/test-dev-runtime-soak.mjs",
     "test:terminal-endurance": "bun scripts/test-dev-runtime-terminal-endurance.mjs",
     "test:perf": "bun run test:performance:dev-runtime",
@@ -45,6 +48,7 @@
     "test:soak": "bun run test:soak:dev-runtime",
     "test:scale:dev-runtime": "bun scripts/test-dev-runtime-scale.mjs",
     "test:scale": "bun run test:scale:dev-runtime",
+    "test:browser:installed-optional-view-rows": "bun test scripts/browser/installed-app-optional-view-rows.test.ts",
     "test:browser:desktop-client": "bunx playwright install --with-deps chromium && bun apps/desktop/scripts/client.mjs && node scripts/check-desktop-client-browser.mjs"
   },
   "devDependencies": {
@@ -88,6 +92,7 @@
   },
   "packageManager": "bun@1.4.4",
   "patchedDependencies": {
+    "@kobalte/core@0.13.14": "patches/@kobalte%2Fcore@0.13.14.patch",
     "postgres@4.0.0": "patches/postgres@4.0.0.patch"
   }
 }

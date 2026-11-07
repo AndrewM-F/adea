@@ -104,6 +104,7 @@ function WebNavigationEntry(props: {
       account={{
         authenticated: accountAuthenticated(),
         busy: services.account?.busy ?? false,
+        deleteAccountHref: '/auth/delete-account',
         label: accountLabel(),
         onSignIn: () => services.account?.onSignIn(),
         onSignOut: () => services.account?.onSignOut(),
