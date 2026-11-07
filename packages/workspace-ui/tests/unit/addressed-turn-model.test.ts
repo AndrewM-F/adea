@@ -8,7 +8,9 @@ import {
   addressingKey,
   addressingMode,
   audienceLabel,
+  canAskLeadToRun,
   createAddressingQueue,
+  LEAD_RUN_NOT_PERMITTED_COPY,
   groupParticipants,
   parseAddressedLabel,
   qualifyAgent,
@@ -190,6 +192,29 @@ describe('failure copy', () => {
       expect(value.text.length).toBeGreaterThan(10)
     }
     expect(addressedTurnFailure(http(409, 'turn_superseded'), 'address').text).toContain('newer')
+  })
+
+  test('a member without runtime.invoke is told who can ask the lead, and never retries', () => {
+    const refused = Object.assign(new Error('x'), {
+      code: 'turn_runtime_not_permitted',
+      status: 403,
+    })
+    expect(addressedTurnFailure(refused, 'address')).toEqual({
+      retryable: false,
+      text: LEAD_RUN_NOT_PERMITTED_COPY,
+    })
+    // Any other 403 stays generic.
+    expect(addressedTurnFailure(http(403), 'address').text).toBe(
+      'This Agent could not be addressed.'
+    )
+  })
+
+  test('only owners and admins may ask the lead to run; an unread role is unknown', () => {
+    expect(canAskLeadToRun('owner')).toBe(true)
+    expect(canAskLeadToRun('admin')).toBe(true)
+    expect(canAskLeadToRun('member')).toBe(false)
+    expect(canAskLeadToRun('guest')).toBe(false)
+    expect(canAskLeadToRun(undefined)).toBeNull()
   })
 
   test('an unavailable answer discloses nothing about why', () => {

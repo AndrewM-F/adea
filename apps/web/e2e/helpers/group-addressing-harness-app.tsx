@@ -169,7 +169,12 @@ function build() {
     if (path.endsWith(`/workspaces/${workspaceId}/members`))
       return json({
         members: [
-          { displayName: 'Morgan', role: 'owner', userId },
+          // A test seeds a plain member to see what a member without runtime.invoke is offered.
+          {
+            displayName: 'Morgan',
+            role: sessionStorage.getItem('seed-member-role') ?? 'owner',
+            userId,
+          },
           { displayName: 'Dana', role: 'member', userId: 'user-2' },
         ],
       })

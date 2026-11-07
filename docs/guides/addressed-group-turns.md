@@ -84,6 +84,14 @@ the convergence ledger) and `packages/workspace-ui/src/group-addressing.tsx` (th
   committed them (`1 of 2`, `2 of 2`) with the server's state: `Admitted`, `Dispatched`, `Answered`, `Superseded`,
   `Cancelled`. The UI shows only server-confirmed state. A claim for a non-lead Agent reads `Not started`
   and says that only the group's lead runs turns today; it is never shown as running.
+- **Who may ask the lead.** Asking the group's lead starts a run on the host workspace's runtime, which needs
+  `runtime.invoke` (workspace owners and admins). An audience grant never adds it. A member without it gets no
+  recipient picker, only `Only workspace owners and admins can ask the lead to run.`, so their messages carry no
+  recipients and record no claim. A `403` with `code: "turn_runtime_not_permitted"` shows the same copy and is
+  never retried.
+- **Running the turn.** Under each live turn the signed-in member addressed, the group shows the 1:1 lead-turn
+  controls, started from that turn's own intent: prepare on the lead's machine (queued for that machine only
+  while it is offline), review model and payer, start, cancel. Other members see the state without controls.
 - **Cancellation.** `Cancel turn` is offered only while the turn is live. The row changes when the server
   confirms; repeating it is harmless because cancel is idempotent. A `409` shows the reason's own copy; a `404`
   discloses nothing beyond "no longer available to you".

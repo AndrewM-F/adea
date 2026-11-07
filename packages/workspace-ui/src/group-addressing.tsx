@@ -41,6 +41,8 @@ import {
   addressedTurnFailure,
   addressingMode,
   audienceLabel,
+  canAskLeadToRun,
+  LEAD_RUN_NOT_PERMITTED_COPY,
   createAddressingQueue,
   FIRST_DISPATCH_REVISION,
   groupParticipants,
@@ -142,6 +144,11 @@ export type GroupAddressing = Readonly<{
   turns: Accessor<readonly ApiAddressedTurn[]>
   agentAvatar: (agentId: string) => string | undefined
   audience: Accessor<string>
+  /**
+   * Whether the signed-in member may ask the group's lead to run (owner or admin); null until the
+   * member list is read. The server re-checks on every request.
+   */
+  canRunLead: Accessor<boolean | null>
   /** What the addresser's own admitted turn runs against: the same client and scope as a 1:1 lead. */
   leadTurnHost: Readonly<{
     client: AgentHqApiClient
@@ -221,7 +228,15 @@ export function GroupAddressingController(props: {
   )
   const [chosen, setChosen] = createSignal<readonly string[]>([])
   // A recipient who left the roster since it was chosen is not addressed.
+  const canRunLead = createMemo(() =>
+    canAskLeadToRun(
+      settledData(membersQuery)?.members.find((member) => member.userId === props.currentUserId)
+        ?.role
+    )
+  )
   const recipients = createMemo(() => {
+    // A member who cannot ask the lead to run addresses no one, so nothing is recorded as "Not started".
+    if (canRunLead() === false) return []
     const present = new Set(roster().map(({ agentId }) => agentId))
     return chosen().filter((agentId) => present.has(agentId))
   })
@@ -283,6 +298,7 @@ export function GroupAddressingController(props: {
     },
     agentAvatar: (agentId) => context().agents.get(agentId)?.avatarRef,
     audience: () => audienceLabel(props.channel.visibility),
+    canRunLead,
     leadTurnHost: {
       get client() {
         return props.client
@@ -433,10 +449,12 @@ export function GroupRecipientPicker(props: { addressing: GroupAddressing }) {
   return (
     <section aria-label="Address Agents" class="flex flex-col gap-1.5 px-5 pt-3">
       <Show
-        when={addressing().roster().length}
+        when={addressing().roster().length && addressing().canRunLead() !== false}
         fallback={
           <Text variant="caption" tone="muted" role="status">
-            No Agents are enlisted in this conversation, so nothing can be addressed.
+            {addressing().roster().length
+              ? `${LEAD_RUN_NOT_PERMITTED_COPY} Your messages still reach everyone in the conversation.`
+              : 'No Agents are enlisted in this conversation, so nothing can be addressed.'}
           </Text>
         }
       >

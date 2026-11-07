@@ -204,6 +204,19 @@ export function turnsByTrigger(
 
 export type AddressingFailure = Readonly<{ retryable: boolean; text: string }>
 
+/**
+ * Asking the group's lead starts a run on the host workspace's runtime, which needs `runtime.invoke`:
+ * workspace owners and admins only. An audience grant never adds it (adea-ai/adea#1178).
+ */
+export const LEAD_RUN_NOT_PERMITTED_COPY =
+  'Only workspace owners and admins can ask the lead to run.'
+
+/** Whether a member with this workspace role may ask the group's lead to run; null while unknown. */
+export function canAskLeadToRun(role: string | undefined): boolean | null {
+  if (role === undefined) return null
+  return role === 'owner' || role === 'admin'
+}
+
 const CONFLICT_COPY: Readonly<Record<string, string>> = {
   turn_already_responded: 'This Agent already answered.',
   turn_budget_exhausted: 'This message reached its limit of addressed turns.',
@@ -227,6 +240,12 @@ export function addressedTurnFailure(
   action: 'address' | 'cancel'
 ): AddressingFailure {
   const status = httpStatus(error)
+  if (
+    action === 'address' &&
+    status === 403 &&
+    (error as { code?: unknown }).code === 'turn_runtime_not_permitted'
+  )
+    return { retryable: false, text: LEAD_RUN_NOT_PERMITTED_COPY }
   if (status === 409) {
     const reason = (error as { reason?: unknown }).reason
     return {

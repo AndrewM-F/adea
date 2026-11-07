@@ -354,3 +354,17 @@ test('a turn another member addressed shows its state without run controls', asy
   await expect(addressed(page)).toContainText('Dispatched')
   await expect(addressed(page).getByRole('button', { name: /^Cancel turn/ })).toHaveCount(0)
 })
+
+test('a plain member is not offered the lead, because asking it to run needs an owner or admin', async ({
+  page,
+}) => {
+  await page.addInitScript(() => sessionStorage.setItem('seed-member-role', 'member'))
+  await open(page)
+  const section = page.getByRole('region', { name: 'Address Agents' })
+  await expect(section).toContainText('Only workspace owners and admins can ask the lead to run.')
+  await expect(picker(page)).toHaveCount(0)
+  await send(page, 'A plain message still posts')
+  expect(await page.evaluate(() => window.addressingHarness.calls.messages)).toBe(1)
+  expect(await page.evaluate(() => window.addressingHarness.calls.address)).toBe(0)
+  expect(await page.evaluate(() => window.addressingHarness.calls.mentions)).toEqual([[]])
+})
