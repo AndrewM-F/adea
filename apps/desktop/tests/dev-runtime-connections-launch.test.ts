@@ -360,15 +360,16 @@ async function bindAccount(shell: Shell, secretValue: string) {
 }
 
 describe('workspace harness accounts at launch', () => {
-  test('the bound profile key reaches only the PTY child env; provenance records its id', async () => {
+  // Workspace-bound terminal credential delivery is temporarily deferred (#1928, docs/specs/dev-runtime.md
+  // launch step 5): a bound launch refuses before reading the secret or starting a process.
+  test('a bound workspace account refuses the terminal launch before any key is read or process starts', async () => {
     const shell = await boot()
     try {
       const session = await readySession(shell)
-      // A second, unbound profile must never be the one injected.
       shell.enroll('api.anthropic.com', OTHER_SECRET, 'other')
-      const { profile } = await bindAccount(shell, API_SECRET)
+      await bindAccount(shell, API_SECRET)
 
-      // The connections view lists the managed Pi family as connectable.
+      // The connections view still lists the managed Pi family as connectable.
       const view = okValue(await shell.execute(commandFor('dev.connections.get', {})))
       expect(view.availableHarnesses).toContainEqual({
         harnessId: 'pi',
@@ -376,29 +377,16 @@ describe('workspace harness accounts at launch', () => {
         accountHosts: ['api.anthropic.com', 'api.openai.com'],
       })
 
-      const run = okValue(await launch(shell, session))
-      expect(run.state).toBe('starting')
-      const env = await harnessEnv()
-      expect(env.ANTHROPIC_API_KEY).toBe(API_SECRET)
-      expect(env.OPENAI_API_KEY).toBeUndefined()
-      expect(Object.values(env)).not.toContain(OTHER_SECRET)
-      // Core records a terminal's launch argv; it must name no secret.
-      expect(JSON.stringify(shell.coreTerminals())).not.toContain(API_SECRET)
-      // The run reply carries no secret.
-      expect(JSON.stringify(run)).not.toContain(API_SECRET)
-
-      const created = shell.host
-        .harness!.events.read(session.id)
-        .find((event) => event.kind === 'run.created')
-      expect(created?.payload).toMatchObject({
-        accountConnection: 'workspace',
-        accountProfileId: profile.id,
-        accountProfileVersion: 1,
-        accountInjected: true,
-      })
-      // Never persisted, never logged: no file under the data dir holds it.
+      const refused = await launch(shell, session)
+      expect(errorOf(refused).code).toBe('capability_unavailable')
+      expect(JSON.stringify(refused)).not.toContain(API_SECRET)
+      // No process started and no run was recorded.
+      expect(shell.coreTerminals()).toHaveLength(0)
+      expect(
+        shell.host.harness!.events.read(session.id).some((event) => event.kind === 'run.created')
+      ).toBe(false)
+      // Nothing persisted holds either key.
       expect(shell.persistedText()).not.toContain(API_SECRET)
-      // Core persists a terminal's env to restart it; the key never went there.
       expect(shell.corePersistedText()).not.toContain(API_SECRET)
       expect(shell.corePersistedText()).not.toContain(OTHER_SECRET)
     } finally {
@@ -513,7 +501,9 @@ describe('device default launch with a workspace account', () => {
     }
   })
 
-  test('the workspace account for the family is resolved first and satisfies the missing login', async () => {
+  // While workspace-bound terminal delivery is deferred (#1928), the resolved workspace account is
+  // honoured as the binding and refuses rather than falling back to the logged-out device login.
+  test('the workspace account for the family is resolved first and its launch is refused while delivery is deferred', async () => {
     const shell = await boot({ discoverySources: [loggedOutCodex] })
     try {
       const session = await readySession(shell)
@@ -538,11 +528,12 @@ describe('device default launch with a workspace account', () => {
           })
         )
       )
-      const run = okValue(await launchDefault(shell, session))
-      expect(run.state).toBe('starting')
-      expect((await harnessEnv()).OPENAI_API_KEY).toBe(OPENAI_SECRET)
+      const refused = await launchDefault(shell, session)
+      expect(errorOf(refused).code).toBe('capability_unavailable')
+      expect(errorOf(refused).message).toContain('workspace-bound terminal credential handoff')
+      expect(shell.coreTerminals()).toHaveLength(0)
       expect(shell.corePersistedText()).not.toContain(OPENAI_SECRET)
-      expect(JSON.stringify(run)).not.toContain(OPENAI_SECRET)
+      expect(JSON.stringify(refused)).not.toContain(OPENAI_SECRET)
     } finally {
       await shell.dispose()
     }

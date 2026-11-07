@@ -379,7 +379,7 @@ afterEach(async () => {
 })
 
 describe('the provider key stays off every observable surface', () => {
-  test('a harness that provably received the key leaves it nowhere Pi, the renderer or the relay can look', async () => {
+  test('a refused workspace-bound launch leaves the key nowhere Pi, the renderer or the relay can look', async () => {
     const apiSecret = `sk-ant-${randomBytes(16).toString('hex')}`
     const envDump = join(tmpdir(), `adea-pi-seam-env-${randomUUID()}`)
     const logged: string[] = []
@@ -426,25 +426,21 @@ describe('the provider key stays off every observable surface', () => {
     )
     chmodSync(executable, 0o755)
 
-    const run = okValue(
-      await shell.execute(launchCommand(shell, session, { attachTerminal: true }))
-    )
-    await waitFor(() => existsSync(envDump))
-    // Positive control: the key reached the harness process, so absence elsewhere means something.
-    expect(readFileSync(envDump, 'utf8')).toContain(`ANTHROPIC_API_KEY=${apiSecret}`)
-
-    await waitFor(() => shell.coreTerminals().length === 1)
-    const address = shell.coreTerminals()[0]!.address
-    const screen = await shell.screenOf(address)
-    expect(screen).toContain('pi-seam-banner')
+    // Workspace-bound terminal credential delivery is temporarily deferred (#1928, docs/specs/dev-runtime.md
+    // launch step 5). The launch refuses before the key is unsealed or the harness starts, so the
+    // harness never records an environment and no terminal exists. Restore the positive control
+    // (the key reached the harness) when delivery returns behind its credential-release fence.
+    const run = await shell.execute(launchCommand(shell, session, { attachTerminal: true }))
+    expect(JSON.stringify(run)).toContain('capability_unavailable')
     await sleep(200)
+    expect(existsSync(envDump)).toBe(false)
+    expect(shell.coreTerminals()).toHaveLength(0)
 
     const surfaces: Record<string, string> = {
       'published events': JSON.stringify(shell.published),
       'harness events': JSON.stringify(shell.host.harness!.events.read(session.id)),
       'run reply': JSON.stringify(run),
       'core terminal list': JSON.stringify(shell.coreTerminals()),
-      'terminal screen and scrollback': screen,
       console: logged.join('\n'),
       'data dir files': shell.persistedText(),
       'core state files': shell.core.persistedState(),
