@@ -4,6 +4,8 @@ import { createRoot, createSignal } from 'solid-js'
 import { isServer } from 'solid-js/web'
 
 type Subscription = { workspaceId: string; stops: number }
+type Diagnose = (diagnostic: { event: string }) => void
+const diagnose = new Map<string, Diagnose>()
 const subscriptions: Subscription[] = []
 mock.module('@adea-ai/state', () => ({ workspaceStore: {} }))
 mock.module('@tanstack/solid-query', () => ({
@@ -12,14 +14,15 @@ mock.module('@tanstack/solid-query', () => ({
   useQueryClient: () => ({}),
 }))
 mock.module('../../src/events', () => ({
-  createWorkspaceEventSubscription: (options: { workspaceId: string }) => {
+  createWorkspaceEventSubscription: (options: { workspaceId: string; onDiagnostic?: Diagnose }) => {
+    if (options.onDiagnostic) diagnose.set(options.workspaceId, options.onDiagnostic)
     const subscription = { workspaceId: options.workspaceId, stops: 0 }
     subscriptions.push(subscription)
     return { stop: () => subscription.stops++ }
   },
 }))
 
-const { useWorkspaceEventStream } = await import('../../src/provider')
+const { useWorkspaceEventStream, workspaceEventStreamStatus } = await import('../../src/provider')
 beforeEach(() => {
   expect(isServer).toBe(false)
   subscriptions.length = 0
@@ -118,4 +121,33 @@ test('missing targets do not subscribe even when enabled', () => {
   } finally {
     cleanup()
   }
+})
+
+test('the stream status follows connect and drop, and clears when the stream stops', () => {
+  const cleanup = createRoot((dispose) => {
+    useWorkspaceEventStream({ workspaceId: 'status', url: '/events' })
+    return dispose
+  })
+  const report = diagnose.get('status')!
+  try {
+    expect(workspaceEventStreamStatus('status')).toBe('connecting')
+    // A stream that never connected has not dropped: no reconnecting notice for it.
+    report({ event: 'disconnected' })
+    expect(workspaceEventStreamStatus('status')).toBe('connecting')
+    report({ event: 'connected' })
+    expect(workspaceEventStreamStatus('status')).toBe('live')
+    report({ event: 'applied' })
+    expect(workspaceEventStreamStatus('status')).toBe('live')
+    report({ event: 'disconnected' })
+    expect(workspaceEventStreamStatus('status')).toBe('reconnecting')
+    report({ event: 'connected' })
+    expect(workspaceEventStreamStatus('status')).toBe('live')
+  } finally {
+    cleanup()
+  }
+  // A stopped stream has no status, and its abort's late "disconnected" does not revive one.
+  expect(workspaceEventStreamStatus('status')).toBeUndefined()
+  report({ event: 'disconnected' })
+  expect(workspaceEventStreamStatus('status')).toBeUndefined()
+  expect(workspaceEventStreamStatus(undefined)).toBeUndefined()
 })

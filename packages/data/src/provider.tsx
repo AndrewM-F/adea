@@ -2,6 +2,7 @@ import { workspaceStore } from '@adea-ai/state'
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/solid-query'
 import { createEffect, createMemo, onCleanup, Show, type JSX, type ParentProps } from 'solid-js'
 
+import { setWorkspaceEventStreamStatus } from './event-stream-status'
 import { createWorkspaceEventSubscription } from './events'
 
 // Equal to `workspaceQueryKeys.bootstrap`; imported there it would pull the whole
@@ -172,14 +173,34 @@ export function useWorkspaceEventStream(
     const identity = options.identity === undefined ? undefined : resolveAccessor(options.identity)
     void identity
     if (!workspaceId || !url) return
+    // The stream's own connect/drop diagnostics feed a status views read, so a transcript can
+    // say it is reconnecting instead of silently going stale. Only a stream that was live can
+    // drop: failed first attempts stay `connecting`, where the transcript's own read speaks.
+    setWorkspaceEventStreamStatus(workspaceId, 'connecting')
+    let stopping = false
+    let wasLive = false
     const subscription = createWorkspaceEventSubscription({
       headers: () => options.headers?.() ?? {},
       queryClient,
       onAudienceChanged: () =>
         workspaceStore.getState().invalidateConversationAudience(workspaceId),
+      onDiagnostic: ({ event }) => {
+        if (stopping) return
+        if (event === 'connected') {
+          wasLive = true
+          setWorkspaceEventStreamStatus(workspaceId, 'live')
+        } else if (event === 'disconnected' && wasLive)
+          setWorkspaceEventStreamStatus(workspaceId, 'reconnecting')
+      },
       url,
       workspaceId,
     })
-    onCleanup(() => subscription.stop())
+    onCleanup(() => {
+      stopping = true
+      subscription.stop()
+      setWorkspaceEventStreamStatus(workspaceId, undefined)
+    })
   })
 }
+
+export { workspaceEventStreamStatus, type WorkspaceEventStreamStatus } from './event-stream-status'

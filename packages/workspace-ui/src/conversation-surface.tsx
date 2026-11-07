@@ -13,6 +13,7 @@ import {
   useFetchMessagePage,
   useMessageListQuery,
   usePrefetchThreadMessages,
+  workspaceEventStreamStatus,
 } from '@adea-ai/data'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { Info, MailOpen, Search } from 'lucide-solid'
@@ -55,6 +56,7 @@ import { ThreadPanel } from './thread-panel'
 import { MachineStatusNotice } from './machine-picker'
 import { machineSelection } from './machine-selection'
 import { WorkspaceEmpty, WorkspaceError, WorkspaceSkeleton } from './workspace-states'
+import { conversationConnection, ConversationConnectionNotice } from './conversation-connection'
 
 const LeadTurnControls = lazy(() =>
   import('./lead-chat').then((module) => ({ default: module.LeadTurnControls }))
@@ -652,6 +654,14 @@ export function ConversationSurface(props: {
           gutter
           composer={
             <>
+              <ConversationConnectionNotice
+                state={conversationConnection({
+                  stream: workspaceEventStreamStatus(props.workspaceId),
+                  refreshFailed: messageQuery.isError,
+                  historyShown: messages().length > 0,
+                })}
+                onRetry={() => void messageQuery.refetch()}
+              />
               <Show when={groupAddressWarning()}>
                 <Alert variant="destructive">
                   <AlertDescription>

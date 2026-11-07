@@ -9,6 +9,7 @@ import { projectQueryKeys } from './project-query-keys'
 export { projectQueryKeys } from './project-query-keys'
 
 export { AgentHqQueryProvider, releaseWorkspaceCache } from './provider'
+export { workspaceEventStreamStatus, type WorkspaceEventStreamStatus } from './event-stream-status'
 export * from './dev-runtime'
 export { settledConversationPage } from './conversation-audience'
 export * from './sharing'
