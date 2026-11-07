@@ -268,9 +268,6 @@ required inventory, tests and credential retirement evidence.
   (`src/server/desktop-workspace.ts`). If the Worker environment defines
   `DESKTOP_AUTH_TRUSTED_ORIGINS`, it must include
   `http://127.0.0.1:4789`; validation rejects non-HTTP origins.
-- `src/start/routes/api/scene-editor.ts` is dev-only (404s outside
-  `NODE_ENV=development`) and imports `node:fs` lazily so it never enters the
-  Worker bundle for production requests.
 - No `next/image` usage existed; the workspace uses plain `<img>` elements, so
   no Cloudflare Images loader configuration is needed.
 - Pull-request CI no longer creates a preview external provider branch. The database proof

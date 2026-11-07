@@ -11,7 +11,6 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as InviteRouteImport } from './routes/invite'
-import { Route as ApiSceneEditorRouteImport } from './routes/api/scene-editor'
 import { Route as ApiWebEntryRouteImport } from './routes/api/web-entry'
 import { Route as ApiWorkspacesRouteImport } from './routes/api/workspaces'
 import { Route as AuthSignInRouteImport } from './routes/auth/sign-in'
@@ -135,11 +134,6 @@ const IndexRoute = IndexRouteImport.update({
 const InviteRoute = InviteRouteImport.update({
   id: '/invite',
   path: '/invite',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiSceneEditorRoute = ApiSceneEditorRouteImport.update({
-  id: '/api/scene-editor',
-  path: '/api/scene-editor',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiWebEntryRoute = ApiWebEntryRouteImport.update({
@@ -821,7 +815,6 @@ const ApiV1WorkspacesWorkspaceIdChannelsChannelIdTurnsTurnIdCancelRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/invite': typeof InviteRoute
-  '/api/scene-editor': typeof ApiSceneEditorRoute
   '/api/web-entry': typeof ApiWebEntryRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/sign-in': typeof AuthSignInRoute
@@ -940,7 +933,6 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/invite': typeof InviteRoute
-  '/api/scene-editor': typeof ApiSceneEditorRoute
   '/api/web-entry': typeof ApiWebEntryRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/sign-in': typeof AuthSignInRoute
@@ -1060,7 +1052,6 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/invite': typeof InviteRoute
-  '/api/scene-editor': typeof ApiSceneEditorRoute
   '/api/web-entry': typeof ApiWebEntryRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/sign-in': typeof AuthSignInRoute
@@ -1181,7 +1172,6 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/invite'
-    | '/api/scene-editor'
     | '/api/web-entry'
     | '/api/workspaces'
     | '/auth/sign-in'
@@ -1300,7 +1290,6 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/invite'
-    | '/api/scene-editor'
     | '/api/web-entry'
     | '/api/workspaces'
     | '/auth/sign-in'
@@ -1419,7 +1408,6 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/invite'
-    | '/api/scene-editor'
     | '/api/web-entry'
     | '/api/workspaces'
     | '/auth/sign-in'
@@ -1539,7 +1527,6 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   InviteRoute: typeof InviteRoute
-  ApiSceneEditorRoute: typeof ApiSceneEditorRoute
   ApiWebEntryRoute: typeof ApiWebEntryRoute
   ApiWorkspacesRoute: typeof ApiWorkspacesRouteWithChildren
   AuthSignInRoute: typeof AuthSignInRoute
@@ -1615,13 +1602,6 @@ declare module '@tanstack/solid-router' {
       path: '/invite'
       fullPath: '/invite'
       preLoaderRoute: typeof InviteRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/scene-editor': {
-      id: '/api/scene-editor'
-      path: '/api/scene-editor'
-      fullPath: '/api/scene-editor'
-      preLoaderRoute: typeof ApiSceneEditorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/web-entry': {
@@ -2831,7 +2811,6 @@ const ApiV1WorkspacesWorkspaceIdLeadTurnsIntentIdRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   InviteRoute: InviteRoute,
-  ApiSceneEditorRoute: ApiSceneEditorRoute,
   ApiWebEntryRoute: ApiWebEntryRoute,
   ApiWorkspacesRoute: ApiWorkspacesRouteWithChildren,
   AuthSignInRoute: AuthSignInRoute,

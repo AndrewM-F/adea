@@ -232,16 +232,6 @@ const parse = async (response) => {
     telemetry.status >= 400,
     `HTTP ${telemetry.status}`
   )
-  const sceneEditor = await call('/api/scene-editor', {
-    method: 'POST',
-    body: {},
-    headers: { origin },
-  })
-  record(
-    'integration.scene_editor.404_outside_dev',
-    sceneEditor.status === 404,
-    `HTTP ${sceneEditor.status}`
-  )
 }
 
 // 7. WebSocket upgrades stay explicitly unsupported rather than hanging.
