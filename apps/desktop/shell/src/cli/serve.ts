@@ -217,10 +217,19 @@ export function startServe(options: ServeOptions): ServeHandle {
   const port = options.port ?? PI_HOST_DEFAULT_PORT
   const now = options.now ?? Date.now
   const startedAt = new Date(now()).toISOString()
-  let lastStatus: string = 'starting'
+  let lastLine = serveStatusLine('starting')
+  // Without a live session and a chosen workspace the manager serves the device-local pairing,
+  // which never talks to the relay: say so, rather than that the machine is reachable.
+  const reachable = (): ServeReach => {
+    const workspaceId = readCliConfig(options.dataDir).workspaceId
+    return liveCliSession(options.store, now()) && workspaceId && WORKSPACE_UUID.test(workspaceId)
+      ? 'relay'
+      : 'this_machine'
+  }
   const report = (status: string) => {
-    const changed = status !== lastStatus
-    lastStatus = status
+    const line = serveStatusLine(status, reachable())
+    const changed = line !== lastLine
+    lastLine = line
     const record: CliServeStatus = {
       pid: process.pid,
       status,
@@ -230,7 +239,7 @@ export function startServe(options: ServeOptions): ServeHandle {
       updatedAt: new Date(now()).toISOString(),
     }
     writeServeStatus(options.dataDir, record)
-    if (changed) log(serveStatusLine(status))
+    if (changed) log(line)
   }
 
   const manager = createPiDeviceManager({
@@ -296,15 +305,27 @@ export function startServe(options: ServeOptions): ServeHandle {
   }
 }
 
+const WORKSPACE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
+/**
+ * Whether the running agent is paired with a workspace and so reachable through the relay, or
+ * serves only this machine because no account is signed in or no workspace is chosen.
+ */
+export type ServeReach = 'relay' | 'this_machine'
+
 /** One line per status change, saying what the operator can do about it. */
-export function serveStatusLine(status: string): string {
+export function serveStatusLine(status: string, reach: ServeReach = 'relay'): string {
   switch (status) {
     case 'starting':
       return 'starting this machine’s Pi agent'
     case 'running':
-      return 'this machine’s Pi agent is running and paired; it is reachable through the relay'
+      return reach === 'relay'
+        ? 'this machine’s Pi agent is running and paired; it is reachable through the relay'
+        : 'this machine’s Pi agent is running for this machine only; nothing can reach it through the relay until you sign in with adea login and choose a workspace with adea workspace use <id>'
     case 'host_starting':
-      return 'paired; waiting for this machine’s Pi host to report ready'
+      return reach === 'relay'
+        ? 'paired; waiting for this machine’s Pi host to report ready'
+        : 'waiting for this machine’s Pi host to report ready (not connected to an account)'
     case 'host_not_ready':
       return 'not serving: this machine’s Pi host is up but not ready (its store may be damaged); requests are refused until it is'
     case 'idle':

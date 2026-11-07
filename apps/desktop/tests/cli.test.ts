@@ -536,13 +536,14 @@ describe('adea serve', () => {
     const pairings: PiDevicePairing[] = []
     let stops = 0
     let hostedCalls = 0
+    const logged: string[] = []
     const handle = startServe({
       dataDir,
       cloudOrigin: 'https://adea.example',
       store: createInMemoryVaultKeyStore(),
       bundle: { path: bundle, sha256 },
       softwareVersion: CLI_VERSION,
-      log: () => {},
+      log: (line) => logged.push(line),
       fetchImpl: (async () => {
         hostedCalls += 1
         throw new Error('unexpected hosted call')
@@ -575,6 +576,10 @@ describe('adea serve', () => {
       expect(pairings[0]!.relay.principalId).toMatch(/^user:[0-9a-f-]{36}$/)
       expect(hostedCalls).toBe(0)
       expect(stops).toBe(0)
+      // The operator is told the agent serves this machine only, never that the relay reaches it.
+      expect(logged.at(-1)).toContain('for this machine only')
+      expect(logged.join('\n')).not.toContain('reachable through the relay')
+      expect(logged.join('\n')).not.toContain('paired')
     } finally {
       handle.stop()
     }
@@ -773,6 +778,10 @@ describe('adea serve', () => {
     expect(serveStatusLine('pairing_update_required')).toContain('update')
     expect(serveStatusLine('pairing_unreachable')).toContain('retrying')
     expect(serveStatusLine('idle')).toContain('adea login')
+    expect(serveStatusLine('running')).toContain('reachable through the relay')
+    expect(serveStatusLine('running', 'this_machine')).not.toContain('relay;')
+    expect(serveStatusLine('running', 'this_machine')).toContain('adea login')
+    expect(serveStatusLine('host_starting', 'this_machine')).not.toContain('paired')
   })
 })
 
