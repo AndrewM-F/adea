@@ -133,6 +133,8 @@ async function send(
     workspaceId?: string
     signedAt?: number
     answer?: (path: string) => Response
+    /** The rate budget's answer; within budget by default. */
+    limited?: Readonly<{ retryAfterSeconds?: number }>
   }
 ) {
   const workspaceId = options.workspaceId ?? ADEA_WORKSPACE
@@ -155,6 +157,7 @@ async function send(
     { workspaceId, action: options.action },
     {
       now: () => NOW,
+      takeRateToken: async () => options.limited ?? null,
       readKeyring: async () => options.keyring,
       readPrimary: async () => ({
         primaryDeviceId: DEVICE,
@@ -328,5 +331,19 @@ describe('device sync route', () => {
       expect(text).not.toContain(sealed)
       expect(text).not.toContain(OBJECT)
     }
+  })
+
+  test('past the account budget a call gets 429 SYNC_RATE_LIMITED with retry-after, and nothing is forwarded', async () => {
+    const setup = await world()
+    const { response, forwarded } = await send(setup, {
+      action: 'uploads',
+      payload: upload,
+      keyring: await setup.keyring(2),
+      limited: { retryAfterSeconds: 17 },
+    })
+    expect(response.status).toBe(429)
+    expect(response.headers.get('retry-after')).toBe('17')
+    expect(await response.json()).toEqual({ code: 'SYNC_RATE_LIMITED' })
+    expect(forwarded).toEqual([])
   })
 })

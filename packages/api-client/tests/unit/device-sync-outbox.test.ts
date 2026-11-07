@@ -1,0 +1,313 @@
+import 'fake-indexeddb/auto'
+
+import { describe, expect, test } from 'bun:test'
+import { newSyncItemId } from '@adea-ai/runtime-gateway-protocol/device-sync'
+
+import {
+  createIndexedDbSyncIndex,
+  createMemorySyncIndex,
+  deleteIndexedDbSyncIndex,
+  DeviceSyncIndexError,
+} from '../../src/device-sync-store'
+import { createIndexedSyncedSource, createSyncedLibrary } from '../../src/synced-library'
+import { codeOf, syncWorld } from './support/device-sync-server'
+
+const canaryPath = 'Synced/outbox-canary-91fe.txt'
+const canary = (text = 'outbox-canary-body-91fe') => new TextEncoder().encode(text)
+const decode = (bytes: Uint8Array) => new TextDecoder().decode(bytes)
+
+describe('device-sync outbox: retries land once', () => {
+  test('an append whose answer was lost converges on one entry, not a self-conflict', async () => {
+    const w = await syncWorld()
+    const phone = w.client(w.keys.phone)
+    const itemId = newSyncItemId()
+    w.server.fault({ action: 'append', mode: 'lose' })
+    expect(await codeOf(phone.putObject('files', itemId, canary(), { path: canaryPath }))).toBe(
+      'SYNC_OFFLINE'
+    )
+    // The server applied it; the device does not know.
+    expect(w.server.log).toHaveLength(1)
+    expect((await phone.pending()).map((write) => write.attempts)).toEqual([1])
+
+    const flushed = await phone.flush()
+    expect(flushed.delivered.map((write) => write.seq)).toEqual([1])
+    expect(flushed.pending).toBe(0)
+    expect(w.server.log).toHaveLength(1)
+    const state = phone.fold((await phone.pull(0)).entries).get(itemId)
+    expect(state?.conflicts).toEqual([])
+    expect(decode(await phone.getObject(state!.current!))).toBe('outbox-canary-body-91fe')
+  })
+
+  test('every step can be lost or dropped and the write still lands once, in order', async () => {
+    const w = await syncWorld()
+    const phone = w.client(w.keys.phone)
+    const first = newSyncItemId()
+    const second = newSyncItemId()
+    w.server.setOffline(true)
+    const a = await phone.queuePut('files', first, canary('a'), { path: 'a.txt' })
+    const b = await phone.queuePut('files', second, canary('b'), { path: 'b.txt' })
+    const gone = await phone.queueDelete('files', first, { parents: [a.entryId] })
+    expect(await codeOf(phone.flush())).toBe('SYNC_OFFLINE')
+    w.server.setOffline(false)
+    for (const action of ['uploads', 'r2:PUT', 'commits', 'append'])
+      for (const mode of ['drop', 'lose'] as const) w.server.fault({ action, mode })
+    let flushes = 0
+    for (; (await phone.pending()).length > 0 && flushes < 20; flushes++)
+      await phone.flush().catch(() => undefined)
+    expect(await phone.pending()).toEqual([])
+    expect(w.server.log.map((entry) => entry.entryId)).toEqual([a.entryId, b.entryId, gone.entryId])
+    const folded = phone.fold((await phone.pull(0)).entries)
+    expect(folded.get(first)?.current).toBeUndefined()
+    expect(decode(await phone.getObject(folded.get(second)!.current!))).toBe('b')
+  })
+
+  test('a quota refusal stops the queue and keeps it; nothing later jumps ahead', async () => {
+    const w = await syncWorld()
+    const phone = w.client(w.keys.phone)
+    const a = await phone.queuePut('files', newSyncItemId(), canary('a'), { path: 'a.txt' })
+    await phone.queuePut('files', newSyncItemId(), canary('b'), { path: 'b.txt' })
+    w.server.fault({ action: 'uploads', mode: 'status', status: 409, code: 'SYNC_QUOTA_EXCEEDED' })
+    expect(await codeOf(phone.flush())).toBe('SYNC_QUOTA_EXCEEDED')
+    expect(w.server.log).toHaveLength(0)
+    const pending = await phone.pending()
+    expect(pending.map((write) => [write.entryId === a.entryId, write.lastCode ?? null])).toEqual([
+      [true, 'SYNC_QUOTA_EXCEEDED'],
+      [false, null],
+    ])
+    expect((await phone.flush()).delivered).toHaveLength(2)
+  })
+
+  test('an object the server released before it was appended is sealed again under a new id', async () => {
+    const w = await syncWorld()
+    const phone = w.client(w.keys.phone)
+    const itemId = newSyncItemId()
+    const queued = await phone.queuePut('files', itemId, canary(), { path: canaryPath })
+    // Uploaded and stored, then the device went away for longer than the abandon window.
+    w.server.fault({ action: 'commits', mode: 'drop' })
+    expect(await codeOf(phone.flush())).toBe('SYNC_OFFLINE')
+    w.server.sweep(queued.objectId)
+    const flushed = await phone.flush()
+    expect(flushed.delivered).toHaveLength(1)
+    expect(flushed.delivered[0]?.entryId).toBe(queued.entryId)
+    expect(flushed.delivered[0]?.objectId).not.toBe(queued.objectId)
+    const state = phone.fold((await phone.pull(0)).entries).get(itemId)
+    expect(state?.current?.objectId).toBe(flushed.delivered[0]!.objectId!)
+    expect(decode(await phone.getObject(state!.current!))).toBe('outbox-canary-body-91fe')
+    expect(w.server.everything()).not.toContain('canary')
+  })
+})
+
+describe('device-sync outbox: keys and revocation', () => {
+  test('a write queued before a rotation is sealed under the new key before it is sent', async () => {
+    const w = await syncWorld()
+    const phone = w.client(w.keys.phone)
+    const itemId = newSyncItemId()
+    w.server.setOffline(true)
+    const queued = await phone.queuePut('files', itemId, canary(), { path: canaryPath })
+    w.server.setOffline(false)
+    // The primary rotated (say, after revoking the laptop) while the phone was offline.
+    w.hold(w.keys.phone, [w.ck2, w.ck1])
+    w.hold(w.keys.primary, [w.ck2, w.ck1])
+    w.hold(w.keys.laptop, [w.ck1])
+    await phone.flush()
+    expect(w.server.log[0]?.entryId).toBe(queued.entryId)
+    expect(w.server.log[0]?.ckv).toBe(2)
+    // A device left on the old key opens nothing of it.
+    const stale = await w.client(w.keys.laptop).pull(0)
+    expect(stale.waitingForKey).toBe(true)
+    expect(stale.entries).toEqual([])
+    const state = w.client(w.keys.primary).fold((await w.client(w.keys.primary).pull(0)).entries)
+    const version = state.get(itemId)!.current!
+    expect(version.dataKey.ckv).toBe(2)
+    expect(decode(await w.client(w.keys.primary).getObject(version))).toBe(
+      'outbox-canary-body-91fe'
+    )
+  })
+
+  test('a write already offered to append is resent as is, never resealed into a duplicate', async () => {
+    const w = await syncWorld()
+    const phone = w.client(w.keys.phone)
+    const itemId = newSyncItemId()
+    w.server.fault({ action: 'append', mode: 'lose' })
+    await phone.putObject('files', itemId, canary(), { path: canaryPath }).catch(() => undefined)
+    w.hold(w.keys.phone, [w.ck2, w.ck1])
+    expect((await phone.flush()).delivered).toHaveLength(1)
+    expect(w.server.log).toHaveLength(1)
+    expect(w.server.log[0]?.ckv).toBe(1)
+  })
+
+  test('a revoked key: its queued writes are refused, kept for the person, and never retried', async () => {
+    const w = await syncWorld()
+    const laptop = w.client(w.keys.laptop)
+    const first = await laptop.queuePut('files', newSyncItemId(), canary('a'), { path: 'a.txt' })
+    await w.revoke(w.keys.laptop)
+    const flushed = await laptop.flush()
+    expect(flushed.delivered).toEqual([])
+    expect(flushed.refused).toEqual([{ entryId: first.entryId, code: 'SYNC_AUTHOR_REVOKED' }])
+    expect(w.server.log).toHaveLength(0)
+    const before = w.server.requests.length
+    expect((await laptop.flush()).refused).toEqual([])
+    expect(w.server.requests.length).toBe(before)
+    expect((await laptop.pending())[0]?.refused).toBe('SYNC_AUTHOR_REVOKED')
+    await laptop.discard(first.entryId)
+    expect(await laptop.pending()).toEqual([])
+  })
+
+  test('putObject still answers with the entry, seq and object it landed as', async () => {
+    const w = await syncWorld()
+    const phone = w.client(w.keys.phone)
+    const put = await phone.putObject('files', newSyncItemId(), canary(), { path: canaryPath })
+    expect(put.seq).toBe(1)
+    expect(w.server.log[0]?.entryId).toBe(put.entryId)
+    expect(w.server.log[0]?.objectIds).toEqual([put.objectId])
+    expect(await phone.pending()).toEqual([])
+  })
+})
+
+describe('device-sync index: restart recovery', () => {
+  test('a queued write survives a restart in IndexedDB and lands once after it', async () => {
+    const w = await syncWorld()
+    const index = createIndexedDbSyncIndex({ controlPlaneWorkspaceId: 'wsp_restart-1' })
+    const itemId = newSyncItemId()
+    w.server.fault({ action: 'append', mode: 'lose' })
+    await w
+      .client(w.keys.phone, index.outbox)
+      .putObject('files', itemId, canary(), { path: canaryPath })
+      .catch(() => undefined)
+    // The tab closes. A new one opens the same index.
+    const reopened = createIndexedDbSyncIndex({ controlPlaneWorkspaceId: 'wsp_restart-1' })
+    const phone = w.client(w.keys.phone, reopened.outbox)
+    expect((await phone.pending()).map((write) => write.itemId)).toEqual([itemId])
+    expect((await phone.flush()).delivered).toHaveLength(1)
+    expect(w.server.log).toHaveLength(1)
+    await deleteIndexedDbSyncIndex({ controlPlaneWorkspaceId: 'wsp_restart-1' })
+  })
+
+  test('the index holds ciphertext only: no path, name, content or key', async () => {
+    const w = await syncWorld()
+    const index = createIndexedDbSyncIndex({ controlPlaneWorkspaceId: 'wsp_canary-1' })
+    const phone = w.client(w.keys.phone, index.outbox)
+    await phone.putObject('files', newSyncItemId(), canary(), { path: canaryPath })
+    w.server.setOffline(true)
+    await phone.queuePut('files', newSyncItemId(), canary(), { path: canaryPath })
+    w.server.setOffline(false)
+    const source = createIndexedSyncedSource({ sync: phone, log: index.log })
+    await createSyncedLibrary(source).refresh()
+    const kept = JSON.stringify({
+      log: await index.log.read(),
+      outbox: (await index.outbox.list()).map((write) => ({
+        ...write,
+        object: write.object && {
+          ...write.object,
+          blob: Buffer.from(write.object.blob).toString('latin1'),
+        },
+      })),
+    })
+    expect(kept).toContain('sen_')
+    expect(kept).not.toContain('canary')
+    expect(kept).not.toContain('Synced/')
+    await deleteIndexedDbSyncIndex({ controlPlaneWorkspaceId: 'wsp_canary-1' })
+  })
+
+  test('a reload lists kept items while offline, says so, and reads only what is new once back', async () => {
+    const w = await syncWorld()
+    const index = createMemorySyncIndex()
+    const desktop = w.client(w.keys.primary)
+    await desktop.putObject('files', newSyncItemId(), canary('one'), { path: 'one.txt' })
+    const phone = w.client(w.keys.phone, index.outbox)
+    const first = await createSyncedLibrary(
+      createIndexedSyncedSource({ sync: phone, log: index.log })
+    ).refresh()
+    expect(first.connection).toBe('live')
+    expect(first.items.map((item) => item.name)).toEqual(['one.txt'])
+
+    w.server.setOffline(true)
+    const reloaded = createSyncedLibrary(
+      createIndexedSyncedSource({ sync: w.client(w.keys.phone, index.outbox), log: index.log })
+    )
+    expect(await codeOf(reloaded.refresh())).toBe('SYNC_OFFLINE')
+    const offline = reloaded.kept()!
+    expect(offline.connection).toBe('offline')
+    expect(offline.syncedAt).toBe(first.syncedAt!)
+    expect(offline.items.map((item) => item.name)).toEqual(['one.txt'])
+
+    w.server.setOffline(false)
+    await desktop.putObject('files', newSyncItemId(), canary('two'), { path: 'two.txt' })
+    const before = w.server.requests.filter((request) => request.url.endsWith('/log')).length
+    const back = await reloaded.refresh()
+    expect(back.connection).toBe('live')
+    expect(back.items.map((item) => item.name).toSorted()).toEqual(['one.txt', 'two.txt'])
+    const logReads = w.server.requests.filter((request) => request.url.endsWith('/log'))
+    expect(logReads.length - before).toBe(1)
+    expect(logReads.at(-1)?.body).toContain('"afterSeq":1')
+  })
+
+  test('a log served shorter than one read before a restart is refused, not shown as offline', async () => {
+    const w = await syncWorld()
+    const index = createMemorySyncIndex()
+    const desktop = w.client(w.keys.primary)
+    await desktop.putObject('files', newSyncItemId(), canary('one'), { path: 'one.txt' })
+    await desktop.putObject('files', newSyncItemId(), canary('two'), { path: 'two.txt' })
+    const phone = w.client(w.keys.phone)
+    await createSyncedLibrary(createIndexedSyncedSource({ sync: phone, log: index.log })).refresh()
+    // The server (or someone in front of it) rolls the log back to one entry.
+    w.server.log.splice(1)
+    const reloaded = createSyncedLibrary(
+      createIndexedSyncedSource({ sync: w.client(w.keys.phone), log: index.log })
+    )
+    expect(await codeOf(reloaded.refresh())).toBe('SYNC_LOG_ROLLED_BACK')
+    // Even a reader that starts from zero is checked against the kept head.
+    expect(
+      await codeOf(
+        createIndexedSyncedSource({ sync: w.client(w.keys.phone), log: index.log }).pull(0)
+      )
+    ).toBe('SYNC_LOG_ROLLED_BACK')
+    expect(await codeOf(index.log.append({ cursor: 1, entries: [] }))).toBe(
+      'SYNC_INDEX_ROLLED_BACK'
+    )
+    expect(new DeviceSyncIndexError('SYNC_INDEX_ROLLED_BACK').code).toBe('SYNC_INDEX_ROLLED_BACK')
+  })
+
+  test('a revoked session sees its kept items marked unauthorized; kept entries by a revoked author drop like on a fresh read', async () => {
+    const w = await syncWorld()
+    const index = createMemorySyncIndex()
+    await w
+      .client(w.keys.laptop)
+      .putObject('files', newSyncItemId(), canary('x'), { path: 'x.txt' })
+    const phoneLibrary = () =>
+      createSyncedLibrary(
+        createIndexedSyncedSource({ sync: w.client(w.keys.phone), log: index.log })
+      )
+    expect((await phoneLibrary().refresh()).items).toHaveLength(1)
+    await w.revoke(w.keys.phone)
+    const library = phoneLibrary()
+    expect(await codeOf(library.refresh())).toBe('SYNC_AUTHOR_REVOKED')
+    const refused = library.kept()!
+    expect(refused.connection).toBe('unauthorized')
+    expect(refused.connectionCode).toBe('SYNC_AUTHOR_REVOKED')
+    expect(refused.items).toHaveLength(1)
+  })
+
+  test('the library reports queued and refused writes as counts only', async () => {
+    const w = await syncWorld()
+    const phone = w.client(w.keys.phone)
+    w.server.setOffline(true)
+    await phone.queuePut('files', newSyncItemId(), canary(), { path: canaryPath })
+    const library = createSyncedLibrary(
+      createIndexedSyncedSource({ sync: phone, log: createMemorySyncIndex().log })
+    )
+    expect(await codeOf(library.refresh())).toBe('SYNC_OFFLINE')
+    const snapshot = library.kept()!
+    expect(snapshot.connection).toBe('offline')
+    expect(snapshot.outbox).toEqual({ pending: 1, refused: 0 })
+    expect(snapshot.items).toEqual([])
+  })
+
+  test('clear forgets the log and the queue', async () => {
+    const index = createIndexedDbSyncIndex({ controlPlaneWorkspaceId: 'wsp_clear-1' })
+    await index.log.append({ cursor: 3, entries: [] })
+    await index.clear()
+    expect(await index.log.read()).toEqual({ cursor: 0, entries: [] })
+    expect(await index.outbox.list()).toEqual([])
+  })
+})

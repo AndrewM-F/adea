@@ -25,6 +25,7 @@ import {
 import { harnessSyncSessions, type HarnessSessionAccess } from './harness-sessions'
 import { createPiSyncRewrapper, piSyncHeadsPath } from './rewrap'
 import { piHostSyncSessions } from './sessions'
+import { openPiSyncOutbox, piSyncOutboxPath, type PiSyncOutbox } from './outbox'
 import { piSyncStatePath } from './state'
 import type { PiDeviceSyncHandle } from './surface'
 
@@ -48,6 +49,7 @@ export type PiDeviceSyncInput = KeyringInput &
 export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle {
   const log = input.log ?? ((code: string) => console.warn(`[pi-sync] ${code}`))
   let engine: ReturnType<typeof createPiSyncEngine> | undefined
+  let outbox: PiSyncOutbox | undefined
   let library: SyncedLibrary | undefined
   let stopped = false
   const headers = () => desktopHeaders(input)
@@ -67,8 +69,12 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       headers,
       ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
     })
-    const syncClient = (hlc?: SyncHlc) =>
+    outbox = openPiSyncOutbox(
+      piSyncOutboxPath(input.dataDir, input.pairing.controlPlaneWorkspaceId)
+    )
+    const syncClient = (hlc?: SyncHlc, queue?: PiSyncOutbox) =>
       createDeviceSync({
+        ...(queue ? { outbox: queue } : {}),
         ...(input.fetchImpl ? { fetch: input.fetchImpl } : {}),
         baseUrl: `${input.cloudOrigin}/api`,
         authHeaders: headers,
@@ -98,7 +104,8 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
           ? asked
           : { fingerprint: asked.fingerprint, expiresAt: asked.expiresAt }
       },
-      client: (hlc) => syncClient(hlc),
+      // Only the engine writes, so only its client delivers the queue.
+      client: (hlc) => syncClient(hlc, outbox),
       publisher: createPiSyncPublisher({
         statePath: piSyncPublishStatePath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
         sessions: [
@@ -133,6 +140,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
     stop() {
       stopped = true
       engine?.stop()
+      // The queue stays open: a round still running may yet record a delivery in it.
     },
     status: () => engine?.status() ?? { state: stopped ? 'stopped' : 'starting', conflicts: 0 },
     usage: async () => engine?.usage(),

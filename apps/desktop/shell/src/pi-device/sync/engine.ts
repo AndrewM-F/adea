@@ -67,7 +67,7 @@ export type PiSyncClient = Pick<
   | 'rewrap'
   | 'contentKeyVersion'
 > &
-  Partial<Pick<ReturnType<typeof createDeviceSync>, 'usage'>>
+  Partial<Pick<ReturnType<typeof createDeviceSync>, 'usage' | 'flush' | 'discard'>>
 
 export type PiSyncResult = Readonly<{
   status: 'synced' | 'waiting_for_key' | 'waiting_for_approval' | 'failed' | 'stopped'
@@ -399,7 +399,19 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
           if (file.size > MAX_SYNC_OBJECT_BYTES) throw new DeviceSyncError('SYNC_BLOB_TOO_LARGE')
           const bytes = readFile(folder, item.path)
           const sha256 = sha256Hex(bytes)
-          if (sha256 !== item.sha256) {
+          // The edit is already the item's winning version: a queued write of it landed after
+          // a lost answer or a restart. Sending it again on the old base would fork the item.
+          const landed = foldSyncItems(item.heads).get(item.itemId)?.current
+          if (
+            sha256 !== item.sha256 &&
+            landed?.plaintextSha256 === sha256 &&
+            landed.path === item.path
+          ) {
+            item.entryId = landed.entryId
+            item.objectId = landed.objectId
+            item.dataKey = landed.dataKey
+            delete item.base
+          } else if (sha256 !== item.sha256) {
             item.sent = (
               await sync.putObject('files', item.itemId, bytes, {
                 path: item.path,
@@ -497,6 +509,9 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     roundCodes.clear()
     try {
       const { root: folder, state: current, client: sync } = prepare()
+      // Writes a past round queued but never saw appended go first, as the same entries, so a
+      // lost answer lands once. Until they are delivered nothing new is written on top of them.
+      await deliverQueued(sync)
       if (await pullRound(current, folder, sync, true)) {
         log('SYNC_WAITING_FOR_KEY')
         return { status: 'waiting_for_key' }
@@ -513,6 +528,9 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         log('SYNC_WAITING_FOR_KEY')
         return { status: 'waiting_for_key' }
       }
+      // A write a writer could not deliver (it logged the code and went on) is still queued:
+      // the round is not synced until the queue is empty, and this throws why it is not.
+      await deliverQueued(sync)
       await release(current, sync)
       approval = undefined
       return { status: 'synced' }
@@ -522,6 +540,17 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       if (code === 'SYNC_AUTHOR_UNKNOWN' && (await askForApproval()))
         return { status: 'waiting_for_approval', code }
       return { status: 'failed', code }
+    }
+  }
+
+  async function deliverQueued(sync: PiSyncClient) {
+    if (!sync.flush) return
+    const flushed = await sync.flush()
+    // A refused write (a revoked key, an oversized entry) is reported and dropped: the folder is
+    // still the source of truth, and the change is sent again as a new write if it still applies.
+    for (const refused of flushed.refused) {
+      log(refused.code)
+      await sync.discard?.(refused.entryId)
     }
   }
 

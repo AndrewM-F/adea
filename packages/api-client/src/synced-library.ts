@@ -4,7 +4,14 @@ import type {
   SyncNamespace,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
-import type { DeviceSyncObjectRef, DeviceSyncPull, OpenedSyncEntry } from './device-sync.js'
+import {
+  DeviceSyncRequestError,
+  type DeviceSyncObjectRef,
+  type DeviceSyncPull,
+  type OpenedSyncEntry,
+  type PendingSyncWrite,
+} from './device-sync.js'
+import type { DeviceSyncLogStore } from './device-sync-store.js'
 
 /**
  * What Agent view's Synced section reads (adea-ai/adea#1867): the items the encrypted sync log
@@ -49,7 +56,23 @@ export type SyncedSnapshot = Readonly<{
   selfKeyId?: string
   /** Ciphertext bytes the workspace stores, against its quota, when the server answered. */
   usage?: Readonly<{ usedBytes: number; quotaBytes: number }>
+  /**
+   * Whether these items are the log as Adea holds it now. `live`: this refresh read it.
+   * `offline`: Adea could not be reached. `unauthorized`: Adea refused this session or device
+   * (signed out, revoked, not approved). `unavailable`: Adea answered but could not serve the log.
+   * Anything but `live` lists what this device kept from earlier reads, possibly nothing.
+   * Absent from libraries built before this field existed; read absent as `live`.
+   */
+  connection?: SyncedConnection
+  /** The code behind a connection that is not `live`, for diagnostics; never shown as text. */
+  connectionCode?: string
+  /** When the log was last read from Adea, as an ISO time; absent before the first read. */
+  syncedAt?: string
+  /** Writes made on this device that Adea has not appended yet, and those it refused. */
+  outbox?: Readonly<{ pending: number; refused: number }>
 }>
+
+export type SyncedConnection = 'live' | 'offline' | 'unauthorized' | 'unavailable'
 
 export type SyncedAuthor = Readonly<{ kind: 'device' | 'session'; deviceId?: string }>
 
@@ -60,11 +83,35 @@ export type SyncedContent =
 
 /** The part of a device's sync client the library reads through. */
 export type SyncedSource = Readonly<{
-  pull(afterSeq: number): Promise<DeviceSyncPull>
+  /** A source that records when it read (an indexed one) answers with that time too. */
+  pull(afterSeq: number): Promise<DeviceSyncPull & Readonly<{ syncedAt?: string }>>
   fold(entries: Iterable<OpenedSyncEntry>): Map<string, SyncItemState>
   getObject(ref: DeviceSyncObjectRef): Promise<Uint8Array>
   usage?(): Promise<Readonly<{ usedBytes: number; quotaBytes: number }>>
+  /** The entries this device kept from earlier reads, opened; a library starts from them. */
+  restore?(): Promise<DeviceSyncPull & Readonly<{ syncedAt?: string }>>
+  /** Writes queued on this device and not appended yet. */
+  pending?(): Promise<readonly PendingSyncWrite[]>
 }>
+
+/**
+ * How a failed read of the log leaves the view. A rolled-back log or an entry that fails to verify
+ * is never a connection state: those throw, so a tampered log is never shown as merely offline.
+ */
+export function syncedConnectionOf(
+  error: unknown
+): Readonly<{ connection: Exclude<SyncedConnection, 'live'>; code: string }> | undefined {
+  if (error instanceof DeviceSyncRequestError) {
+    if (error.status === 401 || error.status === 403)
+      return { connection: 'unauthorized', code: error.code }
+    return { connection: 'unavailable', code: error.code }
+  }
+  if (error instanceof Error && error.message === 'RELAY_SESSION_NOT_APPROVED')
+    return { connection: 'unauthorized', code: error.message }
+  // fetch rejects with a TypeError when the network is down or the request never left.
+  if (error instanceof TypeError) return { connection: 'offline', code: 'SYNC_OFFLINE' }
+  return undefined
+}
 
 /** What the keyring says each author key is: a machine (with its relay device id) or a session. */
 export function authorsFromKeyring(
@@ -213,7 +260,12 @@ export function previewKind(
  * refresh reads only what is new, and folds them again: the log is the merge point and no device
  * has to be online for this one to read it.
  */
-export function createSyncedLibrary(source: SyncedSource, context?: SyncedContext) {
+export function createSyncedLibrary(
+  source: SyncedSource,
+  context?: SyncedContext,
+  options: Readonly<{ now?: () => Date }> = {}
+) {
+  const now = options.now ?? (() => new Date())
   const opened = new Map<string, OpenedSyncEntry>()
   // The items the last refresh listed, with what opens each. The view holds ids, never keys, and
   // what an item is (its name and type) is read here, not taken from the caller.
@@ -226,24 +278,63 @@ export function createSyncedLibrary(source: SyncedSource, context?: SyncedContex
   let cursor = 0
   let rejected = 0
   let waitingForKey = false
+  let restored = false
+  let lastKept: SyncedSnapshot | undefined
+  let syncedAt: string | undefined
+  const take = (pull: DeviceSyncPull) => {
+    for (const entry of pull.entries) opened.set(entry.entryId, entry)
+    cursor = pull.cursor
+    rejected += pull.rejected.length
+    waitingForKey = pull.waitingForKey
+  }
   return {
-    /** Reads the log after what this library already holds and returns the items now in it. */
+    /**
+     * Reads the log after what this library already holds and returns the items now in it. On the
+     * first refresh it starts from what the device kept. A failed read still throws, as callers
+     * expect; when the failure is a connection state, `kept()` then lists what this library holds
+     * (kept from earlier runs or read earlier in this one), marked with that state.
+     */
     async refresh(): Promise<SyncedSnapshot> {
-      const pull = await source.pull(cursor)
-      for (const entry of pull.entries) opened.set(entry.entryId, entry)
-      cursor = pull.cursor
-      rejected += pull.rejected.length
-      waitingForKey = pull.waitingForKey
+      if (!restored && source.restore) {
+        restored = true
+        // A kept index that no longer opens is set aside: the log is read from the start instead.
+        const kept = await source.restore().catch(() => undefined)
+        if (kept) {
+          take(kept)
+          syncedAt = kept.syncedAt
+        }
+      }
+      let failure: unknown
+      let connection: SyncedConnection = 'live'
+      let connectionCode: string | undefined
+      try {
+        const pulled = await source.pull(cursor)
+        take(pulled)
+        // One clock for the time shown now and the time kept for the next run.
+        syncedAt = pulled.syncedAt ?? now().toISOString()
+      } catch (error) {
+        const state = syncedConnectionOf(error)
+        // A rolled-back or tampered log is never a connection state, and keeps nothing to show.
+        if (!state) {
+          lastKept = undefined
+          throw error
+        }
+        failure = error
+        connection = state.connection
+        connectionCode = state.code
+      }
       // These are views of the log's state, not part of reading it: a failure leaves them out
       // and never hides the items.
-      const [authors, selfKeyId, usage] = await Promise.all([
+      const live = connection === 'live'
+      const [authors, selfKeyId, usage, pending] = await Promise.all([
         context?.authors().catch(() => ({})) ?? {},
         context?.selfKeyId().catch(() => undefined),
-        source.usage?.().catch(() => undefined),
+        live ? source.usage?.().catch(() => undefined) : undefined,
+        source.pending?.().catch(() => undefined),
       ])
       const folded = syncedItemsOf(source.fold(opened.values()).values())
       listed = new Map(folded.map((item) => [item.id, item]))
-      return Object.freeze({
+      const snapshot: SyncedSnapshot = Object.freeze({
         items: Object.freeze(folded.map(({ object: _object, ...item }) => Object.freeze(item))),
         waitingForKey,
         rejected,
@@ -251,8 +342,29 @@ export function createSyncedLibrary(source: SyncedSource, context?: SyncedContex
         authors: Object.freeze(authors),
         ...(selfKeyId === undefined ? {} : { selfKeyId }),
         ...(usage === undefined ? {} : { usage }),
+        connection,
+        ...(connectionCode === undefined ? {} : { connectionCode }),
+        ...(syncedAt === undefined ? {} : { syncedAt }),
+        ...(pending === undefined
+          ? {}
+          : {
+              outbox: Object.freeze({
+                pending: pending.filter((write) => !write.refused).length,
+                refused: pending.filter((write) => write.refused).length,
+              }),
+            }),
       })
+      lastKept = snapshot
+      if (failure !== undefined) throw failure
+      return snapshot
     },
+
+    /**
+     * What this library holds, as of the last refresh, with its `connection` and `syncedAt`. After
+     * a refresh failed offline or unauthorized, this lists the items kept from before; an
+     * `unauthorized` view should usually not be shown (the key may be revoked).
+     */
+    kept: (): SyncedSnapshot | undefined => lastKept,
 
     /** The whole item as bytes, checked against the hash its entry recorded, for saving. */
     async download(item: Pick<SyncedItem, 'id'>): Promise<Uint8Array> {
@@ -286,4 +398,75 @@ export function createSyncedLibrary(source: SyncedSource, context?: SyncedContex
   }
 }
 
-export type SyncedLibrary = ReturnType<typeof createSyncedLibrary>
+/** `kept` is optional so a library served over a bridge (the desktop shell's) need not keep one. */
+export type SyncedLibrary = Omit<ReturnType<typeof createSyncedLibrary>, 'kept'> &
+  Partial<Pick<ReturnType<typeof createSyncedLibrary>, 'kept'>>
+
+/** The part of a device's sync client a kept source reads and writes through. */
+export type IndexedSyncClient = SyncedSource &
+  Readonly<{
+    openStored(stored: DeviceSyncPull['sealed']): Promise<DeviceSyncPull>
+    clock(): import('@adea-ai/runtime-gateway-protocol/device-sync').SyncHlc | undefined
+  }>
+
+/**
+ * A source that keeps what it reads in the device's index (sealed entries only) and starts from it
+ * on the next run: items show while Adea is unreachable, a reload reads only what is new, and the
+ * kept cursor stays the rollback floor across reloads, so a log served shorter than one this
+ * device already read is refused even right after a restart.
+ */
+export function createIndexedSyncedSource(
+  input: Readonly<{ sync: IndexedSyncClient; log: DeviceSyncLogStore; now?: () => Date }>
+): SyncedSource {
+  const now = input.now ?? (() => new Date())
+  const { sync, log } = input
+  return {
+    fold: (entries) => sync.fold(entries),
+    getObject: (ref) => sync.getObject(ref),
+    ...(sync.usage ? { usage: () => sync.usage!() } : {}),
+    ...(sync.pending ? { pending: () => sync.pending!() } : {}),
+    async restore() {
+      const kept = await log.read()
+      const opened = await sync.openStored(kept.entries)
+      // The kept cursor is the floor even when the last kept entries were read but not stored.
+      const cursor = opened.waitingForKey ? opened.cursor : Math.max(opened.cursor, kept.cursor)
+      return { ...opened, cursor, ...(kept.syncedAt ? { syncedAt: kept.syncedAt } : {}) }
+    },
+    async pull(afterSeq) {
+      // Never read below what the index already holds: a reader that starts at 0 still gets the
+      // rollback check against the kept head.
+      const floor = (await log.read().catch(() => undefined))?.cursor ?? 0
+      if (afterSeq < floor) {
+        const kept = await log.read()
+        const older = await sync.openStored(kept.entries.filter((entry) => entry.seq > afterSeq))
+        // Still missing a key the kept part needs: nothing after that entry may apply yet.
+        if (older.waitingForKey) return older
+        const fresh = await sync.pull(floor)
+        const syncedAt = now().toISOString()
+        await log.append({
+          cursor: fresh.cursor,
+          entries: fresh.sealed,
+          syncedAt,
+          ...(sync.clock() ? { hlc: sync.clock()! } : {}),
+        })
+        return {
+          entries: [...older.entries, ...fresh.entries],
+          rejected: [...older.rejected, ...fresh.rejected],
+          cursor: fresh.cursor,
+          waitingForKey: fresh.waitingForKey,
+          sealed: [...older.sealed, ...fresh.sealed],
+          syncedAt,
+        }
+      }
+      const pulled = await sync.pull(afterSeq)
+      const syncedAt = now().toISOString()
+      await log.append({
+        cursor: pulled.cursor,
+        entries: pulled.sealed,
+        syncedAt,
+        ...(sync.clock() ? { hlc: sync.clock()! } : {}),
+      })
+      return { ...pulled, syncedAt }
+    },
+  }
+}

@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { SYNC_RATE_LIMIT } from '../src/server/device-sync-rate-limit'
 import { ServiceCredentialClaimsSchema } from '@adea-ai/contracts'
 import {
   generateRelayEncryptionKeyPair,
@@ -727,4 +728,30 @@ test('a queued command and its answer never hold the plaintext: a canary prompt 
   expect(everything).toContain(`cmd_${'c'.repeat(32)}`)
   expect(everything).not.toContain(canary)
   expect(everything).not.toContain(Buffer.from(canary).toString('base64url'))
+})
+
+test('the relay object keeps one sync budget per account for its workspace', async () => {
+  const hub = new PiDeviceRelayHub(state(), 50, () => 0)
+  const take = (principal: string) =>
+    handleRelayObjectRequest(
+      hub,
+      new Request(`https://pi-device-relay.invalid/sync-rate?principal=${principal}`, {
+        method: 'POST',
+      }),
+      accept
+    )
+  for (let call = 0; call < SYNC_RATE_LIMIT; call++) expect((await take('user:a')).status).toBe(204)
+  const refused = await take('user:a')
+  expect(refused.status).toBe(429)
+  expect(Number(refused.headers.get('retry-after'))).toBeGreaterThan(0)
+  expect((await take('user:b')).status).toBe(204)
+  expect(
+    (
+      await handleRelayObjectRequest(
+        hub,
+        new Request('https://pi-device-relay.invalid/sync-rate', { method: 'POST' }),
+        accept
+      )
+    ).status
+  ).toBe(400)
 })

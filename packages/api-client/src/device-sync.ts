@@ -30,11 +30,28 @@ import {
   SyncUploadResponseSchema,
   SyncUsageSchema,
   SYNC_REQUEST_HEADER,
+  type SignedSyncEntry,
+  type StoredSyncEntry,
   type SyncEntry,
   type SyncHlc,
   type SyncItemState,
   type SyncNamespace,
 } from '@adea-ai/runtime-gateway-protocol/device-sync'
+
+import {
+  createMemorySyncIndex,
+  type DeviceSyncOutboxStore,
+  type QueuedSyncWrite,
+} from './device-sync-store.js'
+
+export type {
+  DeviceSyncIndex,
+  DeviceSyncLogSnapshot,
+  DeviceSyncLogStore,
+  DeviceSyncOutboxStore,
+  QueuedSyncWrite,
+  QueuedSyncWriteStage,
+} from './device-sync-store.js'
 
 /** One log entry this device verified and opened, with the key that signed it. */
 export type OpenedSyncEntry = Awaited<ReturnType<typeof openSyncEntry>>
@@ -80,6 +97,29 @@ export type DeviceSyncPull = Readonly<{
   cursor: number
   /** True when the pull stopped at an entry sealed under a content key this device lacks. */
   waitingForKey: boolean
+  /** Every entry read up to `cursor` exactly as Adea served it (sealed), for a device's index. */
+  sealed: readonly StoredSyncEntry[]
+}>
+
+/** What a device's index shows of a write it has not delivered: never a path or a byte. */
+export type PendingSyncWrite = Readonly<{
+  entryId: string
+  kind: 'put' | 'delete'
+  namespace: SyncNamespace
+  itemId: string
+  queuedAt: string
+  attempts: number
+  lastCode?: string
+  refused?: string
+}>
+
+export type DeviceSyncFlush = Readonly<{
+  /** Writes appended by this flush, in queue order. */
+  delivered: readonly Readonly<{ entryId: string; seq: number; objectId?: string }>[]
+  /** Writes Adea refused for good during this flush. They stay listed until discarded. */
+  refused: readonly Readonly<{ entryId: string; code: string }>[]
+  /** Writes still waiting, refused ones included. */
+  pending: number
 }>
 
 export type DeviceSyncPutResult = Readonly<{
@@ -87,6 +127,13 @@ export type DeviceSyncPutResult = Readonly<{
   seq: number
   objectId: string
   hlc: SyncHlc
+}>
+
+export type PutOptions = Readonly<{
+  path: string
+  parents?: readonly string[]
+  contentType?: string
+  mtimeMs?: number
 }>
 
 /** What `getObject` needs from a put entry or a folded item version. */
@@ -117,7 +164,39 @@ export type DeviceSyncOptions = Readonly<{
   now?: () => Date
   /** The last clock reading this device persisted, so writes order after everything it saw. */
   hlc?: SyncHlc
+  /**
+   * Where writes wait until Adea has appended them, so a retry (after a lost answer, going
+   * offline or a restart) resends the same sealed entry and lands once. In memory by default.
+   */
+  outbox?: DeviceSyncOutboxStore
 }>
+
+const codeOf = (error: unknown) =>
+  error instanceof DeviceSyncRequestError || error instanceof DeviceSyncError
+    ? error.code
+    : undefined
+
+/** Codes that refuse one write for good; it is kept and later writes go on. */
+const REFUSED_CODES = new Set([
+  'SYNC_AUTHOR_REVOKED',
+  'SYNC_AUTHOR_MISMATCH',
+  'SYNC_ENTRY_INVALID',
+  'SYNC_ENTRY_TOO_LARGE',
+  'SYNC_BLOB_TOO_LARGE',
+  'SYNC_BLOB_INVALID',
+  'SYNC_DECRYPTION_FAILED',
+  'SYNC_ENTRY_CONFLICT',
+  'SYNC_REQUEST_INVALID',
+])
+
+/** How a failed delivery leaves a queued write: refused for good, or kept for the next flush. */
+export function syncDeliveryOutcome(error: unknown): Readonly<{ refused: boolean; code: string }> {
+  const code =
+    error instanceof DeviceSyncRequestError || error instanceof DeviceSyncError
+      ? error.code
+      : 'SYNC_OFFLINE'
+  return { refused: REFUSED_CODES.has(code), code }
+}
 
 /**
  * This device's or session's end of encrypted device sync (adea-ai/adea#1865). Objects are sealed
@@ -197,17 +276,78 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     return response
   }
 
+  const outbox = options.outbox ?? createMemorySyncIndex().outbox
+
+  /** Appends one entry at once, outside the queue: for rewraps, which a retry may simply repeat. */
   async function append(entry: SyncEntry): Promise<number> {
-    const signed = await sealSyncEntry({
-      contentKey: await newestKey(),
-      workspaceId: options.controlPlaneWorkspaceId,
-      entry,
-      author: await options.signingKey(),
-    })
+    const signed = await seal(entry, await newestKey())
     const answer = await call('append', { entries: [signed] }, SyncAppendResponseSchema)
     const stored = answer.entries.find((candidate) => candidate.entryId === entry.entryId)
     if (!stored) throw new DeviceSyncRequestError('SYNC_RESPONSE_INVALID', 200)
     return stored.seq
+  }
+
+  /** The key a new write seals under: the newest held, re-read first when Adea answers. */
+  async function writeKey(): Promise<ContentKey> {
+    try {
+      return await newestKey()
+    } catch (error) {
+      // Offline, a write still queues under the newest version this device already holds;
+      // delivery seals it again if a newer one has arrived by then.
+      const held = keys ? (await keys.catch(() => []))[0] : undefined
+      if (held) return held
+      throw error
+    }
+  }
+
+  async function seal(entry: SyncEntry, key: ContentKey): Promise<SignedSyncEntry> {
+    return sealSyncEntry({
+      contentKey: key,
+      workspaceId: options.controlPlaneWorkspaceId,
+      entry,
+      author: await options.signingKey(),
+    })
+  }
+
+  async function openOne(
+    stored: unknown,
+    keyring: AuthorizedSenderKeyring
+  ): Promise<OpenedSyncEntry> {
+    const opened = await openSyncEntry({
+      workspaceId: options.controlPlaneWorkspaceId,
+      keyring,
+      entry: stored,
+      contentKey,
+    })
+    hlc = observeSyncHlc(hlc, opened.hlc)
+    return opened
+  }
+
+  /** Opens entries in seq order, stopping before the first one sealed under a key not held. */
+  async function openInOrder(
+    stored: readonly StoredSyncEntry[],
+    keyring: AuthorizedSenderKeyring,
+    from: number
+  ): Promise<Omit<DeviceSyncPull, 'sealed'> & { read: StoredSyncEntry[] }> {
+    const entries: OpenedSyncEntry[] = []
+    const rejected: RejectedSyncEntry[] = []
+    const read: StoredSyncEntry[] = []
+    let cursor = from
+    for (const entry of stored) {
+      try {
+        entries.push(await openOne(entry, keyring))
+      } catch (error) {
+        if (!(error instanceof DeviceSyncError)) throw error
+        // This device has not received that content key yet: stop before the entry, so the
+        // next pull retries it once the primary device shares the key, instead of skipping it.
+        if (error.code === 'SYNC_KEY_UNAVAILABLE')
+          return { entries, rejected, cursor, waitingForKey: true, read }
+        rejected.push({ seq: entry.seq, entryId: entry.entryId, code: error.code })
+      }
+      read.push(entry)
+      cursor = entry.seq
+    }
+    return { entries, rejected, cursor, waitingForKey: false, read }
   }
 
   async function tick(): Promise<SyncHlc> {
@@ -215,54 +355,233 @@ export function createDeviceSync(options: DeviceSyncOptions) {
     return hlc
   }
 
-  return {
-    /** The newest clock reading; persist it with the cursor. */
-    clock: (): SyncHlc | undefined => hlc,
+  /** This device's own queued entry, opened again to seal it under another key or object. */
+  async function openOwn(write: QueuedSyncWrite): Promise<SyncEntry> {
+    const { authorKeyId: _author, ...entry } = await openSyncEntry({
+      workspaceId: options.controlPlaneWorkspaceId,
+      keyring: await options.keyring(),
+      entry: write.entry,
+      contentKey,
+    })
+    return entry
+  }
 
-    /**
-     * Seals `bytes` under a new data key, uploads the ciphertext straight to the object store,
-     * and appends a signed `put` entry naming it. `parents` are the item heads this replaces.
-     */
-    async putObject(
-      namespace: SyncNamespace,
-      itemId: string,
-      bytes: Uint8Array,
-      put: Readonly<{
-        path: string
-        parents?: readonly string[]
-        contentType?: string
-        mtimeMs?: number
-      }>
-    ): Promise<DeviceSyncPutResult> {
-      const objectId = newSyncObjectId()
-      const dataKey = generateSyncDataKey()
+  /**
+   * A write never offered to append, sealed under a content key older than the newest one held,
+   * is sealed again under the newest (same entry id and clock), so a device the rotation shut out
+   * cannot read it. Its object and data key stay; only the data key's seal changes.
+   */
+  async function resealIfStale(write: QueuedSyncWrite): Promise<QueuedSyncWrite> {
+    if (write.appendAttempted) return write
+    const key = await newestKey().catch(() => undefined)
+    if (!key || key.ckv <= write.entry.ckv) return write
+    const entry = await openOwn(write)
+    let next: SyncEntry = entry
+    if (entry.kind === 'put') {
+      const sealedUnder = await contentKey(entry.dataKey.ckv)
+      if (!sealedUnder) throw new DeviceSyncError('SYNC_KEY_UNAVAILABLE')
+      const dataKey = await openSyncDataKey(sealedUnder, binding(entry.objectId), entry.dataKey)
       try {
-        const sealed = await sealSyncBlob(dataKey, binding(objectId), bytes)
-        const upload = await call(
-          'uploads',
-          {
-            objectId,
-            size: sealed.byteLength,
-            ciphertextSha256: await sha256(sealed),
-          },
-          SyncUploadResponseSchema
-        )
-        if (upload.objectId !== objectId)
-          throw new DeviceSyncRequestError('SYNC_RESPONSE_INVALID', 200)
-        // The presigned PUT is bound to exactly these headers (length and checksum).
-        await storage(upload.url, {
-          method: 'PUT',
-          headers: upload.headers,
-          // sealSyncBlob allocates a fresh ArrayBuffer for the blob.
-          body: sealed as Uint8Array<ArrayBuffer>,
-        })
-        const committed = await call('commits', { objectId }, SyncCommitResponseSchema)
-        if (committed.objectId !== objectId || committed.size !== sealed.byteLength)
-          throw new DeviceSyncRequestError('SYNC_RESPONSE_INVALID', 200)
-        const key = await newestKey()
-        const clock = await tick()
-        const entryId = newSyncEntryId()
-        const seq = await append({
+        next = {
+          ...entry,
+          dataKey: await sealSyncDataKey(key, binding(entry.objectId), dataKey),
+        }
+      } finally {
+        dataKey.fill(0)
+      }
+    }
+    const resealed: QueuedSyncWrite = { ...write, entry: await seal(next, key) }
+    await outbox.save(resealed)
+    return resealed
+  }
+
+  /**
+   * Adea released the write's object before it was appended (an upload left pending past the
+   * abandon window, say). The bytes are opened from the sealed blob and sealed again under a new
+   * object id and data key; the entry keeps its id and clock. It was never appended, so nothing
+   * of the old one is in the log.
+   */
+  async function rehome(write: QueuedSyncWrite): Promise<QueuedSyncWrite> {
+    const entry = await openOwn(write)
+    if (entry.kind !== 'put' || !write.object) throw new DeviceSyncError('SYNC_ENTRY_INVALID')
+    const sealedUnder = await contentKey(entry.dataKey.ckv)
+    if (!sealedUnder) throw new DeviceSyncError('SYNC_KEY_UNAVAILABLE')
+    const oldKey = await openSyncDataKey(sealedUnder, binding(entry.objectId), entry.dataKey)
+    const objectId = newSyncObjectId()
+    const dataKey = generateSyncDataKey()
+    let plaintext: Uint8Array | undefined
+    try {
+      plaintext = await openSyncBlob(oldKey, binding(entry.objectId), write.object.blob)
+      const blob = await sealSyncBlob(dataKey, binding(objectId), plaintext)
+      const key = await writeKey()
+      const next: QueuedSyncWrite = {
+        ...write,
+        entry: await seal(
+          { ...entry, objectId, dataKey: await sealSyncDataKey(key, binding(objectId), dataKey) },
+          key
+        ),
+        object: { objectId, blob, ciphertextSha256: await sha256(blob) },
+        stage: 'sealed',
+        appendAttempted: false,
+      }
+      await outbox.save(next)
+      return next
+    } finally {
+      oldKey.fill(0)
+      dataKey.fill(0)
+      plaintext?.fill(0)
+    }
+  }
+
+  /** Takes one queued write through upload, commit and append; every step can be retried. */
+  async function deliver(
+    queued: QueuedSyncWrite
+  ): Promise<{ seq: number; write: QueuedSyncWrite }> {
+    let write = await resealIfStale(queued)
+    const advance = async (next: Partial<QueuedSyncWrite>) => {
+      write = { ...write, ...next }
+      await outbox.save(write)
+    }
+    for (let rehomed = 0; ;) {
+      const object = write.object
+      if (object && write.stage === 'sealed') {
+        try {
+          const upload = await call(
+            'uploads',
+            {
+              objectId: object.objectId,
+              size: object.blob.byteLength,
+              ciphertextSha256: object.ciphertextSha256,
+            },
+            SyncUploadResponseSchema
+          )
+          if (upload.objectId !== object.objectId)
+            throw new DeviceSyncRequestError('SYNC_RESPONSE_INVALID', 200)
+          // The presigned PUT is bound to exactly these headers (length and checksum).
+          await storage(upload.url, {
+            method: 'PUT',
+            headers: upload.headers,
+            body: object.blob as Uint8Array<ArrayBuffer>,
+          })
+        } catch (error) {
+          // The object is already committed (an earlier answer was lost) or was released: the
+          // commit below tells the two apart.
+          if (codeOf(error) !== 'SYNC_OBJECT_CONFLICT') throw error
+        }
+        await advance({ stage: 'uploaded' })
+      }
+      if (object && write.stage === 'uploaded') {
+        try {
+          const committed = await call(
+            'commits',
+            { objectId: object.objectId },
+            SyncCommitResponseSchema
+          )
+          if (committed.objectId !== object.objectId || committed.size !== object.blob.byteLength)
+            throw new DeviceSyncRequestError('SYNC_RESPONSE_INVALID', 200)
+        } catch (error) {
+          if (codeOf(error) !== 'SYNC_OBJECT_NOT_COMMITTED' || rehomed++ >= 2) throw error
+          write = await rehome(write)
+          continue
+        }
+        await advance({ stage: 'committed' })
+      }
+      // From here on the entry is only ever resent as it is, so an append that landed but whose
+      // answer was lost converges on the same seq instead of becoming a second version.
+      if (!write.appendAttempted) await advance({ appendAttempted: true })
+      try {
+        const answer = await call('append', { entries: [write.entry] }, SyncAppendResponseSchema)
+        const stored = answer.entries.find((candidate) => candidate.entryId === write.entryId)
+        if (!stored) throw new DeviceSyncRequestError('SYNC_RESPONSE_INVALID', 200)
+        return { seq: stored.seq, write }
+      } catch (error) {
+        // Adea appends only entries whose object is committed, so this entry is not in the log.
+        if (!object || codeOf(error) !== 'SYNC_OBJECT_NOT_COMMITTED' || rehomed++ >= 2) throw error
+        write = await rehome(write)
+      }
+    }
+  }
+
+  // One flush at a time, so two callers never deliver the same write at once.
+  let flushing: Promise<unknown> = Promise.resolve()
+  function exclusive<T>(run: () => Promise<T>): Promise<T> {
+    const next = flushing.then(run, run)
+    flushing = next.catch(() => undefined)
+    return next
+  }
+
+  type Delivered = DeviceSyncFlush['delivered'][number]
+
+  /**
+   * Delivers queued writes in the order they were made, up to `until` when given. A write Adea
+   * refuses for good is kept, marked, and skipped; anything else (offline, a full quota, a key not
+   * approved yet) stops the flush with the queue intact and throws.
+   */
+  function flushQueue(until?: string): Promise<DeviceSyncFlush> {
+    return exclusive(async () => {
+      const delivered: Delivered[] = []
+      const refused: { entryId: string; code: string }[] = []
+      for (const queued of await outbox.list()) {
+        if (queued.refused) {
+          if (queued.entryId === until) break
+          continue
+        }
+        try {
+          const { seq, write } = await deliver(queued)
+          await outbox.drop(write.entryId)
+          delivered.push({
+            entryId: write.entryId,
+            seq,
+            ...(write.object ? { objectId: write.object.objectId } : {}),
+          })
+        } catch (error) {
+          const outcome = syncDeliveryOutcome(error)
+          const latest =
+            (await outbox.list()).find((write) => write.entryId === queued.entryId) ?? queued
+          await outbox.save({
+            ...latest,
+            attempts: latest.attempts + 1,
+            lastCode: outcome.code,
+            ...(outcome.refused ? { refused: outcome.code } : {}),
+          })
+          if (!outcome.refused) throw error
+          refused.push({ entryId: queued.entryId, code: outcome.code })
+        }
+        if (queued.entryId === until) break
+      }
+      return { delivered, refused, pending: (await outbox.list()).length }
+    })
+  }
+
+  async function queue(
+    write: Omit<QueuedSyncWrite, 'queuedAt' | 'attempts' | 'stage' | 'appendAttempted'>
+  ) {
+    const queued: QueuedSyncWrite = {
+      ...write,
+      stage: 'sealed',
+      appendAttempted: false,
+      queuedAt: now().toISOString(),
+      attempts: 0,
+    }
+    await outbox.save(queued)
+    return queued
+  }
+
+  async function queuePut(
+    namespace: SyncNamespace,
+    itemId: string,
+    bytes: Uint8Array,
+    put: PutOptions
+  ): Promise<Readonly<{ entryId: string; objectId: string; hlc: SyncHlc }>> {
+    const objectId = newSyncObjectId()
+    const dataKey = generateSyncDataKey()
+    try {
+      const blob = await sealSyncBlob(dataKey, binding(objectId), bytes)
+      const key = await writeKey()
+      const clock = await tick()
+      const entryId = newSyncEntryId()
+      const entry = await seal(
+        {
           entryVersion: 1,
           entryId,
           kind: 'put',
@@ -277,22 +596,33 @@ export function createDeviceSync(options: DeviceSyncOptions) {
           ...(put.contentType === undefined ? {} : { contentType: put.contentType }),
           ...(put.mtimeMs === undefined ? {} : { mtimeMs: put.mtimeMs }),
           parents: [...(put.parents ?? [])],
-        })
-        return { entryId, seq, objectId, hlc: clock }
-      } finally {
-        dataKey.fill(0)
-      }
-    },
+        },
+        key
+      )
+      await queue({
+        entryId,
+        kind: 'put',
+        namespace,
+        itemId,
+        entry,
+        object: { objectId, blob, ciphertextSha256: await sha256(blob) },
+      })
+      return { entryId, objectId, hlc: clock }
+    } finally {
+      dataKey.fill(0)
+    }
+  }
 
-    /** Appends a signed `delete` entry replacing the item's current heads. */
-    async deleteItem(
-      namespace: SyncNamespace,
-      itemId: string,
-      remove: Readonly<{ parents: readonly string[] }>
-    ): Promise<Readonly<{ entryId: string; seq: number; hlc: SyncHlc }>> {
-      const clock = await tick()
-      const entryId = newSyncEntryId()
-      const seq = await append({
+  async function queueDelete(
+    namespace: SyncNamespace,
+    itemId: string,
+    remove: Readonly<{ parents: readonly string[] }>
+  ): Promise<Readonly<{ entryId: string; hlc: SyncHlc }>> {
+    const key = await writeKey()
+    const clock = await tick()
+    const entryId = newSyncEntryId()
+    const entry = await seal(
+      {
         entryVersion: 1,
         entryId,
         kind: 'delete',
@@ -300,8 +630,90 @@ export function createDeviceSync(options: DeviceSyncOptions) {
         itemId,
         hlc: clock,
         parents: [...remove.parents],
-      })
-      return { entryId, seq, hlc: clock }
+      },
+      key
+    )
+    await queue({ entryId, kind: 'delete', namespace, itemId, entry })
+    return { entryId, hlc: clock }
+  }
+
+  /** Delivers everything queued up to and including `entryId`, and answers how it landed. */
+  async function deliverThrough(entryId: string): Promise<Delivered> {
+    const flushed = await flushQueue(entryId)
+    const refused = flushed.refused.find((write) => write.entryId === entryId)
+    if (refused) throw new DeviceSyncRequestError(refused.code, 403)
+    const landed = flushed.delivered.find((write) => write.entryId === entryId)
+    if (!landed) {
+      const left = (await outbox.list()).find((write) => write.entryId === entryId)
+      throw new DeviceSyncRequestError(left?.refused ?? left?.lastCode ?? 'SYNC_UNAVAILABLE', 409)
+    }
+    return landed
+  }
+
+  return {
+    /** The newest clock reading; persist it with the cursor. */
+    clock: (): SyncHlc | undefined => hlc,
+
+    /**
+     * Seals `bytes` under a new data key, queues the sealed object and a signed `put` entry naming
+     * it, and delivers the queue up to it: the ciphertext goes straight to the object store and
+     * the entry is appended. `parents` are the item heads this replaces. When delivery stops
+     * (offline, say) this throws and the write stays queued for `flush`.
+     */
+    async putObject(
+      namespace: SyncNamespace,
+      itemId: string,
+      bytes: Uint8Array,
+      put: PutOptions
+    ): Promise<DeviceSyncPutResult> {
+      const queued = await queuePut(namespace, itemId, bytes, put)
+      const landed = await deliverThrough(queued.entryId)
+      return {
+        entryId: queued.entryId,
+        seq: landed.seq,
+        objectId: landed.objectId ?? queued.objectId,
+        hlc: queued.hlc,
+      }
+    },
+
+    /** Queues a signed `delete` entry replacing the item's current heads, and delivers it. */
+    async deleteItem(
+      namespace: SyncNamespace,
+      itemId: string,
+      remove: Readonly<{ parents: readonly string[] }>
+    ): Promise<Readonly<{ entryId: string; seq: number; hlc: SyncHlc }>> {
+      const queued = await queueDelete(namespace, itemId, remove)
+      const landed = await deliverThrough(queued.entryId)
+      return { entryId: queued.entryId, seq: landed.seq, hlc: queued.hlc }
+    },
+
+    /** Seals and queues a put without sending anything; `flush` delivers it. Works offline. */
+    queuePut,
+
+    /** Seals and queues a delete without sending anything; `flush` delivers it. */
+    queueDelete,
+
+    /** Delivers every queued write it can, in order. Throws, with the queue intact, when it stops. */
+    flush: (): Promise<DeviceSyncFlush> => flushQueue(),
+
+    /** The queued writes, refused ones included: ids, kinds and codes only. */
+    async pending(): Promise<readonly PendingSyncWrite[]> {
+      return (await outbox.list()).map((write) => ({
+        entryId: write.entryId,
+        kind: write.kind,
+        namespace: write.namespace,
+        itemId: write.itemId,
+        queuedAt: write.queuedAt,
+        attempts: write.attempts,
+        ...(write.lastCode === undefined ? {} : { lastCode: write.lastCode }),
+        ...(write.refused === undefined ? {} : { refused: write.refused }),
+      }))
+    },
+
+    /** Removes a refused write from the queue once the person has seen it. */
+    async discard(entryId: string): Promise<void> {
+      const write = (await outbox.list()).find((candidate) => candidate.entryId === entryId)
+      if (write?.refused) await outbox.drop(entryId)
     },
 
     /**
@@ -313,38 +725,38 @@ export function createDeviceSync(options: DeviceSyncOptions) {
       const keyring = await options.keyring()
       const entries: OpenedSyncEntry[] = []
       const rejected: RejectedSyncEntry[] = []
+      const sealed: StoredSyncEntry[] = []
       let cursor = afterSeq
       for (;;) {
         const page = await call('log', { afterSeq: cursor, limit }, SyncLogPageSchema)
         if (page.headSeq < afterSeq) throw new DeviceSyncError('SYNC_LOG_ROLLED_BACK')
         assertSyncLogAdvances(cursor, page.entries)
-        for (const stored of page.entries) {
-          try {
-            const opened = await openSyncEntry({
-              workspaceId: options.controlPlaneWorkspaceId,
-              keyring,
-              entry: stored,
-              contentKey,
-            })
-            hlc = observeSyncHlc(hlc, opened.hlc)
-            entries.push(opened)
-          } catch (error) {
-            if (!(error instanceof DeviceSyncError)) throw error
-            // This device has not received that content key yet: stop before the entry, so the
-            // next pull retries it once the primary device shares the key, instead of skipping it.
-            if (error.code === 'SYNC_KEY_UNAVAILABLE')
-              return { entries, rejected, cursor, waitingForKey: true }
-            rejected.push({
-              seq: stored.seq,
-              entryId: stored.entryId,
-              code: error.code,
-            })
-          }
-          cursor = stored.seq
-        }
+        const opened = await openInOrder(page.entries, keyring, cursor)
+        entries.push(...opened.entries)
+        rejected.push(...opened.rejected)
+        sealed.push(...opened.read)
+        cursor = opened.cursor
+        if (opened.waitingForKey) return { entries, rejected, cursor, waitingForKey: true, sealed }
         if (cursor >= page.headSeq || page.entries.length === 0) break
       }
-      return { entries, rejected, cursor, waitingForKey: false }
+      return { entries, rejected, cursor, waitingForKey: false, sealed }
+    },
+
+    /**
+     * Opens entries a device kept from earlier pulls (its index), checked against today's keyring
+     * and keys exactly as a fresh pull would. Nothing is fetched.
+     */
+    async openStored(stored: readonly StoredSyncEntry[]): Promise<DeviceSyncPull> {
+      const ordered = stored.toSorted((left, right) => left.seq - right.seq)
+      assertSyncLogAdvances(0, ordered)
+      const opened = await openInOrder(ordered, await options.keyring(), 0)
+      return {
+        entries: opened.entries,
+        rejected: opened.rejected,
+        cursor: opened.cursor,
+        waitingForKey: opened.waitingForKey,
+        sealed: opened.read,
+      }
     },
 
     /** Item states from opened entries: the winning version, conflicts and missing parents. */

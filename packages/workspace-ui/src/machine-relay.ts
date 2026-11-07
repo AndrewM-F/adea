@@ -109,11 +109,21 @@ async function syncedLibraryFor(input: {
   controlPlaneWorkspaceId: string
   session: MachineRelaySession
 }) {
-  const [{ createDeviceSync }, { authorsFromKeyring, createSyncedLibrary }] = await Promise.all([
+  const [
+    { createDeviceSync },
+    { authorsFromKeyring, createIndexedSyncedSource, createSyncedLibrary },
+    { createIndexedDbSyncIndex, createMemorySyncIndex },
+  ] = await Promise.all([
     import('@adea-ai/api-client/device-sync'),
     import('@adea-ai/api-client/synced-library'),
+    import('@adea-ai/api-client/device-sync-store'),
   ])
+  // Sealed entries and queued sealed writes only; without IndexedDB the index lives in memory.
+  const index = globalThis.indexedDB
+    ? createIndexedDbSyncIndex({ controlPlaneWorkspaceId: input.controlPlaneWorkspaceId })
+    : createMemorySyncIndex()
   const sync = createDeviceSync({
+    outbox: index.outbox,
     ...input.client.syncTransport(),
     workspaceId: input.workspaceId,
     controlPlaneWorkspaceId: input.controlPlaneWorkspaceId,
@@ -125,7 +135,7 @@ async function syncedLibraryFor(input: {
     },
     contentKeys: () => input.session.contentKeys(),
   })
-  return createSyncedLibrary(sync, {
+  return createSyncedLibrary(createIndexedSyncedSource({ sync, log: index.log }), {
     authors: async () => {
       const current = await input.session.approval()
       if (current.state !== 'approved') return {}

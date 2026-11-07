@@ -1,3 +1,4 @@
+import { createSyncRateLimiter } from './device-sync-rate-limit'
 import {
   parsePiDeviceRelayFrame,
   parsePiDeviceRelayResponse,
@@ -540,6 +541,9 @@ export interface RelayNamespace {
 
 const RELAY_ORIGIN = 'https://pi-device-relay.invalid'
 
+/** One device-sync request budget per relay object, so per workspace (device-sync-rate-limit.ts). */
+const syncRateLimiters = new WeakMap<object, ReturnType<typeof createSyncRateLimiter>>()
+
 /** The relay object for one workspace. */
 export function relayStub(namespace: RelayNamespace, workspaceId: string) {
   return namespace.get(namespace.idFromName(workspaceId) as never)
@@ -597,6 +601,19 @@ export async function handleRelayObjectRequest<Socket extends RelaySocket>(
       { queued: true, expiresAt: new Date(kept.expiresAt).toISOString() },
       { status: 202 }
     )
+  }
+  if (url.pathname === '/sync-rate' && request.method === 'POST') {
+    const principalId = url.searchParams.get('principal') ?? ''
+    if (!principalId) return new Response(null, { status: 400 })
+    let limiter = syncRateLimiters.get(hub)
+    if (!limiter) syncRateLimiters.set(hub, (limiter = createSyncRateLimiter()))
+    const decision = limiter.take(principalId, Date.now())
+    return decision.allowed
+      ? new Response(null, { status: 204 })
+      : new Response(null, {
+          status: 429,
+          headers: { 'retry-after': String(decision.retryAfterSeconds) },
+        })
   }
   if (url.pathname === '/presence' && request.method === 'GET')
     return Response.json({ machines: await hub.presence() })

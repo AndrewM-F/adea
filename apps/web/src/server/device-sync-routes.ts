@@ -46,7 +46,27 @@ export type DeviceSyncRouteDependencies = RelayRouteDependencies &
     /** The primary device whose key signs the keyring, or null before a machine pairs. */
     readPrimary?: (workspaceId: string) => Promise<RelayPrimaryDevice | null>
     hop?: Omit<ControlPlaneHopDependencies, 'resolveControlPlaneScope'>
+    /** Draws one call from the account's per-workspace budget (device-sync-rate-limit.ts). */
+    takeRateToken?: (
+      access: RelayAccess
+    ) => Promise<Readonly<{ retryAfterSeconds?: number }> | null>
   }>
+
+/** null when the call fits the budget, else how long to wait. */
+async function relayRateToken(
+  access: RelayAccess
+): Promise<Readonly<{ retryAfterSeconds?: number }> | null> {
+  const answer = await relayObject(
+    access.namespace,
+    access.workspaceId,
+    `/sync-rate?principal=${encodeURIComponent(access.principalId)}`,
+    { method: 'POST' }
+  )
+  if (answer.status === 204) return null
+  if (answer.status === 429)
+    return { retryAfterSeconds: Number(answer.headers.get('retry-after')) || 60 }
+  throw new Error('Relay rate limit unavailable')
+}
 
 async function storedKeyring(access: RelayAccess): Promise<unknown> {
   const stored = await relayObject(access.namespace, access.workspaceId, '/keyring')
@@ -71,6 +91,18 @@ export async function handleDeviceSync(
   if (!action || request.method !== 'POST') return workspaceUnavailableResponse(request, 404)
   const access = await relayAccess(request, params.workspaceId, dependencies)
   if (access instanceof Response) return access
+  // Before the body is read or any signature checked: a flood costs one counter step each.
+  let limited: Readonly<{ retryAfterSeconds?: number }> | null
+  try {
+    limited = await (dependencies.takeRateToken ?? relayRateToken)(access)
+  } catch {
+    return workspaceUnavailableResponse(request, 503)
+  }
+  if (limited)
+    return workspaceJsonResponse({ code: 'SYNC_RATE_LIMITED' }, access.resolution, request, {
+      status: 429,
+      headers: { 'retry-after': String(limited.retryAfterSeconds ?? 60) },
+    })
   const body = await readBoundedRequestBytes(request, MAX_SYNC_REQUEST_BYTES)
   if (!body) return workspaceInvalidRequestResponse(request)
   const nowMs = dependencies.now?.() ?? Date.now()
