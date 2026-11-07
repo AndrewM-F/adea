@@ -66,6 +66,17 @@ function row(name: string, criterion: string, run: (harness: Harness) => Promise
 
 const turn = (prompt: string) => ({ method: 'POST', path: '/v1/harness/turns', body: { prompt } })
 
+/** The relay error a call failed with, with its resend when the outcome is unknown. */
+async function caught(promise: Promise<unknown>): Promise<RelayDeviceError> {
+  try {
+    await promise
+  } catch (error) {
+    if (error instanceof RelayDeviceError) return error
+    throw error
+  }
+  throw new Error('expected a refusal')
+}
+
 async function failure(promise: Promise<unknown>): Promise<{ code: string; status: number }> {
   try {
     await promise
@@ -219,7 +230,7 @@ row(
 )
 
 row(
-  'reconnect: a socket that drops after the machine ran a live call fails truthfully; a resend does not run it twice',
+  'reconnect: a socket that drops after the machine ran a live call fails with 502; its resend returns the first answer and never runs it twice',
   'reconnect',
   async (harness) => {
     const web = await harness.approveClient('Laptop browser')
@@ -228,18 +239,23 @@ row(
       harness.vps.flap()
     }
     // The machine ran it but its answer was lost: the session is told, not shown a result.
-    expect(await failure(web.call(harness.vps)(turn('nightly')))).toEqual({
+    const lost = await caught(web.call(harness.vps)(turn('nightly')))
+    expect({ code: lost.code, status: lost.status }).toEqual({
       code: 'RELAY_UNAVAILABLE',
-      status: 500,
+      status: 502,
     })
     expect(harness.vps.endpoint.runs).toHaveLength(1)
+    // Retrying at once finds the machine still reconnecting: refused as offline, still resendable.
+    const offline = await caught(lost.resend!())
+    expect(offline.code).toBe('RELAY_DEVICE_OFFLINE')
     await reconnect(harness)
-    // The same sealed envelope sent again gets the first answer back; nothing runs again.
-    const again = await harness.worker.post(
-      `/v1/workspaces/x/runtime-nodes/${harness.vps.runtimeNodeId}/relay`,
-      harness.envelopes.at(-1)
-    )
-    expect(again.status).toBe(200)
+    // The retry resends the same sealed envelope: the first answer comes back, nothing runs again.
+    const answer = await offline.resend!()
+    expect(answer.body).toEqual({ machine: 'VPS', path: '/v1/harness/turns', ran: 1 })
+    // Calling again instead seals a new command, which the machine would run a second time.
+    expect(
+      new Set(harness.envelopes.map((sent) => (sent as { commandId: string }).commandId)).size
+    ).toBe(1)
     expect(harness.vps.endpoint.runs).toHaveLength(1)
     expect(harness.desktop.endpoint.runs).toHaveLength(0)
   }
@@ -291,7 +307,8 @@ row(
     await reconnect(harness)
     expect(await sent.collect()).toBeNull()
     // A live call meanwhile is refused as unavailable, and runs nowhere.
-    expect((await failure(web.call(harness.vps)(turn('now')))).status).toBe(503)
+    const notReady = await caught(web.call(harness.vps)(turn('now')))
+    expect(notReady.status).toBe(503)
     expect(harness.runs()).toEqual([])
     // The upgraded host comes up; by the next socket rotation the command has run, once.
     harness.vps.endpoint.restart()
@@ -302,6 +319,10 @@ row(
     const answer = await sent.collect()
     expect(answer?.body).toMatchObject({ machine: 'VPS', ran: 1 })
     expect(harness.vps.endpoint.runs).toHaveLength(1)
+    // The live call's resend now runs it, once.
+    expect((await notReady.resend!()).body).toMatchObject({ machine: 'VPS', ran: 2 })
+    expect(await notReady.resend!()).toMatchObject({ body: { ran: 2 } })
+    expect(harness.vps.endpoint.runs).toHaveLength(2)
   }
 )
 
@@ -394,7 +415,10 @@ row(
       reason: 'chosen_unavailable',
       chosenDeviceId: harness.vps.deviceId,
     })
-    expect((await failure(web.call(harness.vps)(turn('nightly')))).status).toBe(400)
+    const refused = await caught(web.call(harness.vps)(turn('nightly')))
+    expect(refused.status).toBe(400)
+    // A refusal of the command itself is final: there is nothing to resend.
+    expect(refused.resend).toBeUndefined()
     // Its relay client cannot reconnect.
     await harness.clock.advance(60_000)
     expect(harness.vps.connected).toBe(false)

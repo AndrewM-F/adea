@@ -9,7 +9,15 @@ import type { createRelaySession, RelayKeptCommand } from './relay-session.js'
 export class RelayDeviceError extends Error {
   constructor(
     readonly code: string,
-    readonly status: number
+    readonly status: number,
+    /**
+     * Present when the machine may not have answered this exact command: Adea failed, the machine
+     * was offline or not ready, or its answer was lost. It posts the same sealed envelope again, so
+     * a machine that already ran it answers from its replay store instead of running it twice.
+     * Retry with this, never by calling again, which seals a new command. It works until the
+     * envelope expires.
+     */
+    readonly resend?: () => Promise<RelayDeviceAnswer>
   ) {
     super(code)
     this.name = 'RelayDeviceError'
@@ -123,13 +131,27 @@ function envelopeRoute(options: RelayDeviceOptions) {
  */
 export function createRelayDeviceCall(options: RelayDeviceOptions) {
   const route = envelopeRoute(options)
-  return async (request: DeviceRequest): Promise<RelayDeviceAnswer> => {
-    const sealed = await sealRequest(options, request)
-    const answer = await options.post(route, sealed.envelope)
+  const send = async (
+    sealed: Awaited<ReturnType<typeof sealRequest>>
+  ): Promise<RelayDeviceAnswer> => {
+    const resend = () => send(sealed)
+    let answer: Response
+    try {
+      answer = await options.post(route, sealed.envelope)
+    } catch {
+      throw new RelayDeviceError('RELAY_UNAVAILABLE', 0, resend)
+    }
     const answered: unknown = await answer.json().catch(() => null)
-    if (answer.status !== 200) throw new RelayDeviceError(relayCode(answered), answer.status)
+    if (answer.status !== 200) {
+      const code = relayCode(answered)
+      // A machine's own refusal of this command is final; anything else may be retried as is.
+      const retriable = answer.status >= 500 || code === 'RELAY_DEVICE_OFFLINE'
+      throw new RelayDeviceError(code, answer.status, retriable ? resend : undefined)
+    }
     return openAnswer(sealed.open, answered, answer.status)
   }
+  return async (request: DeviceRequest): Promise<RelayDeviceAnswer> =>
+    send(await sealRequest(options, request))
 }
 
 /** The longest a queued command waits for its machine; the relay refuses anything longer. */

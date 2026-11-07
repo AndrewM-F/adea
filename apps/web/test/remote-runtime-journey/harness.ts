@@ -765,8 +765,8 @@ export class Harness {
           queue: match?.[2] !== undefined,
         })
       } catch {
-        // The route does not catch PI_DEVICE_RELAY_UNAVAILABLE: the worker answers 500.
-        return this.#answer(null, 500)
+        // As the route: sent, but no answer came back, so the session may resend it.
+        return this.#answer({ code: 'RELAY_UNAVAILABLE' }, 502)
       }
       if (outcome.kind === 'answered')
         return this.#answer(outcome.body === '' ? null : JSON.parse(outcome.body), outcome.status)

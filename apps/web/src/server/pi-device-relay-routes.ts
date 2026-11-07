@@ -107,12 +107,23 @@ export async function handlePiDeviceRelayEnvelope(
     return workspaceInvalidRequestResponse(request)
   // The session chooses whether a command waits for an offline machine; nothing is ever moved.
   const queue = new URL(request.url).searchParams.get('queue') === '1'
-  const outcome = await relayEnvelope(namespace, scope.workspaceId, {
-    targetDeviceId,
-    principalId: `user:${resolution.principal.userId}`,
-    envelope,
-    queue,
-  })
+  let outcome
+  try {
+    outcome = await relayEnvelope(namespace, scope.workspaceId, {
+      targetDeviceId,
+      principalId: `user:${resolution.principal.userId}`,
+      envelope,
+      queue,
+    })
+  } catch (error) {
+    if (!(error instanceof Error) || error.message !== 'PI_DEVICE_RELAY_UNAVAILABLE') throw error
+    // The machine was sent the envelope but no answer came back (its socket dropped or it timed
+    // out), so it may have run the command. The session resends the same envelope, which the
+    // machine's replay store answers without running it again.
+    return workspaceJsonResponse({ code: 'RELAY_UNAVAILABLE' }, resolution, request, {
+      status: 502,
+    })
+  }
   if (outcome.kind === 'answered') return relayAnswer(outcome, resolution, request)
   if (outcome.kind === 'queued')
     return workspaceJsonResponse(

@@ -203,7 +203,8 @@ describe('a VPS enrolls and receives a provider key without Adea ever holding it
     auth: { credential: string; sessionId: string },
     target: PiDevicePairing,
     envelope: unknown,
-    queue: boolean
+    queue: boolean,
+    relay: RelayNamespace = namespace
   ) {
     const request = new Request(
       `https://octy.invalid/api/v1/workspaces/${workspaceId}/runtime-nodes/${target.runtimeNodeId}/relay${queue ? '?queue=1' : ''}`,
@@ -213,7 +214,7 @@ describe('a VPS enrolls and receives a provider key without Adea ever holding it
       envelopeRoute.handlePiDeviceRelayEnvelope(
         request,
         { workspaceId, runtimeNodeId: target.runtimeNodeId },
-        { namespace }
+        { namespace: relay }
       )
     )
     workerOutput.push(await response.clone().text())
@@ -362,6 +363,23 @@ describe('a VPS enrolls and receives a provider key without Adea ever holding it
     )
     expect(refused.status).toBe(409)
     expect(await refused.json()).toMatchObject({ code: 'RELAY_DEVICE_OFFLINE', queued: false })
+  })
+
+  test('a machine that took the envelope but never answered is a 502 relay code, not a worker error', async () => {
+    // The relay object answers 502 when the machine's socket dropped or timed out mid-command.
+    const unanswered: RelayNamespace = {
+      idFromName: (name) => name,
+      get: () => ({ fetch: async () => new Response(null, { status: 502 }) }),
+    }
+    const lost = await postEnvelope(
+      ownerAuth,
+      vps,
+      await sealedProviderKey(vps, `cmd_${'f'.repeat(32)}`),
+      false,
+      unanswered
+    )
+    expect(lost.status).toBe(502)
+    expect(await lost.json()).toEqual({ code: 'RELAY_UNAVAILABLE' })
   })
 
   test('an envelope naming another machine is refused, so a command cannot be redirected', async () => {
