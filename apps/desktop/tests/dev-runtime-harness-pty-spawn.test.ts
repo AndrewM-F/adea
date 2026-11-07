@@ -18,7 +18,7 @@
 // that exits when told to; the register-level tests inject the exit
 // subscription and the clock. No real vendor harness is ever spawned.
 import { describe, expect, test } from 'bun:test'
-import { createCipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -122,12 +122,11 @@ async function boot(options: { withCore?: boolean } = {}): Promise<{
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const deviceKey = randomBytes(32)
   writeFileSync(join(stateDir, 'device.key'), deviceKey, { mode: 0o600 })
-  const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', deviceKey, iv)
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(SESSION), 'utf8'), cipher.final()])
-  const sealed = Buffer.concat([iv, cipher.getAuthTag(), ciphertext])
-  writeFileSync(join(stateDir, 'session.sealed'), sealed.toString('base64'), { mode: 0o600 })
-  const identity = createDesktopIdentityAuthority({ dataDir, verifier: fakeCloudVerifier() })
+  const identity = createDesktopIdentityAuthority({
+    dataDir,
+    verifier: fakeCloudVerifier(),
+    readSession: () => SESSION,
+  })
   const authority = createChannelAuthority({
     shellHost: SHELL_HOST,
     shellOrigin: SHELL_ORIGIN,

@@ -13,7 +13,7 @@
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 
-import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
+import type { DesktopSessionLoader } from '../dev-runtime/channel/identity'
 import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import type { VaultKeyStore } from '../dev-runtime/vault'
 import {
@@ -122,7 +122,9 @@ export function createPiDeviceManager(
     shellOrigin: string
     credentialStore: VaultKeyStore
     bundle: PiHostBundle | undefined
-    readSession: () => DesktopSessionCredential | undefined
+    /** The canonical Keychain-backed session; a throw means the store failed and the manager fails
+     *  closed rather than falling back to device-local mode. */
+    readSession: DesktopSessionLoader
     currentWorkspaceId: () => string | undefined
     /**
      * The workspace id the Dev Runtime scope holds, which a device-local host answers for when no
@@ -271,11 +273,25 @@ export function createPiDeviceManager(
       reaped = true
       reapStalePiHost(join(options.dataDir, 'pi-host.pid'))
     }
-    const target = readTarget()
+    let target
+    try {
+      target = readTarget()
+    } catch {
+      // A Keychain failure is not "signed out": nothing serves until the store answers again.
+      stopRunning()
+      return 'credential_store_unavailable'
+    }
     const { session, workspaceId, cortana, key } = target
     const isCurrent = () => {
       if (capturedGeneration !== generation) return false
-      if (readTarget().key === key) return true
+      let currentKey
+      try {
+        currentKey = readTarget().key
+      } catch {
+        // The store failed mid-reconcile: treat the scope as changed, so nothing keeps serving it.
+        currentKey = undefined
+      }
+      if (currentKey === key) return true
       // The old scope must no longer serve while its replacement waits in the queue.
       stopRunning()
       return false

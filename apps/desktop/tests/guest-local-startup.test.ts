@@ -37,7 +37,7 @@ for (const legacy of [false, true]) {
         throw new Error('no cloud binding')
       },
     }
-    const first = createDesktopIdentityAuthority({ dataDir, verifier })
+    const first = createDesktopIdentityAuthority({ dataDir, verifier, readSession: () => null })
     if (legacy)
       await first.selectWorkspace({
         workspaceId: WORKSPACE,
@@ -45,7 +45,7 @@ for (const legacy of [false, true]) {
       })
     const original = first.currentScope()
     setup = false
-    const reopened = createDesktopIdentityAuthority({ dataDir, verifier })
+    const reopened = createDesktopIdentityAuthority({ dataDir, verifier, readSession: () => null })
     const commands = createIdentityCommandSurface({
       identity: reopened,
       issueRehandshake: () => {
@@ -128,6 +128,7 @@ test('an expired retained guest scope is refused without clearing it or doing a 
   let now = Date.now()
   let networkCalls = 0
   const identity = createDesktopIdentityAuthority({
+    readSession: () => null,
     dataDir: directory(),
     now: () => now,
     verifier: {

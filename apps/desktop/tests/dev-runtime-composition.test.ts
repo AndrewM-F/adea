@@ -6,7 +6,7 @@
 // result; scope admission must precede capability checks; revoked nodes,
 // rebinds, workspace switches, and unbinds must fail closed.
 import { describe, expect, test } from 'bun:test'
-import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -152,19 +152,14 @@ async function boot(
   } = {}
 ): Promise<Boot> {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-composition-'))
-  // The client's sealed session vault (same device-key AES-GCM scheme as the
-  // command surface) is what lets the shell re-prove node eligibility.
+  // The signed-in session (the Keychain-backed loader, injected below) is what
+  // lets the shell re-prove node eligibility.
   const stateDir = join(dataDir, 'desktop-state')
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const deviceKey = randomBytes(32)
   writeFileSync(join(stateDir, 'device.key'), deviceKey, { mode: 0o600 })
-  const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', deviceKey, iv)
-  // commands.ts seal format: base64(iv || authTag || ciphertext)
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(SESSION), 'utf8'), cipher.final()])
-  const sealed = Buffer.concat([iv, cipher.getAuthTag(), ciphertext])
-  writeFileSync(join(stateDir, 'session.sealed'), sealed.toString('base64'), { mode: 0o600 })
   const identity = createDesktopIdentityAuthority({
+    readSession: () => SESSION,
     dataDir,
     verifier: options.verifier ?? fakeCloudVerifier({}),
   })
@@ -856,6 +851,7 @@ describe('dev runtime composition', () => {
       // guest scope stays the active identity.
       const refusedVerifier = fakeCloudVerifier({ unreachable: true })
       const strict = createDesktopIdentityAuthority({
+        readSession: () => SESSION,
         dataDir: shell.dataDir + '-2',
         verifier: refusedVerifier,
       })
@@ -869,12 +865,14 @@ describe('dev runtime composition', () => {
       // to it survive restarts. A different data directory mints a different
       // one.
       const reopened = createDesktopIdentityAuthority({
+        readSession: () => SESSION,
         dataDir: shell.dataDir,
         verifier: refusedVerifier,
       })
       expect(reopened.currentScope()).toEqual(guestScope)
       expect(
         createDesktopIdentityAuthority({
+          readSession: () => SESSION,
           dataDir: shell.dataDir + '-3',
           verifier: refusedVerifier,
         }).currentScope().accountId

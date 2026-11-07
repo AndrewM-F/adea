@@ -25,6 +25,7 @@ function fixture() {
     paused = false,
     network = 0
   const identity = createDesktopIdentityAuthority({
+    readSession: () => null,
     dataDir,
     now: () => now,
     verifier: {
@@ -212,6 +213,7 @@ test('another native owner with the same workspace id cannot adopt existing proj
   await project(s, A)
   const primary = (await s.client.listChannels(A))[0]!
   const other = createDesktopIdentityAuthority({
+    readSession: () => null,
     dataDir: join(s.dataDir, 'other-owner'),
     verifier: {
       verifySession: async () => [A],

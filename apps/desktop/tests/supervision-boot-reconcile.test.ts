@@ -130,7 +130,11 @@ async function boot(options: {
   recordsDir?: string
 }): Promise<{ host: DevRuntimeHost; dataDir: string }> {
   const dataDir = mkdtempSync(join(tmpdir(), 'adea-boot-reconcile-'))
-  const identity = createDesktopIdentityAuthority({ dataDir, verifier: fakeVerifier() })
+  const identity = createDesktopIdentityAuthority({
+    dataDir,
+    verifier: fakeVerifier(),
+    readSession: () => null,
+  })
   await identity.bind({ session: SESSION, claimed: SCOPE })
   const authority = createChannelAuthority({
     shellHost: '127.0.0.1:4789',

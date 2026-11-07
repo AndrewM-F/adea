@@ -703,7 +703,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         host: () => running,
         // The shell's own bridge already authenticated this call as the machine's owner.
         localOwner: true,
-        session: () => undefined,
+        session: () => null,
         cloud: () => Promise.reject(new Error('NO_CLOUD')),
       }
     )
@@ -737,7 +737,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
         host: () => running,
         // The shell's own bridge already authenticated this call as the machine's owner.
         localOwner: true,
-        session: () => undefined,
+        session: () => null,
         cloud: () => Promise.reject(new Error('NO_CLOUD')),
       }
     )

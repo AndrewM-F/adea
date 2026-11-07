@@ -860,7 +860,7 @@ describe('Pi device manager', () => {
       shellOrigin: 'http://127.0.0.1:4789',
       credentialStore: createInMemoryVaultKeyStore(),
       bundle: { path: bundle, sha256 },
-      readSession: () => state.session,
+      readSession: () => state.session ?? null,
       currentWorkspaceId: () => state.workspace,
       displayName: 'Test Mac',
       platform: 'darwin-arm64',
@@ -948,7 +948,7 @@ describe('Pi device manager', () => {
     test(`discards loopback port discovery after ${change}`, async () => {
       const { instance, state, hostInputs } = manager({
         port: undefined,
-        readSession: () => undefined,
+        readSession: () => null,
       })
       try {
         const reconcile = instance.reconcile()

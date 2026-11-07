@@ -13,6 +13,7 @@ import {
   boundedText,
   failure,
   isRecord,
+  machineSession,
   parseJson,
   sameText,
   type LocalCredentialContext,
@@ -49,7 +50,8 @@ export async function handlePiDeviceDecisionRequest(
 
   // The shell's own bridge already authenticated a local-owner call as the machine's owner.
   if (context.localOwner !== true) {
-    const session = context.session()
+    const session = machineSession(context)
+    if (session instanceof Response) return session
     if (
       !session ||
       !sameText(request.headers.get('authorization') ?? '', `Desktop ${session.credential}`) ||

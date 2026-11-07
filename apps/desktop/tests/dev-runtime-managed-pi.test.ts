@@ -513,6 +513,7 @@ describe('managed Pi single-flight and boot safety (#31)', () => {
       const stateDir = join(dataDir, 'desktop-state')
       mkdirSync(stateDir, { recursive: true, mode: 0o700 })
       const identity = createDesktopIdentityAuthority({
+        readSession: () => null,
         dataDir,
         verifier: {
           async verifySession() {
@@ -584,6 +585,7 @@ describe('managed Pi single-flight and boot safety (#31)', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'adea-managed-pi-bootsafe-'))
     try {
       const identity = createDesktopIdentityAuthority({
+        readSession: () => null,
         dataDir,
         verifier: {
           async verifySession() {

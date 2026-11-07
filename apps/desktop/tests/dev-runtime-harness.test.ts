@@ -14,7 +14,7 @@
 // - unauthenticated callers, foreign scopes, and stale generations fail
 //   closed before any provider runs.
 import { describe, expect, test } from 'bun:test'
-import { createHash, createCipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -182,12 +182,8 @@ async function boot(options: HarnessBootOptions = {}): Promise<Boot> {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const deviceKey = randomBytes(32)
   writeFileSync(join(stateDir, 'device.key'), deviceKey, { mode: 0o600 })
-  const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', deviceKey, iv)
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(SESSION), 'utf8'), cipher.final()])
-  const sealed = Buffer.concat([iv, cipher.getAuthTag(), ciphertext])
-  writeFileSync(join(stateDir, 'session.sealed'), sealed.toString('base64'), { mode: 0o600 })
   const identity = createDesktopIdentityAuthority({
+    readSession: () => SESSION,
     dataDir,
     verifier: fakeCloudVerifier(),
   })

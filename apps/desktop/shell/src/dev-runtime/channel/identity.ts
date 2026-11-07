@@ -32,8 +32,7 @@
 // per credential digest for `IDENTITY_LIMITS.membershipCacheTtlMs`, which is
 // the only way a selection succeeds while the cloud is unreachable. A paired
 // cloud binding takes precedence over any device selection.
-import { createDecipheriv, createHash, randomUUID } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 
 import { createDurableJsonStore } from '../host-store'
@@ -50,6 +49,15 @@ export type DesktopSessionCredential = Readonly<{
   sessionId: string
   expiresAt: string
 }>
+
+/**
+ * Reads the signed-in desktop session from the canonical Keychain-backed auth
+ * store (`createDesktopSessionLoader` in desktop-auth-store.ts). `null` means
+ * authoritatively signed out, which leaves the app in local mode; a Keychain
+ * failure throws, and every consumer fails closed on it instead of reading it
+ * as signed out.
+ */
+export type DesktopSessionLoader = () => DesktopSessionCredential | null
 
 /** The identity limits registry (docs/specs/dev-runtime.md, "Consolidated
  *  limits registry"). An implementation may tighten a value; relaxing one
@@ -407,34 +415,6 @@ export function createCloudIdentityVerifier(options: {
 }
 
 /**
- * Reads the client's sealed session vault (the transitional command surface's
- * `session.sealed` under device-key AES-256-GCM). The shell never writes this
- * file; a missing or unreadable entry reads as unauthenticated.
- */
-export function readSealedDesktopSession(dataDir: string): DesktopSessionCredential | undefined {
-  const stateDir = join(dataDir, 'desktop-state')
-  const keyFile = join(stateDir, 'device.key')
-  const sealedFile = join(stateDir, 'session.sealed')
-  try {
-    if (!existsSync(keyFile) || !existsSync(sealedFile)) return undefined
-    const key = readFileSync(keyFile)
-    if (key.byteLength !== 32) return undefined
-    const raw = Buffer.from(readFileSync(sealedFile, 'utf8'), 'base64')
-    if (raw.byteLength < 29) return undefined
-    const iv = raw.subarray(0, 12)
-    const tag = raw.subarray(12, 28)
-    const body = raw.subarray(28)
-    const decipher = createDecipheriv('aes-256-gcm', key, iv)
-    decipher.setAuthTag(tag)
-    const plaintext = Buffer.concat([decipher.update(body), decipher.final()]).toString('utf8')
-    // The command surface seals the session object itself (not a wrapper).
-    return assertSessionCredential(JSON.parse(plaintext))
-  } catch {
-    return undefined
-  }
-}
-
-/**
  * Loads — or mints once and persists — the device-local identity. The file is
  * owner-only durable state under the shell's data directory; the renderer has
  * no path to write or choose it, which is what keeps "the renderer never
@@ -463,6 +443,8 @@ function loadOrCreateLocalIdentity(dataDir: string, now?: () => number): Scope {
 export function createDesktopIdentityAuthority(options: {
   dataDir: string
   verifier: DesktopIdentityVerifier
+  /** The signed-in session eligibility is re-proven with (see DesktopSessionLoader). */
+  readSession: DesktopSessionLoader
   now?: () => number
 }): DesktopIdentityAuthority {
   if (!options.verifier) {
@@ -573,10 +555,20 @@ export function createDesktopIdentityAuthority(options: {
     for (const listener of listeners) listener(reason)
   }
 
-  function sessionForRecheck(): DesktopSessionCredential | undefined {
-    // The credential lives in the client's sealed vault; if the client signed
-    // out or cleared it, eligibility can no longer be re-proven.
-    return readSealedDesktopSession(options.dataDir)
+  function sessionForRecheck(): DesktopSessionCredential | null {
+    // The credential lives in the Keychain-backed auth store; if the client
+    // signed out or cleared it, eligibility can no longer be re-proven. A
+    // Keychain failure refuses the command rather than reading as signed out.
+    try {
+      return options.readSession()
+    } catch {
+      throw new ChannelRejection(
+        'runtime_node_unavailable',
+        'the credential store is unavailable, so runtime-node eligibility cannot be re-proven',
+        503,
+        true
+      )
+    }
   }
 
   return {

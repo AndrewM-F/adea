@@ -248,7 +248,7 @@ export function startServe(options: ServeOptions): ServeHandle {
     shellOrigin: CLI_SHELL_ORIGIN,
     credentialStore: options.store,
     bundle: options.bundle,
-    readSession: () => liveCliSession(options.store, now()),
+    readSession: () => liveCliSession(options.store, now()) ?? null,
     currentWorkspaceId: () => readCliConfig(options.dataDir).workspaceId,
     displayName: options.displayName ?? hostname(),
     // A headless machine is a VPS to the decision layer, whatever its operating system.

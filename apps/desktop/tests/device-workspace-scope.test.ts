@@ -99,6 +99,7 @@ describe('device workspace scope selection', () => {
   test('a verified member selects its cloud workspace on the local account and node', async () => {
     const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })
     const identity = createDesktopIdentityAuthority({
+      readSession: () => null,
       dataDir: tempDir(),
       verifier: cloud.verifier,
     })
@@ -134,6 +135,7 @@ describe('device workspace scope selection', () => {
   test('a desktop session proves membership the same way', async () => {
     const cloud = scriptedCloud({ [SESSION.credential]: [WORKSPACE_B] })
     const identity = createDesktopIdentityAuthority({
+      readSession: () => null,
       dataDir: tempDir(),
       verifier: cloud.verifier,
     })
@@ -156,6 +158,7 @@ describe('device workspace scope selection', () => {
   test('a non-member is refused and the active scope is unchanged', async () => {
     const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A] })
     const identity = createDesktopIdentityAuthority({
+      readSession: () => null,
       dataDir: tempDir(),
       verifier: cloud.verifier,
     })
@@ -180,6 +183,7 @@ describe('device workspace scope selection', () => {
   test('malformed workspace ids and credentials are refused before the cloud is asked', async () => {
     const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A] })
     const identity = createDesktopIdentityAuthority({
+      readSession: () => null,
       dataDir: tempDir(),
       verifier: cloud.verifier,
     })
@@ -201,7 +205,11 @@ describe('device workspace scope selection', () => {
   test('offline selection admits only workspaces this credential already verified', async () => {
     const dataDir = tempDir()
     const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })
-    const identity = createDesktopIdentityAuthority({ dataDir, verifier: cloud.verifier })
+    const identity = createDesktopIdentityAuthority({
+      dataDir,
+      verifier: cloud.verifier,
+      readSession: () => null,
+    })
 
     // Never verified: offline is refused with a typed, retryable error.
     cloud.state.unreachable = true
@@ -231,7 +239,11 @@ describe('device workspace scope selection', () => {
 
     // The cache is durable state: a restarted shell keeps the selection and
     // still switches offline among verified workspaces.
-    const restarted = createDesktopIdentityAuthority({ dataDir, verifier: cloud.verifier })
+    const restarted = createDesktopIdentityAuthority({
+      dataDir,
+      verifier: cloud.verifier,
+      readSession: () => null,
+    })
     expect(restarted.currentScope().workspaceId).toBe(WORKSPACE_B)
     await restarted.selectWorkspace({ workspaceId: WORKSPACE_A, credential: guest() })
     // The credential digest is the cache key; the credential never lands on disk.
@@ -242,6 +254,7 @@ describe('device workspace scope selection', () => {
   test('the online listing is authoritative and a refused credential forgets its cache', async () => {
     const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })
     const identity = createDesktopIdentityAuthority({
+      readSession: () => null,
       dataDir: tempDir(),
       verifier: cloud.verifier,
     })
@@ -277,6 +290,7 @@ describe('device workspace scope selection', () => {
     let now = Date.parse('2026-10-05T00:00:00.000Z')
     const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })
     const identity = createDesktopIdentityAuthority({
+      readSession: () => null,
       dataDir: tempDir(),
       verifier: cloud.verifier,
       now: () => now,
@@ -308,6 +322,7 @@ describe('device workspace scope selection', () => {
   test('with no account and no cloud the shell returns to its device-local scope', async () => {
     const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A] })
     const identity = createDesktopIdentityAuthority({
+      readSession: () => null,
       dataDir: tempDir(),
       verifier: cloud.verifier,
     })
@@ -338,7 +353,11 @@ describe('device workspace scope selection', () => {
       },
       async verifyNodeEligibility() {},
     }
-    const identity = createDesktopIdentityAuthority({ dataDir: tempDir(), verifier })
+    const identity = createDesktopIdentityAuthority({
+      dataDir: tempDir(),
+      verifier,
+      readSession: () => null,
+    })
     await identity.bind({ session: SESSION, claimed: bound })
     expect(identity.identityKind()).toBe('cloud')
 
@@ -434,7 +453,11 @@ describe('device workspace scope through the shell entry', () => {
     const dataDir = tempDir()
     mkdirSync(join(dataDir, 'dev-runtime', 'runtime'), { recursive: true })
     const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })
-    const identity = createDesktopIdentityAuthority({ dataDir, verifier: cloud.verifier })
+    const identity = createDesktopIdentityAuthority({
+      dataDir,
+      verifier: cloud.verifier,
+      readSession: () => null,
+    })
 
     let gateway!: ReturnType<typeof createChannelGateway>
     const server = Bun.serve({
@@ -601,7 +624,11 @@ describe('device workspace scope through the shell entry', () => {
   test('a channel minted before the switch is revoked even without the bridge', async () => {
     const dataDir = tempDir()
     const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A] })
-    const identity = createDesktopIdentityAuthority({ dataDir, verifier: cloud.verifier })
+    const identity = createDesktopIdentityAuthority({
+      dataDir,
+      verifier: cloud.verifier,
+      readSession: () => null,
+    })
     const authority = createChannelAuthority({
       shellHost: '127.0.0.1:4789',
       shellOrigin: 'http://127.0.0.1:4789',
@@ -666,12 +693,20 @@ describe('device workspace scope through the shell entry', () => {
 test('forgetting a deleted workspace removes its persisted selection and offline membership while preserving a sibling', async () => {
   const dataDir = tempDir()
   const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })
-  const identity = createDesktopIdentityAuthority({ dataDir, verifier: cloud.verifier })
+  const identity = createDesktopIdentityAuthority({
+    dataDir,
+    verifier: cloud.verifier,
+    readSession: () => null,
+  })
   await identity.selectWorkspace({ workspaceId: WORKSPACE_B, credential: guest() })
   await identity.selectWorkspace({ workspaceId: WORKSPACE_A, credential: guest() })
   identity.forgetWorkspace(WORKSPACE_A)
   expect(identity.currentScope().workspaceId).not.toBe(WORKSPACE_A)
-  const persisted = createDesktopIdentityAuthority({ dataDir, verifier: cloud.verifier })
+  const persisted = createDesktopIdentityAuthority({
+    dataDir,
+    verifier: cloud.verifier,
+    readSession: () => null,
+  })
   expect(persisted.currentScope().workspaceId).not.toBe(WORKSPACE_A)
 })
 
@@ -686,6 +721,7 @@ describe('pending membership selection fencing', () => {
       let calls = 0
       const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })
       const identity = createDesktopIdentityAuthority({
+        readSession: () => null,
         dataDir: tempDir(),
         verifier: {
           ...cloud.verifier,
@@ -715,6 +751,7 @@ test('a stale refusal does not revoke the newer selection membership cache', asy
   let calls = 0
   const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })
   const identity = createDesktopIdentityAuthority({
+    readSession: () => null,
     dataDir: tempDir(),
     verifier: {
       ...cloud.verifier,
@@ -745,6 +782,7 @@ test('a superseded renderer in another window cannot clear the winning shell sel
   let localFallbacks = 0
   const cloud = scriptedCloud({ [TEMPORARY]: [WORKSPACE_A, WORKSPACE_B] })
   const identity = createDesktopIdentityAuthority({
+    readSession: () => null,
     dataDir: tempDir(),
     verifier: {
       ...cloud.verifier,

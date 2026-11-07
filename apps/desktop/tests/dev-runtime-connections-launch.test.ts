@@ -14,7 +14,7 @@
 // - gh children receive the workspace token only for the bound host;
 // - the channel refuses forged capabilities for every connection operation.
 import { describe, expect, test } from 'bun:test'
-import { createCipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
@@ -152,14 +152,6 @@ async function boot(
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const deviceKey = randomBytes(32)
   writeFileSync(join(stateDir, 'device.key'), deviceKey, { mode: 0o600 })
-  const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', deviceKey, iv)
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(SESSION), 'utf8'), cipher.final()])
-  writeFileSync(
-    join(stateDir, 'session.sealed'),
-    Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString('base64'),
-    { mode: 0o600 }
-  )
   const verifier: DesktopIdentityVerifier = {
     async verifySession() {
       return [SCOPE_A.workspaceId]
@@ -168,7 +160,7 @@ async function boot(
       return
     },
   }
-  const identity = createDesktopIdentityAuthority({ dataDir, verifier })
+  const identity = createDesktopIdentityAuthority({ dataDir, verifier, readSession: () => SESSION })
   const authority = createChannelAuthority({
     shellHost: SHELL_HOST,
     shellOrigin: SHELL_ORIGIN,

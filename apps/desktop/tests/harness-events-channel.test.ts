@@ -8,7 +8,7 @@
 // server, real gateway, real composition graph; fake drivers only (no harness
 // process is ever spawned).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { createCipheriv, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -95,11 +95,6 @@ beforeAll(async () => {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const deviceKey = randomBytes(32)
   writeFileSync(join(stateDir, 'device.key'), deviceKey, { mode: 0o600 })
-  const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', deviceKey, iv)
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(SESSION), 'utf8'), cipher.final()])
-  const sealed = Buffer.concat([iv, cipher.getAuthTag(), ciphertext])
-  writeFileSync(join(stateDir, 'session.sealed'), sealed.toString('base64'), { mode: 0o600 })
 
   // Bun picks the port at bind time; the delegating handlers read the
   // authority/gateway late so they can pin the real host:port.
@@ -117,7 +112,11 @@ beforeAll(async () => {
   const shellHost = `${SHELL_HOST}:${server.port}`
   const shellOrigin = `http://${shellHost}`
   origin = shellOrigin
-  const identity = createDesktopIdentityAuthority({ dataDir, verifier: fakeCloudVerifier() })
+  const identity = createDesktopIdentityAuthority({
+    dataDir,
+    verifier: fakeCloudVerifier(),
+    readSession: () => SESSION,
+  })
   await identity.bind({ session: SESSION, claimed: SCOPE_A })
   authority = createChannelAuthority({
     shellHost,

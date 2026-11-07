@@ -50,8 +50,12 @@ import { createPresentedRuntimeSession } from '../notifications/presented-runtim
 import {
   createCloudIdentityVerifier,
   createDesktopIdentityAuthority,
-  readSealedDesktopSession,
 } from '../dev-runtime/channel/identity'
+import {
+  createDesktopAuthStore,
+  createDesktopSessionLoader,
+  createSystemKeychainPort,
+} from '../desktop-auth-store'
 import {
   createIdentityCommandSurface,
   type DevRuntimeStatus,
@@ -269,9 +273,15 @@ const identityVerifier = createCloudIdentityVerifier({
   cloudOrigin: CLOUD_ORIGIN,
   shellOrigin: SHELL_ORIGIN,
 })
+// The one auth store: the client saves its signed-in session through the command surface into the
+// Keychain, and every identity consumer reads it back through this same loader. No session is local
+// mode; a Keychain failure fails closed.
+const authStore = createDesktopAuthStore({ dataDir: DATA_DIR, port: createSystemKeychainPort() })
+const loadDesktopSession = createDesktopSessionLoader(authStore)
 const identity = createDesktopIdentityAuthority({
   dataDir: DATA_DIR,
   verifier: identityVerifier,
+  readSession: loadDesktopSession,
 })
 const presentedRuntimeSession = createPresentedRuntimeSession({
   currentScope: () => identity.currentScope(),
@@ -400,6 +410,7 @@ const localAgent = createDeviceLocalAgent({
   ),
 })
 const baseInvoke = createCommandSurface(DATA_DIR, {
+  authStore,
   appVersion: APP_VERSION,
   localAgent,
   relayApprovals,
@@ -907,7 +918,7 @@ const piDevice = createPiDeviceManager({
       : undefined,
     isReleaseDesktopBuild(CLIENT_ROOT)
   ),
-  readSession: () => readSealedDesktopSession(DATA_DIR),
+  readSession: loadDesktopSession,
   currentWorkspaceId: () =>
     identity.identityKind() === 'guest' ? undefined : identity.currentScope().workspaceId,
   localWorkspaceId: () => identity.currentScope().workspaceId,
@@ -1024,7 +1035,7 @@ for (let attempt = 0; attempt < 30 && !server; attempt++) {
             // Provider keys are answered here, by this machine's Pi host, and never reach the cloud.
             const localContext = {
               host: () => piDevice.localHost(),
-              session: () => readSealedDesktopSession(DATA_DIR),
+              session: loadDesktopSession,
               cloud,
             }
             // Launch decisions are resolved by this machine's Control Plane, also never the cloud.

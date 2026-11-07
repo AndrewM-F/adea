@@ -19,6 +19,7 @@ import {
   createDesktopAuthStore,
   createSystemKeychainPort,
   type DesktopAuthKeychainPort,
+  type DesktopAuthStore,
 } from './desktop-auth-store'
 import { isAppIconVariant, type AppIconVariant } from './app-icon'
 import {
@@ -275,6 +276,12 @@ export function createCommandSurface(
      * used and an unavailable store fails closed (never a file fallback).
      */
     authKeychain?: DesktopAuthKeychainPort
+    /**
+     * The shell's one auth store, shared with the identity consumers that read
+     * the signed-in session (see `createDesktopSessionLoader`). Absent, one is
+     * built over `authKeychain`.
+     */
+    authStore?: DesktopAuthStore
     /** The running app version (`adea_app_version`); defaults to the package version. */
     appVersion?: string
     /**
@@ -366,10 +373,12 @@ export function createCommandSurface(
 
   // The three auth vault entries live in the OS credential store; a legacy
   // `*.sealed` value is migrated on first read (see desktop-auth-store.ts).
-  const authStore = createDesktopAuthStore({
-    dataDir,
-    port: options?.authKeychain ?? createSystemKeychainPort(),
-  })
+  const authStore =
+    options?.authStore ??
+    createDesktopAuthStore({
+      dataDir,
+      port: options?.authKeychain ?? createSystemKeychainPort(),
+    })
 
   const updates =
     options?.updates ??

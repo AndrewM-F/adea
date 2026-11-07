@@ -23,6 +23,7 @@ function setup() {
     networkCalls = 0,
     paused = false
   const identity = createDesktopIdentityAuthority({
+    readSession: () => null,
     dataDir,
     now: () => now,
     verifier: {

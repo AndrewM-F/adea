@@ -13,7 +13,7 @@
 //   and a foreign scope are refused before any count is returned;
 // - no other project/session authority partition is opened or created.
 import { describe, expect, test } from 'bun:test'
-import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -114,15 +114,11 @@ async function boot() {
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   const deviceKey = randomBytes(32)
   writeFileSync(join(stateDir, 'device.key'), deviceKey, { mode: 0o600 })
-  const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', deviceKey, iv)
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(SESSION), 'utf8'), cipher.final()])
-  writeFileSync(
-    join(stateDir, 'session.sealed'),
-    Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString('base64'),
-    { mode: 0o600 }
-  )
-  const identity = createDesktopIdentityAuthority({ dataDir, verifier: fakeCloudVerifier() })
+  const identity = createDesktopIdentityAuthority({
+    dataDir,
+    verifier: fakeCloudVerifier(),
+    readSession: () => SESSION,
+  })
   const authority = createChannelAuthority({
     shellHost: SHELL_HOST,
     shellOrigin: SHELL_ORIGIN,

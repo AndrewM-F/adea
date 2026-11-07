@@ -12,7 +12,10 @@
 // an error.
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
-import type { DesktopSessionCredential } from '../dev-runtime/channel/identity'
+import type {
+  DesktopSessionCredential,
+  DesktopSessionLoader,
+} from '../dev-runtime/channel/identity'
 import { piHostAssertionIssuer, signPiDeviceAssertion } from './assertion'
 import type { PiDeviceIdentity } from './identity'
 import type { PiDevicePairing } from './pairing'
@@ -57,7 +60,8 @@ export type PiDeviceLocalHost = Readonly<{
 
 export type LocalCredentialContext = Readonly<{
   host: () => PiDeviceLocalHost | undefined
-  session: () => DesktopSessionCredential | undefined
+  /** The canonical Keychain-backed session loader; it throws when the store fails. */
+  session: DesktopSessionLoader
   /** Sends a request to the cloud: the cloud proxy, used only to ask who may manage keys. */
   cloud: (request: Request) => Promise<Response>
   /**
@@ -183,7 +187,8 @@ async function managerAccess(
   context: LocalCredentialContext
 ): Promise<boolean | Response> {
   if (context.localOwner === true) return true
-  const session = context.session()
+  const session = machineSession(context)
+  if (session instanceof Response) return session
   const presented = request.headers.get('authorization') ?? ''
   if (
     !session ||
@@ -432,6 +437,20 @@ export async function boundedText(request: Request): Promise<string | null> {
   if (declared > MAX_BODY_BYTES) return null
   const bytes = await request.arrayBuffer()
   return bytes.byteLength > MAX_BODY_BYTES ? null : new TextDecoder().decode(bytes)
+}
+
+/**
+ * This machine's signed-in session, or the refusal to answer with when the credential store failed:
+ * a Keychain error fails closed instead of reading as signed out.
+ */
+export function machineSession(
+  context: Pick<LocalCredentialContext, 'session'>
+): DesktopSessionCredential | null | Response {
+  try {
+    return context.session()
+  } catch {
+    return failure(503, 'credential_store_unavailable')
+  }
 }
 
 export function failure(

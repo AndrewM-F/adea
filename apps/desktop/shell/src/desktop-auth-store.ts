@@ -352,3 +352,15 @@ export function createDesktopAuthStore(options: {
     saveUserSession: (value) => userSession.save(value),
   })
 }
+
+/**
+ * The one session loader every desktop identity consumer shares (the Pi
+ * device manager, the loopback provider-key and decision routes, and the
+ * identity authority's eligibility re-check). It reads the canonical
+ * Keychain entry through `store`, so it sees exactly the session the client
+ * saved. An absent session is `null` (local mode); a Keychain failure throws
+ * and the caller fails closed.
+ */
+export function createDesktopSessionLoader(store: Pick<DesktopAuthStore, 'loadUserSession'>) {
+  return (): DesktopSession | null => store.loadUserSession()
+}
