@@ -24,6 +24,26 @@ test('parses under the framework schema and names the app the shell builds', () 
   })
 })
 
+test('promotes stable only after a 96-hour soak, from releases built for every platform (#1657)', () => {
+  // The release policy: one daily, promoted to stable about every four days.
+  expect(releaseConfig.soakHours).toBe(96)
+  // Every channel discovers all three desktop platforms and the CLI on each, so
+  // a promotion can never select a release missing a platform's signed
+  // descriptor, and stable discovery can never name a dev or daily one.
+  const platforms = ['macos-arm64', 'windows-x64', 'linux-x64']
+  expect(Object.keys(releaseConfig.platforms)).toEqual(platforms)
+  for (const channel of ['dev', 'daily', 'stable'] as const) {
+    const names = releaseConfig[`${channel}DiscoveryAssets`]
+    expect(names.toSorted()).toEqual(
+      platforms.flatMap((p) => [`${channel}-${p}.json`, `cli-${channel}-${p}.json`]).toSorted()
+    )
+    for (const name of names)
+      expect(
+        releaseConfig.descriptors[name as keyof typeof releaseConfig.descriptors].channel
+      ).toBe(channel)
+  }
+})
+
 test('builds the CEF renderer the release workflow qualifies on every platform', () => {
   // Installer qualification rejects a package whose build.json default
   // renderer is not the workflow's `renderer: cef`.
