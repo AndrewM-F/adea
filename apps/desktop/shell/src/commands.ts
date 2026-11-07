@@ -33,7 +33,12 @@ import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
-import type { CortanaAddOnHost, CortanaWorkspaceLane } from './cortana-add-on/host'
+import {
+  cortanaWorkspaceLane,
+  isCortanaProjectId,
+  type CortanaAddOnHost,
+  type CortanaWorkspaceLane,
+} from './cortana-add-on/host'
 import type { LocalAgent } from './local-agent/service'
 import type { RelayApprovalPrompt } from './pi-device/relay-approval-queue'
 import {
@@ -176,20 +181,35 @@ function refuseCortana(result: { ok: false; code: string }): never {
   throw new Error(result.code)
 }
 
-/** A window activates lanes only for its own workspace. */
-function parseCortanaLanes(value: unknown, workspaceId: string): CortanaWorkspaceLane[] {
-  if (!Array.isArray(value) || value.length === 0) throw new Error('lane_invalid')
-  const fields = ['workspaceId', 'projectId', 'scopeDigest', 'approvedBy'] as const
-  return value.map((lane) => {
-    if (
-      !lane ||
-      typeof lane !== 'object' ||
-      fields.some((field) => typeof lane[field] !== 'string')
-    )
-      throw new Error('lane_invalid')
-    if (lane.workspaceId !== workspaceId) throw new Error('lane_workspace_unauthorized')
-    return Object.fromEntries(fields.map((field) => [field, lane[field]])) as CortanaWorkspaceLane
-  })
+/**
+ * The window names only the Cortana project for its own workspace. Everything else in the lane
+ * (workspace, scope digest, approving principal) comes from the shell's own identity, so a window
+ * can never bind another workspace or present a scope it made up. The other workspaces this
+ * machine already mapped keep their lanes.
+ */
+function cortanaActivationLanes(
+  args: Record<string, unknown> | undefined,
+  owner: Readonly<{ workspaceId: string; accountId: string | undefined }>,
+  mapped: readonly CortanaWorkspaceLane[]
+): CortanaWorkspaceLane[] {
+  const projectId = args?.projectId
+  if (!isCortanaProjectId(projectId) || !owner.accountId || !UUID_SHAPE.test(owner.accountId))
+    throw new Error('lane_invalid')
+  return [
+    ...mapped.filter((lane) => lane.workspaceId !== owner.workspaceId),
+    cortanaWorkspaceLane({ workspaceId: owner.workspaceId, projectId, accountId: owner.accountId }),
+  ]
+}
+
+const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** The project a new mapping starts from: this workspace's own, unique on the machine. */
+function suggestedCortanaProject(workspaceId: string): string {
+  const short = workspaceId
+    .replace(/[^A-Za-z0-9]/g, '')
+    .slice(0, 8)
+    .toLowerCase()
+  return `adea-${short || 'workspace'}`
 }
 
 /** A new file for Cortana's memory export in the folder the owner picked. */
@@ -317,9 +337,15 @@ export function createCommandSurface(
       | 'review'
       | 'install'
       | 'activate'
+      | 'mappedLanes'
       | 'deactivate'
       | 'uninstall'
     >
+    /**
+     * The local account at this machine (the identity's `accountId`): it approves this
+     * workspace's Cortana mapping. Absent, activation is refused.
+     */
+    authorizedAccountId?: () => string | undefined
     /** The Cortana release feed seam; production downloads from adea.dev. */
     cortanaFeed?: CortanaReleaseFeed
     /**
@@ -941,10 +967,26 @@ export function createCommandSurface(
     },
     cortana_add_on_review: (args) => reviewCortanaRelease(args),
     cortana_add_on_install: (args) => installCortanaRelease(args),
+    // This workspace's Cortana project on this machine, if it was mapped, and the one a new
+    // mapping starts from. Mappings survive deactivate; uninstall removes them.
+    cortana_add_on_mapping: () => {
+      const { cortana, workspaceId } = cortanaOwner('cortana_add_on_unavailable')
+      const lane = cortana.mappedLanes().find((entry) => entry.workspaceId === workspaceId)
+      return {
+        projectId: lane?.projectId ?? null,
+        suggestedProjectId: suggestedCortanaProject(workspaceId),
+      }
+    },
+    // The owner maps this workspace to a Cortana project and activates in one step.
     cortana_add_on_activate: (args) => {
       const { cortana, workspaceId } = cortanaOwner('cortana_add_on_unavailable')
+      const lanes = cortanaActivationLanes(
+        args,
+        { workspaceId, accountId: options?.authorizedAccountId?.() },
+        cortana.mappedLanes()
+      )
       return cortana
-        .activate({ lanes: parseCortanaLanes(args?.lanes, workspaceId) })
+        .activate({ lanes })
         .then((result) => (result.ok ? null : refuseCortana(result)))
     },
     cortana_add_on_deactivate: () =>

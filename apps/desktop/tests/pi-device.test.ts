@@ -1054,7 +1054,11 @@ describe('Pi device manager', () => {
     let token = 'lane-a'
     const { instance, hostInputs, stopped, state } = manager({
       localWorkspaceId: () => localWorkspace,
-      cortanaLane: () => ({ contextEndpoint: 'http://127.0.0.1:4567/context', agentToken: token }),
+      // The add-on maps only WORKSPACE on this machine.
+      cortanaLane: (workspaceId) =>
+        workspaceId === WORKSPACE
+          ? { contextEndpoint: 'http://127.0.0.1:4567/context', agentToken: token }
+          : undefined,
       fetchImpl: (async () => {
         throw new TypeError('offline')
       }) as typeof fetch,
@@ -1075,6 +1079,10 @@ describe('Pi device manager', () => {
       state.session = undefined
       await instance.reconcile()
       expect(hostInputs[3]!.cortana).toBeUndefined()
+      // With no account, the machine's own mapped workspace still gets its Cortana lane.
+      localWorkspace = WORKSPACE
+      await instance.reconcile()
+      expect(hostInputs.at(-1)!.cortana?.agentToken).toBe('lane-b')
     } finally {
       instance.stop()
     }

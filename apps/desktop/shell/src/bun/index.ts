@@ -410,6 +410,7 @@ const baseInvoke = createCommandSurface(DATA_DIR, {
   onChatPresentation: (candidate) => presentedRuntimeSession.set(candidate),
   memory: memoryStore,
   authorizedWorkspaceId: () => identity.currentScope().workspaceId,
+  authorizedAccountId: () => identity.currentScope().accountId,
   assertWorkspaceActive: (workspaceId) => {
     if (workspaceCleanup?.isPaused({ ...identity.currentScope(), workspaceId }))
       throw new Error('workspace_cleanup_pending')

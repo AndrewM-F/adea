@@ -27,6 +27,7 @@ afterEach(() => {
 })
 
 const RELEASE = { tag: 'v1.2.3', version: '1.2.3', requestedPermissions: ['context-read'] }
+const MAPPING = { projectId: null, suggestedProjectId: 'adea-1a2b3c4d' }
 
 describe('desktop Cortana add-on bridge', () => {
   test('sends each lifecycle step to its shell command with exact arguments', async () => {
@@ -35,11 +36,13 @@ describe('desktop Cortana add-on bridge', () => {
         ? { active: false, availability: 'not_installed', releaseKeyPublished: false }
         : cmd === 'cortana_add_on_review'
           ? RELEASE
-          : cmd === 'desktop_folder_pick'
-            ? { paths: ['/Users/me/Backups'] }
-            : cmd === 'cortana_add_on_uninstall'
-              ? { exportedTo: null, residue: [] }
-              : null
+          : cmd === 'cortana_add_on_mapping'
+            ? MAPPING
+            : cmd === 'desktop_folder_pick'
+              ? { paths: ['/Users/me/Backups'] }
+              : cmd === 'cortana_add_on_uninstall'
+                ? { exportedTo: null, residue: [] }
+                : null
     )
     expect(await desktopCortanaAddOn.state()).toEqual({
       availability: 'not_installed',
@@ -47,13 +50,8 @@ describe('desktop Cortana add-on bridge', () => {
     })
     expect(await desktopCortanaAddOn.review()).toEqual(RELEASE)
     await desktopCortanaAddOn.install(RELEASE, ['context-read'])
-    const lane = {
-      workspaceId: 'ws-1',
-      projectId: 'proj-1',
-      scopeDigest: `sha256:${'a'.repeat(64)}`,
-      approvedBy: 'owner-1',
-    }
-    await desktopCortanaAddOn.activate([lane])
+    expect(await desktopCortanaAddOn.mapping()).toEqual(MAPPING)
+    await desktopCortanaAddOn.activate('work-notes')
     await desktopCortanaAddOn.deactivate()
     expect(await desktopCortanaAddOn.pickExportFolder()).toBe('/Users/me/Backups')
     await desktopCortanaAddOn.uninstall('/Users/me/Backups')
@@ -65,7 +63,9 @@ describe('desktop Cortana add-on bridge', () => {
         cmd: 'cortana_add_on_install',
         args: { tag: 'v1.2.3', approvedPermissions: ['context-read'] },
       },
-      { cmd: 'cortana_add_on_activate', args: { lanes: [lane] } },
+      { cmd: 'cortana_add_on_mapping' },
+      // Only the project crosses the bridge; the shell derives the rest of the binding.
+      { cmd: 'cortana_add_on_activate', args: { projectId: 'work-notes' } },
       { cmd: 'cortana_add_on_deactivate' },
       { cmd: 'desktop_folder_pick' },
       {

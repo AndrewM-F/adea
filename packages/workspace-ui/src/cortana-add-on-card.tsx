@@ -1,12 +1,16 @@
 import { ActionButton } from '@adea-ai/ui/components/composites/action-button'
 import { Brain, Download } from 'lucide-solid'
 import { Button } from '@adea-ai/ui/components/ui/button'
+import { Input } from '@adea-ai/ui/components/ui/input'
+import { Label } from '@adea-ai/ui/components/ui/label'
 import { Text } from '@adea-ai/ui/components/ui/typography'
 import { createSignal, For, Match, onMount, Show, Switch } from 'solid-js'
 
 import {
   addOnPermissionCopy,
+  CORTANA_PROJECT_ID,
   type CortanaAddOnLibraryService,
+  type CortanaAddOnMapping,
   type CortanaAddOnLibraryState,
   type CortanaAddOnRelease,
 } from './cortana-add-on'
@@ -34,6 +38,13 @@ function cortanaAddOnFailureCopy(code: string): string {
       return "The download didn't match the signed release. Nothing was installed."
     case 'export_failed':
       return "Cortana's memory couldn't be exported. Nothing was removed."
+    case 'lane_invalid':
+      return "That project name can't be used. Use letters, numbers, dots, dashes or underscores."
+    case 'integrity_failure':
+    case 'corrupt':
+      return "Cortana's files on this computer don't match the signed release. Uninstall and install it again."
+    case 'start_failed':
+      return "Cortana didn't start. Nothing changed. Try again."
     default:
       return 'That did not work. Nothing changed. Try again.'
   }
@@ -51,8 +62,8 @@ const STATUS: Record<CortanaAddOnLibraryState['availability'], string> = {
 
 /**
  * Cortana's App Library entry. Cortana is an add-on with no view of its own: the owner installs
- * it after reading what it asks to do, activates it once each workspace is mapped to a Cortana
- * project, and can save its memory to a folder before uninstalling.
+ * it after reading what it asks to do, maps this workspace to a Cortana project to activate it,
+ * and can save its memory to a folder before uninstalling.
  */
 export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService }) {
   const [state, setState] = createSignal<CortanaAddOnLibraryState>()
@@ -65,10 +76,25 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
   const [failure, setFailure] = createSignal<string>()
   const [notice, setNotice] = createSignal<string>()
 
+  /** This workspace's mapping, and the project the owner is typing for it. */
+  const [mapping, setMapping] = createSignal<CortanaAddOnMapping>()
+  const [project, setProject] = createSignal('')
+  const [projectEdited, setProjectEdited] = createSignal(false)
+
   async function refresh() {
     try {
-      setState(await props.service.state())
+      const next = await props.service.state()
+      setState(next)
       setUnreadable(false)
+      if (next.availability === 'not_installed') {
+        setMapping(undefined)
+        setProjectEdited(false)
+        setProject('')
+      } else {
+        const mapped = await props.service.mapping()
+        setMapping(mapped)
+        if (!projectEdited()) setProject(mapped.projectId ?? mapped.suggestedProjectId)
+      }
     } catch {
       setUnreadable(true)
     }
@@ -90,7 +116,7 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
     }
   }
 
-  const lanes = () => props.service.lanes?.()
+  const projectValid = () => CORTANA_PROJECT_ID.test(project())
   const availability = () => state()?.availability
   const installed = () => availability() !== undefined && availability() !== 'not_installed'
 
@@ -117,6 +143,12 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
           ? `Cortana was removed. Its memory is saved in ${removed.exportedTo}.`
           : 'Cortana was removed.'
       )
+    })
+
+  const activate = () =>
+    run(async () => {
+      await props.service.activate(project())
+      setProjectEdited(false)
     })
 
   const installLabel = () =>
@@ -274,30 +306,65 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
         </Match>
         <Match when={installed()}>
           <div class="flex flex-col gap-2">
-            <Show when={availability() !== 'active' && availability() !== 'corrupt' && !lanes()}>
-              <Text variant="caption">
-                Activate needs each workspace mapped to a Cortana project. That setup isn't
-                available yet.
-              </Text>
-            </Show>
-            <div class="flex flex-wrap gap-2">
-              <Show
-                when={availability() === 'active'}
-                fallback={
-                  <Show when={availability() !== 'corrupt'}>
-                    <Button
-                      size="sm"
-                      disabled={busy() || !lanes()?.length}
-                      onClick={() => {
-                        const ready = lanes()
-                        if (ready?.length) void run(() => props.service.activate(ready))
+            <Show
+              when={availability() === 'active'}
+              fallback={
+                <Show when={availability() !== 'corrupt'}>
+                  <form
+                    class="flex flex-col gap-2"
+                    data-step="mapping"
+                    onSubmit={(event) => {
+                      event.preventDefault()
+                      if (projectValid()) void activate()
+                    }}
+                  >
+                    <Label for="cortana-add-on-project">Cortana project for this workspace</Label>
+                    <Input
+                      id="cortana-add-on-project"
+                      name="project"
+                      class="max-w-sm"
+                      required
+                      maxLength={200}
+                      autocomplete="off"
+                      spellcheck={false}
+                      disabled={busy()}
+                      aria-invalid={!projectValid() || undefined}
+                      aria-describedby="cortana-add-on-project-help"
+                      value={project()}
+                      onInput={(event) => {
+                        setProjectEdited(true)
+                        setProject(event.currentTarget.value.trim())
                       }}
-                    >
-                      Activate
-                    </Button>
-                  </Show>
-                }
-              >
+                    />
+                    <Text variant="caption" id="cortana-add-on-project-help">
+                      Agents in this workspace read context from this project and save only the
+                      memories you approve to it. Nothing leaves this computer.
+                    </Text>
+                    <div class="flex flex-wrap gap-2">
+                      <Button size="sm" type="submit" disabled={busy() || !projectValid()}>
+                        Activate
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy()}
+                        onClick={() => setRemoval({ folder: null })}
+                      >
+                        Uninstall
+                      </Button>
+                    </div>
+                  </form>
+                </Show>
+              }
+            >
+              <Show when={mapping()?.projectId}>
+                {(mapped) => (
+                  <Text variant="caption" data-mapped-project={mapped()}>
+                    This workspace uses the Cortana project <Text variant="code">{mapped()}</Text>.
+                  </Text>
+                )}
+              </Show>
+              <div class="flex flex-wrap gap-2">
                 <Button
                   size="sm"
                   variant="outline"
@@ -306,16 +373,28 @@ export function CortanaAddOnCard(props: { service: CortanaAddOnLibraryService })
                 >
                   Deactivate
                 </Button>
-              </Show>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy()}
-                onClick={() => setRemoval({ folder: null })}
-              >
-                Uninstall
-              </Button>
-            </div>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy()}
+                  onClick={() => setRemoval({ folder: null })}
+                >
+                  Uninstall
+                </Button>
+              </div>
+            </Show>
+            <Show when={availability() === 'corrupt'}>
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy()}
+                  onClick={() => setRemoval({ folder: null })}
+                >
+                  Uninstall
+                </Button>
+              </div>
+            </Show>
           </div>
         </Match>
       </Switch>

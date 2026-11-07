@@ -312,29 +312,35 @@ export type CortanaAddOnRelease = Readonly<{
   requestedPermissions: readonly string[]
 }>
 
-/** One workspace mapped to a Cortana project, with the scope digest its control plane sends. */
-export type CortanaAddOnLane = Readonly<{
-  workspaceId: string
-  projectId: string
-  scopeDigest: string
-  approvedBy: string
+/**
+ * This workspace's Cortana project on this machine. `projectId` is null until the owner maps it;
+ * `suggestedProjectId` is the project a new mapping starts from.
+ */
+export type CortanaAddOnMapping = Readonly<{
+  projectId: string | null
+  suggestedProjectId: string
 }>
+
+/** The ids Cortana accepts for a project: letters, digits, `.`, `_`, `:` and `-`, up to 200. */
+export const CORTANA_PROJECT_ID = /^[A-Za-z0-9._:-]{1,200}$/
 
 /**
  * The App Library's link to the desktop host's add-on lifecycle. Install takes the release the
- * owner reviewed and the permissions they approved; uninstall exports Cortana's memory to the
+ * owner reviewed and the permissions they approved; activate takes the Cortana project the owner
+ * mapped this workspace to; uninstall exports Cortana's memory to the
  * folder they picked first, when they picked one.
  */
 export type CortanaAddOnLibraryService = Readonly<{
   state(): Promise<CortanaAddOnLibraryState>
   review(): Promise<CortanaAddOnRelease>
   install(release: CortanaAddOnRelease, approvedPermissions: readonly string[]): Promise<void>
+  /** This workspace's mapping on this machine. */
+  mapping(): Promise<CortanaAddOnMapping>
   /**
-   * This workspace's lanes. Absent until the control plane supplies each workspace's Cortana
-   * project and scope digest; activation stays unavailable until then.
+   * Maps this workspace to the Cortana project the owner chose and activates the add-on. The
+   * desktop host derives the rest of the binding (scope digest, approving principal) itself.
    */
-  lanes?: () => readonly CortanaAddOnLane[] | undefined
-  activate(lanes: readonly CortanaAddOnLane[]): Promise<void>
+  activate(projectId: string): Promise<void>
   deactivate(): Promise<void>
   pickExportFolder(): Promise<string | null>
   uninstall(exportFolder: string | null): Promise<Readonly<{ exportedTo: string | null }>>

@@ -95,8 +95,17 @@ holds accounts, configuration, and relay brokering only.
   is not listed or whose size or SHA-256 differs, and removes the temp files afterwards. The
   entry shows the manifest's permissions before install, and uninstall offers the memory
   export to a folder the owner picks before anything is removed. While the release key is
-  unpublished, the entry says so and install fails closed as `untrusted_key`. Activate stays
-  disabled until each workspace's Cortana project and scope digest come from the control-plane
-  consumer.
+  unpublished, the entry says so and install fails closed as `untrusted_key`.
+- Activating maps the window's workspace to a Cortana project the owner names (prefilled
+  with `adea-<workspace>`; Cortana's opaque-id rules). Only the project id crosses the
+  bridge (`cortana_add_on_activate { projectId }`): the shell binds it to the workspace its
+  own identity authorizes, derives the consumer scope digest (`sha256:` over the sorted-key
+  JSON of consumer, workspace, project and ACL) and records the local account at the
+  machine (`adea-owner-<accountId>`) as the approving principal, so a window can neither
+  bind another workspace nor present a scope of its own. The same digest goes to Cortana's
+  `state/lane.json` and to the Pi host. Other workspaces already mapped on the machine keep
+  their lanes; mappings survive deactivate (`cortana_add_on_mapping` reads them back) and go
+  with uninstall. No account is needed: the device-local Pi host gets the lane of the
+  machine's own workspace, signed in or not.
 - The certification lanes that moved out of #130 run in the Cortana
   repository (`tests/addon_certification.rs`), not in Adea's gates.

@@ -6,6 +6,7 @@
 import type {
   CortanaAddOnLibraryService,
   CortanaAddOnLibraryState,
+  CortanaAddOnMapping,
   CortanaAddOnRelease,
 } from '@adea-ai/workspace-ui/cortana-add-on'
 import { invoke, pickDesktopFolder } from './desktop-bridge'
@@ -26,8 +27,10 @@ export const desktopCortanaAddOn: CortanaAddOnLibraryService = Object.freeze({
   install: async (release: CortanaAddOnRelease, approvedPermissions: readonly string[]) => {
     await invoke('cortana_add_on_install', { tag: release.tag, approvedPermissions })
   },
-  activate: async (lanes) => {
-    await invoke('cortana_add_on_activate', { lanes })
+  mapping: () => invoke<CortanaAddOnMapping>('cortana_add_on_mapping'),
+  // Only the project crosses the bridge: the shell binds it to this window's workspace.
+  activate: async (projectId: string) => {
+    await invoke('cortana_add_on_activate', { projectId })
   },
   deactivate: async () => {
     await invoke('cortana_add_on_deactivate')

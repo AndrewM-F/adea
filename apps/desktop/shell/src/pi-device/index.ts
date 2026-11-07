@@ -249,7 +249,12 @@ export function createPiDeviceManager(
       session && workspaceId && UUID.test(workspaceId)
         ? options.cortanaLane?.(workspaceId)
         : undefined
-    const localCortana = localWorkspaceId === workspaceId ? cortana : undefined
+    // The device-local host serves this machine's own workspace with no account, so its Cortana
+    // lane follows that workspace, signed in or not.
+    const localCortana =
+      localWorkspaceId && UUID.test(localWorkspaceId)
+        ? options.cortanaLane?.(localWorkspaceId)
+        : undefined
     const scope = [session?.sessionId, session?.credential, workspaceId, localWorkspaceId]
     const key = JSON.stringify([...scope, cortana?.contextEndpoint, cortana?.agentToken])
     const localKey = JSON.stringify([

@@ -25,7 +25,11 @@ import {
   CORTANA_RELEASE_KEYS,
 } from '../shell/src/cortana-add-on/artifact'
 import { cortanaAddOnAssetNames, withCortanaRelease } from '../shell/src/cortana-add-on/download'
-import { createCortanaAddOnHost, type CortanaWorkspaceLane } from '../shell/src/cortana-add-on/host'
+import {
+  cortanaScopeDigest,
+  createCortanaAddOnHost,
+  type CortanaWorkspaceLane,
+} from '../shell/src/cortana-add-on/host'
 import type { ComponentCommand } from '../shell/src/supervision/process-adapter'
 import { createCommandSurface } from '../shell/src/commands'
 import { piHostEnvironment, piHostSecrets, startPiHost } from '../shell/src/pi-device/host'
@@ -132,6 +136,7 @@ function fakeAdapter() {
   }
 }
 
+const ACCOUNT = '11111111-1111-4111-8111-111111111111'
 const LANE: CortanaWorkspaceLane = {
   workspaceId: 'ws-1',
   projectId: 'proj-1',
@@ -1023,13 +1028,15 @@ describe('the App Library commands', () => {
     dataDir: string,
     cortana: ReturnType<typeof createCortanaAddOnHost>,
     objects: Record<string, string | Buffer>,
-    workspace: () => string | undefined = () => 'ws-1'
+    workspace: () => string | undefined = () => 'ws-1',
+    account: () => string | undefined = () => ACCOUNT
   ) {
     const tempDir = tempRoot()
     const invoke = createCommandSurface(dataDir, {
       cortana,
       cortanaFeed: { fetch: fakeFeed(objects).fetchImpl, tempDir, platform: 'macos-arm64' },
       authorizedWorkspaceId: workspace,
+      authorizedAccountId: account,
     })
     return { invoke, tempDir }
   }
@@ -1066,19 +1073,35 @@ describe('the App Library commands', () => {
     expect(cortana.availability()).toBe('installed')
     expect(readdirSync(tempDir)).toEqual([])
 
-    // A window activates only its own workspace's lane.
-    expect(
-      await invoke('cortana_add_on_activate', { lanes: [{ ...LANE, workspaceId: 'ws-2' }] })
-    ).toEqual({ ok: false, error: 'lane_workspace_unauthorized' })
-    expect(await invoke('cortana_add_on_activate', { lanes: [{ ...LANE, projectId: 7 }] })).toEqual(
-      {
+    // A window names only a project; the shell binds it to its own workspace and account.
+    expect(await invoke('cortana_add_on_mapping')).toEqual({
+      ok: true,
+      value: { projectId: null, suggestedProjectId: 'adea-ws1' },
+    })
+    for (const projectId of [7, '', 'my notes', '../escape', 'x'.repeat(201)])
+      expect(await invoke('cortana_add_on_activate', { projectId })).toEqual({
         ok: false,
         error: 'lane_invalid',
-      }
-    )
-    expect(await invoke('cortana_add_on_activate', { lanes: [LANE] })).toEqual({
+      })
+    expect(cortana.availability()).toBe('installed')
+    expect(
+      await invoke('cortana_add_on_activate', {
+        projectId: 'work-notes',
+        lanes: [{ ...LANE, workspaceId: 'ws-2' }],
+        scopeDigest: `sha256:${'b'.repeat(64)}`,
+      })
+    ).toEqual({ ok: true, value: null })
+    expect(cortana.mappedLanes()).toEqual([
+      {
+        workspaceId: 'ws-1',
+        projectId: 'work-notes',
+        scopeDigest: cortanaScopeDigest('ws-1', 'work-notes'),
+        approvedBy: `adea-owner-${ACCOUNT}`,
+      },
+    ])
+    expect(await invoke('cortana_add_on_mapping')).toEqual({
       ok: true,
-      value: null,
+      value: { projectId: 'work-notes', suggestedProjectId: 'adea-ws1' },
     })
     expect((await invoke('cortana_add_on_state')).value).toMatchObject({
       active: true,
@@ -1086,6 +1109,10 @@ describe('the App Library commands', () => {
     })
     expect(await invoke('cortana_add_on_deactivate')).toEqual({ ok: true, value: null })
     expect(cortana.availability()).toBe('disabled')
+    // The mapping outlives deactivate, so the owner reactivates on the same project.
+    expect((await invoke('cortana_add_on_mapping')).value).toMatchObject({
+      projectId: 'work-notes',
+    })
 
     expect(
       await invoke('cortana_add_on_uninstall', {
@@ -1136,6 +1163,59 @@ describe('the App Library commands', () => {
     expect(existsSync(join(dataDir, 'addons'))).toBe(false)
   })
 
+  test("activating one workspace keeps the machine's other mappings", async () => {
+    const release = fakeRelease()
+    const dataDir = tempRoot()
+    const { host: cortana } = host(dataDir, release.key)
+    let workspace = 'ws-1'
+    const { invoke } = surface(dataDir, cortana, publishedRelease(release).objects, () => workspace)
+    await invoke('cortana_add_on_install', { tag: 'v1.2.3', approvedPermissions: ALL_PERMISSIONS })
+    expect(await invoke('cortana_add_on_activate', { projectId: 'notes' })).toEqual({
+      ok: true,
+      value: null,
+    })
+    workspace = 'ws-2'
+    expect(await invoke('cortana_add_on_activate', { projectId: 'work' })).toEqual({
+      ok: true,
+      value: null,
+    })
+    expect(cortana.mappedLanes().map((lane) => [lane.workspaceId, lane.projectId])).toEqual([
+      ['ws-1', 'notes'],
+      ['ws-2', 'work'],
+    ])
+    // Remapping a workspace replaces only its own lane.
+    expect(await invoke('cortana_add_on_activate', { projectId: 'work-2' })).toEqual({
+      ok: true,
+      value: null,
+    })
+    expect(cortana.mappedLanes().map((lane) => [lane.workspaceId, lane.projectId])).toEqual([
+      ['ws-1', 'notes'],
+      ['ws-2', 'work-2'],
+    ])
+    expect(cortana.access('ws-1')?.projectId).toBe('notes')
+    expect(cortana.access('ws-2')?.scopeDigest).toBe(cortanaScopeDigest('ws-2', 'work-2'))
+    await cortana.deactivate()
+  })
+
+  test('with no local account at the machine, nothing is mapped', async () => {
+    const release = fakeRelease()
+    const dataDir = tempRoot()
+    const { host: cortana } = host(dataDir, release.key)
+    const { invoke } = surface(
+      dataDir,
+      cortana,
+      publishedRelease(release).objects,
+      () => 'ws-1',
+      () => undefined
+    )
+    await invoke('cortana_add_on_install', { tag: 'v1.2.3', approvedPermissions: ALL_PERMISSIONS })
+    expect(await invoke('cortana_add_on_activate', { projectId: 'notes' })).toEqual({
+      ok: false,
+      error: 'lane_invalid',
+    })
+    expect(cortana.availability()).toBe('installed')
+  })
+
   test('a download refusal reaches the window by name; no workspace, no command', async () => {
     const release = fakeRelease()
     const dataDir = tempRoot()
@@ -1156,6 +1236,7 @@ describe('the App Library commands', () => {
     for (const command of [
       'cortana_add_on_review',
       'cortana_add_on_install',
+      'cortana_add_on_mapping',
       'cortana_add_on_activate',
       'cortana_add_on_deactivate',
       'cortana_add_on_uninstall',

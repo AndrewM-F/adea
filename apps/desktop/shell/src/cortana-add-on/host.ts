@@ -229,6 +229,47 @@ function mappingId(lane: CortanaWorkspaceLane): string {
   return `map_${digest.slice(0, 24)}`
 }
 
+/**
+ * The consumer scope digest for one workspace mapping: `sha256:` over the sorted-key JSON of the
+ * consumer, the workspace, the Cortana project and the mapping's ACL. The shell computes it and
+ * hands the same value to Cortana (state/lane.json) and to the Pi host, so the renderer can never
+ * name a scope of its own.
+ */
+export function cortanaScopeDigest(workspaceId: string, projectId: string): string {
+  const digest = createHash('sha256')
+    .update(
+      JSON.stringify({
+        acl: [projectId],
+        consumer_id: CONSUMER_ID,
+        cortana_project_id: projectId,
+        external_workspace_id: workspaceId,
+      })
+    )
+    .digest('hex')
+  return `sha256:${digest}`
+}
+
+/** True when `value` is an id Cortana accepts for a project (`validate_opaque_id`). */
+export function isCortanaProjectId(value: unknown): value is string {
+  return typeof value === 'string' && OPAQUE_ID.test(value)
+}
+
+/**
+ * The lane the owner approves when they map a workspace to a Cortana project on this machine. The
+ * approving principal is the local account at this machine; the scope digest is derived, never
+ * supplied.
+ */
+export function cortanaWorkspaceLane(
+  input: Readonly<{ workspaceId: string; projectId: string; accountId: string }>
+): CortanaWorkspaceLane {
+  return {
+    workspaceId: input.workspaceId,
+    projectId: input.projectId,
+    scopeDigest: cortanaScopeDigest(input.workspaceId, input.projectId),
+    approvedBy: `adea-owner-${input.accountId}`,
+  }
+}
+
 function agentPrincipal(workspaceId: string) {
   return `adea-agent-${workspaceId}`
 }
@@ -793,6 +834,9 @@ export function createCortanaAddOnHost(
     review,
     install,
     activate,
+    /** Every workspace mapping the last activation provisioned; kept across deactivate. */
+    mappedLanes: (): readonly CortanaWorkspaceLane[] =>
+      availability() === 'not_installed' ? [] : (provisionedLanes() ?? []),
     resume,
     deactivate,
     uninstall,

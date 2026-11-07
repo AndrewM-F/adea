@@ -10,7 +10,6 @@ const { addOnPermissionCopy } = await import('../../src/cortana-add-on')
 const { defaultRailPreferences } = await import('../../src/rail-preferences')
 type Service = import('../../src/cortana-add-on').CortanaAddOnLibraryService
 type State = import('../../src/cortana-add-on').CortanaAddOnLibraryState
-type Lane = import('../../src/cortana-add-on').CortanaAddOnLane
 
 let dispose: (() => void) | undefined
 afterEach(() => {
@@ -41,16 +40,11 @@ const PERMISSIONS = [
   'connector-egress',
 ]
 const RELEASE = { tag: 'v1.2.3', version: '1.2.3', requestedPermissions: PERMISSIONS }
-const LANE: Lane = {
-  workspaceId: 'ws-1',
-  projectId: 'proj-1',
-  scopeDigest: `sha256:${'a'.repeat(64)}`,
-  approvedBy: 'owner-1',
-}
 
 /** A fake host: each call is recorded, and install, activate and uninstall move its state. */
 function fakeService(initial: State, overrides: Partial<Service> = {}) {
   let state = initial
+  let mapped: string | null = null
   const calls: unknown[][] = []
   const service: Service = {
     state: async () => state,
@@ -59,8 +53,10 @@ function fakeService(initial: State, overrides: Partial<Service> = {}) {
       calls.push(['install', release.tag, approved])
       state = { ...state, availability: 'installed' }
     },
-    activate: async (lanes) => {
-      calls.push(['activate', lanes])
+    mapping: async () => ({ projectId: mapped, suggestedProjectId: 'adea-1a2b3c4d' }),
+    activate: async (projectId) => {
+      calls.push(['activate', projectId])
+      mapped = projectId
       state = { ...state, availability: 'active' }
     },
     deactivate: async () => {
@@ -143,27 +139,70 @@ test('a refused release is explained, and nothing is installed', async () => {
   }
 })
 
-test('Activate stays off until lanes exist, then activates them; Deactivate turns it off', async () => {
-  const waiting = fakeService({ availability: 'installed', releaseKeyPublished: true })
-  await mount(waiting.service)
-  expect(text()).toContain('Activate needs each workspace mapped to a Cortana project.')
-  expect(button('Activate')?.disabled).toBe(true)
-  dispose?.()
-  document.body.innerHTML = ''
+const projectInput = () => document.querySelector<HTMLInputElement>('#cortana-add-on-project')
+const typeProject = (value: string) => {
+  const input = projectInput()!
+  input.value = value
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+}
 
-  const ready = fakeService(
-    { availability: 'installed', releaseKeyPublished: true },
-    { lanes: () => [LANE] }
-  )
-  await mount(ready.service)
-  expect(text()).not.toContain('Activate needs')
+test('Activate maps this workspace to the Cortana project the owner names', async () => {
+  const { service, calls } = fakeService({ availability: 'installed', releaseKeyPublished: true })
+  await mount(service)
+  expect(text()).toContain('Cortana project for this workspace')
+  expect(projectInput()?.value).toBe('adea-1a2b3c4d')
+  expect(button('Activate')?.disabled).toBe(false)
+
+  // Only ids Cortana accepts can be submitted.
+  typeProject('my notes/work')
+  await settle()
+  expect(projectInput()?.getAttribute('aria-invalid')).toBe('true')
+  expect(button('Activate')?.disabled).toBe(true)
+
+  typeProject('work-notes')
+  await settle()
   button('Activate')!.click()
   await settle()
+  expect(calls).toEqual([['activate', 'work-notes']])
   expect(text()).toContain('Active')
+  expect(document.querySelector('[data-mapped-project]')?.textContent).toBe(
+    'This workspace uses the Cortana project work-notes.'
+  )
+  expect(projectInput()).toBeNull()
+})
+
+test('Deactivate keeps the mapping, so Activate starts from the same project', async () => {
+  const { service, calls } = fakeService({ availability: 'installed', releaseKeyPublished: true })
+  await mount(service)
+  typeProject('work-notes')
+  await settle()
+  button('Activate')!.click()
+  await settle()
   button('Deactivate')!.click()
   await settle()
-  expect(ready.calls).toEqual([['activate', [LANE]], ['deactivate']])
   expect(text()).toContain('Turned off')
+  expect(projectInput()?.value).toBe('work-notes')
+  button('Activate')!.click()
+  await settle()
+  expect(calls).toEqual([['activate', 'work-notes'], ['deactivate'], ['activate', 'work-notes']])
+})
+
+test('a refused activation is explained and leaves the add-on as it was', async () => {
+  const { service } = fakeService(
+    { availability: 'installed', releaseKeyPublished: true },
+    {
+      activate: async () => {
+        throw new Error('start_failed')
+      },
+    }
+  )
+  await mount(service)
+  button('Activate')!.click()
+  await settle()
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "Cortana didn't start. Nothing changed. Try again."
+  )
+  expect(text()).toContain('Installed')
 })
 
 test('Uninstall offers the memory export first, into the folder the owner picks', async () => {
