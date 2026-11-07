@@ -66,12 +66,11 @@ inside the same transaction that writes the roster. A body that carries `audienc
 - Switching account or workspace clears drafts. 401, 403, 404 and revoked access in the manage dialog end in the
   uniform "unavailable" message and hide the group's title, roster, choices and draft. `group_grant_rejected` keeps the form and shows the per-identity reasons.
 
-## Not covered (backend gaps)
+## Backend routes
 
-- A tenant-authorized list of Agents from other workspaces. The server accepts a qualified Agent from another
-  workspace when the acting principal is an owner or admin there, but the dialogs can only offer the Agents the
-  host already lists, and a roster member whose Agent workspace is unknown to the screen cannot be retained from
-  it (the save is blocked with a message instead of guessing a workspace).
-- A read model for each member's standing (grant state, join point), so "joined at" and "access ends" cannot be shown.
-- HTTP routes to revoke grants or share earlier history or summaries.
-- Cross-device private-history sync (#193) stays deferred.
+Standing (joined at, access ends), revoke, share earlier history or summaries, and the tenant-authorized list of
+foreign Agents are served by the routes in [group-authorization-contract.md](group-authorization-contract.md).
+The dialogs do not call them yet; until they do, they keep offering only the Agents the host already lists, and a
+roster member whose Agent workspace is unknown to the screen cannot be retained from it.
+
+Cross-device private-history sync (#193) stays deferred.

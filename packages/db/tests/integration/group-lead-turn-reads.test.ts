@@ -11,6 +11,7 @@ import {
   postGroupChannelMessage,
   revokeGroupGrant,
   setGroupChannelParticipantsWithGrants,
+  shareGroupHistory,
 } from '../../src/group-channels'
 import { createTemporaryUserSession } from '../../src/identity'
 import { readLeadTurnRollbackState } from '../../src/lead-turn-rollback'
@@ -358,6 +359,67 @@ describe.skipIf(!connectionUrl)('group lead-turn reads (#1825)', () => {
       ).toEqual([after.intentId])
     }
   )
+
+  T('a share from before a remove-and-readmit does not reopen earlier turns (#1178)', async () => {
+    const f = await fixture()
+    const latecomer = await user('readmitted')
+    await f.join(latecomer)
+    await expectRefused(f, latecomer, f.first)
+    await shareGroupHistory(db(), f.workspace.id, f.channelId, f.owner, {
+      expiresAt: null,
+      grantId: 'grs_late_history',
+      groupId: f.channelId,
+      issuedAt: ISSUED,
+      participant: latecomer,
+      revision: 1,
+      revokedAt: null,
+      scope: 'earlier_history',
+    })
+    // The share opens the earlier turn while this admission lasts.
+    await expectReads(f, latecomer, f.first)
+
+    const roster = async (audienceGrants: ReturnType<typeof audience>[], now: string) => {
+      const [channel] = await db()
+        .select({ version: schema.channels.version })
+        .from(schema.channels)
+        .where(eq(schema.channels.id, f.channelId))
+      const [lead] = await db()
+        .select()
+        .from(schema.groupEnlistmentGrants)
+        .where(eq(schema.groupEnlistmentGrants.channelId, f.channelId))
+      await setGroupChannelParticipantsWithGrants(db(), f.workspace.id, f.channelId, f.owner, {
+        candidates: groupCreationCandidatesFromGrants(f.workspace.id, {
+          audienceGrants,
+          enlistmentGrants: [
+            {
+              agent: { agentId: lead!.agentId!, workspaceId: f.workspace.id },
+              expiresAt: null,
+              grantId: lead!.grantId,
+              groupId: f.channelId,
+              issuedAt: lead!.issuedAt,
+              revision: lead!.revision,
+              revokedAt: null,
+            },
+          ],
+        }),
+        expectedVersion: channel!.version,
+        now,
+      })
+    }
+    const kept = [
+      audience(f.channelId, f.owner, 'gra_owner'),
+      audience(f.channelId, f.member, 'gra_member'),
+    ]
+    // Removed, then readmitted with a fresh revision issued later.
+    await roster(kept, NOW)
+    await roster(
+      [...kept, { ...audience(f.channelId, latecomer, 'gra_late'), issuedAt: LATER, revision: 2 }],
+      LATER
+    )
+    // The old share belonged to the earlier admission: the earlier turn reads as missing again.
+    await expectRefused(f, latecomer, f.first)
+    await expectReads(f, f.member, f.first)
+  })
 
   T('an archived group refuses every read, for its members too', async () => {
     const f = await fixture()

@@ -18,8 +18,8 @@ import type { UserPrincipalRef } from '@adea-ai/types'
  *   grant identity and revision, the issue and revocation instants, the sharing grants that unlock
  *   earlier history and every conversation content stay behind the database boundary.
  *
- * The route that will serve this read is out of scope here: the route composes the canonical read
- * into this surface and maps the refusal to the shared unavailable response.
+ * The `standing` channel route composes the canonical read into this surface and maps the refusal
+ * to the shared unavailable response.
  *
  * The surface holds no database handle of its own — the canonical read is injected — so it is
  * composed by a server route and stays importable from an ordinary test lane.

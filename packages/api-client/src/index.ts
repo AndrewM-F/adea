@@ -680,6 +680,37 @@ export type ApiGroupSelection = Readonly<{
   humans: readonly string[]
 }>
 
+/** One member's standing in a group (#1178). Carries no grant id, revision or content. */
+export type ApiGroupStandingMember = Readonly<{
+  /** When the member's access ends, or null when it does not expire. */
+  expiresAt: string | null
+  /** Whether the member may read and take turns right now. */
+  inForce: boolean
+  /** When the member joined. */
+  joinedAt: string
+  /** The first group sequence the member reads without an explicit share. */
+  joinedSequence: number
+  participant:
+    | Readonly<{ kind: 'user'; userId: string }>
+    | Readonly<{ agentId: string; kind: 'agent' }>
+  state: 'effective' | 'expired' | 'not_yet_issued' | 'revoked'
+}>
+
+export type ApiGroupStandingResponse = Readonly<{
+  standing: Readonly<{ channelId: string; members: readonly ApiGroupStandingMember[] }>
+}>
+
+/** Which earlier material a share unlocks. One scope never implies the other. */
+export type ApiGroupSharingScope = 'earlier_history' | 'earlier_summary'
+
+export type ApiGroupAgentCandidatesResponse = Readonly<{
+  candidates: readonly Readonly<{ agentId: string; name: string; workspaceId: string }>[]
+  /** Always false: a listing never enlists. Saving the group re-proves source authority. */
+  grantsEnlistment: false
+  /** `unavailable` means the read was refused or failed, never "no candidates". */
+  status: 'available' | 'unavailable'
+}>
+
 export type ApiGroupGrantRejection = Readonly<{
   participant?: ConversationParticipantRef
   reason: string
@@ -1971,6 +2002,72 @@ export class AgentHqApiClient {
         headers: { 'Content-Type': 'application/json', 'If-Match': String(expectedVersion) },
         method: 'POST',
       }
+    )
+  }
+
+  /** Read each member's standing in a group: grant state, join point and access end. */
+  async getGroupStanding(
+    workspaceId: string,
+    channelId: string
+  ): Promise<ApiGroupStandingResponse> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/standing`
+    )
+  }
+
+  /**
+   * Revoke a member's participation, or with `scope` one of their shares. Effective for the next
+   * read, turn and publication; jobs they own keep running and late results are held. Requires
+   * group-management authority. `revoked: false` means it was already revoked.
+   */
+  async revokeGroupGrant(
+    workspaceId: string,
+    channelId: string,
+    participant: ConversationParticipantRef,
+    scope?: ApiGroupSharingScope
+  ): Promise<{ revoked: boolean }> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/revocations`,
+      {
+        body: JSON.stringify(scope ? { participant, scope } : { participant }),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      }
+    )
+  }
+
+  /**
+   * Share earlier history or an earlier summary with one current member. `expiresInMs` is required:
+   * a window of 1 ms to one year, or null for no expiry. The server stamps every instant.
+   */
+  async shareGroupHistory(
+    workspaceId: string,
+    channelId: string,
+    share: Readonly<{
+      expiresInMs: number | null
+      participant: ConversationParticipantRef
+      scope: ApiGroupSharingScope
+    }>
+  ): Promise<{ shared: true }> {
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/shares`,
+      {
+        body: JSON.stringify(share),
+        headers: { 'Content-Type': 'application/json' },
+        method: 'POST',
+      }
+    )
+  }
+
+  /** List the foreign Agents this workspace's groups may consider, from the named source workspaces. */
+  async listGroupAgentCandidates(
+    workspaceId: string,
+    sourceWorkspaceIds: readonly string[]
+  ): Promise<ApiGroupAgentCandidatesResponse> {
+    const query = new URLSearchParams()
+    for (const id of sourceWorkspaceIds) query.append('sourceWorkspaceId', id)
+    return this.request(
+      `/v1/workspaces/${encodeURIComponent(workspaceId)}/group-agent-candidates?${query}`
     )
   }
 

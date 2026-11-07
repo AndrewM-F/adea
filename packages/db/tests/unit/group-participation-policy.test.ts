@@ -978,6 +978,49 @@ describe('join-point history policy', () => {
 })
 
 describe('explicit earlier-history sharing', () => {
+  test('a share issued before the current admission belongs to an earlier one and unlocks nothing', () => {
+    const readmitted = admission({
+      grant: { expiresAt: null, issuedAt: '2026-10-05T00:00:00.000Z', revokedAt: null },
+    })
+    const stale = [sharingGrant('earlier_history'), sharingGrant('earlier_summary')]
+    expect(
+      decideGroupHistoryRead({
+        admission: readmitted,
+        entry: { occurredAt: '2026-09-30T00:00:00.000Z', sequence: 10 },
+        groupId: GROUP,
+        now: NOW,
+        sharingGrants: stale,
+      })
+    ).toEqual({
+      action: 'deny',
+      participationState: 'effective',
+      reason: 'history_before_join_point',
+    })
+    expect(
+      decideGroupSummaryRead({
+        admission: readmitted,
+        fromSequence: 10,
+        groupId: GROUP,
+        now: NOW,
+        sharingGrants: stale,
+      })
+    ).toEqual({
+      action: 'deny',
+      participationState: 'effective',
+      reason: 'summary_before_join_point',
+    })
+    // The same share issued at or after the readmission applies.
+    expect(
+      decideGroupHistoryRead({
+        admission: readmitted,
+        entry: { occurredAt: '2026-09-30T00:00:00.000Z', sequence: 10 },
+        groupId: GROUP,
+        now: NOW,
+        sharingGrants: [sharingGrant('earlier_history', { issuedAt: '2026-10-05T00:00:00.000Z' })],
+      }).action
+    ).toBe('allow')
+  })
+
   test('an audience-aware grant unlocks earlier history for its reader', () => {
     const decision = decideGroupHistoryRead({
       admission: admission(),

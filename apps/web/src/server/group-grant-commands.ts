@@ -30,10 +30,9 @@
  *
  * The store operations are injected, and their types are taken from the
  * store's own exports, so this surface cannot drift from the behaviour it
- * wraps and it imports no database. Wiring the exported
- * `revokeGroupGrant` and `shareGroupHistory` into these commands, and the
- * route or lead surface that calls them, is the remaining integration gate and
- * is outside this packet.
+ * wraps and it imports no database. The `revocations` and `shares` channel
+ * routes compose these commands with the store and resolve the grant from the
+ * member they name (see docs/guides/group-authorization-contract.md).
  */
 import type {
   AgentHqDatabase,

@@ -357,6 +357,20 @@ export {
   type GroupStoreDatabase,
 } from './group-channels'
 export {
+  findGroupParticipationGrant,
+  findGroupSharingGrant,
+  sharingGrantIdFor,
+  type GroupGrantTarget,
+} from './group-grant-targets'
+export {
+  readGroupStanding as readGroupStandingModel,
+  type GroupStandingReadModel,
+} from './group-standing-read-model'
+export {
+  listGroupAgentCandidates as listAuthorizedGroupAgentCandidates,
+  type GroupAgentCandidate,
+} from './group-agent-candidates'
+export {
   AddressedTurnError,
   cancelAddressedTurn,
   causalIdForAddressedTurn,

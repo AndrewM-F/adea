@@ -69,7 +69,6 @@ const inCi = process.env.CI === 'true' || process.env.CI === '1'
 const provisioned = !!provisioningUrl || inCi
 const SCRATCH_PREFIX = 'rehearsal_1222r_'
 const OBSERVED_AT = '2026-01-05T00:00:00.000Z'
-const GRANT_ISSUED_AT = '2026-01-01T00:00:00.000Z'
 const GRANT_REVOKED_AT = '2026-02-01T00:00:00.000Z'
 
 function adminUrl(database: string): string {
@@ -753,7 +752,8 @@ describe.skipIf(!provisioned)(
         expiresAt: null,
         grantId: 'gra_share_member_fresh',
         groupId: channelId,
-        issuedAt: GRANT_ISSUED_AT,
+        // A share binds to the member's current admission, so it is issued after they joined.
+        issuedAt: now,
         participant: member,
         revision: 1,
         revokedAt: null,

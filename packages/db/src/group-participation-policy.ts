@@ -292,6 +292,14 @@ export function validateGroupCreation(input: GroupCreationInput): GroupCreationV
 
 function sharingGrantEffective(
   input: Readonly<{
+    /**
+     * When the reader's current admission grant was issued. A share issued
+     * before it belongs to an earlier admission and authorizes nothing now:
+     * a member who was removed and readmitted starts at a fresh frontier, and
+     * a share they held before must not reopen what was said while they were
+     * out.
+     */
+    admissionIssuedAt: string
     admissionParticipant: ConversationParticipantRef
     contextGroupId: string
     now: string
@@ -307,6 +315,7 @@ function sharingGrantEffective(
       // other grant: an empty id, an invalid revision or a grant issued for
       // another group authorizes nothing here and behaves as absent.
       grantIdentityRejection(grant, input.contextGroupId) === null &&
+      Date.parse(grant.issuedAt) >= Date.parse(input.admissionIssuedAt) &&
       evaluateGroupGrantWindow(grant, input.now) === 'effective'
   )
 }
@@ -339,6 +348,7 @@ export function decideGroupHistoryRead(input: GroupHistoryReadInput): GroupHisto
     return { action: 'allow', basis: 'within_join_point', participationState: state }
   if (
     sharingGrantEffective({
+      admissionIssuedAt: admission.grant.issuedAt,
       admissionParticipant: admission.participant,
       contextGroupId: input.groupId,
       now: input.now,
@@ -375,6 +385,7 @@ export function decideGroupSummaryRead(input: GroupSummaryReadInput): GroupSumma
     return { action: 'allow', basis: 'within_join_point', participationState: state }
   if (
     sharingGrantEffective({
+      admissionIssuedAt: admission.grant.issuedAt,
       admissionParticipant: admission.participant,
       contextGroupId: input.groupId,
       now: input.now,

@@ -19,9 +19,8 @@
  *   upstream detail, so a caller cannot distinguish "no authority" from "no
  *   candidates" by reading the response.
  *
- * Route integration is deliberately not part of this module: the product
- * wiring is serialized separately, and this read model is safe to use without
- * it.
+ * The `group-agent-candidates` workspace route composes this read model with
+ * the database listing.
  */
 import type { UserPrincipalRef } from '@adea-ai/types'
 
