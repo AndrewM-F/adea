@@ -9,13 +9,11 @@ import {
 import { applicationDatabase } from './database'
 import { guardDesktopWorkspaceRequest, withDesktopWorkspaceCors } from './desktop-workspace'
 import { readBoundedJsonBody } from './bounded-request-body'
+import { isUuidV1ToV8 } from './uuid-input'
 
 /** Opaque ids here are UUIDs. Local to keep the handler free of the principal import chain. */
 function isUuid(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
-  )
+  return isUuidV1ToV8(value)
 }
 
 /** A receipt body is a signed envelope plus a few short fields: 4 KiB is generous. */

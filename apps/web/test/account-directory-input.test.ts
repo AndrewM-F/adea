@@ -52,6 +52,7 @@ describe('account directory request boundary', () => {
     expect(parseAccountResourceId('10000000-0000-4000-8000-000000000001')).toBe(
       '10000000-0000-4000-8000-000000000001'
     )
+    expect(parseAccountResourceId('01890f3e-7c00-7abc-8def-0123456789ab')).toBeNull()
     expect(parseAccountResourceId('00000000-0000-0000-0000-000000000000')).toBeNull()
     expect(parseAccountResourceId('../../etc/passwd')).toBeNull()
     expect(parseAccountResourceId(undefined)).toBeNull()

@@ -17,6 +17,7 @@ import {
 
 import { applicationDatabase } from './database'
 import { guardDesktopWorkspaceRequest } from './desktop-workspace'
+import { isUuidV1ToV5 } from './uuid-input'
 import { authorizeWorkspace } from './workspace-authorization'
 import type { WorkspacePrincipalResolution } from './workspace-principal'
 import { resolveWorkspacePrincipal } from './workspace-principal'
@@ -26,10 +27,8 @@ import {
   workspaceUnavailableResponse,
 } from './workspace-response'
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-
 export function isUuid(value: unknown): value is string {
-  return typeof value === 'string' && UUID.test(value)
+  return isUuidV1ToV5(value)
 }
 
 function optionalUuid(value: unknown): value is string | null | undefined {

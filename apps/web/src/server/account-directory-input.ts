@@ -2,6 +2,8 @@
 // (M11.03). Pure on purpose: the server-only request module composes this,
 // and unit tests run it without a database the way `read-state-input` is run.
 
+import { isUuidV1ToV5 } from './uuid-input'
+
 export type AccountDirectoryPageQuery = Readonly<{
   after?: string
   includeArchived?: boolean
@@ -9,11 +11,9 @@ export type AccountDirectoryPageQuery = Readonly<{
   q?: string
 }>
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
-
 /** A stable account-scoped resource id; anything else never reaches a query. */
 export function parseAccountResourceId(value: string | undefined): string | null {
-  return typeof value === 'string' && UUID_PATTERN.test(value) ? value : null
+  return isUuidV1ToV5(value) ? value : null
 }
 
 // Opaque cursors are base64url JSON emitted by the query layer; the route
