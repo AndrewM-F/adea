@@ -22,6 +22,10 @@ in `packages/api-client/src/index.ts`.
 - **Revocation is immediate.** After a revoke commits, the member's next read, post, turn and standing read get
   the uniform 404. Jobs they already started keep their own lifecycle. A result that arrives after the
   revocation is held by the publication gate instead of being posted.
+- **Addressing an Agent needs runtime authority.** A group grant lets a member read and post. Asking an Agent
+  (the lead included) to run takes `runtime.invoke` in the host workspace, which only owners and admins hold; a
+  grant never adds it. Without it, `POST /channels/{channelId}/turns` answers `403` with
+  `{"code": "turn_runtime_not_permitted"}` and records nothing. Someone else's message still answers `404`.
 - **No grant tokens on the wire.** Clients never send or receive grant ids, revisions or issue instants. They name
   members; the server resolves the stored grant and stamps every instant from its own clock.
 - **Uniform refusal.** A missing group, a non-member, a revoked member, a missing member and a caller without

@@ -379,6 +379,27 @@ describe.skipIf(!connectionUrl)('addressed group turns: product routes', () => {
     expect(await intents(f)).toBe(0)
   })
 
+  test('a member without runtime authority is refused before any claim, with a typed 403 (#1178)', async () => {
+    const f = await fixture()
+    // The member is in the group and writes the trigger, but a plain workspace member holds no
+    // runtime.invoke: a group grant never adds it.
+    const own = await f.post(f.member, 'lead, please answer')
+    const refused = await address(
+      f,
+      { agentId: f.lead.id, dispatchRevision: 1, triggerMessageId: own.id },
+      f.member
+    )
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toEqual({
+      code: 'turn_runtime_not_permitted',
+      message: 'Only workspace owners and admins can ask an Agent to run',
+    })
+    expect(await claims(f)).toHaveLength(0)
+    expect(await intents(f)).toBe(0)
+    // An owner addressing from their own message still runs.
+    expect((await address(f, request(f, f.lead.id))).status).toBe(201)
+  })
+
   test('a participant who did not write the trigger cannot address from it', async () => {
     const f = await fixture()
     const response = await address(f, request(f, f.helper.id), f.member)

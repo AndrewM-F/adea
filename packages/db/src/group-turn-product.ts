@@ -1,3 +1,4 @@
+import { authorizeWorkspaceAction } from '@adea-ai/auth/authorization'
 import type { UserPrincipalRef } from '@adea-ai/types'
 
 import type { AgentHqDatabase } from './connection'
@@ -8,7 +9,7 @@ import {
   loadGroupAdmission,
   loadGroupSharingGrants,
 } from './group-participation-store'
-import { channels } from './schema'
+import { channels, messages, workspaceMemberships } from './schema'
 import { lockWorkspaceMembership } from './workspaces'
 import { getChannelForUser } from './conversations'
 import { getGroupMessageForUser } from './group-channels'
@@ -243,6 +244,53 @@ async function requireReadableGroup(
     throw new Error('Channel unavailable')
 }
 
+/**
+ * Addressing an Agent asks it to run on the workspace's runtime, which takes `runtime.invoke` in the
+ * host workspace (owners and admins). A group audience grant lets a member read and post; it never
+ * adds a workspace permission. The check runs before any claim is written, so a member without the
+ * permission gets a typed refusal instead of a turn that can never start. The caller has already
+ * proven they can read the group, so naming the reason discloses nothing.
+ */
+async function requireRuntimeInvoke(
+  database: AgentHqDatabase,
+  workspaceId: string,
+  channelId: string,
+  triggerMessageId: string,
+  principal: UserPrincipalRef
+): Promise<void> {
+  const [membership] = await database
+    .select({ role: workspaceMemberships.role })
+    .from(workspaceMemberships)
+    .where(
+      and(
+        eq(workspaceMemberships.workspaceId, workspaceId),
+        eq(workspaceMemberships.userId, principal.userId)
+      )
+    )
+    .limit(1)
+  const authorization = await authorizeWorkspaceAction(
+    { permission: 'runtime.invoke', principal, workspaceId },
+    { findMembership: async () => membership ?? null }
+  )
+  if (authorization.allowed) return
+  // Someone else's message still reads as unknown, never as a permission question, so the refusal
+  // names the permission only to the trigger's own author.
+  const [trigger] = await database
+    .select({ senderUserId: messages.senderUserId })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.id, triggerMessageId),
+        eq(messages.workspaceId, workspaceId),
+        eq(messages.channelId, channelId)
+      )
+    )
+    .limit(1)
+  if (!trigger || trigger.senderUserId !== principal.userId)
+    throw new AddressedTurnError('turn_trigger_forged')
+  throw new AddressedTurnError('turn_runtime_not_permitted')
+}
+
 export type AddressGroupTurnInput = Readonly<{
   triggerMessageId: string
   agentId: string
@@ -293,6 +341,7 @@ export async function addressGroupTurn(
   // grants cancellation, not recovery or admission on another sender's behalf.
   if (request && request.actorUserId !== principal.userId)
     throw new AddressedTurnError('turn_trigger_forged')
+  await requireRuntimeInvoke(database, workspaceId, channelId, input.triggerMessageId, principal)
   if (
     input.dispatchRevision === 1 &&
     request?.outcomes.some(

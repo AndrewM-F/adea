@@ -848,6 +848,23 @@ describe.skipIf(!connectionUrl)('addressed group turns through the product surfa
     expect(await intentCount(f)).toBe(1)
   })
 
+  T(
+    'a plain member addressing from their own message is refused before any claim (#1178)',
+    async () => {
+      const f = await fixture()
+      const own = await f.post(f.member, 'lead, please answer')
+      await expect(
+        addressGroupTurn(connection.db, f.workspace.id, f.channelId, f.member, {
+          agentId: f.lead.id,
+          dispatchRevision: 1,
+          triggerMessageId: own.id,
+        })
+      ).rejects.toMatchObject({ name: 'AddressedTurnError', reason: 'turn_runtime_not_permitted' })
+      expect(await claimCount(f)).toBe(0)
+      expect(await intentCount(f)).toBe(0)
+    }
+  )
+
   T('a participant who is not the trigger author cannot address from it', async () => {
     const f = await fixture()
     await expect(address(f, f.helper.id, 1, f.member)).rejects.toMatchObject({
