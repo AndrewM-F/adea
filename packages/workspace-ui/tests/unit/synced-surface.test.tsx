@@ -111,13 +111,38 @@ function fakeLibrary(
   return { library, calls }
 }
 
-function mount(library: SyncedLibrary | undefined, list: readonly RelayMachine[] = machines) {
+function mount(
+  library: SyncedLibrary | undefined,
+  list: readonly RelayMachine[] = machines,
+  staleAfterMs?: number
+) {
   disposers.push(
     render(
-      () => <SyncedSurface library={library} machines={list} refreshMs={3_600_000} />,
+      () => (
+        <SyncedSurface
+          library={library}
+          machines={list}
+          refreshMs={3_600_000}
+          {...(staleAfterMs === undefined ? {} : { staleAfterMs })}
+        />
+      ),
       document.body
     )
   )
+}
+
+class RequestError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number
+  ) {
+    super(code)
+  }
+}
+
+function setOnline(online: boolean) {
+  Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => online })
+  window.dispatchEvent(new Event(online ? 'online' : 'offline'))
 }
 
 describe('Synced section', () => {
@@ -251,5 +276,65 @@ describe('Synced section', () => {
     expect(text()).not.toContain('plan.md')
     gate.resolve(snapshot())
     await waitFor(() => text().includes('plan.md'), 'the items')
+  })
+
+  test('going offline says so at once, keeps the list, and reads again when back online', async () => {
+    const fake = fakeLibrary(async () => snapshot())
+    mount(fake.library)
+    await waitFor(() => text().includes('Up to date'), 'the first read')
+    try {
+      setOnline(false)
+      await waitFor(() => text().includes('You’re offline'), 'the offline note')
+      expect(text()).toContain('plan.md')
+      expect(text()).not.toContain('Up to date')
+      expect(button('Refresh')?.disabled).toBe(true)
+      const before = fake.calls.filter((call) => call === 'refresh').length
+      setOnline(true)
+      await waitFor(
+        () => fake.calls.filter((call) => call === 'refresh').length > before,
+        'a read on reconnect'
+      )
+      await waitFor(() => text().includes('Up to date'), 'the fresh list')
+      expect(text()).not.toContain('You’re offline')
+    } finally {
+      setOnline(true)
+    }
+  })
+
+  test('a revoked key drops the list and the preview, and says access was removed', async () => {
+    let refuse = false
+    const fake = fakeLibrary(async () => {
+      if (refuse) throw new RequestError('SYNC_AUTHOR_REVOKED', 403)
+      return snapshot()
+    })
+    mount(fake.library)
+    await waitFor(() => button('plan.md') !== undefined, 'the rows')
+    button('plan.md')!.click()
+    await waitFor(() => text().includes('## Q3 plan'), 'the preview')
+    refuse = true
+    button('Refresh')!.click()
+    await waitFor(() => text().includes('Access removed'), 'the refusal')
+    expect(text()).not.toContain('plan.md')
+    expect(text()).not.toContain('## Q3 plan')
+    expect(text()).not.toContain('Could not read the log')
+    expect(text()).not.toContain('Up to date')
+  })
+
+  test('a session that must sign in again is told so, not that the log failed', async () => {
+    mount(
+      fakeLibrary(async () => {
+        throw new RequestError('SYNC_SIGNATURE_INVALID', 401)
+      }).library
+    )
+    await waitFor(() => text().includes('Sign in again'), 'the sign-in note')
+    expect(text()).not.toContain('Opening synced items…')
+  })
+
+  test('an old list says it is out of date instead of up to date, and its items still open', async () => {
+    mount(fakeLibrary(async () => snapshot()).library, machines, -1)
+    await waitFor(() => text().includes('Out of date'), 'the stale chip')
+    expect(text()).not.toContain('Up to date')
+    button('plan.md')!.click()
+    await waitFor(() => text().includes('## Q3 plan'), 'the preview')
   })
 })

@@ -11,6 +11,9 @@ import {
   syncedDeviceRows,
   syncedDownloadName,
   syncedEmptyCopy,
+  syncedFailure,
+  syncedFailureCopy,
+  syncedIsStale,
   syncedItemsFor,
   syncedNotice,
   syncedStorage,
@@ -144,4 +147,70 @@ test('a download is saved under a plain file name', () => {
   expect(syncedDownloadName('../../etc/passwd')).toBe('.._.._etc_passwd')
   expect(syncedDownloadName('..')).toBe('download')
   expect(syncedDownloadName('')).toBe('download')
+})
+
+class RequestError extends Error {
+  constructor(
+    readonly code: string,
+    readonly status: number
+  ) {
+    super(code)
+  }
+}
+
+test('a failed read is told apart: offline, refused for good, needs approval, sign in, or retry', () => {
+  expect(syncedFailure(new RequestError('SYNC_AUTHOR_REVOKED', 403))).toEqual({
+    kind: 'unauthorized',
+    why: 'revoked',
+  })
+  expect(syncedFailure(new RequestError('SYNC_AUTHOR_MISMATCH', 403))).toEqual({
+    kind: 'unauthorized',
+    why: 'revoked',
+  })
+  expect(syncedFailure(new RequestError('SYNC_SIGNATURE_INVALID', 401))).toEqual({
+    kind: 'unauthorized',
+    why: 'signin',
+  })
+  expect(syncedFailure(new RequestError('SYNC_UNAVAILABLE', 401))).toEqual({
+    kind: 'unauthorized',
+    why: 'signin',
+  })
+  // Across the desktop bridge only the message survives.
+  expect(syncedFailure(new Error('device sync: SYNC_AUTHOR_UNKNOWN'))).toEqual({
+    kind: 'unauthorized',
+    why: 'approval',
+  })
+  // An expired object-store link is a retry, not a lost key.
+  expect(syncedFailure(new RequestError('SYNC_STORAGE_FAILED', 403))).toEqual({ kind: 'error' })
+  expect(syncedFailure(new TypeError('Failed to fetch'), false)).toEqual({ kind: 'offline' })
+  expect(syncedFailure(new TypeError('Failed to fetch'), true)).toEqual({ kind: 'error' })
+  expect(syncedFailure(undefined)).toEqual({ kind: 'error' })
+})
+
+test('the failure copy says how old the list is, and access copy never names a key', () => {
+  const now = Date.parse('2026-11-07T12:00:00Z')
+  const readAt = '2026-11-07T11:55:00Z'
+  const offline = syncedFailureCopy({ kind: 'offline' }, readAt, now)
+  expect(offline.title).toBe('You’re offline')
+  expect(offline.body).toContain('a read 5 minutes ago')
+  expect(syncedFailureCopy({ kind: 'error' }, undefined, now).body).not.toContain('list below')
+  for (const why of ['revoked', 'approval', 'signin'] as const) {
+    const copy = syncedFailureCopy({ kind: 'unauthorized', why }, readAt, now)
+    expect(`${copy.title} ${copy.body}`).not.toMatch(/key|cipher|keyring/i)
+    expect(copy.body).not.toContain('list below')
+  }
+  expect(syncedFailureCopy({ kind: 'unauthorized', why: 'revoked' }, readAt).title).toBe(
+    'Access removed'
+  )
+})
+
+test('a list is stale after a failed read or once it is older than the bound', () => {
+  const now = Date.parse('2026-11-07T12:00:00Z')
+  const fresh = { readAt: '2026-11-07T11:59:30Z', lastReadFailed: false }
+  expect(syncedIsStale(fresh, 60_000, now)).toBe(false)
+  expect(syncedIsStale({ ...fresh, lastReadFailed: true }, 60_000, now)).toBe(true)
+  expect(
+    syncedIsStale({ readAt: '2026-11-07T11:58:00Z', lastReadFailed: false }, 60_000, now)
+  ).toBe(true)
+  expect(syncedIsStale({ readAt: undefined, lastReadFailed: true }, 60_000, now)).toBe(false)
 })

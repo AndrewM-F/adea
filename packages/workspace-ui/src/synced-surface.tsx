@@ -40,11 +40,16 @@ import {
   syncedDownloadName,
   syncedEmptyCopy,
   syncedAgo,
+  syncedFailure,
+  syncedFailureCopy,
+  syncedIsStale,
+  syncedReadAgo,
   syncedItemsFor,
   syncedNotice,
   syncedStorage,
   syncedUnavailableCopy,
   syncedWhen,
+  type SyncedFailure,
   type SyncedPresence,
 } from './synced-model'
 import { WorkspaceEmpty, WorkspaceSkeleton } from './workspace-states'
@@ -52,14 +57,22 @@ import { WorkspaceEmpty, WorkspaceSkeleton } from './workspace-states'
 /** How often an open Synced section reads the log again. */
 export const SYNCED_REFRESH_MS = 30_000
 
+/** How often the header re-checks how old the list is, so "Out of date" appears on its own. */
+const STALE_TICK_MS = 15_000
+
 const PRIVACY_NOTE =
   'Adea stores only encrypted copies. It never sees file names, contents or history, and can’t open them.'
 
 type Load =
   | Readonly<{ state: 'loading' }>
   | Readonly<{ state: 'unavailable'; reason: 'off' | 'starting' }>
-  | Readonly<{ state: 'ready'; snapshot: SyncedSnapshot }>
-  | Readonly<{ state: 'failed'; snapshot?: SyncedSnapshot }>
+  | Readonly<{ state: 'ready'; snapshot: SyncedSnapshot; readAt: string }>
+  | Readonly<{
+      state: 'failed'
+      failure: SyncedFailure
+      snapshot?: SyncedSnapshot
+      readAt?: string
+    }>
 
 type Opened =
   | Readonly<{ state: 'opening' }>
@@ -346,13 +359,21 @@ export type SyncedSurfaceProps = Readonly<{
   machines: readonly RelayMachine[]
   /** Replaces the refresh interval, for tests. */
   refreshMs?: number
+  /** How old a list may get before the header says it is out of date; twice the refresh by default. */
+  staleAfterMs?: number
 }>
+
+function isOnline(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false
+}
 
 export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
   const [load, setLoad] = createSignal<Load>({ state: 'loading' })
   const [tab, setTab] = createSignal<SyncedKind>('files')
   const [selectedId, setSelectedId] = createSignal<string>()
   const [refreshing, setRefreshing] = createSignal(false)
+  const [online, setOnline] = createSignal(isOnline())
+  const [now, setNow] = createSignal(Date.now())
   let generation = 0
 
   const snapshot = (): SyncedSnapshot | undefined => {
@@ -362,6 +383,29 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
       : current.snapshot
   }
 
+  const readAt = (): string | undefined => {
+    const current = load()
+    return current.state === 'ready' || current.state === 'failed' ? current.readAt : undefined
+  }
+
+  /** Keeps the last list (and when it was read) under a failure, except when access is gone. */
+  const fail = (failure: SyncedFailure) => {
+    if (failure.kind === 'unauthorized') {
+      // A refused key must not keep showing what it read: the list and any preview go.
+      setSelectedId(undefined)
+      setLoad({ state: 'failed', failure })
+      return
+    }
+    const kept = snapshot()
+    const at = readAt()
+    setLoad({
+      state: 'failed',
+      failure,
+      ...(kept ? { snapshot: kept } : {}),
+      ...(at === undefined ? {} : { readAt: at }),
+    })
+  }
+
   const refresh = async () => {
     const library = props.library
     const attempt = ++generation
@@ -369,18 +413,20 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
     setRefreshing(true)
     try {
       const next = await library.refresh()
-      if (attempt === generation) setLoad({ state: 'ready', snapshot: next })
+      if (attempt === generation)
+        setLoad({ state: 'ready', snapshot: next, readAt: new Date().toISOString() })
     } catch (error) {
       if (attempt !== generation) return
       if (error instanceof SyncedUnavailableError) {
         setLoad({ state: 'unavailable', reason: error.reason })
         return
       }
-      // A failed read keeps what the last one showed: the items still open.
-      if (attempt === generation)
-        setLoad({ state: 'failed', ...(snapshot() ? { snapshot: snapshot()! } : {}) })
+      fail(syncedFailure(error, isOnline()))
     } finally {
-      if (attempt === generation) setRefreshing(false)
+      if (attempt === generation) {
+        setRefreshing(false)
+        setNow(Date.now())
+      }
     }
   }
 
@@ -394,11 +440,54 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
       }
     )
   )
+  // Going offline is said at once, not at the next failed read; coming back reads again.
+  const wentOffline = () => {
+    setOnline(false)
+    const current = load()
+    if (
+      current.state === 'ready' ||
+      (current.state === 'failed' && current.failure.kind === 'error')
+    )
+      fail({ kind: 'offline' })
+  }
+  const cameOnline = () => {
+    setOnline(true)
+    void refresh()
+  }
   onMount(() => {
     const timer = setInterval(() => {
+      if (!isOnline()) return
       if (typeof document === 'undefined' || document.visibilityState !== 'hidden') void refresh()
     }, props.refreshMs ?? SYNCED_REFRESH_MS)
-    onCleanup(() => clearInterval(timer))
+    const tick = setInterval(() => setNow(Date.now()), STALE_TICK_MS)
+    if (typeof window !== 'undefined') {
+      window.addEventListener('offline', wentOffline)
+      window.addEventListener('online', cameOnline)
+    }
+    onCleanup(() => {
+      clearInterval(timer)
+      clearInterval(tick)
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('offline', wentOffline)
+        window.removeEventListener('online', cameOnline)
+      }
+    })
+  })
+
+  const failure = (): SyncedFailure | undefined => {
+    const current = load()
+    return current.state === 'failed' ? current.failure : undefined
+  }
+  const stale = createMemo(() =>
+    syncedIsStale(
+      { readAt: readAt(), lastReadFailed: load().state === 'failed' },
+      props.staleAfterMs ?? 2 * (props.refreshMs ?? SYNCED_REFRESH_MS),
+      now()
+    )
+  )
+  const failureNotice = createMemo(() => {
+    const current = failure()
+    return current ? syncedFailureCopy(current, readAt(), now()) : null
   })
 
   const counts = createMemo(() => {
@@ -425,14 +514,22 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
         </div>
         <Show when={props.library}>
           <div class="flex items-center gap-2">
-            <Show when={load().state === 'ready' && !refreshing()}>
-              <StatusChip label="Up to date" tone="success" />
+            <Show when={!refreshing() && snapshot() !== undefined}>
+              <Show when={stale()} fallback={<StatusChip label="Up to date" tone="success" />}>
+                <StatusChip
+                  label={online() ? 'Out of date' : 'Offline'}
+                  tone="warning"
+                  {...(readAt() === undefined
+                    ? {}
+                    : { detail: `The list is from ${syncedReadAgo(readAt()!, now())}.` })}
+                />
+              </Show>
             </Show>
             <Button
               type="button"
               variant="secondary"
               size="sm"
-              disabled={refreshing()}
+              disabled={refreshing() || !online()}
               onClick={() => void refresh()}
             >
               <RefreshCw aria-hidden="true" />
@@ -472,18 +569,31 @@ export function SyncedSurface(props: SyncedSurfaceProps): JSX.Element {
             </Alert>
           )}
         </Show>
-        <Show when={load().state === 'failed'}>
-          <Alert variant="destructive">
-            <AlertTitle>Could not read the log</AlertTitle>
-            <AlertDescription>
-              Synced items couldn’t be read. Check your connection and try again.
-            </AlertDescription>
-            <AlertAction>
-              <Button type="button" variant="secondary" size="sm" onClick={() => void refresh()}>
-                Try again
-              </Button>
-            </AlertAction>
-          </Alert>
+        <Show when={failureNotice()}>
+          {(note) => (
+            <Alert
+              role={failure()?.kind === 'error' ? 'alert' : 'status'}
+              variant={failure()?.kind === 'error' ? 'destructive' : 'warning'}
+              {...(failure()?.kind === 'unauthorized'
+                ? { icon: <LockKeyhole aria-hidden="true" /> }
+                : {})}
+            >
+              <AlertTitle>{note().title}</AlertTitle>
+              <AlertDescription>{note().body}</AlertDescription>
+              <Show when={failure()?.kind !== 'offline' && failure()?.kind !== 'unauthorized'}>
+                <AlertAction>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void refresh()}
+                  >
+                    Try again
+                  </Button>
+                </AlertAction>
+              </Show>
+            </Alert>
+          )}
         </Show>
         <Show
           when={snapshot()}

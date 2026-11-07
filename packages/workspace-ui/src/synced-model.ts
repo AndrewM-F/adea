@@ -199,3 +199,113 @@ export function syncedUnavailableCopy(reason: 'off' | 'starting'): SyncedNotice 
         body: 'Synced items open here as soon as this machine finishes starting sync. Try again in a moment.',
       }
 }
+
+/**
+ * Why a read of the log failed, in the terms the section shows (adea-ai/adea#1867):
+ * - `offline`: this browser or machine has no network, so nothing new can be read.
+ * - `unauthorized`: Adea refused this browser's or machine's key. `revoked` is for good (its
+ *   access was removed); `approval` means it is not approved yet; `signin` may pass after signing
+ *   in again.
+ * - `error`: anything else, which a retry may fix.
+ * Errors cross the desktop bridge as plain messages, so a `SYNC_*` code is read from the message
+ * as well as from a `code` field; an HTTP status is read only when the error carries one.
+ */
+export type SyncedFailure =
+  | Readonly<{ kind: 'offline' }>
+  | Readonly<{ kind: 'unauthorized'; why: 'revoked' | 'approval' | 'signin' }>
+  | Readonly<{ kind: 'error' }>
+
+const UNAUTHORIZED_CODES: Readonly<Record<string, 'revoked' | 'approval' | 'signin'>> = {
+  SYNC_AUTHOR_REVOKED: 'revoked',
+  SYNC_AUTHOR_MISMATCH: 'revoked',
+  SYNC_AUTHOR_UNKNOWN: 'approval',
+  SYNC_SIGNATURE_INVALID: 'signin',
+}
+
+export function syncedFailure(error: unknown, online: boolean = true): SyncedFailure {
+  const fields = (typeof error === 'object' && error !== null ? error : {}) as {
+    code?: unknown
+    status?: unknown
+    message?: unknown
+  }
+  const named = [fields.code, fields.message].filter(
+    (value): value is string => typeof value === 'string'
+  )
+  const code = named.map((value) => /SYNC_[A-Z_]+/.exec(value)?.[0]).find(Boolean)
+  const why = code === undefined ? undefined : UNAUTHORIZED_CODES[code]
+  if (why) return { kind: 'unauthorized', why }
+  // A bare status counts only from Adea itself: the object store answers 403 for an expired
+  // upload or download link, which carries its own SYNC_STORAGE_FAILED code and is retried.
+  if (code === undefined || code === 'SYNC_UNAVAILABLE') {
+    if (fields.status === 403) return { kind: 'unauthorized', why: 'revoked' }
+    if (fields.status === 401) return { kind: 'unauthorized', why: 'signin' }
+  }
+  if (!online) return { kind: 'offline' }
+  return { kind: 'error' }
+}
+
+/** What the section says for a failed read; `readAt` is when the list below was last read. */
+export function syncedFailureCopy(
+  failure: SyncedFailure,
+  readAt: string | undefined,
+  now: number = Date.now()
+): SyncedNotice {
+  const shown =
+    readAt === undefined
+      ? ''
+      : ` The list below is from ${syncedReadAgo(readAt, now)}; opening an item needs a connection.`
+  switch (failure.kind) {
+    case 'offline':
+      return {
+        tone: 'warning',
+        title: 'You’re offline',
+        body: `New synced items appear when you’re back online.${shown}`,
+      }
+    case 'unauthorized':
+      if (failure.why === 'approval')
+        return {
+          tone: 'warning',
+          title: 'Not approved yet',
+          body: 'Approve this device on your main machine to open synced items here. They stay end-to-end encrypted.',
+        }
+      if (failure.why === 'signin')
+        return {
+          tone: 'warning',
+          title: 'Sign in again',
+          body: 'Adea couldn’t confirm it’s you. Sign in again to open synced items here.',
+        }
+      return {
+        tone: 'warning',
+        title: 'Access removed',
+        body: 'This device can no longer open synced items. Approve it again on your main machine to get access back.',
+      }
+    case 'error':
+      return {
+        tone: 'warning',
+        title: 'Could not read the log',
+        body: `Synced items couldn’t be read. Check your connection and try again.${shown}`,
+      }
+  }
+}
+
+/** "the last read 3 minutes ago", for saying how old a list is. */
+export function syncedReadAgo(readAt: string, now: number = Date.now()): string {
+  const phrase = lastSyncedPhrase(readAt, now).replace(/\.$/, '')
+  return phrase === '' ? 'an earlier read' : phrase.replace(/^Last synced/, 'a read')
+}
+
+/**
+ * A list counts as stale once a read failed after it, or once it is older than `staleAfterMs`
+ * (a hidden tab or a sleeping laptop skips the timer). Stale items still open; the header says
+ * how old they are instead of "Up to date".
+ */
+export function syncedIsStale(
+  input: Readonly<{ readAt: string | undefined; lastReadFailed: boolean }>,
+  staleAfterMs: number,
+  now: number = Date.now()
+): boolean {
+  if (input.readAt === undefined) return false
+  if (input.lastReadFailed) return true
+  const at = Date.parse(input.readAt)
+  return !Number.isFinite(at) || now - at > staleAfterMs
+}
