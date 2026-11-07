@@ -443,6 +443,17 @@ test('Dev top-bar actions preserve clear boundaries with 200% text sizing', asyn
   await expectDevToolbarHost(page, width)
   await exerciseContextualSidebarToggle(page)
   await page.addStyleTag({ content: 'html { font-size: 200%; }' })
+  // The outer rail eases its width (3.5rem) over 150ms, so doubling the text
+  // size animates it while the top bar's leading half jumps at once. Measure
+  // the settled layout, not a frame of that transition.
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        .filter((animation) => animation instanceof CSSTransition)
+        .map((animation) => animation.finished)
+    )
+  )
   await expectDevTopbarBoundary(page, width)
 })
 
