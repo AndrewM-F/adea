@@ -9,7 +9,11 @@ import {
   virtualSceneInput,
   type VirtualSceneSources,
 } from '../../src/virtual-scene-model'
-import { projectWorkspaceNavigation } from '../../src/workspace-model'
+import {
+  agentViewConversations,
+  DEFAULT_DIRECT_TITLE,
+  projectWorkspaceNavigation,
+} from '../../src/workspace-model'
 
 /**
  * Spatial/list synchronization (M26.06, #27): Virtual view and Agent view are two representations
@@ -73,6 +77,7 @@ function sources(
     workspace: { id: WS, name: 'Home', scene: 'home' },
     agents,
     navigation: projectWorkspaceNavigation([], channels),
+    readState: [],
     machineChoice: undefined,
     leadTurns: new Map(),
     childJobs: new Map(),
@@ -80,11 +85,16 @@ function sources(
   }
 }
 
-/** What the Agent view sidebar lists, in order. */
-const sidebarIds = (channels: readonly ChannelSummary[]) => {
-  const navigation = projectWorkspaceNavigation([], channels)
-  return [...navigation.directAgentChannels, ...navigation.groupChannels].map(({ id }) => id)
+type ReadState = VirtualSceneSources['readState']
+
+/** What the Agent view sidebar lists, in order: the same selector the sidebar renders from. */
+const sidebarIds = (channels: readonly ChannelSummary[], readState: ReadState = []) => {
+  const listed = agentViewConversations(projectWorkspaceNavigation([], channels), agents, readState)
+  return [...listed.direct, ...listed.group].map(({ id }) => id)
 }
+
+const activity = (entries: Record<string, string>): ReadState =>
+  Object.entries(entries).map(([channelId, latestActivityAt]) => ({ channelId, latestActivityAt }))
 
 /** The conversation areas the map draws, in layout order (row by row). */
 const mapIds = (input: ReturnType<typeof virtualSceneInput>) => {
@@ -121,6 +131,61 @@ describe('Virtual view and Agent view list the same conversations (#24, #27)', (
   test('the map draws exactly the sidebar conversations, in the sidebar order', () => {
     expect(mapIds(virtualSceneInput(sources(baseChannels)))).toEqual(sidebarIds(baseChannels))
     expect(sidebarIds(baseChannels)).toEqual(['c-octy', 'c-writer', 'c-beta', 'c-launch'])
+  })
+
+  test('follows the sidebar as activity reorders it, with the lead first', () => {
+    const readState = activity({
+      'c-writer': '2026-11-07T10:00:00.000Z',
+      'c-octy': '2026-11-01T10:00:00.000Z',
+      'c-launch': '2026-11-07T09:00:00.000Z',
+      'c-beta': '2026-11-02T09:00:00.000Z',
+    })
+    const input = virtualSceneInput(sources(baseChannels, { readState }))
+    expect(sidebarIds(baseChannels, readState)).toEqual([
+      'c-octy',
+      'c-writer',
+      'c-launch',
+      'c-beta',
+    ])
+    expect(mapIds(input)).toEqual(sidebarIds(baseChannels, readState))
+
+    // New activity in Beta moves it up in both views; identities stay the same.
+    const later = activity({
+      'c-writer': '2026-11-07T10:00:00.000Z',
+      'c-octy': '2026-11-01T10:00:00.000Z',
+      'c-launch': '2026-11-07T09:00:00.000Z',
+      'c-beta': '2026-11-07T11:00:00.000Z',
+    })
+    const moved = virtualSceneInput(sources(baseChannels, { readState: later }))
+    expect(mapIds(moved)).toEqual(['c-octy', 'c-writer', 'c-beta', 'c-launch'])
+    expect([...buildSceneGraph(moved.snapshot).byId.keys()]).toEqual([
+      ...buildSceneGraph(input.snapshot).byId.keys(),
+    ])
+  })
+
+  test('names each area as the sidebar names its row', () => {
+    const channels = [
+      channel('c-octy', 'direct_agent', DEFAULT_DIRECT_TITLE, { agentId: 'a-octy' }),
+      channel('c-writer', 'direct_agent', 'Release notes', { agentId: 'a-writer' }),
+      channel('c-orphan', 'direct_agent', DEFAULT_DIRECT_TITLE, { agentId: 'a-gone' }),
+      channel('c-launch', 'group', 'Launch'),
+    ]
+    const graph = buildSceneGraph(virtualSceneInput(sources(channels)).snapshot)
+    const label = (id: string) => graph.byId.get(`conversation:${id}` as never)?.label
+    expect(label('c-octy')).toBe('Octy')
+    expect(label('c-writer')).toBe('Writer · Release notes')
+    expect(label('c-orphan')).toBe('Agent')
+    expect(label('c-launch')).toBe('Launch')
+    // A renamed agent renames its area in place.
+    const renamed = buildSceneGraph(
+      virtualSceneInput(
+        sources(channels, {
+          agents: [agent('a-octy', 'Octavia', true), agent('a-writer', 'Writer')],
+        })
+      ).snapshot
+    )
+    expect(renamed.byId.get('conversation:c-octy' as never)?.label).toBe('Octavia')
+    expect(renamed.byId.get('conversation:c-octy' as never)?.id).toBe('conversation:c-octy')
   })
 
   test('create, rename and archive converge in both views', () => {

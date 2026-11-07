@@ -12,6 +12,7 @@ import {
   settledData,
   useAgentListQuery,
   useChannelListQuery,
+  useReadStateQuery,
   useWorkspaceBootstrapQuery,
 } from '@adea-ai/data'
 import type { SimSceneEntity } from '@adea-ai/spatial/sim-bridge'
@@ -100,6 +101,9 @@ export function VirtualSceneMap(props: {
     return list?.conversationWorkspaceId === workspaceId() ? list : undefined
   }
   const agents = () => settledData(agentsQuery) ?? []
+  // The same read state the sidebar orders by, from the same cache entry.
+  const readStateQuery = useReadStateQuery(props.client, workspaceId)
+  const readState = () => settledData(readStateQuery)?.readState ?? []
   const navigation = createMemo(() => projectWorkspaceNavigation([], channelData() ?? []))
   const focus = createMemo(
     () => focusedConversations(navigation(), agents(), selectedChannelId()).join('\u0000'),
@@ -192,6 +196,7 @@ export function VirtualSceneMap(props: {
       workspace: current,
       agents: agents(),
       navigation: navigation(),
+      readState: readState(),
       machineChoice: machineSelection(current.id)?.choice,
       leadTurns: leadTurns(),
       childJobs: childJobs(),

@@ -58,7 +58,11 @@ import { keyedRows } from './keyed-rows'
 import { platformModifierKey } from '@adea-ai/ui/components/ui/kbd'
 import { SidebarToggleButton } from './sidebar-toggle-button'
 import type { WorkspaceBreadcrumb } from './workspace-breadcrumbs'
-import { orderConversationsByActivity, type WorkspaceNavigation } from './workspace-model'
+import {
+  agentViewConversations,
+  conversationDisplayLabel,
+  type WorkspaceNavigation,
+} from './workspace-model'
 
 // The dialogs stay in their own dynamically imported module. A static import
 // here pulled `create-workspace-dialogs` (and the dialog primitives it shares)
@@ -227,8 +231,6 @@ function GlobalQuickActions(props: {
 }
 
 /** The title the server gives an Agent's default direct lane (db createDirectAgentChannel). */
-const DEFAULT_DIRECT_TITLE = 'Direct conversation'
-
 /**
  * The selected workspace's Conversations section: the durable agents' direct
  * conversations, then group conversations. "+" starts a
@@ -256,23 +258,22 @@ function ConversationsSection(props: {
   const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))
   // The default lane reads as the Agent; a named topic keeps its title, so several
   // topics with one Agent stay distinguishable in the list.
-  const directLabel = (channel: ChannelSummary) => {
-    const name = agentById().get(channel.agentId ?? '')?.name ?? 'Agent'
-    return channel.title === DEFAULT_DIRECT_TITLE ? name : `${name} · ${channel.title}`
-  }
+  const directLabel = (channel: ChannelSummary) => conversationDisplayLabel(channel, agentById())
   const readStateByChannel = createMemo(
     () => new Map(props.readState.map((state) => [state.channelId, state]))
   )
   // Octy, the workspace's durable lead, comes first; the other conversations follow by last
   // activity, newest first, and keep the server order where activity ties or is unknown.
-  const leadRank = (channel: ChannelSummary) =>
-    agentById().get(channel.agentId ?? '')?.isWorkspaceLead ? 0 : 1
-  const leadFirst = createMemo(() =>
-    orderConversationsByActivity(props.directChannels, readStateByChannel(), leadRank)
+  // Virtual view's map reads the same order.
+  const ordered = createMemo(() =>
+    agentViewConversations(
+      { directAgentChannels: props.directChannels, groupChannels: props.groupChannels },
+      props.agents,
+      props.readState
+    )
   )
-  const groupsByActivity = createMemo(() =>
-    orderConversationsByActivity(props.groupChannels, readStateByChannel())
-  )
+  const leadFirst = () => ordered().direct
+  const groupsByActivity = () => ordered().group
   const directChannelRows = keyedRows(
     leadFirst,
     (channel) => channel.id,
@@ -413,11 +414,8 @@ export function AgentSidebar(props: Props) {
   )
 
   const agentById = createMemo(() => new Map(props.agents.map((agent) => [agent.id, agent])))
-  const conversationLabel = (channel: ChannelSummary) => {
-    if (channel.kind !== 'direct_agent') return channel.title
-    const name = agentById().get(channel.agentId ?? '')?.name ?? 'Agent'
-    return channel.title === DEFAULT_DIRECT_TITLE ? name : `${name} · ${channel.title}`
-  }
+  const conversationLabel = (channel: ChannelSummary) =>
+    conversationDisplayLabel(channel, agentById())
   // The top bar names the open conversation; the workspace switcher already names the workspace.
   const breadcrumbs = createMemo<readonly WorkspaceBreadcrumb[]>(() => {
     const id = highlightedChannelId()

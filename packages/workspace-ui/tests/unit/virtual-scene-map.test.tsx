@@ -24,6 +24,17 @@ const settle = async () => {
 
 const WS = 'ws-1'
 const workspace = { id: WS, name: 'Home', scene: 'home' }
+const work = { id: 'ws-2', name: 'Work', scene: 'work' }
+const workAgents = [
+  {
+    id: 'a-work-lead',
+    workspaceId: 'ws-2',
+    name: 'Octy',
+    isWorkspaceLead: true,
+    lifecycleState: 'active',
+    profile: { id: 'p', state: 'available', version: '1' },
+  },
+]
 const agents = [
   {
     id: 'a-octy',
@@ -46,7 +57,7 @@ const channels = [
     id: 'c-octy',
     workspaceId: WS,
     kind: 'direct_agent',
-    title: 'Octy',
+    title: 'Direct conversation',
     lifecycleState: 'active',
     sortOrder: 0,
     agentId: 'a-octy',
@@ -70,12 +81,18 @@ function fakeClient() {
     hasLocalAgent: () => false,
     localAgentPort: () => undefined,
     bootstrapWorkspace: async () => ({
-      workspaces: [workspace],
+      workspaces: [workspace, work],
       activeWorkspace: workspace,
       principal: { userId: 'user-1' },
     }),
-    listAgents: async () => agents,
-    listChannels: async () => channels,
+    listAgents: async (workspaceId: string) => (workspaceId === WS ? agents : workAgents),
+    listChannels: async (workspaceId: string) => (workspaceId === WS ? channels : []),
+    getReadState: async () => ({
+      readState: [
+        { channelId: 'c-launch', latestActivityAt: '2026-11-07T10:00:00.000Z' },
+        { channelId: 'c-octy', latestActivityAt: '2026-11-01T10:00:00.000Z' },
+      ],
+    }),
     getChannelLeadTurns: async (_workspaceId: string, channelId: string) => {
       reads.push(channelId)
       return {
@@ -157,6 +174,8 @@ test('renders Agent view data as a map and opens what it shows in Agent view', a
   expect(node('conversation:c-octy')).not.toBeNull()
   expect(node('conversation:c-launch')?.getAttribute('data-selected')).toBe('true')
   expect(node('agent:a-octy')?.dataset.role).toBe('lead')
+  // Areas are named and ordered as the sidebar lists them: Octy's 1:1 reads as Octy, first.
+  expect(node('conversation:c-octy')?.querySelector('[data-label]')?.textContent).toBe('Octy')
   // The map reads the open conversation and the lead's own, as Threads does.
   expect(reads.toSorted()).toEqual(['c-launch', 'c-octy'])
   expect(node('turn:int-live')?.dataset.status).toBe('working')
@@ -219,6 +238,28 @@ test("shows the lead's coordination and sends a waiting decision to the lead's t
   const review = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Review')!
   review.click()
   expect(opened).toEqual(['c-octy'])
+})
+
+test("switching workspace disposes the old workspace's scene before drawing the new one", async () => {
+  mount()
+  await settle()
+  const before = [...document.querySelectorAll('[data-scene-entity]')]
+  expect(before.length).toBeGreaterThan(3)
+  workspaceStore.getState().setSelectedChannelId(null)
+  workspaceStore.getState().setSelectedWorkspaceId('ws-2')
+  await settle()
+  // Nothing from Home stays: every old node is detached, and only Work's commons and lead remain.
+  expect(before.every((element) => !element.isConnected)).toBe(true)
+  expect(
+    [...document.querySelectorAll<SVGGElement>('[data-scene-entity]')]
+      .map((element) => element.dataset.sceneEntity)
+      .toSorted()
+  ).toEqual(['agent:a-work-lead', 'workspace:ws-2'])
+  // Switching back rebuilds Home from its reads, not from anything the map kept.
+  workspaceStore.getState().setSelectedWorkspaceId(WS)
+  await settle()
+  expect(node('agent:a-work-lead')).toBeNull()
+  expect(node('conversation:c-launch')).not.toBeNull()
 })
 
 test('unmounting disposes every scene node', async () => {

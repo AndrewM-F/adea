@@ -1,4 +1,9 @@
-import type { ChannelReadStateSummary, ChannelSummary, ProjectSummary } from '@adea-ai/types'
+import type {
+  AgentSummary,
+  ChannelReadStateSummary,
+  ChannelSummary,
+  ProjectSummary,
+} from '@adea-ai/types'
 
 type ProjectNavigationItem = Readonly<{
   primaryChannel?: ChannelSummary
@@ -122,4 +127,42 @@ export function orderConversationsByActivity(
   return channels.toSorted(
     (left, right) => rank(left) - rank(right) || activity(right) - activity(left)
   )
+}
+
+/** The title a direct conversation gets when the person never named it. */
+export const DEFAULT_DIRECT_TITLE = 'Direct conversation'
+
+/**
+ * What Agent view calls a conversation: a direct conversation reads as its Agent, and a named
+ * topic keeps its title after the Agent's name, so several topics with one Agent stay
+ * distinguishable. Group conversations keep their title.
+ */
+export function conversationDisplayLabel(
+  channel: Pick<ChannelSummary, 'kind' | 'title' | 'agentId'>,
+  agentById: ReadonlyMap<string, Pick<AgentSummary, 'name'>>
+): string {
+  if (channel.kind !== 'direct_agent') return channel.title
+  const name = agentById.get(channel.agentId ?? '')?.name ?? 'Agent'
+  return channel.title === DEFAULT_DIRECT_TITLE ? name : `${name} · ${channel.title}`
+}
+
+/**
+ * Agent view's Conversations list, in the order its sidebar shows it: the workspace lead's (Octy's)
+ * direct conversations first, the other direct conversations by last activity, then group
+ * conversations by last activity. Virtual view reads the same order, so both views list the same
+ * conversations the same way.
+ */
+export function agentViewConversations(
+  navigation: Pick<WorkspaceNavigation, 'directAgentChannels' | 'groupChannels'>,
+  agents: readonly Pick<AgentSummary, 'id' | 'isWorkspaceLead'>[],
+  readState: readonly Pick<ChannelReadStateSummary, 'channelId' | 'latestActivityAt'>[]
+): Readonly<{ direct: readonly ChannelSummary[]; group: readonly ChannelSummary[] }> {
+  const lead = new Set(agents.filter((agent) => agent.isWorkspaceLead).map(({ id }) => id))
+  const byChannel = new Map(readState.map((state) => [state.channelId, state]))
+  return {
+    direct: orderConversationsByActivity(navigation.directAgentChannels, byChannel, (channel) =>
+      lead.has(channel.agentId ?? '') ? 0 : 1
+    ),
+    group: orderConversationsByActivity(navigation.groupChannels, byChannel),
+  }
 }

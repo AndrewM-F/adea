@@ -4,14 +4,19 @@ import type {
   SceneRuntimeAvailability,
   SceneWorkspaceSnapshot,
 } from '@adea-ai/app-core/scene-graph'
-import type { AgentSummary, WorkspaceSummary } from '@adea-ai/types'
+import type { AgentSummary, ChannelReadStateSummary, WorkspaceSummary } from '@adea-ai/types'
 
-import type { WorkspaceNavigation } from './workspace-model'
+import {
+  agentViewConversations,
+  conversationDisplayLabel,
+  type WorkspaceNavigation,
+} from './workspace-model'
 
 /**
  * Virtual view's input, taken from what Agent view already reads (M26.02, #24): the workspace from
- * the bootstrap, the agents and the left sidebar's conversations from the same queries and the same
- * navigation selector, the machine that runs Octy from the machine selection, and each focused
+ * the bootstrap, the agents and the left sidebar's conversations from the same queries, the same
+ * navigation selector and the same order and names the sidebar shows (`agentViewConversations`,
+ * `conversationDisplayLabel`), the machine that runs Octy from the machine selection, and each focused
  * conversation's lead turns and child jobs from the same reads Threads makes. Nothing here reads the
  * backend or keeps state of its own.
  */
@@ -20,6 +25,8 @@ export type VirtualSceneSources = Readonly<{
   agents: readonly AgentSummary[]
   /** `projectWorkspaceNavigation` over the conversation list: the sidebar, in its order. */
   navigation: WorkspaceNavigation
+  /** The workspace's read state, which orders the sidebar by last activity. */
+  readState: readonly Pick<ChannelReadStateSummary, 'channelId' | 'latestActivityAt'>[]
   /** `machineSelection(workspaceId)?.choice`; undefined until the shell resolved it. */
   machineChoice: RelayMachineChoice | null | undefined
   /** Lead turns per conversation id, newest first, as `getChannelLeadTurns` lists them. */
@@ -44,10 +51,12 @@ export function sceneRuntime(
 }
 
 export function virtualSceneInput(sources: VirtualSceneSources): VirtualSceneInput {
-  const conversations = [
-    ...sources.navigation.directAgentChannels,
-    ...sources.navigation.groupChannels,
-  ].filter((channel) => channel.workspaceId === sources.workspace.id)
+  const listed = agentViewConversations(sources.navigation, sources.agents, sources.readState)
+  const agentById = new Map(sources.agents.map((agent) => [agent.id, agent]))
+  // An area is named as the sidebar names its row: a direct conversation reads as its Agent.
+  const conversations = [...listed.direct, ...listed.group]
+    .filter((channel) => channel.workspaceId === sources.workspace.id)
+    .map((channel) => ({ ...channel, title: conversationDisplayLabel(channel, agentById) }))
   const shown = new Set(conversations.map(({ id }) => id))
   const turns: SceneWorkspaceSnapshot['turns'][number][] = []
   const turnOrder: string[] = []
