@@ -540,8 +540,8 @@ describe('end-to-end authorized export and import residency', () => {
     const artifactDomain = restoredBody.externalDomains.find(
       (domain) => domain.class === 'artifact_bytes_and_locations'
     )
-    expect(artifactDomain?.treatment).toBe('deferred')
-    expect(artifactDomain?.authority).toBe('artifact_store (#86)')
+    expect(artifactDomain?.treatment).toBe('metadata_only')
+    expect(artifactDomain?.authority).toBe('artifact_location')
   })
 
   test('the restored destination reads the audience the bundle carried, and nobody else', async () => {

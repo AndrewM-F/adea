@@ -1,8 +1,8 @@
 // Restore a portable workspace export into a clean environment (M18.02.2, #1226).
 //
 // The importer treats the bundle as untrusted data. It validates the document
-// against the version-1 contract, recomputes the content digest, and only then
-// writes. The write is one transaction, and the restored workspace is read back
+// against the contract of its format version (2, or 1 for older bundles),
+// recomputes the content digest, and only then writes. The write is one transaction, and the restored workspace is read back
 // with the complete (unfiltered) reader. Workspace-owned fields and referenced
 // user IDs must match; destination-global display names are normalized to their
 // bundle snapshots for digest verification because import never rewrites global
@@ -18,20 +18,27 @@
 // - no credential, session, invitation, runtime key or synchronized key material
 //   is accepted (the contract refuses unknown fields) or created.
 //
-// Residency does not change on import. Text bodies are product-database
-// plaintext in both source and destination. Content refs come back as metadata:
+// Residency does not change on import. Content refs come back as metadata:
 // their bodies are absent, so availability is `missing` (or `deleted`) and the
 // storage and synchronization policies are restored exactly, never upgraded.
-// Artifacts and runtime bindings are never written.
+// The result says how many bodies were available, offline or already missing in
+// the source when the export was taken, so a body that was pending on an offline
+// device is reported as such rather than lost silently.
+// Artifacts are never written: a bundle carries their metadata but not their bytes,
+// so a restored artifact row would claim a location that holds nothing. The
+// result lists each one as not restored. Runtime bindings are never written.
 
 import { createHash } from 'node:crypto'
 
 import {
   canonicalPortableJson,
   PORTABLE_EXTERNAL_DOMAIN_CLASSES,
+  type PortableArtifact,
+  type PortableBodyAvailability,
   type PortableExportExclusion,
+  portableRestorableContent,
   type PortableWorkspaceExportContent,
-  type PortableWorkspaceExport,
+  upgradePortableWorkspaceContent,
 } from '@adea-ai/types/portable-export'
 import type { UserPrincipalRef } from '@adea-ai/types'
 import { and, eq, inArray, max, sql } from 'drizzle-orm'
@@ -86,7 +93,26 @@ function externalDomainsOf(
     .toSorted((left, right) => (left.class < right.class ? -1 : left.class > right.class ? 1 : 0))
 }
 
+/** An artifact the bundle describes and the restore did not write, because its bytes did not travel. */
+type PortableUnrestoredArtifact = Pick<
+  PortableArtifact,
+  | 'artifactId'
+  | 'availabilityAtExport'
+  | 'checksumSha256'
+  | 'filename'
+  | 'locationKind'
+  | 'mediaType'
+  | 'sizeBytes'
+>
+
 export type PortableImportResult = Readonly<{
+  /**
+   * Where the restored content refs' bodies stood in the source when the export was taken.
+   * None of them travelled: every body counted here except `deleted` is missing in the
+   * destination. `offline` bodies were pending on a source device that was not reachable.
+   * A version-1 bundle never recorded this, so its live bodies count as `missing`.
+   */
+  bodiesAtExport: Readonly<Record<PortableBodyAvailability, number>>
   /** Validated bundle digest; later exports can differ if destination display names differ. */
   contentDigest: string
   externalDomains: readonly PortableExternalDomain[]
@@ -104,6 +130,10 @@ export type PortableImportResult = Readonly<{
   }>
   /** What this format version never restores. The ledger is carried verbatim from the bundle. */
   deferred: readonly PortableExportExclusion[]
+  /** The bundle's format version. */
+  formatVersion: 1 | 2
+  /** Every artifact the bundle describes, in id order. None is restored. */
+  unrestoredArtifacts: readonly PortableUnrestoredArtifact[]
   workspaceId: string
 }>
 
@@ -161,10 +191,10 @@ export async function importPortableWorkspace(
   database: AgentHqDatabase,
   input: Readonly<{ bundle: unknown; importedAt?: Date; importer: UserPrincipalRef }>
 ): Promise<PortableImportResult> {
-  const document: PortableWorkspaceExport = checkPortableBundle(input.bundle)
+  const document = checkPortableBundle(input.bundle)
 
   const importedAt = input.importedAt ?? new Date()
-  const { content } = document
+  const content = upgradePortableWorkspaceContent(document)
   const workspaceId = content.workspace.workspaceId
 
   return database.transaction(async (transaction) => {
@@ -547,15 +577,30 @@ export async function importPortableWorkspace(
     // Read the restored workspace back with the complete reader. Normalize only
     // destination-global display names to their export-time snapshots; any gap,
     // reordering or other altered field rolls the import back.
+    // The comparison is over what a restore writes: artifacts and artifact links are not
+    // written and no body travels, so both sides are compared through the same projection.
     const restored = await readCompletePortableContent(transaction, workspaceId)
     const verified = normalizeUserSnapshots(restored, content.users)
-    if (!verified || portableContentDigest(verified) !== document.contentDigest.value)
+    if (
+      !verified ||
+      portableContentDigest(portableRestorableContent(verified)) !==
+        portableContentDigest(portableRestorableContent(content))
+    )
       throw new PortableImportError(
         'verification_failed',
         'the restored workspace does not match the bundle after identity snapshot normalization'
       )
 
+    const bodiesAtExport: Record<PortableBodyAvailability, number> = {
+      available: 0,
+      deleted: 0,
+      missing: 0,
+      offline: 0,
+    }
+    for (const ref of content.contentRefs) bodiesAtExport[ref.bodyAvailabilityAtExport] += 1
+
     return Object.freeze({
+      bodiesAtExport: Object.freeze(bodiesAtExport),
       contentDigest: document.contentDigest.value,
       counts: Object.freeze({
         agents: content.agents.length,
@@ -571,6 +616,20 @@ export async function importPortableWorkspace(
       }),
       deferred: document.exclusions,
       externalDomains: externalDomainsOf(document.exclusions),
+      formatVersion: document.formatVersion,
+      unrestoredArtifacts: Object.freeze(
+        content.artifacts.map((artifact) =>
+          Object.freeze({
+            artifactId: artifact.artifactId,
+            availabilityAtExport: artifact.availabilityAtExport,
+            checksumSha256: artifact.checksumSha256,
+            filename: artifact.filename,
+            locationKind: artifact.locationKind,
+            mediaType: artifact.mediaType,
+            sizeBytes: artifact.sizeBytes,
+          })
+        )
+      ),
       workspaceId,
     })
   })

@@ -34,6 +34,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 
 import {
   PORTABLE_EXTERNAL_DOMAIN_CLASSES,
+  portableRestorableContent,
   validatePortableWorkspaceExport,
   type PortableWorkspaceExport,
 } from '@adea-ai/types/portable-export'
@@ -43,6 +44,7 @@ import { migrate } from 'drizzle-orm/postgres-js/migrator'
 import {
   addWorkspaceMembership,
   artifacts,
+  portableContentDigest,
   authIdentities,
   channelParticipants,
   channels,
@@ -1090,7 +1092,14 @@ describe('authenticated portable export and import request path', () => {
         wire(await exportCall(destination.importer))
       )
       expect(reexported.status).toBe(200)
-      expect(JSON.parse(reexported.body).contentDigest.value).toBe(bundle.contentDigest.value)
+      // It holds no artifact and no body, so it matches the bundle's restorable projection.
+      expect(
+        portableContentDigest(
+          portableRestorableContent(
+            (JSON.parse(reexported.body) as PortableWorkspaceExport).content
+          )
+        )
+      ).toBe(portableContentDigest(portableRestorableContent(bundle.content)))
 
       // Residency: nothing but the bundle's content crossed. Every table of the destination is searched.
       const dump = await tableDump(destination.connection.db)

@@ -7,8 +7,10 @@ import {
   PORTABLE_WORKSPACE_EXPORT_FORMAT,
   portableJsonUtf8ByteLength,
   PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS,
+  portableRestorableContent,
   type PortableWorkspaceExport,
   type PortableWorkspaceExportIssue,
+  upgradePortableWorkspaceContent,
   validatePortableWorkspaceExport,
 } from '@adea-ai/types/portable-export'
 
@@ -28,8 +30,9 @@ const messageId = id(8)
 const replyId = id(9)
 const deletedMessageId = id(10)
 const contentRefId = id(11)
+const artifactId = id(13)
 
-/** A closed, version-1 document covering every family. */
+/** A closed, version-2 document covering every family. */
 function fixture(): PortableWorkspaceExport {
   return {
     content: {
@@ -48,6 +51,24 @@ function fixture(): PortableWorkspaceExport {
           revision: 0,
           roleSummary: null,
           updatedAt: at,
+        },
+      ],
+      artifacts: [
+        {
+          agentId,
+          artifactId,
+          availabilityAtExport: 'pending',
+          checksumSha256: digest,
+          createdAt: at,
+          filename: 'report.pdf',
+          locationKind: 'runtime_node',
+          mediaType: 'application/pdf',
+          retentionPolicy: 'standard',
+          sensitivity: 'workspace',
+          sizeBytes: 2048,
+          taskId,
+          updatedAt: at,
+          version: 1,
         },
       ],
       channels: [
@@ -89,6 +110,7 @@ function fixture(): PortableWorkspaceExport {
       ],
       contentRefs: [
         {
+          bodyAvailabilityAtExport: 'offline',
           bodyState: 'local_authority',
           contentRefId,
           contentType: 'message_body',
@@ -116,6 +138,7 @@ function fixture(): PortableWorkspaceExport {
       ],
       messages: [
         {
+          artifactIds: [artifactId],
           body: {
             kind: 'sealed',
             sealed: {
@@ -142,6 +165,7 @@ function fixture(): PortableWorkspaceExport {
           version: 1,
         },
         {
+          artifactIds: [],
           body: { kind: 'content_ref', contentRefId },
           channelId,
           channelOrder: 2,
@@ -158,6 +182,7 @@ function fixture(): PortableWorkspaceExport {
           version: 1,
         },
         {
+          artifactIds: [],
           body: { kind: 'deleted' },
           channelId,
           channelOrder: 3,
@@ -230,7 +255,7 @@ function fixture(): PortableWorkspaceExport {
     exportedAt: later,
     exportedBy: { role: 'owner', userId: ownerId },
     format: PORTABLE_WORKSPACE_EXPORT_FORMAT,
-    formatVersion: 1,
+    formatVersion: 2,
   }
 }
 
@@ -255,7 +280,98 @@ const boundSeal = (boundMessageId: string, field = 'body', workspaceId = 'cp-wor
 })
 
 describe('portable workspace export contract', () => {
-  test('accepts a closed version-1 document covering every family', () => {
+  test('artifact metadata travels without a locator, and every link closes inside the document', () => {
+    const forbidden = [
+      'locationRef',
+      'provenance',
+      'runtimeNodeId',
+      'externalHarnessId',
+      'executionRef',
+      'sourceArtifactRef',
+      'owner',
+    ]
+    for (const field of forbidden) {
+      const leaking = clone(fixture()) as unknown as {
+        content: { artifacts: Record<string, unknown>[] }
+      }
+      leaking.content.artifacts[0]![field] = 'ARTIFACT-LOCATOR-canary'
+      expect(issuesOf(leaking).map((issue) => issue.path)).toContain(
+        `document.content.artifacts[0].${field}`
+      )
+    }
+
+    const dangling = clone(fixture())
+    ;(dangling.content.messages[0] as { artifactIds: string[] }).artifactIds = [id(99)]
+    expect(issuesOf(dangling).map((issue) => issue.path)).toContain(
+      'content.messages[0].artifactIds[0]'
+    )
+
+    const repeated = clone(fixture())
+    ;(repeated.content.messages[0] as { artifactIds: string[] }).artifactIds = [
+      artifactId,
+      artifactId,
+    ]
+    expect(issuesOf(repeated).map((issue) => issue.path)).toContain(
+      'content.messages[0].artifactIds'
+    )
+
+    const onTombstone = clone(fixture())
+    ;(onTombstone.content.messages[2] as { artifactIds: string[] }).artifactIds = [artifactId]
+    expect(issuesOf(onTombstone).map((issue) => issue.path)).toContain(
+      'content.messages[2].artifactIds'
+    )
+
+    const orphanTask = clone(fixture())
+    ;(orphanTask.content.artifacts[0] as { taskId: string }).taskId = id(98)
+    expect(issuesOf(orphanTask).map((issue) => issue.path)).toContain('content.artifacts[0].taskId')
+
+    const duplicated = clone(fixture())
+    ;(duplicated.content as { artifacts: unknown[] }).artifacts = [
+      duplicated.content.artifacts[0],
+      duplicated.content.artifacts[0],
+    ]
+    expect(issuesOf(duplicated).map((issue) => issue.path)).toContain(
+      'content.artifacts[1].artifactId'
+    )
+  })
+
+  test('a body is deleted in its availability exactly when its state is deleted', () => {
+    const offlineButDeleted = clone(fixture())
+    ;(offlineButDeleted.content.contentRefs[0] as { bodyState: string }).bodyState = 'deleted'
+    expect(issuesOf(offlineButDeleted).map((issue) => issue.path)).toContain(
+      'content.contentRefs[0].bodyAvailabilityAtExport'
+    )
+    const unknown = clone(fixture())
+    ;(
+      unknown.content.contentRefs[0] as { bodyAvailabilityAtExport: string }
+    ).bodyAvailabilityAtExport = 'synced'
+    expect(issuesOf(unknown).map((issue) => issue.path)).toContain(
+      'document.content.contentRefs[0].bodyAvailabilityAtExport'
+    )
+  })
+
+  test('the restorable projection keeps everything a restore writes and nothing it cannot', () => {
+    const document = fixture()
+    const restorable = portableRestorableContent(document.content)
+    expect(restorable.artifacts).toEqual([])
+    expect(restorable.messages.map((message) => message.artifactIds)).toEqual([[], [], []])
+    expect(restorable.contentRefs[0]!.bodyAvailabilityAtExport).toBe('missing')
+    expect({ ...restorable, artifacts: document.content.artifacts }).not.toEqual(document.content)
+    expect(upgradePortableWorkspaceContent(document)).toBe(document.content)
+  })
+
+  test('the version-2 ledger names no retired product and no closed storage issue', () => {
+    const text = canonicalPortableJson(PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS)
+    expect(text).not.toContain('Agent HQ')
+    expect(text).not.toContain('#86')
+    expect(text).not.toContain('#193')
+    const artifacts = PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS.find(
+      (entry) => entry.class === 'artifact_bytes_and_locations'
+    )
+    expect(artifacts?.treatment).toBe('metadata_only')
+  })
+
+  test('accepts a closed version-2 document covering every family', () => {
     const result = validatePortableWorkspaceExport(fixture())
     expect(result.ok).toBe(true)
   })
@@ -278,7 +394,7 @@ describe('portable workspace export contract', () => {
     )
   })
 
-  test('every external domain class is named by the version-1 ledger, so an import can report each one', () => {
+  test('every external domain class is named by the version-2 ledger, so an import can report each one', () => {
     const ledger = PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS.map((exclusion) => exclusion.class)
     for (const cls of PORTABLE_EXTERNAL_DOMAIN_CLASSES) expect(ledger).toContain(cls)
   })
@@ -291,7 +407,7 @@ describe('portable workspace export contract', () => {
 
   test('rejects an unknown format or format version', () => {
     const wrongFormat = { ...fixture(), format: 'adea.other' }
-    const wrongVersion = { ...fixture(), formatVersion: 2 }
+    const wrongVersion = { ...fixture(), formatVersion: 3 }
     expect(issuesOf(wrongFormat).map((issue) => issue.path)).toContain('document.format')
     expect(issuesOf(wrongVersion).map((issue) => issue.path)).toContain('document.formatVersion')
   })

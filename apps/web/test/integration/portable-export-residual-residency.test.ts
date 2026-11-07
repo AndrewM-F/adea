@@ -42,6 +42,7 @@ import { fileURLToPath } from 'node:url'
 
 import {
   PORTABLE_EXTERNAL_DOMAIN_CLASSES,
+  portableRestorableContent,
   validatePortableWorkspaceExport,
   type PortableWorkspaceExport,
 } from '@adea-ai/types/portable-export'
@@ -369,10 +370,13 @@ describe('residual portable export and residency acceptance', () => {
   let memberBundle: PortableWorkspaceExport
   let outsiderBundle: PortableWorkspaceExport
   let ownerImportBody: {
+    bodiesAtExport: Record<'available' | 'deleted' | 'missing' | 'offline', number>
     contentDigest: string
     counts: Record<string, number>
     deferred: { class: string; treatment: string }[]
     externalDomains: { authority: string; class: string; status: string; treatment: string }[]
+    formatVersion: number
+    unrestoredArtifacts: { artifactId: string; filename: string; locationKind: string }[]
     workspaceId: string
   }
 
@@ -1378,7 +1382,11 @@ describe('residual portable export and residency acceptance', () => {
       agentHq.readCompletePortableContent(transaction, workspaceId)
     )
     expect(restored).not.toBeNull()
-    expect(agentHq.portableContentDigest(restored!)).toBe(ownerBundle.contentDigest.value)
+    // A restore writes no artifact and holds no body, so the readback matches the bundle's
+    // restorable projection, not the bundle itself.
+    expect(agentHq.portableContentDigest(portableRestorableContent(restored!))).toBe(
+      agentHq.portableContentDigest(portableRestorableContent(ownerBundle.content))
+    )
     for (const channel of ownerBundle.content.channels) {
       const served = await agentHq.listMessagesForUser(
         destination.db,
@@ -1471,9 +1479,11 @@ describe('residual portable export and residency acceptance', () => {
     assertAbsent(refusedBody, [workspaceId, plaintext.group, plaintext.members])
   })
 
-  test('artifact references do not travel, and the withheld domain is named', async () => {
-    await ensureOwnerDestination()
+  test('artifact metadata travels without locators or grants, and the restore writes no artifact', async () => {
+    const destination = await ensureOwnerDestination()
     const ownerText = JSON.stringify(ownerBundle)
+    // The shared artifact's grant to another workspace is authority, and its locator, provenance,
+    // execution reference and harness identity stay where the bytes are.
     assertAbsent(ownerText, [
       canary.artifactLocator,
       canary.artifactProvenance,
@@ -1481,15 +1491,41 @@ describe('residual portable export and residency acceptance', () => {
       canary.externalHarness,
       canary.externalHarnessId,
       canary.artifactGrantId,
-      artifactId,
-      harnessArtifactId,
     ])
+    expect(ownerBundle.content.artifacts.map((artifact) => artifact.artifactId).toSorted()).toEqual(
+      [artifactId, harnessArtifactId].toSorted()
+    )
+    expect(
+      ownerBundle.content.artifacts.map((artifact) => artifact.locationKind).toSorted()
+    ).toEqual(['external_harness', 'object_store'])
+    const linked = ownerBundle.content.messages.filter((message) => message.artifactIds.length > 0)
+    expect(linked.length).toBe(1)
+    expect(linked[0]!.artifactIds).toEqual([artifactId, harnessArtifactId].toSorted())
+
     const domain = ownerImportBody.externalDomains.find(
       (entry) => entry.class === 'artifact_bytes_and_locations'
     )
     expect(domain?.status).toBe('unavailable')
-    expect(domain?.treatment).toBe('deferred')
-    expect(domain?.authority).toBe('artifact_store (#86)')
+    expect(domain?.treatment).toBe('metadata_only')
+    expect(ownerImportBody.formatVersion).toBe(2)
+    expect(
+      ownerImportBody.unrestoredArtifacts.map((artifact) => artifact.artifactId).toSorted()
+    ).toEqual([artifactId, harnessArtifactId].toSorted())
+
+    // Nothing in the destination claims an artifact, a link to one, or a grant of one.
+    expect(
+      await destination.db
+        .select()
+        .from(agentHq.artifacts)
+        .where(eq(agentHq.artifacts.workspaceId, workspaceId))
+    ).toEqual([])
+    expect(
+      await destination.db
+        .select()
+        .from(agentHq.messageArtifactReferences)
+        .where(eq(agentHq.messageArtifactReferences.workspaceId, workspaceId))
+    ).toEqual([])
+    expect(await destination.db.select().from(agentHq.artifactReferenceGrants)).toEqual([])
   })
 
   test('the source grants are never transplanted; the restore issues its own', async () => {
@@ -1646,6 +1682,20 @@ describe('residual portable export and residency acceptance', () => {
       expect(row.synchronizationPolicy).toBe(exported!.synchronizationPolicy)
       expect(row.availability).toBe(exported!.bodyState === 'deleted' ? 'deleted' : 'missing')
     }
+    // The bundle states where each body stood in the source when it was taken, and the import
+    // result counts them, so a body that was pending on an offline device is reported as such.
+    const sourceRefs = await connection.db
+      .select({ availability: agentHq.contentRefs.availability, id: agentHq.contentRefs.id })
+      .from(agentHq.contentRefs)
+      .where(eq(agentHq.contentRefs.workspaceId, workspaceId))
+    const sourceAvailability = new Map(sourceRefs.map((row) => [row.id, row.availability]))
+    for (const ref of ownerBundle.content.contentRefs)
+      expect(ref.bodyAvailabilityAtExport).toBe(sourceAvailability.get(ref.contentRefId)!)
+    const counted = { available: 0, deleted: 0, missing: 0, offline: 0 }
+    for (const ref of ownerBundle.content.contentRefs) counted[ref.bodyAvailabilityAtExport] += 1
+    expect(ownerImportBody.bodiesAtExport).toEqual(counted)
+    expect(counted.offline).toBeGreaterThan(0)
+    expect(counted.available).toBeGreaterThan(0)
     const offline = ownerBundle.content.contentRefs.find(
       (ref) => ref.contentRefId === localContentRefId
     )
@@ -1664,7 +1714,7 @@ describe('residual portable export and residency acceptance', () => {
         expected: 'unknown_field',
       },
       {
-        bundle: { ...ownerBundle, formatVersion: 2 },
+        bundle: { ...ownerBundle, formatVersion: 3 },
         expected: 'value',
       },
       {

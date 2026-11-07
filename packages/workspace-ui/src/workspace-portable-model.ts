@@ -5,6 +5,8 @@ import { PORTABLE_WORKSPACE_EXPORT_MAX_BYTES } from '@adea-ai/types/portable-exp
 export const PORTABLE_MAX_BYTES = PORTABLE_WORKSPACE_EXPORT_MAX_BYTES
 
 const PORTABLE_FORMAT = 'adea.portable-workspace-export'
+/** Version 2 is what an export writes now; version 1 files from older exports still restore. */
+const PORTABLE_FORMAT_VERSIONS = [1, 2] as const
 
 /** What a chosen export file says about itself, read without trusting it: the server validates. */
 export type PortableFileSummary = Readonly<{
@@ -33,7 +35,7 @@ const countOf = (content: Record<string, unknown>, key: string) => {
 }
 
 /**
- * Reads the summary the restore confirmation shows. A file that is not a version 1 Adea
+ * Reads the summary the restore confirmation shows. A file that is not a version 1 or 2 Adea
  * workspace export, or that carries no workspace name, is `invalid` here; anything subtler (a
  * changed digest, an unknown person) is the server's call.
  */
@@ -45,7 +47,11 @@ export function readPortableFile(text: string, byteLength: number): PortableFile
   } catch {
     return { ok: false, reason: 'invalid' }
   }
-  if (!isRecord(document) || document.format !== PORTABLE_FORMAT || document.formatVersion !== 1)
+  if (
+    !isRecord(document) ||
+    document.format !== PORTABLE_FORMAT ||
+    !PORTABLE_FORMAT_VERSIONS.includes(document.formatVersion as never)
+  )
     return { ok: false, reason: 'invalid' }
   const { content } = document
   if (!isRecord(content) || !isRecord(content.workspace)) return { ok: false, reason: 'invalid' }

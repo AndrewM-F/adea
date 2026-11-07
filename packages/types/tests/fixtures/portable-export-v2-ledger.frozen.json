@@ -1,0 +1,92 @@
+[
+  {
+    "authority": "workspace",
+    "class": "authority_grants",
+    "reason": "Workspace memberships and roles are authority, not content, and are never exported. The importer becomes the owner of the restored workspace. Project member lists travel as listed but confer no access until a workspace membership exists. Group audience, enlistment and sharing grants, group admissions with their join points, and artifact reference grants that share an artifact with another workspace are authority too: a group travels with the participants in force and the history its requester could read, a restore admits those participants afresh, and no artifact is shared again by a restore.",
+    "treatment": "excluded"
+  },
+  {
+    "authority": "identity",
+    "class": "credentials",
+    "reason": "Sessions, identity bindings, invitation tokens and emails, runtime node signing and command-encryption keys, exchange credentials, challenges, desktop authorization material and provider keys never leave their authority.",
+    "treatment": "excluded"
+  },
+  {
+    "authority": "device_sync",
+    "class": "e2e_ciphertext_replicas",
+    "reason": "Synchronized replica ciphertext and content key envelopes need device keys that this export does not carry. A sealed message body travels as its ciphertext and binding only.",
+    "treatment": "excluded"
+  },
+  {
+    "authority": "local_authority",
+    "class": "local_authority_bodies",
+    "reason": "Content ref bodies exist only in the local authority. The export carries digest, sensitivity, synchronization policy, body state and the body availability recorded when the export was taken (available, offline, missing or deleted), never the body. A restore holds no body, so every body that was not deleted is missing in the destination until its source device supplies it.",
+    "treatment": "metadata_only"
+  },
+  {
+    "authority": "artifact_location",
+    "class": "artifact_bytes_and_locations",
+    "reason": "Artifact bytes, storage locators, provenance, execution references and runtime node and external harness references stay where the artifact is kept. The export carries each readable artifact's name, media type, size, checksum, sensitivity, retention, location kind and the availability recorded when the export was taken, and the message links to it. A restore writes no artifact, so it reports each one as not restored.",
+    "treatment": "metadata_only"
+  },
+  {
+    "authority": "remote_content",
+    "class": "remote_content_envelopes",
+    "reason": "Remote command and result ciphertext is transient execution transport, not conversation history.",
+    "treatment": "excluded"
+  },
+  {
+    "authority": "runtime_node",
+    "class": "runtime_execution_state",
+    "reason": "Native sessions, checkpoints, execution and external session references and runtime node bindings are not portable. Only cloud-location execution attempts are recorded.",
+    "treatment": "excluded"
+  },
+  {
+    "authority": "agent",
+    "class": "agent_private_context",
+    "reason": "Private Agent context, memory and presentation assets are hidden context and are never exported to a conversation participant.",
+    "treatment": "excluded"
+  },
+  {
+    "authority": "workspace",
+    "class": "derived_and_personal_state",
+    "reason": "Durable event log, delivery state, read state, authorization audit records and lead turn state are derived or personal. Destinations rebuild them; they are not restored.",
+    "treatment": "excluded"
+  },
+  {
+    "authority": "workspace (#1221)",
+    "class": "job_effect_approval_evidence",
+    "reason": "Job, effect and approval evidence is retained under the retention and cleanup gates owned by #1221 and is not restored by this format version.",
+    "treatment": "excluded"
+  },
+  {
+    "authority": "control_plane",
+    "class": "control_plane_identifiers",
+    "reason": "Control Plane scope identifiers are external ownership markers. The restored workspace receives its own scope identifiers.",
+    "treatment": "excluded"
+  },
+  {
+    "authority": "workspace (#1221)",
+    "class": "archived_channels",
+    "reason": "Archived channels are not served by the canonical message readers, so the export does not include them. Their history stays in the product; an archive export belongs to retention (#1221).",
+    "treatment": "excluded"
+  },
+  {
+    "authority": "workspace (#1221)",
+    "class": "archived_projects",
+    "reason": "Archived projects are not served by the canonical project readers. The export omits them with their channels, tasks, content references and artifacts, and a project archived during an export denies it. Their history stays in the product; an archive export belongs to retention (#1221).",
+    "treatment": "excluded"
+  },
+  {
+    "authority": "workspace (#1221)",
+    "class": "soft_deleted_records",
+    "reason": "Soft-deleted projects, deleted artifacts and records pending retention are not exported, and links to them are cleared. Permanent deletion and retention belong to #1221.",
+    "treatment": "excluded"
+  },
+  {
+    "authority": "workspace",
+    "class": "audience_withheld",
+    "reason": "Records outside the requester audience (participant-only channels, members-only projects and their artifacts) are omitted and links to them are cleared to null or dropped. Counts are not disclosed.",
+    "treatment": "withheld"
+  }
+]

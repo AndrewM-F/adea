@@ -1,12 +1,13 @@
 // Portable workspace import guards (M18.02.2, #1226): the pre-write checks.
 //
 // A bundle is untrusted data. These checks run before any database access: the bundle must
-// satisfy the version-1 contract and must hash to its own content digest. The importer
+// satisfy the contract of its format version (2, or 1 for bundles written before version 2)
+// and must hash to its own content digest. The importer
 // relies on them, and the unit lane measures them.
 
 import { validatePortableWorkspaceExport } from '@adea-ai/types/portable-export'
 import type {
-  PortableWorkspaceExport,
+  AnyPortableWorkspaceExport,
   PortableWorkspaceExportIssue,
 } from '@adea-ai/types/portable-export'
 
@@ -40,7 +41,7 @@ export class PortableImportError extends Error {
  * Validate an untrusted bundle and check its digest. Returns the document, or throws
  * `PortableImportError` before any write could happen.
  */
-export function checkPortableBundle(bundle: unknown): PortableWorkspaceExport {
+export function checkPortableBundle(bundle: unknown): AnyPortableWorkspaceExport {
   const validation = validatePortableWorkspaceExport(bundle)
   if (!validation.ok)
     throw new PortableImportError(
@@ -48,8 +49,8 @@ export function checkPortableBundle(bundle: unknown): PortableWorkspaceExport {
       'the bundle does not satisfy the portable export contract',
       validation.issues
     )
-  const document: PortableWorkspaceExport = validation.document
-  // Version 1 keeps an execution-attempt list, but attempts are runtime state: an export leaves it
+  const document: AnyPortableWorkspaceExport = validation.document
+  // Every version keeps an execution-attempt list, but attempts are runtime state: an export leaves it
   // empty, and a bundle that carries one is refused rather than restored.
   if (document.content.executionAttempts.length > 0)
     throw new PortableImportError(

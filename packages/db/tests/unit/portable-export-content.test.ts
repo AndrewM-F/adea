@@ -45,6 +45,7 @@ const ids = {
   workspace: '00000000-0000-4000-8000-0000000000aa',
 }
 const at = new Date('2026-10-01T10:00:00.000Z')
+const artifactId = (n: number) => `00000000-0000-4000-8000-00000000a${String(n).padStart(3, '0')}`
 const iso = '2026-10-01T10:00:00.000Z'
 const binding = 'runtime-binding:v1:ENCODED-PRIVATE-BINDING-7f3a'
 
@@ -66,6 +67,7 @@ function inputs(overrides: Partial<ReadInputs> = {}): ReadInputs {
   })
   const base = {
     agentRows: [],
+    artifactRows: [],
     channels: [
       {
         createdAt: iso,
@@ -368,6 +370,121 @@ describe('portable export mapping', () => {
     expect(Object.keys(content.contentRefs[0]!)).not.toContain('availability')
   })
 
+  test('an offline body is stated as offline at export, and its body still never travels', () => {
+    const content = mapPortableContent(
+      inputs({
+        contentRefRows: [
+          {
+            availability: 'offline',
+            contentType: 'task_objective',
+            createdAt: at,
+            digestSha256: 'b'.repeat(64),
+            id: ids.contentRef,
+            keyVersion: 1,
+            messageId: null,
+            revision: 1,
+            schemaVersion: 1,
+            sensitivity: 'restricted',
+            storagePolicy: 'local_authority',
+            synchronizationPolicy: 'local_only',
+            taskId: ids.task,
+            updatedAt: at,
+          },
+        ] as unknown as ReadInputs['contentRefRows'],
+        visibleContentRefIds: new Set([ids.contentRef]),
+      })
+    )
+    expect(content.contentRefs).toEqual([
+      expect.objectContaining({
+        bodyAvailabilityAtExport: 'offline',
+        bodyState: 'local_authority',
+      }),
+    ])
+  })
+
+  test('artifact metadata travels without its locator, and links follow what is exported', () => {
+    const canaries = {
+      executionRef: 'EXECUTION-REF-canary',
+      externalHarnessId: 'HARNESS-ID-canary',
+      locationRef: 'ARTIFACT-LOCATOR-canary',
+      provenance: { path: 'PROVENANCE-canary' },
+      runtimeNodeId: 'RUNTIME-NODE-canary',
+      sourceArtifactRef: 'SOURCE-REF-canary',
+    }
+    const artifact = (n: number, fields: Record<string, unknown> = {}) => ({
+      ...canaries,
+      agentId: null,
+      availability: 'available',
+      checksumSha256: 'c'.repeat(64),
+      createdAt: at,
+      filename: `file-${n}.txt`,
+      id: artifactId(n),
+      locationType: 'object_store',
+      mediaType: 'text/plain',
+      retentionPolicy: 'standard',
+      sensitivity: 'workspace',
+      sizeBytes: n,
+      taskId: null,
+      updatedAt: at,
+      version: 1,
+      ...fields,
+    })
+    const base = inputs()
+    const content = mapPortableContent(
+      inputs({
+        artifactRows: [
+          artifact(3, { availability: 'pending', locationType: 'runtime_node', taskId: ids.task }),
+          artifact(1),
+          // The task of an unexported project: the artifact is not exported either.
+          artifact(2, { taskId: ids.taskMissing }),
+          // An agent no included record names: kept, with no agent link.
+          artifact(4, { agentId: ids.agent }),
+        ] as unknown as ReadInputs['artifactRows'],
+        messages: base.messages.map((message) =>
+          message.id === ids.message
+            ? {
+                ...message,
+                artifactIds: [artifactId(3), artifactId(2), artifactId(1), artifactId(3)],
+              }
+            : message.id === ids.messageDeleted
+              ? { ...message, artifactIds: [artifactId(1)] }
+              : message
+        ),
+      })
+    )
+    expect(content.artifacts.map((row) => row.artifactId)).toEqual([
+      artifactId(1),
+      artifactId(3),
+      artifactId(4),
+    ])
+    expect(content.artifacts[1]).toEqual(
+      expect.objectContaining({
+        availabilityAtExport: 'pending',
+        locationKind: 'runtime_node',
+        taskId: ids.task,
+      })
+    )
+    expect(content.artifacts[2]!.agentId).toBeNull()
+    const byId = new Map(content.messages.map((message) => [message.messageId, message]))
+    expect(byId.get(ids.message)!.artifactIds).toEqual([artifactId(1), artifactId(3)])
+    expect(byId.get(ids.messageDeleted)!.artifactIds).toEqual([])
+    const serialized = JSON.stringify(content)
+    for (const canary of [
+      'LOCATOR',
+      'PROVENANCE',
+      'RUNTIME-NODE',
+      'HARNESS-ID',
+      'EXECUTION-REF',
+      'SOURCE-REF',
+    ])
+      expect(serialized).not.toContain(`${canary}-canary`)
+    const document = buildPortableWorkspaceExport(content, {
+      exportedAt: at,
+      exportedBy: { role: 'member', userId: ids.user },
+    })
+    expect(validatePortableWorkspaceExport(document).ok).toBe(true)
+  })
+
   test('an agent in a project the requester cannot see keeps its identity with no project link', () => {
     const content = mapPortableContent(
       inputs({
@@ -407,7 +524,7 @@ describe('portable export mapping', () => {
     expect(content.workspace).not.toHaveProperty('ownerUserId')
   })
 
-  test('the built document is a valid version-1 export whose digest covers its content', () => {
+  test('the built document is a valid version-2 export whose digest covers its content', () => {
     const content = mapPortableContent(inputs())
     const document = buildPortableWorkspaceExport(content, {
       exportedAt: at,

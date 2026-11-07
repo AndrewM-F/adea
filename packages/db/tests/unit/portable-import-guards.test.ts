@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS,
   PORTABLE_WORKSPACE_EXPORT_FORMAT,
+  PORTABLE_WORKSPACE_EXPORT_V1_EXCLUSIONS,
   type PortableWorkspaceExport,
   type PortableWorkspaceExportContent,
 } from '@adea-ai/types/portable-export'
@@ -18,6 +19,7 @@ const at = '2026-10-01T10:00:00.000Z'
 function minimalDocument(): PortableWorkspaceExport {
   const content: PortableWorkspaceExportContent = {
     agents: [],
+    artifacts: [],
     channels: [],
     contentRefs: [],
     executionAttempts: [],
@@ -45,6 +47,20 @@ function minimalDocument(): PortableWorkspaceExport {
     exportedAt: at,
     exportedBy: { role: 'owner', userId: ownerId },
     format: PORTABLE_WORKSPACE_EXPORT_FORMAT,
+    formatVersion: 2,
+  }
+}
+
+/** The same workspace written by a version-1 exporter: no artifact family, the version-1 ledger. */
+function minimalV1Document() {
+  const { artifacts: _artifacts, ...content } = minimalDocument().content
+  return {
+    content,
+    contentDigest: { algorithm: 'sha256', value: portableContentDigest(content) },
+    exclusions: PORTABLE_WORKSPACE_EXPORT_V1_EXCLUSIONS,
+    exportedAt: at,
+    exportedBy: { role: 'owner', userId: ownerId },
+    format: PORTABLE_WORKSPACE_EXPORT_FORMAT,
     formatVersion: 1,
   }
 }
@@ -59,9 +75,28 @@ function refusalOf(bundle: unknown): PortableImportError {
 }
 
 describe('portable import guards', () => {
-  test('a version-1 document with a matching digest passes unchanged', () => {
+  test('a version-2 document with a matching digest passes unchanged', () => {
     const document = minimalDocument()
     expect(checkPortableBundle(document)).toEqual(document)
+  })
+
+  test('a version-1 document with its own ledger and digest still passes', () => {
+    const document = minimalV1Document()
+    expect(checkPortableBundle(document)).toEqual(document)
+  })
+
+  test('a version-1 document cannot borrow the version-2 ledger, nor version 2 the version-1 one', () => {
+    const v1 = { ...minimalV1Document(), exclusions: PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS }
+    expect(refusalOf(v1).issues.map((issue) => issue.path)).toContain('document.exclusions')
+    const v2 = { ...minimalDocument(), exclusions: PORTABLE_WORKSPACE_EXPORT_V1_EXCLUSIONS }
+    expect(refusalOf(v2).issues.map((issue) => issue.path)).toContain('document.exclusions')
+    const v1WithArtifacts = minimalV1Document() as Record<string, unknown> & {
+      content: Record<string, unknown>
+    }
+    v1WithArtifacts.content.artifacts = []
+    expect(refusalOf(v1WithArtifacts).issues.map((issue) => issue.path)).toContain(
+      'document.content.artifacts'
+    )
   })
 
   test('refuses a bundle that fails the contract, with issue paths and no bundle values', () => {

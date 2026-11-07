@@ -1,5 +1,7 @@
 /**
- * Portable workspace export, format version 1 (M18.02.2, #1226).
+ * Portable workspace export, format version 2 (M18.02.2, #1226). Version 1 documents still
+ * validate and restore; see `PORTABLE_WORKSPACE_EXPORT_V1_EXCLUSIONS` and
+ * `upgradePortableWorkspaceContent`.
  *
  * A portable export is the requester's own view of one workspace as a
  * self-contained JSON document: stable IDs, timestamps, authors, audience
@@ -20,8 +22,10 @@
  * - local-authority content bodies: a content ref travels as metadata only;
  * - content keys: a sealed message body travels as its ciphertext and binding,
  *   which only a session the workspace's primary device approved can open;
- * - artifact bytes, storage locations and artifact links (#86): deferred until
- *   Adea object storage promotion is operational;
+ * - artifact bytes, storage locators, provenance and runtime or harness
+ *   references: version 2 carries each readable artifact's metadata and the
+ *   message links to it, never the bytes or where they are kept. A restore
+ *   reports every artifact as not restored, since its bytes did not travel;
  * - native checkpoints, native session files, runtime node bindings and
  *   execution references: runtime state is not portable, so the attempt list
  *   stays in version 1 but an export leaves it empty.
@@ -40,7 +44,9 @@ import {
 } from './index'
 
 export const PORTABLE_WORKSPACE_EXPORT_FORMAT = 'adea.portable-workspace-export' as const
-export const PORTABLE_WORKSPACE_EXPORT_FORMAT_VERSION = 1 as const
+export const PORTABLE_WORKSPACE_EXPORT_FORMAT_VERSION = 2 as const
+/** Documents written before artifact metadata and body availability travelled. Still restorable. */
+export const PORTABLE_WORKSPACE_EXPORT_V1_FORMAT_VERSION = 1 as const
 
 /** Bounds per family. A workspace above a bound fails the export closed rather than truncating. */
 /**
@@ -131,9 +137,10 @@ export type PortableExportExclusion = Readonly<{
 /**
  * The exclusion ledger every version-1 document carries verbatim. It names
  * classes, never counts: a count for a withheld class would disclose that
- * private-audience records exist.
+ * private-audience records exist. It is frozen: its wording, including the
+ * retired product name, is part of the version-1 format.
  */
-export const PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS: readonly PortableExportExclusion[] =
+export const PORTABLE_WORKSPACE_EXPORT_V1_EXCLUSIONS: readonly PortableExportExclusion[] =
   Object.freeze([
     {
       authority: 'workspace',
@@ -242,6 +249,122 @@ export const PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS: readonly PortableExportExclus
     },
   ] satisfies PortableExportExclusion[])
 
+/**
+ * The exclusion ledger every version-2 document carries verbatim. Like version 1 it names
+ * classes, never counts. It differs from version 1 in three places: artifact metadata now
+ * travels (`artifact_bytes_and_locations` is `metadata_only`), content ref bodies state their
+ * availability when the export was taken, and the wording no longer names retired products or
+ * the closed object-storage issue.
+ */
+export const PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS: readonly PortableExportExclusion[] =
+  Object.freeze([
+    {
+      authority: 'workspace',
+      class: 'authority_grants',
+      reason:
+        'Workspace memberships and roles are authority, not content, and are never exported. The importer becomes the owner of the restored workspace. Project member lists travel as listed but confer no access until a workspace membership exists. Group audience, enlistment and sharing grants, group admissions with their join points, and artifact reference grants that share an artifact with another workspace are authority too: a group travels with the participants in force and the history its requester could read, a restore admits those participants afresh, and no artifact is shared again by a restore.',
+      treatment: 'excluded',
+    },
+    {
+      authority: 'identity',
+      class: 'credentials',
+      reason:
+        'Sessions, identity bindings, invitation tokens and emails, runtime node signing and command-encryption keys, exchange credentials, challenges, desktop authorization material and provider keys never leave their authority.',
+      treatment: 'excluded',
+    },
+    {
+      authority: 'device_sync',
+      class: 'e2e_ciphertext_replicas',
+      reason:
+        'Synchronized replica ciphertext and content key envelopes need device keys that this export does not carry. A sealed message body travels as its ciphertext and binding only.',
+      treatment: 'excluded',
+    },
+    {
+      authority: 'local_authority',
+      class: 'local_authority_bodies',
+      reason:
+        'Content ref bodies exist only in the local authority. The export carries digest, sensitivity, synchronization policy, body state and the body availability recorded when the export was taken (available, offline, missing or deleted), never the body. A restore holds no body, so every body that was not deleted is missing in the destination until its source device supplies it.',
+      treatment: 'metadata_only',
+    },
+    {
+      authority: 'artifact_location',
+      class: 'artifact_bytes_and_locations',
+      reason:
+        "Artifact bytes, storage locators, provenance, execution references and runtime node and external harness references stay where the artifact is kept. The export carries each readable artifact's name, media type, size, checksum, sensitivity, retention, location kind and the availability recorded when the export was taken, and the message links to it. A restore writes no artifact, so it reports each one as not restored.",
+      treatment: 'metadata_only',
+    },
+    {
+      authority: 'remote_content',
+      class: 'remote_content_envelopes',
+      reason:
+        'Remote command and result ciphertext is transient execution transport, not conversation history.',
+      treatment: 'excluded',
+    },
+    {
+      authority: 'runtime_node',
+      class: 'runtime_execution_state',
+      reason:
+        'Native sessions, checkpoints, execution and external session references and runtime node bindings are not portable. Only cloud-location execution attempts are recorded.',
+      treatment: 'excluded',
+    },
+    {
+      authority: 'agent',
+      class: 'agent_private_context',
+      reason:
+        'Private Agent context, memory and presentation assets are hidden context and are never exported to a conversation participant.',
+      treatment: 'excluded',
+    },
+    {
+      authority: 'workspace',
+      class: 'derived_and_personal_state',
+      reason:
+        'Durable event log, delivery state, read state, authorization audit records and lead turn state are derived or personal. Destinations rebuild them; they are not restored.',
+      treatment: 'excluded',
+    },
+    {
+      authority: 'workspace (#1221)',
+      class: 'job_effect_approval_evidence',
+      reason:
+        'Job, effect and approval evidence is retained under the retention and cleanup gates owned by #1221 and is not restored by this format version.',
+      treatment: 'excluded',
+    },
+    {
+      authority: 'control_plane',
+      class: 'control_plane_identifiers',
+      reason:
+        'Control Plane scope identifiers are external ownership markers. The restored workspace receives its own scope identifiers.',
+      treatment: 'excluded',
+    },
+    {
+      authority: 'workspace (#1221)',
+      class: 'archived_channels',
+      reason:
+        'Archived channels are not served by the canonical message readers, so the export does not include them. Their history stays in the product; an archive export belongs to retention (#1221).',
+      treatment: 'excluded',
+    },
+    {
+      authority: 'workspace (#1221)',
+      class: 'archived_projects',
+      reason:
+        'Archived projects are not served by the canonical project readers. The export omits them with their channels, tasks, content references and artifacts, and a project archived during an export denies it. Their history stays in the product; an archive export belongs to retention (#1221).',
+      treatment: 'excluded',
+    },
+    {
+      authority: 'workspace (#1221)',
+      class: 'soft_deleted_records',
+      reason:
+        'Soft-deleted projects, deleted artifacts and records pending retention are not exported, and links to them are cleared. Permanent deletion and retention belong to #1221.',
+      treatment: 'excluded',
+    },
+    {
+      authority: 'workspace',
+      class: 'audience_withheld',
+      reason:
+        'Records outside the requester audience (participant-only channels, members-only projects and their artifacts) are omitted and links to them are cleared to null or dropped. Counts are not disclosed.',
+      treatment: 'withheld',
+    },
+  ] satisfies PortableExportExclusion[])
+
 export const portableWorkspaceRoles = ['admin', 'member', 'owner'] as const
 export type PortableWorkspaceRole = (typeof portableWorkspaceRoles)[number]
 
@@ -342,6 +465,11 @@ export type PortableMessageBody =
  * validator refuses any other order, so the order is part of the digest and of the restore.
  */
 export type PortableMessage = Readonly<{
+  /**
+   * The exported artifacts this message links to, ascending. A link to an artifact the
+   * requester cannot read, or one that was deleted, is dropped. Version 2 only.
+   */
+  artifactIds: readonly string[]
   body: PortableMessageBody
   channelId: string
   channelOrder: number
@@ -358,13 +486,20 @@ export type PortableMessage = Readonly<{
   version: number
 }>
 
+/** Where a content ref's body stood when the export was taken. It never travels either way. */
+export const portableBodyAvailabilities = ['available', 'deleted', 'missing', 'offline'] as const
+export type PortableBodyAvailability = (typeof portableBodyAvailabilities)[number]
+
 /**
  * A content ref's metadata. `bodyState` is `local_authority` while the body
  * exists in the source's local authority (it is never in the document) and
- * `deleted` once the body has been removed. Availability is device-local state
- * and does not travel: a destination always starts without the body.
+ * `deleted` once the body has been removed. `bodyAvailabilityAtExport` (version 2)
+ * says whether the source could serve the body when the export was taken: an
+ * `offline` body is pending on a device that was not reachable. A destination
+ * always starts without the body, so it reads every undeleted body as missing.
  */
 export type PortableContentRef = Readonly<{
+  bodyAvailabilityAtExport: PortableBodyAvailability
   bodyState: 'deleted' | 'local_authority'
   contentRefId: string
   contentType: 'message_body' | 'private_field' | 'task_input' | 'task_objective'
@@ -418,8 +553,48 @@ export type PortableExecutionAttempt = Readonly<{
   taskId: string
 }>
 
+export const portableArtifactAvailabilities = [
+  'available',
+  'failed',
+  'pending',
+  'quarantined',
+  'unavailable',
+] as const
+export const portableArtifactLocationKinds = [
+  'external_harness',
+  'object_store',
+  'runtime_node',
+] as const
+export const portableArtifactSensitivities = ['restricted', 'sensitive', 'workspace'] as const
+export const portableArtifactRetentionPolicies = ['ephemeral', 'retain', 'standard'] as const
+
+/**
+ * An artifact's metadata (version 2). The bytes, the storage locator, provenance, execution
+ * reference and runtime node or external harness identity never travel; `locationKind` names
+ * only the kind of place the bytes are kept. `availabilityAtExport` is the availability the
+ * source recorded when the export was taken, so a `pending` artifact on an offline device is
+ * stated as pending, not as available. A restore writes no artifact.
+ */
+export type PortableArtifact = Readonly<{
+  agentId: string | null
+  artifactId: string
+  availabilityAtExport: (typeof portableArtifactAvailabilities)[number]
+  checksumSha256: string
+  createdAt: string
+  filename: string
+  locationKind: (typeof portableArtifactLocationKinds)[number]
+  mediaType: string
+  retentionPolicy: (typeof portableArtifactRetentionPolicies)[number]
+  sensitivity: (typeof portableArtifactSensitivities)[number]
+  sizeBytes: number
+  taskId: string | null
+  updatedAt: string
+  version: number
+}>
+
 export type PortableWorkspaceExportContent = Readonly<{
   agents: readonly PortableAgent[]
+  artifacts: readonly PortableArtifact[]
   channels: readonly PortableChannel[]
   contentRefs: readonly PortableContentRef[]
   executionAttempts: readonly PortableExecutionAttempt[]
@@ -431,22 +606,47 @@ export type PortableWorkspaceExportContent = Readonly<{
   workspace: PortableWorkspace
 }>
 
-/**
- * A version-1 document. `contentDigest` is the SHA-256 of the canonical JSON of
- * `content` (see `canonicalPortableJson`); the database layer computes and
- * checks it because this module carries no crypto. Envelope fields (`exportedAt`,
- * `exportedBy`) are not part of the digest, so the same content exported twice
- * has the same digest.
- */
-export type PortableWorkspaceExport = Readonly<{
-  content: PortableWorkspaceExportContent
+/** Version-1 records: no artifact family, no message artifact links, no body availability. */
+export type PortableMessageV1 = Omit<PortableMessage, 'artifactIds'>
+export type PortableContentRefV1 = Omit<PortableContentRef, 'bodyAvailabilityAtExport'>
+export type PortableWorkspaceExportContentV1 = Readonly<
+  Omit<PortableWorkspaceExportContent, 'artifacts' | 'contentRefs' | 'messages'> & {
+    contentRefs: readonly PortableContentRefV1[]
+    messages: readonly PortableMessageV1[]
+  }
+>
+
+type PortableEnvelope = Readonly<{
   contentDigest: Readonly<{ algorithm: 'sha256'; value: string }>
   exclusions: readonly PortableExportExclusion[]
   exportedAt: string
   exportedBy: Readonly<{ role: PortableWorkspaceRole; userId: string }>
   format: typeof PORTABLE_WORKSPACE_EXPORT_FORMAT
-  formatVersion: typeof PORTABLE_WORKSPACE_EXPORT_FORMAT_VERSION
 }>
+
+/**
+ * A version-2 document, the one an export writes. `contentDigest` is the SHA-256 of the
+ * canonical JSON of `content` (see `canonicalPortableJson`); the database layer computes and
+ * checks it because this module carries no crypto. Envelope fields (`exportedAt`,
+ * `exportedBy`) are not part of the digest, so the same content exported twice has the same
+ * digest. The digest is integrity, not authorship: anyone can recompute it, so `exportedBy`
+ * is a label and grants nothing on import.
+ */
+export type PortableWorkspaceExport = PortableEnvelope &
+  Readonly<{
+    content: PortableWorkspaceExportContent
+    formatVersion: typeof PORTABLE_WORKSPACE_EXPORT_FORMAT_VERSION
+  }>
+
+/** A version-1 document, written before version 2. It still validates and restores. */
+export type PortableWorkspaceExportV1 = PortableEnvelope &
+  Readonly<{
+    content: PortableWorkspaceExportContentV1
+    formatVersion: typeof PORTABLE_WORKSPACE_EXPORT_V1_FORMAT_VERSION
+  }>
+
+/** Any document version the validator accepts. */
+export type AnyPortableWorkspaceExport = PortableWorkspaceExport | PortableWorkspaceExportV1
 
 export type PortableWorkspaceExportIssueCode =
   | 'closure'
@@ -469,7 +669,7 @@ export type PortableWorkspaceExportIssue = Readonly<{
 }>
 
 export type PortableWorkspaceExportValidation =
-  | Readonly<{ document: PortableWorkspaceExport; ok: true }>
+  | Readonly<{ document: AnyPortableWorkspaceExport; ok: true }>
   | Readonly<{ issues: readonly PortableWorkspaceExportIssue[]; ok: false }>
 
 type FieldSpec =
@@ -694,6 +894,35 @@ const recordSpecs = {
   users: { displayName: nullableText, userId: uuid },
 } as const satisfies Readonly<Record<string, RecordSpec>>
 
+/** Version 2 adds message artifact links, body availability and the artifact family. */
+const recordSpecsV2 = {
+  ...recordSpecs,
+  artifacts: {
+    agentId: nullableUuid,
+    artifactId: uuid,
+    availabilityAtExport: { kind: 'enum', values: portableArtifactAvailabilities },
+    checksumSha256: sha256,
+    createdAt: timestamp,
+    filename: { kind: 'text', max: 1024, nonEmpty: true },
+    locationKind: { kind: 'enum', values: portableArtifactLocationKinds },
+    mediaType: { kind: 'text', max: 255, nonEmpty: true },
+    retentionPolicy: { kind: 'enum', values: portableArtifactRetentionPolicies },
+    sensitivity: { kind: 'enum', values: portableArtifactSensitivities },
+    sizeBytes: nonNegative,
+    taskId: nullableUuid,
+    updatedAt: timestamp,
+    version: count,
+  },
+  contentRefs: {
+    ...recordSpecs.contentRefs,
+    bodyAvailabilityAtExport: { kind: 'enum', values: portableBodyAvailabilities },
+  },
+  messages: {
+    ...recordSpecs.messages,
+    artifactIds: { kind: 'list', item: uuid, max: 1000 },
+  },
+} as const satisfies Readonly<Record<string, RecordSpec>>
+
 const workspaceSpec = {
   accent: {
     kind: 'enum',
@@ -713,7 +942,7 @@ const workspaceSpec = {
 const familySpec = (item: RecordSpec) =>
   ({ kind: 'list', item: { kind: 'object', fields: item }, max: MAX_LIST }) as const
 
-const contentSpec = {
+const contentSpecV1 = {
   agents: familySpec(recordSpecs.agents),
   channels: familySpec(recordSpecs.channels),
   contentRefs: familySpec(recordSpecs.contentRefs),
@@ -726,8 +955,15 @@ const contentSpec = {
   workspace: { kind: 'object', fields: workspaceSpec },
 } as const satisfies RecordSpec
 
-const documentSpec = {
-  content: { kind: 'object', fields: contentSpec },
+const contentSpecV2 = {
+  ...contentSpecV1,
+  artifacts: familySpec(recordSpecsV2.artifacts),
+  contentRefs: familySpec(recordSpecsV2.contentRefs),
+  messages: familySpec(recordSpecsV2.messages),
+} as const satisfies RecordSpec
+
+const documentSpecV1 = {
+  content: { kind: 'object', fields: contentSpecV1 },
   contentDigest: {
     kind: 'object',
     fields: { algorithm: { kind: 'literal', value: 'sha256' }, value: sha256 },
@@ -751,6 +987,12 @@ const documentSpec = {
     fields: { role: { kind: 'enum', values: portableWorkspaceRoles }, userId: uuid },
   },
   format: { kind: 'literal', value: PORTABLE_WORKSPACE_EXPORT_FORMAT },
+  formatVersion: { kind: 'literal', value: PORTABLE_WORKSPACE_EXPORT_V1_FORMAT_VERSION },
+} as const satisfies RecordSpec
+
+const documentSpecV2 = {
+  ...documentSpecV1,
+  content: { kind: 'object', fields: contentSpecV2 },
   formatVersion: { kind: 'literal', value: PORTABLE_WORKSPACE_EXPORT_FORMAT_VERSION },
 } as const satisfies RecordSpec
 
@@ -857,7 +1099,7 @@ function checkRecord(spec: RecordSpec, value: unknown, path: string, sink: Issue
   }
   for (const key of Object.keys(value)) {
     if (!Object.hasOwn(spec, key))
-      sink.add('unknown_field', `${path}.${key}`, 'is not part of format version 1')
+      sink.add('unknown_field', `${path}.${key}`, 'is not part of this format version')
   }
 }
 
@@ -888,7 +1130,11 @@ function uniqueIds(
  * express. A document that passes is restorable: every reference resolves
  * inside the document, so an import never has to guess or create a record.
  */
-function checkContent(content: Record<string, unknown>, sink: IssueSink): void {
+function checkContent(
+  content: Record<string, unknown>,
+  formatVersion: 1 | 2,
+  sink: IssueSink
+): void {
   const users = recordsOf(content.users)
   const agents = recordsOf(content.agents)
   const projects = recordsOf(content.projects)
@@ -904,6 +1150,8 @@ function checkContent(content: Record<string, unknown>, sink: IssueSink): void {
   const messageIds = uniqueIds(messages, 'messageId', 'messages', sink)
   const taskIds = uniqueIds(tasks, 'taskId', 'tasks', sink)
   const contentRefIds = uniqueIds(contentRefs, 'contentRefId', 'contentRefs', sink)
+  const artifacts = recordsOf(content.artifacts)
+  const artifactIds = uniqueIds(artifacts, 'artifactId', 'artifacts', sink)
   const messageChannel = new Map<string, string>(
     messages.map((message) => [String(message.messageId), String(message.channelId)] as const)
   )
@@ -1001,6 +1249,21 @@ function checkContent(content: Record<string, unknown>, sink: IssueSink): void {
     }
     if (body.kind === 'status' && !isMessageBodyStatus(body.status))
       sink.add('invariant', `${base}.body.status`, 'must be a well-formed status')
+    if (formatVersion === 2) {
+      const links = Array.isArray(message.artifactIds) ? (message.artifactIds as unknown[]) : []
+      for (const [linkIndex, artifactId] of links.entries()) {
+        requireRef(artifactIds, artifactId, `${base}.artifactIds[${linkIndex}]`, 'artifact')
+        const previous = linkIndex > 0 ? links[linkIndex - 1] : undefined
+        if (
+          typeof previous === 'string' &&
+          typeof artifactId === 'string' &&
+          !(previous < artifactId)
+        )
+          sink.add('invariant', `${base}.artifactIds`, 'must ascend with no repeats')
+      }
+      if (body.kind === 'deleted' && links.length > 0)
+        sink.add('invariant', `${base}.artifactIds`, 'a deleted message links no artifact')
+    }
     const deleted = body.kind === 'deleted'
     if (deleted !== (message.deletedAt !== null))
       sink.add(
@@ -1055,6 +1318,29 @@ function checkContent(content: Record<string, unknown>, sink: IssueSink): void {
       ref.messageId !== null
     )
       sink.add('invariant', base, 'a task objective or input is attached to a task, not a message')
+    if (
+      formatVersion === 2 &&
+      (ref.bodyAvailabilityAtExport === 'deleted') !== (ref.bodyState === 'deleted')
+    )
+      sink.add(
+        'invariant',
+        `${base}.bodyAvailabilityAtExport`,
+        'a body is deleted in its availability exactly when its state is deleted'
+      )
+  }
+
+  for (const [index, artifact] of artifacts.entries()) {
+    const base = `content.artifacts[${index}]`
+    requireRef(taskIds, artifact.taskId, `${base}.taskId`, 'task')
+    requireRef(agentIds, artifact.agentId, `${base}.agentId`, 'agent')
+    const previous = index > 0 ? artifacts[index - 1] : undefined
+    if (
+      previous &&
+      typeof previous.artifactId === 'string' &&
+      typeof artifact.artifactId === 'string' &&
+      !(previous.artifactId < artifact.artifactId)
+    )
+      sink.add('invariant', `${base}.artifactId`, 'artifacts must ascend by id')
   }
 
   for (const [index, task] of tasks.entries()) {
@@ -1099,28 +1385,75 @@ function checkContent(content: Record<string, unknown>, sink: IssueSink): void {
 }
 
 /**
- * Validate an untrusted value as a version-1 portable export. Pure and total:
- * it never throws, and every problem is reported as an issue with a path.
- * Validation proves structure, closure and invariants. It does not check the
- * content digest (the database layer does) and it does not check audience.
+ * Validate an untrusted value as a version-2 or version-1 portable export. Pure and
+ * total: it never throws, and every problem is reported as an issue with a path. The
+ * document's `formatVersion` picks the contract; any other version is refused. Validation
+ * proves structure, closure and invariants. It does not check the content digest (the
+ * database layer does) and it does not check audience.
  */
 export function validatePortableWorkspaceExport(value: unknown): PortableWorkspaceExportValidation {
   const sink = new IssueSink()
-  checkRecord(documentSpec, value, 'document', sink)
+  const formatVersion =
+    isPlainObject(value) && value.formatVersion === PORTABLE_WORKSPACE_EXPORT_V1_FORMAT_VERSION
+      ? PORTABLE_WORKSPACE_EXPORT_V1_FORMAT_VERSION
+      : PORTABLE_WORKSPACE_EXPORT_FORMAT_VERSION
+  checkRecord(formatVersion === 1 ? documentSpecV1 : documentSpecV2, value, 'document', sink)
   if (sink.issues.length === 0 && isPlainObject(value)) {
-    if (
-      canonicalPortableJson(value.exclusions) !==
-      canonicalPortableJson(PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS)
-    )
+    const ledger =
+      formatVersion === 1
+        ? PORTABLE_WORKSPACE_EXPORT_V1_EXCLUSIONS
+        : PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS
+    if (canonicalPortableJson(value.exclusions) !== canonicalPortableJson(ledger))
       sink.add(
         'exclusions',
         'document.exclusions',
-        'must carry the version-1 exclusion ledger verbatim'
+        `must carry the version-${formatVersion} exclusion ledger verbatim`
       )
-    checkContent(value.content as Record<string, unknown>, sink)
+    checkContent(value.content as Record<string, unknown>, formatVersion, sink)
   }
   if (sink.issues.length > 0) return { issues: Object.freeze(sink.issues), ok: false }
-  return { document: value as PortableWorkspaceExport, ok: true }
+  return { document: value as AnyPortableWorkspaceExport, ok: true }
+}
+
+/**
+ * A validated document's content in the version-2 shape. Version-2 content is returned as is.
+ * Version-1 content gains what version 1 never recorded, stated as unknown rather than
+ * invented: no artifacts, no artifact links, and every undeleted body `missing`, which is
+ * what any destination holds for it.
+ */
+export function upgradePortableWorkspaceContent(
+  document: AnyPortableWorkspaceExport
+): PortableWorkspaceExportContent {
+  if (document.formatVersion === PORTABLE_WORKSPACE_EXPORT_FORMAT_VERSION) return document.content
+  const content = document.content
+  return {
+    ...content,
+    artifacts: [],
+    contentRefs: content.contentRefs.map((ref) => ({
+      ...ref,
+      bodyAvailabilityAtExport: ref.bodyState === 'deleted' ? 'deleted' : 'missing',
+    })),
+    messages: content.messages.map((message) => ({ ...message, artifactIds: [] })),
+  }
+}
+
+/**
+ * The part of a version-2 content that a restore writes and reads back. A restore holds no
+ * artifact and no body, so artifacts and artifact links are dropped and every undeleted body
+ * reads `missing`. An import verifies its readback against this projection of the bundle.
+ */
+export function portableRestorableContent(
+  content: PortableWorkspaceExportContent
+): PortableWorkspaceExportContent {
+  return {
+    ...content,
+    artifacts: [],
+    contentRefs: content.contentRefs.map((ref) => ({
+      ...ref,
+      bodyAvailabilityAtExport: ref.bodyState === 'deleted' ? 'deleted' : 'missing',
+    })),
+    messages: content.messages.map((message) => ({ ...message, artifactIds: [] })),
+  }
 }
 
 function sortedKeys(value: unknown): unknown {

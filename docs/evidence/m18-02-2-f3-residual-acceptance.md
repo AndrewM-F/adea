@@ -322,6 +322,11 @@ The residual native and real-store gates, stated as gates rather than as failure
 
 Identified here, not fixed here. Each names the path that owns it.
 
+Update 2026-11-07: gaps 1 and 2 are closed by portable format version 2
+([m18-02-2-portable-format-v2.md](m18-02-2-portable-format-v2.md)), which carries artifact metadata
+and message artifact links and states each body's availability at export. Gap 3 stays by design and
+is explained there.
+
 1. **A bundle cannot say that an artifact reference existed.** The version-1 ledger names the class
    `artifact_bytes_and_locations` as `deferred` and names classes, never counts, so a reader of a
    bundle cannot tell that a message carried an artifact reference which did not travel. The

@@ -48,18 +48,27 @@ describe('readPortableFile', () => {
     })
   })
 
+  test('summarizes a version 2 export the same way', () => {
+    const text = bundle({ formatVersion: 2 })
+    const reading = readPortableFile(text, text.length)
+    expect(reading).toMatchObject({
+      ok: true,
+      summary: { counts: { messages: 3 }, workspaceName: 'Design explorations' },
+    })
+  })
+
   test('leaves the exporter out when the file does not name them', () => {
     const text = bundle({ exportedBy: { role: 'owner', userId: 'someone-else' } })
     const reading = readPortableFile(text, text.length)
     expect(reading.ok && reading.summary.exportedBy).toBeUndefined()
   })
 
-  test('refuses what is not a version 1 Adea export', () => {
+  test('refuses what is not a version 1 or 2 Adea export', () => {
     for (const text of [
       'not json',
       '[]',
       bundle({ format: 'something-else' }),
-      bundle({ formatVersion: 2 }),
+      bundle({ formatVersion: 3 }),
       bundle({ content: { workspace: { name: '   ' } } }),
       bundle({ content: {} }),
     ])

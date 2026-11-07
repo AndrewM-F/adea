@@ -17,6 +17,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import {
   validatePortableWorkspaceExport,
   type PortableWorkspaceExport,
+  portableRestorableContent,
 } from '@adea-ai/types/portable-export'
 import { and, eq } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
@@ -238,7 +239,9 @@ describe.skipIf(!sourceUrl || !provisioningUrl)('clean destination restore', () 
         displayName: bundle.content.users.find(({ userId }) => userId === user.userId)!.displayName,
       })),
     }
-    expect(portableContentDigest(normalized)).toBe(bundle.contentDigest.value)
+    expect(portableContentDigest(portableRestorableContent(normalized))).toBe(
+      portableContentDigest(portableRestorableContent(bundle.content))
+    )
   }, 120_000)
 
   test('the clean destination gains no credential, artifact or invitation, and keeps residency', async () => {

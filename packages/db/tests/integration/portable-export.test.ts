@@ -5,8 +5,10 @@ import {
   canonicalPortableJson,
   PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS,
   PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS,
+  PORTABLE_WORKSPACE_EXPORT_V1_EXCLUSIONS,
   type PortableWorkspaceExport,
   validatePortableWorkspaceExport,
+  portableRestorableContent,
 } from '@adea-ai/types/portable-export'
 import { and, eq, sql } from 'drizzle-orm'
 
@@ -967,7 +969,7 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       canary.provenance,
       canary.executionRef,
       ciphertextOf(canary.deletedText),
-      fixture.artifact.id,
+      fixture.artifact.sourceArtifactRef,
       fixture.outsider.principal.userId,
     ]
     for (const document of documents) {
@@ -975,6 +977,29 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
       for (const value of forbidden) expect(serialized).not.toContain(value)
     }
     const owner = documents[0]!
+    // The artifact's metadata travels without its locator, and the message that names it keeps the link.
+    expect(owner.content.artifacts).toEqual([
+      {
+        agentId: null,
+        artifactId: fixture.artifact.id,
+        availabilityAtExport: 'pending',
+        checksumSha256: 'f'.repeat(64),
+        createdAt: fixture.artifact.createdAt.toISOString(),
+        filename: 'plan.pdf',
+        locationKind: 'object_store',
+        mediaType: 'application/pdf',
+        retentionPolicy: 'standard',
+        sensitivity: 'workspace',
+        sizeBytes: 10,
+        taskId: fixture.artifact.taskId,
+        updatedAt: fixture.artifact.updatedAt.toISOString(),
+        version: 1,
+      },
+    ])
+    expect(
+      owner.content.messages.find((message) => message.messageId === fixture.messages.m1.id)
+        ?.artifactIds
+    ).toEqual([fixture.artifact.id])
     const contentRef = owner.content.contentRefs.find((ref) => ref.bodyState === 'local_authority')
     expect(contentRef?.synchronizationPolicy).toBe('local_only')
     expect(owner.content.contentRefs.some((ref) => ref.bodyState === 'deleted')).toBe(true)
@@ -1009,6 +1034,10 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     expect(restored.counts.messages).toBe(9)
     expect(restored.counts.tasks).toBe(3)
     expect(restored.deferred).toEqual(PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS)
+    expect(restored.formatVersion).toBe(2)
+    expect(restored.unrestoredArtifacts.map((artifact) => artifact.artifactId)).toEqual([
+      fixture.artifact.id,
+    ])
 
     // Import verifies the complete read after normalizing display names to their
     // export-time snapshots. This fixture's existing identities also retain those names.
@@ -1022,7 +1051,9 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
         displayName: bundle.content.users.find(({ userId }) => userId === user.userId)!.displayName,
       })),
     }
-    expect(portableContentDigest(normalizedTarget)).toBe(bundle.contentDigest.value)
+    expect(portableContentDigest(portableRestorableContent(normalizedTarget))).toBe(
+      portableContentDigest(portableRestorableContent(bundle.content))
+    )
 
     const memberships = await db
       .select()
@@ -1191,7 +1222,9 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     expect(actual!.users.map(({ userId }) => userId).toSorted()).toEqual(
       bundle.content.users.map(({ userId }) => userId).toSorted()
     )
-    expect(portableContentDigest(actual!)).not.toBe(bundle.contentDigest.value)
+    expect(portableContentDigest(portableRestorableContent(actual!))).not.toBe(
+      portableContentDigest(portableRestorableContent(bundle.content))
+    )
     expect(actual!.users.find(({ userId }) => userId === changedUser.userId)?.displayName).toBe(
       destinationName
     )
@@ -1202,7 +1235,9 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
         displayName: bundle.content.users.find(({ userId }) => userId === user.userId)!.displayName,
       })),
     }
-    expect(portableContentDigest(normalized)).toBe(bundle.contentDigest.value)
+    expect(portableContentDigest(portableRestorableContent(normalized))).toBe(
+      portableContentDigest(portableRestorableContent(bundle.content))
+    )
   })
 
   test('the import refuses every defective bundle before the destination changes', async () => {
@@ -1514,4 +1549,215 @@ describe.skipIf(!connectionUrl)('portable workspace export and import', () => {
     expect(error).toBeInstanceOf(PortableExportError)
     expect((error as PortableExportError).code).toBe('too_large')
   }, 120_000)
+
+  /** One more artifact on a seeded workspace, with a locator canary of its own. */
+  async function addArtifact(
+    fixture: Awaited<ReturnType<typeof seed>>,
+    label: string,
+    fields: Partial<typeof artifacts.$inferInsert> = {}
+  ) {
+    const [row] = await db
+      .insert(artifacts)
+      .values({
+        checksumSha256: 'e'.repeat(64),
+        createPayloadHash: '0'.repeat(64),
+        filename: `${label}.txt`,
+        locationRef: `ARTIFACT-LOCATOR-${label}-${run}`,
+        locationType: 'runtime_node',
+        mediaType: 'text/plain',
+        ownerPrincipalId: fixture.owner.principal.userId,
+        ownerPrincipalKind: 'user',
+        provenance: { origin: `PROVENANCE-${label}-${run}` },
+        runtimeNodeId: `RUNTIME-NODE-${label}-${run}`,
+        sizeBytes: 3,
+        sourceArtifactRef: `source-${label}-${run}`,
+        sourcePrincipalId: fixture.owner.principal.userId,
+        sourcePrincipalKind: 'user',
+        workspaceId: fixture.workspaceId,
+        ...fields,
+      })
+      .returning()
+    return row!
+  }
+
+  test("an artifact follows its task's audience; a deleted one and links to it are dropped", async () => {
+    const fixture = await seed('artifact-audience')
+    const hiddenName = `HIDDEN-ARTIFACT-${run}`
+    // tB belongs to the members-only project the member is not listed on.
+    const hidden = await addArtifact(fixture, hiddenName, { taskId: fixture.tB.id })
+    const deleted = await addArtifact(fixture, `DELETED-ARTIFACT-${run}`, {
+      availability: 'unavailable',
+      deletedAt: new Date(),
+      deletedByPrincipalId: fixture.owner.principal.userId,
+      deletedByPrincipalKind: 'user',
+      deletionState: 'deleted',
+    })
+    await db.insert(messageArtifactReferences).values({
+      artifactId: deleted.id,
+      messageId: fixture.messages.m1.id,
+      workspaceId: fixture.workspaceId,
+    })
+
+    const member = await exportPortableWorkspace(db, {
+      principal: fixture.member.principal,
+      workspaceId: fixture.workspaceId,
+    })
+    expect(member.content.artifacts.map((artifact) => artifact.artifactId)).toEqual([
+      fixture.artifact.id,
+    ])
+    expect(JSON.stringify(member)).not.toContain(hiddenName)
+    expect(JSON.stringify(member)).not.toContain(hidden.id)
+
+    const owner = await exportPortableWorkspace(db, {
+      principal: fixture.owner.principal,
+      workspaceId: fixture.workspaceId,
+    })
+    expect(owner.content.artifacts.map((artifact) => artifact.artifactId).toSorted()).toEqual(
+      [fixture.artifact.id, hidden.id].toSorted()
+    )
+    for (const document of [member, owner]) {
+      const serialized = JSON.stringify(document)
+      expect(serialized).not.toContain(deleted.id)
+      expect(serialized).not.toContain(`ARTIFACT-LOCATOR-${hiddenName}`)
+      expect(serialized).not.toContain(`RUNTIME-NODE-${hiddenName}`)
+      expect(serialized).not.toContain(`PROVENANCE-${hiddenName}`)
+      expect(
+        document.content.messages.find((message) => message.messageId === fixture.messages.m1.id)
+          ?.artifactIds
+      ).toEqual([fixture.artifact.id])
+    }
+  })
+
+  test('an artifact deleted or moved before the final proof withdraws the export', async () => {
+    const fixture = await seed('artifact-proof')
+    const outcome = await exportOutcome(
+      exportPortableWorkspace(db, {
+        hooks: {
+          beforeStep: async ({ name }) => {
+            if (name !== 'final') return
+            await db
+              .update(artifacts)
+              .set({
+                deletedAt: new Date(),
+                deletedByPrincipalId: fixture.owner.principal.userId,
+                deletedByPrincipalKind: 'user',
+                deletionState: 'deleted',
+                version: 2,
+              })
+              .where(eq(artifacts.id, fixture.artifact.id))
+          },
+        },
+        principal: fixture.owner.principal,
+        workspaceId: fixture.workspaceId,
+      })
+    )
+    expect(outcome).toBe('denied')
+  })
+
+  test('offline and pending state at export is stated per record, and the restore reports it', async () => {
+    const fixture = await seed('offline-pending')
+    const pending = await addArtifact(fixture, `PENDING-ARTIFACT-${run}`, { taskId: fixture.tA.id })
+    const bundle = await exportPortableWorkspace(db, {
+      principal: fixture.owner.principal,
+      workspaceId: fixture.workspaceId,
+    })
+    const sourceRefs = await db
+      .select({ availability: contentRefs.availability, id: contentRefs.id })
+      .from(contentRefs)
+      .where(eq(contentRefs.workspaceId, fixture.workspaceId))
+    const sourceAvailability = new Map(sourceRefs.map((row) => [row.id, row.availability]))
+    for (const ref of bundle.content.contentRefs)
+      expect(ref.bodyAvailabilityAtExport).toBe(sourceAvailability.get(ref.contentRefId)!)
+    expect(
+      bundle.content.contentRefs.some((ref) => ref.bodyAvailabilityAtExport === 'offline')
+    ).toBe(true)
+    const pendingRecord = bundle.content.artifacts.find(
+      (artifact) => artifact.artifactId === pending.id
+    )
+    expect(pendingRecord).toEqual(
+      expect.objectContaining({ availabilityAtExport: 'pending', locationKind: 'runtime_node' })
+    )
+
+    const importer = await createTemporaryUserSession(db, {
+      credentialDigest: `importer-${run}-offline`,
+      displayName: 'Importer Person',
+      expiresAt: future(),
+    })
+    await deleteWorkspace(fixture.workspaceId)
+    const restored = await importPortableWorkspace(db, { bundle, importer: importer.principal })
+    created.push(restored.workspaceId)
+    const counted = { available: 0, deleted: 0, missing: 0, offline: 0 }
+    for (const ref of bundle.content.contentRefs) counted[ref.bodyAvailabilityAtExport] += 1
+    expect(restored.bodiesAtExport).toEqual(counted)
+    expect(restored.unrestoredArtifacts).toEqual(
+      bundle.content.artifacts.map((artifact) => ({
+        artifactId: artifact.artifactId,
+        availabilityAtExport: artifact.availabilityAtExport,
+        checksumSha256: artifact.checksumSha256,
+        filename: artifact.filename,
+        locationKind: artifact.locationKind,
+        mediaType: artifact.mediaType,
+        sizeBytes: artifact.sizeBytes,
+      }))
+    )
+    // Nothing in the destination claims an artifact or a body: the offline body is missing,
+    // as every undeleted body is, and the pending artifact is not written as anything.
+    expect(
+      await db.select().from(artifacts).where(eq(artifacts.workspaceId, fixture.workspaceId))
+    ).toEqual([])
+    const restoredRefs = await db
+      .select({ availability: contentRefs.availability })
+      .from(contentRefs)
+      .where(eq(contentRefs.workspaceId, fixture.workspaceId))
+    expect(
+      restoredRefs.every((row) => row.availability === 'missing' || row.availability === 'deleted')
+    ).toBe(true)
+  })
+
+  test('a version-1 bundle written before artifacts travelled still restores', async () => {
+    const fixture = await seed('v1-restore')
+    const current = await exportPortableWorkspace(db, {
+      principal: fixture.owner.principal,
+      workspaceId: fixture.workspaceId,
+    })
+    // What a version-1 exporter wrote for the same workspace: no artifact family, no links, no
+    // body availability, the version-1 ledger and a digest over that content.
+    const { artifacts: _artifacts, ...rest } = current.content
+    const v1Content = {
+      ...rest,
+      contentRefs: rest.contentRefs.map(
+        ({ bodyAvailabilityAtExport: _availability, ...ref }) => ref
+      ),
+      messages: rest.messages.map(({ artifactIds: _links, ...message }) => message),
+    }
+    const v1Bundle = {
+      ...current,
+      content: v1Content,
+      contentDigest: { algorithm: 'sha256', value: portableContentDigest(v1Content) },
+      exclusions: PORTABLE_WORKSPACE_EXPORT_V1_EXCLUSIONS,
+      formatVersion: 1,
+    }
+    expect(validatePortableWorkspaceExport(v1Bundle).ok).toBe(true)
+
+    const importer = await createTemporaryUserSession(db, {
+      credentialDigest: `importer-${run}-v1`,
+      displayName: 'Importer Person',
+      expiresAt: future(),
+    })
+    await deleteWorkspace(fixture.workspaceId)
+    const restored = await importPortableWorkspace(db, {
+      bundle: v1Bundle,
+      importer: importer.principal,
+    })
+    created.push(restored.workspaceId)
+    expect(restored.formatVersion).toBe(1)
+    expect(restored.contentDigest).toBe(v1Bundle.contentDigest.value)
+    expect(restored.unrestoredArtifacts).toEqual([])
+    expect(restored.deferred).toEqual(PORTABLE_WORKSPACE_EXPORT_V1_EXCLUSIONS)
+    expect(restored.bodiesAtExport.offline).toBe(0)
+    expect(restored.bodiesAtExport.missing + restored.bodiesAtExport.deleted).toBe(
+      v1Content.contentRefs.length
+    )
+    expect(restored.counts.messages).toBe(current.content.messages.length)
+  })
 })

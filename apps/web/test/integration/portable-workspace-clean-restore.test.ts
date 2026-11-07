@@ -39,6 +39,7 @@ import {
   portableContentDigest,
 } from '@adea-ai/db'
 import {
+  portableRestorableContent,
   type PortableWorkspaceExport,
   validatePortableWorkspaceExport,
 } from '@adea-ai/types/portable-export'
@@ -266,7 +267,9 @@ describe.skipIf(!sourceUrl || !provisioningUrl)(
       const reproduced = await destination!.db.transaction((transaction) =>
         readCompletePortableContent(transaction, sourceWorkspaceId)
       )
-      expect(portableContentDigest(reproduced!)).toBe(bundle.contentDigest.value)
+      expect(portableContentDigest(portableRestorableContent(reproduced!))).toBe(
+        portableContentDigest(portableRestorableContent(bundle.content))
+      )
     }, 120_000)
 
     test('the clean destination gains no credential, artifact or invitation, and keeps residency', async () => {

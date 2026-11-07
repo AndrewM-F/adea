@@ -51,12 +51,15 @@ import {
   type ProjectAccessScope,
   resolveProjectAccessScope,
   visibleProjectCondition,
+  visibleTaskCondition,
 } from './project-access'
 import {
   agents,
+  artifacts,
   channelParticipants,
   channels as channelTable,
   contentRefs,
+  messageArtifactReferences,
   messageMentions,
   messages as messageTable,
   projectMembers,
@@ -75,6 +78,7 @@ import {
   PortableExportError,
   toPortableParticipant,
   type AgentRow,
+  type ArtifactRow,
   type ReadInputs,
   type TaskRow,
   type WorkspaceRow,
@@ -98,7 +102,7 @@ function accountExportLowerBound(budget: ExportReadBudget, value: unknown): void
 /**
  * Test seam. `beforeMessagePage` and `beforeTaskPage` run before each page is read, so a test can
  * pause an export between channel/message/task pages and change authority before the next page.
- * `beforeStep` runs before projects, tasks and content references are read, and before the final
+ * `beforeStep` runs before projects, tasks, artifacts and content references are read, and before the final
  * access check, so a test can pause an export between those reads and before its last check.
  * Production callers pass no hooks.
  */
@@ -143,7 +147,7 @@ export type PortableExportHooks = Readonly<{
   ) => void | Promise<void>
   beforeTaskPage?: (page: Readonly<{ afterId: string | undefined }>) => void | Promise<void>
   beforeStep?: (
-    step: Readonly<{ name: 'contentRefs' | 'final' | 'projects' | 'tasks' }>
+    step: Readonly<{ name: 'artifacts' | 'contentRefs' | 'final' | 'projects' | 'tasks' }>
   ) => void | Promise<void>
 }>
 
@@ -334,6 +338,51 @@ async function readVisibleMessages(
  * the product's readers use; channels and messages come from the canonical readers
  * themselves. Agents and users are included only when a visible record names them.
  */
+/** The allowlisted artifact columns. Locators, provenance and runtime identities are never selected. */
+const artifactColumns = {
+  agentId: artifacts.agentId,
+  availability: artifacts.availability,
+  checksumSha256: artifacts.checksumSha256,
+  createdAt: artifacts.createdAt,
+  filename: artifacts.filename,
+  id: artifacts.id,
+  locationType: artifacts.locationType,
+  mediaType: artifacts.mediaType,
+  retentionPolicy: artifacts.retentionPolicy,
+  sensitivity: artifacts.sensitivity,
+  sizeBytes: artifacts.sizeBytes,
+  taskId: artifacts.taskId,
+  updatedAt: artifacts.updatedAt,
+  version: artifacts.version,
+} as const
+
+/**
+ * The active artifacts of a workspace, optionally under the product's artifact list rule: an
+ * artifact of a hidden project's task is hidden with it (`listArtifactsForUser`).
+ */
+async function readArtifactRows(
+  transaction: Database,
+  workspaceId: string,
+  scope: ProjectAccessScope | undefined
+): Promise<ArtifactRow[]> {
+  const rows = await readExportRows(transaction, (readTransaction) =>
+    readTransaction
+      .select(artifactColumns)
+      .from(artifacts)
+      .where(
+        and(
+          eq(artifacts.workspaceId, workspaceId),
+          eq(artifacts.deletionState, 'active'),
+          scope ? visibleTaskCondition(readTransaction, artifacts.taskId, scope) : undefined
+        )
+      )
+      .orderBy(asc(artifacts.id))
+      .limit(PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS + 1)
+  )
+  bounded(rows, 'artifacts')
+  return rows
+}
+
 async function readRequesterInputs(
   transaction: Database,
   principal: UserPrincipalRef,
@@ -531,6 +580,12 @@ async function readRequesterInputs(
       ...taskRows.flatMap((row) => (row.objectiveContentRefId ? [row.objectiveContentRefId] : [])),
     ]),
   ]
+  await hooks?.beforeStep?.({ name: 'artifacts' })
+  await assertAccess(transaction, workspaceId, principal, start)
+  const artifactRows = await readArtifactRows(transaction, workspaceId, scope)
+  for (const row of artifactRows)
+    accountExportLowerBound(readBudget, { filename: row.filename, mediaType: row.mediaType })
+
   await hooks?.beforeStep?.({ name: 'contentRefs' })
   const visibleContentRefIds = new Set<string>()
   for (const id of candidateRefIds)
@@ -560,6 +615,7 @@ async function readRequesterInputs(
     transaction,
     workspace,
     {
+      artifactRows,
       channels,
       contentRefRows,
       messages,
@@ -698,8 +754,30 @@ async function readCompleteInputs(
     : []
   bounded(mentionRows, 'message mentions')
   const mentionsByMessage = groupBy(mentionRows, (row) => row.messageId)
+  const artifactLinkRows = messageRows.length
+    ? await readExportRows(transaction, (readTransaction) =>
+        readTransaction
+          .select({
+            artifactId: messageArtifactReferences.artifactId,
+            messageId: messageArtifactReferences.messageId,
+          })
+          .from(messageArtifactReferences)
+          .where(
+            and(
+              eq(messageArtifactReferences.workspaceId, workspaceId),
+              inArray(
+                messageArtifactReferences.messageId,
+                messageRows.map((row) => row.id)
+              )
+            )
+          )
+          .limit(PORTABLE_WORKSPACE_EXPORT_MAX_RECORDS + 1)
+      )
+    : []
+  bounded(artifactLinkRows, 'message artifact links')
+  const artifactLinksByMessage = groupBy(artifactLinkRows, (row) => row.messageId)
   const messageSummaries: MessageSummary[] = messageRows.map((row) => ({
-    artifactIds: [],
+    artifactIds: (artifactLinksByMessage.get(row.id) ?? []).map((link) => link.artifactId),
     ...(!row.deletedAt && row.bodyContentRefId ? { bodyContentRefId: row.bodyContentRefId } : {}),
     ...(!row.deletedAt && row.bodySealed ? { bodySealed: row.bodySealed } : {}),
     ...(!row.deletedAt && row.bodyStatus ? { bodyStatus: row.bodyStatus } : {}),
@@ -765,6 +843,7 @@ async function readCompleteInputs(
   bounded(contentRefRows, 'content refs')
 
   return finishInputs(transaction, workspace, {
+    artifactRows: await readArtifactRows(transaction, workspaceId, undefined),
     channels: channelSummaries,
     contentRefRows,
     messages: messageSummaries,
@@ -785,7 +864,13 @@ async function finishInputs(
   workspace: WorkspaceRow,
   partial: Pick<
     ReadInputs,
-    'channels' | 'contentRefRows' | 'messages' | 'projectRows' | 'taskRows' | 'visibleContentRefIds'
+    | 'artifactRows'
+    | 'channels'
+    | 'contentRefRows'
+    | 'messages'
+    | 'projectRows'
+    | 'taskRows'
+    | 'visibleContentRefIds'
   > &
     Readonly<{ readBudget: ExportReadBudget }>,
   hooks?: PortableExportHooks
@@ -815,6 +900,8 @@ async function finishInputs(
     userIds.add(row.creatorUserId)
     if (row.agentId) agentIds.add(row.agentId)
   }
+  // An artifact's agent is loaded only when another included record already names it: an
+  // artifact never brings an agent into the document on its own.
 
   const memberRows = projectIds.length
     ? await readExportRows(transaction, (readTransaction) =>
@@ -966,6 +1053,7 @@ async function finishInputs(
 
   return {
     agentRows,
+    artifactRows: partial.artifactRows,
     channels: partial.channels,
     contentRefRows: partial.contentRefRows,
     dependencyRows,
@@ -1156,6 +1244,40 @@ async function proveRetainedRecords(
         if (JSON.stringify(message) !== JSON.stringify(byId.get(message.id))) denyRetainedExport()
         provedMessages.add(message.id)
       }
+    }
+  }
+  // An artifact deleted, moved to another task or changed after it was read withdraws the export,
+  // the same as a task does. Hidden-project visibility is reproved through the task rows above.
+  for (let offset = 0; offset < inputs.artifactRows.length; offset += REFERENCE_PAGE) {
+    const expected = inputs.artifactRows.slice(offset, offset + REFERENCE_PAGE)
+    const current = await snapshot
+      .select({
+        deletionState: artifacts.deletionState,
+        id: artifacts.id,
+        taskId: artifacts.taskId,
+        version: artifacts.version,
+      })
+      .from(artifacts)
+      .where(
+        and(
+          eq(artifacts.workspaceId, workspaceId),
+          inArray(
+            artifacts.id,
+            expected.map((row) => row.id)
+          )
+        )
+      )
+      .limit(expected.length)
+    const byId = new Map(current.map((row) => [row.id, row]))
+    for (const artifact of expected) {
+      const row = byId.get(artifact.id)
+      if (
+        !row ||
+        row.deletionState !== 'active' ||
+        row.version !== artifact.version ||
+        row.taskId !== artifact.taskId
+      )
+        denyRetainedExport()
     }
   }
   for (const ref of inputs.contentRefRows) {

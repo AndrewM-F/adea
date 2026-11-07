@@ -3,7 +3,8 @@ import { createHash } from 'node:crypto'
 
 import {
   canonicalPortableJson,
-  PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS,
+  PORTABLE_WORKSPACE_EXPORT_V1_EXCLUSIONS,
+  upgradePortableWorkspaceContent,
   validatePortableWorkspaceExport,
 } from '@adea-ai/types/portable-export'
 
@@ -51,8 +52,8 @@ describe('frozen version-1 portable export ledger', () => {
     )
   })
 
-  test('the current ledger constant still equals the frozen ledger byte for byte', () => {
-    expect(canonicalPortableJson(PORTABLE_WORKSPACE_EXPORT_EXCLUSIONS)).toBe(
+  test('the version-1 ledger constant still equals the frozen ledger byte for byte', () => {
+    expect(canonicalPortableJson(PORTABLE_WORKSPACE_EXPORT_V1_EXCLUSIONS)).toBe(
       canonicalPortableJson(frozenLedger)
     )
   })
@@ -86,5 +87,16 @@ describe('frozen version-1 portable export ledger', () => {
     if (!result.ok) {
       expect(result.issues.map((issue) => issue.path)).toContain('document.exclusions')
     }
+  })
+
+  test('a version-1 document upgrades with no artifacts and every live body missing', () => {
+    const result = validatePortableWorkspaceExport(sealedFrozenDocument())
+    expect(result.ok).toBe(true)
+    if (!result.ok) return
+    const upgraded = upgradePortableWorkspaceContent(result.document)
+    expect(upgraded.artifacts).toEqual([])
+    expect(upgraded.messages.every((message) => message.artifactIds.length === 0)).toBe(true)
+    for (const ref of upgraded.contentRefs)
+      expect(ref.bodyAvailabilityAtExport).toBe(ref.bodyState === 'deleted' ? 'deleted' : 'missing')
   })
 })

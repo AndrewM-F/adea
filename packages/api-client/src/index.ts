@@ -392,6 +392,12 @@ export type ApiWorkspaceReopenResponse = Readonly<{ workspace: WorkspaceSummary 
 export type ApiPortableExportDownload = Readonly<{ bytes: number; fileName: string; text: string }>
 
 export type ApiPortableImportResult = Readonly<{
+  /**
+   * Where each restored body stood in the source when the export was taken. None travelled, so
+   * every one but `deleted` is missing here; `offline` ones were pending on an unreachable device.
+   * Absent from servers older than portable format version 2.
+   */
+  bodiesAtExport?: Readonly<Record<'available' | 'deleted' | 'missing' | 'offline', number>>
   contentDigest: string
   counts: Readonly<{
     agents: number
@@ -402,6 +408,21 @@ export type ApiPortableImportResult = Readonly<{
   }> &
     Readonly<Record<string, number>>
   deferred: readonly Readonly<{ class: string; reason: string; treatment: string }>[]
+  /** The bundle's format version. Absent from servers older than portable format version 2. */
+  formatVersion?: 1 | 2
+  /**
+   * Artifacts the bundle describes. Their bytes never travel, so none is restored. Absent from
+   * servers older than portable format version 2.
+   */
+  unrestoredArtifacts?: readonly Readonly<{
+    artifactId: string
+    availabilityAtExport: string
+    checksumSha256: string
+    filename: string
+    locationKind: string
+    mediaType: string
+    sizeBytes: number
+  }>[]
   workspaceId: string
 }>
 

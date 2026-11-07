@@ -8,7 +8,9 @@ TDD tests A27, A35, A36 and A38.
 This page maps each clause to the automated test that proves it and the command that runs it. The
 long-form account of the export surface, its read authorization, the exclusion ledger and the
 residual limits is [m18-02-2-portable-export-residency.md](m18-02-2-portable-export-residency.md).
-This page does not close #1226 or #1182. Criteria that need a packaged-app or live run are labelled
+Format version 2 (artifact metadata, message artifact links and body availability at export) is
+described in [m18-02-2-portable-format-v2.md](m18-02-2-portable-format-v2.md). This page does not
+close #1226 or #1182. Criteria that need a packaged-app or live run are labelled
 as such and are not marked passed.
 
 ## Sealed message bodies

@@ -19,6 +19,7 @@ import {
   portableJsonUtf8ByteLength,
   validatePortableWorkspaceExport,
   type PortableAgent,
+  type PortableArtifact,
   type PortableChannel,
   type PortableContentRef,
   type PortableMessage,
@@ -30,11 +31,13 @@ import {
   type PortableWorkspace,
   type PortableWorkspaceExport,
   type PortableWorkspaceExportContent,
+  type PortableWorkspaceExportContentV1,
 } from '@adea-ai/types/portable-export'
 import type { ChannelSummary, ConversationParticipantRef, MessageSummary } from '@adea-ai/types'
 
 import type {
   agents,
+  artifacts,
   contentRefs,
   projectMembers,
   projects,
@@ -82,6 +85,7 @@ class PortableExportSizeBudget {
     this.bytes = portableJsonUtf8ByteLength({
       content: {
         agents: [],
+        artifacts: [],
         channels: [],
         contentRefs: [],
         executionAttempts: [],
@@ -137,7 +141,9 @@ function mapByKeyWithBudget<T, U>(
 }
 
 /** SHA-256 of the canonical JSON of the content: the digest a document carries and an import verifies. */
-export function portableContentDigest(content: PortableWorkspaceExportContent): string {
+export function portableContentDigest(
+  content: PortableWorkspaceExportContent | PortableWorkspaceExportContentV1
+): string {
   return createHash('sha256').update(canonicalPortableJson(content)).digest('hex')
 }
 
@@ -218,6 +224,29 @@ export type AgentRow = Pick<
 export type WorkspaceRow = typeof workspaces.$inferSelect
 
 /**
+ * The artifact columns an export may read. The locator, provenance, execution reference, runtime
+ * node and harness identity, owner and source principals are never selected, so they never reach
+ * the export's memory, let alone the document.
+ */
+export type ArtifactRow = Pick<
+  typeof artifacts.$inferSelect,
+  | 'agentId'
+  | 'availability'
+  | 'checksumSha256'
+  | 'createdAt'
+  | 'filename'
+  | 'id'
+  | 'locationType'
+  | 'mediaType'
+  | 'retentionPolicy'
+  | 'sensitivity'
+  | 'sizeBytes'
+  | 'taskId'
+  | 'updatedAt'
+  | 'version'
+>
+
+/**
  * What one reader produced, before the allowlist mapping. The requester path
  * fills it from the canonical readers; the complete path (used only to verify a
  * restore) fills it from every row of the workspace. Both feed one mapper, so
@@ -225,6 +254,8 @@ export type WorkspaceRow = typeof workspaces.$inferSelect
  */
 export type ReadInputs = Readonly<{
   agentRows: readonly AgentRow[]
+  /** Active artifacts the reader may list. The mapper keeps those whose task is exported. */
+  artifactRows: readonly ArtifactRow[]
   channels: readonly ChannelSummary[]
   contentRefRows: readonly ContentRefRow[]
   dependencyRows: readonly (typeof taskDependencies.$inferSelect)[]
@@ -356,6 +387,31 @@ export function mapPortableContent(
     (row) => `${String(row.sortOrder).padStart(12, '0')}:${row.channelId}`
   )
 
+  // An artifact follows its task: one of a task that is not exported (an archived or hidden
+  // project's) is not exported either. Links from messages to anything not exported are dropped.
+  const exportedArtifacts: PortableArtifact[] = mapByKeyWithBudget(
+    input.artifactRows.filter((row) => !row.taskId || taskIds.has(row.taskId)),
+    (row) => ({
+      agentId: row.agentId && agentIds.has(row.agentId) ? row.agentId : null,
+      artifactId: row.id,
+      availabilityAtExport: row.availability,
+      checksumSha256: row.checksumSha256,
+      createdAt: iso(row.createdAt),
+      filename: row.filename,
+      locationKind: row.locationType,
+      mediaType: row.mediaType,
+      retentionPolicy: row.retentionPolicy,
+      sensitivity: row.sensitivity,
+      sizeBytes: row.sizeBytes,
+      taskId: row.taskId,
+      updatedAt: iso(row.updatedAt),
+      version: row.version,
+    }),
+    (row) => row.artifactId,
+    sizeBudget
+  )
+  const artifactIds = new Set(exportedArtifacts.map((artifact) => artifact.artifactId))
+
   // Conversation order is explicit in the document. Messages sort by channel and then by the source
   // sequence, and channelOrder numbers each channel's messages from 1 in that order. Neither the
   // identifier nor the order of the input decides it.
@@ -389,6 +445,11 @@ export function mapPortableContent(
           ? target
           : null
       return {
+        artifactIds: message.deleted
+          ? []
+          : [
+              ...new Set(message.artifactIds.filter((target) => artifactIds.has(target))),
+            ].toSorted(),
         body,
         channelId: message.channelId,
         channelOrder,
@@ -411,6 +472,7 @@ export function mapPortableContent(
   const exportedContentRefs: PortableContentRef[] = mapByKeyWithBudget(
     input.contentRefRows.filter((row) => input.visibleContentRefIds.has(row.id)),
     (row) => ({
+      bodyAvailabilityAtExport: row.availability,
       bodyState: row.availability === 'deleted' ? 'deleted' : 'local_authority',
       contentRefId: row.id,
       contentType: row.contentType,
@@ -468,9 +530,10 @@ export function mapPortableContent(
 
   return {
     agents: exportedAgents,
+    artifacts: exportedArtifacts,
     channels: exportedChannels,
     contentRefs: exportedContentRefs,
-    // Execution attempts are runtime state: version 1 keeps the list, always empty.
+    // Execution attempts are runtime state: the format keeps the list, always empty.
     executionAttempts: [],
     messages: exportedMessages,
     projects: exportedProjects,
@@ -481,7 +544,7 @@ export function mapPortableContent(
   }
 }
 
-/** Assemble and self-check a version-1 document. A failed self-check is a builder bug, never a partial export. */
+/** Assemble and self-check a version-2 document. A failed self-check is a builder bug, never a partial export. */
 export function buildPortableWorkspaceExport(
   content: PortableWorkspaceExportContent,
   envelope: PortableExportEnvelope
