@@ -703,7 +703,13 @@ describe('Pi device host', () => {
       clearTimer: () => undefined,
       onState: (state) => states.push(state),
     })
-    expect(launches[0]!.argv).toEqual(['/Applications/Adea.app/bun', bundle])
+    // The parent guard rides along as a preload, so the host never outlives the shell.
+    expect(launches[0]!.argv).toEqual([
+      '/Applications/Adea.app/bun',
+      '--preload',
+      join(directory, 'parent-guard.mjs'),
+      bundle,
+    ])
     expect(launches[0]!.stdin).toBe(piHostSecrets(identity, pairing))
     launches[0]!.exit(1)
     await settle()
@@ -1431,7 +1437,11 @@ describe('Pi device manager', () => {
     })
     expect(resolvePiHostBundle(environment, '/Applications/Adea.app/pi-host.js', true)).toEqual(
       PI_HOST_BUNDLE_PIN
-        ? { path: '/Applications/Adea.app/pi-host.js', sha256: PI_HOST_BUNDLE_PIN.sha256 }
+        ? {
+            path: '/Applications/Adea.app/pi-host.js',
+            sha256: PI_HOST_BUNDLE_PIN.sha256,
+            release: PI_HOST_BUNDLE_PIN.release,
+          }
         : undefined
     )
   })

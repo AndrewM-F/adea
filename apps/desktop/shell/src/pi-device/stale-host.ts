@@ -16,7 +16,8 @@ export function recordPiHostPid(pidFile: string, pid: number): void {
 /**
  * Retires a legacy pid-only record without signalling any process.
  * The name and false return preserve the existing startup call contract.
- * Safe automatic reaping needs instance ownership evidence, not a pid or argv match.
+ * Safe automatic reaping needs instance ownership evidence, not a pid or argv match: host.ts
+ * stops a previous instance only when it answers /health with the INSTANCE_ID it was given.
  */
 export function reapStalePiHost(pidFile: string): boolean {
   try {

@@ -661,6 +661,10 @@ export function resolvePiHostBundle(
   const sha256 = environment.ADEA_PI_HOST_BUNDLE_SHA256
   if (!releaseBuild && path && sha256) return { path, sha256 }
   if (packagedPath && PI_HOST_BUNDLE_PIN)
-    return { path: packagedPath, sha256: PI_HOST_BUNDLE_PIN.sha256 }
+    return {
+      path: packagedPath,
+      sha256: PI_HOST_BUNDLE_PIN.sha256,
+      release: PI_HOST_BUNDLE_PIN.release,
+    }
   return undefined
 }

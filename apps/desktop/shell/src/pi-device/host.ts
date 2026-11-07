@@ -8,9 +8,15 @@
 // available only while its GET /ready answers 200: a host whose store is damaged stays up but fails
 // closed there, and nothing is routed into it. Readiness is polled with short backoff after each
 // launch, re-checked periodically, and re-checked at once when a call to the host fails.
-import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+//
+// One host per store. The host runs with a parent guard (`--preload`) that stops it the moment the
+// shell is gone, however the shell ended: a quit through the OS can end the shell without its exit
+// handlers. Each launch records the instance it started (a fresh INSTANCE_ID, its pid and port)
+// beside the store; before the first launch an instance still answering /health with that id holds
+// the store, so it is stopped and waited for, and nothing starts while it keeps answering.
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 
 import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import { buildComponentEnv } from '../supervision/process-adapter'
@@ -34,7 +40,75 @@ const READY_PROBE_TIMEOUT_MS = 2_000
 /** The machine kinds the Pi host's decision layer knows. */
 export type PiHostMachine = 'desktop' | 'vps'
 
-export type PiHostBundle = Readonly<{ path: string; sha256: string }>
+export type PiHostBundle = Readonly<{
+  path: string
+  sha256: string
+  /** The Control Plane release the pinned bundle came from; the host reports it as its version. */
+  release?: string
+}>
+
+/**
+ * Preloaded into the host: once the shell that started it is gone (the host is reparented), it
+ * sends itself SIGTERM, so the host's own graceful shutdown closes the store. Never keeps it alive.
+ */
+export const PI_HOST_PARENT_GUARD_SOURCE = `const parent = process.ppid
+const guard = setInterval(() => {
+  if (process.ppid === parent) return
+  clearInterval(guard)
+  process.kill(process.pid, 'SIGTERM')
+}, 500)
+guard.unref?.()
+`
+
+/** Where the guard is written for a host whose store is `dataDir`. */
+export function piHostParentGuardPath(dataDir: string): string {
+  return join(dirname(dataDir), 'parent-guard.mjs')
+}
+
+/** The instance last launched on a store: its own INSTANCE_ID, pid and loopback port. */
+export type PiHostOwner = Readonly<{ instanceId: string; pid: number; port: number }>
+
+export function piHostOwnerPath(dataDir: string): string {
+  return `${dataDir}.owner.json`
+}
+
+export function readPiHostOwner(dataDir: string): PiHostOwner | undefined {
+  try {
+    const value = JSON.parse(readFileSync(piHostOwnerPath(dataDir), 'utf8')) as Record<
+      string,
+      unknown
+    >
+    const { instanceId, pid, port } = value
+    if (typeof instanceId !== 'string' || !/^[0-9a-f-]{36}$/.test(instanceId)) return undefined
+    if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 1) return undefined
+    if (typeof port !== 'number' || !Number.isSafeInteger(port) || port <= 0 || port > 65_535)
+      return undefined
+    return { instanceId, pid, port }
+  } catch {
+    return undefined
+  }
+}
+
+function writePiHostOwner(dataDir: string, owner: PiHostOwner): void {
+  try {
+    writeFileSync(piHostOwnerPath(dataDir), JSON.stringify(owner), { mode: 0o600 })
+  } catch {
+    // Without the record a later launch cannot stop this instance; the parent guard still does.
+  }
+}
+
+function clearPiHostOwner(dataDir: string, instanceId: string): void {
+  if (readPiHostOwner(dataDir)?.instanceId !== instanceId) return
+  try {
+    rmSync(piHostOwnerPath(dataDir), { force: true })
+  } catch {
+    // A stale record is checked against /health before it is ever acted on.
+  }
+}
+
+/** How long a previous instance gets to exit after SIGTERM before the store counts as held. */
+export const PI_HOST_PREVIOUS_STOP_MS = 10_000
+const PREVIOUS_POLL_MS = 250
 
 /** True only when the file on disk is exactly the pinned bundle. */
 export function verifyPiHostBundle(bundle: PiHostBundle): boolean {
@@ -52,6 +126,8 @@ export function piHostEnvironment(
     port: number
     pairing: PiDevicePairing
     localServicePublicKey: string
+    /** The pinned bundle, for the host's reported version and build provenance. */
+    bundle?: PiHostBundle
     /**
      * What this machine is: the desktop app, or a headless `adea serve` machine (a VPS). The host
      * requires it, and the decision layer resolves a turn onto it. Defaults to the desktop.
@@ -82,6 +158,13 @@ export function piHostEnvironment(
     ]),
     CONTROL_PLANE_SERVICE_AUTH_REVOKED_CREDENTIAL_IDS: '[]',
     PI_HOST_RELAY_WORKSPACE_ID: pairing.controlPlaneWorkspaceId,
+    // Provenance on /health: the Control Plane release and the exact bundle digest that runs.
+    ...(input.bundle
+      ? {
+          SERVICE_VERSION: input.bundle.release ?? 'unreleased',
+          COMMIT_SHA: `sha256:${input.bundle.sha256}`,
+        }
+      : {}),
     // The co-located Cortana add-on: the host reads context straight from it on loopback. The
     // lane coordinates are public; its token goes over stdin with the other secrets.
     ...(cortana
@@ -234,7 +317,14 @@ function defaultSpawn(
  * `running` is a launched process not yet ready; `ready` and `not_ready` are what its GET /ready
  * answers; `not_ready` once a ready host stops answering 200, or a new one is not ready in time.
  */
-export type PiHostState = 'running' | 'ready' | 'not_ready' | 'exited' | 'unverified'
+export type PiHostState =
+  | 'running'
+  | 'ready'
+  | 'not_ready'
+  | 'exited'
+  | 'unverified'
+  /** A previous instance on this store still answers after SIGTERM; nothing else starts on it. */
+  | 'store_held'
 
 export type PiHostHandle = Readonly<{
   stop(): void
@@ -267,6 +357,8 @@ export function startPiHost(
     pidFile?: string
     /** The host reported its spend crossing the alert line. */
     onSpendAlert?: (alert: PiHostSpendAlert) => void
+    /** Signals a previous instance proven alive by its /health instance id; process.kill by default. */
+    signal?: (pid: number, signal: 'SIGTERM') => void
   }>
 ): PiHostHandle {
   const spawn = input.spawn ?? defaultSpawn
@@ -279,6 +371,9 @@ export function startPiHost(
     ...input,
     localServicePublicKey: input.identity.localServicePublicKey,
   })
+  const signal = input.signal ?? ((pid, name) => process.kill(pid, name))
+  const guardPath = piHostParentGuardPath(input.dataDir)
+  let previousChecked = false
   let child: PiHostProcess | undefined
   let timer: unknown
   let attempt = 0
@@ -339,19 +434,90 @@ export function startPiHost(
     probeAttempt += 1
   }
 
+  /** True only while the recorded instance itself answers /health with its own instance id. */
+  const previousAnswers = async (owner: PiHostOwner): Promise<boolean> => {
+    try {
+      const response = await doFetch(`http://127.0.0.1:${owner.port}/health`, {
+        redirect: 'manual',
+        signal: AbortSignal.timeout(READY_PROBE_TIMEOUT_MS),
+      })
+      if (response.status !== 200) {
+        await response.arrayBuffer().catch(() => undefined)
+        return false
+      }
+      const body = (await response.json()) as { metadata?: { instanceId?: unknown } }
+      return body?.metadata?.instanceId === owner.instanceId
+    } catch {
+      return false
+    }
+  }
+  const sleep = (ms: number) => new Promise<void>((resolve) => setTimer(resolve, ms))
+  /**
+   * Stops the instance a previous shell left on this store. A pid alone is never acted on: only an
+   * instance answering /health with the id this shell's predecessor gave it is signalled, and a
+   * live process's pid cannot have been reused. True when the store is free.
+   */
+  const releasePrevious = async (owner: PiHostOwner): Promise<boolean> => {
+    if (!(await previousAnswers(owner))) {
+      clearPiHostOwner(input.dataDir, owner.instanceId)
+      return true
+    }
+    try {
+      signal(owner.pid, 'SIGTERM')
+    } catch {
+      // Already gone between the answer and the signal; the poll below confirms it.
+    }
+    const deadline = now() + PI_HOST_PREVIOUS_STOP_MS
+    while (now() < deadline) {
+      await sleep(PREVIOUS_POLL_MS)
+      if (stopped) return false
+      if (!(await previousAnswers(owner))) {
+        clearPiHostOwner(input.dataDir, owner.instanceId)
+        return true
+      }
+    }
+    return false
+  }
+
   const launch = () => {
     timer = undefined
     if (stopped) return
+    if (!previousChecked) {
+      const owner = readPiHostOwner(input.dataDir)
+      if (owner) {
+        void releasePrevious(owner).then((free) => {
+          if (stopped) return
+          if (!free) {
+            report('store_held')
+            // Asked again later: the person may stop it, or it may finish shutting down.
+            timer = setTimer(launch, BACKOFF_MS[BACKOFF_MS.length - 1]!)
+            return
+          }
+          previousChecked = true
+          launch()
+        })
+        return
+      }
+      previousChecked = true
+    }
     // Re-verified before every launch: a bundle changed on disk never runs.
     if (!verifyPiHostBundle(input.bundle)) {
       report('unverified')
       return
     }
     mkdirSync(input.dataDir, { recursive: true, mode: 0o700 })
+    try {
+      writeFileSync(guardPath, PI_HOST_PARENT_GUARD_SOURCE, { mode: 0o600 })
+    } catch {
+      // Without its guard the host would outlive a shell that ends abruptly: do not start one.
+      report('unverified')
+      return
+    }
     const started = Date.now()
+    const instanceId = randomUUID()
     const current = spawn(
-      [input.runtime ?? process.execPath, input.bundle.path],
-      env,
+      [input.runtime ?? process.execPath, '--preload', guardPath, input.bundle.path],
+      { ...env, INSTANCE_ID: instanceId },
       piHostSecrets(input.identity, input.pairing, input.cortana),
       input.onSpendAlert
         ? (line) => {
@@ -362,6 +528,8 @@ export function startPiHost(
     )
     child = current
     if (input.pidFile && current.pid) recordPiHostPid(input.pidFile, current.pid)
+    if (current.pid)
+      writePiHostOwner(input.dataDir, { instanceId, pid: current.pid, port: input.port })
     generation += 1
     ready = false
     launchedAt = now()
@@ -369,6 +537,7 @@ export function startPiHost(
     report('running')
     scheduleProbe(READY_PROBE_MS[0])
     void current.exited.then(() => {
+      clearPiHostOwner(input.dataDir, instanceId)
       if (child !== current) return
       child = undefined
       generation += 1
