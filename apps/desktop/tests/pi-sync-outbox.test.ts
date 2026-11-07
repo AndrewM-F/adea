@@ -40,6 +40,8 @@ async function desktops() {
       logs,
       dataDir,
       sync: () => running.engine.syncOnce(),
+      status: () => running.engine.status(),
+      queued: () => running.outbox.list(),
       restart() {
         running.engine.stop()
         running.outbox.close()
@@ -121,7 +123,7 @@ describe('desktop sync queue', () => {
 
   test('the queue file is owner-only and holds no name, path or content', async () => {
     const { w, laptop } = await desktops()
-    laptop.write('secret-canary-5d0b/notes-canary-5d0b.txt', 'body-canary-5d0b')
+    laptop.write('secret-canary-qx7k/notes-canary-qx7k.txt', 'body-canary-qx7k')
     w.server.fault({ action: 'commits', mode: 'drop' })
     w.server.fault({ action: 'commits', mode: 'drop' })
     expect((await laptop.sync()).status).toBe('failed')
@@ -137,6 +139,44 @@ describe('desktop sync queue', () => {
       .map((row) => row.record + Buffer.from(row.blob ?? []).toString('latin1'))
       .join('\n')
     expect(kept).not.toContain('canary')
-    expect(kept).not.toContain('5d0b')
+    expect(kept).not.toContain('qx7k')
+  })
+
+  test('a refused write stays queued and counted until the same file lands, never dropped', async () => {
+    const { w, laptop } = await desktops()
+    laptop.write('big.txt', 'big')
+    for (let round = 0; round < 2; round += 1) {
+      w.server.fault({
+        action: 'append',
+        mode: 'status',
+        code: 'SYNC_ENTRY_TOO_LARGE',
+        status: 413,
+      })
+      await laptop.sync()
+      expect(laptop.logs).toContain('SYNC_ENTRY_TOO_LARGE')
+      // Tried again each round, it stays one item and one listed refusal.
+      expect(await laptop.queued()).toHaveLength(1)
+      expect(laptop.status().refused).toBe(1)
+    }
+    expect(await laptop.sync()).toEqual({ status: 'synced' })
+    expect(await laptop.queued()).toEqual([])
+    expect(laptop.status().refused).toBeUndefined()
+    expect(puts(w.server.log)).toBe(1)
+  })
+
+  test('when its keys cannot be read, a round holds the queue and sends nothing', async () => {
+    const { w, laptop } = await desktops()
+    laptop.write('a.txt', 'a')
+    w.server.fault({ action: 'commits', mode: 'drop' })
+    w.server.fault({ action: 'commits', mode: 'drop' })
+    expect((await laptop.sync()).status).toBe('failed')
+    w.hold(w.keys.laptop, new Error('SYNC_CONTENT_KEYS_UNAVAILABLE'))
+    expect(await laptop.sync()).toEqual({ status: 'waiting_for_key', code: 'SYNC_HOLD_FOR_KEYS' })
+    expect(laptop.status().state).toBe('waiting_for_key')
+    expect(w.server.log).toHaveLength(0)
+    expect(await laptop.queued()).toHaveLength(1)
+    w.hold(w.keys.laptop, [w.ck1])
+    expect(await laptop.sync()).toEqual({ status: 'synced' })
+    expect(puts(w.server.log)).toBe(1)
   })
 })

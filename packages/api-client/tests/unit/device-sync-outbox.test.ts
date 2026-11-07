@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto'
 
 import { describe, expect, test } from 'bun:test'
+import { generateRelaySigningKeyPair } from '@adea-ai/runtime-gateway-protocol/device-relay'
 import { newSyncItemId } from '@adea-ai/runtime-gateway-protocol/device-sync'
 
 import {
@@ -309,5 +310,160 @@ describe('device-sync index: restart recovery', () => {
     await index.clear()
     expect(await index.log.read()).toEqual({ cursor: 0, entries: [] })
     expect(await index.outbox.list()).toEqual([])
+  })
+})
+
+// Content-key recovery design 4.5 (adea#1935): R6 the queue holds until this device's keys are
+// current; R7 a refused write stays until the person saw it or its change landed again; R8 after
+// re-approval refused writes go out again as new writes under the new key; G12 kept keys open only.
+describe('device-sync outbox: key state, refusals and re-approval', () => {
+  test('a failed read of the wraps holds the queue: nothing is resealed or sent', async () => {
+    const w = await syncWorld()
+    const phone = w.client(w.keys.phone)
+    const queued = await phone.queuePut('files', newSyncItemId(), canary(), { path: canaryPath })
+    w.hold(w.keys.phone, new Error('SYNC_CONTENT_KEYS_UNAVAILABLE'))
+    const before = w.server.requests.length
+    expect(await codeOf(phone.flush())).toBe('SYNC_HOLD_FOR_KEYS')
+    expect(w.server.requests.length).toBe(before)
+    expect(await phone.pending()).toMatchObject([{ entryId: queued.entryId, attempts: 0 }])
+    w.hold(w.keys.phone, [w.ck1])
+    expect((await phone.flush()).delivered).toHaveLength(1)
+  })
+
+  test('a device the log shows a newer key than it holds holds its queue until that key arrives', async () => {
+    const w = await syncWorld()
+    w.hold(w.keys.primary, [w.ck2, w.ck1])
+    await w.client(w.keys.primary).putObject('files', newSyncItemId(), canary('new'), {
+      path: 'new.txt',
+    })
+    const laptop = w.client(w.keys.laptop)
+    expect((await laptop.pull(0)).waitingForKey).toBe(true)
+    await laptop.queuePut('files', newSyncItemId(), canary(), { path: canaryPath })
+    // Today's laptop would seal this under ckv 1, which a device shut out at the rotation holds.
+    expect(await codeOf(laptop.flush())).toBe('SYNC_HOLD_FOR_KEYS')
+    expect(w.server.log).toHaveLength(1)
+    w.hold(w.keys.laptop, [w.ck2, w.ck1])
+    expect((await laptop.flush()).delivered).toHaveLength(1)
+    expect(w.server.log.map((entry) => entry.ckv)).toEqual([2, 2])
+  })
+
+  test('a refused write stays listed until its item lands again; other items do not clear it', async () => {
+    const w = await syncWorld()
+    const phone = w.client(w.keys.phone)
+    const itemId = newSyncItemId()
+    w.server.fault({ action: 'append', mode: 'status', code: 'SYNC_ENTRY_TOO_LARGE', status: 413 })
+    const big = await phone.queuePut('files', itemId, canary('big'), { path: 'big.txt' })
+    expect((await phone.flush()).refused).toEqual([
+      { entryId: big.entryId, code: 'SYNC_ENTRY_TOO_LARGE' },
+    ])
+    await phone.putObject('files', newSyncItemId(), canary('other'), { path: 'other.txt' })
+    expect((await phone.pending()).map((write) => write.entryId)).toEqual([big.entryId])
+    await phone.putObject('files', itemId, canary('smaller'), { path: 'big.txt' })
+    expect(await phone.pending()).toEqual([])
+  })
+
+  test('the same item refused again for the same reason is listed once, as its newer change', async () => {
+    const w = await syncWorld()
+    const phone = w.client(w.keys.phone)
+    const itemId = newSyncItemId()
+    for (const text of ['big-1', 'big-2']) {
+      w.server.fault({
+        action: 'append',
+        mode: 'status',
+        code: 'SYNC_ENTRY_TOO_LARGE',
+        status: 413,
+      })
+      await phone.queuePut('files', itemId, canary(text), { path: 'big.txt' })
+      await phone.flush()
+    }
+    const left = await phone.pending()
+    expect(left).toHaveLength(1)
+    expect(left[0]?.refused).toBe('SYNC_ENTRY_TOO_LARGE')
+  })
+
+  test('a write queued under a key the device no longer signs with is replayed, never sent as is', async () => {
+    const w = await syncWorld()
+    const outbox = createMemorySyncIndex().outbox
+    w.server.setOffline(true)
+    const old = await w.client(w.keys.laptop, outbox).queuePut('files', newSyncItemId(), canary(), {
+      path: canaryPath,
+    })
+    w.server.setOffline(false)
+    const fresh = await generateRelaySigningKeyPair('device')
+    await w.approve(fresh)
+    const again = w.client(fresh, outbox)
+    expect((await again.flush()).delivered).toEqual([])
+    expect(w.server.log).toHaveLength(0)
+    const [replayed] = await again.replayRevoked()
+    expect(replayed?.entryId).toBe(old.entryId)
+    expect((await again.flush()).delivered.map((write) => write.entryId)).toEqual([
+      replayed!.landedAs,
+    ])
+    expect(w.server.log.map((entry) => entry.authorKeyId)).toEqual([fresh.keyId])
+    expect(await again.pending()).toEqual([])
+  })
+
+  test('a revoked key marks every queued write refused at once and sends nothing more', async () => {
+    const w = await syncWorld()
+    const laptop = w.client(w.keys.laptop)
+    const first = await laptop.queuePut('files', newSyncItemId(), canary('a'), { path: 'a.txt' })
+    const second = await laptop.queuePut('files', newSyncItemId(), canary('b'), { path: 'b.txt' })
+    await w.revoke(w.keys.laptop)
+    const before = w.server.requests.length
+    const flushed = await laptop.flush()
+    expect(flushed.refused).toEqual([
+      { entryId: first.entryId, code: 'SYNC_AUTHOR_REVOKED' },
+      { entryId: second.entryId, code: 'SYNC_AUTHOR_REVOKED' },
+    ])
+    // Only the first write's first call went out; the second was never tried under that key.
+    expect(w.server.requests.length).toBe(before + 1)
+  })
+
+  test('after re-approval refused writes land as new writes under the new key, opened with kept keys', async () => {
+    const w = await syncWorld()
+    const outbox = createMemorySyncIndex().outbox
+    const itemId = newSyncItemId()
+    const laptop = w.client(w.keys.laptop, outbox)
+    const old = await laptop.queuePut('files', itemId, canary(), { path: canaryPath })
+    await w.revoke(w.keys.laptop)
+    await laptop.flush()
+    // Revoked, the laptop's old key opens nothing new: replay waits for a key the keyring allows.
+    expect(await laptop.replayRevoked()).toEqual([])
+
+    // Paired again under a new key after the rotation that shut the old one out. The relay wraps
+    // only ckv 2 to the new key; ckv 1, which sealed the queued write, is kept on the device.
+    const fresh = await generateRelaySigningKeyPair('device')
+    await w.approve(fresh)
+    w.hold(fresh, [w.ck2])
+    const again = w.client(fresh, outbox, [w.ck1])
+    const replayed = await again.replayRevoked()
+    expect(replayed).toHaveLength(1)
+    expect(replayed[0]!.entryId).toBe(old.entryId)
+    expect(replayed[0]!.landedAs).not.toBe(old.entryId)
+    expect(await again.replayRevoked()).toEqual([])
+    expect((await again.flush()).delivered.map((write) => write.entryId)).toEqual([
+      replayed[0]!.landedAs,
+    ])
+    expect(await again.pending()).toEqual([])
+    expect(w.server.log).toHaveLength(1)
+    const [landed] = w.server.log
+    expect(landed!.authorKeyId).toBe(fresh.keyId)
+    expect(landed!.ckv).toBe(2)
+    expect(w.server.log.some((entry) => entry.authorKeyId === w.keys.laptop.keyId)).toBe(false)
+    w.hold(w.keys.primary, [w.ck2, w.ck1])
+    const primary = w.client(w.keys.primary)
+    const version = primary.fold((await primary.pull(0)).entries).get(itemId)!.current!
+    expect(version.dataKey.ckv).toBe(2)
+    expect(decode(await primary.getObject(version))).toBe('outbox-canary-body-91fe')
+  })
+
+  test('kept keys open but never seal: with only kept keys, a new write cannot be made', async () => {
+    const w = await syncWorld()
+    w.hold(w.keys.phone, new Error('SYNC_CONTENT_KEYS_UNAVAILABLE'))
+    const phone = w.client(w.keys.phone, undefined, [w.ck1])
+    expect(
+      await codeOf(phone.queuePut('files', newSyncItemId(), canary(), { path: canaryPath }))
+    ).toBe('SYNC_CONTENT_KEYS_UNAVAILABLE')
+    expect(await phone.pending()).toEqual([])
   })
 })

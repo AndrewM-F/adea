@@ -40,6 +40,8 @@ export type DeviceSyncStatusReply = Readonly<{
     | 'failed'
   lastSyncedAt?: string
   conflicts: number
+  /** Changes Adea refused for good, kept until the person has seen them. */
+  refused?: number
   approval?: PiSyncApproval
   usage?: PiSyncUsage
 }>
@@ -184,6 +186,7 @@ export function createDeviceSyncSettings(
       folder,
       state: engine.state === 'stopped' ? 'unavailable' : engine.state,
       conflicts: engine.conflicts,
+      ...(engine.refused ? { refused: engine.refused } : {}),
       ...(engine.lastSyncedAt ? { lastSyncedAt: engine.lastSyncedAt } : {}),
       ...(engine.approval ? { approval: engine.approval } : {}),
       ...(used ? { usage: used } : {}),

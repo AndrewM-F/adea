@@ -36,8 +36,13 @@ export type QueuedSyncWrite = Readonly<{
   attempts: number
   /** The last code a delivery attempt stopped at. */
   lastCode?: string
-  /** Set when Adea refused the write for good (a revoked key, say). It is kept, never sent. */
+  /**
+   * Set when Adea refused the write for good (a revoked key, say). It is kept, never sent, until
+   * the person has seen it or the same change lands again as a new write.
+   */
   refused?: string
+  /** A refused write sent again as a new entry (after re-approval): the new entry's id. */
+  landedAs?: string
 }>
 
 /** The writes a device has queued, in the order it made them. */

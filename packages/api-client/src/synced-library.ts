@@ -350,7 +350,8 @@ export function createSyncedLibrary(
           : {
               outbox: Object.freeze({
                 pending: pending.filter((write) => !write.refused).length,
-                refused: pending.filter((write) => write.refused).length,
+                // One already sent again as a new write counts once, as that write.
+                refused: pending.filter((write) => write.refused && !write.landedAs).length,
               }),
             }),
       })

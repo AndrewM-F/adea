@@ -14,7 +14,7 @@ import {
 } from '@adea-ai/api-client/synced-library'
 import type { PiDeviceLocalHost } from '../local-credentials'
 import { desktopHeaders, requestRelayDeviceApproval, type KeyringInput } from '../relay-keyring'
-import { syncContentKeys } from './content-keys'
+import { keptSyncContentKeys, piSyncWrapsPath, syncContentKeys } from './content-keys'
 import { codeOf, createPiSyncEngine, type PiSyncEngineOptions } from './engine'
 import { syncKeyring } from './keyring'
 import {
@@ -59,7 +59,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       input.identity.relaySecrets.signingSeed
     )
     const keyring = syncKeyring(input)
-    const contentKeys = syncContentKeys({
+    const keysInput = {
       cloudOrigin: input.cloudOrigin,
       workspaceId: input.workspaceId,
       pairing: input.pairing,
@@ -67,8 +67,12 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
       recipientKeyId: signingKey.keyId,
       keyringStatePath: input.statePath,
       headers,
+      wrapsPath: piSyncWrapsPath(input.dataDir, input.pairing.controlPlaneWorkspaceId),
       ...(input.fetchImpl ? { fetchImpl: input.fetchImpl } : {}),
-    })
+    }
+    const contentKeys = syncContentKeys(keysInput)
+    // Opens this device's own queue and index when the relay will not serve its wraps; never seals.
+    const keptContentKeys = keptSyncContentKeys(keysInput)
     outbox = openPiSyncOutbox(
       piSyncOutboxPath(input.dataDir, input.pairing.controlPlaneWorkspaceId)
     )
@@ -83,6 +87,7 @@ export function startPiDeviceSync(input: PiDeviceSyncInput): PiDeviceSyncHandle 
         signingKey: () => signingKey,
         keyring,
         contentKeys,
+        ...(keptContentKeys ? { keptContentKeys } : {}),
         ...(hlc ? { hlc } : {}),
       })
     if (stopped) return

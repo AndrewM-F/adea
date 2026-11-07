@@ -11,6 +11,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   renameSync,
   utimesSync,
@@ -45,7 +46,11 @@ import { createDeviceSync, DeviceSyncRequestError } from '@adea-ai/api-client/de
 import { derivePiDeviceIdentity } from '../shell/src/pi-device/identity'
 import type { PiDevicePairing } from '../shell/src/pi-device/pairing'
 import { primaryContentKey } from '../shell/src/pi-device/relay-content-keys'
-import { syncContentKeys } from '../shell/src/pi-device/sync/content-keys'
+import {
+  keptSyncContentKeys,
+  piSyncWrapsPath,
+  syncContentKeys,
+} from '../shell/src/pi-device/sync/content-keys'
 import { codeOf, createPiSyncEngine, PI_SYNC_HISTORY_MS } from '../shell/src/pi-device/sync/engine'
 import {
   conflictPath,
@@ -1103,7 +1108,8 @@ describe('sync keys and codes', () => {
     const forger = await generateRelaySigningKeyPair('device')
     const wraps = [await wrap(1), await wrap(2), await wrap(3, forger)]
     const urls: string[] = []
-    const other = await syncContentKeys({
+    let served: unknown = { wraps }
+    const otherInput = {
       cloudOrigin: 'https://octy.ink',
       workspaceId: ADEA_WORKSPACE,
       pairing: pairing('rnr_OTHER'),
@@ -1111,16 +1117,48 @@ describe('sync keys and codes', () => {
       recipientKeyId: device.keyId,
       keyringStatePath: join(directory, 'none.json'),
       headers: () => ({ authorization: 'Desktop token' }),
+      wrapsPath: piSyncWrapsPath(join(directory, 'other-data'), CP_WORKSPACE),
       fetchImpl: (async (url: string) => {
         urls.push(url)
-        return Response.json({ wraps })
+        return served === undefined
+          ? json({ code: 'RELAY_DEVICE_REVOKED' }, 403)
+          : Response.json(served)
       }) as unknown as typeof fetch,
-    })()
+    }
+    const other = await syncContentKeys(otherInput)()
     expect(urls).toEqual([
       `https://octy.ink/api/v1/workspaces/${ADEA_WORKSPACE}/relay/content-keys/${device.keyId}`,
     ])
     // The forged version 3 is skipped; the others match what the primary derives.
     expect(other.map((key) => key.ckv)).toEqual([2, 1])
+
+    // The device keeps the verified wraps as served, owner-only: sealed to it, never a raw key.
+    const keptFile = otherInput.wrapsPath
+    expect(statSync(keptFile).mode & 0o777).toBe(0o600)
+    const keptText = readFileSync(keptFile, 'utf8')
+    expect((JSON.parse(keptText) as { wraps: unknown[] }).wraps).toEqual([wraps[0], wraps[1]])
+    for (const ckv of [1, 2]) {
+      const { raw } = primaryContentKey(primaryIdentity, CP_WORKSPACE, ckv)
+      expect(keptText).not.toContain(Buffer.from(raw).toString('base64url'))
+      expect(keptText).not.toContain(Buffer.from(raw).toString('base64'))
+      expect(keptText).not.toContain(Buffer.from(raw).toString('hex'))
+    }
+    // Revoked, the relay serves nothing: the fresh read fails, the kept versions still open.
+    served = undefined
+    expect(await syncContentKeys(otherInput)().catch((error: Error) => error.message)).toBe(
+      'SYNC_CONTENT_KEYS_UNAVAILABLE'
+    )
+    const kept = await keptSyncContentKeys(otherInput)!()
+    expect(kept.map((key) => key.ckv)).toEqual([2, 1])
+    // The primary derives its keys and keeps none.
+    expect(
+      keptSyncContentKeys({
+        ...otherInput,
+        pairing: pairing('rnr_PRIMARY'),
+        identity: primaryIdentity,
+        recipientKeyId: primary.keyId,
+      })
+    ).toBeUndefined()
   })
 
   test('log codes never carry a message', () => {

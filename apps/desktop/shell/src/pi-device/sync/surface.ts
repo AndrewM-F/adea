@@ -40,6 +40,11 @@ export type PiSyncStatus = Readonly<{
   lastSyncedAt?: string
   /** Other devices' versions kept beside a file because both changed it at once. */
   conflicts: number
+  /**
+   * Changes Adea refused for good (a revoked key, an oversized file). They stay listed until the
+   * person has seen them or the same change lands again; never dropped silently.
+   */
+  refused?: number
 }>
 
 export type PiSyncUsage = Readonly<{ usedBytes: number; quotaBytes: number }>

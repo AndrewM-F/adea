@@ -238,7 +238,9 @@ export async function syncWorld() {
   const primary = await generateRelaySigningKeyPair('device')
   const laptop = await generateRelaySigningKeyPair('device')
   const phone = await generateRelaySigningKeyPair('session')
-  const ring = (revision: number, revoke?: { keyId: string; at: string }) =>
+  const approved: RelaySigningKeyPair[] = []
+  let revoked: { keyId: string; at: string } | undefined
+  const ring = (revision: number) =>
     signAuthorizedSenderKeyring(
       {
         keyringVersion: 1,
@@ -251,8 +253,9 @@ export async function syncWorld() {
           entry(primary, 'device', 'primary-device'),
           entry(laptop, 'device', 'laptop-device'),
           entry(phone, 'session'),
+          ...approved.map((key) => entry(key, 'device', `device-${key.keyId}`)),
         ].map((row) =>
-          revoke && row.senderKeyId === revoke.keyId ? { ...row, revokedAt: revoke.at } : row
+          revoked && row.senderKeyId === revoked.keyId ? { ...row, revokedAt: revoked.at } : row
         ),
       },
       primary
@@ -263,8 +266,13 @@ export async function syncWorld() {
   let clock = Date.parse('2026-10-31T00:10:00.000Z')
   const now = () => new Date((clock += 1000))
   const server = syncServer(() => keyring, now)
-  const held = new Map<string, readonly ContentKey[]>()
-  const client = (key: RelaySigningKeyPair, outbox?: DeviceSyncOutboxStore) =>
+  const held = new Map<string, readonly ContentKey[] | Error>()
+  let revision = 1
+  const client = (
+    key: RelaySigningKeyPair,
+    outbox?: DeviceSyncOutboxStore,
+    kept?: readonly ContentKey[]
+  ) =>
     createDeviceSync({
       fetch: server.fetch,
       authHeaders: () => ({ authorization: 'Bearer session-token' }),
@@ -272,7 +280,12 @@ export async function syncWorld() {
       controlPlaneWorkspaceId: workspaceId,
       signingKey: () => key,
       keyring: () => keyring,
-      contentKeys: async () => held.get(key.keyId) ?? [ck1],
+      contentKeys: async () => {
+        const keys = held.get(key.keyId) ?? [ck1]
+        if (keys instanceof Error) throw keys
+        return keys
+      },
+      ...(kept ? { keptContentKeys: async () => kept } : {}),
       now,
       ...(outbox ? { outbox } : {}),
     })
@@ -283,10 +296,17 @@ export async function syncWorld() {
     ck1,
     ck2,
     now,
-    /** Hands `keys` to one device or session, newest first. */
-    hold: (key: RelaySigningKeyPair, keys: readonly ContentKey[]) => held.set(key.keyId, keys),
+    /** Hands `keys` to one device or session, newest first; an error makes reading them fail. */
+    hold: (key: RelaySigningKeyPair, keys: readonly ContentKey[] | Error) =>
+      held.set(key.keyId, keys),
     async revoke(key: RelaySigningKeyPair) {
-      keyring = await ring(2, { keyId: key.keyId, at: new Date(clock).toISOString() })
+      revoked = { keyId: key.keyId, at: new Date(clock).toISOString() }
+      keyring = await ring((revision += 1))
+    },
+    /** The primary approves a new device key (a revoked device paired again, say). */
+    async approve(key: RelaySigningKeyPair) {
+      approved.push(key)
+      keyring = await ring((revision += 1))
     },
     keyring: () => keyring,
   }

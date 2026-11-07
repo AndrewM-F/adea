@@ -67,7 +67,9 @@ export type PiSyncClient = Pick<
   | 'rewrap'
   | 'contentKeyVersion'
 > &
-  Partial<Pick<ReturnType<typeof createDeviceSync>, 'usage' | 'flush' | 'discard'>>
+  Partial<
+    Pick<ReturnType<typeof createDeviceSync>, 'usage' | 'flush' | 'pending' | 'replayRevoked'>
+  >
 
 export type PiSyncResult = Readonly<{
   status: 'synced' | 'waiting_for_key' | 'waiting_for_approval' | 'failed' | 'stopped'
@@ -119,6 +121,11 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     sink(code)
   }
   let outcome: PiSyncPhase = 'starting'
+  // Writes Adea refused for good, kept in the queue until the person has seen them.
+  let refused = 0
+  // A new file's item id while its first write has not landed, so a write Adea refused and the
+  // next try of the same file are one item: the queue lists it once, and drops it once it lands.
+  const unsent = new Map<string, string>()
   let lastSyncedAt: string | undefined
   let root: string | undefined
   let state: PiSyncState | undefined
@@ -434,7 +441,8 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       try {
         if (file.size > MAX_SYNC_OBJECT_BYTES) throw new DeviceSyncError('SYNC_BLOB_TOO_LARGE')
         const bytes = readFile(folder, file.path)
-        const itemId = newSyncItemId()
+        const itemId = unsent.get(file.path) ?? newSyncItemId()
+        unsent.set(file.path, itemId)
         const put = await sync.putObject('files', itemId, bytes, {
           path: file.path,
           parents: [],
@@ -443,6 +451,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
         const item: SyncedItem = { itemId, heads: [], sent: put.entryId }
         record(item, file, sha256Hex(bytes))
         current.items[itemId] = item
+        unsent.delete(file.path)
         sent = true
       } catch (error) {
         log(codeOf(error))
@@ -509,10 +518,16 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     roundCodes.clear()
     try {
       const { root: folder, state: current, client: sync } = prepare()
-      // Writes a past round queued but never saw appended go first, as the same entries, so a
-      // lost answer lands once. Until they are delivered nothing new is written on top of them.
-      await deliverQueued(sync)
+      // The pull goes first: it shows which content key versions exist, and with part of the log
+      // unread this device's keys are behind, so its queue holds rather than send under them.
       if (await pullRound(current, folder, sync, true)) {
+        log('SYNC_WAITING_FOR_KEY')
+        return { status: 'waiting_for_key' }
+      }
+      // Writes a past round queued but never saw appended go next, as the same entries, so a lost
+      // answer lands once. Until they are delivered nothing new is written on top of them, and once
+      // they are, the view reads them back so the folder is not sent again as a second version.
+      if ((await deliverQueued(sync)) && (await pullRound(current, folder, sync, true))) {
         log('SYNC_WAITING_FOR_KEY')
         return { status: 'waiting_for_key' }
       }
@@ -537,20 +552,31 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
     } catch (error) {
       const code = isOffline(error) ? 'SYNC_OFFLINE' : codeOf(error)
       log(code)
+      // The keys this device could read are not current: nothing was sealed or sent under them.
+      if (code === 'SYNC_HOLD_FOR_KEYS') return { status: 'waiting_for_key', code }
       if (code === 'SYNC_AUTHOR_UNKNOWN' && (await askForApproval()))
         return { status: 'waiting_for_approval', code }
       return { status: 'failed', code }
     }
   }
 
-  async function deliverQueued(sync: PiSyncClient) {
-    if (!sync.flush) return
-    const flushed = await sync.flush()
-    // A refused write (a revoked key, an oversized entry) is reported and dropped: the folder is
-    // still the source of truth, and the change is sent again as a new write if it still applies.
-    for (const refused of flushed.refused) {
-      log(refused.code)
-      await sync.discard?.(refused.entryId)
+  /** Delivers the queue; true when it appended anything. */
+  async function deliverQueued(sync: PiSyncClient): Promise<boolean> {
+    if (!sync.flush) return false
+    try {
+      // Writes refused under a key since revoked go out again as new writes once this device
+      // signs with an approved key; none is ever resent under the revoked one.
+      await sync.replayRevoked?.()
+      // A refused write (a revoked key, an oversized entry) is reported and kept, listed for the
+      // person, until they have seen it or the same change lands again as a new write.
+      const flushed = await sync.flush()
+      for (const write of flushed.refused) log(write.code)
+      return flushed.delivered.length > 0
+    } finally {
+      if (sync.pending)
+        refused = (await sync.pending().catch(() => [])).filter(
+          (write) => write.refused && !write.landedAs
+        ).length
     }
   }
 
@@ -670,6 +696,7 @@ export function createPiSyncEngine(options: PiSyncEngineOptions) {
       return {
         state: phase,
         conflicts,
+        ...(refused > 0 ? { refused } : {}),
         ...(lastSyncedAt ? { lastSyncedAt } : {}),
         ...(phase === 'waiting_for_approval' && approval ? { approval } : {}),
       }
