@@ -10,7 +10,7 @@ import { Badge } from '@adea-ai/ui/components/ui/badge'
 import { Button } from '@adea-ai/ui/components/ui/button'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
 import { PanelRightClose } from 'lucide-solid'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 
 import {
   ApprovalPending,
@@ -60,10 +60,25 @@ function questionAnswerErrorMessage(error: unknown): string {
   return 'Your answer could not be sent. Try again.'
 }
 
+/**
+ * `stale` marks a list kept from an earlier read of the same conversation after a later read
+ * failed: the last-known threads stay on screen (and keep their actions) while the panel
+ * reconnects, instead of vanishing behind an error on every dropped poll.
+ */
 type ThreadsRead =
   | Readonly<{ state: 'loading' }>
-  | Readonly<{ state: 'ready'; turns: readonly ApiLeadTurnStatus[] }>
+  | Readonly<{ state: 'ready'; turns: readonly ApiLeadTurnStatus[]; stale?: true }>
   | Readonly<{ state: 'unavailable' }>
+
+/** Below this width Threads overlays the conversation (the shell's overlay breakpoint). */
+const THREADS_OVERLAY_QUERY = '(max-width: 48rem)'
+const overlaid = () => {
+  try {
+    return window.matchMedia(THREADS_OVERLAY_QUERY).matches
+  } catch {
+    return false
+  }
+}
 
 const turnStateLabel = (turn: ApiLeadTurnStatus) => turn.state.replaceAll('_', ' ')
 /** The read lists the channel's recent turns; older ones beyond it stay in the transcript. */
@@ -103,6 +118,16 @@ export function AgentThreads(props: {
 }) {
   const [read, setRead] = createSignal<ThreadsRead>({ state: 'loading' })
   let epoch = 0
+  // A failed read keeps the last list this conversation showed, marked stale; with nothing
+  // shown yet it says the threads are unavailable.
+  const failed = () => {
+    const previous = read()
+    setRead(
+      previous.state === 'ready'
+        ? { state: 'ready', turns: previous.turns, stale: true }
+        : { state: 'unavailable' }
+    )
+  }
   const refresh = async () => {
     const current = ++epoch
     const workspaceId = props.workspaceId
@@ -114,14 +139,15 @@ export function AgentThreads(props: {
       })
       if (current !== epoch) return
       // A read without the list is unreadable, not empty: never let it reach the render.
-      setRead(
-        Array.isArray(response.leadTurns)
-          ? { state: 'ready', turns: response.leadTurns }
-          : { state: 'unavailable' }
-      )
+      if (Array.isArray(response.leadTurns)) setRead({ state: 'ready', turns: response.leadTurns })
+      else failed()
     } catch {
-      if (current === epoch) setRead({ state: 'unavailable' })
+      if (current === epoch) failed()
     }
+  }
+  const stale = () => {
+    const value = read()
+    return value.state === 'ready' && value.stale === true
   }
   createEffect(() => {
     void props.workspaceId
@@ -182,11 +208,34 @@ export function AgentThreads(props: {
     const timer = setInterval(() => void refresh(), live() ? 5_000 : 15_000)
     onCleanup(() => clearInterval(timer))
   })
+  // Back online, read at once rather than waiting out the poll.
+  const reconnect = () => void refresh()
+  onMount(() => {
+    window.addEventListener('online', reconnect)
+    onCleanup(() => window.removeEventListener('online', reconnect))
+  })
+  // Over the conversation (narrow windows) Threads takes focus when it opens and Escape
+  // closes it; the shell returns focus to the toggle. Beside the conversation it stays put.
+  let panel: HTMLElement | undefined
+  onMount(() => {
+    if (overlaid()) panel?.focus()
+  })
+  const closeOnEscape = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !overlaid()) return
+    event.preventDefault()
+    props.onClose()
+  }
   onCleanup(() => {
     epoch += 1
   })
   return (
-    <aside class="workspace-threads" aria-label="Threads">
+    <aside
+      ref={(element) => (panel = element)}
+      class="workspace-threads"
+      aria-label="Threads"
+      tabIndex={-1}
+      onKeyDown={closeOnEscape}
+    >
       <header class="workspace-threads__header">
         <h2 class="text-sm font-medium">Threads</h2>
         <ActionButton
@@ -260,6 +309,14 @@ export function AgentThreads(props: {
           <Show when={read().state === 'unavailable'}>
             <EmptyDescription role="status">
               Threads could not be read right now.{' '}
+              <Button size="sm" variant="ghost" onClick={() => void refresh()}>
+                Retry
+              </Button>
+            </EmptyDescription>
+          </Show>
+          <Show when={stale()}>
+            <EmptyDescription role="status">
+              Reconnecting. These threads may be out of date.{' '}
               <Button size="sm" variant="ghost" onClick={() => void refresh()}>
                 Retry
               </Button>

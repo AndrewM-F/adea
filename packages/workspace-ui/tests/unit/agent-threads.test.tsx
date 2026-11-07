@@ -609,3 +609,120 @@ test('without the Cortana add-on there is no memory review', async () => {
   await settle()
   expect(document.querySelector('[aria-label="Memories to review"]')).toBeNull()
 })
+
+test('a failed refresh keeps the last-known threads, says they may be stale, and recovers', async () => {
+  let fail = false
+  let reads = 0
+  const client = {
+    getChannelLeadTurns: async () => {
+      reads += 1
+      if (fail) throw new Error('offline')
+      return { leadTurns: [turn('i2', 'completed', 's2'), turn('i1', 'failed')] }
+    },
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={client as never}
+        workspaceId="w"
+        channelId="c"
+        onOpenSession={() => undefined}
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  expect(document.querySelector('[aria-label="Lead thread"]')?.textContent).toContain('completed')
+  fail = true
+  window.dispatchEvent(new Event('online'))
+  await settle()
+  expect(reads).toBe(2)
+  // The list and its actions stay; the panel says it is reconnecting rather than erroring.
+  expect(document.querySelector('[aria-label="Lead thread"]')?.textContent).toContain('completed')
+  expect(document.querySelector('[aria-label="Earlier threads"]')).not.toBeNull()
+  expect(document.body.textContent).toContain('Reconnecting. These threads may be out of date.')
+  expect(document.body.textContent).not.toContain('Threads could not be read right now.')
+  fail = false
+  const retry = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Retry')!
+  retry.click()
+  await settle()
+  expect(reads).toBe(3)
+  expect(document.body.textContent).not.toContain('Reconnecting.')
+})
+
+test('a stale list never carries over to another conversation', async () => {
+  const [channel, setChannel] = (await import('solid-js')).createSignal('c1')
+  let fail = false
+  const client = {
+    getChannelLeadTurns: async (_w: string, channelId: string) => {
+      if (fail) throw new Error('offline')
+      return { leadTurns: [turn(`${channelId}-i`, 'completed')] }
+    },
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={client as never}
+        workspaceId="w"
+        channelId={channel()}
+        onClose={() => undefined}
+      />
+    ),
+    root
+  )
+  await settle()
+  expect(document.querySelector('[aria-label="Lead thread"]')).not.toBeNull()
+  fail = true
+  setChannel('c2')
+  await settle()
+  expect(document.querySelector('[aria-label="Lead thread"]')).toBeNull()
+  expect(document.body.textContent).toContain('Threads could not be read right now.')
+})
+
+const mountAtWidth = (narrow: boolean) => {
+  window.matchMedia = ((query: string) =>
+    ({ matches: narrow && query === '(max-width: 48rem)' }) as MediaQueryList) as never
+  let closed = 0
+  const root = document.createElement('div')
+  document.body.append(root)
+  dispose = render(
+    () => (
+      <AgentThreads
+        client={{ getChannelLeadTurns: async () => ({ leadTurns: [] }) } as never}
+        workspaceId="w"
+        channelId="c"
+        onClose={() => (closed += 1)}
+      />
+    ),
+    root
+  )
+  return () => closed
+}
+
+test('over a narrow conversation Threads takes focus and Escape closes it; docked it ignores Escape', async () => {
+  const realMatchMedia = window.matchMedia
+  try {
+    const closedNarrow = mountAtWidth(true)
+    await settle()
+    const panel = document.querySelector<HTMLElement>('aside[aria-label="Threads"]')!
+    expect(document.activeElement).toBe(panel)
+    panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(closedNarrow()).toBe(1)
+    dispose?.()
+    document.body.innerHTML = ''
+
+    const closedWide = mountAtWidth(false)
+    await settle()
+    const docked = document.querySelector<HTMLElement>('aside[aria-label="Threads"]')!
+    expect(document.activeElement).not.toBe(docked)
+    docked.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(closedWide()).toBe(0)
+  } finally {
+    window.matchMedia = realMatchMedia
+  }
+})
