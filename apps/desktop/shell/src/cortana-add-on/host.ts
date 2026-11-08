@@ -76,6 +76,8 @@ export type CortanaAddOnPaths = Readonly<{
   lane: string
   store: string
   supervision: string
+  /** Cortana's own stdout and stderr, kept for the owner and testers (rotated at 5 MiB). */
+  log: string
 }>
 
 function cortanaAddOnPaths(
@@ -94,6 +96,7 @@ function cortanaAddOnPaths(
     lane: join(state, 'lane.json'),
     store: join(root, 'store'),
     supervision: join(state, 'supervision'),
+    log: join(root, 'logs', 'cortana.log'),
   }
 }
 
@@ -652,6 +655,7 @@ export function createCortanaAddOnHost(
         ],
         env: provisioned.env,
         cwd: paths.root,
+        logFile: paths.log,
       },
     }
     adapter = input.adapter ? input.adapter(commands, paths) : createProcessAdapter(commands)

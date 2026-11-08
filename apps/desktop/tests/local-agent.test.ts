@@ -140,6 +140,46 @@ describe('the local agent routes', () => {
     expect(list.body).toHaveLength(1)
   })
 
+  test('a new group signed out is a conversation with the lead on this machine (M27)', async () => {
+    const local = agent()
+    const lead = (await call(local, 'GET', '/agents/lead')).body.lead
+    const make = (key: string, selection?: unknown) =>
+      call(
+        local,
+        'POST',
+        '/channels',
+        { kind: 'group', title: 'Weekend plan', ...(selection === undefined ? {} : { selection }) },
+        { 'Idempotency-Key': key }
+      )
+    const empty = await make('g1', { agents: [], humans: [] })
+    expect(empty.status).toBe(201)
+    expect(empty.body.channel).toMatchObject({ kind: 'direct_agent', title: 'Weekend plan' })
+    expect((await make('g1', { agents: [], humans: [] })).body.channel.id).toBe(
+      empty.body.channel.id
+    )
+    const withLead = await make('g2', {
+      agents: [{ agentId: lead.id, workspaceId: WORKSPACE }],
+      humans: [],
+    })
+    expect(withLead.status).toBe(201)
+    expect(withLead.body.channel.id).not.toBe(empty.body.channel.id)
+    expect((await make('g3')).status).toBe(201)
+    // Nobody else exists on this machine: a person or another Agent is refused, nothing is made.
+    const refused = await make('g4', {
+      agents: [{ agentId: 'agt_elsewhere', workspaceId: WORKSPACE }],
+      humans: ['usr_someone'],
+    })
+    expect(refused).toMatchObject({ status: 400, body: { code: 'group_grant_rejected' } })
+    expect(refused.body.rejections).toEqual([
+      { participant: { kind: 'user', userId: 'usr_someone' }, reason: 'participant_cross_tenant' },
+      { participant: { kind: 'agent', agentId: 'agt_elsewhere' }, reason: 'agent_unknown' },
+    ])
+    expect(
+      (await call(local, 'POST', '/channels', { kind: 'group', title: 'No key' })).status
+    ).toBe(400)
+    expect((await call(local, 'GET', '/channels')).body).toHaveLength(3)
+  })
+
   test('only stores a message that arrives sealed, and never plaintext', async () => {
     const local = agent()
     const lead = (await call(local, 'GET', '/agents/lead')).body.lead

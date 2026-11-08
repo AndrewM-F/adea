@@ -190,3 +190,33 @@ test('no account: delegate to a child and read its conclusion in the conversatio
   await expect(page.locator('body')).not.toContainText(/sign in again|signed out|session expired/i)
   expect(errors).toEqual([])
 })
+
+test('no account: New conversation starts a conversation with the lead on this machine (M27)', async ({
+  page,
+}) => {
+  const errors = await openAgentViewLocal(page)
+  await page
+    .getByRole('region', { name: 'Conversations' })
+    .getByRole('button', { name: 'New conversation' })
+    .click()
+  const dialog = page.getByRole('dialog', { name: 'New conversation' })
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole('textbox', { name: 'Conversation name' }).fill('Weekend plan')
+  const create = dialog.getByRole('button', { name: 'Create conversation' })
+  await expectReachable(create)
+  await create.click()
+  // Created on this machine: the dialog closes instead of saying the workspace is unavailable.
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('textbox', { name: 'Message' })).toBeVisible()
+  await expect(
+    page
+      .getByRole('navigation', { name: 'Conversations' })
+      .getByRole('button', { name: 'Octy · Weekend plan', exact: true })
+  ).toBeVisible()
+  await sendAndStart(page, 'hello from a new conversation')
+  await expect(page.getByText('Local durable answer from the device Pi host.')).toBeVisible({
+    timeout: 60_000,
+  })
+  await expect(page.locator('body')).not.toContainText(/sign in again|signed out|session expired/i)
+  expect(errors).toEqual([])
+})

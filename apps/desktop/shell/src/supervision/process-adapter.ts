@@ -23,6 +23,9 @@
 //
 // No secrets, paths beyond the resolved command, or output content ever enter
 // the audit trail: the adapter returns identity facts only.
+import { closeSync, mkdirSync, openSync, renameSync, statSync } from 'node:fs'
+import { dirname } from 'node:path'
+
 import { observeWindowsProcessIdentity } from './windows-process-identity'
 import type { ComponentSpec } from './component-manifest'
 import type { ProcessIdentity } from './records'
@@ -36,6 +39,22 @@ export type ComponentCommand = {
   argv: string[]
   env?: Record<string, string>
   cwd?: string
+  /** Where the child's stdout and stderr go, appended, owner-only. Without it both are discarded. */
+  logFile?: string
+}
+
+/** A component log past this size is moved to `<file>.1` (replacing the older one) at the next launch. */
+export const COMPONENT_LOG_ROTATE_BYTES = 5 * 1024 * 1024
+
+/** Opens a component's log for appending, rotating it once when it is too large. */
+export function openComponentLog(file: string): number {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+  try {
+    if (statSync(file).size > COMPONENT_LOG_ROTATE_BYTES) renameSync(file, `${file}.1`)
+  } catch {
+    // No log yet.
+  }
+  return openSync(file, 'a', 0o600)
 }
 
 /** Env keys a component child may inherit from the shell process — the same
@@ -132,15 +151,29 @@ export function createProcessAdapter(
     async spawn(spec: ComponentSpec) {
       const command = commands[spec.id]
       if (!command) throw new Error(`no packaged command registered for component ${spec.id}`)
-      const child = Bun.spawn(command.argv, {
-        // argv arrays go to Bun.spawn verbatim — never interpolated shell
-        // text — and the environment is the positive allowlist plus the
-        // declared additions, never the shell's inherited whole.
-        env: buildComponentEnv(process.env, command.env),
-        cwd: command.cwd,
-        stdout: 'ignore',
-        stderr: 'ignore',
-      })
+      // A log that cannot be opened never blocks the launch: the output is discarded as before.
+      let log: number | undefined
+      if (command.logFile)
+        try {
+          log = openComponentLog(command.logFile)
+        } catch {
+          log = undefined
+        }
+      let child: ReturnType<typeof Bun.spawn>
+      try {
+        child = Bun.spawn(command.argv, {
+          // argv arrays go to Bun.spawn verbatim — never interpolated shell
+          // text — and the environment is the positive allowlist plus the
+          // declared additions, never the shell's inherited whole.
+          env: buildComponentEnv(process.env, command.env),
+          cwd: command.cwd,
+          stdout: log ?? 'ignore',
+          stderr: log ?? 'ignore',
+        })
+      } finally {
+        // The child holds its own copy of the descriptor.
+        if (log !== undefined) closeSync(log)
+      }
       // The child may not have exec'd when the first ps lands; retry briefly
       // so the launch record always carries an observed (never assumed)
       // identity. Failing that, the spawn is torn down and reported failed.

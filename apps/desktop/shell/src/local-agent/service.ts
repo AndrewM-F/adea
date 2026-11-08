@@ -885,6 +885,37 @@ export function createLocalAgent(options: LocalAgentOptions) {
       }
 
       // channels
+      const localGroupRequest = (
+        selection: unknown
+      ): Readonly<{ ok: true }> | Readonly<{ ok: false; status: number; body: unknown }> => {
+        if (selection === undefined) return { ok: true }
+        if (
+          !isRecord(selection) ||
+          !Array.isArray(selection.humans) ||
+          !Array.isArray(selection.agents)
+        )
+          return { ok: false, status: 400, body: { code: 'invalid_request' } }
+        const rejections = [
+          ...selection.humans.map((humanId: unknown) => ({
+            participant: { kind: 'user', userId: humanId },
+            reason: 'participant_cross_tenant',
+          })),
+          ...selection.agents
+            .filter(
+              (agent: unknown) =>
+                !isRecord(agent) ||
+                agent.agentId !== leadAgentId() ||
+                agent.workspaceId !== workspaceId
+            )
+            .map((agent: unknown) => ({
+              participant: { kind: 'agent', agentId: isRecord(agent) ? agent.agentId : null },
+              reason: 'agent_unknown',
+            })),
+        ]
+        return rejections.length
+          ? { ok: false, status: 400, body: { code: 'group_grant_rejected', rejections } }
+          : { ok: true }
+      }
       if (head === 'channels') {
         if (segments.length === 1 && method === 'GET') {
           if (projectAccess) projectConversations.ensurePrimary(projectAccess, iso())
@@ -922,9 +953,17 @@ export function createLocalAgent(options: LocalAgentOptions) {
               ? ok(200, { channel: channelSummary(workspaceId, created) })
               : ok(409, { code: 'project_channel_unavailable' })
           }
-          if (input.kind !== 'direct_agent' || input.agentId !== leadAgentId())
+          // A new group on this machine: signed out there is nobody else to add, and the only Agent
+          // is this machine's lead, so it is a new conversation with the lead. It never reaches
+          // Adea, which would refuse a workspace that exists only on this machine.
+          const group = input.kind === 'group' ? localGroupRequest(input.selection) : undefined
+          if (group && !group.ok) return ok(group.status, group.body)
+          if (!group && (input.kind !== 'direct_agent' || input.agentId !== leadAgentId()))
             return { handled: false }
-          const existing = key ? store.channelByKey(key) : undefined
+          if (group && (typeof key !== 'string' || !key || key.length > 128))
+            return ok(400, { code: 'invalid_request' })
+          const channelKey = group ? `group:${key}` : key
+          const existing = channelKey ? store.channelByKey(channelKey) : undefined
           if (existing && (existing.kind !== 'direct_agent' || !visible(existing)))
             return ok(409, { code: 'channel_conflict' })
           if (existing) return ok(200, { channel: channelSummary(workspaceId, existing) })
@@ -943,7 +982,7 @@ export function createLocalAgent(options: LocalAgentOptions) {
             sortOrder: store.listChannels().length,
             createdAt: stamp,
             updatedAt: stamp,
-            idempotencyKey: key ?? null,
+            idempotencyKey: channelKey ?? null,
           })
           return ok(201, { channel: channelSummary(workspaceId, created) })
         }

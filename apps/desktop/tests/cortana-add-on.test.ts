@@ -360,6 +360,8 @@ describe('installing, running and removing the add-on', () => {
         ],
         env: { CORTANA_ADDON_AGENT_TOKEN_0: 'token-1', CORTANA_ADDON_APPROVER_TOKEN_0: 'token-2' },
         cwd: root,
+        // Cortana's own output is kept for the owner and testers, next to the add-on.
+        logFile: join(root, 'logs', 'cortana.log'),
       },
     ])
     // Tokens reach Cortana through its environment only; the disk holds variable names.
