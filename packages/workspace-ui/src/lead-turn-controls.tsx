@@ -15,7 +15,7 @@ import {
 import { blockedFundingMessage, projectModelFunding } from './lead-model-state'
 import { LeadTurnModelChoices } from './lead-turn-model-choices'
 import type { LeadRequestedChoices } from './lead-model-request'
-import { leadTurnPresentation } from './lead-turn-presentation'
+import { LEAD_TURN_SETTLE_MS, leadTurnPresentation } from './lead-turn-presentation'
 import { LeadChildJobs } from './lead-child-jobs'
 
 /** Displays canonical observations. Reads never start inference or take over a native session. */
@@ -94,8 +94,22 @@ export function LeadTurnControls(props: {
   const preparationCurrent = () => {
     return leadPreparationCurrent(view().turn, now())
   }
+  // A turn saved moments ago may still be preparing on its machine: it is re-read for a short while
+  // and reads as preparing, not as blocked setup, until a refusal or that time says otherwise.
+  const [settleUntil, setSettleUntil] = createSignal(0)
+  let settlingIntent: string | undefined
+  createEffect(() => {
+    const turn = view().turn
+    if (!turn || turn.intentId === settlingIntent) return
+    settlingIntent = turn.intentId
+    setSettleUntil(
+      turn.state === 'blocked' && !turn.dispatchId ? Date.now() + LEAD_TURN_SETTLE_MS : 0
+    )
+  })
+  const settling = () =>
+    view().turn?.state === 'blocked' && !view().turn?.dispatchId && now() < settleUntil()
   const presentation = createMemo(() =>
-    leadTurnPresentation(view().turn, preparationCurrent(), view().lastRefusal)
+    leadTurnPresentation(view().turn, preparationCurrent(), view().lastRefusal, settling())
   )
   createEffect(() => {
     const disclosure = readyFunding()
@@ -140,6 +154,7 @@ export function LeadTurnControls(props: {
         state === 'awaiting_input' ||
         state === 'cancelling' ||
         state === 'dispatch_pending' ||
+        settling() ||
         // A prepare queued for an offline machine is collected as soon as the machine answers.
         view().machineQueuedUntil
       )
@@ -306,12 +321,6 @@ export function LeadTurnControls(props: {
         <EmptyDescription role="status">
           The lead is waiting for input. Approval actions remain unavailable until the governed
           interaction API is connected.
-        </EmptyDescription>
-      </Show>
-      <Show when={view().turn?.state === 'unknown'}>
-        <EmptyDescription role="status">
-          Execution status is unknown. Refresh the existing turn; do not resubmit it to infer a new
-          outcome.
         </EmptyDescription>
       </Show>
     </section>

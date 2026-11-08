@@ -1,6 +1,10 @@
 import { expect, test } from 'bun:test'
 import type { ApiLeadTurnStatus } from '@adea-ai/api-client'
-import { leadTurnMachineMismatchCopy, leadTurnPresentation } from '../../src/lead-turn-presentation'
+import {
+  LEAD_TURN_UNKNOWN_COPY,
+  leadTurnMachineMismatchCopy,
+  leadTurnPresentation,
+} from '../../src/lead-turn-presentation'
 
 const observed = (patch: Partial<ApiLeadTurnStatus> = {}): ApiLeadTurnStatus => ({
   schemaVersion: 'adea-lead-turn/v1',
@@ -144,4 +148,45 @@ test('the machine-mismatch copy names the machine the turn is bound to', () => {
   expect(leadTurnMachineMismatchCopy('Desk')).toBe(
     'This turn runs on Desk. It can only continue there, so nothing was sent to another machine. Start a new message to use the machine you picked.'
   )
+})
+
+test('a turn saved moments ago reads as preparing until a refusal or the settle time says otherwise', () => {
+  const fresh = observed({ state: 'blocked', availability: 'unavailable' })
+  expect(leadTurnPresentation(fresh, false, null, true)).toEqual({
+    label: 'Preparing',
+    notice: null,
+  })
+  // A refusal it already carries is shown at once.
+  expect(
+    leadTurnPresentation(
+      observed({
+        state: 'blocked',
+        reasonCode: 'MODEL_NOT_READY',
+        readinessReason: 'CONNECTION_MISSING',
+      }),
+      false,
+      null,
+      true
+    ).notice?.kind
+  ).toBe('readiness')
+  expect(leadTurnPresentation(fresh, false, 'CONNECTION_MISSING', true).notice?.kind).toBe(
+    'readiness'
+  )
+  expect(
+    leadTurnPresentation(
+      observed({ state: 'blocked', reasonCode: 'REQUESTED_MODEL_MISMATCH' }),
+      false,
+      null,
+      true
+    ).notice?.kind
+  ).toBe('model')
+  // Once settled, an unprepared turn is blocked setup.
+  expect(leadTurnPresentation(fresh, false, null, false).label).toBe('Setup blocked')
+})
+
+test('an undecided turn says it will not run again and how to go on', () => {
+  const value = leadTurnPresentation(observed({ state: 'unknown' }), true)
+  expect(value.label).toBe('Execution outcome unknown')
+  expect(value.notice).toEqual({ kind: 'unknown', text: LEAD_TURN_UNKNOWN_COPY })
+  expect(LEAD_TURN_UNKNOWN_COPY).toContain('Send your message again to start a new turn')
 })

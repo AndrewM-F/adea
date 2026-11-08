@@ -31,12 +31,24 @@ export function leadTurnQueueExpiredCopy(machine: string): string {
   return `${machine} didn't come back in time, so nothing ran and nothing moved to another machine. Send the message again once it's online.`
 }
 
+/**
+ * How long a newly saved turn that is not prepared yet reads as preparing, and is re-read, before an
+ * unprepared turn reads as blocked setup.
+ */
+export const LEAD_TURN_SETTLE_MS = 60_000
+
+/** What an undecided turn says: it ended without a confirmed outcome, and how to go on. */
+export const LEAD_TURN_UNKNOWN_COPY =
+  "This turn stopped before its outcome could be confirmed, and it won't run again by itself. Send your message again to start a new turn. If the model had already begun answering, a new turn can repeat that work. Your saved message and draft are preserved."
+
 /** Execution observation and public answer delivery are separate facts. */
 export function leadTurnPresentation(
   turn: ApiLeadTurnStatus | null,
   preparationCurrent: boolean,
   /** The last refused readiness check this view observed, kept until the next check. */
-  lastRefusal?: string | null
+  lastRefusal?: string | null,
+  /** A turn saved moments ago that may still be preparing: no refusal yet means not refused. */
+  settling = false
 ) {
   if (!turn) return { label: 'Workspace lead', notice: null }
   const fresh = turn.reasonCode === 'MODEL_NOT_READY'
@@ -77,6 +89,8 @@ export function leadTurnPresentation(
         text: 'The model you chose could not be prepared, so nothing ran and no other model was substituted. Choose a model again or use the workspace default. Your saved message and draft are preserved.',
       },
     }
+  if (turn.state === 'blocked' && settling && !turn.dispatchId)
+    return { label: 'Preparing', notice: null }
   if (turn.state === 'blocked')
     return {
       label: labels[turn.state],
@@ -93,6 +107,8 @@ export function leadTurnPresentation(
         text: 'Current lead status is unavailable. The last reported state does not confirm a new runtime action or answer delivery. Refresh this existing turn; your saved message and draft are preserved.',
       },
     }
+  if (turn.state === 'unknown')
+    return { label: labels[turn.state], notice: { kind: 'unknown', text: LEAD_TURN_UNKNOWN_COPY } }
   return {
     label:
       turn.state === 'prepared' && !preparationCurrent ? 'Preparation expired' : labels[turn.state],

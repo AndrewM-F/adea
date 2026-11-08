@@ -8,16 +8,29 @@
  */
 export const DEVICE_LEAD_PROFILE_PIN = Object.freeze({
   profileId: 'prf_01K8Z0CTYEAD0000000000000A',
-  profileVersion: 'pfv_01K8Z0CTYEAD0000000000000A',
+  // Version 2 holds one full-context request of a 1M or 2M context model; version 1 did not.
+  profileVersion: 'pfv_01K8Z0CTYEAD0000000000000B',
 } as const)
 
-/** True only for the exact built-in pin; never for a prefix, case variant or padded value. */
+/**
+ * Earlier versions of the built-in profile that saved agents may still name. The machine serves
+ * the current profile for them, so they stay the device lead; new turns use the current pin.
+ */
+export const DEVICE_LEAD_PREVIOUS_PROFILE_VERSIONS: readonly string[] = Object.freeze([
+  'pfv_01K8Z0CTYEAD0000000000000A',
+])
+
+/**
+ * True only for the built-in pin, current or an earlier version of it; never for a prefix, case
+ * variant or padded value.
+ */
 export function isDeviceLeadProfilePin(
   pin: Readonly<{ profileId: string; profileVersion: string }>
 ): boolean {
   return (
     pin.profileId === DEVICE_LEAD_PROFILE_PIN.profileId &&
-    pin.profileVersion === DEVICE_LEAD_PROFILE_PIN.profileVersion
+    (pin.profileVersion === DEVICE_LEAD_PROFILE_PIN.profileVersion ||
+      DEVICE_LEAD_PREVIOUS_PROFILE_VERSIONS.includes(pin.profileVersion))
   )
 }
 

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { DEVICE_LEAD_PROFILE_PIN } from '@adea-ai/types'
+import { DEVICE_LEAD_PROFILE_PIN, isDeviceLeadProfilePin } from '@adea-ai/types'
 import { directFixtureUrl, withFixtureSession } from '../fixtures/fixture-session'
 
 const connectionUrl = process.env.DATABASE_URL
@@ -40,14 +40,21 @@ describe.skipIf(!connectionUrl)('device lead profile pin migration', () => {
         [leadId, 1, 2],
         [repinnedLeadId, 4, 0],
       ] as const) {
+        // 0072 pinned the first built-in version; it stays the device lead after later versions.
         expect(byId.get(id)).toMatchObject({
           profile_id: DEVICE_LEAD_PROFILE_PIN.profileId,
-          profile_version: DEVICE_LEAD_PROFILE_PIN.profileVersion,
+          profile_version: 'pfv_01K8Z0CTYEAD0000000000000A',
           profile_state: 'available',
           profile_revision: revision,
           revision: agentRevision,
           name: 'Workspace lead',
         })
+        expect(
+          isDeviceLeadProfilePin({
+            profileId: byId.get(id)!.profile_id as string,
+            profileVersion: byId.get(id)!.profile_version as string,
+          })
+        ).toBe(true)
         expect((byId.get(id)!.updated_at as Date).getTime()).toBeGreaterThan(
           placeholderAt.getTime()
         )

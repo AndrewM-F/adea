@@ -18,6 +18,9 @@ import {
   startPiHost,
   verifyPiHostBundle,
   type PiHostState,
+  piHostLogPath,
+  piHostLogWriter,
+  redactPiHostLogLine,
 } from '../shell/src/pi-device/host'
 import {
   PAIRING_RECHECK_MS,
@@ -730,6 +733,88 @@ describe('Pi device host', () => {
     expect(verifyPiHostBundle({ path: bundle, sha256 })).toBe(false)
     expect(verifyPiHostBundle({ path: bundle, sha256: 'not-a-digest' })).toBe(false)
     rmSync(directory, { recursive: true, force: true })
+  })
+})
+
+describe('Pi device host log', () => {
+  test('keeps the host stderr beside its store, redacted, and starts a new file past its size', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'pi-host-log-'))
+    try {
+      const bundle = join(directory, 'pi-host.js')
+      writeFileSync(bundle, 'console.log("pi-host")')
+      const sha256 = createHash('sha256').update(readFileSync(bundle)).digest('hex')
+      const dataDir = join(directory, 'data')
+      const lines: Array<((line: string) => void) | undefined> = []
+      const host = startPiHost({
+        bundle: { path: bundle, sha256 },
+        dataDir,
+        port: 3211,
+        pairing,
+        identity,
+        spawn: (_argv, _env, _stdin, _onLine, onErrorLine) => {
+          lines.push(onErrorLine)
+          return { exited: new Promise<number>(() => undefined), kill: () => undefined }
+        },
+        fetchImpl: (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch,
+        setTimer: () => undefined,
+        clearTimer: () => undefined,
+      })
+      await settle()
+      expect(lines).toHaveLength(1)
+      lines[0]!(
+        '{"event":"pi_durable.inference.failed","code":"PI_CONSERVATIVE_INPUT_BUDGET_EXHAUSTED","provider":"opencode-go","model":"deepseek-v4.1-flash"}'
+      )
+      host.stop()
+      const log = readFileSync(piHostLogPath(dataDir), 'utf8')
+      expect(log).toContain('"code":"PI_CONSERVATIVE_INPUT_BUDGET_EXHAUSTED"')
+      expect(log).toContain('"model":"deepseek-v4.1-flash"')
+
+      const path = join(directory, 'small.log')
+      const write = piHostLogWriter(path, { maxBytes: 64, now: () => new Date(0) })
+      write('Authorization: Bearer sk-live-0123456789abcdefghijklmnop failed')
+      write('second line that is long enough to pass the limit of the first file')
+      write('third')
+      expect(readFileSync(`${path}.1`, 'utf8')).not.toContain('0123456789')
+      expect(readFileSync(path, 'utf8')).toBe('1970-01-01T00:00:00.000Z third\n')
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test('masks key-like runs and bearer values, and leaves codes and paths readable', () => {
+    expect(redactPiHostLogLine('key sk-proj-AbCdEf0123456789GhIjKlMn rejected')).toBe(
+      'key [redacted] rejected'
+    )
+    expect(redactPiHostLogLine('authorization: bearer abc')).toBe(
+      'authorization: bearer [redacted]'
+    )
+    const kept =
+      'Error: PI_CONSERVATIVE_INPUT_BUDGET_EXHAUSTED at /Applications/Adea.app/Contents/pi-host.js:184337'
+    expect(redactPiHostLogLine(kept)).toBe(kept)
+    const diagnostic =
+      '{"event":"pi_durable.inference.failed","code":"PI_MODEL_ACCESS_DENIED","provider":"opencode-go","model":"deepseek-v4.1-flash"}'
+    expect(redactPiHostLogLine(diagnostic)).toBe(diagnostic)
+  })
+
+  test('masks credential fields and long values without digits or with slashes', () => {
+    const alphabetic = 'sk-ant-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    expect(redactPiHostLogLine(`x-api-key: ${alphabetic}`)).toBe('x-api-key: [redacted]')
+    expect(redactPiHostLogLine(`provider said ${alphabetic} is invalid`)).toBe(
+      'provider said [redacted] is invalid'
+    )
+    expect(redactPiHostLogLine('key abcdefghijklmnopqrstuvwxyzABCDEFGHIJ rejected')).toBe(
+      'key [redacted] rejected'
+    )
+    const slashed = 'Ab3dEf/Gh1jKl/Mn0pQr/St7vWx/Yz2aBc'
+    expect(redactPiHostLogLine(`key ${slashed} rejected`)).toBe('key [redacted] rejected')
+    expect(redactPiHostLogLine('{"apiKey":"short"}')).toBe('{"apiKey":"[redacted]"}')
+    expect(redactPiHostLogLine('password=hunter2 user=pi')).toBe('password=[redacted] user=pi')
+    expect(redactPiHostLogLine('Authorization: Basic dXNlcjpwYXNz')).toBe(
+      'Authorization: Basic [redacted]'
+    )
+    expect(redactPiHostLogLine('token ghp_abc123 and xoxb-1-2-abc')).toBe(
+      'token [redacted] and [redacted]'
+    )
   })
 })
 

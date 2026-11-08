@@ -31,7 +31,7 @@ It prints one JSON line. It passes (exit 0) only when both of these hold:
   (2026-11-04), such as `v0.113.0` to `v0.115.0`, fail this check, so cut a new dev tag
   from current `main`.
 - The tag's `apps/desktop/shell/src/pi-device/pi-host-pin.json` names a pi-host
-  `workspace-vX.Y.Z` at or above `workspace-v9.0.0`, with a 64-hex sha256.
+  `workspace-vX.Y.Z` at or above `workspace-v9.1.1`, with a 64-hex sha256.
 
 The check never fetches. To also compare with a pi-host release you read elsewhere, add
 `--expect-pi-host <release>`. Save the JSON line as `L01/build-check.json`.

@@ -17,7 +17,15 @@
 // left by builds that never wrote that record are found by what they hold (legacy-host.ts): only an
 // orphan that has this store open, runs the Pi host bundle and answers /health is stopped.
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 
 import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
@@ -221,8 +229,96 @@ export type PiHostSpawn = (
   env: Record<string, string>,
   stdin: string,
   /** Called with each complete line the host writes to stdout. */
-  onLine?: (line: string) => void
+  onLine?: (line: string) => void,
+  /** Called with each complete line the host writes to stderr. */
+  onErrorLine?: (line: string) => void
 ) => PiHostProcess
+
+/** Where a host's stderr is kept, beside its store; one older file is kept as `.1`. */
+export function piHostLogPath(dataDir: string): string {
+  return join(dataDir, 'logs', 'pi-host.log')
+}
+
+/** The largest log file before it is moved to `.1` and a new one starts. */
+export const PI_HOST_LOG_MAX_BYTES = 1024 * 1024
+
+/** Field names whose value is a credential, whatever the value looks like. */
+const PI_HOST_LOG_CREDENTIAL_FIELD =
+  /\b((?:proxy-)?authorization|x-api-key|api[-_]?key|apikey|(?:access|refresh|id|session|auth)[-_]?token|token|client[-_]?secret|secret|password|passwd|cookie|set-cookie|credentials?|private[-_]?key)(["']?\s*[:=]\s*["']?)((?:bearer|basic|token)\s+)?[^\s"',;}&]+/gi
+
+/** A scheme word before a credential: `Bearer <value>`, `Basic <value>`. */
+const PI_HOST_LOG_SCHEME = /\b(bearer|basic)(\s+)(?!\[redacted\])[^\s"',;}]+/gi
+
+/** Key prefixes providers and services use, masked at any length. */
+const PI_HOST_LOG_KEY_PREFIX =
+  /^(?:sk|pk|rk)[-_]|^(?:ghp|gho|ghu|ghs|ghr)_|^github_pat_|^xox[abprse]-|^glpat-|^AKIA|^ASIA|^AIza|^eyJ|^ya29\.|^npm_/
+
+/** One token: a run without spaces or the punctuation that separates fields. */
+const PI_HOST_LOG_TOKEN = /[^\s"'`{}[\](),;:=<>]+/g
+
+/** An error code such as `PI_CONSERVATIVE_INPUT_BUDGET_EXHAUSTED`. */
+const PI_HOST_LOG_CODE = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$/
+
+/** An absolute file path, optionally with a line and column. */
+const PI_HOST_LOG_PATH = /^(?:file|node)?\/+(?:[\w.@-]{1,64}\/)*[\w.@-]{1,64}$/
+
+/** A dotted or dashed name of short words, such as `pi_durable.inference.failed` or `deepseek-v4.1-flash`. */
+const PI_HOST_LOG_NAME = /^[A-Za-z][A-Za-z0-9]{0,11}(?:[._-][A-Za-z0-9]{1,12})*$/
+
+function keepPiHostLogToken(token: string): boolean {
+  if (PI_HOST_LOG_KEY_PREFIX.test(token) && token.length >= 8) return false
+  if (token.length < 20) return true
+  if (PI_HOST_LOG_CODE.test(token) || PI_HOST_LOG_PATH.test(token)) return true
+  return PI_HOST_LOG_NAME.test(token) && (token.match(/[0-9]/g)?.length ?? 0) <= 6
+}
+
+/**
+ * Masks what could be a credential in a host's error line before it is written to disk. A
+ * credential field's value and a bearer value are masked whatever they look like; any other token
+ * is kept only when it is short or reads as an error code, a file path or a name of short words, so
+ * an unrecognised long value is masked whether or not it has digits or slashes.
+ */
+export function redactPiHostLogLine(line: string): string {
+  return line
+    .replaceAll(PI_HOST_LOG_CREDENTIAL_FIELD, '$1$2$3[redacted]')
+    .replaceAll(PI_HOST_LOG_SCHEME, '$1$2[redacted]')
+    .replaceAll(PI_HOST_LOG_TOKEN, (token) =>
+      token === 'redacted' || keepPiHostLogToken(token) ? token : '[redacted]'
+    )
+}
+
+/**
+ * Appends each line to the host's local log, timestamped and redacted, never failing the host: a
+ * log that cannot be written is skipped. Only this machine keeps it; nothing uploads it.
+ */
+export function piHostLogWriter(
+  path: string,
+  options: Readonly<{ maxBytes?: number; now?: () => Date }> = {}
+): (line: string) => void {
+  const maxBytes = options.maxBytes ?? PI_HOST_LOG_MAX_BYTES
+  const now = options.now ?? (() => new Date())
+  let ready = false
+  return (line) => {
+    try {
+      if (!ready) {
+        mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+        ready = true
+      }
+      let size = 0
+      try {
+        size = statSync(path).size
+      } catch {
+        // No file yet.
+      }
+      if (size >= maxBytes) renameSync(path, `${path}.1`)
+      appendFileSync(path, `${now().toISOString()} ${redactPiHostLogLine(line)}\n`, {
+        mode: 0o600,
+      })
+    } catch {
+      // Logging never changes what the host does.
+    }
+  }
+}
 
 /** The longest stdout line kept; a longer one is dropped whole, so a noisy host cannot grow memory. */
 const PI_HOST_MAX_LINE_BYTES = 8192
@@ -308,17 +404,19 @@ function defaultSpawn(
   argv: string[],
   env: Record<string, string>,
   stdin: string,
-  onLine?: (line: string) => void
+  onLine?: (line: string) => void,
+  onErrorLine?: (line: string) => void
 ): PiHostProcess {
   const child = Bun.spawn(argv, {
     env,
     stdin: 'pipe',
     stdout: onLine ? 'pipe' : 'ignore',
-    stderr: 'ignore',
+    stderr: onErrorLine ? 'pipe' : 'ignore',
   })
   child.stdin.write(stdin)
   void child.stdin.end()
   if (onLine) void pumpLines(child.stdout as ReadableStream<Uint8Array>, onLine)
+  if (onErrorLine) void pumpLines(child.stderr as ReadableStream<Uint8Array>, onErrorLine)
   return { exited: child.exited, kill: () => child.kill('SIGTERM'), pid: child.pid }
 }
 
@@ -366,6 +464,8 @@ export function startPiHost(
     pidFile?: string
     /** The host reported its spend crossing the alert line. */
     onSpendAlert?: (alert: PiHostSpendAlert) => void
+    /** Each line the host writes to stderr; a redacted local log beside the store by default. */
+    errorLog?: (line: string) => void
     /** Signals a previous instance proven alive by its /health instance id; process.kill by default. */
     signal?: (pid: number, signal: 'SIGTERM') => void
     /**
@@ -386,6 +486,8 @@ export function startPiHost(
     localServicePublicKey: input.identity.localServicePublicKey,
   })
   const signal = input.signal ?? ((pid, name) => process.kill(pid, name))
+  // The host's stderr is the only place a refused inference names its code; it stays on this machine.
+  const errorLog = input.errorLog ?? piHostLogWriter(piHostLogPath(input.dataDir))
   const guardPath = piHostParentGuardPath(input.dataDir)
   let previousChecked = false
   let child: PiHostProcess | undefined
@@ -596,7 +698,8 @@ export function startPiHost(
             const alert = parsePiHostSpendAlert(line)
             if (alert && !stopped) input.onSpendAlert?.(alert)
           }
-        : undefined
+        : undefined,
+      errorLog
     )
     child = current
     if (input.pidFile && current.pid) recordPiHostPid(input.pidFile, current.pid)

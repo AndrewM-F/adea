@@ -4,10 +4,26 @@ import { DEVICE_LEAD_PROFILE_PIN, isDeviceLeadProfilePin } from '../src'
 test('the built-in device lead pin is the exact Pi host Octy profile', () => {
   expect(DEVICE_LEAD_PROFILE_PIN).toEqual({
     profileId: 'prf_01K8Z0CTYEAD0000000000000A',
-    profileVersion: 'pfv_01K8Z0CTYEAD0000000000000A',
+    profileVersion: 'pfv_01K8Z0CTYEAD0000000000000B',
   })
   expect(Object.isFrozen(DEVICE_LEAD_PROFILE_PIN)).toBe(true)
   expect(isDeviceLeadProfilePin(DEVICE_LEAD_PROFILE_PIN)).toBe(true)
+})
+
+test('an agent saved with the first built-in version is still the device lead', () => {
+  const { profileId } = DEVICE_LEAD_PROFILE_PIN
+  expect(
+    isDeviceLeadProfilePin({ profileId, profileVersion: 'pfv_01K8Z0CTYEAD0000000000000A' })
+  ).toBe(true)
+  expect(
+    isDeviceLeadProfilePin({ profileId, profileVersion: 'pfv_01K8Z0CTYEAD0000000000000C' })
+  ).toBe(false)
+  expect(
+    isDeviceLeadProfilePin({
+      profileId: `prf_${'1'.repeat(26)}`,
+      profileVersion: 'pfv_01K8Z0CTYEAD0000000000000A',
+    })
+  ).toBe(false)
 })
 
 test('only the exact id and version pair is the built-in pin', () => {

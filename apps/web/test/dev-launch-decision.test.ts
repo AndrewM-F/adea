@@ -68,7 +68,7 @@ const facts = (): LaunchFacts => ({
     profileId: 'prf_01K8Z0CTYEAD0000000000000A',
     profileVersion: 3,
     pinId: 'prf_01K8Z0CTYEAD0000000000000A',
-    pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000A',
+    pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000B',
   },
   defaultModelId: 'gpt-x',
 })
@@ -98,7 +98,7 @@ test('facts keep launchable families, pin the device profile for an integer vers
   expect(result.installations.map((item) => item.id)).toEqual(['a'])
   expect(result.agent).toMatchObject({
     profileVersion: 3,
-    pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000A',
+    pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000B',
   })
   expect(result.defaultModelId).toBe('gpt-x')
 })
@@ -121,7 +121,7 @@ test("without a readable workspace or a usable agent, this machine's own profile
       profileId: 'prf_01K8Z0CTYEAD0000000000000A',
       profileVersion: 1,
       pinId: 'prf_01K8Z0CTYEAD0000000000000A',
-      pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000A',
+      pinVersionId: 'pfv_01K8Z0CTYEAD0000000000000B',
     })
   }
 })

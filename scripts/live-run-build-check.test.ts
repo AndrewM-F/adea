@@ -38,12 +38,12 @@ function commitPin(pin: unknown, message: string): string {
   return git('rev-parse', 'HEAD')
 }
 
-// main: v8.0.0 pin (tag old-pin), then v9.0.0 (tag good). A side line off the root carries a
+// main: v8.0.0 pin (tag old-pin), then v9.1.1 (tag good). A side line off the root carries a
 // v10 pin (tag side) that is not on main, as a pre-rewrite tag would be.
 git('init', '-q', '-b', 'main')
 const root = commitPin({ release: 'workspace-v8.0.0', sha256: SHA }, 'old pin')
 git('tag', 'old-pin')
-commitPin({ release: 'workspace-v9.0.0', sha256: SHA }, 'new pin')
+commitPin({ release: 'workspace-v9.1.1', sha256: SHA }, 'new pin')
 git('tag', 'good')
 git('checkout', '-q', '-b', 'side', root)
 commitPin({ release: 'workspace-v10.0.0', sha256: SHA }, 'side pin')
@@ -67,7 +67,7 @@ describe('live-run build check', () => {
     const result = checkBuild({ repo, tag: 'good', base: 'main' })
     expect(result.problems).toEqual([])
     expect(result.pass).toBe(true)
-    expect(result.piHost).toEqual({ release: 'workspace-v9.0.0', sha256: SHA })
+    expect(result.piHost).toEqual({ release: 'workspace-v9.1.1', sha256: SHA })
   })
 
   test('a tag cut from another line fails even with a newer pin', () => {
@@ -79,14 +79,14 @@ describe('live-run build check', () => {
   test('a pin older than the minimum fails', () => {
     const result = checkBuild({ repo, tag: 'old-pin', base: 'main' })
     expect(result.problems).toEqual([
-      'pinned pi-host workspace-v8.0.0 is older than workspace-v9.0.0',
+      'pinned pi-host workspace-v8.0.0 is older than workspace-v9.1.1',
     ])
   })
 
   test('an expected release from the About panel must match the pin', () => {
     expect(
       checkBuild({ repo, tag: 'good', base: 'main', expectPiHost: 'workspace-v9.0.1' }).problems
-    ).toEqual(['pinned pi-host workspace-v9.0.0 is not the expected workspace-v9.0.1'])
+    ).toEqual(['pinned pi-host workspace-v9.1.1 is not the expected workspace-v9.0.1'])
   })
 
   test('an unknown tag and an unreadable pin fail', () => {
