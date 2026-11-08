@@ -1,7 +1,21 @@
 import { ApiClientError } from '@adea-ai/api-client'
 
-/** What the desktop learns when it asks whether its signed-in account still exists. */
-export type DesktopAccountCheck = 'deleted' | 'exists' | 'offline'
+/**
+ * What the desktop learns when it checks the account it was signed in to:
+ * - `exists`: the session still resolves, so the account is still there;
+ * - `signed_out`: the cloud no longer resolves that session, and this app signed out. The cloud
+ *   does not say why: the account may be deleted, or its sign-in ended another way;
+ * - `offline`: no answer, nothing changed;
+ * - `stale`: this app moved to another account (or signed out) while checking, nothing changed.
+ */
+export type DesktopAccountCheck = 'exists' | 'offline' | 'signed_out' | 'stale'
+
+/**
+ * Shown once this app signs out after the check. A 401 cannot tell a deleted account from a
+ * sign-in that ended another way, so the notice never claims the account was deleted.
+ */
+export const DESKTOP_ACCOUNT_SIGNED_OUT_NOTICE =
+  'This app is no longer signed in to that account: it was deleted, or its sign-in ended. Everything on this computer is still here, and the app keeps working without an account.'
 
 /**
  * Settings › Account › Delete account on the desktop (adea-ai/adea#1561). The desktop never deletes
@@ -13,35 +27,45 @@ export type DesktopAccountCheck = 'deleted' | 'exists' | 'offline'
 export type DesktopAccountDeletion = Readonly<{
   /** Opens the hosted delete-account page in the system browser. */
   open(): Promise<void>
-  /** Asks the cloud whether this app's session still resolves; a gone account signs this app out. */
+  /** Checks the session this app holds now; an ended one signs this app out. */
   check(): Promise<DesktopAccountCheck>
 }>
 
-export function createDesktopAccountDeletion(
+type CheckedSession = Readonly<{ sessionId: string }>
+
+export function createDesktopAccountDeletion<Session extends CheckedSession>(
   options: Readonly<{
-    /** The hosted page on the desktop's cloud origin. */
-    url: string
+    /** The hosted page on the desktop's cloud origin, read only when it is opened. */
+    url(): string
     openExternal(url: string): Promise<void>
+    /** The session this app holds now, if any. */
+    session(): Session | undefined
     /**
-     * An authenticated read that does not rotate the session. A 401 means the session no longer
-     * resolves: the account was deleted, which signs out every place it was signed in.
+     * An authenticated read made with exactly `session`, which never rotates it. A 401 means the
+     * cloud no longer resolves that session.
      */
-    probe(): Promise<unknown>
-    /** Signs this app out locally; the workspace on this computer stays. */
-    signOutLocally(): Promise<void>
+    probe(session: Session): Promise<unknown>
+    /**
+     * Signs this app out of `session` only while it still holds it; resolves whether it did. The
+     * workspace on this computer stays.
+     */
+    signOutEnded(session: Session): Promise<boolean>
   }>
 ): DesktopAccountDeletion {
   return Object.freeze({
-    open: () => options.openExternal(options.url),
+    open: async () => options.openExternal(options.url()),
     async check() {
+      const checked = options.session()
+      if (!checked) return 'stale'
       try {
-        await options.probe()
+        await options.probe(checked)
         return 'exists'
       } catch (error) {
         if (!(error instanceof ApiClientError) || error.status !== 401) return 'offline'
       }
-      await options.signOutLocally()
-      return 'deleted'
+      // A slow answer about one account must never sign out another that signed in since.
+      if (options.session()?.sessionId !== checked.sessionId) return 'stale'
+      return (await options.signOutEnded(checked)) ? 'signed_out' : 'stale'
     },
   })
 }

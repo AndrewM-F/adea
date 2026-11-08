@@ -529,3 +529,63 @@ test('a pending denial cannot clear a newer authorization attempt', async () => 
   expect(await nextAttempt).toBe(attemptB)
   expect(stored).toBe(attemptB)
 })
+
+function vaultHolding(initial: DesktopSession | null) {
+  const state = { stored: initial }
+  const vault: DesktopSessionVault = {
+    clear: async () => {
+      state.stored = null
+    },
+    load: async () => state.stored,
+    save: async (session) => {
+      state.stored = session
+    },
+  }
+  return { state, vault }
+}
+
+describe('forgetting an ended desktop session', () => {
+  const ended: DesktopSession = {
+    credential: 'opaque-user-session-credential-0000001',
+    expiresAt: '2030-01-01T00:00:00.000Z',
+    sessionId,
+  }
+  const replacement: DesktopSession = {
+    credential: 'opaque-user-session-credential-0000002',
+    expiresAt: '2030-01-01T00:00:00.000Z',
+    sessionId: '018fc7c8-4a45-7e7c-9b92-3e5eafca4ed2',
+  }
+  const broker: DesktopSessionBroker = {
+    exchange: async () => replacement,
+    logout: async () => {
+      throw new Error('an ended session sends no logout')
+    },
+    refresh: async (session) => session,
+    revoke: async () => {
+      throw new Error('not used')
+    },
+  }
+
+  test('clears the vault while it still holds the ended session', async () => {
+    const { state, vault } = vaultHolding(ended)
+    const manager = createDesktopSessionManager({ broker, vault })
+    expect(await manager.forgetEndedSession(sessionId)).toBe(true)
+    expect(state.stored).toBeNull()
+  })
+
+  test('never clears a replacement account that signed in after the check began', async () => {
+    const { state, vault } = vaultHolding(ended)
+    const manager = createDesktopSessionManager({ broker, vault })
+    // Account B completes sign-in while the check for account A is still in flight.
+    const signIn = manager.completeSignIn({
+      code: 'one-time-code',
+      codeVerifier: 'verifier',
+      nonce: 'nonce',
+      redirectUri: 'adea://auth/callback',
+    } as never)
+    const forget = manager.forgetEndedSession(sessionId)
+    await signIn
+    expect(await forget).toBe(false)
+    expect(state.stored).toEqual(replacement)
+  })
+})

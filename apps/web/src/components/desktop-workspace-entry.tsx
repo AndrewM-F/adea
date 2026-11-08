@@ -24,7 +24,10 @@ import type {
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
 import type { WorkspaceSummary } from '@adea-ai/types'
 import { invoke, listen, openExternalUrl } from '../lib/desktop-bridge'
-import { createDesktopAccountDeletion } from '../lib/desktop-account-deletion'
+import {
+  createDesktopAccountDeletion,
+  DESKTOP_ACCOUNT_SIGNED_OUT_NOTICE,
+} from '../lib/desktop-account-deletion'
 import {
   createDesktopDevRuntimeService,
   createDesktopNativeSessionInventoryDiagnosticService,
@@ -438,10 +441,20 @@ export function DesktopWorkspaceEntry(props: {
     await openWorkspace()
   }
 
-  /** The account was deleted in the browser: sign out here and keep this computer's workspace. */
-  async function signOutGoneAccount() {
+  /**
+   * The cloud no longer resolves `ended` (the account was deleted, or its sign-in ended). Sign out
+   * only while this app still holds that session, and keep this computer's workspace.
+   */
+  async function signOutEndedSession(ended: DesktopSession) {
+    if (session()?.sessionId !== ended.sessionId) return false
+    const cleared = await runtime.sessionManager
+      .forgetEndedSession(ended.sessionId)
+      .catch(() => false)
+    if (!cleared || session()?.sessionId !== ended.sessionId) return false
+    setUpdatesOpen(false)
     setAccountGoneNotice(true)
-    await signOut()
+    await openWorkspace()
+    return true
   }
 
   const macTrafficLights = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
@@ -462,8 +475,7 @@ export function DesktopWorkspaceEntry(props: {
       <Show when={accountGoneNotice()}>
         <Alert role="status" data-desktop-account-gone-notice>
           <AlertDescription>
-            Your Adea account is deleted, so this app signed out. Everything on this computer is
-            still here, and the app keeps working without an account.
+            {DESKTOP_ACCOUNT_SIGNED_OUT_NOTICE}
             <Button variant="outline" onClick={() => setAccountGoneNotice(false)}>
               Dismiss
             </Button>
@@ -548,7 +560,7 @@ export function DesktopWorkspaceEntry(props: {
                 nativeInventoryAuthorizationContext={nativeInventoryAuthorizationContext()}
                 onBeginSignIn={beginSignIn}
                 onSignOut={signOut}
-                onAccountGone={signOutGoneAccount}
+                onSessionEnded={signOutEndedSession}
                 onUpdatesOpenChange={setUpdatesOpen}
                 updatesOpen={updatesOpen()}
                 virtual={props.virtual}
@@ -598,8 +610,8 @@ function DesktopWorkspace(props: {
   nativeInventoryAuthorizationContext?: string
   onBeginSignIn: () => Promise<void>
   onSignOut: () => Promise<void>
-  /** Signs out after the account was deleted in the browser; this computer keeps its workspace. */
-  onAccountGone: () => Promise<void>
+  /** Signs out of a session the cloud no longer resolves, only while it is still this app's. */
+  onSessionEnded: (ended: DesktopSession) => Promise<boolean>
   onUpdatesOpenChange: (open: boolean) => void
   updatesOpen: boolean
   virtual: boolean
@@ -765,12 +777,14 @@ function DesktopWorkspace(props: {
   const [transcription, setTranscription] = createSignal<TranscriptionProvider | undefined>()
   onMount(() => void loadDesktopTranscriptionProvider().then(setTranscription))
   const accountDeletion = createDesktopAccountDeletion({
-    url: desktopRuntime().deleteAccountUrl(),
+    // Read on open only: building Settings never touches the runtime's cloud origin.
+    url: () => desktopRuntime().deleteAccountUrl(),
     openExternal: openExternalUrl,
-    // A plain read with the current session: it never rotates the credential, so a check that
-    // finds the account still there leaves the signed-in workspace mounted.
-    probe: () => props.client.listWorkspaces(),
-    signOutLocally: () => props.onAccountGone(),
+    session: () => props.session,
+    // A plain read made with exactly the checked session: it never rotates the credential, so a
+    // check that finds the account still there leaves the signed-in workspace mounted.
+    probe: (checked) => desktopRuntime().createClient(checked).listWorkspaces(),
+    signOutEnded: (ended) => props.onSessionEnded(ended),
   })
   const services = (): WorkspacePlatformServices => ({
     account: {

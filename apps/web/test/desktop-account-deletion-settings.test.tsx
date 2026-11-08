@@ -92,14 +92,24 @@ describe('desktop Delete account settings', () => {
     expect(calls).toEqual(['open', 'check', 'check'])
   })
 
-  test('a deleted account leaves the notice to the signed-out app', async () => {
-    checkResult = 'deleted'
+  test('a signed-out app leaves the notice to its owner', async () => {
+    checkResult = 'signed_out'
     const container = mount()
     button(container, 'Delete account…')!.click()
     await settle()
     button(container, 'Check account')!.click()
     await settle()
     expect(notice(container)).toBe('')
+  })
+
+  test('an account switch during the check changes nothing and says so', async () => {
+    checkResult = 'stale'
+    const container = mount()
+    button(container, 'Delete account…')!.click()
+    await settle()
+    button(container, 'Check account')!.click()
+    await settle()
+    expect(notice(container)).toBe('This app changed accounts while checking. Nothing was changed.')
   })
 
   test('cancel returns to the start; busy disables deleting', async () => {

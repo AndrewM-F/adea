@@ -10,14 +10,15 @@ import type { DesktopAccountDeletion } from '../lib/desktop-account-deletion'
 const OPEN_FAILED = 'Adea could not open your browser. Nothing was changed.'
 const STILL_EXISTS =
   'This account still exists. Finish on the page in your browser, then check again.'
+const STALE = 'This app changed accounts while checking. Nothing was changed.'
 const UNREACHABLE =
   'Adea could not reach your account right now. Check your connection and try again.'
 
 /**
  * Settings › Account › Delete account in the desktop app. The password check and the refusal to
  * orphan shared or team workspaces live on the hosted page this opens; the desktop only learns the
- * outcome. Once the account is gone the app signs out and its owner shows the notice: this group
- * unmounts with the signed-in workspace.
+ * outcome. Once the cloud no longer resolves this app's session the app signs out and its owner
+ * shows the notice: this group unmounts with the signed-in workspace.
  */
 export function DesktopAccountDeletionSettings(props: {
   busy: boolean
@@ -49,8 +50,8 @@ export function DesktopAccountDeletionSettings(props: {
     setNotice('')
     try {
       const result = await props.deletion.check()
-      if (!mounted || result === 'deleted') return
-      setNotice(result === 'exists' ? STILL_EXISTS : UNREACHABLE)
+      if (!mounted || result === 'signed_out') return
+      setNotice(result === 'exists' ? STILL_EXISTS : result === 'stale' ? STALE : UNREACHABLE)
     } catch {
       if (mounted) setNotice(UNREACHABLE)
     } finally {
@@ -80,7 +81,7 @@ export function DesktopAccountDeletionSettings(props: {
       >
         <SettingsRow
           label="Finish in your browser"
-          description="Confirm on the page that opened. When the account is deleted, check here: this app signs out and keeps your work on this computer."
+          description="Confirm on the page that opened, then check here. Once the account is gone, this app signs out and keeps your work on this computer."
         >
           <div class="flex flex-wrap gap-2">
             <Button

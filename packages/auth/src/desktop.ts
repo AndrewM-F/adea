@@ -398,6 +398,19 @@ export function createDesktopSessionManager({
         }
       })
     },
+    /**
+     * Forgets a session the cloud no longer resolves, but only while the vault still holds that
+     * session: a check that started for one account never clears another that signed in since.
+     * No logout request is sent, because the session is already gone. Resolves whether it cleared.
+     */
+    forgetEndedSession(sessionId: string): Promise<boolean> {
+      return serialize(async () => {
+        const stored = await vault.load()
+        if (stored?.sessionId !== sessionId) return false
+        await vault.clear()
+        return true
+      })
+    },
     signOut(): Promise<void> {
       return serialize(async () => {
         try {
