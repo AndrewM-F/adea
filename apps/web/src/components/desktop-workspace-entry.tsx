@@ -23,7 +23,8 @@ import type {
 } from '@adea-ai/workspace-ui/platform'
 import { noteUpdatePhase } from '@adea-ai/workspace-ui/update-pending'
 import type { WorkspaceSummary } from '@adea-ai/types'
-import { invoke, listen } from '../lib/desktop-bridge'
+import { invoke, listen, openExternalUrl } from '../lib/desktop-bridge'
+import { createDesktopAccountDeletion } from '../lib/desktop-account-deletion'
 import {
   createDesktopDevRuntimeService,
   createDesktopNativeSessionInventoryDiagnosticService,
@@ -124,6 +125,8 @@ export function DesktopWorkspaceEntry(props: {
     createSignal<string | undefined>()
   const [appVersion, setAppVersion] = createSignal('0.0.0')
   const [updatesOpen, setUpdatesOpen] = createSignal(false)
+  // Set when Settings › Delete account finds the account gone and this app signs out.
+  const [accountGoneNotice, setAccountGoneNotice] = createSignal(false)
   // Seed the update-pending badge from the shell's own updater state once per
   // desktop session. `desktop_update_status` answers from (or lazily starts)
   // the same check the version dialog drives — no second update-checker — so
@@ -359,6 +362,7 @@ export function DesktopWorkspaceEntry(props: {
         const exchange = await runtime.consumeAuthorization(callbackUrl)
         const sessionState = await runtime.sessionManager.completeSignIn(exchange)
         if (sessionState.status !== 'authenticated') throw new Error('Authentication failed')
+        setAccountGoneNotice(false)
         await openWorkspace(sessionState.session)
       } catch (error) {
         setStatus('failed')
@@ -434,6 +438,12 @@ export function DesktopWorkspaceEntry(props: {
     await openWorkspace()
   }
 
+  /** The account was deleted in the browser: sign out here and keep this computer's workspace. */
+  async function signOutGoneAccount() {
+    setAccountGoneNotice(true)
+    await signOut()
+  }
+
   const macTrafficLights = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform)
   const busy = () => status() === 'loading' || status() === 'opening' || status() === 'waiting'
 
@@ -445,6 +455,17 @@ export function DesktopWorkspaceEntry(props: {
             Workspace device cleanup is pending. Keep this device online and retry cleanup.
             <Button variant="outline" disabled={cleanupBusy()} onClick={() => void retryCleanup()}>
               Retry cleanup
+            </Button>
+          </AlertDescription>
+        </Alert>
+      </Show>
+      <Show when={accountGoneNotice()}>
+        <Alert role="status" data-desktop-account-gone-notice>
+          <AlertDescription>
+            Your Adea account is deleted, so this app signed out. Everything on this computer is
+            still here, and the app keeps working without an account.
+            <Button variant="outline" onClick={() => setAccountGoneNotice(false)}>
+              Dismiss
             </Button>
           </AlertDescription>
         </Alert>
@@ -527,6 +548,7 @@ export function DesktopWorkspaceEntry(props: {
                 nativeInventoryAuthorizationContext={nativeInventoryAuthorizationContext()}
                 onBeginSignIn={beginSignIn}
                 onSignOut={signOut}
+                onAccountGone={signOutGoneAccount}
                 onUpdatesOpenChange={setUpdatesOpen}
                 updatesOpen={updatesOpen()}
                 virtual={props.virtual}
@@ -576,6 +598,8 @@ function DesktopWorkspace(props: {
   nativeInventoryAuthorizationContext?: string
   onBeginSignIn: () => Promise<void>
   onSignOut: () => Promise<void>
+  /** Signs out after the account was deleted in the browser; this computer keeps its workspace. */
+  onAccountGone: () => Promise<void>
   onUpdatesOpenChange: (open: boolean) => void
   updatesOpen: boolean
   virtual: boolean
@@ -740,6 +764,14 @@ function DesktopWorkspace(props: {
   // and on a shell that cannot, there is no provider and the app says dictation is not available.
   const [transcription, setTranscription] = createSignal<TranscriptionProvider | undefined>()
   onMount(() => void loadDesktopTranscriptionProvider().then(setTranscription))
+  const accountDeletion = createDesktopAccountDeletion({
+    url: desktopRuntime().deleteAccountUrl(),
+    openExternal: openExternalUrl,
+    // A plain read with the current session: it never rotates the credential, so a check that
+    // finds the account still there leaves the signed-in workspace mounted.
+    probe: () => props.client.listWorkspaces(),
+    signOutLocally: () => props.onAccountGone(),
+  })
   const services = (): WorkspacePlatformServices => ({
     account: {
       authenticated: signedIn(),
@@ -785,6 +817,7 @@ function DesktopWorkspace(props: {
           onOpenUpdates: () => props.onUpdatesOpenChange(true),
           onSignIn: () => void props.onBeginSignIn(),
           onSignOut: () => void props.onSignOut(),
+          deleteAccount: accountDeletion,
         }}
         activeWorkspace={props.activeWorkspace}
         deviceLocal={props.deviceLocal}

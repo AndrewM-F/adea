@@ -40,6 +40,8 @@ export type DesktopRuntime = Readonly<{
   cancelAuthorization(): Promise<void>
   consumeAuthorization(rawCallbackUrl: string): Promise<DesktopAuthorizationExchange>
   authorizationUrl(attempt: DesktopAuthorizationAttempt): string
+  /** The hosted delete-account page, opened in the system browser (adea-ai/adea#1561). */
+  deleteAccountUrl(): string
   createClient(session?: DesktopSession, temporaryCredential?: string): AgentHqApiClient
   /**
    * The account-scoped directory client the account-wide directory and inbox
@@ -137,6 +139,7 @@ function createDesktopRuntime(cloudOrigin: string): DesktopRuntime {
     consumeAuthorization: (rawCallbackUrl: string) => authorizationManager.consume(rawCallbackUrl),
     authorizationUrl: (attempt: DesktopAuthorizationAttempt) =>
       createDesktopAuthorizationUrl(cloudOrigin, attempt),
+    deleteAccountUrl: () => new URL('/auth/delete-account', cloudOrigin).toString(),
     createClient,
     createAccountDirectoryClient,
     sessionManager,

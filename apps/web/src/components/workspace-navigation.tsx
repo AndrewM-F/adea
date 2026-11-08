@@ -150,6 +150,8 @@ import type { WorkspaceSearch } from '../start/routes/__root'
 import { desktopMacPermissionsService } from '../lib/desktop-permissions'
 import { bindDesktopChatPresentation } from '../lib/desktop-chat-presentation'
 import { isDesktopRuntime, openExternalUrl, pickDesktopFolder } from '../lib/desktop-bridge'
+import type { DesktopAccountDeletion } from '../lib/desktop-account-deletion'
+import { DesktopAccountDeletionSettings } from './desktop-account-deletion-settings'
 import {
   defaultEditorChoice,
   desktopDefaultEditorService,
@@ -570,6 +572,8 @@ type WorkspaceNavigationAccount = Readonly<{
   busy: boolean
   /** The hosted page that deletes the signed-in account; omitted where no account cookie exists. */
   deleteAccountHref?: string
+  /** The desktop's route to the same page: it opens in the system browser, then checks the outcome. */
+  deleteAccount?: DesktopAccountDeletion
   label: string
   onOpenUpdates?(opener: HTMLButtonElement | undefined): void
   onSignIn(): void
@@ -1725,6 +1729,15 @@ function WorkspaceNavigationContent(props: WorkspaceNavigationProps) {
                   </Button>
                 </SettingsRow>
               </SettingsGroup>
+            )}
+          </Show>
+          <Show
+            when={
+              section === 'account' && props.account.authenticated && props.account.deleteAccount
+            }
+          >
+            {(deletion) => (
+              <DesktopAccountDeletionSettings busy={props.account.busy} deletion={deletion()} />
             )}
           </Show>
         </Suspense>

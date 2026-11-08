@@ -29,6 +29,7 @@ const runtime: DesktopRuntime = {
     }
   },
   authorizationUrl: () => unexpectedOperation('authorizationUrl'),
+  deleteAccountUrl: () => unexpectedOperation('deleteAccountUrl'),
   createClient(session?: DesktopSession) {
     recordClientCreated(session)
     // The real bootstrap function and deletion attachment use this external API
