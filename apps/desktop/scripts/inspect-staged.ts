@@ -5,14 +5,18 @@ import { readFile } from 'node:fs/promises'
 import { inspectStagedStep, releasePlatform } from '@adea-ai/app-framework/release-steps'
 import { verifyReleasePayload } from './verify-release-payload.mjs'
 
-const [argument, directory, ...extra] = process.argv.slice(2)
+// `--local`: a local release; the framework inspects the staged installer read-only on this
+// (matching) machine instead of requiring a disposable GitHub-hosted runner.
+const args = process.argv.slice(2)
+const local = args.includes('--local')
+const [argument, directory, ...extra] = args.filter((value) => value !== '--local')
 const tag = process.env.RELEASE_TAG
 if (!directory || extra.length || !tag)
-  throw new Error('Expected platform, staging directory and RELEASE_TAG')
+  throw new Error('Expected [--local], platform, staging directory and RELEASE_TAG')
 const platform = releasePlatform(argument)
 const config = JSON.parse(await readFile('release-config.json', 'utf8'))
 const { identity, archive } = await inspectStagedStep(
-  { env: process.env, config, tag, platform },
+  { env: process.env, config, tag, platform, ...(local ? { local } : {}) },
   directory
 )
 const contents = verifyReleasePayload(platform, archive)
