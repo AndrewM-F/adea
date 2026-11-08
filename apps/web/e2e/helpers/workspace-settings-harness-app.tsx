@@ -23,8 +23,8 @@ import type { HarnessAccountProfile, WorkspaceConnections } from '@adea-ai/types
 import type {
   TranscriptionProvider,
   WorkspaceConnectionsService,
-  WorkspacePreferences,
 } from '@adea-ai/workspace-ui/platform'
+import { createDesktopPreferencesBridgeFixture } from '../../test/desktop-preferences-bridge-fixture'
 import {
   createDesktopSettingsProvider,
   desktopDeviceSyncService,
@@ -206,20 +206,19 @@ function archiveFixtureClient(): AgentHqApiClient {
   } as unknown as AgentHqApiClient
 }
 
-let storedPreferences: WorkspacePreferences | null = null
 let writeFailed = false
-const desktopSettings = createDesktopSettingsProvider(async (command, args) => {
-  if (command === 'desktop_preferences_load') return storedPreferences
-  if (
-    !writeFailed &&
-    document.querySelector('#harness-root')?.hasAttribute('data-desktop-write-failure')
-  ) {
-    writeFailed = true
-    throw new Error('Native preferences write failed')
-  }
-  storedPreferences = args?.preferences ?? null
-  return null
+const desktopPreferencesBridge = createDesktopPreferencesBridgeFixture({
+  beforeCompareSave() {
+    if (
+      !writeFailed &&
+      document.querySelector('#harness-root')?.hasAttribute('data-desktop-write-failure')
+    ) {
+      writeFailed = true
+      throw new Error('Native preferences write failed')
+    }
+  },
 })
+const desktopSettings = createDesktopSettingsProvider(desktopPreferencesBridge.invoke)
 
 const initialWorkspace: WorkspaceSummary = {
   id: 'workspace-settings-e2e',

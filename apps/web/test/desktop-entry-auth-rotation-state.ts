@@ -3,6 +3,7 @@ import type { WorkspaceSummary } from '@adea-ai/types'
 import type { DevCommand, DevReply, Scope } from '@adea-ai/types/dev-runtime'
 import type { NativeSessionInventoryDiagnosticService } from '@adea-ai/workspace-ui/platform'
 import type { DesktopShell } from '../src/lib/desktop-bridge'
+import { createDesktopPreferencesBridgeFixture } from './desktop-preferences-bridge-fixture'
 
 const observedAt = '2026-10-15T00:00:00.000Z'
 const fixtureOptions = new URLSearchParams(window.location.search)
@@ -72,6 +73,7 @@ const unexpectedOperations: string[] = []
 const lifecycleEvents: string[] = []
 const mountedViews: { authenticated: boolean; workspaceId: string }[] = []
 const bridgeCommands: string[] = []
+const desktopPreferencesBridge = createDesktopPreferencesBridgeFixture()
 
 export function unexpectedOperation(operation: string): never {
   unexpectedOperations.push(operation)
@@ -213,10 +215,10 @@ export const rotationBridge: DesktopShell = {
         return { available: false, label: 'Fixture dictation' }
       case 'desktop_dev_runtime_status':
         return { status: 'ready' }
-      case 'desktop_preferences_load':
-        return {}
-      case 'desktop_preferences_save':
-        return undefined
+      case 'desktop_preferences_snapshot':
+      case 'desktop_preferences_compare_save':
+      case 'desktop_preferences_fence':
+        return desktopPreferencesBridge.invoke(command, args)
       default:
         return unexpectedOperation(command)
     }

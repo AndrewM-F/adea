@@ -3,13 +3,34 @@
 // contract tests live in `scripts/desktop-*.test.ts`; this keeps the registry
 // exercised from the desktop lane it belongs to.
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { createCommandSurface } from '../shell/src/commands'
 import { SETTINGS_PANES, createMacPermissionService } from '../shell/src/desktop-permissions'
 import { createRelayApprovalQueue } from '../shell/src/pi-device/relay-approval-queue'
+
+function preferenceTemporaryFiles(dataDir: string): string[] {
+  return readdirSync(join(dataDir, 'desktop-state')).filter(
+    (name) => name.startsWith('.preferences.json.') && name.endsWith('.tmp')
+  )
+}
+
+/** The preferences file as the shell's store reads it: null when absent or unreadable. */
+function storedPreferences(dataDir: string): unknown {
+  try {
+    return JSON.parse(readFileSync(join(dataDir, 'desktop-state', 'preferences.json'), 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/** A preferences file written before the versioned protocol, as an earlier release left it. */
+function seedPreferences(dataDir: string, preferences: unknown): void {
+  mkdirSync(join(dataDir, 'desktop-state'), { recursive: true })
+  writeFileSync(join(dataDir, 'desktop-state', 'preferences.json'), JSON.stringify(preferences))
+}
 
 describe('desktop shell command surface', () => {
   test('serves the update commands from the injected updater, unavailable without one', async () => {
@@ -172,15 +193,293 @@ describe('desktop shell command surface', () => {
         value: [expect.objectContaining({ contentId })],
       })
 
+      const empty = invoke('desktop_preferences_snapshot') as {
+        ok: true
+        value: { revision: string }
+      }
       expect(
-        invoke('desktop_preferences_save', {
+        invoke('desktop_preferences_compare_save', {
+          revision: empty.value.revision,
           preferences: { dictationLocale: 'en-US', version: 1 },
         })
-      ).toEqual({ ok: true, value: null })
-      expect(invoke('desktop_preferences_load')).toEqual({
-        ok: true,
-        value: { dictationLocale: 'en-US', version: 1 },
+      ).toMatchObject({ ok: true, value: { updated: true } })
+      expect(storedPreferences(dataDir)).toEqual({ dictationLocale: 'en-US', version: 1 })
+      expect(
+        JSON.parse(readFileSync(join(dataDir, 'desktop-state', 'preferences.json'), 'utf8'))
+      ).toEqual({ dictationLocale: 'en-US', version: 1 })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('fences stale and out-of-order desktop preference writes', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const invoke = createCommandSurface(dataDir)
+      const initial = invoke('desktop_preferences_snapshot') as {
+        ok: true
+        value: { revision: string; preferences: unknown }
+      }
+      expect(initial).toMatchObject({ ok: true, value: { preferences: null } })
+
+      expect(
+        invoke('desktop_preferences_compare_save', { revision: 7, preferences: { stale: true } })
+      ).toEqual({ ok: false, error: 'desktop_preferences_revision_invalid' })
+
+      const firstPreferences = { dictationLocale: 'en-GB', version: 2 }
+      const firstSave = invoke('desktop_preferences_compare_save', {
+        revision: initial.value.revision,
+        preferences: firstPreferences,
+      }) as { ok: true; value: { updated: boolean; revision: string } }
+      expect(firstSave).toMatchObject({ ok: true, value: { updated: true } })
+      expect(firstSave.value.revision).not.toBe(initial.value.revision)
+      expect(storedPreferences(dataDir)).toEqual(firstPreferences)
+
+      const staleSave = invoke('desktop_preferences_compare_save', {
+        revision: initial.value.revision,
+        preferences: { dictationLocale: 'stale', version: 0 },
       })
+      expect(staleSave).toEqual({
+        ok: true,
+        value: { updated: false, revision: firstSave.value.revision },
+      })
+      expect(storedPreferences(dataDir)).toEqual(firstPreferences)
+
+      const beforeFence = invoke('desktop_preferences_snapshot') as {
+        ok: true
+        value: { revision: string; preferences: unknown }
+      }
+      const fenced = invoke('desktop_preferences_fence') as {
+        ok: true
+        value: { revision: string; preferences: unknown }
+      }
+      expect(fenced.value.preferences).toEqual(firstPreferences)
+      expect(fenced.value.revision).not.toBe(beforeFence.value.revision)
+      expect(
+        invoke('desktop_preferences_compare_save', {
+          revision: beforeFence.value.revision,
+          preferences: { dictationLocale: 'late', version: 3 },
+        })
+      ).toEqual({ ok: true, value: { updated: false, revision: fenced.value.revision } })
+      expect(storedPreferences(dataDir)).toEqual(firstPreferences)
+      const afterFence = invoke('desktop_preferences_snapshot') as {
+        ok: true
+        value: { revision: string; preferences: unknown }
+      }
+      expect(afterFence.value.revision).toBe(fenced.value.revision)
+      expect(
+        invoke('desktop_preferences_compare_save', {
+          revision: fenced.value.revision,
+          preferences: { dictationLocale: 'en-US', version: 5 },
+        })
+      ).toMatchObject({ ok: true, value: { updated: true } })
+      expect(storedPreferences(dataDir)).toEqual({ dictationLocale: 'en-US', version: 5 })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('coordinates snapshots, writes and fences across command surfaces', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const first = createCommandSurface(dataDir)
+      const second = createCommandSurface(dataDir)
+      const firstSnapshot = first('desktop_preferences_snapshot') as {
+        ok: true
+        value: { revision: string }
+      }
+      const secondSnapshot = second('desktop_preferences_snapshot') as {
+        ok: true
+        value: { revision: string }
+      }
+      expect(secondSnapshot.value.revision).toBe(firstSnapshot.value.revision)
+      const saved = second('desktop_preferences_compare_save', {
+        revision: secondSnapshot.value.revision,
+        preferences: { windowSurface: 'frosted' },
+      }) as { ok: true; value: { updated: boolean; revision: string } }
+      expect(saved.value.updated).toBe(true)
+      expect(
+        first('desktop_preferences_compare_save', {
+          revision: firstSnapshot.value.revision,
+          preferences: { windowSurface: 'opaque' },
+        })
+      ).toEqual({ ok: true, value: { updated: false, revision: saved.value.revision } })
+      const fenced = first('desktop_preferences_fence') as {
+        ok: true
+        value: { revision: string }
+      }
+      expect(
+        second('desktop_preferences_compare_save', {
+          revision: saved.value.revision,
+          preferences: { windowSurface: 'opaque' },
+        })
+      ).toEqual({ ok: true, value: { updated: false, revision: fenced.value.revision } })
+      expect(storedPreferences(dataDir)).toEqual({ windowSurface: 'frosted' })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('fails closed on corrupt revision state without overwriting preferences', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const invoke = createCommandSurface(dataDir)
+      const original = { windowSurface: 'frosted' }
+      seedPreferences(dataDir, original)
+      const revisionPath = join(dataDir, 'desktop-state', 'preferences-revision.json')
+      for (const corrupt of ['null', '{"revision":', '{"revision":"bad","versioned":true}']) {
+        writeFileSync(revisionPath, corrupt)
+        expect(invoke('desktop_preferences_snapshot').ok).toBe(false)
+        expect(readFileSync(revisionPath, 'utf8')).toBe(corrupt)
+        expect(storedPreferences(dataDir)).toEqual(original)
+      }
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('fails closed when the preference coordination database is unreadable', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const invoke = createCommandSurface(dataDir)
+      const preferencesPath = join(dataDir, 'desktop-state', 'preferences.json')
+      const lockPath = join(dataDir, 'desktop-state', 'preferences-coordination.sqlite')
+      const original = '{"windowSurface":"frosted"}'
+      writeFileSync(preferencesPath, original)
+      writeFileSync(lockPath, 'not a sqlite database')
+      expect(invoke('desktop_preferences_snapshot').ok).toBe(false)
+      expect(readFileSync(preferencesPath, 'utf8')).toBe(original)
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('fails closed when established revision metadata disappears', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const first = createCommandSurface(dataDir)
+      const second = createCommandSurface(dataDir)
+      const initial = first('desktop_preferences_snapshot') as {
+        ok: true
+        value: { revision: string }
+      }
+      expect(
+        first('desktop_preferences_compare_save', {
+          revision: initial.value.revision,
+          preferences: { retained: true },
+        }).ok
+      ).toBe(true)
+      rmSync(join(dataDir, 'desktop-state', 'preferences-revision.json'))
+      expect(
+        second('desktop_preferences_compare_save', {
+          revision: initial.value.revision,
+          preferences: { stale: true },
+        })
+      ).toEqual({ ok: false, error: 'desktop_preferences_revision_state_missing' })
+      expect(second('desktop_preferences_snapshot').ok).toBe(false)
+      expect(storedPreferences(dataDir)).toEqual({ retained: true })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('invalidates the old preference revision when a write fails', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const invoke = createCommandSurface(dataDir)
+      const initial = invoke('desktop_preferences_snapshot') as {
+        ok: true
+        value: { revision: string; preferences: unknown }
+      }
+      const preferencesPath = join(dataDir, 'desktop-state', 'preferences.json')
+      mkdirSync(preferencesPath)
+
+      expect(
+        invoke('desktop_preferences_compare_save', {
+          revision: initial.value.revision,
+          preferences: { dictationLocale: 'en-US' },
+        }).ok
+      ).toBe(false)
+      expect(preferenceTemporaryFiles(dataDir)).toEqual([])
+      expect(invoke('desktop_preferences_snapshot').ok).toBe(false)
+      expect(storedPreferences(dataDir)).toEqual(null)
+      expect(preferenceTemporaryFiles(dataDir)).toEqual([])
+
+      rmSync(preferencesPath, { recursive: true })
+      const stale = invoke('desktop_preferences_compare_save', {
+        revision: initial.value.revision,
+        preferences: { dictationLocale: 'stale' },
+      }) as { ok: true; value: { updated: boolean; revision: string } }
+      expect(stale.value.updated).toBe(false)
+      expect(stale.value.revision).not.toBe(initial.value.revision)
+      expect(
+        invoke('desktop_preferences_compare_save', {
+          revision: stale.value.revision,
+          preferences: { dictationLocale: 'en-US' },
+        })
+      ).toMatchObject({ ok: true, value: { updated: true } })
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('propagates corrupt preference reads and fences stale saves without changing file bytes', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const invoke = createCommandSurface(dataDir)
+      const initial = invoke('desktop_preferences_snapshot') as {
+        ok: true
+        value: { revision: string; preferences: unknown }
+      }
+      const preferencesPath = join(dataDir, 'desktop-state', 'preferences.json')
+      const corruptBytes = Buffer.from('{"dictationLocale":')
+      writeFileSync(preferencesPath, corruptBytes, { mode: 0o600 })
+
+      expect(invoke('desktop_preferences_snapshot').ok).toBe(false)
+      expect(readFileSync(preferencesPath)).toEqual(corruptBytes)
+      expect(storedPreferences(dataDir)).toEqual(null)
+
+      expect(invoke('desktop_preferences_fence').ok).toBe(false)
+      expect(readFileSync(preferencesPath)).toEqual(corruptBytes)
+
+      const staleSave = invoke('desktop_preferences_compare_save', {
+        revision: initial.value.revision,
+        preferences: { dictationLocale: 'stale', version: 0 },
+      }) as { ok: true; value: { updated: boolean; revision: string } }
+      expect(staleSave).toMatchObject({ ok: true, value: { updated: false } })
+      expect(staleSave.value.revision).not.toBe(initial.value.revision)
+      expect(readFileSync(preferencesPath)).toEqual(corruptBytes)
+    } finally {
+      rmSync(dataDir, { force: true, recursive: true })
+    }
+  })
+
+  test('keeps prior desktop preferences and removes temp files after a write failure', () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'adea-shell-commands-'))
+    try {
+      const invoke = createCommandSurface(dataDir)
+      const originalPreferences = { dictationLocale: 'en-US', version: 6 }
+      seedPreferences(dataDir, originalPreferences)
+      const beforeFailure = invoke('desktop_preferences_snapshot') as {
+        ok: true
+        value: { revision: string; preferences: unknown }
+      }
+
+      const cyclicPreferences: Record<string, unknown> = {}
+      cyclicPreferences.self = cyclicPreferences
+      expect(
+        invoke('desktop_preferences_compare_save', {
+          revision: beforeFailure.value.revision,
+          preferences: cyclicPreferences,
+        }).ok
+      ).toBe(false)
+      const afterFailure = invoke('desktop_preferences_snapshot') as {
+        ok: true
+        value: { revision: string; preferences: unknown }
+      }
+      expect(afterFailure.value.revision).not.toBe(beforeFailure.value.revision)
+      expect(afterFailure.value.preferences).toEqual(originalPreferences)
+      expect(preferenceTemporaryFiles(dataDir)).toEqual([])
     } finally {
       rmSync(dataDir, { force: true, recursive: true })
     }

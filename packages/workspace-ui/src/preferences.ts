@@ -7,6 +7,13 @@ import {
   type WorkspaceSettingsProvider,
 } from './platform'
 
+export class PreferenceSaveOutcomeUnknown extends Error {
+  constructor(message = 'Preference save outcome is unknown', options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'PreferenceSaveOutcomeUnknown'
+  }
+}
+
 export function normalizeWorkspacePreferences(value: unknown): WorkspacePreferences {
   if (!value || typeof value !== 'object') return defaultWorkspacePreferences
   const candidate = value as Partial<WorkspacePreferences>

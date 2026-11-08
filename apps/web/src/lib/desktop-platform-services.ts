@@ -12,14 +12,14 @@ import type {
   LoginItemStatus,
   SyncedBridge,
   SyncedBridgeContent,
-  WorkspacePreferences,
-  WorkspaceSettingsProvider,
 } from '@adea-ai/workspace-ui/platform'
-
-import { normalizeWorkspacePreferences } from '@adea-ai/workspace-ui/preferences'
 
 import { registerWindowSurfaceMirror } from '@adea-ai/app-framework/window-surface'
 import { invoke } from './desktop-bridge'
+import {
+  createFencedDesktopSettingsProvider,
+  createWindowSurfaceMirror,
+} from './desktop-preferences-fenced'
 
 /**
  * Local capability health as the native shell reports it. The shell caches the
@@ -68,48 +68,58 @@ export const desktopDeviceSyncService: DeviceSyncService = Object.freeze({
   }),
 })
 
-type DesktopPreferencesRequest = (
-  command: 'desktop_preferences_load' | 'desktop_preferences_save',
-  args?: Readonly<{ preferences: WorkspacePreferences }>
-) => Promise<unknown>
+export const createDesktopSettingsProvider = createFencedDesktopSettingsProvider
 
-/** The shell returns an acknowledgement, not preferences, after a successful write. */
-export function createDesktopSettingsProvider(
-  request: DesktopPreferencesRequest
-): WorkspaceSettingsProvider {
-  return Object.freeze({
-    async load() {
-      // A fresh profile has no preferences file; persisted JSON is untrusted.
-      return normalizeWorkspacePreferences(await request('desktop_preferences_load'))
-    },
-    async save(preferences) {
-      const normalized = normalizeWorkspacePreferences(preferences)
-      await request('desktop_preferences_save', { preferences: normalized })
-      return normalized
-    },
-  })
-}
-
-export const desktopSettingsProvider = createDesktopSettingsProvider((command, args) =>
-  command === 'desktop_preferences_load'
-    ? invoke('desktop_preferences_load')
-    : invoke('desktop_preferences_save', args)
-)
+// Each command is named at its call site, so the IPC boundary check sees every one the client uses.
+export const desktopSettingsProvider = createDesktopSettingsProvider((command, args) => {
+  switch (command) {
+    case 'desktop_preferences_snapshot':
+      return invoke('desktop_preferences_snapshot')
+    case 'desktop_preferences_compare_save':
+      return invoke('desktop_preferences_compare_save', args)
+    case 'desktop_preferences_fence':
+      return invoke('desktop_preferences_fence')
+  }
+})
 
 /**
  * Mirror the glass appearance setting into the persisted workspace
  * preferences. The native shell reads `windowSurface` from that file when it
  * creates the window, so 'Frosted' makes the whole desktop window
  * see-through (macOS) — applied at creation, so a change lands on relaunch.
- * Best effort by design: a failed mirror keeps the web copy authoritative.
+ * A failed mirror is retried once; a persistent notice offers another retry.
  */
 export function registerDesktopWindowSurfaceMirror(): void {
-  registerWindowSurfaceMirror((surface) => {
-    void desktopSettingsProvider
-      .load()
-      .then((preferences) =>
-        desktopSettingsProvider.save({ ...preferences, windowSurface: surface })
+  let dismiss: (() => void) | undefined
+  // Bumped by every clear, so a notice still loading for an older failure never appears.
+  let noticeGeneration = 0
+  const clearNotice = () => {
+    noticeGeneration += 1
+    dismiss?.()
+    dismiss = undefined
+  }
+  const mirror = createWindowSurfaceMirror(
+    desktopSettingsProvider.updateWindowSurface,
+    500,
+    desktopSettingsProvider.whenSettled,
+    (_surface, retry) => {
+      clearNotice()
+      const generation = noticeGeneration
+      // The notice is UI (Solid JSX): loaded only when needed, which keeps this module importable
+      // outside the web client, as the desktop shell's preference tests do.
+      void import('../components/desktop-surface-notice').then(
+        ({ showDesktopSurfaceMirrorFailure }) => {
+          if (generation !== noticeGeneration) return
+          dismiss = showDesktopSurfaceMirrorFailure(() => {
+            clearNotice()
+            retry()
+          })
+        }
       )
-      .catch(() => undefined)
+    }
+  )
+  registerWindowSurfaceMirror((surface) => {
+    clearNotice()
+    mirror(surface)
   })
 }

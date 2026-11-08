@@ -94,6 +94,21 @@ PKCE, guest credential, platform providers) lives in
 `apps/web/src/lib/desktop-*.ts` and the flag-guarded
 `apps/web/src/components/desktop-workspace-entry.tsx`.
 
+Desktop settings writes use a shell-issued revision and atomic file replacement.
+If a write's response is lost, the client reports that its outcome is unknown
+and fences the old revision before allowing later writes. The settings panel can
+check the saved values and recover; changes to individual fields are reapplied
+against the latest snapshot. Current shell processes sharing a local data
+directory coordinate through a SQLite lock and a durable revision sidecar.
+The revision advances before a preference replacement, so a process crash can
+leave the previous preferences but invalidates old write tokens. Legacy
+unversioned writes work until any coordinating shell uses the versioned
+protocol; afterward they are refused. Older binaries that bypass this protocol
+are not coordinated, and power-loss durability has not been established. The
+appearance mirror retries once after a failure. If both attempts
+fail, it reports that the next-launch appearance could not be confirmed and
+offers a retry; a later settings save also carries the latest surface.
+
 First launch opens directly into the bundled Home or Work workspace scene. The
 cloud workspace service creates a temporary canonical user, owner membership,
 and default Home and Work workspaces without requiring authentication; the

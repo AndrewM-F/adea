@@ -32,6 +32,7 @@ import { installedExternalTerminals, type ExternalTerminal } from './external-te
 import { DICTATION_LABEL, type Dictation } from './dictation'
 import type { LoginItem } from './login-item'
 import { loadDeviceKey } from './device-key'
+import { createDesktopPreferencesStore } from './desktop-preferences-store'
 import { createMacPermissionService, type MacPermissionService } from './desktop-permissions'
 import { withCortanaRelease, type CortanaReleaseFeed } from './cortana-add-on/download'
 import {
@@ -68,7 +69,6 @@ const PACKAGE_VERSION = process.env.ADEA_APP_VERSION ?? packagedVersion
 // first, so a hostile id cannot escape the content directory.
 const CONTENT_ID_PATTERN =
   /^(?:[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/
-
 function contentId(value: unknown): string {
   const id = String(value ?? '')
   if (!CONTENT_ID_PATTERN.test(id)) throw new Error('invalid content id')
@@ -371,6 +371,8 @@ export function createCommandSurface(
   mkdirSync(stateDir, { recursive: true, mode: 0o700 })
   mkdirSync(contentDir, { recursive: true, mode: 0o700 })
 
+  const desktopPreferences = createDesktopPreferencesStore(stateDir)
+
   // The three auth vault entries live in the OS credential store; a legacy
   // `*.sealed` value is migrated on first read (see desktop-auth-store.ts).
   const authStore =
@@ -654,8 +656,8 @@ export function createCommandSurface(
         request.startingFolder = startingFolder
       return options.pickFolder(request).then((paths) => ({ paths }))
     },
-    // The Settings app-icon pick. The preference itself is persisted through
-    // `desktop_preferences_save`; this only asks the native side to act on it.
+    // The Settings app-icon pick. Preferences are persisted separately; this
+    // only asks the native side to act on the chosen icon.
     desktop_app_icon_apply: (args) => {
       const variant = args?.variant
       if (!isAppIconVariant(variant)) return Promise.reject(new Error('invalid app icon'))
@@ -731,11 +733,10 @@ export function createCommandSurface(
       authStore.clearTemporaryWorkspaceCredential()
       return null
     },
-    desktop_preferences_load: () => readJson('preferences.json'),
-    desktop_preferences_save: (args) => {
-      writeJson('preferences.json', args?.preferences)
-      return null
-    },
+    desktop_preferences_snapshot: () => desktopPreferences.snapshot(),
+    desktop_preferences_compare_save: (args) =>
+      desktopPreferences.compareSave(args?.revision, args?.preferences),
+    desktop_preferences_fence: () => desktopPreferences.fence(),
     local_content_authorize_workspace: () => null,
     local_content_create: (args) => {
       const input = (args?.input ?? {}) as Record<string, unknown>

@@ -8,6 +8,7 @@ import { ComposerSendKeySetting } from './composer-send-key-setting'
 import { LoginItemSetting } from './login-item-setting'
 import { AppIconSetting } from './app-icon-picker'
 import { createPreferenceSaver } from './preference-saver'
+import { PreferenceSaveOutcomeUnknown } from './preferences'
 import { Switch } from '@adea-ai/ui/components/ui/switch'
 import { SettingsRow, SettingsSection as Section } from '@adea-ai/ui/components/composites/settings'
 import { EmptyDescription } from '@adea-ai/ui/components/ui/empty'
@@ -201,6 +202,42 @@ export type WorkspaceSettingsPanelProps = {
   hosted?: boolean
 }
 
+function changedWorkspacePreferences(
+  previous: WorkspacePreferences,
+  next: WorkspacePreferences
+): Partial<WorkspacePreferences> {
+  const patch: Partial<WorkspacePreferences> = {}
+  for (const key of Object.keys(next) as (keyof WorkspacePreferences)[]) {
+    if (!Object.is(previous[key], next[key])) Object.assign(patch, { [key]: next[key] })
+  }
+  return patch
+}
+
+type PreferencePatchOperation = {
+  id: number
+  patch: Partial<WorkspacePreferences>
+  state: 'active' | 'unresolved'
+}
+
+function mergePreferencePatches(
+  operations: readonly PreferencePatchOperation[]
+): Partial<WorkspacePreferences> {
+  const merged: Partial<WorkspacePreferences> = {}
+  for (const operation of operations) Object.assign(merged, operation.patch)
+  return merged
+}
+
+function retainDisplayedPreferenceFields(
+  patch: Partial<WorkspacePreferences>,
+  current: WorkspacePreferences
+): Partial<WorkspacePreferences> {
+  const retained: Partial<WorkspacePreferences> = {}
+  for (const key of Object.keys(patch) as (keyof WorkspacePreferences)[]) {
+    if (Object.is(patch[key], current[key])) Object.assign(retained, { [key]: patch[key] })
+  }
+  return retained
+}
+
 /**
  * One Adea-owned Settings panel. The shared framework dialog mounts the selected
  * section only, so each panel loads the preferences and device state it shows
@@ -210,7 +247,12 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
   const [preferences, setPreferences] = createSignal<WorkspacePreferences>(
     defaultWorkspacePreferences
   )
-  const [saveState, setSaveState] = createSignal<'idle' | 'saving' | 'saved' | 'error'>('idle')
+  const [dictationLocaleDraft, setDictationLocaleDraft] = createSignal<string>()
+  const [saveState, setSaveState] = createSignal<'idle' | 'saving' | 'saved' | 'error' | 'unknown'>(
+    'idle'
+  )
+  const [checkingSavedSettings, setCheckingSavedSettings] = createSignal(false)
+  const [savedSettingsCheckFailed, setSavedSettingsCheckFailed] = createSignal(false)
   const [permissionState, setPermissionState] = createSignal<
     'denied' | 'granted' | 'idle' | 'prompt' | 'unavailable'
   >('idle')
@@ -288,12 +330,83 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
     }
   })
 
+  let preferencePatchSequence = 0
+  let preferencePatchOperations: PreferencePatchOperation[] = []
   const preferenceSaver = createPreferenceSaver<WorkspacePreferences>({
     read: preferences,
     write: setPreferences,
-    persist: (next) => props.services?.settings?.save(next),
+    persist: (next, previous) => {
+      setSavedSettingsCheckFailed(false)
+      const settings = props.services?.settings
+      if (!settings) return undefined
+      const patch = changedWorkspacePreferences(previous, next)
+      if (!settings.update) return settings.save(next)
+
+      // A failed choice is retried while it is still shown. A revert can happen
+      // only after the request settles, so discard reverted fields at the next
+      // save, after the saver has updated the display.
+      preferencePatchOperations = preferencePatchOperations.flatMap((entry) => {
+        if (entry.state === 'active') return [entry]
+        const retained = retainDisplayedPreferenceFields(entry.patch, previous)
+        return Object.keys(retained).length ? [{ ...entry, patch: retained }] : []
+      })
+      const operation: PreferencePatchOperation = {
+        id: ++preferencePatchSequence,
+        patch,
+        state: 'active',
+      }
+      preferencePatchOperations = [...preferencePatchOperations, operation]
+      const includedThrough = operation.id
+      const mergedPatch = mergePreferencePatches(preferencePatchOperations)
+      const handleFailure = (error: unknown): never => {
+        const ownOperation = preferencePatchOperations.find(({ id }) => id === operation.id)
+        if (ownOperation) {
+          if (error instanceof PreferenceSaveOutcomeUnknown) {
+            ownOperation.state = 'unresolved'
+          } else {
+            ownOperation.patch = retainDisplayedPreferenceFields(ownOperation.patch, preferences())
+            if (Object.keys(ownOperation.patch).length === 0) {
+              preferencePatchOperations = preferencePatchOperations.filter(
+                ({ id }) => id !== operation.id
+              )
+            } else {
+              ownOperation.state = 'unresolved'
+            }
+          }
+        }
+        throw error
+      }
+      return Promise.resolve()
+        .then(() => settings.update!(mergedPatch))
+        .then((stored) => {
+          preferencePatchOperations = preferencePatchOperations.filter(
+            ({ id }) => id > includedThrough
+          )
+          return stored
+        }, handleFailure)
+    },
     state: setSaveState,
   })
+  const checkSavedSettings = async () => {
+    const settings = props.services?.settings
+    if (!settings || checkingSavedSettings()) return
+    setSavedSettingsCheckFailed(false)
+    setCheckingSavedSettings(true)
+    try {
+      const capturedUnresolved = new Set(
+        preferencePatchOperations.filter(({ state }) => state === 'unresolved').map(({ id }) => id)
+      )
+      const result = await preferenceSaver.reconcile(() => settings.load())
+      if (result === 'applied') {
+        preferencePatchOperations = preferencePatchOperations.filter(
+          ({ id }) => !capturedUnresolved.has(id)
+        )
+      }
+      if (!disposed) setSavedSettingsCheckFailed(result === 'failed')
+    } finally {
+      if (!disposed) setCheckingSavedSettings(false)
+    }
+  }
   const save = preferenceSaver.save
   // A pick that did not persist is not kept on screen.
   const saveAppIcon = (variant: AppIconVariant) =>
@@ -466,16 +579,15 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           >
             <Input
               aria-label="Dictation language"
-              value={preferences().dictationLocale}
+              value={dictationLocaleDraft() ?? preferences().dictationLocale}
               placeholder="System default"
               maxLength={35}
-              onInput={(event) =>
-                setPreferences({
-                  ...preferences(),
-                  dictationLocale: event.currentTarget.value,
-                })
-              }
-              onBlur={() => void save(preferences())}
+              onInput={(event) => setDictationLocaleDraft(event.currentTarget.value)}
+              onBlur={(event) => {
+                const dictationLocale = event.currentTarget.value
+                setDictationLocaleDraft(undefined)
+                void save({ ...preferences(), dictationLocale })
+              }}
             />
           </SettingsRow>
         </Section>
@@ -631,6 +743,24 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
           </>
         )}
       </Show>
+      <Show when={saveState() === 'unknown' && props.services?.settings}>
+        <div class="flex items-center gap-3" data-slot="settings-save-outcome-check">
+          <p class="text-sm text-muted-foreground">
+            {savedSettingsCheckFailed()
+              ? 'Saved settings could not be checked. Reload the app before retrying.'
+              : 'The save may or may not have reached this device.'}
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={checkingSavedSettings()}
+            onClick={() => void checkSavedSettings()}
+          >
+            {checkingSavedSettings() ? 'Checking saved settings…' : 'Check saved settings'}
+          </Button>
+        </div>
+      </Show>
       <div class="visually-hidden" aria-live="polite">
         {saveState() === 'saving'
           ? 'Saving settings'
@@ -638,7 +768,11 @@ export function WorkspaceSettingsPanel(props: WorkspaceSettingsPanelProps) {
             ? 'Settings saved'
             : saveState() === 'error'
               ? 'Settings could not be saved'
-              : ''}
+              : saveState() === 'unknown'
+                ? savedSettingsCheckFailed()
+                  ? 'The settings save outcome is unknown. Saved settings could not be checked. Reload the app before retrying.'
+                  : 'The settings save outcome is unknown. Check saved settings before retrying.'
+                : ''}
       </div>
     </>
   )

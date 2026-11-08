@@ -371,7 +371,7 @@ test('leaving and re-entering the section keeps the dialog operable', async ({ p
   expect(errors).toEqual([])
 })
 
-test('desktop settings stay operable with a missing preferences file and null save acknowledgements', async ({
+test('desktop settings persist changes after loading a missing preferences file', async ({
   page,
 }) => {
   const errors = await openSettingsHarness(page, undefined, true)
@@ -403,19 +403,26 @@ test('desktop settings stay operable with a missing preferences file and null sa
   expect(errors).toEqual([])
 })
 
-test('a failed native settings write leaves the dialog operable and the next save can recover', async ({
-  page,
-}) => {
+test('an uncertain native settings write can be checked before another save', async ({ page }) => {
   const errors = await openSettingsHarness(page, undefined, true, true)
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   const mentions = dialog.getByRole('switch', { name: 'Approval needed' })
   await mentions.press('Space')
-  await expect(dialog.getByText('Settings could not be saved', { exact: true })).toHaveCount(1)
+  const outcomeCheck = dialog.locator('[data-slot="settings-save-outcome-check"]')
+  await expect(outcomeCheck).toContainText('The save may or may not have reached this device.')
+  await expect(outcomeCheck.getByRole('button', { name: 'Check saved settings' })).toBeVisible()
   await expect(dialog).toBeVisible()
   await expect(mentions).toBeEnabled()
+
+  // The fixture rejected the dispatched compare-save, so reconcile the shell's
+  // authoritative snapshot before making another change.
+  await outcomeCheck.getByRole('button', { name: 'Check saved settings' }).click()
+  await expect(outcomeCheck).toHaveCount(0)
+  await expect(mentions).toBeChecked()
+
   await mentions.press('Space')
   await expect(dialog.getByText('Settings saved', { exact: true })).toHaveCount(1)
-  await expect(dialog.getByText('Settings could not be saved', { exact: true })).toHaveCount(0)
+  await expect(outcomeCheck).toHaveCount(0)
   await dialog.getByRole('tab', { name: 'Privacy & data', exact: true }).click()
   await expect(dialog.getByRole('switch', { name: 'Private notification previews' })).toBeVisible()
   expect(errors).toEqual([])

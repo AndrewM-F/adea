@@ -1,6 +1,6 @@
 // Which native notifications the person turned on, and whether they play the system sound. The
 // choices live in the renderer's saved preferences (`desktop-state/preferences.json`, written by
-// `desktop_preferences_save`); the shell reads them when an event arrives, so a change in Settings
+// the desktop preferences commands); the shell reads them when an event arrives, so a change in Settings
 // applies to the next notification with no restart. Anything missing or malformed means on.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

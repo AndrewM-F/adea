@@ -1,25 +1,239 @@
 import { describe, expect, test } from 'bun:test'
 import { defaultWorkspacePreferences } from '@adea-ai/workspace-ui/platform'
+import { PreferenceSaveOutcomeUnknown } from '@adea-ai/workspace-ui/preferences'
 import { createDesktopSettingsProvider } from '../src/lib/desktop-platform-services'
+import {
+  createWindowSurfaceMirror,
+  type DesktopPreferencesRequest,
+} from '../src/lib/desktop-preferences-fenced'
+import { createDesktopPreferencesBridgeFixture } from './desktop-preferences-bridge-fixture'
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => (resolve = done))
+  return { promise, resolve }
+}
+
+async function waitFor(check: () => boolean): Promise<void> {
+  const deadline = Date.now() + 2_000
+  while (!check()) {
+    if (Date.now() >= deadline) throw new Error('Expected mirror state was not reached')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+function shell(initial: unknown = null) {
+  const fixture = createDesktopPreferencesBridgeFixture({ initialPreferences: initial })
+  const calls: string[] = []
+  const request: DesktopPreferencesRequest = async (command, args) => {
+    calls.push(command)
+    return fixture.invoke(command, args)
+  }
+  return { request, calls, value: fixture.value }
+}
 
 describe('desktop workspace preferences boundary', () => {
-  test('missing and malformed stored preferences produce usable defaults', async () => {
-    for (const value of [null, undefined, false, 'invalid']) {
-      const provider = createDesktopSettingsProvider(async () => value)
-      expect(await provider.load()).toEqual(defaultWorkspacePreferences)
-    }
+  test('retries a transient surface failure through the fenced provider', async () => {
+    const service = shell()
+    let failed = false
+    const provider = createDesktopSettingsProvider(async (command, args) => {
+      if (command === 'desktop_preferences_snapshot' && !failed) {
+        failed = true
+        throw new Error('temporarily unavailable')
+      }
+      return service.request(command, args)
+    })
+    const mirror = createWindowSurfaceMirror(provider.updateWindowSurface, 1, provider.whenSettled)
+    mirror('frosted')
+    await waitFor(
+      () => (service.value() as { windowSurface?: string } | null)?.windowSurface === 'frosted'
+    )
+    expect(failed).toBe(true)
   })
 
-  test('normalizes persisted fields and strips unsupported values', async () => {
-    const provider = createDesktopSettingsProvider(async () => ({
-      appIcon: 'violet',
-      dictationLocale: ' es-PR ',
-      notifyApprovals: false,
-      notifyFinished: 'yes',
-      privateNotificationPreviews: true,
-      windowSurface: 'frosted',
-      unknown: 'discard',
-    }))
+  test('does not retry a surface superseded while its write was in flight', async () => {
+    const release = deferred<void>()
+    const calls: string[] = []
+    const mirror = createWindowSurfaceMirror(async (surface) => {
+      calls.push(surface)
+      if (surface === 'frosted') {
+        await release.promise
+        throw new Error('offline')
+      }
+    }, 1)
+    mirror('frosted')
+    mirror('opaque')
+    release.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(calls).toEqual(['frosted', 'opaque'])
+  })
+
+  test('cancels a scheduled retry when a newer surface is chosen', async () => {
+    const calls: string[] = []
+    const mirror = createWindowSurfaceMirror(async (surface) => {
+      calls.push(surface)
+      if (surface === 'frosted') throw new Error('offline')
+    }, 50)
+    mirror('frosted')
+    await Promise.resolve()
+    mirror('opaque')
+    await new Promise((resolve) => setTimeout(resolve, 70))
+    expect(calls).toEqual(['frosted', 'opaque'])
+  })
+
+  test('waits for pending recovery before starting its bounded retry', async () => {
+    const recovery = deferred<void>()
+    let attempts = 0
+    const mirror = createWindowSurfaceMirror(
+      async () => {
+        attempts++
+        if (attempts === 1) throw new Error('unconfirmed')
+      },
+      1,
+      () => recovery.promise
+    )
+    mirror('frosted')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(attempts).toBe(1)
+    recovery.resolve()
+    await waitFor(() => attempts === 2)
+  })
+
+  test('fences a timed-out surface write before its retry', async () => {
+    const service = shell()
+    const release = deferred<void>()
+    const releaseFence = deferred<void>()
+    const calls: string[] = []
+    let first = true
+    const provider = createDesktopSettingsProvider(
+      async (command, args) => {
+        calls.push(command)
+        if (command === 'desktop_preferences_compare_save' && first) {
+          first = false
+          await release.promise
+        }
+        if (command === 'desktop_preferences_fence') await releaseFence.promise
+        return service.request(command, args)
+      },
+      { timeoutMs: 40 }
+    )
+    const mirror = createWindowSurfaceMirror(provider.updateWindowSurface, 1, provider.whenSettled)
+    mirror('frosted')
+    await waitFor(() => calls.includes('desktop_preferences_fence'))
+    // Keep recovery pending past the retry delay. The retry must wait instead
+    // of consuming its own request timeout behind the fence.
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(calls.filter((call) => call === 'desktop_preferences_compare_save')).toHaveLength(1)
+    releaseFence.resolve()
+    await waitFor(
+      () => (service.value() as { windowSurface?: string } | null)?.windowSurface === 'frosted'
+    )
+    const writes = calls.flatMap((call, index) =>
+      call === 'desktop_preferences_compare_save' ? [index] : []
+    )
+    expect(writes).toHaveLength(2)
+    expect(writes[0]!).toBeLessThan(calls.indexOf('desktop_preferences_fence'))
+    expect(calls.indexOf('desktop_preferences_fence')).toBeLessThan(writes[1]!)
+    release.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(service.value()).toMatchObject({ windowSurface: 'frosted' })
+  })
+
+  test('stops after one retry when the surface mirror stays unavailable', async () => {
+    let attempts = 0
+    const mirror = createWindowSurfaceMirror(async () => {
+      attempts++
+      throw new Error('offline')
+    }, 1)
+    mirror('frosted')
+    await waitFor(() => attempts === 2)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(attempts).toBe(2)
+  })
+
+  test('reports an exhausted mirror and lets the user retry once', async () => {
+    let online = false
+    let attempts = 0
+    let retry: (() => void) | undefined
+    const mirror = createWindowSurfaceMirror(
+      async () => {
+        attempts++
+        if (!online) throw new Error('offline')
+      },
+      1,
+      () => Promise.resolve(),
+      (_surface, again) => {
+        retry = again
+      }
+    )
+    mirror('frosted')
+    await waitFor(() => retry !== undefined)
+    expect(attempts).toBe(2)
+    online = true
+    retry!()
+    retry!()
+    await waitFor(() => attempts === 3)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(attempts).toBe(3)
+  })
+
+  test('an old failure action cannot replay a newer surface choice', async () => {
+    const calls: string[] = []
+    let retry: (() => void) | undefined
+    const mirror = createWindowSurfaceMirror(
+      async (surface) => {
+        calls.push(surface)
+        if (surface === 'frosted') throw new Error('offline')
+      },
+      1,
+      () => Promise.resolve(),
+      (_surface, again) => {
+        retry = again
+      }
+    )
+    mirror('frosted')
+    await waitFor(() => retry !== undefined)
+    mirror('opaque')
+    retry!()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(calls).toEqual(['frosted', 'frosted', 'opaque'])
+  })
+
+  test('a later settings save retains the surface after mirror retries are exhausted', async () => {
+    const service = shell()
+    let online = false
+    let attempts = 0
+    const provider = createDesktopSettingsProvider(async (command, args) => {
+      if (!online) {
+        attempts++
+        throw new Error('offline')
+      }
+      return service.request(command, args)
+    })
+    const mirror = createWindowSurfaceMirror(provider.updateWindowSurface, 1, provider.whenSettled)
+    mirror('frosted')
+    await waitFor(() => attempts === 2)
+    online = true
+    await provider.update!({ notifyErrors: false })
+    expect(service.value()).toMatchObject({ windowSurface: 'frosted', notifyErrors: false })
+  })
+
+  test('normalizes missing and malformed preferences from valid snapshots', async () => {
+    for (const value of [null, undefined, false, 'invalid']) {
+      const provider = createDesktopSettingsProvider(shell(value).request)
+      expect(await provider.load()).toEqual(defaultWorkspacePreferences)
+    }
+    const provider = createDesktopSettingsProvider(
+      shell({
+        appIcon: 'violet',
+        dictationLocale: ' es-PR ',
+        notifyApprovals: false,
+        notifyFinished: 'yes',
+        privateNotificationPreviews: true,
+        windowSurface: 'frosted',
+        unknown: 'discard',
+      }).request
+    )
     expect(await provider.load()).toEqual({
       appIcon: 'violet',
       dictationLocale: 'es-PR',
@@ -34,47 +248,266 @@ describe('desktop workspace preferences boundary', () => {
     })
   })
 
-  test('returns saved preferences when the shell acknowledges with null or void', async () => {
-    for (const acknowledgement of [null, undefined]) {
-      const requests: Array<{ command: string; preferences?: unknown }> = []
-      const provider = createDesktopSettingsProvider(async (command, args) => {
-        requests.push({ command, preferences: args?.preferences })
-        return acknowledgement
-      })
-      const saved = await provider.save({
-        appIcon: 'black',
-        dictationLocale: ' es-PR ',
-        notifyFinished: false,
-        notifyApprovals: false,
-        notifyInput: true,
-        notifyErrors: true,
-        notificationSound: false,
-        privateNotificationPreviews: true,
-        windowSurface: 'opaque',
-        version: 1,
-      })
-      expect(saved).toEqual({
-        appIcon: 'black',
-        dictationLocale: 'es-PR',
-        notifyFinished: false,
-        notifyApprovals: false,
-        notifyInput: true,
-        notifyErrors: true,
-        notificationSound: false,
-        privateNotificationPreviews: true,
-        windowSurface: 'opaque',
-        version: 1,
-      })
-      expect(requests).toEqual([{ command: 'desktop_preferences_save', preferences: saved }])
-    }
+  test('saves normalized settings and keeps the newest surface across stale snapshots', async () => {
+    const service = shell()
+    const provider = createDesktopSettingsProvider(service.request)
+    const stale = await provider.load()
+    const first = provider.updateWindowSurface('frosted')
+    const second = provider.updateWindowSurface('opaque')
+    const settings = provider.save({ ...stale, dictationLocale: ' es-PR ', notifyErrors: false })
+    await Promise.all([first, second, settings])
+    expect(service.value()).toMatchObject({
+      windowSurface: 'opaque',
+      dictationLocale: 'es-PR',
+      notifyErrors: false,
+    })
   })
 
-  test('a failed native write remains a failure rather than claiming a save', async () => {
-    const error = new Error('Preferences could not be written')
+  test('rejects a read failure without claiming a save', async () => {
+    const error = new Error('unavailable')
     const provider = createDesktopSettingsProvider(async () => {
       throw error
     })
     await expect(provider.save(defaultWorkspacePreferences)).rejects.toBe(error)
     await expect(provider.load()).rejects.toBe(error)
+  })
+
+  test('retries a revision conflict before reporting a successful save', async () => {
+    const service = shell()
+    let conflict = true
+    const provider = createDesktopSettingsProvider(async (command, args) => {
+      if (command === 'desktop_preferences_compare_save' && conflict) {
+        conflict = false
+        await service.request('desktop_preferences_fence')
+      }
+      return service.request(command, args)
+    })
+    const next = { ...defaultWorkspacePreferences, notifyErrors: false }
+    expect(await provider.save(next)).toEqual(next)
+    expect(service.value()).toEqual(next)
+    expect(
+      service.calls.filter((call) => call === 'desktop_preferences_compare_save')
+    ).toHaveLength(2)
+  })
+
+  test('merges a settings patch without overwriting unrelated changes', async () => {
+    const service = shell()
+    const provider = createDesktopSettingsProvider(service.request)
+    const stale = await provider.load()
+    const current = (await service.request('desktop_preferences_snapshot')) as { revision: string }
+    await service.request('desktop_preferences_compare_save', {
+      revision: current.revision,
+      preferences: { ...stale, notifyErrors: false },
+    })
+    const saved = await provider.update!({ notifyInput: false })
+    expect(saved.notifyErrors).toBe(false)
+    expect(saved.notifyInput).toBe(false)
+    expect(service.value()).toEqual(saved)
+  })
+
+  test('rebases a settings patch after another write wins the revision', async () => {
+    const service = shell()
+    let conflict = true
+    const provider = createDesktopSettingsProvider(async (command, args) => {
+      if (command === 'desktop_preferences_compare_save' && conflict) {
+        conflict = false
+        await service.request('desktop_preferences_compare_save', {
+          revision: args!.revision,
+          preferences: { ...defaultWorkspacePreferences, notifyErrors: false },
+        })
+      }
+      return service.request(command, args)
+    })
+    const saved = await provider.update!({ notifyInput: false })
+    expect(saved.notifyErrors).toBe(false)
+    expect(saved.notifyInput).toBe(false)
+  })
+
+  test('a timeout before dispatch is a definite failure and never starts a write later', async () => {
+    const service = shell()
+    const release = deferred<void>()
+    const entered = deferred<void>()
+    const provider = createDesktopSettingsProvider(
+      async (command, args) => {
+        if (command === 'desktop_preferences_snapshot') {
+          entered.resolve()
+          await release.promise
+        }
+        return service.request(command, args)
+      },
+      { timeoutMs: 40 }
+    )
+    const save = provider.save(defaultWorkspacePreferences)
+    await entered.promise
+    const error = await save.catch((caught: unknown) => caught)
+    expect(error).toBeInstanceOf(Error)
+    expect(error).not.toBeInstanceOf(PreferenceSaveOutcomeUnknown)
+    release.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(service.calls).not.toContain('desktop_preferences_compare_save')
+  })
+
+  test('a save that expires behind a stalled read never writes after the read returns', async () => {
+    const service = shell()
+    const release = deferred<void>()
+    const entered = deferred<void>()
+    const provider = createDesktopSettingsProvider(
+      async (command, args) => {
+        if (command === 'desktop_preferences_snapshot') {
+          entered.resolve()
+          await release.promise
+        }
+        return service.request(command, args)
+      },
+      { timeoutMs: 40 }
+    )
+    const read = provider.load()
+    await entered.promise
+    const save = provider.save(defaultWorkspacePreferences)
+    const saveResult = save.catch((caught: unknown) => caught)
+    await expect(read).rejects.toThrow('timed out')
+    const error = await saveResult
+    expect(error).toBeInstanceOf(Error)
+    expect(error).not.toBeInstanceOf(PreferenceSaveOutcomeUnknown)
+    release.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(service.calls).not.toContain('desktop_preferences_compare_save')
+  })
+
+  test('fences a timed-out write before admitting a newer save', async () => {
+    const service = shell()
+    const entered = deferred<void>()
+    const release = deferred<void>()
+    let first = true
+    const request: DesktopPreferencesRequest = async (command, args) => {
+      if (command === 'desktop_preferences_compare_save' && first) {
+        first = false
+        entered.resolve()
+        await release.promise
+      }
+      return service.request(command, args)
+    }
+    const provider = createDesktopSettingsProvider(request, { timeoutMs: 40 })
+    const old = provider.save({ ...defaultWorkspacePreferences, notifyErrors: false })
+    await entered.promise
+    await expect(old).rejects.toBeInstanceOf(PreferenceSaveOutcomeUnknown)
+    const next = { ...defaultWorkspacePreferences, notifyInput: false }
+    expect(await provider.save(next)).toEqual(next)
+    release.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(service.value()).toEqual(next)
+    expect(service.calls).toContain('desktop_preferences_fence')
+  })
+
+  test('reconciles when a timed-out write committed but its response was delayed', async () => {
+    const service = shell()
+    const entered = deferred<void>()
+    const release = deferred<void>()
+    let first = true
+    const request: DesktopPreferencesRequest = async (command, args) => {
+      const result = await service.request(command, args)
+      if (command === 'desktop_preferences_compare_save' && first) {
+        first = false
+        entered.resolve()
+        await release.promise
+      }
+      return result
+    }
+    const provider = createDesktopSettingsProvider(request, { timeoutMs: 40 })
+    const old = provider.save({ ...defaultWorkspacePreferences, notifyErrors: false })
+    await entered.promise
+    await expect(old).rejects.toBeInstanceOf(PreferenceSaveOutcomeUnknown)
+    const next = { ...defaultWorkspacePreferences, notifyInput: false }
+    expect(await provider.save(next)).toEqual(next)
+    release.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(service.value()).toEqual(next)
+  })
+
+  test('blocks writes when a fence cannot be acknowledged', async () => {
+    const service = shell()
+    const entered = deferred<void>()
+    const release = deferred<void>()
+    const request: DesktopPreferencesRequest = async (command, args) => {
+      if (command === 'desktop_preferences_fence') throw new Error('offline')
+      if (command === 'desktop_preferences_compare_save') {
+        entered.resolve()
+        await release.promise
+      }
+      return service.request(command, args)
+    }
+    const provider = createDesktopSettingsProvider(request, { timeoutMs: 40 })
+    const old = provider.save(defaultWorkspacePreferences)
+    await entered.promise
+    await expect(old).rejects.toBeInstanceOf(PreferenceSaveOutcomeUnknown)
+    const queuedError = await provider
+      .save({ ...defaultWorkspacePreferences, notifyInput: false })
+      .catch((error: unknown) => error)
+    expect(queuedError).toBeInstanceOf(PreferenceSaveOutcomeUnknown)
+    release.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(
+      service.calls.filter((call) => call === 'desktop_preferences_compare_save')
+    ).toHaveLength(1)
+  })
+
+  test('retries fencing after connectivity returns before allowing another save', async () => {
+    const service = shell()
+    const entered = deferred<void>()
+    const release = deferred<void>()
+    let online = false
+    let first = true
+    const request: DesktopPreferencesRequest = async (command, args) => {
+      if (command === 'desktop_preferences_fence' && !online) throw new Error('offline')
+      if (command === 'desktop_preferences_compare_save' && first) {
+        first = false
+        entered.resolve()
+        await release.promise
+      }
+      return service.request(command, args)
+    }
+    const provider = createDesktopSettingsProvider(request, { timeoutMs: 40 })
+    const old = provider.save(defaultWorkspacePreferences)
+    await entered.promise
+    await expect(old).rejects.toBeInstanceOf(PreferenceSaveOutcomeUnknown)
+    await expect(provider.load()).rejects.toBeInstanceOf(PreferenceSaveOutcomeUnknown)
+    online = true
+    const next = { ...defaultWorkspacePreferences, notifyInput: false }
+    expect(await provider.save(next)).toEqual(next)
+    release.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(service.value()).toEqual(next)
+  })
+
+  test('a late fence response cannot let an older write overwrite a newer save', async () => {
+    const service = shell()
+    const writeEntered = deferred<void>()
+    const releaseWrite = deferred<void>()
+    const releaseFence = deferred<void>()
+    let firstWrite = true
+    let firstFence = true
+    const request: DesktopPreferencesRequest = async (command, args) => {
+      if (command === 'desktop_preferences_compare_save' && firstWrite) {
+        firstWrite = false
+        writeEntered.resolve()
+        await releaseWrite.promise
+      }
+      if (command === 'desktop_preferences_fence' && firstFence) {
+        firstFence = false
+        await releaseFence.promise
+      }
+      return service.request(command, args)
+    }
+    const provider = createDesktopSettingsProvider(request, { timeoutMs: 40 })
+    const old = provider.save(defaultWorkspacePreferences)
+    await writeEntered.promise
+    await expect(old).rejects.toBeInstanceOf(PreferenceSaveOutcomeUnknown)
+    await expect(provider.load()).rejects.toThrow('timed out')
+    const next = { ...defaultWorkspacePreferences, notifyInput: false }
+    expect(await provider.save(next)).toEqual(next)
+    releaseFence.resolve()
+    releaseWrite.resolve()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(service.value()).toEqual(next)
   })
 })

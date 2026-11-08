@@ -171,6 +171,7 @@ export const defaultWorkspacePreferences: WorkspacePreferences = Object.freeze({
 export type WorkspaceSettingsProvider = Readonly<{
   load(): Promise<WorkspacePreferences>
   save(preferences: WorkspacePreferences): Promise<WorkspacePreferences>
+  update?(patch: Partial<WorkspacePreferences>): Promise<WorkspacePreferences>
 }>
 
 export type WorkspacePluginCategory =

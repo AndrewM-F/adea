@@ -6,11 +6,20 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
 import { GlobalRegistrator } from '@happy-dom/global-registrator'
 
-import type { DeviceSyncService, DeviceSyncStatus } from '../../src/platform'
+import { PreferenceSaveOutcomeUnknown } from '../../src/preferences'
+import {
+  defaultWorkspacePreferences,
+  type DeviceSyncService,
+  type DeviceSyncStatus,
+  type WorkspacePlatformServices,
+  type WorkspacePreferences,
+  type WorkspaceSettingsProvider,
+} from '../../src/platform'
 
 GlobalRegistrator.register()
 
 const { render } = await import('solid-js/web')
+const { createSignal } = await import('solid-js')
 const { DeviceSyncSettings, formatSyncBytes, lastSyncedPhrase } =
   await import('../../src/device-sync-settings')
 const { WorkspaceSettingsPanel } = await import('../../src/workspace-settings')
@@ -87,26 +96,35 @@ const badge = (container: HTMLElement) =>
   container.querySelector('[data-slot="device-sync-badge"]')?.textContent
 const syncSwitch = (container: HTMLElement) =>
   container.querySelector<HTMLInputElement>('input[aria-label="Sync this device"]')
+const soundSwitch = (container: HTMLElement) =>
+  container.querySelector<HTMLInputElement>('input[aria-label="Play a sound"]')
+const approvalSwitch = (container: HTMLElement) =>
+  container.querySelector<HTMLInputElement>('input[aria-label="Approval needed"]')
 const button = (container: HTMLElement, name: string) =>
   [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === name)
 
 /** The Settings panel on its Device sync section, with or without the desktop service. */
-const panel = (services?: { deviceSync: DeviceSyncService }) => () => (
-  <WorkspaceSettingsPanel
-    section="device-sync"
-    accountAuthenticated
-    accountLabel="Me"
-    agents={[]}
-    busy={false}
-    onClose={() => undefined}
-    onSelectSection={() => undefined}
-    onOpenAgents={() => undefined}
-    onSignIn={() => undefined}
-    onSignOut={() => undefined}
-    services={services}
-    workspace={{ id: 'ws-1', name: 'Studio' } as never}
-  />
-)
+const panel =
+  (
+    services?: WorkspacePlatformServices,
+    section: 'account' | 'device-sync' | 'input-notifications' = 'device-sync'
+  ) =>
+  () => (
+    <WorkspaceSettingsPanel
+      section={section}
+      accountAuthenticated
+      accountLabel="Me"
+      agents={[]}
+      busy={false}
+      onClose={() => undefined}
+      onSelectSection={() => undefined}
+      onOpenAgents={() => undefined}
+      onSignIn={() => undefined}
+      onSignOut={() => undefined}
+      services={services}
+      workspace={{ id: 'ws-1', name: 'Studio' } as never}
+    />
+  )
 
 describe('device sync settings', () => {
   test('an up-to-date device shows its folder, last sync, storage and the privacy note', async () => {
@@ -224,6 +242,376 @@ describe('device sync settings', () => {
     const web = mount(panel())
     expect(text(web)).toContain('Runs in the desktop app')
     expect(web.querySelector('input')).toBeNull()
+  })
+
+  test('an unknown settings save can be checked and restored from authoritative settings', async () => {
+    let loads = 0
+    const updates: Partial<WorkspacePreferences>[] = []
+    const settings: WorkspaceSettingsProvider = {
+      async load() {
+        loads++
+        return defaultWorkspacePreferences
+      },
+      async save() {
+        throw new Error('full-snapshot save should not be used')
+      },
+      async update(patch) {
+        updates.push(patch)
+        if (updates.length === 1) {
+          throw new PreferenceSaveOutcomeUnknown('desktop save timed out')
+        }
+        return { ...defaultWorkspacePreferences, ...patch }
+      },
+    }
+    const container = mount(panel({ settings }, 'input-notifications'))
+    await waitFor(() => loads === 1 && soundSwitch(container)?.checked === true, 'loaded settings')
+
+    soundSwitch(container)!.click()
+    await waitFor(
+      () => button(container, 'Check saved settings') !== undefined,
+      'the saved-settings check action'
+    )
+    expect(soundSwitch(container)?.checked).toBe(false)
+    expect(text(container)).toContain('The settings save outcome is unknown.')
+    expect(updates).toEqual([{ notificationSound: false }])
+
+    button(container, 'Check saved settings')!.click()
+    await waitFor(
+      () =>
+        loads === 2 &&
+        soundSwitch(container)?.checked === true &&
+        text(container).includes('Settings saved'),
+      'the authoritative saved setting'
+    )
+    expect(button(container, 'Check saved settings')).toBeUndefined()
+    approvalSwitch(container)!.click()
+    await waitFor(
+      () => updates.length === 2 && approvalSwitch(container)?.checked === false,
+      'a setting saved after reconciliation'
+    )
+    expect(updates).toEqual([{ notificationSound: false }, { notifyApprovals: false }])
+  })
+
+  test('a newer update retries an earlier unknown patch together with its own fields', async () => {
+    const updates: Partial<WorkspacePreferences>[] = []
+    const settings: WorkspaceSettingsProvider = {
+      async load() {
+        return defaultWorkspacePreferences
+      },
+      async save() {
+        throw new Error('full-snapshot save should not be used')
+      },
+      async update(patch) {
+        updates.push(patch)
+        if (updates.length === 1) {
+          throw new PreferenceSaveOutcomeUnknown('desktop save timed out')
+        }
+        return { ...defaultWorkspacePreferences, ...patch }
+      },
+    }
+    const container = mount(panel({ settings }, 'input-notifications'))
+    await waitFor(() => soundSwitch(container)?.checked === true, 'loaded settings')
+    soundSwitch(container)!.click()
+    await waitFor(
+      () => button(container, 'Check saved settings') !== undefined,
+      'the unknown first save'
+    )
+
+    approvalSwitch(container)!.click()
+    await waitFor(
+      () => updates.length === 2 && approvalSwitch(container)?.checked === false,
+      'the newer save'
+    )
+    expect(updates).toEqual([
+      { notificationSound: false },
+      { notificationSound: false, notifyApprovals: false },
+    ])
+  })
+
+  test('a failed non-revertable setting remains in the next update while still displayed', async () => {
+    const updates: Partial<WorkspacePreferences>[] = []
+    const settings: WorkspaceSettingsProvider = {
+      async load() {
+        return defaultWorkspacePreferences
+      },
+      async save() {
+        throw new Error('full-snapshot save should not be used')
+      },
+      async update(patch) {
+        updates.push(patch)
+        if (updates.length === 1) throw new Error('offline')
+        return { ...defaultWorkspacePreferences, ...patch }
+      },
+    }
+    const container = mount(panel({ settings }, 'input-notifications'))
+    await waitFor(() => soundSwitch(container)?.checked === true, 'loaded settings')
+
+    soundSwitch(container)!.click()
+    await waitFor(
+      () =>
+        container.querySelector('[aria-live="polite"]')?.textContent ===
+        'Settings could not be saved',
+      'the definite save failure'
+    )
+    expect(soundSwitch(container)?.checked).toBe(false)
+    approvalSwitch(container)!.click()
+    await waitFor(
+      () => updates.length === 2 && approvalSwitch(container)?.checked === false,
+      'the later successful update'
+    )
+    expect(updates).toEqual([
+      { notificationSound: false },
+      { notificationSound: false, notifyApprovals: false },
+    ])
+  })
+
+  test('an older failed revertable choice remains in a later retry when still displayed', async () => {
+    const updates: Partial<WorkspacePreferences>[] = []
+    const pending: Array<{
+      reject(error: Error): void
+      resolve(value: WorkspacePreferences): void
+    }> = []
+    const settings: WorkspaceSettingsProvider = {
+      async load() {
+        return defaultWorkspacePreferences
+      },
+      async save() {
+        throw new Error('full-snapshot save should not be used')
+      },
+      update(patch) {
+        updates.push(patch)
+        return new Promise<WorkspacePreferences>((resolve, reject) => {
+          pending.push({ resolve, reject })
+        })
+      },
+    }
+    const [section, setSection] = createSignal<'account' | 'input-notifications'>('account')
+    const container = mount(() => (
+      <WorkspaceSettingsPanel
+        section={section()}
+        accountAuthenticated
+        accountLabel="Me"
+        agents={[]}
+        busy={false}
+        onClose={() => undefined}
+        onSelectSection={() => undefined}
+        onOpenAgents={() => undefined}
+        onSignIn={() => undefined}
+        onSignOut={() => undefined}
+        services={{ settings, appIcon: { apply: async () => true } }}
+        workspace={{ id: 'ws-1', name: 'Studio' } as never}
+      />
+    ))
+    await waitFor(
+      () => container.querySelector('button[aria-label="Violet"]') !== null,
+      'app icons'
+    )
+
+    container.querySelector<HTMLButtonElement>('button[aria-label="Violet"]')!.click()
+    await waitFor(() => updates.length === 1, 'the revertable app icon update')
+    setSection('input-notifications')
+    await waitFor(() => soundSwitch(container) !== null, 'notification settings')
+    soundSwitch(container)!.click()
+    await waitFor(() => updates.length === 2, 'the newer notification update')
+
+    pending[0]!.reject(new Error('first request failed'))
+    pending[1]!.reject(new Error('second request failed'))
+    await waitFor(() => text(container).includes('Settings could not be saved'), 'both failures')
+    approvalSwitch(container)!.click()
+    await waitFor(() => updates.length === 3, 'the later unrelated update')
+    expect(updates[2]).toEqual({
+      appIcon: 'violet',
+      notificationSound: false,
+      notifyApprovals: false,
+    })
+    pending[2]!.resolve({
+      ...defaultWorkspacePreferences,
+      appIcon: 'violet',
+      notifyApprovals: false,
+    })
+  })
+
+  test('a reverted failed app icon choice is absent from the next update', async () => {
+    const updates: Partial<WorkspacePreferences>[] = []
+    const settings: WorkspaceSettingsProvider = {
+      async load() {
+        return defaultWorkspacePreferences
+      },
+      async save() {
+        throw new Error('full-snapshot save should not be used')
+      },
+      async update(patch) {
+        updates.push(patch)
+        if (updates.length === 1) throw new Error('offline')
+        return { ...defaultWorkspacePreferences, ...patch }
+      },
+    }
+    const [section, setSection] = createSignal<'account' | 'input-notifications'>('account')
+    const container = mount(() => (
+      <WorkspaceSettingsPanel
+        section={section()}
+        accountAuthenticated
+        accountLabel="Me"
+        agents={[]}
+        busy={false}
+        onClose={() => undefined}
+        onSelectSection={() => undefined}
+        onOpenAgents={() => undefined}
+        onSignIn={() => undefined}
+        onSignOut={() => undefined}
+        services={{ settings, appIcon: { apply: async () => true } }}
+        workspace={{ id: 'ws-1', name: 'Studio' } as never}
+      />
+    ))
+    await waitFor(
+      () => container.querySelector('button[aria-label="Violet"]') !== null,
+      'app icons'
+    )
+
+    container.querySelector<HTMLButtonElement>('button[aria-label="Violet"]')!.click()
+    await waitFor(
+      () => text(container).includes('Could not save the app icon.'),
+      'the icon save failure'
+    )
+    setSection('input-notifications')
+    await waitFor(() => approvalSwitch(container) !== null, 'notification settings')
+    approvalSwitch(container)!.click()
+    await waitFor(() => updates.length === 2, 'the later successful update')
+    expect(updates).toEqual([{ appIcon: 'violet' }, { notifyApprovals: false }])
+  })
+
+  test('a failed saved-settings check keeps the unknown message and action', async () => {
+    let loads = 0
+    const settings: WorkspaceSettingsProvider = {
+      async load() {
+        loads++
+        if (loads > 1) throw new Error('offline')
+        return defaultWorkspacePreferences
+      },
+      async save() {
+        throw new Error('full-snapshot save should not be used')
+      },
+      async update() {
+        throw new PreferenceSaveOutcomeUnknown('desktop save timed out')
+      },
+    }
+    const container = mount(panel({ settings }, 'input-notifications'))
+    await waitFor(() => loads === 1 && soundSwitch(container)?.checked === true, 'loaded settings')
+
+    soundSwitch(container)!.click()
+    await waitFor(
+      () => button(container, 'Check saved settings') !== undefined,
+      'the saved-settings check action'
+    )
+    button(container, 'Check saved settings')!.click()
+
+    await waitFor(
+      () => text(container).includes('Saved settings could not be checked. Reload the app'),
+      'the failed check message'
+    )
+    expect(soundSwitch(container)?.checked).toBe(false)
+    expect(button(container, 'Check saved settings')).toBeDefined()
+    expect(container.querySelector('[aria-live="polite"]')?.textContent).toContain(
+      'The settings save outcome is unknown.'
+    )
+  })
+
+  test('an available update provider receives an empty patch for an unchanged preference', async () => {
+    const patches: Partial<WorkspacePreferences>[] = []
+    const settings: WorkspaceSettingsProvider = {
+      async load() {
+        return defaultWorkspacePreferences
+      },
+      async save() {
+        throw new Error('full-snapshot save should not be used')
+      },
+      async update(patch) {
+        patches.push(patch)
+        return defaultWorkspacePreferences
+      },
+    }
+    const container = mount(panel({ settings }, 'input-notifications'))
+    await waitFor(
+      () => container.querySelector('input[aria-label="Dictation language"]') !== null,
+      'the dictation language setting'
+    )
+
+    container
+      .querySelector<HTMLInputElement>('input[aria-label="Dictation language"]')!
+      .dispatchEvent(new Event('blur'))
+    await waitFor(() => patches.length === 1, 'the empty preference patch')
+    expect(patches).toEqual([{}])
+  })
+
+  test('typing a dictation language persists it as a field-level update on blur', async () => {
+    const patches: Partial<WorkspacePreferences>[] = []
+    let current = { ...defaultWorkspacePreferences }
+    const settings: WorkspaceSettingsProvider = {
+      async load() {
+        return current
+      },
+      async save(next) {
+        current = next
+        return current
+      },
+      async update(patch) {
+        patches.push(patch)
+        current = { ...current, ...patch }
+        return current
+      },
+    }
+    const container = mount(panel({ settings }, 'input-notifications'))
+    await waitFor(
+      () => container.querySelector('input[aria-label="Dictation language"]') !== null,
+      'the dictation language setting'
+    )
+    const input = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Dictation language"]'
+    )!
+    input.value = 'es-PR'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new Event('blur'))
+    await waitFor(() => patches.length === 1, 'the saved language patch')
+    expect(patches).toEqual([{ dictationLocale: 'es-PR' }])
+    expect(current.dictationLocale).toBe('es-PR')
+  })
+
+  test('a concurrent save does not erase a language draft before blur', async () => {
+    const patches: Partial<WorkspacePreferences>[] = []
+    let current = { ...defaultWorkspacePreferences }
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const settings: WorkspaceSettingsProvider = {
+      async load() {
+        return current
+      },
+      async save(next) {
+        current = next
+        return current
+      },
+      async update(patch) {
+        patches.push(patch)
+        if (patches.length === 1) await gate
+        current = { ...current, ...patch }
+        return current
+      },
+    }
+    const container = mount(panel({ settings }, 'input-notifications'))
+    await waitFor(() => approvalSwitch(container)?.checked === true, 'loaded settings')
+    approvalSwitch(container)!.click()
+    await waitFor(() => patches.length === 1, 'the first save')
+    const input = container.querySelector<HTMLInputElement>(
+      'input[aria-label="Dictation language"]'
+    )!
+    input.value = 'es-PR'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    release()
+    await waitFor(() => text(container).includes('Settings saved'), 'the first save result')
+    expect(input.value).toBe('es-PR')
+    input.dispatchEvent(new Event('blur'))
+    await waitFor(() => patches.length === 2, 'the language save')
+    expect(patches).toEqual([{ notifyApprovals: false }, { dictationLocale: 'es-PR' }])
+    expect(current.dictationLocale).toBe('es-PR')
   })
 })
 
