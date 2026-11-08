@@ -20,32 +20,37 @@ const work: WorkspaceSummary = {
   updatedAt: timestamp,
 }
 
+/**
+ * A chat surface's own Cmd/Ctrl+K, as a bubbling window listener that defers to anything that
+ * already handled the chord. It mounts after the shell, as a real chat view does; the shell's
+ * search listener (also bubbling since app-framework #292) is registered first and wins.
+ */
+function StandaloneChatShortcut(props: { active: () => boolean; onSearch: () => void }) {
+  const listener = (event: KeyboardEvent) => {
+    if (
+      !event.defaultPrevented &&
+      (event.metaKey || event.ctrlKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.key.toLowerCase() === 'k' &&
+      props.active()
+    ) {
+      event.preventDefault()
+      props.onSearch()
+    }
+  }
+  onMount(() => {
+    window.addEventListener('keydown', listener)
+    onCleanup(() => window.removeEventListener('keydown', listener))
+  })
+  return null
+}
+
 function Harness() {
   const [view, setView] = createSignal<WorkspaceAppId>('virtual')
   const [libraryActive, setLibraryActive] = createSignal(false)
   const [searchRequests, setSearchRequests] = createSignal(0)
   const [chatSearchRequests, setChatSearchRequests] = createSignal(0)
-
-  onMount(() => {
-    // Captures the harness's view, library, and chat-search signals.
-    // oxlint-disable-next-line unicorn/consistent-function-scoping
-    const standaloneChatShortcut = (event: KeyboardEvent) => {
-      if (
-        !event.defaultPrevented &&
-        (event.metaKey || event.ctrlKey) &&
-        !event.shiftKey &&
-        !event.altKey &&
-        event.key.toLowerCase() === 'k' &&
-        view() === 'agent' &&
-        !libraryActive()
-      ) {
-        event.preventDefault()
-        setChatSearchRequests((count) => count + 1)
-      }
-    }
-    window.addEventListener('keydown', standaloneChatShortcut)
-    onCleanup(() => window.removeEventListener('keydown', standaloneChatShortcut))
-  })
 
   const setMode = (nextView: WorkspaceAppId, inLibrary = false) => {
     setView(nextView)
@@ -84,6 +89,11 @@ function Harness() {
         searchLabel="Search workspace"
         title="Harness"
         content={null}
+      />
+      {/* Mounted after the shell, as a chat surface is: the shell's search listener comes first. */}
+      <StandaloneChatShortcut
+        active={() => view() === 'agent' && !libraryActive()}
+        onSearch={() => setChatSearchRequests((count) => count + 1)}
       />
       <output aria-label="Global search requests">{searchRequests()}</output>
       <output aria-label="Chat search requests">{chatSearchRequests()}</output>
