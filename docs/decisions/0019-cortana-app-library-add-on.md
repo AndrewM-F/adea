@@ -109,3 +109,32 @@ holds accounts, configuration, and relay brokering only.
   machine's own workspace, signed in or not.
 - The certification lanes that moved out of #130 run in the Cortana
   repository (`tests/addon_certification.rs`), not in Adea's gates.
+
+### In-place update failure safety
+
+An update must observe the previous Cortana process exiting before copying its
+store or replacing its release. A refused or unconfirmed stop returns
+`stop_failed` and retains the supervisor, launch ownership and workspace access
+for a later stop/update retry. Activation, deactivation and uninstall also stop
+before changing process-owned state. An interrupted update journal is not
+restored over a launch still retained by the host; confirm the stop first.
+
+Creating the update journal is part of staging recovery. If writing it fails,
+the installed release and store remain unchanged, staging is removed, and the
+previously active release is restarted on its existing lanes before returning
+`update_failed`.
+
+Stopping also invalidates identity observations already in flight. An observation
+may report an exit only for the same supervisor and launch generation it read,
+so an old process's delayed result cannot restart a live replacement. Adapter
+exceptions during stop are structured refusals too; ownership and the prior
+observation schedule are retained for retry. If an observation has already begun
+spawning a restart, stop waits for that launch and terminates it before releasing
+its supervisor or changing the store.
+
+Public asynchronous lifecycle operations are serialized through completion,
+including activation's spawn and subsequent record/access writes. Update, stop,
+deactivate, uninstall, resume and a second activation cannot drop the owner of
+an activation still spawning. Synchronous install refuses with
+`update_in_progress` while a lifecycle operation is pending; calls made during
+an active update keep the same immediate refusal contract.

@@ -182,6 +182,7 @@ type CortanaAddOnFailure =
   | 'integrity_failure'
   | 'lane_invalid'
   | 'start_failed'
+  | 'stop_failed'
   | 'export_failed'
   | 'export_destination_invalid'
 
@@ -406,10 +407,35 @@ export function createCortanaAddOnHost(
   let supervisor: Supervisor | undefined
   let adapter: SupervisionAdapter | undefined
   let watch: ReturnType<typeof setInterval> | undefined
+  let observationEpoch = 0
+  let observationRestart: Promise<unknown> | undefined
+  let stopping: Promise<Result<null>> | undefined
   let access = new Map<string, CortanaWorkspaceAccess>()
   let launches = 0
   /** True while an in-place update owns the add-on root; every other lifecycle step waits. */
   let updating = false
+  let lifecycleTail: Promise<unknown> = Promise.resolve()
+  let lifecyclePending = 0
+
+  /** Own the whole lifecycle step, including spawn and its install-record/access updates. */
+  function serializeLifecycle<T>(operation: () => Promise<T>): Promise<T> {
+    lifecyclePending += 1
+    const pending = lifecycleTail.then(operation)
+    lifecycleTail = pending.then(
+      () => {
+        lifecyclePending -= 1
+      },
+      () => {
+        lifecyclePending -= 1
+      }
+    )
+    return pending
+  }
+
+  function lifecycleAction<T>(operation: () => Promise<Result<T>>): Promise<Result<T>> {
+    if (updating) return Promise.resolve({ ok: false, code: 'update_in_progress' })
+    return serializeLifecycle(operation)
+  }
   const executableName = platform === 'win32' ? 'cortana.exe' : 'cortana'
   const staged = {
     journal: join(paths.update, 'journal.json'),
@@ -495,7 +521,7 @@ export function createCortanaAddOnHost(
       approvedPermissions: readonly string[]
     }>
   ): Result<CortanaInstallRecord> {
-    if (updating) return { ok: false, code: 'update_in_progress' }
+    if (updating || lifecyclePending > 0) return { ok: false, code: 'update_in_progress' }
     const verified = verifyCortanaArtifact({
       signedManifest: request.signedManifest,
       artifactPath: request.artifactPath,
@@ -565,8 +591,17 @@ export function createCortanaAddOnHost(
     rmSync(paths.update, { recursive: true, force: true })
   }
 
-  function recoverInterruptedUpdate() {
-    if (!updating && existsSync(paths.update)) restorePrevious()
+  function recoverInterruptedUpdate(): Result<null> {
+    if (!updating && existsSync(paths.update)) {
+      // A failed update can retain a live launch. Require a confirmed stop before recovery.
+      if (
+        existsSync(staged.journal) &&
+        supervisor?.snapshot().components.some((component) => component.launch)
+      )
+        return { ok: false, code: 'stop_failed' }
+      restorePrevious()
+    }
+    return { ok: true, value: null }
   }
 
   /**
@@ -586,7 +621,8 @@ export function createCortanaAddOnHost(
     }>
   ): Promise<Result<CortanaInstallRecord>> {
     if (updating) return { ok: false, code: 'update_in_progress' }
-    recoverInterruptedUpdate()
+    const recovered = recoverInterruptedUpdate()
+    if (!recovered.ok) return recovered
     const verified = verifyCortanaArtifact({
       signedManifest: request.signedManifest,
       artifactPath: request.artifactPath,
@@ -610,7 +646,8 @@ export function createCortanaAddOnHost(
     const lanes = wasRunning ? provisionedLanes() : null
     try {
       if (wasRunning && !lanes) return { ok: false, code: 'corrupt' }
-      await stopProcess()
+      const stopped = await stopProcess()
+      if (!stopped.ok) return stopped
       access = new Map()
       // Stage everything first; nothing installed changes until both copies are complete.
       try {
@@ -627,14 +664,14 @@ export function createCortanaAddOnHost(
         copyFileSync(paths.signedManifest, staged.previousManifest)
         copyFileSync(paths.install, staged.previousRecord)
         if (existsSync(paths.store)) cpSync(paths.store, staged.previousStore, { recursive: true })
+        writePrivateFile(
+          staged.journal,
+          `${JSON.stringify({ from: existing.manifest_digest, to: verified.verified.digest })}\n`
+        )
       } catch {
         restorePrevious()
         return await resumeAfterRefusal(wasRunning, lanes, 'update_failed')
       }
-      writePrivateFile(
-        staged.journal,
-        `${JSON.stringify({ from: existing.manifest_digest, to: verified.verified.digest })}\n`
-      )
       const record: CortanaInstallRecord = {
         ...existing,
         version: manifest.version,
@@ -658,7 +695,8 @@ export function createCortanaAddOnHost(
       if (wasRunning && lanes) {
         const started = await activateInstalled(lanes)
         if (!started.ok) {
-          await stopProcess()
+          const rollbackStopped = await stopProcess()
+          if (!rollbackStopped.ok) return rollbackStopped
           access = new Map()
           restorePrevious()
           return await resumeAfterRefusal(wasRunning, lanes, 'update_rolled_back')
@@ -781,37 +819,103 @@ export function createCortanaAddOnHost(
   }
 
   function stopWatch() {
+    observationEpoch += 1
     if (watch !== undefined) clearInterval(watch)
     watch = undefined
   }
 
-  async function stopProcess() {
+  async function stopProcess(): Promise<Result<null>> {
+    if (stopping) return stopping
+    const pending = stopOwnedProcess()
+    stopping = pending
+    try {
+      return await pending
+    } finally {
+      if (stopping === pending) stopping = undefined
+    }
+  }
+
+  async function stopOwnedProcess(): Promise<Result<null>> {
+    if (!supervisor) return { ok: true, value: null }
+    const wasWatching = watch !== undefined
     stopWatch()
-    if (!supervisor) return
-    await supervisor.stop(CORTANA_COMPONENT_ID, { escalate: true })
+    const stoppingSupervisor = supervisor
+    // Adapter failures (for example EPERM) are refusals too: retain ownership and observation.
+    try {
+      // An observation may already be spawning a restart. Keep its owner until it settles,
+      // then stop that launch too, rather than mistaking the temporary exited state for done.
+      await observationRestart
+      const stopped = await stoppingSupervisor.stop(CORTANA_COMPONENT_ID, { escalate: true })
+      if (
+        !stopped.ok &&
+        !(
+          stopped.code === 'already_completed' &&
+          !stoppingSupervisor.snapshot().components.some((c) => c.launch)
+        )
+      ) {
+        if (wasWatching && supervisor === stoppingSupervisor)
+          watch = setInterval(() => void observe(), input.watchIntervalMs ?? 15_000)
+        return { ok: false, code: 'stop_failed' }
+      }
+    } catch {
+      if (wasWatching && supervisor === stoppingSupervisor)
+        watch = setInterval(() => void observe(), input.watchIntervalMs ?? 15_000)
+      return { ok: false, code: 'stop_failed' }
+    }
+    if (supervisor !== stoppingSupervisor) return { ok: false, code: 'stop_failed' }
     supervisor = undefined
     adapter = undefined
+    return { ok: true, value: null }
   }
 
   /** Re-observes the running process; a vanished one is an unexpected exit (restart or crash loop). */
   async function observe() {
-    if (!supervisor || !adapter) return
-    const component = supervisor.snapshot().components.find((c) => c.id === CORTANA_COMPONENT_ID)
+    if (stopping) return
+    const observedSupervisor = supervisor
+    const observedAdapter = adapter
+    const epoch = observationEpoch
+    if (!observedSupervisor || !observedAdapter) return
+    const component = observedSupervisor
+      .snapshot()
+      .components.find((c) => c.id === CORTANA_COMPONENT_ID)
     if (!component?.launch || component.state !== 'running') return
-    const current = await adapter.currentIdentity(component.launch.identity.pid)
+    const current = await observedAdapter.currentIdentity(component.launch.identity.pid)
+    // Clearing an interval cannot cancel an identity read already in flight. Fence both host
+    // lifecycle changes and supervisor-internal restarts before acting on its stale result.
+    if (
+      epoch !== observationEpoch ||
+      supervisor !== observedSupervisor ||
+      adapter !== observedAdapter
+    )
+      return
+    const latest = observedSupervisor
+      .snapshot()
+      .components.find((c) => c.id === CORTANA_COMPONENT_ID)
+    if (latest?.state !== 'running' || !latest.launch || latest.generation !== component.generation)
+      return
     if (
       !current ||
       current.pidStartIdentity !== component.launch.identity.pidStartIdentity ||
       current.executableIdentity !== component.launch.identity.executableIdentity
-    )
-      await supervisor.reportUnexpectedExit(CORTANA_COMPONENT_ID)
+    ) {
+      // Only one observation may report this launch's exit, even while its restart awaits I/O.
+      observationEpoch += 1
+      const restarting = observedSupervisor.reportUnexpectedExit(CORTANA_COMPONENT_ID)
+      observationRestart = restarting
+      try {
+        await restarting
+      } finally {
+        if (observationRestart === restarting) observationRestart = undefined
+      }
+    }
   }
 
   async function activate(
     request: Readonly<{ lanes: readonly CortanaWorkspaceLane[] }>
   ): Promise<Result<readonly CortanaWorkspaceAccess[]>> {
     if (updating) return { ok: false, code: 'update_in_progress' }
-    recoverInterruptedUpdate()
+    const recovered = recoverInterruptedUpdate()
+    if (!recovered.ok) return recovered
     return activateInstalled(request.lanes)
   }
 
@@ -830,7 +934,8 @@ export function createCortanaAddOnHost(
     )
       return { ok: false, code: 'permissions_not_approved' }
     if (!validLanes(lanes)) return { ok: false, code: 'lane_invalid' }
-    await stopProcess()
+    const stopped = await stopProcess()
+    if (!stopped.ok) return stopped
     const provisioned = provision(lanes)
     const commands: Record<string, ComponentCommand> = {
       [CORTANA_COMPONENT_ID]: {
@@ -866,8 +971,8 @@ export function createCortanaAddOnHost(
       idempotencyKey: `${record.manifest_digest}:${launches}`,
     })
     if (!started.ok) {
-      supervisor = undefined
-      adapter = undefined
+      // A failed start can still own a process whose termination was not confirmed.
+      // Keep the supervisor until stopProcess proves it has exited.
       return { ok: false, code: 'start_failed' }
     }
     setActivation(record, 'active')
@@ -902,7 +1007,8 @@ export function createCortanaAddOnHost(
 
   /** At shell start: an add-on the owner left active runs again on its provisioned lanes. */
   async function resume(): Promise<Result<readonly CortanaWorkspaceAccess[]> | null> {
-    recoverInterruptedUpdate()
+    const recovered = recoverInterruptedUpdate()
+    if (!recovered.ok) return recovered
     if (availability() !== 'active') return null
     const lanes = provisionedLanes()
     if (!lanes) return { ok: false, code: 'corrupt' }
@@ -911,7 +1017,8 @@ export function createCortanaAddOnHost(
 
   async function deactivate(): Promise<Result<null>> {
     if (updating) return { ok: false, code: 'update_in_progress' }
-    await stopProcess()
+    const stopped = await stopProcess()
+    if (!stopped.ok) return stopped
     access = new Map()
     const record = readRecord()
     if (record === null) return { ok: false, code: 'not_installed' }
@@ -929,7 +1036,8 @@ export function createCortanaAddOnHost(
     request: Readonly<{ offerMemoryExport?: () => Promise<string | null> }> = {}
   ): Promise<Result<CortanaRemovalReport>> {
     if (updating) return { ok: false, code: 'update_in_progress' }
-    await stopProcess()
+    const stopped = await stopProcess()
+    if (!stopped.ok) return stopped
     access = new Map()
     if (!existsSync(paths.root))
       return { ok: true, value: { removed: false, exportedTo: null, residue: [] } }
@@ -1032,19 +1140,23 @@ export function createCortanaAddOnHost(
     releaseKeyPublished: () => trustedKeys.length > 0,
     review,
     install,
-    update,
+    update: (request: Parameters<typeof update>[0]) => lifecycleAction(() => update(request)),
     /** The installed release's version; null when nothing readable is installed. */
     installedVersion: (): string | null => {
       const record = readRecord()
       return record && record !== 'corrupt' ? record.version : null
     },
-    activate,
+    activate: (request: Parameters<typeof activate>[0]) => lifecycleAction(() => activate(request)),
     /** Every workspace mapping the last activation provisioned; kept across deactivate. */
     mappedLanes: (): readonly CortanaWorkspaceLane[] =>
       availability() === 'not_installed' ? [] : (provisionedLanes() ?? []),
-    resume,
-    deactivate,
-    uninstall,
+    resume: () =>
+      updating
+        ? Promise.resolve({ ok: false as const, code: 'update_in_progress' as const })
+        : serializeLifecycle(resume),
+    deactivate: () => lifecycleAction(deactivate),
+    uninstall: (request: Parameters<typeof uninstall>[0] = {}) =>
+      lifecycleAction(() => uninstall(request)),
     /** The lane for one workspace while the add-on runs; undefined otherwise. */
     access: (workspaceId: string) =>
       availability() === 'active' ? access.get(workspaceId) : undefined,
@@ -1052,7 +1164,7 @@ export function createCortanaAddOnHost(
     /** Runs one identity observation now (the watch loop runs it on its interval). */
     observe,
     /** Stops the supervised process; the install stays as it is. */
-    stop: stopProcess,
+    stop: () => serializeLifecycle(stopProcess),
     /**
      * The shell is exiting and cannot wait for the engine's observed stop: signal the process this
      * shell launched, once, so it never outlives the app.

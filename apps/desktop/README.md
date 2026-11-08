@@ -20,6 +20,12 @@ apps/web/dist-desktop       the SPA output the shell serves (built, not committe
 
 ## Build and run
 
+`bun run typecheck` from `apps/desktop` checks the shell after a frozen dependency
+install, without requiring workspace declaration builds first. The shell's
+typecheck-only tsconfig enables the workspace `development` export condition so
+unbuilt dependencies resolve to their TypeScript source. This does not change
+packaged runtime resolution or replace the full build and packaged checks.
+
 Run these package scripts from `apps/desktop`:
 
 ```sh
