@@ -35,6 +35,9 @@ function harness(
     previous?: object
     /** What the previous instance's /health says, per probe; 'down' refuses the connection. */
     previousHealth?: () => string | 'down'
+    /** Orphans an older build left (process checks passed), and what each port's /health says. */
+    legacy?: ReadonlyArray<{ pid: number; ports: number[] }>
+    legacyHealth?: (port: number) => string | 'down'
   }> = {}
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'pi-host-owner-'))
@@ -65,7 +68,18 @@ function harness(
       launches.push({ argv, env, exit })
       return { exited, kill: () => exit(), pid: 5000 + launches.length }
     },
+    legacyHosts: () => options.legacy ?? [],
     fetchImpl: (async (url: string) => {
+      const legacyPort = /:(\d+)\/health$/.exec(String(url))?.[1]
+      if (
+        options.legacyHealth &&
+        legacyPort &&
+        options.legacy?.some((orphan) => orphan.ports.includes(Number(legacyPort)))
+      ) {
+        const health = options.legacyHealth(Number(legacyPort))
+        if (health === 'down') throw new Error('connection refused')
+        return new Response(JSON.stringify({ status: 'ok', metadata: { instanceId: health } }))
+      }
       if (!String(url).endsWith(`:${PREVIOUS.port}/health`))
         return new Response('{}', { status: 503 })
       const health = options.previousHealth?.() ?? 'down'
@@ -204,6 +218,63 @@ describe('Pi host store ownership', () => {
     expect(states).toEqual(['store_held'])
     // Asked again later rather than starting a second host on the store.
     expect(timers.map((timer) => timer.ms)).toEqual([30_000])
+    host.stop()
+  })
+})
+
+describe('Pi host legacy orphans (no owner record)', () => {
+  const ORPHAN = { pid: 86373, ports: [3211] }
+  const ORPHAN_ID = 'dc0a3233-fc51-4cf8-afbd-d816f45c3ab5'
+
+  test('stops an orphan that answers /health, waits for it to go, then starts', async () => {
+    let answers = 2
+    const { host, launches, signals } = harness({
+      legacy: [ORPHAN],
+      legacyHealth: () => (answers-- > 0 ? ORPHAN_ID : 'down'),
+    })
+    expect(launches).toHaveLength(0)
+    for (let index = 0; index < 6; index += 1) await settle()
+    expect(signals).toEqual([[ORPHAN.pid, 'SIGTERM']])
+    expect(launches).toHaveLength(1)
+    host.stop()
+  })
+
+  test('never signals a candidate whose port does not answer as a Pi host', async () => {
+    const { host, launches, signals } = harness({ legacy: [ORPHAN], legacyHealth: () => 'down' })
+    for (let index = 0; index < 4; index += 1) await settle()
+    expect(signals).toEqual([])
+    expect(launches).toHaveLength(1)
+    host.stop()
+  })
+
+  test('starts nothing while an orphan keeps answering after SIGTERM', async () => {
+    const { host, launches, signals, states, timers } = harness({
+      legacy: [ORPHAN],
+      legacyHealth: () => ORPHAN_ID,
+    })
+    for (let index = 0; index < PI_HOST_PREVIOUS_STOP_MS / 250 + 6; index += 1) await settle()
+    expect(signals).toEqual([[ORPHAN.pid, 'SIGTERM']])
+    expect(launches).toHaveLength(0)
+    expect(states).toEqual(['store_held'])
+    expect(timers.map((timer) => timer.ms)).toEqual([30_000])
+    host.stop()
+  })
+
+  test('the recorded owner is released first, then the orphans', async () => {
+    let previous = 1
+    let orphan = 1
+    const { host, launches, signals } = harness({
+      previous: PREVIOUS,
+      previousHealth: () => (previous-- > 0 ? PREVIOUS.instanceId : 'down'),
+      legacy: [ORPHAN],
+      legacyHealth: () => (orphan-- > 0 ? ORPHAN_ID : 'down'),
+    })
+    for (let index = 0; index < 8; index += 1) await settle()
+    expect(signals).toEqual([
+      [PREVIOUS.pid, 'SIGTERM'],
+      [ORPHAN.pid, 'SIGTERM'],
+    ])
+    expect(launches).toHaveLength(1)
     host.stop()
   })
 })

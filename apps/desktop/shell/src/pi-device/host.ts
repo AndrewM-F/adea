@@ -13,7 +13,9 @@
 // shell is gone, however the shell ended: a quit through the OS can end the shell without its exit
 // handlers. Each launch records the instance it started (a fresh INSTANCE_ID, its pid and port)
 // beside the store; before the first launch an instance still answering /health with that id holds
-// the store, so it is stopped and waited for, and nothing starts while it keeps answering.
+// the store, so it is stopped and waited for, and nothing starts while it keeps answering. Hosts
+// left by builds that never wrote that record are found by what they hold (legacy-host.ts): only an
+// orphan that has this store open, runs the Pi host bundle and answers /health is stopped.
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -21,6 +23,13 @@ import { dirname, join } from 'node:path'
 import type { CortanaWorkspaceAccess } from '../cortana-add-on/host'
 import { buildComponentEnv } from '../supervision/process-adapter'
 import { piHostAssertionIssuer } from './assertion'
+import {
+  confirmLegacyPiHosts,
+  findLegacyPiHostCandidates,
+  healthInstanceId,
+  type LegacyPiHost,
+  type LegacyPiHostCandidate,
+} from './legacy-host'
 import { recordPiHostPid } from './stale-host'
 import type { PiDeviceIdentity } from './identity'
 import { PI_DEVICE_LOCAL_KEY_ID } from './local-credentials'
@@ -359,6 +368,11 @@ export function startPiHost(
     onSpendAlert?: (alert: PiHostSpendAlert) => void
     /** Signals a previous instance proven alive by its /health instance id; process.kill by default. */
     signal?: (pid: number, signal: 'SIGTERM') => void
+    /**
+     * Orphaned hosts from builds that never wrote the owner record (process checks only; /health
+     * is asked here); legacy-host.ts by default.
+     */
+    legacyHosts?: (dataDir: string, bundlePath: string) => readonly LegacyPiHostCandidate[]
   }>
 ): PiHostHandle {
   const spawn = input.spawn ?? defaultSpawn
@@ -479,6 +493,63 @@ export function startPiHost(
     return false
   }
 
+  const findLegacy =
+    input.legacyHosts ??
+    ((dataDir: string, bundlePath: string) => findLegacyPiHostCandidates({ dataDir, bundlePath }))
+  const legacyCandidates = (): readonly LegacyPiHostCandidate[] => {
+    try {
+      return findLegacy(input.dataDir, input.bundle.path)
+    } catch {
+      return []
+    }
+  }
+  /**
+   * Stops orphaned hosts that older builds left on this store (they never wrote the owner record).
+   * Each must hold this store with its shell gone and run the Pi host bundle (legacy-host.ts), and
+   * answer /health here, before it is signalled. It counts as gone once its port no longer answers
+   * with the same instance id. True when the store is free.
+   */
+  const releaseLegacy = async (candidates: readonly LegacyPiHostCandidate[]): Promise<boolean> => {
+    let hosts: LegacyPiHost[] = await confirmLegacyPiHosts(
+      candidates,
+      doFetch,
+      READY_PROBE_TIMEOUT_MS
+    )
+    if (stopped) return false
+    for (const host of hosts) {
+      try {
+        signal(host.pid, 'SIGTERM')
+      } catch {
+        // Already gone; the poll below confirms it.
+      }
+    }
+    const deadline = now() + PI_HOST_PREVIOUS_STOP_MS
+    while (hosts.length > 0 && now() < deadline) {
+      await sleep(PREVIOUS_POLL_MS)
+      if (stopped) return false
+      const still: LegacyPiHost[] = []
+      for (const host of hosts) {
+        if (
+          (await healthInstanceId(doFetch, host.port, READY_PROBE_TIMEOUT_MS)) === host.instanceId
+        )
+          still.push(host)
+      }
+      hosts = still
+    }
+    return hosts.length === 0
+  }
+  const holdOrRetry = (free: boolean) => {
+    if (stopped) return
+    if (!free) {
+      report('store_held')
+      // Asked again later: the person may stop it, or it may finish shutting down.
+      timer = setTimer(launch, BACKOFF_MS[BACKOFF_MS.length - 1]!)
+      return
+    }
+    previousChecked = true
+    launch()
+  }
+
   const launch = () => {
     timer = undefined
     if (stopped) return
@@ -487,15 +558,16 @@ export function startPiHost(
       if (owner) {
         void releasePrevious(owner).then((free) => {
           if (stopped) return
-          if (!free) {
-            report('store_held')
-            // Asked again later: the person may stop it, or it may finish shutting down.
-            timer = setTimer(launch, BACKOFF_MS[BACKOFF_MS.length - 1]!)
-            return
-          }
-          previousChecked = true
-          launch()
+          if (!free) return holdOrRetry(false)
+          const candidates = legacyCandidates()
+          if (candidates.length === 0) return holdOrRetry(true)
+          void releaseLegacy(candidates).then(holdOrRetry)
         })
+        return
+      }
+      const candidates = legacyCandidates()
+      if (candidates.length > 0) {
+        void releaseLegacy(candidates).then(holdOrRetry)
         return
       }
       previousChecked = true
